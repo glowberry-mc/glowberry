@@ -13,10 +13,22 @@ pub enum Adjustment {
 
 /// The parts near one chunk. Templates and pieces stay in the structure
 /// crate, and a chunk with no adjustments needs no scratch column.
-#[derive(Default)]
 pub struct StructureDensity {
     pieces: Vec<Piece>,
     junctions: Vec<[i32; 3]>,
+    min_y: i32,
+    max_y: i32,
+}
+
+impl Default for StructureDensity {
+    fn default() -> Self {
+        Self {
+            pieces: Vec::new(),
+            junctions: Vec::new(),
+            min_y: i32::MAX,
+            max_y: i32::MIN,
+        }
+    }
 }
 
 struct Piece {
@@ -35,6 +47,13 @@ static GAUSSIAN: LazyLock<[f32; LAST_SQUARE + 1]> = LazyLock::new(|| {
 
 impl StructureDensity {
     pub fn add_piece(&mut self, min: [i32; 3], max: [i32; 3], floor: i32, adjustment: Adjustment) {
+        let (from, to) = match adjustment {
+            Adjustment::Thin | Adjustment::Bury => (floor - REACH, floor + LAST),
+            Adjustment::Box => (floor - LAST, max[1] + LAST),
+            Adjustment::Encapsulate => (min[1] - LAST, max[1] + LAST),
+        };
+        self.min_y = self.min_y.min(from);
+        self.max_y = self.max_y.max(to);
         self.pieces.push(Piece {
             min,
             max,
@@ -44,6 +63,8 @@ impl StructureDensity {
     }
 
     pub fn add_junction(&mut self, position: [i32; 3]) {
+        self.min_y = self.min_y.min(position[1] - REACH);
+        self.max_y = self.max_y.max(position[1] + LAST);
         self.junctions.push(position);
     }
 
@@ -51,16 +72,36 @@ impl StructureDensity {
         self.pieces.is_empty() && self.junctions.is_empty()
     }
 
-    /// Adds to a column of densities running up from `bottom`, at most
-    /// the overworld's height of them.
-    pub(crate) fn add_column(&self, x: i32, z: i32, bottom: i32, densities: &mut [f32]) {
-        let mut blend = [0.0; crate::column::LEN];
-        let blend = &mut blend[..densities.len()];
-        let mut add = |from: i32, to: i32, sample: &dyn Fn(i32) -> f32| {
-            let top = bottom + densities.len() as i32 - 1;
-            for y in from.max(bottom)..=to.min(top) {
-                blend[(y - bottom) as usize] += sample(y);
-            }
+    /// Highest world y any piece or junction in this chunk can adjust.
+    #[inline]
+    pub(crate) fn max_y(&self) -> i32 {
+        self.max_y
+    }
+
+    /// Computes this chunk's structure density adjustment into `blend` for the
+    /// column `(x, z)` starting at `bottom`, returning the inclusive index
+    /// span `[lo, hi]` touched (or `None` when no piece or junction reaches it).
+    /// Only entries within `lo..=hi` are written; callers must pass a zeroed
+    /// slice or clear `lo..=hi` afterwards.
+    pub(crate) fn sample_column_into(
+        &self,
+        x: i32,
+        z: i32,
+        bottom: i32,
+        blend: &mut [f32],
+    ) -> Option<(usize, usize)> {
+        if blend.is_empty() {
+            return None;
+        }
+        let top = bottom + blend.len() as i32 - 1;
+        if self.max_y < bottom || self.min_y > top {
+            return None;
+        }
+        let mut touched_lo = usize::MAX;
+        let mut touched_hi = 0usize;
+        let mut mark = |lo: usize, hi: usize| {
+            touched_lo = touched_lo.min(lo);
+            touched_hi = touched_hi.max(hi);
         };
         for piece in &self.pieces {
             let dx = outside(x, piece.min[0], piece.max[0]);
@@ -74,34 +115,73 @@ impl StructureDensity {
                 Adjustment::Box => (piece.floor - LAST, piece.max[1] + LAST),
                 Adjustment::Encapsulate => (piece.min[1] - LAST, piece.max[1] + LAST),
             };
-            add(from, to, &|y| {
-                let above_floor = y - piece.floor;
-                match piece.adjustment {
-                    Adjustment::Thin => beard(lateral, above_floor, above_floor) * 0.8,
-                    Adjustment::Box => {
-                        let distance = outside(y, piece.floor, piece.max[1]);
-                        beard(lateral, distance, above_floor) * 0.8
-                    }
-                    Adjustment::Bury => fade(lateral, above_floor as f32 * 0.5, 6.0),
-                    Adjustment::Encapsulate => {
-                        let distance = outside(y, piece.min[1], piece.max[1]);
-                        fade(lateral, distance as f32, REACH as f32) * 0.8
+            let lo_y = from.max(bottom);
+            let hi_y = to.min(top);
+            if lo_y > hi_y {
+                continue;
+            }
+            let lo = (lo_y - bottom) as usize;
+            let hi = (hi_y - bottom) as usize;
+            mark(lo, hi);
+            match piece.adjustment {
+                Adjustment::Thin => {
+                    for (slot, y) in blend[lo..=hi].iter_mut().zip(lo_y..=hi_y) {
+                        let above_floor = y - piece.floor;
+                        *slot += beard(lateral, above_floor, above_floor) * 0.8;
                     }
                 }
-            });
+                Adjustment::Box => {
+                    for (slot, y) in blend[lo..=hi].iter_mut().zip(lo_y..=hi_y) {
+                        let above_floor = y - piece.floor;
+                        let distance = outside(y, piece.floor, piece.max[1]);
+                        *slot += beard(lateral, distance, above_floor) * 0.8;
+                    }
+                }
+                Adjustment::Bury => {
+                    for (slot, y) in blend[lo..=hi].iter_mut().zip(lo_y..=hi_y) {
+                        let above_floor = y - piece.floor;
+                        *slot += fade(lateral, above_floor as f32 * 0.5, 6.0);
+                    }
+                }
+                Adjustment::Encapsulate => {
+                    for (slot, y) in blend[lo..=hi].iter_mut().zip(lo_y..=hi_y) {
+                        let distance = outside(y, piece.min[1], piece.max[1]);
+                        *slot += fade(lateral, distance as f32, REACH as f32) * 0.8;
+                    }
+                }
+            }
         }
         for &[jx, jy, jz] in &self.junctions {
             let (dx, dz) = (x - jx, z - jz);
             if !(-REACH..=LAST).contains(&dx) || !(-REACH..=LAST).contains(&dz) {
                 continue;
             }
+            let lo_y = (jy - REACH).max(bottom);
+            let hi_y = (jy + LAST).min(top);
+            if lo_y > hi_y {
+                continue;
+            }
+            let lo = (lo_y - bottom) as usize;
+            let hi = (hi_y - bottom) as usize;
+            mark(lo, hi);
             let lateral = dx * dx + dz * dz;
-            add(jy - REACH, jy + LAST, &|y| {
-                beard(lateral, y - jy, y - jy) * 0.4
-            });
+            for (slot, y) in blend[lo..=hi].iter_mut().zip(lo_y..=hi_y) {
+                let d = y - jy;
+                *slot += beard(lateral, d, d) * 0.4;
+            }
         }
-        for (density, adjustment) in densities.iter_mut().zip(blend) {
-            *density += *adjustment;
+        (touched_lo <= touched_hi).then_some((touched_lo, touched_hi))
+    }
+
+    /// Adds to a column of densities running up from `bottom`, at most
+    /// the overworld's height of them.
+    pub(crate) fn add_column(&self, x: i32, z: i32, bottom: i32, densities: &mut [f32]) {
+        let mut blend = [0.0; crate::column::LEN];
+        let blend = &mut blend[..densities.len()];
+        if let Some((lo, hi)) = self.sample_column_into(x, z, bottom, blend) {
+            for (density, &adjustment) in densities[lo..=hi].iter_mut().zip(&blend[lo..=hi]) {
+                *density += adjustment;
+            }
         }
     }
 }

@@ -387,6 +387,190 @@ impl Lattices {
         Some(self.get_corner(graph, usize::from(slot), x, z, y))
     }
 
+    /// Interpolates every block in `out` when no mask is active and applies
+    /// `Unary::Squeeze` in the same pass, using 8-lane AVX2 on x86_64.
+    pub(crate) fn fill_column_all_squeezed(
+        &self,
+        graph: &Graph,
+        id: NodeId,
+        [x, z]: [i32; 2],
+        start: usize,
+        out: &mut [f32],
+    ) -> bool {
+        let slot = self.plan.slots[id as usize];
+        if slot == Self::NONE {
+            return false;
+        }
+        let slot = usize::from(slot);
+        let (lx, lz) = (x - self.origin[0], z - self.origin[1]);
+        let (cx, cz) = ((lx / 4) as usize, (lz / 4) as usize);
+        let (tx, tz) = ((lx % 4) as f32 * 0.25, (lz % 4) as f32 * 0.25);
+        let layers = self.layers;
+        let base_col = slot * Self::COLS;
+        let col00 = base_col + cz * Self::XZ + cx;
+        let col10 = col00 + 1;
+        let col01 = col00 + Self::XZ;
+        let col11 = col01 + 1;
+        let off00 = col00 * layers;
+        let off10 = col10 * layers;
+        let off01 = col01 * layers;
+        let off11 = col11 * layers;
+
+        let first_cell = start / 8 - self.first_layer;
+        let skip = start % 8;
+        let last_cell = (start + out.len() - 1) / 8 - self.first_layer;
+        let needed_bits = ((1u64 << (last_cell - first_cell + 2)) - 1) << first_cell;
+        let ready = self.computed[col00].get()
+            & self.computed[col10].get()
+            & self.computed[col01].get()
+            & self.computed[col11].get();
+        if ready & needed_bits != needed_bits {
+            self.ensure_column_bits(graph, slot, cx, cz, needed_bits);
+            self.ensure_column_bits(graph, slot, cx + 1, cz, needed_bits);
+            self.ensure_column_bits(graph, slot, cx, cz + 1, needed_bits);
+            self.ensure_column_bits(graph, slot, cx + 1, cz + 1, needed_bits);
+        }
+
+        let values = &self.values;
+        let layer_val = |l: usize| {
+            let c00 = values[off00 + l].get();
+            let c10 = values[off10 + l].get();
+            let c01 = values[off01 + l].get();
+            let c11 = values[off11 + l].get();
+            weighted(tz, weighted(tx, c00, c10), weighted(tx, c01, c11))
+        };
+
+        if skip == 0 && out.len().is_multiple_of(8) {
+            #[cfg(target_arch = "x86_64")]
+            if std::arch::is_x86_feature_detected!("avx2") {
+                // SAFETY: Runtime check above guarantees AVX2 support.
+                #[allow(unsafe_code)]
+                unsafe {
+                    fill_squeezed_cells_avx2(out, first_cell, layer_val);
+                }
+                return true;
+            }
+            let mut floor = layer_val(first_cell);
+            for (k, blocks) in out.as_chunks_mut::<8>().0.iter_mut().enumerate() {
+                let ceiling = layer_val(first_cell + k + 1);
+                let diff = ceiling - floor;
+                blocks[0] = Unary::Squeeze.apply(floor);
+                blocks[1] = Unary::Squeeze.apply(floor + 0.125 * diff);
+                blocks[2] = Unary::Squeeze.apply(floor + 0.25 * diff);
+                blocks[3] = Unary::Squeeze.apply(floor + 0.375 * diff);
+                blocks[4] = Unary::Squeeze.apply(floor + 0.5 * diff);
+                blocks[5] = Unary::Squeeze.apply(floor + 0.625 * diff);
+                blocks[6] = Unary::Squeeze.apply(floor + 0.75 * diff);
+                blocks[7] = Unary::Squeeze.apply(floor + 0.875 * diff);
+                floor = ceiling;
+            }
+            return true;
+        }
+        let mut floor = layer_val(first_cell);
+        let mut cell = first_cell;
+        let mut s = skip;
+        let mut rest = out;
+        while !rest.is_empty() {
+            let take = (8 - s).min(rest.len());
+            let (blocks, next_rest) = rest.split_at_mut(take);
+            let ceiling = layer_val(cell + 1);
+            let diff = ceiling - floor;
+            for (i, value) in blocks.iter_mut().enumerate() {
+                *value = Unary::Squeeze.apply(floor + ((s + i) as f32 * 0.125) * diff);
+            }
+            floor = ceiling;
+            rest = next_rest;
+            cell += 1;
+            s = 0;
+        }
+        true
+    }
+
+    /// Checks the 8 corners of `Upscale` node `id` for each cell bit set in
+    /// `cells_mask` at sub-column `(cx, cz)`, returning the subset of
+    /// `cells_mask` whose corners are NOT all strictly inside `[min, max)`.
+    /// Returns `None` if `id` is not a lattice slot.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn active_range_choice_cells(
+        &self,
+        graph: &Graph,
+        id: NodeId,
+        cx: usize,
+        cz: usize,
+        cells_mask: u64,
+        min: f32,
+        max: f32,
+    ) -> Option<u64> {
+        let slot = self.plan.slots[id as usize];
+        if slot == Self::NONE {
+            return None;
+        }
+        if cells_mask == 0 {
+            return Some(0);
+        }
+        let slot = usize::from(slot);
+        let layers = self.layers;
+        let base_col = slot * Self::COLS;
+        let col00 = base_col + cz * Self::XZ + cx;
+        let col10 = col00 + 1;
+        let col01 = col00 + Self::XZ;
+        let col11 = col01 + 1;
+        let off00 = col00 * layers;
+        let off10 = col10 * layers;
+        let off01 = col01 * layers;
+        let off11 = col11 * layers;
+
+        let needed_bits = cells_mask | (cells_mask << 1);
+        let ready = self.computed[col00].get()
+            & self.computed[col10].get()
+            & self.computed[col01].get()
+            & self.computed[col11].get();
+        if ready & needed_bits != needed_bits {
+            self.ensure_column_bits(graph, slot, cx, cz, needed_bits);
+            self.ensure_column_bits(graph, slot, cx + 1, cz, needed_bits);
+            self.ensure_column_bits(graph, slot, cx, cz + 1, needed_bits);
+            self.ensure_column_bits(graph, slot, cx + 1, cz + 1, needed_bits);
+        }
+
+        let safe_min = min + 1.0;
+        let safe_max = max - 1.0e-6;
+        let values = &self.values;
+        let mut active = 0u64;
+        let mut remaining = cells_mask;
+        while remaining != 0 {
+            let cell = remaining.trailing_zeros() as usize;
+            remaining &= remaining - 1;
+            let a00 = values[off00 + cell].get();
+            let a10 = values[off10 + cell].get();
+            let a01 = values[off01 + cell].get();
+            let a11 = values[off11 + cell].get();
+            let b00 = values[off00 + cell + 1].get();
+            let b10 = values[off10 + cell + 1].get();
+            let b01 = values[off01 + cell + 1].get();
+            let b11 = values[off11 + cell + 1].get();
+            let lo = a00
+                .min(a10)
+                .min(a01)
+                .min(a11)
+                .min(b00)
+                .min(b10)
+                .min(b01)
+                .min(b11);
+            let hi = a00
+                .max(a10)
+                .max(a01)
+                .max(a11)
+                .max(b00)
+                .max(b10)
+                .max(b01)
+                .max(b11);
+            if !(lo >= safe_min && hi < safe_max) {
+                active |= 1u64 << cell;
+            }
+        }
+        Some(active)
+    }
+
     /// Interpolates every block in `out` when no mask is active.
     pub(crate) fn fill_column_all(
         &self,
@@ -710,6 +894,43 @@ impl Lattices {
             skip = 0;
         }
         true
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+#[allow(unsafe_code)]
+unsafe fn fill_squeezed_cells_avx2(
+    out: &mut [f32],
+    first_cell: usize,
+    layer_val: impl Fn(usize) -> f32,
+) {
+    use std::arch::x86_64::*;
+
+    const STEPS: [f32; 8] = [0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875];
+    // SAFETY: `STEPS` holds 8 `f32` values matching 256-bit load width.
+    let steps = unsafe { _mm256_loadu_ps(STEPS.as_ptr()) };
+    let neg1 = _mm256_set1_ps(-1.0);
+    let pos1 = _mm256_set1_ps(1.0);
+    let half = _mm256_set1_ps(0.5);
+    let twenty_four = _mm256_set1_ps(24.0);
+
+    let mut floor = layer_val(first_cell);
+    for (k, blocks) in out.as_chunks_mut::<8>().0.iter_mut().enumerate() {
+        let ceiling = layer_val(first_cell + k + 1);
+        let diff = ceiling - floor;
+        let v = _mm256_add_ps(
+            _mm256_set1_ps(floor),
+            _mm256_mul_ps(steps, _mm256_set1_ps(diff)),
+        );
+        // Put `v` second so NaN propagates identically to `f32::clamp`.
+        let t = _mm256_min_ps(pos1, _mm256_max_ps(neg1, v));
+        let t3 = _mm256_mul_ps(_mm256_mul_ps(t, t), t);
+        let squeezed = _mm256_sub_ps(_mm256_mul_ps(t, half), _mm256_div_ps(t3, twenty_four));
+        // SAFETY: `blocks` is `[f32; 8]` matching 256-bit store width.
+        unsafe { _mm256_storeu_ps(blocks.as_mut_ptr(), squeezed) };
+        floor = ceiling;
     }
 }
 
@@ -2651,6 +2872,48 @@ pub(crate) mod tests {
                 }
             }
             assert_eq!(wrong, 0, "{line}: first {first:?}");
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn fill_squeezed_cells_avx2_matches_scalar() {
+        if !std::arch::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        let layers: Vec<f32> = [
+            -100.0, -1.5, -1.0, -0.5, -0.0, 0.0, 0.25, 0.5, 1.0, 1.5, 100.0, -1.0e-30, 1.0e-30,
+            -0.9999999, 0.9999999, 0.1234567, -0.8765432,
+        ]
+        .into_iter()
+        .collect();
+        let n_cells = layers.len() - 1;
+        let mut scalar = vec![0.0f32; n_cells * 8];
+        for c in 0..n_cells {
+            let floor = layers[c];
+            let diff = layers[c + 1] - floor;
+            scalar[c * 8] = Unary::Squeeze.apply(floor);
+            for i in 1..8 {
+                let v = floor + (i as f32 * 0.125) * diff;
+                scalar[c * 8 + i] = Unary::Squeeze.apply(v);
+            }
+        }
+        let mut simd = vec![0.0f32; n_cells * 8];
+        // SAFETY: `is_x86_feature_detected!("avx2")` was checked above.
+        #[allow(unsafe_code)]
+        unsafe {
+            fill_squeezed_cells_avx2(&mut simd, 0, |i| layers[i]);
+        }
+        for i in 0..scalar.len() {
+            assert_eq!(
+                simd[i].to_bits(),
+                scalar[i].to_bits(),
+                "mismatch at {i}: simd={} ({:08x}) vs scalar={} ({:08x})",
+                simd[i],
+                simd[i].to_bits(),
+                scalar[i],
+                scalar[i].to_bits(),
+            );
         }
     }
 }
