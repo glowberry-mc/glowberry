@@ -81,6 +81,7 @@ pub struct Ore {
 }
 
 /// One of the balls a vein is made of.
+#[derive(Clone, Copy)]
 struct Blob {
     centre: [f64; 3],
     radius: f64,
@@ -202,6 +203,85 @@ impl Blob {
             }
         }
     }
+
+    /// Column-bitmask fast path for [`Self::mark`] when `height <= 16`: sets
+    /// `1u16 << (y - low[1])` across each contiguous `z` run without per-voxel
+    /// linear-index arithmetic, updating the active `x`/`z` bounding box.
+    #[allow(clippy::too_many_arguments)]
+    fn mark_columns(
+        &self,
+        squares: &mut [SmallAxis; 3],
+        low: [i32; 3],
+        width: usize,
+        min_y: i32,
+        max_y: i32,
+        cols: &mut [u16],
+        x_bounds: &mut (usize, usize),
+        z_bounds: &mut (usize, usize),
+    ) {
+        let mut lows = [0; 3];
+        for (axis, squares) in squares.iter_mut().enumerate() {
+            let (middle, r) = (self.centre[axis], self.radius);
+            let (lo, hi) = ((middle - r).floor() as i32, (middle + r).floor() as i32);
+            lows[axis] = lo;
+            squares.fill(lo, hi, middle, r);
+        }
+        let xs = squares[0].as_slice();
+        let ys = squares[1].as_slice();
+        let zs = squares[2].as_slice();
+        for (x, &dx) in (lows[0]..).zip(xs) {
+            let lx = (x - low[0]) as usize;
+            let row = lx * width;
+            let mut row_hit = false;
+            for (y, &dy) in (lows[1]..).zip(ys) {
+                if y < min_y || y > max_y {
+                    continue;
+                }
+                let flat = dx + dy;
+                if flat >= 1.0 {
+                    continue;
+                }
+                let y_bit = 1u16 << (y - low[1]);
+                let mut first_z = usize::MAX;
+                let mut last_z = 0usize;
+                for (z, &dz) in (lows[2]..).zip(zs) {
+                    if flat + dz < 1.0 {
+                        let lz = (z - low[2]) as usize;
+                        cols[row + lz] |= y_bit;
+                        if first_z == usize::MAX {
+                            first_z = lz;
+                        }
+                        last_z = lz;
+                    } else if first_z != usize::MAX {
+                        break;
+                    }
+                }
+                if first_z != usize::MAX {
+                    row_hit = true;
+                    z_bounds.0 = z_bounds.0.min(first_z);
+                    z_bounds.1 = z_bounds.1.max(last_z);
+                }
+            }
+            if row_hit {
+                x_bounds.0 = x_bounds.0.min(lx);
+                x_bounds.1 = x_bounds.1.max(lx);
+            }
+        }
+    }
+}
+
+/// Conservative check that `inner` lies strictly inside `outer` with rounding
+/// headroom so skipping `inner` never drops a boundary block.
+#[inline]
+fn blob_enclosed(outer: &Blob, inner: &Blob) -> bool {
+    let dr = outer.radius - inner.radius - 1.0e-5;
+    if dr <= 0.0 {
+        return false;
+    }
+    let dx = outer.centre[0] - inner.centre[0];
+    let dy = outer.centre[1] - inner.centre[1];
+    let dz = outer.centre[2] - inner.centre[2];
+    dx * dx + dy * dy + dz * dz <= dr * dr
 }
 
 impl Ore {
@@ -290,8 +370,108 @@ impl Ore {
         low: [i32; 3],
         [width, height]: [i32; 2],
     ) -> bool {
-        // One bit per block of the box, in the order they are visited.
         let (width, height) = (width as usize, height as usize);
+        let bounds = level.bounds();
+        let girth = f64::from(self.size) / 16.0;
+        let count = self.size.max(0) as usize;
+        // Draw every ball's girth up front in exact vanilla order before
+        // pruning enclosed balls or looking at any blocks.
+        let mut stack_blobs = [Blob {
+            centre: [0.0; 3],
+            radius: 0.0,
+        }; 64];
+        let mut heap_blobs = Vec::new();
+        let blobs: &mut [Blob] = if count <= stack_blobs.len() {
+            &mut stack_blobs[..count]
+        } else {
+            heap_blobs.resize_with(count, || Blob {
+                centre: [0.0; 3],
+                radius: 0.0,
+            });
+            &mut heap_blobs
+        };
+        for (i, slot) in blobs.iter_mut().enumerate() {
+            let along = i as f32 / self.size as f32;
+            let swell = f64::from(trig::sin(f64::from(PI * along)) + 1.0);
+            *slot = Blob {
+                centre: std::array::from_fn(|axis| {
+                    from[axis] + (to[axis] - from[axis]) * f64::from(along)
+                }),
+                radius: (swell * (random.next_f64() * girth) + 1.0) / 2.0,
+            };
+        }
+        // Drop balls strictly enclosed in another ball. Since `blob_enclosed`
+        // requires `outer.radius > inner.radius + 1e-5`, enclosure is acyclic
+        // and transitive, so marking enclosed balls in place is exact.
+        for i in 0..blobs.len() {
+            let outer = blobs[i];
+            if outer.radius < 0.0 {
+                continue;
+            }
+            for (j, inner) in blobs.iter_mut().enumerate() {
+                if j != i && inner.radius >= 0.0 && blob_enclosed(&outer, inner) {
+                    inner.radius = -1.0;
+                }
+            }
+        }
+        let active: &[Blob] = blobs;
+
+        let mut squares: [SmallAxis; 3] = Default::default();
+        const MAX_COLS: usize = 768;
+        if height <= 16 && width * width <= MAX_COLS {
+            let mut cols = [0u16; MAX_COLS];
+            let cols = &mut cols[..width * width];
+            let mut x_bounds = (usize::MAX, 0usize);
+            let mut z_bounds = (usize::MAX, 0usize);
+            for ball in active {
+                if ball.radius < 0.0 {
+                    continue;
+                }
+                ball.mark_columns(
+                    &mut squares,
+                    low,
+                    width,
+                    bounds.min_y,
+                    bounds.max_y,
+                    cols,
+                    &mut x_bounds,
+                    &mut z_bounds,
+                );
+            }
+            if x_bounds.0 > x_bounds.1 {
+                return false;
+            }
+            let mut placed = false;
+            for lx in x_bounds.0..=x_bounds.1 {
+                let wx = low[0] + lx as i32;
+                let row = lx * width;
+                for lz in z_bounds.0..=z_bounds.1 {
+                    let mut mask = cols[row + lz];
+                    if mask == 0 {
+                        continue;
+                    }
+                    let wz = low[2] + lz as i32;
+                    while mask != 0 {
+                        let ly = mask.trailing_zeros() as i32;
+                        mask &= mask - 1;
+                        let wy = low[1] + ly;
+                        let current = level.block(wx, wy, wz);
+                        let Some((_, state)) =
+                            self.targets.iter().find(|(rule, _)| rule.test(current, wy))
+                        else {
+                            continue;
+                        };
+                        if self.keeps(level, random, [wx, wy, wz]) {
+                            level.set_block(wx, wy, wz, *state);
+                            placed = true;
+                        }
+                    }
+                }
+            }
+            return placed;
+        }
+
+        // Fallback for oversized modded ore veins (`height > 16` or `width^2 > 768`).
         let index = |[x, y, z]: [i32; 3]| {
             let [x, y, z] = [x - low[0], y - low[1], z - low[2]].map(|n| n as usize);
             (x * width + z) * height + y
@@ -299,19 +479,12 @@ impl Ore {
         let mut inside = BitBuf::zeroed((width * width * height).div_ceil(64));
         let mut min_word = usize::MAX;
         let mut max_word = 0usize;
-        let mut squares: [SmallAxis; 3] = Default::default();
-        let girth = f64::from(self.size) / 16.0;
         {
             let words = inside.as_mut_slice();
-            for i in 0..self.size {
-                let along = i as f32 / self.size as f32;
-                let swell = f64::from(trig::sin(f64::from(PI * along)) + 1.0);
-                let ball = Blob {
-                    centre: std::array::from_fn(|axis| {
-                        from[axis] + (to[axis] - from[axis]) * f64::from(along)
-                    }),
-                    radius: (swell * (random.next_f64() * girth) + 1.0) / 2.0,
-                };
+            for ball in active {
+                if ball.radius < 0.0 {
+                    continue;
+                }
                 ball.mark(&mut squares, |cell| {
                     let bit = index(cell);
                     let w = bit >> 6;
@@ -324,7 +497,6 @@ impl Ore {
         if min_word > max_word {
             return false;
         }
-        let bounds = level.bounds();
         let mut placed = false;
         let words = inside.as_slice();
         for (word_offset, &bits_word) in words[min_word..=max_word].iter().enumerate() {
