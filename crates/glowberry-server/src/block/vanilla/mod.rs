@@ -8,6 +8,7 @@ mod attached;
 mod attachments;
 mod cauldron;
 pub use cauldron::{CAULDRON, CauldronExchange};
+mod composter;
 mod connecting;
 mod dripstone;
 mod end_portal;
@@ -31,11 +32,14 @@ use glowberry_data::{
     tags,
 };
 
-use glowberry_protocol::packets::block::BlockPos;
+use glowberry_protocol::{
+    item::ItemStack,
+    packets::block::{BlockHit, BlockPos},
+};
 
 use super::{
-    Actor, Behaviour, BlockWorld, ItemPlacement, Placing, Rules, behaviour::SupportShape,
-    level::flags,
+    Actor, Behaviour, BlockWorld, ItemPlacement, Placing, Rules, UseResult,
+    behaviour::SupportShape, level::flags, relative,
 };
 
 pub use super::bubble::{BUBBLE_COLUMN, COLUMN_WATER};
@@ -45,7 +49,7 @@ pub(super) use attachments::PORTAL;
 pub use connecting::*;
 #[cfg(test)]
 pub(super) use plants::FLOWER_BED;
-pub use portal::{NETHER_PORTAL, ignite};
+pub use portal::NETHER_PORTAL;
 pub use rails::RAIL;
 pub use simple::*;
 pub use tall::*;
@@ -127,9 +131,38 @@ impl Rules {
             let item = ItemId(index as u16);
             rules.register_item(item, item_placement(item, blocks.entries.len()));
         }
+        rules.register_container(id("composter"), &composter::CONTAINER);
         cauldron::register_exchanges(&mut rules);
         rules
     }
+}
+
+pub(super) fn use_tool(
+    level: &mut BlockWorld<'_>,
+    actor: &Actor<'_>,
+    item: &ItemStack,
+    hit: BlockHit,
+    state: BlockState,
+) -> Option<UseResult> {
+    if hit.face != Direction::Down
+        && tags::item::HOES.contains(item.item().0)
+        && tags::block::TURNS_INTO_FARMLAND.contains(state.block().0)
+        && level
+            .block(relative(hit.pos, Direction::Up))
+            .data()
+            .is_air()
+        && level.set_block(hit.pos, glowberry_data::block::FARMLAND, flags::DEFAULT)
+    {
+        level.play_sound(
+            Some(actor.entity_id),
+            hit.pos,
+            "minecraft:item.hoe.till",
+            1.0,
+            1.0,
+        );
+        return Some(UseResult::WoreTool);
+    }
+    portal::ignite(level, actor, item, hit)
 }
 
 /// The vanilla family a block belongs to, from its name and properties.
@@ -169,6 +202,7 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
         _ if ends("_concrete_powder") => &gravity::CONCRETE_POWDER,
         "campfire" | "soul_campfire" => &CAMPFIRE,
         "hopper" => &HOPPER,
+        "composter" => &composter::COMPOSTER,
         "repeater" | "comparator" => &DIODE,
         "rail" | "powered_rail" | "detector_rail" | "activator_rail" => &RAIL,
         "chest" | "trapped_chest" => &CHEST,

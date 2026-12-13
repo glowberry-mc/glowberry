@@ -70,8 +70,8 @@ pub enum UseResult {
     Done,
     /// A block was placed, so a survival player's stack shrinks.
     Placed,
-    /// Flint and steel or a fire charge lit a fire, which costs the item.
-    Ignited,
+    /// Using a tool costs one point of durability.
+    WoreTool,
     /// A survival player used up one of the held items.
     Consumed,
 }
@@ -109,7 +109,7 @@ pub fn use_item_on(
     if let Some(result) = (level.behaviour(state).use_item)(level, hit.pos, state, item) {
         return result;
     }
-    if let Some(result) = super::vanilla::ignite(level, actor, item, hit) {
+    if let Some(result) = super::vanilla::use_tool(level, actor, item, hit, state) {
         return result;
     }
     place(

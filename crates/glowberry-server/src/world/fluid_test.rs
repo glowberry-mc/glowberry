@@ -445,6 +445,9 @@ fn compare_trace(variable: &str, layouts: &str) {
     let rules = Rules::vanilla();
     // One folder per trace: the two tests run side by side.
     scratch_world(&variable.to_lowercase(), |world| {
+        // The probe builds outdoors. Scratch chunks start without sky light.
+        world.light.chunk_loaded(0, 0);
+        world.light.drain(&mut super::Loaded(&mut world.chunks));
         let mut changes = Changes::default();
         for case in layouts.split("case ").skip(1) {
             let mut lines = case.lines().filter(|line| {

@@ -232,6 +232,8 @@ pub enum Effect {
     /// A block broke on its own, as a torch does when its wall goes, and
     /// drops its loot with no tool.
     Drops { pos: BlockPos, state: BlockState },
+    /// An interaction produced a loose item without breaking the block.
+    DropItem { pos: BlockPos, stack: ItemStack },
     /// A player right-clicked a block that opens a container screen.
     OpenMenu { entity_id: i32, pos: BlockPos },
     ChangeHeldItem {

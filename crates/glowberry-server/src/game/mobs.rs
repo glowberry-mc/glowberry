@@ -332,6 +332,10 @@ impl Game {
         }
         self.entities.refile(slot, before);
         let mob = self.entities.mob(slot);
+        if result.landed_from > 0.5 && mob.health > 0.0 {
+            self.land_on_block(mob.bbox(), result.landed_from, false);
+        }
+        let mob = self.entities.mob(slot);
         let powder = super::effects::in_powder_snow(&self.world, mob.bbox());
         self.tick_mob_freezing(slot, powder);
         if self.tick_ice_conversion(slot, powder) {

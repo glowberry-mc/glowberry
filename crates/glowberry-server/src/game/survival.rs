@@ -733,6 +733,7 @@ impl Game {
                         trace.push(crate::world::Traced::Executed(event));
                     }
                 }
+                block::Effect::DropItem { pos, stack } => self.spawn_block_drop(pos, stack),
                 block::Effect::Drops { pos, state } => {
                     if !self
                         .world
@@ -885,6 +886,15 @@ impl Game {
             in_water || slow_falling || levitating,
         );
         if let Some(distance) = landed
+            && distance > 0.5
+            && !player.flying
+            && player.game_mode != GameMode::Spectator
+        {
+            let bounds = player.hitbox();
+            self.land_on_block(bounds, distance, true);
+        }
+        let player = &self.players[index];
+        if let Some(distance) = landed
             && !player.may_fly()
         {
             let below = BlockPos::new(
@@ -917,6 +927,34 @@ impl Game {
         {
             let boots = player.inventory.slot(8).clone();
             self.frost_walk(to, &boots);
+        }
+    }
+
+    pub(super) fn land_on_block(
+        &mut self,
+        bounds: glowberry_data::Aabb,
+        distance: f64,
+        player: bool,
+    ) {
+        let pos = BlockPos::new(
+            ((bounds.min[0] + bounds.max[0]) * 0.5).floor() as i32,
+            (bounds.min[1] - 0.000_001).floor() as i32,
+            ((bounds.min[2] + bounds.max[2]) * 0.5).floor() as i32,
+        );
+        if let Some(landed) = self.rules.behaviour(self.world.block(pos)).landed
+            && (player
+                || self
+                    .world
+                    .game_rules()
+                    .get_bool("minecraft:mob_griefing", true))
+        {
+            let volume = (0..3)
+                .map(|axis| bounds.max[axis] - bounds.min[axis])
+                .product();
+            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            landed(&mut level, pos, distance, volume);
+            let effects = level.effects;
+            self.apply_effects(effects);
         }
     }
 

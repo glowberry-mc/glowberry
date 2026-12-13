@@ -12,7 +12,7 @@ use super::{
     furnace::{self, Furnace, FurnaceKind},
 };
 use crate::{
-    block::Rules,
+    block::{BlockWorld, Rules},
     container::resolve_chest_pair,
     inventory::{max_size, same_kind},
     world::World,
@@ -59,9 +59,17 @@ impl HopperContents {
     }
 }
 
+/// A block with no inventory can still consume an item offered to a face
+/// or provide one to a hopper below. The callback commits the transfer.
+pub type PushOne = fn(&mut BlockWorld<'_>, BlockPos, Direction, &ItemStack) -> bool;
+pub type PullBelow = fn(&mut BlockWorld<'_>, BlockPos, Container) -> bool;
+
 /// Hooks for a block registered through `Rules::register_container`.
 /// The slot slice gives the order in which a machine sees that face.
 pub struct ContainerRules {
+    /// For blocks whose state represents the contents instead of slots.
+    pub push_one: Option<PushOne>,
+    pub pull_below: Option<PullBelow>,
     pub slot_count: usize,
     pub face_slots: Option<fn(Direction) -> &'static [usize]>,
     pub accepts: fn(Direction, usize, &ItemStack, &ItemStack) -> bool,
@@ -75,6 +83,8 @@ pub struct ContainerRules {
 impl ContainerRules {
     /// A container with no accessible slots still covers a hopper's pickup area.
     pub const OPAQUE: Self = Self {
+        push_one: None,
+        pull_below: None,
         slot_count: 0,
         face_slots: None,
         accepts: |_, _, _, _| true,
@@ -170,7 +180,6 @@ pub fn register_vanilla(rules: &mut Rules, block: BlockId) {
             | "minecraft:jukebox"
             | "minecraft:shelf",
         ) => &OPAQUE,
-        None if block == glowberry_data::block::COMPOSTER.block() => &OPAQUE,
         _ => return,
     };
     rules.register_container(block, definition);
@@ -181,7 +190,7 @@ pub fn register_vanilla(rules: &mut Rules, block: BlockId) {
 pub struct Container {
     first: BlockPos,
     second: Option<BlockPos>,
-    rules: &'static ContainerRules,
+    pub(crate) rules: &'static ContainerRules,
 }
 
 impl Container {

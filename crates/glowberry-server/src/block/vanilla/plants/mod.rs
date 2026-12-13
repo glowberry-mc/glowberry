@@ -71,6 +71,7 @@ macro_rules! tag {
 }
 
 mod columns;
+mod crops;
 mod faces;
 
 macro_rules! plants_on {
@@ -107,6 +108,8 @@ pub(super) fn face_name(face: Direction) -> &'static str {
 }
 
 static CROP: Behaviour = Behaviour {
+    random_tick: crops::tick,
+    use_item: crops::fertilise,
     supported: |level, pos, _| {
         tag!(SUPPORTS_CROPS, below(level, pos)) && level.brightness(pos) >= 8
     },
@@ -166,6 +169,8 @@ fn reshape_two_halves(level: &BlockWorld<'_>, change: NeighbourChange) -> BlockS
 }
 
 static PITCHER_CROP: Behaviour = Behaviour {
+    random_tick: crops::tick,
+    use_item: crops::fertilise,
     supported: |level, pos, state| {
         if upper(state) {
             lower_half(level, pos, state)

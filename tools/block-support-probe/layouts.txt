@@ -1,5 +1,4 @@
-# Each support is removed before the first tick. The rows below are the
-# construction order, including the final edit at tick 0.
+# Each row gives the tick of an edit. Edits within a tick run in file order.
 case cane 120 3 -1 2 false
 0 5 -1 5 sand
 0 5 -1 6 water
@@ -58,3 +57,13 @@ case ascending_spike 220 2 -1 1 false
 0 5 -1 5 stone
 0 5 0 5 pointed_dripstone[vertical_direction=up,waterlogged=true]
 0 5 -1 5 air
+case farmland_crops 230 1 -1 1 false
+0 2 -1 5 7 -1 5 farmland[moisture=7]
+0 2 0 5 wheat[age=7]
+0 3 0 5 carrots
+0 4 0 5 potatoes
+0 5 0 5 beetroots
+0 6 0 5 torchflower_crop
+0 7 0 5 pitcher_crop[age=3,half=lower]
+0 7 1 5 pitcher_crop[age=3,half=upper]
+1 2 -1 5 7 -1 5 dirt

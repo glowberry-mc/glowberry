@@ -11,6 +11,7 @@
 //! landed in its inventory.
 //! With `--smelt` it places and fuels a furnace, then collects an ingot and XP.
 //! With `--hopper` it checks furnace automation, dropped items and redstone locking.
+//! With `--farm` it tills and waters a plot, grows wheat and composts seeds.
 //! With `--gravity` it checks falling sand, torch drops and leaf decay.
 //! With `--suffocate` it checks in-wall damage inside stone and safety inside glass.
 //! With `--bucket` it places and collects water, then makes obsidian with lava.
@@ -59,6 +60,7 @@ mod creeper;
 mod enchant;
 mod end;
 mod enderman;
+mod farm;
 mod fortress;
 mod ghast;
 mod gravity;
@@ -114,6 +116,7 @@ async fn main() -> AppExit {
             "--bucket" => state.bucket = true,
             "--cauldron" => state.cauldron = true,
             "--plants" => state.plants = true,
+            "--farm" => state.farm = true,
             "--gravity" => state.gravity = true,
             "--suffocate" => state.suffocate = true,
             "--redstone" => state.redstone = true,
@@ -177,6 +180,7 @@ pub struct State {
     bucket: bool,
     cauldron: bool,
     plants: bool,
+    farm: bool,
     gravity: bool,
     suffocate: bool,
     suffocate_hits: suffocate::Hits,
@@ -325,6 +329,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.fortress {
         return fortress::handle(bot, event, state.fortress_hits).await;
+    }
+    if state.farm {
+        return farm::handle(bot, event).await;
     }
     if state.plants {
         return plants::handle(bot, event).await;

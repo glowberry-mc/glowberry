@@ -12,7 +12,7 @@ use crate::{
     },
 };
 
-pub use crate::bake::recipes::{CookingKind, CookingRecipe, CraftingRecipe};
+pub use crate::bake::recipes::{CookingKind, CookingRecipe, CraftingRecipe, compost_chance};
 
 pub(crate) fn crafting() -> View<CraftingRoot> {
     static CRAFTING: OnceLock<View<CraftingRoot>> = OnceLock::new();
