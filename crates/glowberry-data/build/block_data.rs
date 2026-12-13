@@ -325,10 +325,15 @@ pub fn generate(
     let mut fireproof = Vec::new();
     let mut name_keys = String::new();
     let mut name_offsets = vec![0u32];
-    // Item predicates can ask for any component. Intern identical defaults
-    // and sets of defaults so they stay in read-only data until needed.
-    let mut values = BTreeMap::new();
-    let mut rows = BTreeMap::new();
+    // Intern defaults and whole sets of defaults. Registry ids and offsets
+    // keep the loader from having to relocate a pointer for every entry.
+    let components = registry_entries(registries, "minecraft:data_component_type");
+    let mut value_ids = BTreeMap::new();
+    let mut values = Vec::new();
+    let mut json = String::new();
+    let mut row_ids = BTreeMap::new();
+    let mut rows = Vec::new();
+    let mut offsets = vec![0u32];
     let mut item_rows = Vec::new();
     out.push_str("];\nstatic ITEM_DATA: &[ItemData] = &[\n");
     for (id, item) in data.items.iter().enumerate() {
@@ -341,11 +346,25 @@ pub fn generate(
             if matches!(key.as_str(), "minecraft:item_name" | "minecraft:item_model") {
                 continue;
             }
-            let next = u16::try_from(values.len()).unwrap();
-            row.push(*values.entry((key, value.to_string())).or_insert(next));
+            let component = components[&key]["protocol_id"].as_u64().unwrap();
+            let index = value_ids
+                .entry((component, value.to_string()))
+                .or_insert_with_key(|&(id, ref text)| {
+                    let index = u16::try_from(values.len()).unwrap();
+                    let start = json.len();
+                    json.push_str(text);
+                    values.push((id, start, json.len()));
+                    index
+                });
+            row.push(*index);
         }
-        let next = u16::try_from(rows.len()).unwrap();
-        item_rows.push(*rows.entry(row).or_insert(next));
+        let index = row_ids.entry(row).or_insert_with_key(|row| {
+            let index = u16::try_from(offsets.len() - 1).unwrap();
+            rows.extend_from_slice(row);
+            offsets.push(u32::try_from(rows.len()).unwrap());
+            index
+        });
+        item_rows.push(*index);
         name_keys.push_str(&defaults.name_key);
         name_offsets.push(name_keys.len() as u32);
         if defaults.melee != (1.0, 4.0, 0, false) {
@@ -373,20 +392,31 @@ pub fn generate(
         .unwrap();
     }
     out.push_str("];\n");
-    let mut values: Vec<_> = values.into_iter().collect();
-    values.sort_unstable_by_key(|(_, id)| *id);
-    out.push_str("static COMPONENT_VALUES: &[(&str, &str)] = &[");
-    for (value, _) in values {
-        writeln!(out, "{value:?},").unwrap();
-    }
-    out.push_str("];\nstatic COMPONENT_SETS: &[&[u16]] = &[");
-    let mut rows: Vec<_> = rows.into_iter().collect();
-    rows.sort_unstable_by_key(|(_, id)| *id);
-    for (row, _) in rows {
-        writeln!(out, "&{row:?},").unwrap();
-    }
-    out.push_str("];\n");
-    writeln!(out, "static ITEM_COMPONENT_SETS: &[u16] = &{item_rows:?};").unwrap();
+    writeln!(out, "const COMPONENT_JSON: &str = {json:?};").unwrap();
+    writeln!(
+        out,
+        "static COMPONENT_VALUES: [(u32, u32, u32); {}] = {values:?};",
+        values.len()
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "static COMPONENT_SETS: [u16; {}] = {rows:?};",
+        rows.len()
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "static COMPONENT_SET_OFFSETS: [u32; {}] = {offsets:?};",
+        offsets.len()
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "static ITEM_COMPONENT_SETS: [u16; {}] = {item_rows:?};",
+        item_rows.len()
+    )
+    .unwrap();
     writeln!(out, "static FIREPROOF_ITEMS: &[u16] = &{fireproof:?};").unwrap();
     writeln!(out, "static ITEM_NAME_KEYS: &str = {name_keys:?};").unwrap();
     writeln!(out, "static ITEM_NAME_OFFSETS: &[u32] = &{name_offsets:?};").unwrap();
