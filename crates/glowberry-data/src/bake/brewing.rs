@@ -45,6 +45,9 @@ struct Inputs {
     potions: Vec<u16>,
 }
 
+/// A recipe input with no `potion_contents` takes any bottle of its item.
+pub const ANY_POTION: u16 = u16::MAX;
+
 fn potion(value: &Value) -> Option<u16> {
     StaticRegistry::get("minecraft:potion")?
         .id_of(&ns(value.as_str()?))?
@@ -52,19 +55,24 @@ fn potion(value: &Value) -> Option<u16> {
         .ok()
 }
 
+fn potions(value: &Value) -> Option<Vec<u16>> {
+    match value {
+        Value::String(name) if name.starts_with('#') => {
+            let tag = crate::TagKey::lookup("minecraft:potion", &ns(&name[1..]))?;
+            Some(tag.ids().to_vec())
+        }
+        Value::Array(values) => values.iter().map(potion).collect(),
+        value => Some(vec![potion(value)?]),
+    }
+}
+
+// Vanilla ignores keys it doesn't read, so packs may carry comments and
+// other extras; only a missing or unknown id rejects the recipe.
 fn inputs(doc: &Value) -> Option<Inputs> {
     let input = &doc["input"];
-    let contents = &input["potion_contents"];
-    // A predicate we cannot check must not silently become a broader recipe.
-    if input.as_object()?.len() != 2
-        || contents.as_object()?.len() != 1
-        || doc["reagent"].as_object()?.len() != 1
-    {
-        return None;
-    }
-    let potions = match &contents["potions"] {
-        Value::Array(values) => values.iter().map(potion).collect::<Option<_>>()?,
-        value => vec![potion(value)?],
+    let potions = match input.get("potion_contents") {
+        None => vec![ANY_POTION],
+        Some(contents) => potions(contents.get("potions")?)?,
     };
     Some(Inputs {
         reagents: ingredient_items(&doc["reagent"]["item"])?,
@@ -224,10 +232,11 @@ pub enum Product {
     Stack(&'static [u8]),
 }
 
-pub fn brew(reagent: ItemId, bottle: ItemId, potion: u16) -> Option<Product> {
+/// `potion` is the bottle's base potion, if it has one.
+pub fn brew(reagent: ItemId, bottle: ItemId, potion: Option<u16>) -> Option<Product> {
     let recipe = candidates(reagent)
         .iter()
-        .find(|r| r.bottle == bottle && r.potion == potion)?;
+        .find(|r| r.bottle == bottle && (r.potion == ANY_POTION || Some(r.potion) == potion))?;
     Some(if recipe.stack == 0 {
         Product::Bottle(recipe.result, recipe.contents)
     } else {
