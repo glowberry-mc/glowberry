@@ -2,7 +2,7 @@
 use std::path::Path;
 
 use glowberry_data::recipe_book::{BookDisplay, book_recipe, book_recipe_at};
-use glowberry_nbt::{Limits, read_gzip_file, write_gzip_file};
+use glowberry_nbt::{Limits, read_gzip_file};
 use glowberry_protocol::{
     Reader,
     item::{ComponentPatch, StackCodec},
@@ -10,7 +10,12 @@ use glowberry_protocol::{
 };
 
 use super::*;
-use crate::container::{BlockEntityStore, ContainerKind, OpenContainer};
+use crate::{
+    config::{Config, LevelType},
+    container::{ContainerKind, OpenContainer},
+    crafting::maps,
+    world::World,
+};
 
 fn bytes(hex: &str) -> Vec<u8> {
     (0..hex.len())
@@ -66,20 +71,6 @@ fn check(stack: &ItemStack, expected: &str, line: usize) {
     }
 }
 
-struct Store(tempfile::TempDir);
-
-impl BlockEntityStore for Store {
-    fn map_world(&self) -> Option<&Path> {
-        Some(self.0.path())
-    }
-    fn storage_slot(&self, _: BlockPos, _: usize) -> &ItemStack {
-        unreachable!()
-    }
-    fn set_storage_slot(&mut self, _: BlockPos, _: usize, _: ItemStack) {
-        unreachable!()
-    }
-}
-
 fn map(path: &Path) -> glowberry_nbt::Tag {
     read_gzip_file(path, Limits::network()).unwrap().1
 }
@@ -90,24 +81,20 @@ fn special_crafting_matches_vanilla() {
         return;
     };
     let file = Path::new(&file);
-    let mut store = Store(tempfile::tempdir().unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let config = Config {
+        world: dir.path().to_owned(),
+        level_type: LevelType::Flat,
+        ..Config::default()
+    };
     let source = file
         .parent()
         .unwrap()
         .join("worlds/workstations/data/minecraft/maps");
-    let maps = store.0.path().join("data/minecraft/maps");
+    let maps = dir.path().join("data/minecraft/maps");
     std::fs::create_dir_all(&maps).unwrap();
-    // Start with just the three source maps. The counter skips existing files.
-    for name in ["0.dat", "2.dat", "5.dat"] {
-        std::fs::copy(source.join(name), maps.join(name)).unwrap();
-    }
-    let mut last = map(&source.join("last_id.dat"));
-    last.as_compound_mut()
-        .unwrap()
-        .compound_mut("data")
-        .unwrap()
-        .insert("map", 0);
-    write_gzip_file(maps.join("last_id.dat"), "", &last).unwrap();
+    std::fs::copy(source.join("0.dat"), maps.join("0.dat")).unwrap();
+    let mut store = World::open(&config).unwrap();
 
     let mut counts = [0; 4];
     for (i, row) in std::fs::read_to_string(file).unwrap().lines().enumerate() {
@@ -176,7 +163,7 @@ fn special_crafting_matches_vanilla() {
                         unreachable!()
                     };
                     cells(after, grid);
-                    check(result, output, line);
+                    check(result.as_ref().unwrap(), output, line);
                     placed
                 };
                 assert_eq!(
@@ -226,9 +213,26 @@ fn special_crafting_matches_vanilla() {
                     for (slot, item) in grid.iter_mut().zip(inputs) {
                         *slot = item;
                     }
-                    *result =
-                        crate::crafting::maps::preview(store.map_world(), grid, inv.recipe_book());
-                    check(result, output, line);
+                    // Vanilla creates maps 2 and 5 between crafts. Reopen with
+                    // each new source and the counter from the preceding craft.
+                    if let Some(id @ (2 | 5)) = maps::id(&grid[4]) {
+                        let name = format!("{id}.dat");
+                        if !maps.join(&name).exists() {
+                            store.shutdown();
+                            std::fs::copy(source.join(&name), maps.join(&name)).unwrap();
+                            store = World::open(&config).unwrap();
+                        }
+                    }
+                    *result = maps::preview(Some(store.maps()), grid, inv.recipe_book());
+                    if result.is_none() {
+                        store.flush_save().recv().unwrap();
+                        store.tick();
+                        table.refresh_map(&inv, &mut store);
+                    }
+                    let ContainerKind::CraftingTable { result, .. } = &table.kind else {
+                        unreachable!()
+                    };
+                    check(result.as_ref().unwrap(), output, line);
                     click.container_id = 1;
                     assert!(table.click(&mut inv, &mut store, &click, &mut |_| {}).0);
                     let ContainerKind::CraftingTable { grid, .. } = &table.kind else {
@@ -250,6 +254,7 @@ fn special_crafting_matches_vanilla() {
             _ => panic!("bad trace row {row}"),
         }
     }
+    store.shutdown();
     assert_eq!(counts, [64, 21, 396, 298]);
     for name in ["1.dat", "3.dat", "4.dat", "6.dat", "last_id.dat"] {
         assert_eq!(map(&maps.join(name)), map(&source.join(name)), "{name}");

@@ -139,8 +139,35 @@ impl Files {
         );
     }
 
+    fn last_map_id(&self) -> Result<i32, String> {
+        let dir = maps::DIRECTORY;
+        let counter = self
+            .data(&format!("{dir}/last_id.dat"))?
+            .and_then(|data| data.int("map"))
+            .unwrap_or(-1);
+        let prefix = format!("{dir}/");
+        Ok(self
+            .store()
+            .files
+            .keys()
+            .filter_map(|path| maps::file_id(path.strip_prefix(&prefix)?))
+            .fold(counter, i32::max))
+    }
+
+    pub(super) fn map_header(&self, id: i32) -> Option<maps::Header> {
+        let data = self.data(&format!("{}/{id}.dat", maps::DIRECTORY)).ok()??;
+        maps::Header::decode(&data)
+    }
+
     pub(super) fn save_level(&self, file: LevelFile) {
         match file {
+            LevelFile::Maps(save) => {
+                let dir = maps::DIRECTORY;
+                for id in save.first..=save.last {
+                    self.write_data(&format!("{dir}/{id}.dat"), save.data());
+                }
+                self.write_data(&format!("{dir}/last_id.dat"), save.counter());
+            }
             LevelFile::Level(level) => {
                 self.write("level.dat", Compound::new().with("Data", level.data))
             }
@@ -406,6 +433,10 @@ impl World {
             rain_level,
             thunder_level,
             players_read: Vec::new(),
+            maps: Maps::new(
+                self.io.files().expect("inline IO").last_map_id()?,
+                self.io.requests(),
+            ),
             files: self.io.requests(),
             #[cfg(not(target_arch = "wasm32"))]
             _lock: None,

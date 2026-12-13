@@ -15,9 +15,9 @@
 //! once reads back the save their leaving queued. They are small enough to
 //! read and write as soon as they are asked for.
 //!
-//! The level's own files (`level.dat`, the game rules, the clocks and the
-//! weather) are only ever written by the overworld's IO thread, in the order
-//! the game thread sent them: a command, an autosave and the shutdown can't
+//! Only the overworld's IO thread writes the level's files (`level.dat`,
+//! game rules, clocks, weather and maps). It writes them in the order the
+//! game thread sent them, so a command, an autosave and the shutdown can't
 //! overtake one another, and no two writers share a temporary file. Each
 //! dimension's list of portal blocks is written by its own IO thread in the
 //! same way.
@@ -61,6 +61,7 @@ use super::{
     entity_storage::{EntityRead, EntityStorage, EntityWrite},
     flat::FlatGenerator,
     generation::{Done, Pool, Terrain},
+    maps,
     pipeline::{Pipeline, Stage, Stored},
     storage::{self, Status},
     timing,
@@ -139,6 +140,7 @@ pub enum Request {
     },
     SaveEntities(ChunkPos, Box<EntityWrite>),
     File(LevelFile),
+    LoadMap(i32),
     /// The dimension's portal blocks, as `portals.dat` should hold them.
     SavePortals(Vec<i32>),
     /// Reads a player's file for the connection `conn`.
@@ -184,6 +186,7 @@ pub enum LevelFile {
     GameRules(Box<GameRules>),
     Clocks(Box<WorldClocks>),
     Weather(WeatherData),
+    Maps(Box<maps::MapSave>),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -192,6 +195,7 @@ impl LevelFile {
     /// place, which takes tens of milliseconds: never on the game thread.
     fn write(&self, world: &Path) -> bool {
         let (name, written) = match self {
+            Self::Maps(maps) => ("maps", maps.write(world)),
             Self::Level(level) => ("level.dat", level.write(world)),
             Self::GameRules(rules) => ("game_rules.dat", rules.write(world)),
             Self::Clocks(clocks) => ("world_clocks.dat", clocks.write(world)),
@@ -351,6 +355,7 @@ pub enum Loaded {
     /// Allows the game to ask again if the chunk comes back into view.
     Cancelled(ChunkPos),
     Player(PlayerRead),
+    Map(i32, Option<maps::Header>),
 }
 
 /// A player's file as read for a joining connection.
@@ -929,6 +934,12 @@ impl Worker {
                 self.failed |= !super::portals::write(&self.world, self.dimension, blocks);
             }
             #[cfg(not(target_arch = "wasm32"))]
+            Request::LoadMap(id) => {
+                let _ = self
+                    .loaded
+                    .send(Loaded::Map(id, maps::read(&self.world, id)));
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             Request::LoadPlayer { conn, uuid } => {
                 let data = PlayerData::read(&self.world, uuid).map_err(|e| e.to_string());
                 let rest = Rest::read(&self.world, uuid);
@@ -949,6 +960,7 @@ impl Worker {
             }
             #[cfg(target_arch = "wasm32")]
             Request::File(_)
+            | Request::LoadMap(_)
             | Request::SavePortals(_)
             | Request::LoadPlayer { .. }
             | Request::SavePlayer { .. } => {

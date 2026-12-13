@@ -2277,7 +2277,7 @@ impl Game {
         // Then each player's own bookkeeping: acks, recipe unlocks and
         // inventory changes. Unlocks go out before the slots that caused
         // them, as vanilla's slot listener runs first.
-        let world = &self.world;
+        let world = &mut self.world;
         for player in &mut self.players {
             if let Some(sequence) = player.ack.take() {
                 player.send(&BlockChangedAck(sequence));
@@ -2295,6 +2295,7 @@ impl Game {
             inventory.check_unlocks();
             inventory.recipe_book_mut().flush(&mut Player::sink(out));
             if let Some(container) = open_container.as_mut() {
+                container.refresh_map(inventory, world);
                 container.send_changes(inventory, world, &mut Player::sink(out));
             } else {
                 inventory.send_changes(&mut Player::sink(out));

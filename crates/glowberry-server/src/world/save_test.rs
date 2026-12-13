@@ -1203,3 +1203,92 @@ fn light_that_only_looks_across_a_border_copies_nothing_there() {
     world.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn map_previews_and_takes_use_the_overworld_queue() {
+    use crate::{
+        container::{ContainerKind, OpenContainer},
+        crafting::maps,
+        inventory::Inventory,
+    };
+    use glowberry_nbt::{Compound, Tag, write_gzip_file};
+    use glowberry_protocol::{
+        item::HashedStack,
+        packets::inventory::{ContainerClick, ContainerInput},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join(super::maps::DIRECTORY);
+    fs::create_dir_all(&folder).unwrap();
+    let data = Compound::new()
+        .with("dimension", "minecraft:overworld")
+        .with("xCenter", 0)
+        .with("zCenter", 0);
+    let root = Tag::compound(Compound::new().with("data", data));
+    write_gzip_file(folder.join("7.dat"), "", &root).unwrap();
+    let mut world = World::open(&flat(dir.path())).unwrap();
+    let mut nether = world.open_dimension(Dimension::Nether);
+    let mut inv = Inventory::new();
+    inv.set_creative_mode(true);
+    let mut table = OpenContainer::open_crafting_table(1, here(ORIGIN), &inv, &nether, &mut |_| {});
+    let ContainerKind::CraftingTable { grid, .. } = &mut table.kind else {
+        unreachable!()
+    };
+    grid.fill(ItemStack::new(ItemId::from_name("paper").unwrap(), 1, None));
+    grid[4] = ItemStack::EMPTY;
+    table.carried = ItemStack::from_nbt(
+        &Compound::new()
+            .with("id", "minecraft:filled_map")
+            .with("count", 1)
+            .with("components", Compound::new().with("minecraft:map_id", 7)),
+    )
+    .unwrap();
+    let click = |table: &mut OpenContainer, inv: &mut Inventory, world: &mut World, slot, input| {
+        let click = ContainerClick {
+            container_id: 1,
+            state_id: table.sync.state_id,
+            slot,
+            input,
+            button: 0,
+            changed_slots: Default::default(),
+            carried_item: HashedStack::Empty,
+        };
+        assert!(table.click(inv, world, &click, &mut |_| {}).0);
+    };
+    let resume = world.io.pause();
+    world.hand_over(&mut nether);
+    click(&mut table, &mut inv, &mut nether, 5, ContainerInput::Pickup);
+    assert!(matches!(
+        table.kind,
+        ContainerKind::CraftingTable { result: None, .. }
+    ));
+    nether.hand_over(&mut world);
+    drop(resume);
+    world.flush_save().recv().unwrap();
+    world.tick();
+
+    let resume = world.io.pause();
+    world.hand_over(&mut nether);
+    table.refresh_map(&inv, &mut nether);
+    let mut packets = Vec::new();
+    table.send_changes(&inv, &nether, &mut |packet| packets.push(packet));
+    assert_eq!(packets.len(), 1);
+    // A partial creative copy cannot merge with the newly allocated id.
+    click(&mut table, &mut inv, &mut nether, 0, ContainerInput::Clone);
+    assert_eq!(maps::id(&table.carried), Some(7));
+    table.carried = table.carried.with_count(1);
+    click(&mut table, &mut inv, &mut nether, 0, ContainerInput::Pickup);
+    assert_eq!(table.carried.count(), 1);
+    table.carried = ItemStack::EMPTY;
+    click(&mut table, &mut inv, &mut nether, 0, ContainerInput::Pickup);
+    assert_eq!(maps::id(&table.carried), Some(8));
+    assert_eq!(nether.maps().extend(8, false), Some(9));
+    assert!(!folder.join("8.dat").exists());
+    nether.hand_over(&mut world);
+    drop(resume);
+    world.flush_save().recv().unwrap();
+    assert!(folder.join("8.dat").exists() && folder.join("9.dat").exists());
+    assert!(folder.join("last_id.dat").exists());
+    nether.shutdown();
+    world.shutdown();
+}
