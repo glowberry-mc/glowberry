@@ -48,7 +48,7 @@ pub use attached::*;
 pub(super) use attachments::PORTAL;
 pub use connecting::*;
 #[cfg(test)]
-pub(super) use plants::{BUSH, FLOWER_BED};
+pub(super) use plants::{BUSH, FLOWER_BED, SAPLING};
 pub use portal::NETHER_PORTAL;
 pub use rails::RAIL;
 pub use simple::*;
@@ -260,6 +260,7 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
         {
             &DOUBLE_PLANT
         }
+        _ if ends("_sapling") => &plants::SAPLING,
         _ if is_small_plant(name) => &VEGETATION,
         // Logs, pillars and chains: only an axis, and perhaps water.
         _ if state.get(AXIS).is_some() && only_properties(block, &["axis", "waterlogged"]) => {
@@ -386,7 +387,7 @@ fn forced_solid(name: &str) -> Option<bool> {
     }
 }
 
-/// Flowers, saplings, grass and bushes: the plain plants,
+/// Flowers, grass and bushes: the plain plants,
 /// which need a vegetation-supporting block below.
 fn is_small_plant(name: &str) -> bool {
     matches!(
@@ -412,7 +413,7 @@ fn is_small_plant(name: &str) -> bool {
             | "bush"
             | "firefly_bush"
             | "red_shrub"
-    ) || name.ends_with("_sapling") && name != "mangrove_propagule"
+    )
 }
 
 fn only_properties(block: BlockId, allowed: &[&str]) -> bool {

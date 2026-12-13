@@ -36,6 +36,7 @@ const VINE_TIP_AGES: i32 = 3;
 /// shroomlights in it. A crimson hat trails weeping vines.
 #[derive(Debug)]
 pub struct HugeFungus {
+    planted: bool,
     base: BlockId,
     stem: BlockState,
     hat: BlockState,
@@ -69,19 +70,16 @@ const EDGE: HatOdds = HatOdds {
 };
 
 impl HugeFungus {
-    /// `None` for the fungi players grow, which generation never places.
-    pub fn parse(json: &Value) -> Option<Self> {
-        if json["planted"].as_bool().unwrap_or(false) {
-            return None;
-        }
+    pub fn parse(json: &Value) -> Self {
         let state = |key: &str| crate::block::state(&json[key]);
-        Some(Self {
+        Self {
+            planted: json["planted"].as_bool().unwrap_or(false),
             base: state("valid_base_block").block(),
             stem: state("stem_state"),
             hat: state("hat_state"),
             decor: state("decor_state"),
             replaceable: BlockPredicate::parse(&json["replaceable_blocks"]),
-        })
+        }
     }
 
     pub fn place(
@@ -98,11 +96,12 @@ impl HugeFungus {
         if random.below(TALL_ODDS) == 0 {
             height *= 2;
         }
-        // One that would reach the top layer the generator fills isn't grown.
-        if y + height >= level.generation().max_y {
+        // A planted fungus can grow above the generator's ceiling. It
+        // always has a single stem, without spending a draw on its width.
+        if !self.planted && y + height >= level.generation().max_y {
             return false;
         }
-        let wide = random.next_f32() < WIDE_CHANCE;
+        let wide = !self.planted && random.next_f32() < WIDE_CHANCE;
         level.set_block(x, y, z, block::AIR);
         self.grow_stem(level, random, origin, height, wide);
         self.grow_hat(level, random, origin, height, wide);

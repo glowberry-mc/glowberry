@@ -12,6 +12,7 @@
 //! With `--smelt` it places and fuels a furnace, then collects an ingot and XP.
 //! With `--hopper` it checks furnace automation, dropped items and redstone locking.
 //! With `--farm` it tills and waters a plot, grows wheat and composts seeds.
+//! With `--trees` it grows an oak, a 2x2 spruce and a huge crimson fungus.
 //! With `--growth` it grows a pumpkin and picks sweet and glow berries.
 //! With `--gravity` it checks falling sand, torch drops and leaf decay.
 //! With `--suffocate` it checks in-wall damage inside stone and safety inside glass.
@@ -117,8 +118,9 @@ async fn main() -> AppExit {
             "--bucket" => state.bucket = true,
             "--cauldron" => state.cauldron = true,
             "--plants" => state.plants = true,
-            "--farm" => state.farm = true,
-            "--growth" => state.growth = true,
+            "--farm" => state.farm = Some(farm::Mode::Farm),
+            "--growth" => state.farm = Some(farm::Mode::Growth),
+            "--trees" => state.farm = Some(farm::Mode::Trees),
             "--gravity" => state.gravity = true,
             "--suffocate" => state.suffocate = true,
             "--redstone" => state.redstone = true,
@@ -182,8 +184,7 @@ pub struct State {
     bucket: bool,
     cauldron: bool,
     plants: bool,
-    farm: bool,
-    growth: bool,
+    farm: Option<farm::Mode>,
     gravity: bool,
     suffocate: bool,
     suffocate_hits: suffocate::Hits,
@@ -333,8 +334,8 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     if state.fortress {
         return fortress::handle(bot, event, state.fortress_hits).await;
     }
-    if state.farm || state.growth {
-        return farm::handle(bot, event, state.growth).await;
+    if let Some(mode) = state.farm {
+        return farm::handle(bot, event, mode).await;
     }
     if state.plants {
         return plants::handle(bot, event).await;

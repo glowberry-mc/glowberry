@@ -103,6 +103,16 @@ pub trait FeatureWorld {
     fn bounds(&self) -> Bounds {
         OVERWORLD
     }
+    /// Live trees let registered block rules handle both sides of an
+    /// exposed face. Decoration uses the feature's own shape pass.
+    fn tree_edge(
+        &mut self,
+        _inside: [i32; 3],
+        _outside: [i32; 3],
+        _face: crate::block::Direction,
+    ) -> bool {
+        false
+    }
     /// The heights the dimension's generator fills, which vertical anchors
     /// such as `below_top` measure from. The Nether's stop half way up.
     fn generation(&self) -> Bounds {
