@@ -1,7 +1,16 @@
 diff --git a/azalea-protocol/src/packets/common/c_commands.rs b/azalea-protocol/src/packets/common/c_commands.rs
-index bb7cc0e7..614d3d24 100644
+index bb7cc0e7..90dd925a 100644
 --- a/azalea-protocol/src/packets/common/c_commands.rs
 +++ b/azalea-protocol/src/packets/common/c_commands.rs
+@@ -4,7 +4,7 @@ use azalea_buf::{AzBuf, AzBufVar, BufReadError, impl_azbuf_bitset};
+ use azalea_codec::Codec;
+ use azalea_core::{bitset::FixedBitSet, identifier::Identifier};
+ use azalea_protocol_macros::ClientboundGamePacket;
+-use azalea_registry::builtin::{CommandArgumentKind, CommandSuggestionKind};
++use azalea_registry::builtin::{CommandArgumentKind, CommandSuggestionKind, ContextKeySet};
+ use tracing::warn;
+
+ use crate::common::min_max_bounds::MinMaxBounds;
 @@ -172,19 +172,6 @@ struct ArgumentNodeStubWithoutSuggestion {
      argument: CommandArgument,
  }
@@ -22,6 +31,17 @@ index bb7cc0e7..614d3d24 100644
  // see ArgumentTypeInfos.java
  /// A [CommandArgumentKind] with data attached to it.
  #[derive(AzBuf, Clone, Debug, PartialEq, Codec)]
+@@ -198,8 +185,8 @@ pub enum CommandArgument {
+     Bool,
+     ColumnPos,
+     Component,
+-    ContextFloatProvider,
+-    ContextIntProvider,
++    ContextFloatProvider { context: ContextKeySet },
++    ContextIntProvider { context: ContextKeySet },
+     Dialog,
+     Dimension,
+     Double(MinMaxBounds<f64>),
 @@ -211,6 +198,7 @@ pub enum CommandArgument {
      Function,
      GameProfile,
@@ -30,6 +50,19 @@ index bb7cc0e7..614d3d24 100644
      Heightmap,
      HexColor,
      IntRange,
+@@ -220,9 +208,9 @@ pub enum CommandArgument {
+     ItemSlots,
+     ItemStack,
+     Long(MinMaxBounds<i64>),
+-    LootModifier,
+-    LootPredicate,
+-    LootTable,
++    LootModifier { context: ContextKeySet },
++    LootPredicate { context: ContextKeySet },
++    LootTable { context: ContextKeySet },
+     Message,
+     NbtCompoundTag,
+     NbtPath,
 @@ -232,6 +220,7 @@ pub enum CommandArgument {
      Operation,
      Particle,
@@ -38,14 +71,16 @@ index bb7cc0e7..614d3d24 100644
      Resource {
          registry_key: Identifier,
      },
-@@ -248,10 +237,6 @@ pub enum CommandArgument {
+@@ -247,11 +236,7 @@ pub enum CommandArgument {
+         allows_multiple: bool,
      },
      ScoreboardSlot,
-     SlotSource,
+-    SlotSource,
 -    String {
 -        #[codec(rename = "type")]
 -        kind: StringArgument,
 -    },
++    SlotSource { context: ContextKeySet },
      Style,
      SwingAnimation,
      Swizzle,
@@ -58,8 +93,9 @@ index bb7cc0e7..614d3d24 100644
 -    },
 +    Time { min: Option<i32> },
      Uuid,
-     Vec2,
+-    Vec2,
 -    Vec3,
++    Vec2 { auto_center: bool },
 +    Vec3 { auto_center: bool },
 +    Word,
  }
