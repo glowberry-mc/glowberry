@@ -608,6 +608,15 @@ impl Rule {
         }
     }
 
+    /// Whether evaluating this rule reads `Column::secondary`.
+    pub(crate) fn uses_secondary(&self) -> bool {
+        match self {
+            Rule::Block(_) | Rule::Bandlands | Rule::OreVein(_) => false,
+            Rule::Sequence(rules) => rules.iter().any(Rule::uses_secondary),
+            Rule::If(cond, inner) => cond.uses_secondary() || inner.uses_secondary(),
+        }
+    }
+
     /// Maximum `stone_below` depth this rule can distinguish: `Some(0)` if
     /// `stone_below` is never read, `Some(1)` if only `stone_below <= 1`
     /// (`on_ceiling`) is tested, or `None` if arbitrary depth is needed.
@@ -1029,6 +1038,16 @@ impl Condition {
             | Condition::Steep
             | Condition::Hole
             | Condition::AbovePreliminarySurface => false,
+        }
+    }
+
+    fn uses_secondary(&self) -> bool {
+        match self {
+            Condition::StoneDepth {
+                secondary_range, ..
+            } => *secondary_range != 0,
+            Condition::Not(inner) => inner.uses_secondary(),
+            _ => false,
         }
     }
 
