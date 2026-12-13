@@ -896,6 +896,9 @@ impl<T: Entry> Container<T> {
     /// Visits the compacted disk palette and packed words without cloning
     /// `words` when the in-memory container is already compacted.
     pub fn for_disk<R>(&self, f: impl FnOnce(&[T], Option<&[u64]>) -> R) -> R {
+        const REPEAT_4: u64 = 0x1111_1111_1111_1111;
+        const REPEAT_5: u64 = 0x0084_2108_4210_8421;
+
         let packed = match self {
             Self::Uniform(entry) => return f(&[*entry], None),
             Self::Packed(packed) => packed,
@@ -909,15 +912,12 @@ impl<T: Entry> Container<T> {
         }
         let mut palette = smallvec::SmallVec::<[T; 32]>::new();
         let mut remap = [u16::MAX; 1 << MAX_LOCAL_BITS];
-        let mut indices = [0u16; ENTRIES];
         let mut in_order = true;
         let mut early_unchanged = false;
         let orig_len = packed.palette.len();
-        let mut map_index = |index: usize| -> (u16, bool) {
-            let mapped = remap[index];
-            if mapped != u16::MAX {
-                return (mapped, false);
-            }
+        let can_keep_words = disk_bits(orig_len, T::MIN_BITS) == packed.bits;
+
+        let mut register = |remap: &mut [u16; 1 << MAX_LOCAL_BITS], index: usize| -> bool {
             let entry = packed.palette[index];
             let compacted = palette
                 .iter()
@@ -930,37 +930,62 @@ impl<T: Entry> Container<T> {
             if usize::from(compacted) != index {
                 in_order = false;
             }
-            let done = in_order
-                && palette.len() == orig_len
-                && disk_bits(orig_len, T::MIN_BITS) == packed.bits;
-            (compacted, done)
+            in_order && can_keep_words && palette.len() == orig_len
         };
+
+        // Pass 1: discover first-appearance palette order without unpacking
+        // into a full index buffer, skipping uniform 4-bit and 5-bit words.
         if packed.bits == 4 {
-            'outer4: for (w_idx, &word) in packed.words.iter().enumerate() {
-                let base = w_idx * 16;
-                let mut w = word;
-                for i in 0..16 {
-                    let (mapped, done) = map_index((w & 0xF) as usize);
-                    if done {
+            'scan4: for &word in &packed.words {
+                let n0 = word & 0xF;
+                if word == n0.wrapping_mul(REPEAT_4) {
+                    let idx = n0 as usize;
+                    if remap[idx] == u16::MAX && register(&mut remap, idx) {
                         early_unchanged = true;
-                        break 'outer4;
+                        break 'scan4;
                     }
-                    indices[base + i] = mapped;
+                    continue;
+                }
+                let mut w = word;
+                for _ in 0..16 {
+                    let idx = (w & 0xF) as usize;
+                    if remap[idx] == u16::MAX && register(&mut remap, idx) {
+                        early_unchanged = true;
+                        break 'scan4;
+                    }
                     w >>= 4;
                 }
             }
         } else if packed.bits == 5 {
-            'outer5: for (w_idx, &word) in packed.words.iter().enumerate() {
-                let base = w_idx * 12;
-                let end = (base + 12).min(ENTRIES);
-                let mut w = word;
-                for slot in &mut indices[base..end] {
-                    let (mapped, done) = map_index((w & 0x1F) as usize);
-                    if done {
+            let full_words = ENTRIES / 12;
+            'scan5: for &word in &packed.words[..full_words] {
+                let n0 = word & 0x1F;
+                if word == n0.wrapping_mul(REPEAT_5) {
+                    let idx = n0 as usize;
+                    if remap[idx] == u16::MAX && register(&mut remap, idx) {
                         early_unchanged = true;
-                        break 'outer5;
+                        break 'scan5;
                     }
-                    *slot = mapped;
+                    continue;
+                }
+                let mut w = word;
+                for _ in 0..12 {
+                    let idx = (w & 0x1F) as usize;
+                    if remap[idx] == u16::MAX && register(&mut remap, idx) {
+                        early_unchanged = true;
+                        break 'scan5;
+                    }
+                    w >>= 5;
+                }
+            }
+            if !early_unchanged {
+                let mut w = packed.words[full_words];
+                for _ in 0..(ENTRIES - full_words * 12) {
+                    let idx = (w & 0x1F) as usize;
+                    if remap[idx] == u16::MAX && register(&mut remap, idx) {
+                        early_unchanged = true;
+                        break;
+                    }
                     w >>= 5;
                 }
             }
@@ -969,35 +994,109 @@ impl<T: Entry> Container<T> {
             let mask = (1u64 << bits) - 1;
             let per_word = 64 / bits;
             let mut pos = 0usize;
-            'outer: for &word in &packed.words {
+            'scan: for &word in &packed.words {
                 let mut w = word;
                 let end = (pos + per_word).min(ENTRIES);
                 while pos < end {
-                    let (mapped, done) = map_index((w & mask) as usize);
-                    if done {
+                    let idx = (w & mask) as usize;
+                    if remap[idx] == u16::MAX && register(&mut remap, idx) {
                         early_unchanged = true;
-                        break 'outer;
+                        break 'scan;
                     }
-                    indices[pos] = mapped;
                     w >>= bits;
                     pos += 1;
                 }
             }
         }
+
         if early_unchanged {
             return f(&palette, Some(&packed.words));
         }
         let bits = disk_bits(palette.len(), T::MIN_BITS);
         if bits == 0 {
-            f(&palette, None)
-        } else if bits == packed.bits && palette.as_slice() == packed.palette.as_slice() {
-            f(&palette, Some(&packed.words))
-        } else {
-            // Local palettes have at most 256 entries (<= 8 bits, <= 512 words).
-            let mut words = [0u64; 512];
-            let len = pack_slice_into(&indices, bits, &mut words);
-            f(&palette, Some(&words[..len]))
+            return f(&palette, None);
         }
+        if bits == packed.bits && palette.as_slice() == packed.palette.as_slice() {
+            return f(&palette, Some(&packed.words));
+        }
+
+        // Pass 2: remap directly word-to-word when width stays 4 or 5 bits.
+        if packed.bits == 4 && bits == 4 {
+            let mut words = [0u64; ENTRIES / 16];
+            for (dst, &word) in words.iter_mut().zip(&packed.words) {
+                let n0 = word & 0xF;
+                if word == n0.wrapping_mul(REPEAT_4) {
+                    *dst = u64::from(remap[n0 as usize]).wrapping_mul(REPEAT_4);
+                    continue;
+                }
+                *dst = u64::from(remap[(word & 0xF) as usize])
+                    | (u64::from(remap[((word >> 4) & 0xF) as usize]) << 4)
+                    | (u64::from(remap[((word >> 8) & 0xF) as usize]) << 8)
+                    | (u64::from(remap[((word >> 12) & 0xF) as usize]) << 12)
+                    | (u64::from(remap[((word >> 16) & 0xF) as usize]) << 16)
+                    | (u64::from(remap[((word >> 20) & 0xF) as usize]) << 20)
+                    | (u64::from(remap[((word >> 24) & 0xF) as usize]) << 24)
+                    | (u64::from(remap[((word >> 28) & 0xF) as usize]) << 28)
+                    | (u64::from(remap[((word >> 32) & 0xF) as usize]) << 32)
+                    | (u64::from(remap[((word >> 36) & 0xF) as usize]) << 36)
+                    | (u64::from(remap[((word >> 40) & 0xF) as usize]) << 40)
+                    | (u64::from(remap[((word >> 44) & 0xF) as usize]) << 44)
+                    | (u64::from(remap[((word >> 48) & 0xF) as usize]) << 48)
+                    | (u64::from(remap[((word >> 52) & 0xF) as usize]) << 52)
+                    | (u64::from(remap[((word >> 56) & 0xF) as usize]) << 56)
+                    | (u64::from(remap[((word >> 60) & 0xF) as usize]) << 60);
+            }
+            return f(&palette, Some(&words));
+        }
+        if packed.bits == 5 && bits == 5 {
+            const FULL_5: usize = ENTRIES / 12;
+            let mut words = [0u64; FULL_5 + 1];
+            for (dst, &word) in words[..FULL_5].iter_mut().zip(&packed.words[..FULL_5]) {
+                let n0 = word & 0x1F;
+                if word == n0.wrapping_mul(REPEAT_5) {
+                    *dst = u64::from(remap[n0 as usize]).wrapping_mul(REPEAT_5);
+                    continue;
+                }
+                *dst = u64::from(remap[(word & 0x1F) as usize])
+                    | (u64::from(remap[((word >> 5) & 0x1F) as usize]) << 5)
+                    | (u64::from(remap[((word >> 10) & 0x1F) as usize]) << 10)
+                    | (u64::from(remap[((word >> 15) & 0x1F) as usize]) << 15)
+                    | (u64::from(remap[((word >> 20) & 0x1F) as usize]) << 20)
+                    | (u64::from(remap[((word >> 25) & 0x1F) as usize]) << 25)
+                    | (u64::from(remap[((word >> 30) & 0x1F) as usize]) << 30)
+                    | (u64::from(remap[((word >> 35) & 0x1F) as usize]) << 35)
+                    | (u64::from(remap[((word >> 40) & 0x1F) as usize]) << 40)
+                    | (u64::from(remap[((word >> 45) & 0x1F) as usize]) << 45)
+                    | (u64::from(remap[((word >> 50) & 0x1F) as usize]) << 50)
+                    | (u64::from(remap[((word >> 55) & 0x1F) as usize]) << 55);
+            }
+            let tail = packed.words[FULL_5];
+            words[FULL_5] = u64::from(remap[(tail & 0x1F) as usize])
+                | (u64::from(remap[((tail >> 5) & 0x1F) as usize]) << 5)
+                | (u64::from(remap[((tail >> 10) & 0x1F) as usize]) << 10)
+                | (u64::from(remap[((tail >> 15) & 0x1F) as usize]) << 15);
+            return f(&palette, Some(&words));
+        }
+
+        // Width changed or rare width (1..=3, 6..=8): unpack through remap and repack.
+        let mut indices = [0u16; ENTRIES];
+        let in_bits = usize::from(packed.bits);
+        let mask = (1u64 << in_bits) - 1;
+        let per_word = 64 / in_bits;
+        let mut pos = 0usize;
+        for &word in &packed.words {
+            let mut w = word;
+            let end = (pos + per_word).min(ENTRIES);
+            while pos < end {
+                indices[pos] = remap[(w & mask) as usize];
+                w >>= in_bits;
+                pos += 1;
+            }
+        }
+        // Local palettes have at most 256 entries (<= 8 bits, <= 512 words).
+        let mut words = [0u64; 512];
+        let len = pack_slice_into(&indices, bits, &mut words);
+        f(&palette, Some(&words[..len]))
     }
 
     /// The network form: bits per entry, palette, then the packed words.
@@ -1043,8 +1142,112 @@ impl Blocks {
             };
             return (Self::Uniform(state), non_air, fluids, random);
         }
+        // Fast path for sections with at most 16 distinct block states (the
+        // vast majority of newly generated terrain sections): pack 4-bit words
+        // directly per 16-block row, skipping uniform rows in one word store.
+        const REPEAT_4: u64 = 0x1111_1111_1111_1111;
         let mut palette: Vec<BlockState> = Vec::with_capacity(16);
         let mut counts = [0u16; 256];
+        let mut words4 = [0u64; ENTRIES / 16];
+        let mut prev_raw = states[0];
+        let mut prev_idx = 0u16;
+        palette.push(BlockState(prev_raw));
+        let mut cache = [(prev_raw, 0u16); 64];
+        let mut overflowed_4 = false;
+
+        'pack4: for (dst, row) in words4.iter_mut().zip(states.as_chunks::<16>().0) {
+            let first = row[0];
+            if row[1..].iter().all(|&raw| raw == first) {
+                let idx = if first == prev_raw {
+                    prev_idx
+                } else {
+                    let slot = (usize::from(first) ^ (usize::from(first) >> 6)) & 63;
+                    let found = if cache[slot].0 == first {
+                        cache[slot].1
+                    } else if let Some(i) = palette.iter().position(|&p| p.0 == first) {
+                        let i = i as u16;
+                        cache[slot] = (first, i);
+                        i
+                    } else {
+                        if palette.len() == 16 {
+                            overflowed_4 = true;
+                            break 'pack4;
+                        }
+                        let i = palette.len() as u16;
+                        palette.push(BlockState(first));
+                        cache[slot] = (first, i);
+                        i
+                    };
+                    prev_raw = first;
+                    prev_idx = found;
+                    found
+                };
+                counts[usize::from(idx)] += 16;
+                *dst = u64::from(idx).wrapping_mul(REPEAT_4);
+                continue;
+            }
+            let mut w = 0u64;
+            for (k, &raw) in row.iter().enumerate() {
+                let idx = if raw == prev_raw {
+                    prev_idx
+                } else {
+                    let slot = (usize::from(raw) ^ (usize::from(raw) >> 6)) & 63;
+                    let found = if cache[slot].0 == raw {
+                        cache[slot].1
+                    } else if let Some(i) = palette.iter().position(|&p| p.0 == raw) {
+                        let i = i as u16;
+                        cache[slot] = (raw, i);
+                        i
+                    } else {
+                        if palette.len() == 16 {
+                            overflowed_4 = true;
+                            break 'pack4;
+                        }
+                        let i = palette.len() as u16;
+                        palette.push(BlockState(raw));
+                        cache[slot] = (raw, i);
+                        i
+                    };
+                    prev_raw = raw;
+                    prev_idx = found;
+                    found
+                };
+                counts[usize::from(idx)] += 1;
+                w |= u64::from(idx) << (k * 4);
+            }
+            *dst = w;
+        }
+
+        if !overflowed_4 {
+            let (mut non_air, mut fluids, mut random) = (0u16, 0u16, 0u16);
+            for (i, &state) in palette.iter().enumerate() {
+                let count = counts[i];
+                let data = state.data();
+                if data.takes_random_ticks() {
+                    random += count;
+                }
+                if !data.is_air() {
+                    non_air += count;
+                    if !data.fluid.is_empty() {
+                        fluids += count;
+                    }
+                }
+            }
+            return (
+                Self::Packed(Box::new(Packed {
+                    bits: BlockState::MIN_BITS,
+                    compacted: true,
+                    palette,
+                    words: words4.to_vec().into_boxed_slice(),
+                })),
+                non_air,
+                fluids,
+                random,
+            );
+        }
+
+        palette.clear();
+        counts.fill(0);
         let mut overflow_counts: Vec<u16> = Vec::new();
         let mut indices = [0u16; ENTRIES];
         let mut last: Option<(u16, u16)> = None;
@@ -1377,6 +1580,62 @@ mod tests {
             for (i, &s) in states.iter().enumerate() {
                 assert_eq!(blocks.get(i), BlockState(s));
             }
+        }
+    }
+
+    #[test]
+    fn for_disk_matches_to_disk_across_widths_and_remaps() {
+        // 4-bit remapped (first entry replaced so palette order changes) and 4-bit shrunk.
+        let mut c4 = Blocks::Uniform(BlockState(1));
+        c4.set(0, BlockState(2));
+        c4.set(17, BlockState(3));
+        c4.set(0, BlockState(3));
+        let expected = c4.to_disk();
+        c4.for_disk(|pal, data| {
+            assert_eq!(pal, expected.palette.as_slice());
+            assert_eq!(data, expected.data.as_deref());
+        });
+
+        // 5-bit unchanged, 5-bit remapped (including tail word 341), and 5-bit shrunk to 4-bit.
+        let mut c5 = Blocks::Uniform(BlockState(1));
+        for i in 0..20usize {
+            c5.set(i * 17, BlockState((i + 2) as u16));
+        }
+        c5.set(4093, BlockState(21));
+        c5.set(4095, BlockState(22));
+        let expected = c5.to_disk();
+        c5.for_disk(|pal, data| {
+            assert_eq!(pal, expected.palette.as_slice());
+            assert_eq!(data, expected.data.as_deref());
+        });
+
+        // Reorder palette by replacing slot 0's first occurrence.
+        c5.set(0, BlockState(22));
+        let expected = c5.to_disk();
+        c5.for_disk(|pal, data| {
+            assert_eq!(pal, expected.palette.as_slice());
+            assert_eq!(data, expected.data.as_deref());
+        });
+
+        // Shrink 5-bit back down to <= 16 entries (4-bit disk output).
+        for i in 5..20usize {
+            c5.set(i * 17, BlockState(1));
+        }
+        let expected = c5.to_disk();
+        c5.for_disk(|pal, data| {
+            assert_eq!(pal, expected.palette.as_slice());
+            assert_eq!(data, expected.data.as_deref());
+        });
+
+        // `from_states_counted` with > 16 distinct states exercises the overflow fallback.
+        let mut states = [1u16; ENTRIES];
+        for i in 0..24usize {
+            states[i * 19] = (i + 2) as u16;
+        }
+        let (blocks, non_air, ..) = Blocks::from_states_counted(&states);
+        assert_eq!(non_air, ENTRIES as u16);
+        for (i, &s) in states.iter().enumerate() {
+            assert_eq!(blocks.get(i), BlockState(s));
         }
     }
 }
