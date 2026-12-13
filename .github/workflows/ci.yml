@@ -227,15 +227,14 @@ jobs:
       fail-fast: false
       matrix:
         # Runners bill each job by the minute, rounded up, and most modes take
-        # well under one, so the modes run in turn across six shards balanced
+        # well under one, so the modes run in turn across five shards balanced
         # on their measured times (about 85 seconds each).
         shard:
           - villager-breed end gravity craft special-crafting timber slime fire storm
-          - fortress skeleton end-eye villager breed path throw fish
+          - fortress skeleton end-eye villager breed path throw fish brew
           - spawning piglin hopper storage zombie creeper mob bucket sleep
           - enderman nether survival walk-seed-42 plants strider recipe workstations signs
           - smelt spider redstone walk-flat ghast cauldron farm growth trees spread natural
-          - brew
     steps:
       - uses: actions/checkout@v4
 

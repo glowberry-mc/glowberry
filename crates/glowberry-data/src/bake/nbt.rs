@@ -34,12 +34,10 @@ pub fn write_root(value: &Value, out: &mut Vec<u8>) -> Option<()> {
 }
 
 fn string(text: &str, out: &mut Vec<u8>) -> Option<()> {
-    // Only encode strings for which modified UTF-8 agrees with UTF-8.
-    if text.as_bytes().iter().any(|&b| b == 0 || b >= 0xf0) {
-        return None;
-    }
-    out.extend_from_slice(&u16::try_from(text.len()).ok()?.to_be_bytes());
-    out.extend_from_slice(text.as_bytes());
+    let start = out.len();
+    out.extend_from_slice(&[0, 0]);
+    let len = glowberry_nbt::mutf8::encode_into(text, out).ok()?;
+    out[start..start + 2].copy_from_slice(&len.to_be_bytes());
     Some(())
 }
 

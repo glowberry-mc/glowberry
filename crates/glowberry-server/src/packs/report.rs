@@ -122,6 +122,13 @@ impl Report {
                                     | "minecraft:smithing_trim"
                             ))
                     {
+                        if policy::unsupported_recipe(&doc) {
+                            warn!(
+                                "data pack {} has an unsupported brewing recipe at data/{path}",
+                                pack.id
+                            );
+                            continue;
+                        }
                         report.recipes.insert(format!("data/{path}"), bytes);
                         continue;
                     }

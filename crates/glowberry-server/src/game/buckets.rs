@@ -107,7 +107,7 @@ impl Game {
         } else {
             player.inventory.main_hand()
         };
-        let bottle = held.item().name() == "minecraft:glass_bottle";
+        let bottle = held.item() == glowberry_data::GLASS_BOTTLE;
         let bucket = Bucket::from_item(held.item());
         let surface_plant = matches!(
             self.rules.item(held.item()),
@@ -116,7 +116,7 @@ impl Game {
         if bucket.is_none() && !surface_plant && !bottle {
             return;
         }
-        if !player.game_mode.may_build()
+        if !(player.game_mode.may_build() || (bottle && player.game_mode == GameMode::Adventure))
             || player.vitals.is_dead()
             || player.awaiting_teleport.is_some()
             || !packet.yaw.is_finite()
@@ -423,7 +423,9 @@ mod tests {
         actor.pitch = 90.0;
         actor.creative = false;
         let mut checked = 0;
-        for line in std::fs::read_to_string(path).unwrap().lines() {
+        let trace = std::fs::read_to_string(path).unwrap();
+        let (states, adventure) = trace.trim_end().rsplit_once('\n').unwrap();
+        for line in states.lines() {
             let mut parts = line.split_whitespace();
             let state = BlockState(parts.next().unwrap().parse().unwrap());
             let filled = parts.next().unwrap() == "true";
@@ -466,6 +468,30 @@ mod tests {
             checked += 1;
         }
         assert_eq!(checked, 60);
+
+        use super::super::entity_chunks::tests::{join_probe, load, open_game};
+        let dir = tempfile::tempdir().unwrap();
+        let mut game = open_game(dir.path());
+        load(&mut game, crate::world::chunk::ChunkPos { x: 0, z: 0 });
+        join_probe(&mut game, [8.5, 82.0, 8.5]);
+        game.world.set_block(BlockPos::new(8, 80, 8), blocks::WATER);
+        let player = &mut game.players[0];
+        player.awaiting_teleport = None;
+        player.game_mode = GameMode::Adventure;
+        player
+            .inventory
+            .set_slot(HOTBAR.start, stack("minecraft:glass_bottle"));
+        game.use_equipped_item(
+            0,
+            UseItem {
+                hand: Hand::Main,
+                sequence: 1,
+                yaw: 0.0,
+                pitch: 90.0,
+            },
+        );
+        let filled = same_kind(game.players[0].inventory.main_hand(), &potion);
+        assert_eq!(adventure, format!("adventure {filled}"));
     }
 
     #[test]

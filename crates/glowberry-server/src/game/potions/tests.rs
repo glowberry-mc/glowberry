@@ -132,15 +132,73 @@ fn reloaded_cloud_keeps_its_owner_age_radius_and_custom_dose() {
     );
 }
 
+fn water_impact(game: &mut Game, line: &str) {
+    let mut row = line.split_whitespace().skip(1);
+    let custom = row.next().unwrap() == "true";
+    let kind = row.next().unwrap();
+    let dx = row.next().unwrap().parse::<f64>().unwrap();
+    let dz = row.next().unwrap().parse::<f64>().unwrap();
+    let target = game
+        .summon(
+            &format!("minecraft:{kind}"),
+            [8.0 + dx, 80.0, 8.0 + dz],
+            Compound::new(),
+        )
+        .unwrap();
+    if kind == "pig" {
+        game.entities.mob_mut(target).fire = 200;
+    }
+    let mut contents = Compound::new().with("potion", "minecraft:water");
+    if custom {
+        contents.insert(
+            "custom_effects",
+            vec![Tag::compound(
+                Compound::new()
+                    .with("id", "minecraft:speed")
+                    .with("duration", 2000),
+            )],
+        );
+    }
+    let stack = ItemStack::from_nbt(&Compound::new().with("id", "minecraft:splash_potion").with(
+        "components",
+        Compound::new().with("minecraft:potion_contents", contents),
+    ))
+    .unwrap();
+    let bottle = launch(game, &projectile::SPLASH, CENTRE, stack);
+    game.shatter_potion(
+        bottle,
+        Thrown::Splash,
+        Impact::Block(BlockPos::new(8, 79, 8), Direction::Up),
+    );
+    let mob = game.entities.mob(target);
+    assert_eq!(mob.fire > 0, row.next().unwrap() == "true", "{line}");
+    assert_eq!(
+        mob.health,
+        row.next().unwrap().parse::<f32>().unwrap(),
+        "{line}"
+    );
+    assert_eq!(
+        describe(mob.effects.iter()),
+        row.next().unwrap_or_default(),
+        "{line}"
+    );
+    game.entities.remove_where(|_, _| true);
+}
+
 #[test]
 fn potions_match_vanilla() {
     let Some(path) = std::env::var_os("GLOWBERRY_POTION_TRACE") else {
         return;
     };
+    let path = std::path::Path::new(&path);
     let trace = std::fs::read_to_string(path).unwrap();
     let (_dir, mut game) = fixture();
     let registry = StaticRegistry::get("minecraft:potion").unwrap();
-    let mut rows = trace.lines().peekable();
+    // Stand moves and pack recipes run through the menu and pack tests.
+    let mut rows = trace
+        .lines()
+        .filter(|row| !row.starts_with("shift ") && !row.starts_with("pack "))
+        .peekable();
     let item = |id: &str| ItemId::from_name(id).unwrap();
     let potion = |id: &str| registry.id_of(id).unwrap() as u16;
     let mut recipes = 0;
@@ -151,29 +209,103 @@ fn potions_match_vanilla() {
         };
         assert_eq!(
             glowberry_data::brewing::brew(item(reagent), item(bottle), potion(input)),
-            Some((item(output), potion(result))),
+            Some(glowberry_data::brewing::Product::Bottle(
+                item(output),
+                potion(result)
+            )),
             "{line}"
         );
         recipes += 1;
     }
     assert_eq!(recipes, 292);
+    while let Some(line) = rows.next_if(|line| line.starts_with("water ")) {
+        water_impact(&mut game, line);
+    }
+
+    let fixtures = glowberry_nbt::read_disk_compound(
+        std::fs::File::open(path.with_file_name("clouds.nbt")).unwrap(),
+        glowberry_nbt::Limits::unlimited(),
+    )
+    .unwrap();
+    for kind in ["empty", "timer"] {
+        let mut row = rows.next().unwrap().split_whitespace();
+        assert_eq!(row.next(), Some("expiry"));
+        assert_eq!(row.next(), Some(kind));
+        let ticks = row.next().unwrap().parse::<i32>().unwrap();
+        let expires = row.next().unwrap() == "true";
+        let nbt = fixtures.compound(kind).unwrap();
+        let slot = game.summon(cloud::NAME, CENTRE, nbt.clone()).unwrap();
+        let saved = game.entities.snapshot(slot).unwrap().into_nbt().unwrap();
+        assert!(!saved.contains("potion_contents"));
+        assert_eq!(
+            saved.get("potion_duration_scale"),
+            nbt.get("potion_duration_scale")
+        );
+        for tick in 1..=ticks {
+            game.tick_cloud(slot);
+            assert_eq!(
+                game.entities.cloud(slot).removed,
+                expires && tick == ticks,
+                "{kind} tick {tick}"
+            );
+        }
+        game.entities.remove_where(|_, _| true);
+    }
+    assert!(
+        game.summon(
+            cloud::NAME,
+            CENTRE,
+            fixtures.compound("particle").unwrap().clone()
+        )
+        .is_err()
+    );
+
+    let mut revert = rows.next().unwrap().split_whitespace();
+    assert_eq!(revert.next(), Some("revert"));
+    let ticks = revert.next().unwrap().parse::<i32>().unwrap();
+    let tipped = potion::bottle(
+        item("minecraft:tipped_arrow"),
+        potion("minecraft:swiftness"),
+    );
+    let arrow = launch(&mut game, &projectile::ARROW, [8.5, 79.5, 8.5], tipped);
+    for _ in 0..ticks {
+        assert_ne!(game.entities.arrow(arrow).colour, -1);
+        game.tick_arrow(arrow);
+    }
+    assert_eq!(
+        game.entities.arrow(arrow).colour,
+        revert.next().unwrap().parse::<i32>().unwrap()
+    );
+    assert_eq!(
+        game.entities.arrow(arrow).stack.item(),
+        item("minecraft:arrow")
+    );
+    game.entities.remove_where(|_, _| true);
+
     for _ in registry.entries {
         let mut base = rows.next().unwrap().split_whitespace();
         assert_eq!(base.next(), Some("base"));
         let name = base.next().unwrap();
         let stack = potion::bottle(item("minecraft:potion"), potion(name));
-        let colour = potion::colour(&stack).unwrap() | (0xff << 24);
+        let colour = potion::colour(&stack).unwrap();
         assert_eq!(
             colour,
             base.next().unwrap().parse::<i32>().unwrap(),
             "{name}"
         );
+        let arrow = potion::bottle(item("minecraft:tipped_arrow"), potion(name));
+        let slot = launch(&mut game, &projectile::ARROW, CENTRE, arrow.clone());
+        assert_eq!(
+            game.entities.arrow(slot).colour,
+            base.next().unwrap().parse::<i32>().unwrap(),
+            "{name}"
+        );
+        game.entities.remove_where(|_, _| true);
         assert_eq!(
             describe(potion::effects(&stack).iter()),
             base.next().unwrap_or_default(),
             "{name}"
         );
-        let arrow = potion::bottle(item("minecraft:tipped_arrow"), potion(name));
         let effects = describe(potion::scaled(&arrow).iter());
         assert_eq!(
             rows.next().unwrap().trim(),

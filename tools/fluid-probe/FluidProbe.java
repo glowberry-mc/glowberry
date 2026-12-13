@@ -12,6 +12,7 @@ import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.packs.repository.ServerPacksSource;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.gamerules.GameRules;
@@ -111,9 +112,8 @@ public final class FluidProbe {
     static void bottles(ServerLevel world, Path path) throws Exception {
         var player = new net.minecraft.world.entity.player.Player(world,
                 new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "Bottles")) {
-            @Override public net.minecraft.world.level.GameType gameMode() {
-                return net.minecraft.world.level.GameType.SURVIVAL;
-            }
+            GameType mode = GameType.SURVIVAL;
+            @Override public GameType gameMode() { return mode; }
         };
         var pos = new BlockPos(8, 250, 8);
         player.setPos(8.5, 252, 8.5);
@@ -138,6 +138,11 @@ public final class FluidProbe {
                     + Block.getId(world.getBlockState(pos)) + " " + player.getItemInHand(hand).getItem());
             }
         }
+        player.mode = GameType.ADVENTURE;
+        world.setBlock(pos, net.minecraft.world.level.block.Blocks.WATER.defaultBlockState(), Block.UPDATE_CLIENTS);
+        var empty = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.GLASS_BOTTLE);
+        player.setItemInHand(hand, empty);
+        lines.add("adventure " + empty.use(world, player, hand).consumesAction());
         Files.write(path, lines);
         world.removeBlock(pos, false);
     }

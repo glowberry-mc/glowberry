@@ -20,6 +20,8 @@ mod cooking_components;
 mod enchantments;
 #[path = "build/food.rs"]
 mod food;
+#[path = "build/potions.rs"]
+mod potions;
 #[path = "build/properties.rs"]
 mod properties;
 #[path = "src/resource_hash.rs"]
@@ -78,6 +80,19 @@ fn main() {
 
     let static_registries = read_json(&registries_path);
     let mut ids = gen_static_registries(&mut out, &static_registries);
+    potions::generate(&mut out, &ids);
+    writeln!(
+        out,
+        "pub const GLASS_BOTTLE: ItemId = ItemId({});",
+        ids["minecraft:item"]["minecraft:glass_bottle"]
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "pub const EFFECT_PARTICLE: i32 = {};",
+        ids["minecraft:particle_type"]["minecraft:entity_effect"]
+    )
+    .unwrap();
     let data_root = data_dir.join("data/minecraft");
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     let synced_path = data_dir.join("glowberry/synced_registries.json");

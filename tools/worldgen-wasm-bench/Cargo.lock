@@ -171,6 +171,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "glowberry-bake",
+ "glowberry-nbt",
  "serde",
  "serde_json",
  "tracing",

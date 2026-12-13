@@ -27,7 +27,7 @@ use crate::{
 };
 
 /// A splash measures the gap between the projectile and victim boxes.
-fn strength(bounds: Aabb, target: Aabb) -> f32 {
+fn strength(bounds: Aabb, target: Aabb) -> f64 {
     let distance = (0..3)
         .map(|i| {
             (bounds.min[i] - target.max[i])
@@ -37,12 +37,12 @@ fn strength(bounds: Aabb, target: Aabb) -> f32 {
         })
         .sum::<f64>()
         .sqrt();
-    (1.0 - distance / 4.0).max(0.0) as f32
+    (1.0 - distance / 4.0).max(0.0)
 }
 
-fn splash_effect(mut effect: Effect, scale: f32, strength: f32) -> Option<Effect> {
+fn splash_effect(mut effect: Effect, scale: f32, strength: f64) -> Option<Effect> {
     if !effect.instant() && effect.duration != -1 {
-        effect.duration = (effect.duration as f32 * scale * strength).round() as i32;
+        effect.duration = (f64::from(effect.duration) * f64::from(scale) * strength).round() as i32;
         if effect.duration <= 20 {
             return None;
         }
@@ -89,7 +89,7 @@ impl Game {
         };
         let dose = potion::effects(&stack);
         let water = potion::is_water(&stack) && dose.is_empty();
-        let colour = potion::colour(&stack).unwrap_or(0x385dc6) | (0xff << 24);
+        let colour = potion::colour(&stack).unwrap_or(potion::WATER_COLOUR);
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
         if water && let Impact::Block(at, face) = impact {
             let origin = relative(at, face);
@@ -136,16 +136,13 @@ impl Game {
             max: std::array::from_fn(|i| bounds.max[i] + [4.0, 2.0, 4.0][i]),
         };
         let scale = potion::scale(&stack);
-        for (target, _, hitbox) in self.potion_targets(area) {
-            let power = if matches!(impact, Impact::Direct(hit) if hit == target) {
-                1.0
-            } else {
-                strength(bounds, hitbox)
-            };
-            if power <= 0.0 {
-                continue;
-            }
+        for (target, feet, hitbox) in self.potion_targets(area) {
             if water {
+                // Water measures to the entity position, even on a direct hit.
+                let offset = std::array::from_fn(|i| feet[i] - pos[i]);
+                if crate::entity::projectile::length_squared(offset) >= 16.0 {
+                    continue;
+                }
                 match target {
                     Living::Player(i) => self.players[i].projectile_fire = 0,
                     Living::Mob(s) => {
@@ -159,14 +156,22 @@ impl Game {
                         }
                     }
                 }
+                continue;
+            }
+            let power = if matches!(impact, Impact::Direct(hit) if hit == target) {
+                1.0
             } else {
-                for effect in dose
-                    .iter()
-                    .cloned()
-                    .filter_map(|e| splash_effect(e, scale, power))
-                {
-                    self.apply_potion(target, effect, power, source);
-                }
+                strength(bounds, hitbox)
+            };
+            if power <= 0.0 {
+                continue;
+            }
+            for effect in dose
+                .iter()
+                .cloned()
+                .filter_map(|e| splash_effect(e, scale, power))
+            {
+                self.apply_potion(target, effect, power, source);
             }
         }
     }
@@ -253,7 +258,7 @@ pub(super) fn pairing(cloud: &Cloud) -> [Bytes; 2] {
         data: 0,
         velocity: [0.0; 3],
     });
-    let colour = potion::colour(&cloud.contents).unwrap_or(0x385dc6) as u32 | 0xff00_0000;
+    let colour = potion::colour(&cloud.contents).unwrap_or(potion::WATER_COLOUR) as u32;
     let data = encode(&play::SetEntityData {
         entity_id: cloud.id,
         values: &[

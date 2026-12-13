@@ -64,7 +64,7 @@ impl Cloud {
     /// Returns true on a tick that can apply a dose.
     pub fn advance(&mut self) -> bool {
         self.age = self.age.saturating_add(1);
-        if self.age >= self.wait.saturating_add(self.duration) {
+        if self.duration != -1 && self.age >= self.wait.saturating_add(self.duration) {
             self.removed = true;
             return false;
         }
@@ -102,8 +102,10 @@ impl Cloud {
         self.recipients
             .push((id, self.age.saturating_add(self.delay)));
         self.resize(self.radius_on_use);
-        self.duration = self.duration.saturating_add(self.duration_on_use);
-        self.removed |= self.duration <= 0;
+        if self.duration != -1 {
+            self.duration = self.duration.saturating_add(self.duration_on_use);
+            self.removed |= self.duration <= 0;
+        }
         true
     }
 }

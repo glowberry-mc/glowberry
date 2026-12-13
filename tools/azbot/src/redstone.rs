@@ -195,9 +195,7 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     click(button);
     wait_for(bot, "Button did not prime the TNT", || {
         Ok(state(tnt) == Some(BlockKind::Air)
-            && bot
-                .nearest_entity_by::<(), With<Tnt>>(|_| true)?
-                .is_some())
+            && bot.nearest_entity_by::<(), With<Tnt>>(|_| true)?.is_some())
     })
     .await?;
     bot.write_command_packet("tp @s 96.5 -60 30.5");

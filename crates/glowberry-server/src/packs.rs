@@ -1,5 +1,5 @@
 //! Data packs: finding them, settling which are on, and saying what Glowberry
-//! does with what they hold. Crafting and workstation recipes feed the data image.
+//! does with what they hold. Crafting, brewing and workstation recipes feed the data image.
 //! Other resources are reported, and unsafe changes stop the world opening.
 //!
 //! Packs come from `mods/` beside the server, for every world, and from the

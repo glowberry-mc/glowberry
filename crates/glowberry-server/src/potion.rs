@@ -87,8 +87,7 @@ pub fn is_water(stack: &ItemStack) -> bool {
 pub fn scale(stack: &ItemStack) -> f32 {
     match component(stack, "minecraft:potion_duration_scale") {
         Some(Some(Component::Other(V::Float(bits)))) => f32::from_bits(*bits),
-        None if stack.item().name() == "minecraft:tipped_arrow" => 0.125,
-        None if stack.item().name() == "minecraft:lingering_potion" => 0.25,
+        None => stack.item().potion_duration_scale(),
         _ => 1.0,
     }
 }
@@ -98,64 +97,14 @@ pub type Dose = SmallVec<[Effect; 2]>;
 /// Durations before delivery, in ticks. Turtle Master is the only blend.
 pub fn effects(stack: &ItemStack) -> Dose {
     let mut dose = Dose::new();
-    let mut add = |name, ticks, level| {
-        dose.push(Effect::new(
-            EffectId::named(name).unwrap(),
-            ticks,
-            level,
-            true,
-        ));
-    };
-    if let Some(id) = name(stack)
-        && let Some(name) = id.strip_prefix("minecraft:")
-    {
-        let long = name.starts_with("long_");
-        let strong = name.starts_with("strong_");
-        let kind = name
-            .trim_start_matches("long_")
-            .trim_start_matches("strong_");
-        let duration = |normal, extended, potent| {
-            if long {
-                extended
-            } else if strong {
-                potent
-            } else {
-                normal
-            }
-        };
-        let level = u8::from(strong);
-        match kind {
-            "leaping" => add("minecraft:jump_boost", duration(3600, 9600, 1800), level),
-            "swiftness" => add("minecraft:speed", duration(3600, 9600, 1800), level),
-            "strength" => add("minecraft:strength", duration(3600, 9600, 1800), level),
-            "slowness" => add("minecraft:slowness", duration(1800, 4800, 400), 3 * level),
-            "poison" => add("minecraft:poison", duration(900, 1800, 432), level),
-            "regeneration" => add("minecraft:regeneration", duration(900, 1800, 450), level),
-            "healing" => add("minecraft:instant_health", 1, level),
-            "harming" => add("minecraft:instant_damage", 1, level),
-            "turtle_master" => {
-                let ticks = if long { 800 } else { 400 };
-                add("minecraft:slowness", ticks, 3 + 2 * level);
-                add("minecraft:resistance", ticks, 2 + level);
-            }
-            "weakness" => add("minecraft:weakness", if long { 4800 } else { 1800 }, 0),
-            "slow_falling" => add("minecraft:slow_falling", if long { 4800 } else { 1800 }, 0),
-            "freezing" => add("minecraft:freezing", if long { 1800 } else { 900 }, 0),
-            "fire_resistance" => add(
-                "minecraft:fire_resistance",
-                if long { 9600 } else { 3600 },
-                0,
-            ),
-            "night_vision" => add("minecraft:night_vision", if long { 9600 } else { 3600 }, 0),
-            "invisibility" => add("minecraft:invisibility", if long { 9600 } else { 3600 }, 0),
-            "water_breathing" => add(
-                "minecraft:water_breathing",
-                if long { 9600 } else { 3600 },
-                0,
-            ),
-            "luck" => add("minecraft:luck", 6000, 0),
-            "infested" | "oozing" | "weaving" | "wind_charged" => add(id, 3600, 0),
-            _ => {}
+    if let Some(id) = base(stack) {
+        for &(effect, ticks, amplifier) in glowberry_data::potion_effects(id) {
+            dose.push(Effect::new(
+                EffectId(effect),
+                i32::from(ticks),
+                amplifier,
+                true,
+            ));
         }
     }
     if let Some(V::List(custom)) = contents(stack).and_then(|v| v.get(2)) {
@@ -181,7 +130,14 @@ pub fn scaled(stack: &ItemStack) -> Dose {
     dose
 }
 
+/// Splash events, arrows and clouds all carry opaque ARGB.
+pub const WATER_COLOUR: i32 = 0xff38_5dc6_u32 as i32;
+
 pub fn colour(stack: &ItemStack) -> Option<i32> {
+    rgb(stack).map(|value| value | (0xff << 24))
+}
+
+fn rgb(stack: &ItemStack) -> Option<i32> {
     if let Some(saved) = kept(stack) {
         return Some(
             saved
@@ -198,7 +154,7 @@ pub fn colour(stack: &ItemStack) -> Option<i32> {
     Some(blend(&effects(stack)))
 }
 
-pub fn blend(dose: &[Effect]) -> i32 {
+fn blend(dose: &[Effect]) -> i32 {
     let mut weight = 0;
     let mut rgb = [0; 3];
     for effect in dose {
@@ -212,7 +168,7 @@ pub fn blend(dose: &[Effect]) -> i32 {
         }
     }
     if weight == 0 {
-        return 0x385dc6;
+        return WATER_COLOUR;
     }
     rgb.into_iter()
         .fold(0, |value, channel| (value << 8) | (channel / weight))

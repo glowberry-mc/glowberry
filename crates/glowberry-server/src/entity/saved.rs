@@ -625,19 +625,23 @@ fn write_eye(entity: Eye) -> Compound {
 
 fn read_cloud(nbt: &Compound, base: Base) -> Option<Cloud> {
     // Preserve specialised particles and moving clouds as dormant entities.
-    if nbt.contains("Particle") || base.velocity != [0.0; 3] {
+    if nbt.contains("custom_particle") || base.velocity != [0.0; 3] {
         return None;
     }
-    let contents = nbt.compound("potion_contents")?.clone();
     let scale = nbt.float("potion_duration_scale").unwrap_or(1.0);
+    let contents = match nbt.get("potion_contents") {
+        None if scale == 1.0 => ItemStack::EMPTY,
+        None => crate::potion::cloud_contents(Compound::new(), scale)?,
+        Some(tag) => crate::potion::cloud_contents(tag.as_compound()?.clone(), scale)?,
+    };
     let mut cloud = Cloud::new(
         base.uuid,
         base.pos,
         read_uuid(nbt, "Owner").unwrap_or(0),
-        crate::potion::cloud_contents(contents, scale)?,
+        contents,
     );
     cloud.age = nbt.int("Age").unwrap_or_default();
-    cloud.duration = nbt.int("Duration").unwrap_or(600);
+    cloud.duration = nbt.int("Duration").unwrap_or(-1);
     cloud.wait = nbt.int("WaitTime").unwrap_or(20);
     cloud.delay = nbt.int("ReapplicationDelay").unwrap_or(20);
     cloud.duration_on_use = nbt.int("DurationOnUse").unwrap_or(0);
@@ -690,10 +694,10 @@ fn write_cloud(cloud: Cloud) -> Compound {
     if cloud.owner != 0 {
         nbt.insert("Owner", uuid_words(cloud.owner));
     }
-    nbt.insert(
-        "potion_duration_scale",
-        crate::potion::scale(&cloud.contents),
-    );
+    let scale = crate::potion::scale(&cloud.contents);
+    if scale != 1.0 {
+        nbt.insert("potion_duration_scale", scale);
+    }
     if let Some(contents) = cloud
         .contents
         .to_nbt(|_| {})
@@ -1389,7 +1393,7 @@ mod hostile_tests {
         let StoredEntity::Arrow(arrow) = &entry else {
             panic!("arrow stayed dormant")
         };
-        assert_eq!(arrow.colour, 9_154_528);
+        assert_eq!(arrow.colour as u32, 0xff8b_afe0);
         assert_eq!(arrow.pickup, Pickup::Creative);
         let saved = entry.into_nbt().unwrap();
         for key in [

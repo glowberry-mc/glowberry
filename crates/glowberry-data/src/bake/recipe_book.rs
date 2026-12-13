@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use glowberry_bake::{Error, Pod, Source, Span, Str, Writer, Zeroable, resource_path};
+use glowberry_bake::{Error, Pod, Source, Span, Str, Writer, Zeroable};
 
 use crate::{StaticRegistry, SyncedRegistry, TagKey};
 
@@ -101,11 +101,6 @@ pub(super) fn bake(
         .map(|id| (*id).to_owned())
         .zip(0..)
         .collect();
-    let read = |kind: &str, id: &str| {
-        source
-            .json(&resource_path(kind, id))
-            .unwrap_or_else(|e| panic!("{e}"))
-    };
     let ids = Ids {
         items: registry("minecraft:item"),
         slot_display: registry("minecraft:slot_display"),
@@ -113,7 +108,6 @@ pub(super) fn bake(
         category: registry("minecraft:recipe_book_category"),
         component: registry("minecraft:data_component_type"),
         trim_pattern: &trim_patterns,
-        read: &read,
     };
 
     let mut learned = Vec::new();

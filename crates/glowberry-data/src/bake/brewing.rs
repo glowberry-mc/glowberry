@@ -5,7 +5,11 @@ use std::sync::OnceLock;
 use glowberry_bake::{Error, Pod, Source, Span, View, Writer, Zeroable, resource_path};
 use serde_json::Value;
 
-use super::{RecipeFiles, book::ns, recipes::BREWING_FUELS};
+use super::{
+    RecipeFiles,
+    book::{ingredient_items, ns},
+    recipes::BREWING_FUELS,
+};
 use crate::{ItemId, StaticRegistry};
 
 #[repr(C)]
@@ -13,6 +17,7 @@ use crate::{ItemId, StaticRegistry};
 pub(super) struct Root {
     recipes: Span<Recipe>,
     fuels: Span<Fuel>,
+    stacks: Span<Span<u8>>,
 }
 
 #[repr(C)]
@@ -23,6 +28,8 @@ struct Recipe {
     potion: u16,
     result: ItemId,
     contents: u16,
+    /// Zero for a plain bottle, otherwise a one-based index of a saved stack.
+    stack: u16,
 }
 
 #[repr(C)]
@@ -32,36 +39,145 @@ pub struct Fuel {
     pub speed: f32,
 }
 
+struct Inputs {
+    reagents: Vec<ItemId>,
+    bottles: Vec<ItemId>,
+    potions: Vec<u16>,
+}
+
+fn potion(value: &Value) -> Option<u16> {
+    StaticRegistry::get("minecraft:potion")?
+        .id_of(&ns(value.as_str()?))?
+        .try_into()
+        .ok()
+}
+
+fn inputs(doc: &Value) -> Option<Inputs> {
+    let input = &doc["input"];
+    let contents = &input["potion_contents"];
+    // A predicate we cannot check must not silently become a broader recipe.
+    if input.as_object()?.len() != 2
+        || contents.as_object()?.len() != 1
+        || doc["reagent"].as_object()?.len() != 1
+    {
+        return None;
+    }
+    let potions = match &contents["potions"] {
+        Value::Array(values) => values.iter().map(potion).collect::<Option<_>>()?,
+        value => vec![potion(value)?],
+    };
+    Some(Inputs {
+        reagents: ingredient_items(&doc["reagent"]["item"])?,
+        bottles: ingredient_items(&input["item"])?,
+        potions,
+    })
+}
+
+/// The common case costs two ids. Only a pack with a custom result needs
+/// a full saved stack, encoded once regardless of how many inputs match.
+fn result(output: &Value) -> Option<(ItemId, u16, Vec<u8>)> {
+    let item = ItemId::from_name(output["id"].as_str()?)?;
+    let count = output.get("count").map_or(Some(1), Value::as_i64)?;
+    if item.0 == 0 || !(1..=99).contains(&count) {
+        return None;
+    }
+    if count == 1
+        && let Some(components) = output["components"].as_object()
+        && components.len() == 1
+        && let Some(contents) = components
+            .get("minecraft:potion_contents")
+            .or_else(|| components.get("potion_contents"))
+        && contents.as_object()?.len() == 1
+        && let Some(base) = contents.get("potion")
+    {
+        return Some((item, potion(base)?, Vec::new()));
+    }
+    let mut stack = glowberry_nbt::Compound::new()
+        .with("id", item.name())
+        .with("count", count as i32);
+    if let Some(components) = output.get("components") {
+        let components = components.as_object()?;
+        let mut patch = glowberry_nbt::Compound::new();
+        for (key, value) in components {
+            let key = match key.strip_prefix('!') {
+                Some(name) => format!("!{}", ns(name)),
+                None => ns(key),
+            };
+            if patch.contains(&key) {
+                return None;
+            }
+            let mut value = value.clone();
+            if key == "minecraft:potion_contents"
+                && let Some(base) = value.get_mut("potion")
+            {
+                potion(base)?;
+                *base = Value::from(ns(base.as_str()?));
+            }
+            if key == "minecraft:potion_duration_scale" {
+                patch.insert(key, value.as_f64()? as f32);
+            } else {
+                let mut bytes = Vec::new();
+                super::nbt::write_root(&value, &mut bytes)?;
+                let tag =
+                    glowberry_nbt::read_network(&bytes[..], glowberry_nbt::Limits::unlimited())
+                        .ok()?;
+                patch.insert(key, tag);
+            }
+        }
+        if patch.iter().any(|(key, _)| {
+            key.strip_prefix('!')
+                .is_some_and(|name| patch.contains(name))
+        }) {
+            return None;
+        }
+        stack.insert("components", patch);
+    }
+    let mut bytes = Vec::new();
+    glowberry_nbt::Tag::compound(stack)
+        .try_write_network(&mut bytes)
+        .ok()?;
+    Some((item, 0, bytes))
+}
+
+/// Pack discovery skips unsupported predicates before they reach the image.
+pub fn supported(doc: &Value) -> bool {
+    inputs(doc).is_some() && result(&doc["output"]).is_some()
+}
+
 pub(super) fn bake(
     source: &dyn Source,
     files: &RecipeFiles,
     out: &mut Writer,
 ) -> Result<Root, Error> {
-    let potions = StaticRegistry::get("minecraft:potion").expect("potion registry");
     let mut recipes = Vec::new();
+    let mut stacks = Vec::new();
     for (name, doc) in files {
         if doc["type"] != "minecraft:brewing" {
             continue;
         }
         let invalid = || Error::new(format!("invalid brewing recipe {name}"));
-        let item = |v: &Value| {
-            v.as_str()
-                .and_then(|id| ItemId::from_name(&ns(id)))
-                .ok_or_else(invalid)
+        let inputs = inputs(doc).ok_or_else(invalid)?;
+        let (result, contents, bytes) = result(&doc["output"]).ok_or_else(invalid)?;
+        let stack = if bytes.is_empty() {
+            0
+        } else {
+            stacks.push(out.slice_shared(&bytes));
+            u16::try_from(stacks.len()).map_err(|_| invalid())?
         };
-        let potion = |v: &Value| {
-            v.as_str()
-                .and_then(|id| potions.id_of(&ns(id)))
-                .and_then(|id| u16::try_from(id).ok())
-                .ok_or_else(invalid)
-        };
-        recipes.push(Recipe {
-            reagent: item(&doc["reagent"]["item"])?,
-            bottle: item(&doc["input"]["item"])?,
-            potion: potion(&doc["input"]["potion_contents"]["potions"])?,
-            result: item(&doc["output"]["id"])?,
-            contents: potion(&doc["output"]["components"]["minecraft:potion_contents"]["potion"])?,
-        });
+        for reagent in inputs.reagents {
+            for &bottle in &inputs.bottles {
+                for &potion in &inputs.potions {
+                    recipes.push(Recipe {
+                        reagent,
+                        bottle,
+                        potion,
+                        result,
+                        contents,
+                        stack,
+                    });
+                }
+            }
+        }
     }
     // Preserve resource order when two recipes match the same inputs.
     recipes.sort_by_key(|r| r.reagent);
@@ -81,6 +197,7 @@ pub(super) fn bake(
     Ok(Root {
         recipes: out.slice(&recipes),
         fuels: out.slice(&fuels),
+        stacks: out.slice(&stacks),
     })
 }
 
@@ -100,11 +217,23 @@ pub fn is_reagent(item: ItemId) -> bool {
     !candidates(item).is_empty()
 }
 
-pub fn brew(reagent: ItemId, bottle: ItemId, potion: u16) -> Option<(ItemId, u16)> {
+#[derive(Debug, PartialEq, Eq)]
+pub enum Product {
+    Bottle(ItemId, u16),
+    /// Full item stack encoded as network NBT.
+    Stack(&'static [u8]),
+}
+
+pub fn brew(reagent: ItemId, bottle: ItemId, potion: u16) -> Option<Product> {
     let recipe = candidates(reagent)
         .iter()
         .find(|r| r.bottle == bottle && r.potion == potion)?;
-    Some((recipe.result, recipe.contents))
+    Some(if recipe.stack == 0 {
+        Product::Bottle(recipe.result, recipe.contents)
+    } else {
+        let root = data();
+        Product::Stack(root.slice(root.slice(root.stacks)[usize::from(recipe.stack - 1)]))
+    })
 }
 
 pub fn fuel(item: ItemId) -> Option<Fuel> {

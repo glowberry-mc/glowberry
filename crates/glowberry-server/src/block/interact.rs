@@ -124,11 +124,7 @@ pub fn use_item_on(
             entity_id: actor.entity_id,
             hand,
             change: super::HeldItemChange::Exchange {
-                result: ItemStack::new(
-                    glowberry_data::ItemId::from_name("minecraft:glass_bottle").unwrap(),
-                    1,
-                    None,
-                ),
+                result: ItemStack::new(glowberry_data::GLASS_BOTTLE, 1, None),
                 duplicate_in_creative: true,
             },
         });

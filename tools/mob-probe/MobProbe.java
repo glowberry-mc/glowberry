@@ -1972,15 +1972,146 @@ public final class MobProbe {
         }
     }
 
+    static void standMoves(ServerLevel world) {
+        var player = new ServerPlayer(world.getServer(), world, new GameProfile(UUID.randomUUID(), "Brewer"),
+            ClientInformation.createDefault());
+        record Move(net.minecraft.world.item.Item item, boolean bottles, boolean sugar, boolean fuel) {}
+        for (var move : List.of(new Move(Items.POTION, true, false, false),
+                new Move(Items.NETHER_WART, false, true, false),
+                new Move(Items.BLAZE_POWDER, false, false, true),
+                new Move(Items.BLAZE_POWDER, false, true, true),
+                new Move(Items.BLAZE_POWDER, false, false, false),
+                new Move(Items.DIRT, false, false, false))) {
+            var inventory = new net.minecraft.world.SimpleContainer(5);
+            var menu = new net.minecraft.world.inventory.BrewingStandMenu(1, player.getInventory(), inventory,
+                new net.minecraft.world.inventory.SimpleContainerData(4));
+            if (move.bottles()) for (int i = 0; i < 3; i++) {
+                inventory.setItem(i, PotionContents.createItemStack(Items.POTION, Potions.WATER));
+            }
+            if (move.sugar()) inventory.setItem(3, new ItemStack(Items.SUGAR));
+            if (move.fuel()) inventory.setItem(4, new ItemStack(Items.BLAZE_POWDER, 64));
+            player.getInventory().clearContent();
+            var stack = move.item() == Items.POTION ? PotionContents.createItemStack(Items.POTION, Potions.AWKWARD)
+                : new ItemStack(move.item(), 5);
+            player.getInventory().setItem(9, stack.copy());
+            menu.quickMoveStack(player, 5);
+            int destination = -1;
+            for (int i = 0; i < menu.slots.size(); i++) {
+                if (ItemStack.matches(menu.getSlot(i).getItem(), stack)) destination = i;
+            }
+            dump.printf("shift %s %s %s %s %d%n", move.item(), move.bottles(), move.sugar(), move.fuel(), destination);
+        }
+    }
+
+    static void packBrews(ServerLevel world) {
+        var ops = world.registryAccess().createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE);
+        for (var reagent : List.of("[\"minecraft:stick\",\"minecraft:paper\"]", "\"#minecraft:planks\"")) {
+            var json = com.google.gson.JsonParser.parseString("""
+                {"type":"minecraft:brewing","reagent":{"item":%s},
+                 "input":{"item":["minecraft:potion","minecraft:splash_potion"],
+                          "potion_contents":{"potions":["minecraft:water","minecraft:awkward"]}},
+                 "output":{"id":"minecraft:potion","components":{"minecraft:custom_name":"Fizz",
+                           "minecraft:potion_duration_scale":0.5,
+                           "minecraft:potion_contents":{"potion":"minecraft:mundane"}}}}
+                """.formatted(reagent));
+            var holder = net.minecraft.world.item.crafting.Recipe.CODEC.parse(ops, json).getOrThrow();
+            var bottle = PotionContents.createItemStack(Items.SPLASH_POTION, Potions.AWKWARD);
+            var item = reagent.startsWith("[") ? Items.PAPER : Items.OAK_PLANKS;
+            var input = new net.minecraft.world.item.crafting.BrewingInput(bottle, new ItemStack(item));
+            if (!(holder.value() instanceof net.minecraft.world.item.crafting.BrewingRecipe recipe)
+                    || !recipe.matches(input, world)) throw new AssertionError(json);
+            var result = recipe.assemble(input);
+            dump.printf("pack %s %s %s%n", item, result.get(DataComponents.CUSTOM_NAME).getString(),
+                result.get(DataComponents.POTION_DURATION_SCALE));
+        }
+    }
+
+    static void waterSplashes(ServerLevel world) throws Exception {
+        var hit = net.minecraft.world.entity.projectile.throwableitemprojectile.AbstractThrownPotion.class
+            .getDeclaredMethod("onHit", net.minecraft.world.phys.HitResult.class);
+        hit.setAccessible(true);
+        for (boolean custom : List.of(false, true)) {
+            var targets = new ArrayList<Mob>();
+            for (double x : new double[]{-4.5, -3.5, 3.5, 3.9, 4, 4.1, 4.3, 4.5}) {
+                var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8 + x, 80, 8);
+                pig.setRemainingFireTicks(200);
+                targets.add(pig);
+            }
+            for (double z : new double[]{-3.7, 4.2}) {
+                targets.add(placeMob(world, EntityTypes.BLAZE.create(world, EntitySpawnReason.COMMAND), 8, 80, 8 + z));
+            }
+            var stack = PotionContents.createItemStack(Items.SPLASH_POTION, Potions.WATER);
+            if (custom) stack.set(DataComponents.POTION_CONTENTS,
+                new PotionContents(Potions.WATER).withEffectAdded(new MobEffectInstance(MobEffects.SPEED, 2000)));
+            var bottle = new net.minecraft.world.entity.projectile.throwableitemprojectile.ThrownSplashPotion(world, 8, 80, 8, stack);
+            hit.invoke(bottle, new net.minecraft.world.phys.BlockHitResult(new Vec3(8, 80, 8),
+                net.minecraft.core.Direction.UP, new BlockPos(8, 79, 8), false));
+            for (var target : targets) {
+                dump.printf("water %s %s %s %s %s %s %s%n", custom, target.getType().toShortString(),
+                    target.getX() - 8, target.getZ() - 8, target.getRemainingFireTicks() > 0,
+                    target.getHealth(), effects(target.getActiveEffects()));
+                target.discard();
+            }
+        }
+    }
+
+    static void emptyClouds(ServerLevel world) throws Exception {
+        var fixtures = new CompoundTag();
+        for (var kind : List.of("empty", "timer", "particle")) {
+            var cloud = new net.minecraft.world.entity.AreaEffectCloud(world, 8, 80, 8);
+            var data = new CompoundTag();
+            if (kind.equals("timer")) data.putInt("Duration", 7);
+            cloud.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), data));
+            if (kind.equals("particle")) cloud.setCustomParticle(net.minecraft.core.particles.ParticleTypes.FLAME);
+            var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+            cloud.save(output);
+            fixtures.put(kind, output.buildResult());
+            if (kind.equals("particle")) continue;
+            int ticks = 0;
+            while (!cloud.isRemoved() && ticks < 1000) {
+                world.tickNonPassenger(cloud);
+                ticks++;
+            }
+            dump.printf("expiry %s %d %s%n", kind, ticks, cloud.isRemoved());
+        }
+        try (var file = new DataOutputStream(Files.newOutputStream(Path.of("clouds.nbt")))) {
+            NbtIo.write(fixtures, file);
+        }
+    }
+
+    static void arrowColour(ServerLevel world) {
+        var floor = new BlockPos(8, 79, 8);
+        world.setBlockAndUpdate(floor, Blocks.STONE.defaultBlockState());
+        var stack = PotionContents.createItemStack(Items.TIPPED_ARROW, Potions.SWIFTNESS);
+        var arrow = new net.minecraft.world.entity.projectile.arrow.Arrow(world, 8.5, 80.5, 8.5, stack, null);
+        arrow.setDeltaMovement(0, -1, 0);
+        arrow.tick();
+        int ticks = 0;
+        while (arrow.getColor() != -1 && ticks < 610) {
+            arrow.tick();
+            ticks++;
+        }
+        dump.printf("revert %d %d%n", ticks, arrow.getColor());
+        world.removeBlock(floor, false);
+    }
+
     static void potions(ServerLevel world) throws Exception {
         recipes(world);
+        standMoves(world);
+        packBrews(world);
         prepareImpacts(world);
+        waterSplashes(world);
+        emptyClouds(world);
+        arrowColour(world);
         var target = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8, 80, 8);
         var custom = new PotionContents(Potions.SWIFTNESS).withEffectAdded(
             new MobEffectInstance(MobEffects.POISON, 333, 1));
         for (var id : BuiltInRegistries.POTION.keySet()) {
             var contents = new PotionContents(BuiltInRegistries.POTION.get(id).orElseThrow());
-            dump.printf("base %s %d %s%n", id, contents.getColor(), effects(contents.getAllEffects()));
+            var tipped = new ItemStack(Items.TIPPED_ARROW);
+            tipped.set(DataComponents.POTION_CONTENTS, contents);
+            var arrow = new net.minecraft.world.entity.projectile.arrow.Arrow(world, 7, 80, 8, tipped, null);
+            dump.printf("base %s %d %d %s%n", id, contents.getColor(), arrow.getColor(), effects(contents.getAllEffects()));
             var scaled = new ArrayList<MobEffectInstance>();
             contents.forEachEffect(scaled::add, 0.125f);
             dump.printf("scale %s %s%n", id, effects(scaled));

@@ -10,6 +10,7 @@ pub fn generate(out: &Path, components: &Path, registries: &Value) {
     let mut providers: BTreeMap<String, Vec<u16>> = BTreeMap::new();
     let mut compost: BTreeMap<String, Vec<u16>> = BTreeMap::new();
     let mut brewing = Vec::new();
+    let mut scales = BTreeMap::new();
     let mut station = BTreeMap::<&str, BTreeMap<u16, String>>::new();
     let items = registries["minecraft:item"]["entries"].as_object().unwrap();
     for (name, entry) in items {
@@ -33,6 +34,9 @@ pub fn generate(out: &Path, components: &Path, registries: &Value) {
                 .as_str()
                 .expect("default compost provider");
             compost.entry(layers.to_owned()).or_default().push(id);
+        }
+        if let Some(scale) = report["components"]["minecraft:potion_duration_scale"].as_f64() {
+            scales.insert(id, scale as f32);
         }
         if let Some(fuel) = report["components"].get("minecraft:brewing_fuel") {
             brewing.push((
@@ -69,6 +73,11 @@ pub fn generate(out: &Path, components: &Path, registries: &Value) {
     )
     .unwrap();
     generated.push_str("impl ItemId {\n");
+    generated.push_str("pub fn potion_duration_scale(self) -> f32 { match self.0 {");
+    for (id, scale) in scales {
+        writeln!(generated, "{id} => {scale:?},").unwrap();
+    }
+    generated.push_str("_ => 1.0, } }\n");
     for (method, values) in station {
         writeln!(
             generated,
