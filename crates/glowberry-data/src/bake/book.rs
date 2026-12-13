@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use glowberry_bake::Error;
 use serde_json::Value;
 
 /// Ids from the static registries the encoding refers to.
@@ -45,6 +46,30 @@ pub(super) fn string(out: &mut Vec<u8>, value: &str) {
     out.extend_from_slice(value.as_bytes());
 }
 
+fn non_negative(value: &Value) -> Option<u32> {
+    i32::try_from(value.as_u64()?).ok()?.try_into().ok()
+}
+
+fn text_component(value: &Value) -> bool {
+    match value {
+        Value::String(_) => true,
+        Value::Array(parts) => !parts.is_empty() && parts.iter().all(text_component),
+        Value::Object(fields) => {
+            let content = ["text", "translate", "keybind", "selector", "nbt", "object"]
+                .iter()
+                .any(|key| value[key].is_string())
+                || value["score"].is_object();
+            content
+                && fields.get("extra").is_none_or(|extra| {
+                    extra
+                        .as_array()
+                        .is_some_and(|parts| parts.iter().all(text_component))
+                })
+        }
+        _ => false,
+    }
+}
+
 /// The book display and crafting result share the same encoded patch.
 pub(super) fn patch(out: &mut Vec<u8>, components: &Value) -> Option<()> {
     let Some(entries) = components.as_object() else {
@@ -55,29 +80,40 @@ pub(super) fn patch(out: &mut Vec<u8>, components: &Value) -> Option<()> {
     varint(out, entries.len() as u32);
     varint(out, 0);
     for (name, value) in entries {
+        let key = name.strip_prefix("minecraft:").unwrap_or(name);
+        if key != name && entries.contains_key(key) {
+            return None;
+        }
         varint(out, types.id_of(&ns(name))?);
-        match name.strip_prefix("minecraft:").unwrap_or(name) {
+        match key {
             "suspicious_stew_effects" => {
                 let effects = value.as_array()?;
                 let ids = crate::StaticRegistry::get("minecraft:mob_effect")?;
                 varint(out, effects.len() as u32);
                 for effect in effects {
                     varint(out, ids.id_of(&ns(effect["id"].as_str()?))?);
-                    varint(out, effect["duration"].as_u64().unwrap_or(160) as u32);
+                    varint(out, effect.get("duration").map_or(Some(160), non_negative)?);
                 }
             }
             "damage" | "max_damage" | "repair_cost" | "map_id" => {
-                varint(out, u32::try_from(value.as_u64()?).ok()?);
+                let n = non_negative(value)?;
+                if key == "max_damage" && n == 0 {
+                    return None;
+                }
+                varint(out, n);
             }
             "dyed_color" => out.extend(i32::try_from(value.as_i64()?).ok()?.to_be_bytes()),
-            "custom_name" | "item_name" if !value.is_null() => super::nbt::write_root(value, out),
+            "custom_name" | "item_name" if text_component(value) => {
+                super::nbt::write_root(value, out)?
+            }
             "enchantments" => {
                 let levels = value.as_object()?;
                 let ids = crate::SyncedRegistry::get("minecraft:enchantment")?;
                 varint(out, levels.len() as u32);
                 for (key, level) in levels {
                     varint(out, ids.id_of(&ns(key))?);
-                    varint(out, u8::try_from(level.as_u64()?).ok()?.into());
+                    let level = level.as_u64().filter(|n| (1..=255).contains(n))?;
+                    varint(out, level as u32);
                 }
             }
             _ => return None,
@@ -140,22 +176,28 @@ impl Ids<'_> {
     }
 
     /// An `item_stack` slot display: item, count and component patch.
-    fn stack_display(&self, out: &mut Vec<u8>, item: &str, count: u32, components: &Value) {
+    fn stack_display(
+        &self,
+        out: &mut Vec<u8>,
+        item: &str,
+        count: u32,
+        components: &Value,
+    ) -> Option<()> {
         self.slot_type(out, "item_stack");
         varint(out, self.item(item));
         varint(out, count);
-        patch(out, components).expect("supported recipe result components");
+        patch(out, components)
     }
 
-    pub(super) fn result_display(&self, out: &mut Vec<u8>, result: &Value) {
+    pub(super) fn result_display(&self, out: &mut Vec<u8>, result: &Value) -> Option<()> {
         let (item, count) = match result {
             Value::String(s) => (s.as_str(), 1),
             _ => (
-                result["id"].as_str().unwrap(),
+                result["id"].as_str()?,
                 result["count"].as_u64().unwrap_or(1) as u32,
             ),
         };
-        self.stack_display(out, item, count, &result["components"]);
+        self.stack_display(out, item, count, &result["components"])
     }
 
     fn display_type(&self, out: &mut Vec<u8>, name: &str) {
@@ -228,8 +270,9 @@ pub struct Recipe {
 /// A recipe's book data, or `None` for recipes vanilla never puts in a book
 /// (the special ones).
 #[cold]
-pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Option<Recipe> {
-    let kind = doc["type"].as_str()?;
+pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Result<Option<Recipe>, Error> {
+    let kind = doc["type"].as_str().unwrap_or_default();
+    let invalid = || Error::new(format!("invalid display for recipe {id}"));
     let notify = doc["show_notification"].as_bool().unwrap_or(true);
     let group = doc["group"].as_str().unwrap_or("").to_owned();
     let category = doc["category"].as_str();
@@ -252,7 +295,7 @@ pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Option<Recipe> {
     };
     match kind {
         "minecraft:crafting_shaped" => {
-            let (width, height, cells) = shaped_pattern(doc)?;
+            let (width, height, cells) = shaped_pattern(doc).ok_or_else(invalid)?;
             let mut out = Vec::new();
             ids.display_type(&mut out, "crafting_shaped");
             varint(&mut out, width);
@@ -264,7 +307,8 @@ pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Option<Recipe> {
                     None => ids.slot_type(&mut out, "empty"),
                 }
             }
-            ids.result_display(&mut out, &doc["result"]);
+            ids.result_display(&mut out, &doc["result"])
+                .ok_or_else(invalid)?;
             station(&mut out, "crafting_table");
             recipe.shape = Some((width, height));
             recipe.pattern = cells;
@@ -278,7 +322,8 @@ pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Option<Recipe> {
             for ingredient in ingredients {
                 ids.ingredient(&mut out, ingredient);
             }
-            ids.result_display(&mut out, &doc["result"]);
+            ids.result_display(&mut out, &doc["result"])
+                .ok_or_else(invalid)?;
             station(&mut out, "crafting_table");
             recipe.pattern = ingredients.iter().cloned().map(Some).collect();
             recipe.displays.push(out);
@@ -286,7 +331,7 @@ pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Option<Recipe> {
         "minecraft:crafting_transmute" => {
             let input = &doc["input"];
             let material = &doc["material"];
-            let (min, max) = super::recipes::materials(doc)?;
+            let (min, max) = super::recipes::materials(doc).ok_or_else(invalid)?;
             let add_count = doc["add_material_count_to_result"]
                 .as_bool()
                 .unwrap_or(false);
@@ -313,14 +358,17 @@ pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Option<Recipe> {
                     ids.ingredient(&mut out, material);
                 }
                 match result_item {
-                    Some(item) => ids.stack_display(&mut out, item, count, components),
+                    Some(item) => ids
+                        .stack_display(&mut out, item, count, components)
+                        .ok_or_else(invalid)?,
                     None => {
                         // The result keeps the input's item: one stack per input item.
                         let inputs = ids.ingredient_items(input);
                         ids.slot_type(&mut out, "composite");
                         varint(&mut out, inputs.len() as u32);
                         for item in &inputs {
-                            ids.stack_display(&mut out, item, count, components);
+                            ids.stack_display(&mut out, item, count, components)
+                                .ok_or_else(invalid)?;
                         }
                     }
                 }
@@ -369,7 +417,8 @@ pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Option<Recipe> {
                 }
             }
             ids.slot_type(&mut out, "with_any_potion");
-            ids.result_display(&mut out, &doc["result"]);
+            ids.result_display(&mut out, &doc["result"])
+                .ok_or_else(invalid)?;
             station(&mut out, "crafting_table");
             recipe.pattern = (0..9)
                 .map(|cell| Some(if cell == 4 { source } else { material }.clone()))
@@ -407,7 +456,8 @@ pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Option<Recipe> {
             ids.display_type(&mut out, "furnace");
             ids.ingredient(&mut out, ingredient);
             ids.slot_type(&mut out, "any_fuel");
-            ids.result_display(&mut out, &doc["result"]);
+            ids.result_display(&mut out, &doc["result"])
+                .ok_or_else(invalid)?;
             station(&mut out, icon);
             varint(&mut out, doc["cookingtime"].as_u64().unwrap_or(200) as u32);
             let experience = doc["experience"].as_f64().unwrap_or(0.0) as f32;
@@ -422,7 +472,8 @@ pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Option<Recipe> {
             let mut out = Vec::new();
             ids.display_type(&mut out, "stonecutter");
             ids.ingredient(&mut out, ingredient);
-            ids.result_display(&mut out, &doc["result"]);
+            ids.result_display(&mut out, &doc["result"])
+                .ok_or_else(invalid)?;
             station(&mut out, "stonecutter");
             recipe.menu = Menu::None;
             recipe.category = "minecraft:stonecutter";
@@ -446,7 +497,8 @@ pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Option<Recipe> {
                 let pattern = ns(doc["pattern"].as_str().unwrap());
                 varint(&mut out, ids.trim_pattern[&pattern] + 1);
             } else {
-                ids.result_display(&mut out, &doc["result"]);
+                ids.result_display(&mut out, &doc["result"])
+                    .ok_or_else(invalid)?;
             }
             station(&mut out, "smithing_table");
             recipe.menu = Menu::None;
@@ -460,9 +512,9 @@ pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Option<Recipe> {
         }
         // Special recipes (banner copies, fireworks, repairs, decorated pots)
         // and brewing never go in a book.
-        _ => return None,
+        _ => return Ok(None),
     }
-    Some(recipe)
+    Ok(Some(recipe))
 }
 
 /// A shaped recipe's pattern trimmed to its smallest box, row by row.

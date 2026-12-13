@@ -102,7 +102,7 @@ pub(super) fn rocket(
         return None;
     }
     // Flight one with no explosions is already on the rocket prototype.
-    if duration == 1 && effects.is_empty() {
+    if result.item().name() == "minecraft:firework_rocket" && duration == 1 && effects.is_empty() {
         return Some(result);
     }
     Some(set(

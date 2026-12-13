@@ -28,30 +28,30 @@ fn kind(value: &Value) -> u8 {
     }
 }
 
-pub fn write_root(value: &Value, out: &mut Vec<u8>) {
+pub fn write_root(value: &Value, out: &mut Vec<u8>) -> Option<()> {
     out.push(kind(value));
-    payload(value, out);
+    payload(value, out)
 }
 
-fn string(text: &str, out: &mut Vec<u8>) {
-    // Modified UTF-8. Data pack text is BMP-only in practice; refuse anything else.
-    assert!(
-        !text.contains('\0') && text.chars().all(|c| (c as u32) < 0x10000),
-        "{text:?}"
-    );
-    out.extend_from_slice(&(text.len() as u16).to_be_bytes());
+fn string(text: &str, out: &mut Vec<u8>) -> Option<()> {
+    // Only encode strings for which modified UTF-8 agrees with UTF-8.
+    if text.as_bytes().iter().any(|&b| b == 0 || b >= 0xf0) {
+        return None;
+    }
+    out.extend_from_slice(&u16::try_from(text.len()).ok()?.to_be_bytes());
     out.extend_from_slice(text.as_bytes());
+    Some(())
 }
 
-fn payload(value: &Value, out: &mut Vec<u8>) {
+fn payload(value: &Value, out: &mut Vec<u8>) -> Option<()> {
     match value {
         Value::Bool(b) => out.push(u8::from(*b)),
         Value::Number(n) => match kind(value) {
             INT => out.extend_from_slice(&(n.as_i64().unwrap() as i32).to_be_bytes()),
-            LONG => out.extend_from_slice(&n.as_i64().unwrap().to_be_bytes()),
+            LONG => out.extend_from_slice(&n.as_i64()?.to_be_bytes()),
             _ => out.extend_from_slice(&n.as_f64().unwrap().to_be_bytes()),
         },
-        Value::String(s) => string(s, out),
+        Value::String(s) => string(s, out)?,
         Value::Array(items) => {
             let mut kinds = items.iter().map(kind);
             let first = kinds.next().unwrap_or(0);
@@ -64,29 +64,30 @@ fn payload(value: &Value, out: &mut Vec<u8>) {
                 for item in items {
                     out.extend_from_slice(&item.as_f64().unwrap().to_be_bytes());
                 }
-                return;
+                return Some(());
             }
             out.push(if mixed { COMPOUND } else { first });
             out.extend_from_slice(&(items.len() as i32).to_be_bytes());
             for item in items {
                 if mixed && !item.is_object() {
                     out.push(kind(item));
-                    string("", out);
-                    payload(item, out);
+                    string("", out)?;
+                    payload(item, out)?;
                     out.push(0);
                 } else {
-                    payload(item, out);
+                    payload(item, out)?;
                 }
             }
         }
         Value::Object(map) => {
             for (key, item) in map {
                 out.push(kind(item));
-                string(key, out);
-                payload(item, out);
+                string(key, out)?;
+                payload(item, out)?;
             }
             out.push(0);
         }
         Value::Null => out.push(0),
     }
+    Some(())
 }

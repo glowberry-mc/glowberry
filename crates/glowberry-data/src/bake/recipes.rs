@@ -294,7 +294,9 @@ pub(super) fn crafting(files: &RecipeFiles, out: &mut Writer) -> Result<Crafting
             .filter(|c| (1..=99).contains(c))
             .ok_or_else(invalid)? as u8;
         let mut patch = 0;
-        if let Some(components) = result.get("components") {
+        if let Some(components) = result.get("components")
+            && !components.as_object().ok_or_else(invalid)?.is_empty()
+        {
             let mut bytes = Vec::new();
             super::book::patch(&mut bytes, components).ok_or_else(invalid)?;
             patches.push(out.slice(&bytes));
@@ -493,6 +495,45 @@ pub fn compost_chance(item: ItemId, provider: Option<&str>) -> Option<f32> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn invalid_result_components_name_the_recipe_at_bake_time() {
+        let recipe = |components| {
+            (
+                "test:patched".to_owned(),
+                json!({
+                    "type": "minecraft:crafting_shapeless",
+                    "ingredients": ["minecraft:paper"],
+                    "result": {"id": "minecraft:book", "components": components},
+                }),
+            )
+        };
+        for components in [
+            json!({"damage": -1}),
+            json!({"max_damage": 0}),
+            json!({"repair_cost": 2147483648_u64}),
+            json!({"map_id": 2147483648_u64}),
+            json!({"suspicious_stew_effects": [{"id": "speed", "duration": 4294967296_u64}]}),
+            json!({"enchantments": {"sharpness": 0}}),
+            json!({"custom_name": true}),
+            json!({"item_name": {"colour": "red"}}),
+            json!({"custom_name": [{"text": "hello"}, 2]}),
+        ] {
+            let err = crafting(&[recipe(components)], &mut Writer::new())
+                .err()
+                .unwrap();
+            assert!(err.to_string().contains("test:patched"));
+        }
+        let valid = json!({
+            "damage": 0, "max_damage": 1, "map_id": i32::MAX,
+            "enchantments": {"sharpness": 255},
+            "custom_name": ["A ", {"text": "book"}],
+            "item_name": {"translate": "item.minecraft.book"}
+        });
+        crafting(&[recipe(valid)], &mut Writer::new()).unwrap();
+        let empty = crafting(&[recipe(json!({}))], &mut Writer::new()).unwrap();
+        assert!(empty.patches.is_empty());
+    }
 
     #[test]
     fn bad_crafting_cell_counts_report_the_recipe_id() {

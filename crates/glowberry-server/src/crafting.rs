@@ -95,7 +95,7 @@ fn assemble(recipe: &'static CraftingRecipe, grid: &[ItemStack]) -> Option<Craft
     };
     let plain = || base(&ItemStack::EMPTY);
     let mut keep = None;
-    let mut result = match recipe.kind() {
+    let result = match recipe.kind() {
         Shaped | Shapeless => plain(),
         Repair => {
             let mut items = occupied();
@@ -170,78 +170,101 @@ fn assemble(recipe: &'static CraftingRecipe, grid: &[ItemStack]) -> Option<Craft
         Rocket => fireworks::rocket(recipe, grid, plain())?,
         kind @ (Transmute | Dye | Book | Fade | Shield) => {
             let [target, ingredient] = recipe.ingredients();
-            let (index, source) =
-                occupied().find(|(_, stack)| target.matches(Some(stack.item())))?;
-            let mut others = occupied().filter(|(i, _)| *i != index).map(|(_, s)| s);
-            if !others.clone().all(|s| ingredient.matches(Some(s.item()))) {
-                return None;
-            }
-            let result = base(source);
-            match kind {
-                Transmute => {
-                    let count = result.count()
-                        + if recipe.adds_material_count() {
-                            others.count() as i32
-                        } else {
-                            0
-                        };
-                    if result.item() == source.item()
-                        && count == 1
-                        && recipe.result_patch().is_none()
-                    {
-                        return None;
-                    }
-                    result.with_count(count)
+            // A pack can put the same item in both ingredients. Try every
+            // viable source, including its component rules, in grid order.
+            return occupied().find_map(|(index, source)| {
+                if !target.matches(Some(source.item())) {
+                    return None;
                 }
-                Book => {
-                    keep = Some(index);
-                    crate::books::copy(&result, others.count() as i32)?
+                let others = occupied().filter(|(i, _)| *i != index).map(|(_, s)| s);
+                if !others.clone().all(|s| ingredient.matches(Some(s.item()))) {
+                    return None;
                 }
-                Shield => {
-                    if !layers(source).is_empty() {
-                        return None;
-                    }
-                    let banner = others.next()?;
-                    let colour = dye_id(
-                        banner
-                            .item()
-                            .name()
-                            .split_once(':')?
-                            .1
-                            .strip_suffix("_banner")?,
-                    )?;
-                    let mut shield = set(&result, "minecraft:base_color", V::VarInt(colour));
-                    if !layers(banner).is_empty() {
-                        shield = set(
-                            &shield,
-                            "minecraft:banner_patterns",
-                            V::List(layers(banner).into()),
-                        );
-                    }
-                    shield
+                let result = combine(recipe, source, base(source), others)?;
+                let result = apply_patch(recipe, result)?;
+                if kind == Transmute && result.count() == 1 && same_kind(&result, source) {
+                    return None;
                 }
-                Dye => {
-                    let mut colours = [0; 9];
-                    let mut count = 0;
-                    if let Some(V::Int(rgb)) = value(source, "minecraft:dyed_color") {
-                        colours[0] = *rgb as u32;
-                        count += 1;
-                    }
-                    for dye in others {
-                        colours[count] = dyes::DYES[dyes::colour(dye)?];
-                        count += 1;
-                    }
-                    set(
-                        &result,
-                        "minecraft:dyed_color",
-                        V::Int(dyes::mix(&colours[..count])),
-                    )
-                }
-                Fade => fireworks::fade(result, others)?,
-                _ => unreachable!(),
-            }
+                Some(Craft {
+                    recipe,
+                    result,
+                    keep: (kind == Book).then_some(index),
+                })
+            });
         }
     };
+    Some(Craft {
+        recipe,
+        result: apply_patch(recipe, result)?,
+        keep,
+    })
+}
+
+fn combine<'a>(
+    recipe: &CraftingRecipe,
+    source: &ItemStack,
+    result: ItemStack,
+    mut others: impl Iterator<Item = &'a ItemStack>,
+) -> Option<ItemStack> {
+    use CraftingKind::*;
+    let result = match recipe.kind() {
+        Transmute => {
+            let count = result.count()
+                + if recipe.adds_material_count() {
+                    others.count() as i32
+                } else {
+                    0
+                };
+            result.with_count(count)
+        }
+        Book => crate::books::copy(&result, others.count() as i32)?,
+        Shield => {
+            if !layers(source).is_empty() {
+                return None;
+            }
+            let banner = others.next()?;
+            let colour = dye_id(
+                banner
+                    .item()
+                    .name()
+                    .split_once(':')?
+                    .1
+                    .strip_suffix("_banner")?,
+            )?;
+            let mut shield = set(&result, "minecraft:base_color", V::VarInt(colour));
+            if !layers(banner).is_empty() {
+                shield = set(
+                    &shield,
+                    "minecraft:banner_patterns",
+                    V::List(layers(banner).into()),
+                );
+            }
+            shield
+        }
+        Dye => {
+            let mut colours = [0; 9];
+            let mut count = 0;
+            if let Some(V::Int(rgb)) = value(source, "minecraft:dyed_color") {
+                colours[0] = *rgb as u32;
+                count += 1;
+            }
+            for dye in others {
+                colours[count] = dyes::DYES[dyes::colour(dye)?];
+                count += 1;
+            }
+            set(
+                &result,
+                "minecraft:dyed_color",
+                V::Int(dyes::mix(&colours[..count])),
+            )
+        }
+        Fade => fireworks::fade(result, others)?,
+        _ => unreachable!(),
+    };
+    Some(result)
+}
+
+fn apply_patch(recipe: &CraftingRecipe, mut result: ItemStack) -> Option<ItemStack> {
     if let Some(bytes) = recipe.result_patch()
         && let Some(patch) =
             ComponentPatch::decode(&mut Reader::new(bytes), StackCodec::Trusted).ok()?
@@ -250,11 +273,7 @@ fn assemble(recipe: &'static CraftingRecipe, grid: &[ItemStack]) -> Option<Craft
             result = result.with_component(*key, Some(component.clone()));
         }
     }
-    Some(Craft {
-        recipe,
-        result,
-        keep,
-    })
+    Some(result)
 }
 
 /// Combine remaining uses, taking the higher durability limit and the
