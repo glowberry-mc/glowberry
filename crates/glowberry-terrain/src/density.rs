@@ -167,6 +167,11 @@ impl Lattices {
         self.min_y == min_y && self.layers == layers && Arc::ptr_eq(&self.plan, plan)
     }
 
+    /// Shared 2D volume memo kept alongside this chunk's corners.
+    pub(crate) fn memo(&self) -> &Memo {
+        &self.memo
+    }
+
     /// As [`Self::new`], for the `height` blocks from `min_y` only: the
     /// Nether's noise fills a third of what the overworld's does.
     pub fn spanning(
@@ -201,6 +206,106 @@ impl Lattices {
         // Re-read in case evaluating `input` touched another corner in `col`.
         self.computed[col].set(self.computed[col].get() | bit);
         v
+    }
+
+    /// Evaluates every missing layer in `needed_bits` for one corner column
+    /// `(slot, cx, cz)` in 8-layer vertical AVX2 batches.
+    fn ensure_column_bits(
+        &self,
+        graph: &Graph,
+        slot: usize,
+        cx: usize,
+        cz: usize,
+        needed_bits: u64,
+    ) {
+        let col = slot * Self::COLS + cz * Self::XZ + cx;
+        let mut missing = needed_bits & !self.computed[col].get();
+        if missing == 0 {
+            return;
+        }
+        let x = self.origin[0] + cx as i32 * 4;
+        let z = self.origin[1] + cz as i32 * 4;
+        let input = self.plan.inputs[slot];
+        let off = col * self.layers;
+
+        let mut layers = [0u8; 64];
+        let mut count = 0usize;
+        while missing != 0 {
+            let layer = missing.trailing_zeros() as u8;
+            missing &= missing - 1;
+            layers[count] = layer;
+            count += 1;
+        }
+
+        let mut done_mask = 0u64;
+        let mut i = 0usize;
+        while i + 8 <= count {
+            let chunk = &layers[i..i + 8];
+            let ys = std::array::from_fn(|k| self.min_y + i32::from(chunk[k]) * 8);
+            let vals = graph.sample_volume_8y(input, x, z, ys, &self.memo);
+            for k in 0..8 {
+                let l = usize::from(chunk[k]);
+                self.values[off + l].set(vals[k]);
+                done_mask |= 1u64 << l;
+            }
+            i += 8;
+        }
+        let rem = count - i;
+        if rem >= 3 {
+            let last_layer = layers[count - 1];
+            let ys = std::array::from_fn(|k| {
+                let l = if k < rem { layers[i + k] } else { last_layer };
+                self.min_y + i32::from(l) * 8
+            });
+            let vals = graph.sample_volume_8y(input, x, z, ys, &self.memo);
+            for k in 0..rem {
+                let l = usize::from(layers[i + k]);
+                self.values[off + l].set(vals[k]);
+                done_mask |= 1u64 << l;
+            }
+        } else {
+            for &layer in &layers[i..count] {
+                let l = usize::from(layer);
+                let p = [x, self.min_y + i32::from(layer) * 8, z];
+                let v = graph.sample_volume(input, p, &self.memo);
+                self.values[off + l].set(v);
+                done_mask |= 1u64 << l;
+            }
+        }
+        self.computed[col].set(self.computed[col].get() | done_mask);
+    }
+
+    /// Computes which lattice layers are needed by cells that have at least one
+    /// `true` entry in `mask`.
+    #[inline]
+    fn wanted_layer_bits(&self, start: usize, mask: &[bool]) -> u64 {
+        let mut cell = start / 8 - self.first_layer;
+        let mut skip = start % 8;
+        let mut bits = 0u64;
+        let mut rest = mask;
+        while !rest.is_empty() {
+            let take = (8 - skip).min(rest.len());
+            let (cell_mask, next) = rest.split_at(take);
+            let any = if take == 8 {
+                cell_mask[0]
+                    | cell_mask[1]
+                    | cell_mask[2]
+                    | cell_mask[3]
+                    | cell_mask[4]
+                    | cell_mask[5]
+                    | cell_mask[6]
+                    | cell_mask[7]
+            } else {
+                cell_mask.iter().any(|&w| w)
+            };
+            if any {
+                bits |= 0b11u64 << cell;
+            }
+            rest = next;
+            cell += 1;
+            skip = 0;
+        }
+        bits
     }
 
     /// The corner of node `id` at block `p`, which must be a corner in the
@@ -254,14 +359,10 @@ impl Lattices {
             & self.computed[col01].get()
             & self.computed[col11].get();
         if ready & needed_bits != needed_bits {
-            for layer in first_cell..=last_cell + 1 {
-                if (ready >> layer) & 1 == 0 {
-                    self.get_corner(graph, slot, cx, cz, layer);
-                    self.get_corner(graph, slot, cx + 1, cz, layer);
-                    self.get_corner(graph, slot, cx, cz + 1, layer);
-                    self.get_corner(graph, slot, cx + 1, cz + 1, layer);
-                }
-            }
+            self.ensure_column_bits(graph, slot, cx, cz, needed_bits);
+            self.ensure_column_bits(graph, slot, cx + 1, cz, needed_bits);
+            self.ensure_column_bits(graph, slot, cx, cz + 1, needed_bits);
+            self.ensure_column_bits(graph, slot, cx + 1, cz + 1, needed_bits);
         }
 
         let values = &self.values;
@@ -347,12 +448,22 @@ impl Lattices {
         let mut skip = start % 8;
         let last_cell = (start + mask.len() - 1) / 8 - self.first_layer;
         let needed_bits = ((1u64 << (last_cell - cell + 2)) - 1) << cell;
-        let all_ready = (self.computed[col00].get()
+        let ready = self.computed[col00].get()
             & self.computed[col10].get()
             & self.computed[col01].get()
-            & self.computed[col11].get())
-            & needed_bits
-            == needed_bits;
+            & self.computed[col11].get();
+        if ready & needed_bits != needed_bits {
+            let wanted_bits = self.wanted_layer_bits(start, mask);
+            if wanted_bits == 0 {
+                return Some((usize::MAX, 0));
+            }
+            if ready & wanted_bits != wanted_bits {
+                self.ensure_column_bits(graph, slot, cx, cz, wanted_bits);
+                self.ensure_column_bits(graph, slot, cx + 1, cz, wanted_bits);
+                self.ensure_column_bits(graph, slot, cx, cz + 1, wanted_bits);
+                self.ensure_column_bits(graph, slot, cx + 1, cz + 1, wanted_bits);
+            }
+        }
 
         let safe_min = min + 1.0;
         let safe_max = max - 1.0e-6;
@@ -376,29 +487,14 @@ impl Lattices {
                 cell_mask.iter().any(|&w| w)
             };
             if any_wanted {
-                let (a00, a10, a01, a11, b00, b10, b01, b11) = if all_ready {
-                    (
-                        values[off00 + cell].get(),
-                        values[off10 + cell].get(),
-                        values[off01 + cell].get(),
-                        values[off11 + cell].get(),
-                        values[off00 + cell + 1].get(),
-                        values[off10 + cell + 1].get(),
-                        values[off01 + cell + 1].get(),
-                        values[off11 + cell + 1].get(),
-                    )
-                } else {
-                    (
-                        self.get_corner(graph, slot, cx, cz, cell),
-                        self.get_corner(graph, slot, cx + 1, cz, cell),
-                        self.get_corner(graph, slot, cx, cz + 1, cell),
-                        self.get_corner(graph, slot, cx + 1, cz + 1, cell),
-                        self.get_corner(graph, slot, cx, cz, cell + 1),
-                        self.get_corner(graph, slot, cx + 1, cz, cell + 1),
-                        self.get_corner(graph, slot, cx, cz + 1, cell + 1),
-                        self.get_corner(graph, slot, cx + 1, cz + 1, cell + 1),
-                    )
-                };
+                let a00 = values[off00 + cell].get();
+                let a10 = values[off10 + cell].get();
+                let a01 = values[off01 + cell].get();
+                let a11 = values[off11 + cell].get();
+                let b00 = values[off00 + cell + 1].get();
+                let b10 = values[off10 + cell + 1].get();
+                let b01 = values[off01 + cell + 1].get();
+                let b11 = values[off11 + cell + 1].get();
                 let lo = a00
                     .min(a10)
                     .min(a01)
@@ -472,12 +568,22 @@ impl Lattices {
         let (mut cell, mut skip) = (start / 8 - self.first_layer, start % 8);
         let last_cell = (start + out.len() - 1) / 8 - self.first_layer;
         let needed_bits = ((1u64 << (last_cell - cell + 2)) - 1) << cell;
-        let all_ready = (self.computed[col00].get()
+        let ready = self.computed[col00].get()
             & self.computed[col10].get()
             & self.computed[col01].get()
-            & self.computed[col11].get())
-            & needed_bits
-            == needed_bits;
+            & self.computed[col11].get();
+        if ready & needed_bits != needed_bits {
+            let wanted_bits = self.wanted_layer_bits(start, mask);
+            if wanted_bits == 0 {
+                return true;
+            }
+            if ready & wanted_bits != wanted_bits {
+                self.ensure_column_bits(graph, slot, cx, cz, wanted_bits);
+                self.ensure_column_bits(graph, slot, cx + 1, cz, wanted_bits);
+                self.ensure_column_bits(graph, slot, cx, cz + 1, wanted_bits);
+                self.ensure_column_bits(graph, slot, cx + 1, cz + 1, wanted_bits);
+            }
+        }
 
         let mut prev_floor: Option<(usize, f32)> = None;
         let values = &self.values;
@@ -501,41 +607,19 @@ impl Lattices {
                 let floor = match prev_floor {
                     Some((j, val)) if j == cell => val,
                     _ => {
-                        let (c00, c10, c01, c11) = if all_ready {
-                            (
-                                values[off00 + cell].get(),
-                                values[off10 + cell].get(),
-                                values[off01 + cell].get(),
-                                values[off11 + cell].get(),
-                            )
-                        } else {
-                            (
-                                self.get_corner(graph, slot, cx, cz, cell),
-                                self.get_corner(graph, slot, cx + 1, cz, cell),
-                                self.get_corner(graph, slot, cx, cz + 1, cell),
-                                self.get_corner(graph, slot, cx + 1, cz + 1, cell),
-                            )
-                        };
+                        let c00 = values[off00 + cell].get();
+                        let c10 = values[off10 + cell].get();
+                        let c01 = values[off01 + cell].get();
+                        let c11 = values[off11 + cell].get();
                         weighted(tz, weighted(tx, c00, c10), weighted(tx, c01, c11))
                     }
                 };
                 let next = cell + 1;
                 let ceiling = {
-                    let (c00, c10, c01, c11) = if all_ready {
-                        (
-                            values[off00 + next].get(),
-                            values[off10 + next].get(),
-                            values[off01 + next].get(),
-                            values[off11 + next].get(),
-                        )
-                    } else {
-                        (
-                            self.get_corner(graph, slot, cx, cz, next),
-                            self.get_corner(graph, slot, cx + 1, cz, next),
-                            self.get_corner(graph, slot, cx, cz + 1, next),
-                            self.get_corner(graph, slot, cx + 1, cz + 1, next),
-                        )
-                    };
+                    let c00 = values[off00 + next].get();
+                    let c10 = values[off10 + next].get();
+                    let c01 = values[off01 + next].get();
+                    let c11 = values[off11 + next].get();
                     weighted(tz, weighted(tx, c00, c10), weighted(tx, c01, c11))
                 };
                 prev_floor = Some((next, ceiling));
@@ -656,6 +740,41 @@ impl Memo {
             ^ (((z >> 4) & 1) * 10))
             | ((((x >> 4) ^ (z >> 4)) & 1) << 4);
         Some(&self.slots[first as usize + column as usize])
+    }
+}
+
+/// Tiny stack cache for 3D `Node::Cache` entries during one 8-layer column batch.
+struct Cache8 {
+    entries: [(NodeId, [f32; 8]); 8],
+    len: usize,
+}
+
+impl Default for Cache8 {
+    fn default() -> Self {
+        Self {
+            entries: [(0, [0.0; 8]); 8],
+            len: 0,
+        }
+    }
+}
+
+impl Cache8 {
+    #[inline]
+    fn get(&self, id: NodeId) -> Option<[f32; 8]> {
+        for &(key, vals) in &self.entries[..self.len] {
+            if key == id {
+                return Some(vals);
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn insert(&mut self, id: NodeId, vals: [f32; 8]) {
+        if self.len < self.entries.len() {
+            self.entries[self.len] = (id, vals);
+            self.len += 1;
+        }
     }
 }
 
@@ -1386,7 +1505,8 @@ impl Graph {
                 let m = self.noises[*noise as usize].max_abs() * 4.0;
                 widen((-m, m))
             }
-            Node::Blended(_) => (-4.0, 4.0),
+            // Each blended octave is bounded by 1.501 and weights sum to 65535 / 65536.
+            Node::Blended(_) => (-1.51, 1.51),
             Node::Binary(op, a, b) => {
                 let (al, ah) = of(*a);
                 let (bl, bh) = of(*b);
@@ -1507,6 +1627,315 @@ impl Graph {
     #[inline]
     pub(crate) fn sample_volume(&self, id: NodeId, p: [i32; 3], memo: &Memo) -> f32 {
         self.eval_volume(id, p, memo)
+    }
+
+    /// Evaluates `id` at eight vertical heights for a fixed `(x, z)` in
+    /// `Mode::Volume`, batching 3D Perlin and blended noises across all eight
+    /// lanes and evaluating 2D subgraphs once per column.
+    pub(crate) fn sample_volume_8y(
+        &self,
+        id: NodeId,
+        x: i32,
+        z: i32,
+        ys: [i32; 8],
+        memo: &Memo,
+    ) -> [f32; 8] {
+        let mut cache = Cache8::default();
+        self.eval_volume_8y(id, x, z, ys, memo, &mut cache)
+    }
+
+    fn eval_volume_8y(
+        &self,
+        id: NodeId,
+        x: i32,
+        z: i32,
+        ys: [i32; 8],
+        memo: &Memo,
+        cache: &mut Cache8,
+    ) -> [f32; 8] {
+        if self.axes[id as usize] & AXIS_Y == 0 {
+            return [self.eval_volume(id, [x, ys[0], z], memo); 8];
+        }
+        match &self.nodes[id as usize] {
+            Node::Constant(c) => [*c; 8],
+            Node::Gradient(g) => ys.map(|y| g.at(y)),
+            Node::Noise {
+                noise,
+                xz_scale,
+                y_scale,
+                shift,
+            } => {
+                if shift.is_none() {
+                    return self.noises[*noise as usize]
+                        .sample_scaled_8y(x, z, ys, *xz_scale, *y_scale);
+                }
+                let [sx, sz] = shift.unwrap();
+                let svx = self.eval_volume_8y(sx, x, z, ys, memo, cache);
+                let svz = self.eval_volume_8y(sz, x, z, ys, memo, cache);
+                let fx = f64::from(x) * xz_scale;
+                let fz = f64::from(z) * xz_scale;
+                std::array::from_fn(|k| {
+                    let nx = fx + f64::from(svx[k]);
+                    let ny = f64::from(ys[k]) * y_scale;
+                    let nz = fz + f64::from(svz[k]);
+                    self.noises[*noise as usize].sample(nx, ny, nz)
+                })
+            }
+            Node::ShiftA(_) | Node::ShiftB(_) => {
+                // Both depend only on X and Z, so the `AXIS_Y == 0` guard above handles them.
+                [self.eval_volume(id, [x, ys[0], z], memo); 8]
+            }
+            Node::Blended(b) => self.blended[*b as usize].sample_8y(x, z, ys),
+            Node::Binary(op, a, b) => {
+                let va = self.eval_volume_8y(*a, x, z, ys, memo, cache);
+                match op {
+                    Binary::Mul => {
+                        if va.iter().all(|&v| v == 0.0) {
+                            return [0.0; 8];
+                        }
+                        let vb = self.eval_volume_8y(*b, x, z, ys, memo, cache);
+                        std::array::from_fn(|k| if va[k] == 0.0 { 0.0 } else { va[k] * vb[k] })
+                    }
+                    Binary::Min => {
+                        let b_min = self.bounds[*b as usize].0;
+                        let mut mask = 0u8;
+                        for (k, &v) in va.iter().enumerate() {
+                            if v >= b_min || v.is_nan() {
+                                mask |= 1u8 << k;
+                            }
+                        }
+                        if mask == 0 {
+                            return va;
+                        }
+                        let mut out = va;
+                        if mask.count_ones() <= 2 {
+                            for k in 0..8 {
+                                if (mask >> k) & 1 != 0 {
+                                    out[k] = out[k].min(self.eval_volume(*b, [x, ys[k], z], memo));
+                                }
+                            }
+                        } else {
+                            let vb = self.eval_volume_8y(*b, x, z, ys, memo, cache);
+                            for k in 0..8 {
+                                if (mask >> k) & 1 != 0 {
+                                    out[k] = out[k].min(vb[k]);
+                                }
+                            }
+                        }
+                        out
+                    }
+                    Binary::Max => {
+                        let b_max = self.bounds[*b as usize].1;
+                        let mut mask = 0u8;
+                        for (k, &v) in va.iter().enumerate() {
+                            if v <= b_max || v.is_nan() {
+                                mask |= 1u8 << k;
+                            }
+                        }
+                        if mask == 0 {
+                            return va;
+                        }
+                        let mut out = va;
+                        if mask.count_ones() <= 2 {
+                            for k in 0..8 {
+                                if (mask >> k) & 1 != 0 {
+                                    out[k] = out[k].max(self.eval_volume(*b, [x, ys[k], z], memo));
+                                }
+                            }
+                        } else {
+                            let vb = self.eval_volume_8y(*b, x, z, ys, memo, cache);
+                            for k in 0..8 {
+                                if (mask >> k) & 1 != 0 {
+                                    out[k] = out[k].max(vb[k]);
+                                }
+                            }
+                        }
+                        out
+                    }
+                    Binary::Add => {
+                        let vb = self.eval_volume_8y(*b, x, z, ys, memo, cache);
+                        std::array::from_fn(|k| va[k] + vb[k])
+                    }
+                    Binary::Sub => {
+                        let vb = self.eval_volume_8y(*b, x, z, ys, memo, cache);
+                        std::array::from_fn(|k| va[k] - vb[k])
+                    }
+                    Binary::Div => {
+                        let vb = self.eval_volume_8y(*b, x, z, ys, memo, cache);
+                        std::array::from_fn(|k| va[k] / vb[k])
+                    }
+                }
+            }
+            Node::MulConst(a, c) => self
+                .eval_volume_8y(*a, x, z, ys, memo, cache)
+                .map(|v| v * c),
+            Node::Unary(op, a) => self
+                .eval_volume_8y(*a, x, z, ys, memo, cache)
+                .map(|v| op.apply(v)),
+            Node::Clamp(a, min, max) => self
+                .eval_volume_8y(*a, x, z, ys, memo, cache)
+                .map(|v| v.clamp(*min, *max)),
+            Node::Lerp {
+                alpha,
+                first,
+                second,
+            } => {
+                let vt = self.eval_volume_8y(*alpha, x, z, ys, memo, cache);
+                let mut first_mask = 0u8;
+                let mut second_mask = 0u8;
+                for (k, &t) in vt.iter().enumerate() {
+                    if t != 1.0 {
+                        first_mask |= 1u8 << k;
+                    }
+                    if t != 0.0 {
+                        second_mask |= 1u8 << k;
+                    }
+                }
+                if second_mask == 0 {
+                    return self.eval_volume_8y(*first, x, z, ys, memo, cache);
+                }
+                if first_mask == 0 {
+                    return self.eval_volume_8y(*second, x, z, ys, memo, cache);
+                }
+                let vf = if first_mask.count_ones() <= 2 {
+                    let mut arr = [0.0f32; 8];
+                    for k in 0..8 {
+                        if (first_mask >> k) & 1 != 0 {
+                            arr[k] = self.eval_volume(*first, [x, ys[k], z], memo);
+                        }
+                    }
+                    arr
+                } else {
+                    self.eval_volume_8y(*first, x, z, ys, memo, cache)
+                };
+                let vs = if second_mask.count_ones() <= 2 {
+                    let mut arr = [0.0f32; 8];
+                    for k in 0..8 {
+                        if (second_mask >> k) & 1 != 0 {
+                            arr[k] = self.eval_volume(*second, [x, ys[k], z], memo);
+                        }
+                    }
+                    arr
+                } else {
+                    self.eval_volume_8y(*second, x, z, ys, memo, cache)
+                };
+                std::array::from_fn(|k| {
+                    let t = vt[k];
+                    if t == 0.0 {
+                        vf[k]
+                    } else if t == 1.0 {
+                        vs[k]
+                    } else {
+                        vf[k] + t * (vs[k] - vf[k])
+                    }
+                })
+            }
+            Node::RangeChoice {
+                input,
+                min,
+                max,
+                inside,
+                outside,
+            } => {
+                let vi = self.eval_volume_8y(*input, x, z, ys, memo, cache);
+                let mut in_mask = 0u8;
+                for (k, &v) in vi.iter().enumerate() {
+                    if v >= *min && v < *max {
+                        in_mask |= 1u8 << k;
+                    }
+                }
+                if in_mask == 0xFF {
+                    return self.eval_volume_8y(*inside, x, z, ys, memo, cache);
+                }
+                if in_mask == 0 {
+                    return self.eval_volume_8y(*outside, x, z, ys, memo, cache);
+                }
+                let out_mask = !in_mask;
+                let mut out = [0.0f32; 8];
+                if in_mask.count_ones() <= 2 {
+                    for k in 0..8 {
+                        if (in_mask >> k) & 1 != 0 {
+                            out[k] = self.eval_volume(*inside, [x, ys[k], z], memo);
+                        }
+                    }
+                } else {
+                    let vin = self.eval_volume_8y(*inside, x, z, ys, memo, cache);
+                    for k in 0..8 {
+                        if (in_mask >> k) & 1 != 0 {
+                            out[k] = vin[k];
+                        }
+                    }
+                }
+                if out_mask.count_ones() <= 2 {
+                    for k in 0..8 {
+                        if (out_mask >> k) & 1 != 0 {
+                            out[k] = self.eval_volume(*outside, [x, ys[k], z], memo);
+                        }
+                    }
+                } else {
+                    let vout = self.eval_volume_8y(*outside, x, z, ys, memo, cache);
+                    for k in 0..8 {
+                        if (out_mask >> k) & 1 != 0 {
+                            out[k] = vout[k];
+                        }
+                    }
+                }
+                out
+            }
+            Node::IntervalSelect {
+                input,
+                thresholds,
+                functions,
+            } => {
+                let vi = self.eval_volume_8y(*input, x, z, ys, memo, cache);
+                let buckets = vi.map(|v| thresholds.iter().take_while(|&&t| v >= t).count());
+                let first = buckets[0];
+                if buckets.iter().all(|&b| b == first) {
+                    return self.eval_volume_8y(functions[first], x, z, ys, memo, cache);
+                }
+                let mut out = [0.0f32; 8];
+                let mut handled = 0u8;
+                for k in 0..8 {
+                    if (handled >> k) & 1 != 0 {
+                        continue;
+                    }
+                    let b = buckets[k];
+                    let mut group = 0u8;
+                    for (j, &bj) in buckets.iter().enumerate().skip(k) {
+                        if bj == b {
+                            group |= 1u8 << j;
+                        }
+                    }
+                    handled |= group;
+                    if group.count_ones() <= 2 {
+                        for j in k..8 {
+                            if (group >> j) & 1 != 0 {
+                                out[j] = self.eval_volume(functions[b], [x, ys[j], z], memo);
+                            }
+                        }
+                    } else {
+                        let vals = self.eval_volume_8y(functions[b], x, z, ys, memo, cache);
+                        for j in k..8 {
+                            if (group >> j) & 1 != 0 {
+                                out[j] = vals[j];
+                            }
+                        }
+                    }
+                }
+                out
+            }
+            Node::Cache(a) => {
+                if let Some(vals) = cache.get(id) {
+                    return vals;
+                }
+                let vals = self.eval_volume_8y(*a, x, z, ys, memo, cache);
+                cache.insert(id, vals);
+                vals
+            }
+            Node::Spline(_) | Node::Upscale { .. } | Node::FindTopSurface { .. } => {
+                ys.map(|y| self.eval_volume(id, [x, y, z], memo))
+            }
+        }
     }
 
     #[inline(always)]

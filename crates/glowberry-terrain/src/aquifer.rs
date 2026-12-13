@@ -235,6 +235,114 @@ impl<'a> AquiferSampler<'a> {
         }
     }
 
+    /// Lowest multiple of 8 at or above `min_y_clear.max(self.sea_level)` (and
+    /// at most `MIN_Y + HEIGHT`) such that every aquifer slab in this chunk at
+    /// or above that height is uniform air with no fluid updates.
+    pub(crate) fn chunk_sky_y(&mut self, min_y_clear: i32) -> i32 {
+        let top = MIN_Y + HEIGHT;
+        let base_clear = min_y_clear.max(self.sea_level);
+        // Round up to a multiple of 8 relative to MIN_Y.
+        let y_clear = MIN_Y + (base_clear - MIN_Y + 7).div_euclid(8) * 8;
+        if y_clear >= top {
+            return top;
+        }
+        let gx_end = self.min[0] + self.size[0] as i32 - 1;
+        let gz_end = self.min[2] + self.size[1] as i32 - 1;
+        let gy_top = (top - 1 + SHIFT_Y).div_euclid(CELL_Y);
+        let gy_min = (y_clear + SHIFT_Y).div_euclid(CELL_Y);
+        let lava_floor = LAVA_LEVEL.min(self.sea_level);
+
+        for gy in (gy_min..=gy_top).rev() {
+            let slab_bottom = (gy * CELL_Y - SHIFT_Y).max(y_clear);
+            let mut ok = slab_bottom > lava_floor;
+            if ok {
+                'bases: for gx in self.min[0]..gx_end {
+                    for gz in self.min[2]..gz_end {
+                        let base = [gx, gy - 1, gz];
+                        let origin = self.index(base);
+                        match self.uniform(base, origin) {
+                            Some(fluid) if !fluid.lava && fluid.level <= slab_bottom => {}
+                            _ => {
+                                ok = false;
+                                break 'bases;
+                            }
+                        }
+                    }
+                }
+            }
+            if !ok {
+                let above = (gy + 1) * CELL_Y - SHIFT_Y;
+                let aligned = MIN_Y + (above - MIN_Y + 7).div_euclid(8) * 8;
+                return aligned.max(y_clear).min(top);
+            }
+        }
+        y_clear
+    }
+
+    /// Single-column version of [`Self::chunk_sky_y`] for `base_height_with`.
+    pub(crate) fn column_sky_y(&mut self, x: i32, z: i32, min_y_clear: i32) -> i32 {
+        let top = MIN_Y + HEIGHT;
+        let base_clear = min_y_clear.max(self.sea_level);
+        let y_clear = MIN_Y + (base_clear - MIN_Y + 7).div_euclid(8) * 8;
+        if y_clear >= top {
+            return top;
+        }
+        let gx = (x - SHIFT_XZ).div_euclid(CELL_XZ);
+        let gz = (z - SHIFT_XZ).div_euclid(CELL_XZ);
+        let gy_top = (top - 1 + SHIFT_Y).div_euclid(CELL_Y);
+        let gy_min = (y_clear + SHIFT_Y).div_euclid(CELL_Y);
+        let lava_floor = LAVA_LEVEL.min(self.sea_level);
+
+        for gy in (gy_min..=gy_top).rev() {
+            let slab_bottom = (gy * CELL_Y - SHIFT_Y).max(y_clear);
+            let base = [gx, gy - 1, gz];
+            let origin = self.index(base);
+            let ok = slab_bottom > lava_floor
+                && matches!(
+                    self.uniform(base, origin),
+                    Some(fluid) if !fluid.lava && fluid.level <= slab_bottom
+                );
+            if !ok {
+                let above = (gy + 1) * CELL_Y - SHIFT_Y;
+                let aligned = MIN_Y + (above - MIN_Y + 7).div_euclid(8) * 8;
+                return aligned.max(y_clear).min(top);
+            }
+        }
+        y_clear
+    }
+
+    /// Stateful checker for one `(x, z)` column that reports whether a block
+    /// known to have `density <= 0.0` still needs the exact negative density
+    /// magnitude (non-uniform aquifer slab or lava-floor boundary).
+    pub(crate) fn needs_negative_density(
+        &mut self,
+        x: i32,
+        z: i32,
+    ) -> impl FnMut(i32) -> bool + '_ {
+        let gx = (x - SHIFT_XZ).div_euclid(CELL_XZ);
+        let gz = (z - SHIFT_XZ).div_euclid(CELL_XZ);
+        let lava_floor = LAVA_LEVEL.min(self.sea_level);
+        let mut slab = MIN_Y..MIN_Y;
+        let mut non_uniform = false;
+        move |y| {
+            if y < lava_floor {
+                return false;
+            }
+            if y == lava_floor {
+                return true;
+            }
+            if !slab.contains(&y) {
+                let gy = (y + SHIFT_Y).div_euclid(CELL_Y);
+                let bottom = gy * CELL_Y - SHIFT_Y;
+                slab = bottom..bottom + CELL_Y;
+                let base = [gx, gy - 1, gz];
+                let origin = self.index(base);
+                non_uniform = self.uniform(base, origin).is_none();
+            }
+            non_uniform
+        }
+    }
+
     /// Collects the twelve neighbouring centres' horizontal squared distance, y
     /// and fluid for a fixed `(x, z)` column slab. `uniform` has already
     /// populated every centre and fluid in the slab.

@@ -12,7 +12,7 @@ use crate::{
     column,
     density::{
         AXIS_Y, Axis, Binary, Builder, Gradient, Graph, LatticePlan, Lattices, Memo, Mode, Node,
-        NodeId,
+        NodeId, Unary,
     },
     material::{BiomeSet, Column, Here, Rule, RuleBuilder, State, World, clay_bands},
     pillars::{ColumnBlocks, PillarBlocks, PillarNoises},
@@ -109,6 +109,192 @@ fn steep(heights: &[i32; 256], x: i32, z: i32) -> bool {
     height(x, z + 1) - height(x, z - 1) >= 4 || height(x - 1, z) - height(x + 1, z) >= 4
 }
 
+/// Recognised `final_density = min(left, right)` shape (ignoring `+ 0.0`
+/// beardifier) so open-sky and uniform-aquifer passes can skip `right`
+/// (`caves/noodle`) and sky layers above ground without changing a single block.
+struct FinalDensityPlan {
+    left: NodeId,
+    right: NodeId,
+    sky: Option<SkyPlan>,
+}
+
+/// Recognised `left = squeeze(upscale(scale * lerp(bot, _, lerp(top, <=0, rc))))`
+/// where `rc` selects `min(sloped_cheese, _)` whenever `sloped_cheese in [rc_min, rc_max)`.
+struct SkyPlan {
+    /// Lowest lattice layer at or above which the bottom-fade lerp is 1.0.
+    min_layer: usize,
+    /// Lowest lattice layer at or above which the top-fade lerp is 0.0.
+    top_layer: usize,
+    /// `sloped_cheese` node (`sloped_base + blended`).
+    sloped_cheese: NodeId,
+    sloped_base: NodeId,
+    /// Strict upper bound on `|blended|`.
+    blended_max: f32,
+    /// Inclusive lower bound of the `RangeChoice` on `sloped_cheese`.
+    rc_min: f32,
+}
+
+impl FinalDensityPlan {
+    fn strip_cache(graph: &Graph, mut id: NodeId) -> NodeId {
+        while let Node::Cache(inner) = graph.nodes[id as usize] {
+            id = inner;
+        }
+        id
+    }
+
+    fn detect(graph: &Graph, final_density: NodeId) -> Option<Self> {
+        let mut root = Self::strip_cache(graph, final_density);
+        if let Node::Binary(Binary::Add, a, b) = graph.nodes[root as usize] {
+            if matches!(graph.nodes[b as usize], Node::Constant(c) if c == 0.0) {
+                root = Self::strip_cache(graph, a);
+            } else if matches!(graph.nodes[a as usize], Node::Constant(c) if c == 0.0) {
+                root = Self::strip_cache(graph, b);
+            }
+        }
+        let Node::Binary(Binary::Min, left, right) = graph.nodes[root as usize] else {
+            return None;
+        };
+        let sky = Self::detect_sky(graph, left);
+        Some(Self { left, right, sky })
+    }
+
+    fn detect_sky(graph: &Graph, left: NodeId) -> Option<SkyPlan> {
+        let Node::Unary(Unary::Squeeze, upscale) =
+            graph.nodes[Self::strip_cache(graph, left) as usize]
+        else {
+            return None;
+        };
+        let Node::Upscale {
+            input: main,
+            cells: [4, 8, 4],
+        } = graph.nodes[Self::strip_cache(graph, upscale) as usize]
+        else {
+            return None;
+        };
+        let main = Self::strip_cache(graph, main);
+        let inner1 = match graph.nodes[main as usize] {
+            Node::Binary(Binary::Mul, a, b) if matches!(graph.nodes[b as usize], Node::Constant(c) if c > 0.0) => {
+                a
+            }
+            Node::Binary(Binary::Mul, a, b) if matches!(graph.nodes[a as usize], Node::Constant(c) if c > 0.0) => {
+                b
+            }
+            Node::MulConst(a, c) if c > 0.0 => a,
+            _ => return None,
+        };
+        let Node::Lerp {
+            alpha: bot_alpha,
+            second: inner2,
+            ..
+        } = graph.nodes[Self::strip_cache(graph, inner1) as usize]
+        else {
+            return None;
+        };
+        let Node::Gradient(bot_grad) = graph.nodes[Self::strip_cache(graph, bot_alpha) as usize]
+        else {
+            return None;
+        };
+        if bot_grad.axis != Axis::Y {
+            return None;
+        }
+        let Node::Lerp {
+            alpha: top_alpha,
+            first: top_first,
+            second: rc_node,
+        } = graph.nodes[Self::strip_cache(graph, inner2) as usize]
+        else {
+            return None;
+        };
+        let Node::Constant(top_const) = graph.nodes[Self::strip_cache(graph, top_first) as usize]
+        else {
+            return None;
+        };
+        if top_const > 0.0 {
+            return None;
+        }
+        let Node::Gradient(top_grad) = graph.nodes[Self::strip_cache(graph, top_alpha) as usize]
+        else {
+            return None;
+        };
+        if top_grad.axis != Axis::Y {
+            return None;
+        }
+        let Node::RangeChoice {
+            input: sc,
+            min: rc_min,
+            max: rc_max,
+            inside,
+            ..
+        } = graph.nodes[Self::strip_cache(graph, rc_node) as usize]
+        else {
+            return None;
+        };
+        if rc_min >= -100.0 || rc_max <= 0.0 {
+            return None;
+        }
+        let sc_stripped = Self::strip_cache(graph, sc);
+        let Node::Binary(Binary::Min, min_a, min_b) =
+            graph.nodes[Self::strip_cache(graph, inside) as usize]
+        else {
+            return None;
+        };
+        if Self::strip_cache(graph, min_a) != sc_stripped
+            && Self::strip_cache(graph, min_b) != sc_stripped
+        {
+            return None;
+        }
+        let Node::Binary(Binary::Add, sc_a, sc_b) = graph.nodes[sc_stripped as usize] else {
+            return None;
+        };
+        let (sloped_base, blended_node) = if matches!(
+            graph.nodes[Self::strip_cache(graph, sc_b) as usize],
+            Node::Blended(_)
+        ) {
+            (sc_a, sc_b)
+        } else if matches!(
+            graph.nodes[Self::strip_cache(graph, sc_a) as usize],
+            Node::Blended(_)
+        ) {
+            (sc_b, sc_a)
+        } else {
+            return None;
+        };
+        let (lo, hi) = graph.bounds[blended_node as usize];
+        if !lo.is_finite() || !hi.is_finite() {
+            return None;
+        }
+        let blended_max = (-lo).max(hi);
+
+        let layers = (HEIGHT / 8 + 1) as usize;
+        let mut min_layer = layers;
+        let mut top_layer = layers;
+        for l in (0..layers).rev() {
+            let y = MIN_Y + l as i32 * 8;
+            let b = bot_grad.at(y);
+            let t = top_grad.at(y);
+            if b == 1.0 && (0.0..=1.0).contains(&t) {
+                min_layer = l;
+            } else {
+                break;
+            }
+            if t == 0.0 {
+                top_layer = l;
+            }
+        }
+        if min_layer >= top_layer {
+            return None;
+        }
+        Some(SkyPlan {
+            min_layer,
+            top_layer,
+            sloped_cheese: sc,
+            sloped_base,
+            blended_max,
+            rc_min,
+        })
+    }
+}
+
 /// The router functions the climate comes from, in climate order.
 struct Router {
     climate: [NodeId; 6],
@@ -117,6 +303,7 @@ struct Router {
     /// an entire `(qx, qz)` column evaluates climate once.
     depth_column: Option<(Gradient, NodeId)>,
     final_density: NodeId,
+    final_plan: Option<FinalDensityPlan>,
     chunk_surface: NodeId,
     aquifer: AquiferFunctions,
 }
@@ -387,12 +574,14 @@ impl Generator {
         let mut lattice_roots = vec![final_density];
         material.for_each_function(&mut |f| lattice_roots.push(f));
         let lattice_plan = Arc::new(LatticePlan::new(&graph, &lattice_roots));
+        let final_plan = FinalDensityPlan::detect(&graph, final_density);
         Self {
             graph,
             router: Router {
                 climate,
                 depth_column,
                 final_density,
+                final_plan,
                 chunk_surface,
                 aquifer,
             },
@@ -588,12 +777,6 @@ impl Generator {
             x,
             z,
         };
-        let mut densities = [0.0; column::LEN];
-        pass.eval(
-            self.router.final_density,
-            &mut densities,
-            &mut scratch.buffers,
-        );
         let mut aquifer = AquiferSampler::with_scratch(
             &self.graph,
             &memos.point,
@@ -604,17 +787,46 @@ impl Generator {
             chunk_z,
             std::mem::take(&mut scratch.aquifer),
         );
+        let mut densities = [0.0; column::LEN];
+        let y_sky = if let Some(plan) = &self.router.final_plan {
+            let y_sky = plan.sky.as_ref().map_or(MIN_Y + HEIGHT, |sky| {
+                let clear = self.find_column_clear_y(sky, x, z, lattices);
+                aquifer.column_sky_y(x, z, clear)
+            });
+            let len = (y_sky - MIN_Y) as usize;
+            if len > 0 {
+                self.eval_column_for_aquifer(
+                    plan,
+                    &pass,
+                    &mut aquifer,
+                    x,
+                    z,
+                    MIN_Y,
+                    &mut densities[..len],
+                    &mut scratch.buffers,
+                );
+            }
+            y_sky
+        } else {
+            pass.eval(
+                self.router.final_density,
+                &mut densities,
+                &mut scratch.buffers,
+            );
+            MIN_Y + HEIGHT
+        };
+        let len = (y_sky - MIN_Y) as usize;
+        let mut estimates = vec![Estimate::Air; column::LEN].into_boxed_slice();
         let mut lookup = aquifer.column(x, z);
-        let estimates: Box<[Estimate]> = densities
-            .iter()
-            .zip(MIN_Y..)
-            .map(|(&density, y)| match lookup(y, density).0 {
+        for (i, &density) in densities[..len].iter().enumerate() {
+            let y = MIN_Y + i as i32;
+            estimates[i] = match lookup(y, density).0 {
                 Substance::Solid => Estimate::Solid,
                 Substance::Air => Estimate::Air,
                 Substance::Fluid => Estimate::Water,
                 Substance::Lava => Estimate::Lava,
-            })
-            .collect();
+            };
+        }
         drop(lookup);
         scratch.aquifer = aquifer.into_scratch();
         estimates
@@ -656,20 +868,40 @@ impl Generator {
             chunk_z,
             std::mem::take(&mut scratch.aquifer),
         );
-        let mut lookup = aquifer.column(x, z);
         const BAND: usize = 32;
         let mut densities = [0.0f32; BAND];
         let mut result = MIN_Y;
-        let mut band_top = MIN_Y + HEIGHT;
+        let mut band_top = if let Some(plan) = &self.router.final_plan
+            && let Some(sky) = &plan.sky
+        {
+            let clear = self.find_column_clear_y(sky, x, z, lattices);
+            aquifer.column_sky_y(x, z, clear)
+        } else {
+            MIN_Y + HEIGHT
+        };
         'bands: while band_top > MIN_Y {
             let band_bottom = (band_top - BAND as i32).max(MIN_Y);
             let len = (band_top - band_bottom) as usize;
-            pass.eval_from(
-                self.router.final_density,
-                band_bottom,
-                &mut densities[..len],
-                &mut scratch.buffers,
-            );
+            if let Some(plan) = &self.router.final_plan {
+                self.eval_column_for_aquifer(
+                    plan,
+                    &pass,
+                    &mut aquifer,
+                    x,
+                    z,
+                    band_bottom,
+                    &mut densities[..len],
+                    &mut scratch.buffers,
+                );
+            } else {
+                pass.eval_from(
+                    self.router.final_density,
+                    band_bottom,
+                    &mut densities[..len],
+                    &mut scratch.buffers,
+                );
+            }
+            let mut lookup = aquifer.column(x, z);
             for (offset, &density) in densities[..len].iter().enumerate().rev() {
                 let y = band_bottom + offset as i32;
                 let substance = lookup(y, density).0;
@@ -680,9 +912,95 @@ impl Generator {
             }
             band_top = band_bottom;
         }
-        drop(lookup);
         scratch.aquifer = aquifer.into_scratch();
         result
+    }
+
+    /// Finds the lowest lattice height above which all 25 corners of the chunk
+    /// are guaranteed to have `main <= 0.0` without evaluating cave entrances.
+    fn find_chunk_clear_y(
+        &self,
+        sky: &SkyPlan,
+        chunk_x: i32,
+        chunk_z: i32,
+        lattices: &Lattices,
+    ) -> i32 {
+        let ox = chunk_x * 16;
+        let oz = chunk_z * 16;
+        let memo = lattices.memo();
+        let neg_thresh = -sky.blended_max;
+        let low_thresh = sky.rc_min + sky.blended_max;
+        for layer in (sky.min_layer..sky.top_layer).rev() {
+            let y = MIN_Y + layer as i32 * 8;
+            for cz in 0..5 {
+                let z = oz + cz * 4;
+                for cx in 0..5 {
+                    let x = ox + cx * 4;
+                    let base = self.graph.sample_volume(sky.sloped_base, [x, y, z], memo);
+                    if base <= neg_thresh && base >= low_thresh {
+                        continue;
+                    }
+                    let sc = self.graph.sample_volume(sky.sloped_cheese, [x, y, z], memo);
+                    if !(sc <= 0.0 && sc >= sky.rc_min) {
+                        return (MIN_Y + (layer + 1) as i32 * 8).min(MIN_Y + HEIGHT);
+                    }
+                }
+            }
+        }
+        (MIN_Y + sky.min_layer as i32 * 8).min(MIN_Y + HEIGHT)
+    }
+
+    /// Single-column version of [`Self::find_chunk_clear_y`], checking only the
+    /// four lattice corners surrounding `(x, z)`.
+    fn find_column_clear_y(&self, sky: &SkyPlan, x: i32, z: i32, lattices: &Lattices) -> i32 {
+        let bx = x.div_euclid(4) * 4;
+        let bz = z.div_euclid(4) * 4;
+        let corners = [(bx, bz), (bx + 4, bz), (bx, bz + 4), (bx + 4, bz + 4)];
+        let memo = lattices.memo();
+        let neg_thresh = -sky.blended_max;
+        let low_thresh = sky.rc_min + sky.blended_max;
+        for layer in (sky.min_layer..sky.top_layer).rev() {
+            let y = MIN_Y + layer as i32 * 8;
+            for (cx, cz) in corners {
+                let base = self.graph.sample_volume(sky.sloped_base, [cx, y, cz], memo);
+                if base <= neg_thresh && base >= low_thresh {
+                    continue;
+                }
+                let sc = self
+                    .graph
+                    .sample_volume(sky.sloped_cheese, [cx, y, cz], memo);
+                if !(sc <= 0.0 && sc >= sky.rc_min) {
+                    return (MIN_Y + (layer + 1) as i32 * 8).min(MIN_Y + HEIGHT);
+                }
+            }
+        }
+        (MIN_Y + sky.min_layer as i32 * 8).min(MIN_Y + HEIGHT)
+    }
+
+    /// Evaluates `final_density = min(left, right)` over `[bottom, bottom + out.len())`,
+    /// skipping `right` (`caves/noodle`) wherever `left <= 0.0` and the aquifer
+    /// never inspects the negative density magnitude.
+    #[allow(clippy::too_many_arguments)]
+    fn eval_column_for_aquifer(
+        &self,
+        plan: &FinalDensityPlan,
+        pass: &column::Column<'_>,
+        aquifer: &mut AquiferSampler<'_>,
+        x: i32,
+        z: i32,
+        bottom: i32,
+        out: &mut [f32],
+        buffers: &mut column::Buffers,
+    ) {
+        pass.eval_from(plan.left, bottom, out, buffers);
+        let mut mask = [false; column::LEN];
+        let mask = &mut mask[..out.len()];
+        let mut check_neg = aquifer.needs_negative_density(x, z);
+        for (i, (m, &v)) in mask.iter_mut().zip(out.iter()).enumerate() {
+            *m = v > 0.0 || check_neg(bottom + i as i32);
+        }
+        drop(check_neg);
+        pass.eval_min_right(plan.left, plan.right, bottom, out, mask, buffers);
     }
 
     #[cfg(test)]
@@ -826,6 +1144,19 @@ impl Generator {
         let mut densities = [0.0; column::LEN];
         let mut fluid_updates = Vec::new();
         let mut heights = [MIN_Y; 256];
+        let fast_plan = if density.is_none() {
+            self.router.final_plan.as_ref()
+        } else {
+            None
+        };
+        let y_sky = match fast_plan.and_then(|p| p.sky.as_ref()) {
+            Some(sky) => {
+                let clear = self.find_chunk_clear_y(sky, chunk_x, chunk_z, lattices);
+                aquifer.chunk_sky_y(clear)
+            }
+            None => MIN_Y + HEIGHT,
+        };
+        let fill_len = (y_sky - MIN_Y) as usize;
         for lx in 0..16 {
             for lz in 0..16 {
                 let column = (lz << 4) | lx;
@@ -837,14 +1168,29 @@ impl Generator {
                     x,
                     z,
                 };
-                pass.eval(self.router.final_density, &mut densities, buffers);
-                if let Some(density) = density {
-                    density.add_column(x, z, MIN_Y, &mut densities);
+                if let Some(plan) = fast_plan {
+                    if fill_len > 0 {
+                        self.eval_column_for_aquifer(
+                            plan,
+                            &pass,
+                            aquifer,
+                            x,
+                            z,
+                            MIN_Y,
+                            &mut densities[..fill_len],
+                            buffers,
+                        );
+                    }
+                } else {
+                    pass.eval(self.router.final_density, &mut densities, buffers);
+                    if let Some(density) = density {
+                        density.add_column(x, z, MIN_Y, &mut densities);
+                    }
                 }
                 let mut blocks = SectionColumn::new(sections, lx, lz, 0);
                 let mut lookup = aquifer.column(x, z);
                 let mut top = MIN_Y;
-                for (y, &density) in (MIN_Y..MIN_Y + HEIGHT).zip(densities.iter()).rev() {
+                for (y, &density) in (MIN_Y..y_sky).zip(densities[..fill_len].iter()).rev() {
                     let (substance, update) = lookup(y, density);
                     let state = match substance {
                         Substance::Solid => self.blocks.default_block,
@@ -1907,5 +2253,35 @@ mod tests {
             wrong.len(),
             wrong[..wrong.len().min(20)].join("\n")
         );
+    }
+
+    #[test]
+    fn overworld_activates_sky_plan_and_batch_noise_matches_scalar() {
+        let generator = Generator::new(42);
+        let plan = generator
+            .router
+            .final_plan
+            .as_ref()
+            .expect("overworld final_density matches min(left, right)");
+        let sky = plan.sky.as_ref().expect("overworld left matches SkyPlan");
+        assert!(sky.min_layer < sky.top_layer);
+
+        let ys = [-64, -32, 0, 16, 48, 80, 160, 248];
+        for (x, z) in [(0, 0), (-123, 456), (1_000_004, -1_000_008)] {
+            for noise in &generator.graph.noises {
+                let batch = noise.sample_scaled_8y(x, z, ys, 1.0, 0.5);
+                for (k, &y) in ys.iter().enumerate() {
+                    let scalar = noise.sample_scaled([x, y, z], 1.0, 0.5);
+                    assert_eq!(batch[k].to_bits(), scalar.to_bits());
+                }
+            }
+            for blended in &generator.graph.blended {
+                let batch = blended.sample_8y(x, z, ys);
+                for (k, &y) in ys.iter().enumerate() {
+                    let scalar = blended.sample(x, y, z);
+                    assert_eq!(batch[k].to_bits(), scalar.to_bits());
+                }
+            }
+        }
     }
 }

@@ -375,6 +375,286 @@ impl Gradient {
         );
         cell_interp_pair_avx2(hl_a, hh_a, hl_b, hh_b, t_grad, t_fade)
     }
+
+    /// Evaluates eight vertical heights at a fixed wrapped `(x, z)` in 8-lane AVX2.
+    /// Each lane holds one independent y coordinate, avoiding gradient transposes
+    /// and horizontal reductions while reusing the shared `x` and `z` setup.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    #[inline]
+    #[allow(unsafe_code)]
+    pub(crate) unsafe fn sample_wrapped_8y_avx2(
+        &self,
+        x: f64,
+        ys: [f64; 8],
+        z: f64,
+    ) -> std::arch::x86_64::__m256 {
+        use std::arch::x86_64::*;
+
+        let (ix, tx_d) = split_coordinate_small(x + self.offset[0]);
+        let (iz, tz_d) = split_coordinate_small(z + self.offset[2]);
+        let off_y = _mm256_set1_pd(self.offset[1]);
+        // SAFETY: `ys` holds 8 `f64` values; both 4-lane loads stay in bounds.
+        let y_lo = _mm256_add_pd(unsafe { _mm256_loadu_pd(ys.as_ptr()) }, off_y);
+        let y_hi = _mm256_add_pd(unsafe { _mm256_loadu_pd(ys.as_ptr().add(4)) }, off_y);
+        let fl_lo = _mm256_floor_pd(y_lo);
+        let fl_hi = _mm256_floor_pd(y_hi);
+        let frac_lo = _mm256_sub_pd(y_lo, fl_lo);
+        let frac_hi = _mm256_sub_pd(y_hi, fl_hi);
+        let mut iy = [0i32; 8];
+        // SAFETY: `iy` holds 8 `i32` values; both 4-lane stores stay in bounds.
+        unsafe {
+            _mm_storeu_si128(iy.as_mut_ptr().cast(), _mm256_cvttpd_epi32(fl_lo));
+            _mm_storeu_si128(iy.as_mut_ptr().add(4).cast(), _mm256_cvttpd_epi32(fl_hi));
+        }
+        let ty = _mm256_insertf128_ps::<1>(
+            _mm256_castps128_ps256(_mm256_cvtpd_ps(frac_lo)),
+            _mm256_cvtpd_ps(frac_hi),
+        );
+        self.cell_interp_8y_avx2(ix, iy, iz, tx_d as f32, ty, ty, tz_d as f32)
+    }
+
+    /// Evaluates eight vertical heights with y-smearing at a fixed wrapped `(x, z)`
+    /// in 8-lane AVX2.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    #[inline]
+    #[allow(unsafe_code)]
+    pub(crate) unsafe fn sample_smeared_wrapped_8y_avx2(
+        &self,
+        x: f64,
+        ys: [f64; 8],
+        z: f64,
+        y_step: f64,
+        y_caps: [f64; 8],
+    ) -> std::arch::x86_64::__m256 {
+        use std::arch::x86_64::*;
+
+        let (ix, tx_d) = split_coordinate_small(x + self.offset[0]);
+        let (iz, tz_d) = split_coordinate_small(z + self.offset[2]);
+        let off_y = _mm256_set1_pd(self.offset[1]);
+        // SAFETY: `ys` and `y_caps` hold 8 `f64` values each.
+        let y_lo = _mm256_add_pd(unsafe { _mm256_loadu_pd(ys.as_ptr()) }, off_y);
+        let y_hi = _mm256_add_pd(unsafe { _mm256_loadu_pd(ys.as_ptr().add(4)) }, off_y);
+        let fl_lo = _mm256_floor_pd(y_lo);
+        let fl_hi = _mm256_floor_pd(y_hi);
+        let frac_lo = _mm256_sub_pd(y_lo, fl_lo);
+        let frac_hi = _mm256_sub_pd(y_hi, fl_hi);
+        let mut iy = [0i32; 8];
+        // SAFETY: `iy` holds 8 `i32` values.
+        unsafe {
+            _mm_storeu_si128(iy.as_mut_ptr().cast(), _mm256_cvttpd_epi32(fl_lo));
+            _mm_storeu_si128(iy.as_mut_ptr().add(4).cast(), _mm256_cvttpd_epi32(fl_hi));
+        }
+        let zero = _mm256_setzero_pd();
+        let step_v = _mm256_set1_pd(y_step);
+        let eps_v = _mm256_set1_pd(1.0e-7);
+        let cap_lo = unsafe { _mm256_loadu_pd(y_caps.as_ptr()) };
+        let cap_hi = unsafe { _mm256_loadu_pd(y_caps.as_ptr().add(4)) };
+        let pick_lo = _mm256_and_pd(
+            _mm256_cmp_pd::<_CMP_GE_OQ>(cap_lo, zero),
+            _mm256_cmp_pd::<_CMP_LT_OQ>(cap_lo, frac_lo),
+        );
+        let pick_hi = _mm256_and_pd(
+            _mm256_cmp_pd::<_CMP_GE_OQ>(cap_hi, zero),
+            _mm256_cmp_pd::<_CMP_LT_OQ>(cap_hi, frac_hi),
+        );
+        let capped_lo = _mm256_blendv_pd(frac_lo, cap_lo, pick_lo);
+        let capped_hi = _mm256_blendv_pd(frac_hi, cap_hi, pick_hi);
+        let snap_lo = _mm256_mul_pd(
+            _mm256_floor_pd(_mm256_add_pd(_mm256_div_pd(capped_lo, step_v), eps_v)),
+            step_v,
+        );
+        let snap_hi = _mm256_mul_pd(
+            _mm256_floor_pd(_mm256_add_pd(_mm256_div_pd(capped_hi, step_v), eps_v)),
+            step_v,
+        );
+        let grad_lo = _mm256_sub_pd(frac_lo, snap_lo);
+        let grad_hi = _mm256_sub_pd(frac_hi, snap_hi);
+        let ty_grad = _mm256_insertf128_ps::<1>(
+            _mm256_castps128_ps256(_mm256_cvtpd_ps(grad_lo)),
+            _mm256_cvtpd_ps(grad_hi),
+        );
+        let ty_fade = _mm256_insertf128_ps::<1>(
+            _mm256_castps128_ps256(_mm256_cvtpd_ps(frac_lo)),
+            _mm256_cvtpd_ps(frac_hi),
+        );
+        self.cell_interp_8y_avx2(ix, iy, iz, tx_d as f32, ty_grad, ty_fade, tz_d as f32)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    #[inline]
+    #[allow(unsafe_code, clippy::too_many_arguments)]
+    fn cell_interp_8y_avx2(
+        &self,
+        ix: i32,
+        iy: [i32; 8],
+        iz: i32,
+        tx: f32,
+        ty: std::arch::x86_64::__m256,
+        fade_y: std::arch::x86_64::__m256,
+        tz: f32,
+    ) -> std::arch::x86_64::__m256 {
+        use std::arch::x86_64::*;
+
+        const GX_LO: [f32; 8] = [1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0];
+        const GX_HI: [f32; 8] = [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0];
+        const GY_LO: [f32; 8] = [1.0, 1.0, -1.0, -1.0, 0.0, 0.0, 0.0, 0.0];
+        const GY_HI: [f32; 8] = [1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0];
+        const GZ_LO: [f32; 8] = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, -1.0, -1.0];
+        const GZ_HI: [f32; 8] = [1.0, 1.0, -1.0, -1.0, 0.0, 1.0, 0.0, -1.0];
+
+        let lat = &self.lattice;
+        let ix_u = (ix & 255) as usize;
+        let a = i32::from(lat[ix_u]);
+        let b = i32::from(lat[ix_u + 1]);
+
+        let mut h000 = [0i32; 8];
+        let mut h010 = [0i32; 8];
+        let mut h001 = [0i32; 8];
+        let mut h011 = [0i32; 8];
+        let mut h100 = [0i32; 8];
+        let mut h110 = [0i32; 8];
+        let mut h101 = [0i32; 8];
+        let mut h111 = [0i32; 8];
+        for k in 0..8 {
+            let ay = ((a + iy[k]) & 255) as usize;
+            let by = ((b + iy[k]) & 255) as usize;
+            let aa = i32::from(lat[ay]);
+            let ab = i32::from(lat[ay + 1]);
+            let ba = i32::from(lat[by]);
+            let bb = i32::from(lat[by + 1]);
+            let aa_z = ((aa + iz) & 255) as usize;
+            let ab_z = ((ab + iz) & 255) as usize;
+            let ba_z = ((ba + iz) & 255) as usize;
+            let bb_z = ((bb + iz) & 255) as usize;
+            h000[k] = i32::from(lat[aa_z] & 15);
+            h010[k] = i32::from(lat[ab_z] & 15);
+            h001[k] = i32::from(lat[aa_z + 1] & 15);
+            h011[k] = i32::from(lat[ab_z + 1] & 15);
+            h100[k] = i32::from(lat[ba_z] & 15);
+            h110[k] = i32::from(lat[bb_z] & 15);
+            h101[k] = i32::from(lat[ba_z + 1] & 15);
+            h111[k] = i32::from(lat[bb_z + 1] & 15);
+        }
+
+        // SAFETY: constant 8-element arrays match 256-bit load width.
+        let (gx_lo_base, gx_hi_base, gy_lo, gy_hi, gz_lo_base, gz_hi_base) = unsafe {
+            (
+                _mm256_loadu_ps(GX_LO.as_ptr()),
+                _mm256_loadu_ps(GX_HI.as_ptr()),
+                _mm256_loadu_ps(GY_LO.as_ptr()),
+                _mm256_loadu_ps(GY_HI.as_ptr()),
+                _mm256_loadu_ps(GZ_LO.as_ptr()),
+                _mm256_loadu_ps(GZ_HI.as_ptr()),
+            )
+        };
+        let tx_v = _mm256_set1_ps(tx);
+        let tx1_v = _mm256_set1_ps(tx - 1.0);
+        let tz_v = _mm256_set1_ps(tz);
+        let tz1_v = _mm256_set1_ps(tz - 1.0);
+        let gx_tx_lo = _mm256_mul_ps(gx_lo_base, tx_v);
+        let gx_tx_hi = _mm256_mul_ps(gx_hi_base, tx_v);
+        let gx_tx1_lo = _mm256_mul_ps(gx_lo_base, tx1_v);
+        let gx_tx1_hi = _mm256_mul_ps(gx_hi_base, tx1_v);
+        let gz_tz_lo = _mm256_mul_ps(gz_lo_base, tz_v);
+        let gz_tz_hi = _mm256_mul_ps(gz_hi_base, tz_v);
+        let gz_tz1_lo = _mm256_mul_ps(gz_lo_base, tz1_v);
+        let gz_tz1_hi = _mm256_mul_ps(gz_hi_base, tz1_v);
+        let ty1 = _mm256_sub_ps(ty, _mm256_set1_ps(1.0));
+
+        #[target_feature(enable = "avx2")]
+        #[inline]
+        unsafe fn dot_corner(
+            h: &[i32; 8],
+            gx_lo: __m256,
+            gx_hi: __m256,
+            gy_lo: __m256,
+            gy_hi: __m256,
+            gz_lo: __m256,
+            gz_hi: __m256,
+            y: __m256,
+        ) -> __m256 {
+            // SAFETY: `h` holds 8 `i32` values.
+            let hv = unsafe { _mm256_loadu_si256(h.as_ptr().cast()) };
+            let hi_mask = _mm256_castsi256_ps(_mm256_slli_epi32::<28>(hv));
+            let gx_x = _mm256_blendv_ps(
+                _mm256_permutevar8x32_ps(gx_lo, hv),
+                _mm256_permutevar8x32_ps(gx_hi, hv),
+                hi_mask,
+            );
+            let gy = _mm256_blendv_ps(
+                _mm256_permutevar8x32_ps(gy_lo, hv),
+                _mm256_permutevar8x32_ps(gy_hi, hv),
+                hi_mask,
+            );
+            let gz_z = _mm256_blendv_ps(
+                _mm256_permutevar8x32_ps(gz_lo, hv),
+                _mm256_permutevar8x32_ps(gz_hi, hv),
+                hi_mask,
+            );
+            let xy = _mm256_add_ps(gx_x, _mm256_mul_ps(gy, y));
+            _mm256_add_ps(xy, gz_z)
+        }
+
+        let lerp8 = |t: __m256, a: __m256, b: __m256| {
+            _mm256_add_ps(a, _mm256_mul_ps(t, _mm256_sub_ps(b, a)))
+        };
+
+        let u = _mm256_set1_ps(fade(tx));
+        let w = _mm256_set1_ps(fade(tz));
+        let v = {
+            let t2 = _mm256_mul_ps(fade_y, fade_y);
+            let t3 = _mm256_mul_ps(t2, fade_y);
+            let poly = _mm256_add_ps(
+                _mm256_mul_ps(
+                    fade_y,
+                    _mm256_sub_ps(
+                        _mm256_mul_ps(fade_y, _mm256_set1_ps(6.0)),
+                        _mm256_set1_ps(15.0),
+                    ),
+                ),
+                _mm256_set1_ps(10.0),
+            );
+            _mm256_mul_ps(t3, poly)
+        };
+
+        // SAFETY: Caller has AVX2 enabled.
+        unsafe {
+            let d000 = dot_corner(
+                &h000, gx_tx_lo, gx_tx_hi, gy_lo, gy_hi, gz_tz_lo, gz_tz_hi, ty,
+            );
+            let d100 = dot_corner(
+                &h100, gx_tx1_lo, gx_tx1_hi, gy_lo, gy_hi, gz_tz_lo, gz_tz_hi, ty,
+            );
+            let d010 = dot_corner(
+                &h010, gx_tx_lo, gx_tx_hi, gy_lo, gy_hi, gz_tz_lo, gz_tz_hi, ty1,
+            );
+            let d110 = dot_corner(
+                &h110, gx_tx1_lo, gx_tx1_hi, gy_lo, gy_hi, gz_tz_lo, gz_tz_hi, ty1,
+            );
+            let d001 = dot_corner(
+                &h001, gx_tx_lo, gx_tx_hi, gy_lo, gy_hi, gz_tz1_lo, gz_tz1_hi, ty,
+            );
+            let d101 = dot_corner(
+                &h101, gx_tx1_lo, gx_tx1_hi, gy_lo, gy_hi, gz_tz1_lo, gz_tz1_hi, ty,
+            );
+            let d011 = dot_corner(
+                &h011, gx_tx_lo, gx_tx_hi, gy_lo, gy_hi, gz_tz1_lo, gz_tz1_hi, ty1,
+            );
+            let d111 = dot_corner(
+                &h111, gx_tx1_lo, gx_tx1_hi, gy_lo, gy_hi, gz_tz1_lo, gz_tz1_hi, ty1,
+            );
+            let c00 = lerp8(u, d000, d100);
+            let c10 = lerp8(u, d010, d110);
+            let c01 = lerp8(u, d001, d101);
+            let c11 = lerp8(u, d011, d111);
+            let y0 = lerp8(v, c00, c10);
+            let y1 = lerp8(v, c01, c11);
+            lerp8(w, y0, y1)
+        }
+    }
 }
 
 /// Evaluates two independent 3D Perlin cells side-by-side in 8-lane AVX2
@@ -936,6 +1216,152 @@ impl PairedGradientNoise {
             }
         }
         total
+    }
+
+    /// Evaluates eight vertical heights at a fixed `(x, z)` using the volume
+    /// scaling convention (`sample_scaled`), bit-identical to eight scalar calls.
+    pub fn sample_scaled_8y(
+        &self,
+        x: i32,
+        z: i32,
+        ys: [i32; 8],
+        xz_scale: f64,
+        y_scale: f64,
+    ) -> [f32; 8] {
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2") {
+            let (fx, fz) = (f64::from(x), f64::from(z));
+            let (sxz, sy) = (xz_scale * STRETCH, y_scale * STRETCH);
+            let y_first = ys.map(|y| f64::from(y) * y_scale);
+            let y_second = ys.map(|y| f64::from(y) * sy);
+            // SAFETY: Runtime check above guarantees AVX2 support.
+            #[allow(unsafe_code)]
+            return unsafe {
+                self.sample_both_8y_avx2(
+                    fx * xz_scale,
+                    fz * xz_scale,
+                    y_first,
+                    fx * sxz,
+                    fz * sxz,
+                    y_second,
+                )
+            };
+        }
+        ys.map(|y| self.sample_scaled([x, y, z], xz_scale, y_scale))
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    #[allow(unsafe_code)]
+    unsafe fn sample_both_8y_avx2(
+        &self,
+        x: f64,
+        z: f64,
+        ys: [f64; 8],
+        sx: f64,
+        sz: f64,
+        sys: [f64; 8],
+    ) -> [f32; 8] {
+        use std::arch::x86_64::*;
+
+        let mut total = _mm256_setzero_ps();
+        let max_freq = self.octaves.last().map_or(0.0, |o| o.frequency);
+        let mut max_coord = x.abs().max(z.abs()).max(sx.abs()).max(sz.abs());
+        for (&y, &sy) in ys.iter().zip(&sys) {
+            max_coord = max_coord.max(y.abs()).max(sy.abs());
+        }
+        let no_wrap = max_coord * max_freq <= 8_388_608.0;
+        if self.stacked {
+            if no_wrap {
+                for octave in &self.octaves {
+                    let f = octave.frequency;
+                    let amp = _mm256_set1_ps(octave.amplitude);
+                    let a = unsafe {
+                        octave
+                            .first
+                            .sample_wrapped_8y_avx2(x * f, ys.map(|y| y * f), z * f)
+                    };
+                    total = _mm256_add_ps(total, _mm256_mul_ps(amp, a));
+                }
+                for octave in &self.octaves {
+                    let f = octave.frequency;
+                    let amp = _mm256_set1_ps(octave.amplitude);
+                    let b = unsafe {
+                        octave
+                            .second
+                            .sample_wrapped_8y_avx2(sx * f, sys.map(|y| y * f), sz * f)
+                    };
+                    total = _mm256_add_ps(total, _mm256_mul_ps(amp, b));
+                }
+            } else {
+                for octave in &self.octaves {
+                    let f = octave.frequency;
+                    let amp = _mm256_set1_ps(octave.amplitude);
+                    let a = unsafe {
+                        octave.first.sample_wrapped_8y_avx2(
+                            wrap(x * f),
+                            ys.map(|y| wrap(y * f)),
+                            wrap(z * f),
+                        )
+                    };
+                    total = _mm256_add_ps(total, _mm256_mul_ps(amp, a));
+                }
+                for octave in &self.octaves {
+                    let f = octave.frequency;
+                    let amp = _mm256_set1_ps(octave.amplitude);
+                    let b = unsafe {
+                        octave.second.sample_wrapped_8y_avx2(
+                            wrap(sx * f),
+                            sys.map(|y| wrap(y * f)),
+                            wrap(sz * f),
+                        )
+                    };
+                    total = _mm256_add_ps(total, _mm256_mul_ps(amp, b));
+                }
+            }
+        } else if no_wrap {
+            for octave in &self.octaves {
+                let f = octave.frequency;
+                let amp = _mm256_set1_ps(octave.amplitude);
+                let a = unsafe {
+                    octave
+                        .first
+                        .sample_wrapped_8y_avx2(x * f, ys.map(|y| y * f), z * f)
+                };
+                total = _mm256_add_ps(total, _mm256_mul_ps(amp, a));
+                let b = unsafe {
+                    octave
+                        .second
+                        .sample_wrapped_8y_avx2(sx * f, sys.map(|y| y * f), sz * f)
+                };
+                total = _mm256_add_ps(total, _mm256_mul_ps(amp, b));
+            }
+        } else {
+            for octave in &self.octaves {
+                let f = octave.frequency;
+                let amp = _mm256_set1_ps(octave.amplitude);
+                let a = unsafe {
+                    octave.first.sample_wrapped_8y_avx2(
+                        wrap(x * f),
+                        ys.map(|y| wrap(y * f)),
+                        wrap(z * f),
+                    )
+                };
+                total = _mm256_add_ps(total, _mm256_mul_ps(amp, a));
+                let b = unsafe {
+                    octave.second.sample_wrapped_8y_avx2(
+                        wrap(sx * f),
+                        sys.map(|y| wrap(y * f)),
+                        wrap(sz * f),
+                    )
+                };
+                total = _mm256_add_ps(total, _mm256_mul_ps(amp, b));
+            }
+        }
+        let mut out = [0.0f32; 8];
+        // SAFETY: `out` holds 8 `f32` values matching 256-bit store width.
+        unsafe { _mm256_storeu_ps(out.as_mut_ptr(), total) };
+        out
     }
 
     fn sample_both_scalar(&self, [x, y, z]: [f64; 3], [sx, sy, sz]: [f64; 3]) -> f32 {
