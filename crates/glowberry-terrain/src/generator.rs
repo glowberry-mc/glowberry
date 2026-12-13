@@ -12,7 +12,7 @@ use crate::{
     column,
     density::{
         AXIS_Y, Axis, Binary, Builder, Gradient, Graph, LatticePlan, Lattices, Memo, Mode, Node,
-        NodeId, Unary,
+        NodeId, Unary, weighted,
     },
     material::{
         BandKind, BandRule, BiomeSet, Column, Here, Rule, RuleBuilder, State, World, clay_bands,
@@ -307,6 +307,9 @@ struct Router {
     final_density: NodeId,
     final_plan: Option<FinalDensityPlan>,
     chunk_surface: NodeId,
+    /// Input of `chunk_surface` when it is an `Upscale` with `[16, 1, 16]`
+    /// cells, so the surface pass evaluates its four chunk corners once.
+    chunk_surface_input: Option<NodeId>,
     aquifer: AquiferFunctions,
 }
 
@@ -420,7 +423,7 @@ pub enum Estimate {
 /// Per-thread working memory for generating chunks.
 #[derive(Default)]
 pub struct Scratch {
-    density: Option<(Lattices, Memos)>,
+    density: Option<Lattices>,
     buffers: column::Buffers,
     aquifer: AquiferScratch,
     biomes: Option<ChunkBiomes>,
@@ -429,29 +432,21 @@ pub struct Scratch {
 
 impl Scratch {
     fn density_for<'a>(
-        slot: &'a mut Option<(Lattices, Memos)>,
+        slot: &'a mut Option<Lattices>,
         graph: &Graph,
         plan: &Arc<LatticePlan>,
         x: i32,
         z: i32,
-    ) -> &'a (Lattices, Memos) {
-        // Lattice inputs and both memo layouts belong to the same graph.
-        if let Some((lattices, memos)) = slot
+    ) -> &'a Lattices {
+        // Lattice inputs and the shared memo layout belong to the same graph.
+        if let Some(lattices) = slot
             && lattices.matches(plan, MIN_Y, HEIGHT)
         {
             if !lattices.is_at(x, z) {
                 lattices.reset(x, z);
-                memos.point.clear();
-                memos.chunk.clear();
             }
         } else {
-            *slot = Some((
-                Lattices::from_plan(graph, plan, x, z, MIN_Y, HEIGHT),
-                Memos {
-                    point: Memo::new(graph),
-                    chunk: Memo::new(graph),
-                },
-            ));
+            *slot = Some(Lattices::from_plan(graph, plan, x, z, MIN_Y, HEIGHT));
         }
         slot.as_ref().unwrap()
     }
@@ -577,6 +572,13 @@ impl Generator {
         material.for_each_function(&mut |f| lattice_roots.push(f));
         let lattice_plan = Arc::new(LatticePlan::new(&graph, &lattice_roots));
         let final_plan = FinalDensityPlan::detect(&graph, final_density);
+        let chunk_surface_input = match graph.nodes[chunk_surface as usize] {
+            Node::Upscale {
+                input,
+                cells: [16, 1, 16],
+            } => Some(input),
+            _ => None,
+        };
         Self {
             graph,
             router: Router {
@@ -585,6 +587,7 @@ impl Generator {
                 final_density,
                 final_plan,
                 chunk_surface,
+                chunk_surface_input,
                 aquifer,
             },
             lattice_plan,
@@ -683,10 +686,6 @@ impl Generator {
         })
     }
 
-    pub(crate) fn graph(&self) -> &Graph {
-        &self.graph
-    }
-
     /// Whether this biome is cold enough to freeze water at the given position.
     pub fn is_cold(&self, biome: u16, pos: [i32; 3]) -> bool {
         Temperature::cold(self.temperature_of(biome, pos))
@@ -765,23 +764,24 @@ impl Generator {
     /// allocations and keep lattice corners warm across columns in one chunk.
     pub fn base_column_with(&self, scratch: &mut Scratch, x: i32, z: i32) -> Box<[Estimate]> {
         let (chunk_x, chunk_z) = (x >> 4, z >> 4);
-        let (lattices, memos) = Scratch::density_for(
+        let lattices = Scratch::density_for(
             &mut scratch.density,
             &self.graph,
             &self.lattice_plan,
             chunk_x,
             chunk_z,
         );
+        let memo = lattices.memo();
         let pass = column::Column {
             graph: &self.graph,
             lattices,
-            memo: &memos.chunk,
+            memo,
             x,
             z,
         };
         let mut aquifer = AquiferSampler::with_scratch(
             &self.graph,
-            &memos.point,
+            memo,
             &self.router.aquifer,
             self.aquifer_random,
             self.sea_level,
@@ -846,23 +846,24 @@ impl Generator {
     /// the surface are never evaluated.
     pub fn base_height_with(&self, scratch: &mut Scratch, x: i32, z: i32, fluid: bool) -> i32 {
         let (chunk_x, chunk_z) = (x >> 4, z >> 4);
-        let (lattices, memos) = Scratch::density_for(
+        let lattices = Scratch::density_for(
             &mut scratch.density,
             &self.graph,
             &self.lattice_plan,
             chunk_x,
             chunk_z,
         );
+        let memo = lattices.memo();
         let pass = column::Column {
             graph: &self.graph,
             lattices,
-            memo: &memos.chunk,
+            memo,
             x,
             z,
         };
         let mut aquifer = AquiferSampler::with_scratch(
             &self.graph,
-            &memos.point,
+            memo,
             &self.router.aquifer,
             self.aquifer_random,
             self.sea_level,
@@ -1026,12 +1027,20 @@ impl Generator {
         density: Option<&crate::StructureDensity>,
         carve: impl FnOnce(&mut Chunk, &mut Carving<'_>),
     ) -> Chunk {
+        let lattices = Scratch::density_for(
+            &mut scratch.density,
+            &self.graph,
+            &self.lattice_plan,
+            chunk_x,
+            chunk_z,
+        );
+        let memo = lattices.memo();
         let mut biomes = match scratch.biomes.take() {
             Some(mut cached) => {
-                cached.reset(self, chunk_x, chunk_z);
+                cached.reset(self, chunk_x, chunk_z, memo);
                 cached
             }
-            None => ChunkBiomes::new(self, chunk_x, chunk_z),
+            None => ChunkBiomes::new(self, chunk_x, chunk_z, memo),
         };
         let mut sections = scratch.sections.take().unwrap_or_else(|| {
             vec![
@@ -1052,7 +1061,7 @@ impl Generator {
                     (index * 4 + y) as i32,
                     chunk_z * 4 + z as i32,
                 ];
-                let id = self.biome_ids[BiomeSearch::biome_of(biomes.entry(self, q))];
+                let id = self.biome_ids[BiomeSearch::biome_of(biomes.entry(self, q, memo))];
                 *biome = id;
                 chunk_biomes.insert(id);
             }
@@ -1061,21 +1070,15 @@ impl Generator {
             let origin = [chunk_x * 16, MIN_Y + index as i32 * 16, chunk_z * 16];
             section.block_biomes = biome::zoom_section(self.zoom_seed, origin, |[qx, qy, qz]| {
                 let qyi = (qy - (MIN_Y >> 2)).clamp(0, HEIGHT / 4 - 1);
-                let id = self.biome_ids[BiomeSearch::biome_of(biomes.entry(self, [qx, qyi, qz]))];
+                let id =
+                    self.biome_ids[BiomeSearch::biome_of(biomes.entry(self, [qx, qyi, qz], memo))];
                 chunk_biomes.insert(id);
                 id
             });
         }
-        let (lattices, memos) = Scratch::density_for(
-            &mut scratch.density,
-            &self.graph,
-            &self.lattice_plan,
-            chunk_x,
-            chunk_z,
-        );
         let mut aquifer = AquiferSampler::with_scratch(
             &self.graph,
-            &memos.point,
+            memo,
             &self.router.aquifer,
             self.aquifer_random,
             self.sea_level,
@@ -1087,7 +1090,6 @@ impl Generator {
             &mut sections,
             [chunk_x, chunk_z],
             lattices,
-            memos,
             &mut scratch.buffers,
             &mut aquifer,
             density.filter(|density| !density.is_empty()),
@@ -1104,7 +1106,6 @@ impl Generator {
             &chunk_biomes,
             [chunk_x, chunk_z],
             lattices,
-            memos,
         );
         let mut chunk = Chunk::new(sections, fluid_updates);
         let mut carving = Carving {
@@ -1116,9 +1117,8 @@ impl Generator {
                 None,
                 [chunk_x, chunk_z],
                 lattices,
-                &memos.chunk,
+                memo,
             ),
-            point: &memos.point,
             aquifer,
         };
         carve(&mut chunk, &mut carving);
@@ -1136,7 +1136,6 @@ impl Generator {
         sections: &mut [Section],
         [chunk_x, chunk_z]: [i32; 2],
         lattices: &Lattices,
-        memos: &Memos,
         buffers: &mut column::Buffers,
         aquifer: &mut AquiferSampler<'_>,
         density: Option<&crate::StructureDensity>,
@@ -1159,6 +1158,7 @@ impl Generator {
             None => MIN_Y + HEIGHT,
         };
         let fill_len = (y_sky - MIN_Y) as usize;
+        let memo = lattices.memo();
         for lx in 0..16 {
             for lz in 0..16 {
                 let column = (lz << 4) | lx;
@@ -1166,7 +1166,7 @@ impl Generator {
                 let pass = column::Column {
                     graph: &self.graph,
                     lattices,
-                    memo: &memos.chunk,
+                    memo,
                     x,
                     z,
                 };
@@ -1235,7 +1235,6 @@ impl Generator {
     /// Runs the material rules down each column, turning stone into
     /// bedrock, deepslate, ores and each biome's surface, and raises
     /// badlands pillars and icebergs.
-    #[allow(clippy::too_many_arguments)]
     fn surface(
         &self,
         sections: &mut [Section],
@@ -1244,7 +1243,6 @@ impl Generator {
         chunk_biomes: &BiomeSet,
         [chunk_x, chunk_z]: [i32; 2],
         lattices: &Lattices,
-        memos: &Memos,
     ) {
         let block_biomes: [BlockBiomes; SECTIONS] = std::array::from_fn(|i| {
             std::mem::replace(&mut sections[i].block_biomes, BlockBiomes::Uniform(0))
@@ -1271,6 +1269,22 @@ impl Generator {
             default_block,
             fluids: [self.blocks.default_fluid, self.blocks.lava],
         };
+        let needs_secondary = above_rule.as_ref().is_some_and(Rule::uses_secondary)
+            || below_rule.as_ref().is_some_and(Rule::uses_secondary);
+        let memo = lattices.memo();
+        let surface_corners = self.router.chunk_surface_input.map(|input| {
+            let (ox, oz) = (chunk_x * 16, chunk_z * 16);
+            [
+                self.graph
+                    .sample_with(input, [ox, 0, oz], Mode::Point, memo),
+                self.graph
+                    .sample_with(input, [ox + 16, 0, oz], Mode::Point, memo),
+                self.graph
+                    .sample_with(input, [ox, 0, oz + 16], Mode::Point, memo),
+                self.graph
+                    .sample_with(input, [ox + 16, 0, oz + 16], Mode::Point, memo),
+            ]
+        });
         let noises = &self.graph.noises;
         {
             let mut world = Surface::new(
@@ -1280,9 +1294,10 @@ impl Generator {
                 Some(&block_biomes),
                 [chunk_x, chunk_z],
                 lattices,
-                &memos.chunk,
+                memo,
             );
             for lz in 0..16 {
+                let tz = lz as f32 * 0.0625;
                 for lx in 0..16 {
                     let (x, z) = (chunk_x * 16 + lx as i32, chunk_z * 16 + lz as i32);
                     let index = lz * 16 + lx;
@@ -1301,7 +1316,19 @@ impl Generator {
                         );
                     }
                     let steep = steep(heights, lx as i32, lz as i32);
-                    let info = self.column_info(x, z, steep, &memos.point);
+                    let preliminary = match surface_corners {
+                        Some([c00, c10, c01, c11]) => {
+                            let tx = lx as f32 * 0.0625;
+                            weighted(tz, weighted(tx, c00, c10), weighted(tx, c01, c11))
+                        }
+                        None => self.graph.sample_with(
+                            self.router.chunk_surface,
+                            [x, 0, z],
+                            Mode::Point,
+                            memo,
+                        ),
+                    };
+                    let info = self.column_info_with(x, z, steep, preliminary, needs_secondary);
                     let range = MIN_Y..height.min(MIN_Y + HEIGHT);
                     run_rules_split(
                         above_rule.as_ref(),
@@ -1336,25 +1363,37 @@ impl Generator {
     }
 
     /// What the material rules know of the column at `x`, `z`.
-    fn column_info(&self, x: i32, z: i32, steep: bool, point: &Memo) -> Column {
+    fn column_info(&self, x: i32, z: i32, steep: bool, memo: &Memo) -> Column {
+        let preliminary =
+            self.graph
+                .sample_with(self.router.chunk_surface, [x, 0, z], Mode::Point, memo);
+        self.column_info_with(x, z, steep, preliminary, true)
+    }
+
+    fn column_info_with(
+        &self,
+        x: i32,
+        z: i32,
+        steep: bool,
+        preliminary: f32,
+        needs_secondary: bool,
+    ) -> Column {
         let noise = |id: u32| &self.graph.noises[id as usize];
         // A depth between -1 and 0 is zero, which still allows badlands bands.
         let surface_depth =
             (f64::from(noise(self.surface_noise).sample(f64::from(x), 0.0, f64::from(z))) * 2.75
                 + 3.0
                 + self.random.at(x, 0, z).next_double() * 0.25) as i32;
-        let preliminary =
-            self.graph
-                .sample_with(self.router.chunk_surface, [x, 0, z], Mode::Point, point);
+        let secondary = if needs_secondary {
+            f64::from(noise(self.secondary_noise).sample(f64::from(x), 0.0, f64::from(z)))
+        } else {
+            0.0
+        };
         Column {
             x,
             z,
             surface_depth,
-            secondary: f64::from(noise(self.secondary_noise).sample(
-                f64::from(x),
-                0.0,
-                f64::from(z),
-            )),
+            secondary,
             min_surface: preliminary.floor() as i32 + surface_depth - 8,
             steep,
         }
@@ -1719,8 +1758,6 @@ pub struct Carving<'a> {
     heights: [i32; 256],
     aquifer: AquiferSampler<'a>,
     surface: Surface<'a>,
-    /// The point sampling path's memo, for the preliminary surface.
-    point: &'a Memo,
 }
 
 impl Carving<'_> {
@@ -1760,7 +1797,7 @@ impl Carving<'_> {
             self.surface.start_column(x, z);
         }
         let steep = steep(&self.heights, x & 15, z & 15);
-        let info = generator.column_info(x, z, steep, self.point);
+        let info = generator.column_info(x, z, steep, self.surface.memo);
         let here = Here {
             y,
             stone_above: 1,
@@ -1769,12 +1806,6 @@ impl Carving<'_> {
         };
         generator.material.apply(&mut self.surface, &info, &here)
     }
-}
-
-/// Memos for a chunk's passes, one per sampling path.
-struct Memos {
-    point: Memo,
-    chunk: Memo,
 }
 
 /// The material rules' view of a chunk being generated.
@@ -1906,7 +1937,7 @@ impl World for Surface<'_> {
         }
         let g = self.generator;
         if self.column != [x, z] || !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
-            return g.biome_ids[self.biomes.at_block(g, x, y, z)];
+            return g.biome_ids[self.biomes.at_block(g, x, y, z, self.memo)];
         }
         if self.last_biome.0 == y {
             return self.last_biome.1;
@@ -1917,7 +1948,8 @@ impl World for Surface<'_> {
         if self.biomes_ready & 1 << section == 0 {
             let mut indices = [0; 16];
             let bottom = MIN_Y + (section * 16) as i32;
-            self.biomes.column(g, [x, bottom, z], &mut indices);
+            self.biomes
+                .column(g, [x, bottom, z], &mut indices, self.memo);
             for (id, index) in self.column_biomes[section * 16..].iter_mut().zip(indices) {
                 *id = g.biome_ids[index];
             }
@@ -2009,8 +2041,8 @@ mod tests {
                 blended: Vec::new(),
             };
             let plan = Arc::new(LatticePlan::new(&graph, &[2]));
-            let (lattices, memos) = Scratch::density_for(&mut scratch.density, &graph, &plan, 0, 0);
-            let value = graph.sample_with(2, [1, 2, 3], Mode::Chunk(lattices), &memos.chunk);
+            let lattices = Scratch::density_for(&mut scratch.density, &graph, &plan, 0, 0);
+            let value = graph.sample_with(2, [1, 2, 3], Mode::Chunk(lattices), lattices.memo());
             assert_eq!(value, expected);
         }
     }
@@ -2549,7 +2581,7 @@ mod tests {
         let mut pruned_any = false;
         let mut scratch = Scratch::default();
         for cx in 0..16 {
-            let (lattices, _) = Scratch::density_for(
+            let lattices = Scratch::density_for(
                 &mut scratch.density,
                 &generator.graph,
                 &generator.lattice_plan,
