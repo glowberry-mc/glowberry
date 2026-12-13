@@ -53,16 +53,24 @@ GLOWBERRY_STORM_TRACE="$work/fire.txt" cargo test -p glowberry-server --lib matc
 ```
 
 The probe samples the same nine columns with no targets, with two cows,
-with competing rods and with a roof over one rod. It resets the selection
-seed for each column. A separate command lands beside the rod. Vanilla
-keeps the command coordinates. Glowberry also accepts `{visual:1b}` to
+with competing rods, with a roof over one rod and with a torch over the
+other. It resets the selection seed for each column. Separate columns
+check a cow three blocks east and a spectator three blocks south.
+A bolt summoned beside a rod keeps the command coordinates in vanilla.
+Glowberry also accepts `{visual:1b}` to
 request the cosmetic behaviour tested directly on vanilla's bolt.
 
 The replay checks the ordered block changes and scheduled ticks for a
 rod and two lamps, the first two ticks of damage and conversions, both
-lightning criteria and a player approaching a skeleton trap. It compares
-the event type, tick and exact float bits of each weather packet across
-rain starting, two trips out of the overworld and rain ending.
+lightning criteria and a player approaching a skeleton trap. It records
+which horses and riders get temporary protection and which items are
+enchanted. For both the bow and the iron helmet, the replay compares
+each enchantment and level from the equipment provider across 32 seeds
+and three regional difficulties.
+
+The weather plot compares the event type, tick and exact float bits of
+each weather packet across rain starting, two trips out of the overworld
+and rain ending.
 
 Surface plots vary the biome, weather and snow limit. They include
 plants, a glass roof, a light source, flowing water and an inland source

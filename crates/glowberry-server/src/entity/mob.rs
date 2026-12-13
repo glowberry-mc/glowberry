@@ -471,6 +471,7 @@ pub struct Mob {
     pub fall: f64,
     last_damage: f32,
     cooldown: u8,
+    pub spawn_protection: u8,
     pub hurt_ticks: u8,
     pub death_ticks: u8,
     pub air: i16,
@@ -717,6 +718,7 @@ impl Mob {
             fall: 0.0,
             last_damage: 0.0,
             cooldown: 0,
+            spawn_protection: 0,
             hurt_ticks: 0,
             death_ticks: 0,
             air: 300,
@@ -944,7 +946,10 @@ impl Mob {
         bypass: bool,
         mitigate: impl FnOnce(f32) -> f32,
     ) -> Option<Hurt> {
-        if self.health <= 0.0 || damage < 0.0 || (self.flags.invulnerable() && !bypass) {
+        if self.health <= 0.0
+            || damage < 0.0
+            || (!bypass && (self.flags.invulnerable() || self.spawn_protection > 0))
+        {
             return None;
         }
         let animate = self.cooldown <= 10 || bypass;
@@ -1045,6 +1050,7 @@ impl Mob {
     ) -> MobTick {
         self.ticks = self.ticks.wrapping_add(1);
         self.hurt_ticks = self.hurt_ticks.saturating_sub(1);
+        self.spawn_protection = self.spawn_protection.saturating_sub(1);
         self.cooldown = self.cooldown.saturating_sub(1);
         self.player_damage_ticks = self.player_damage_ticks.saturating_sub(1);
         if self.sync.arrows_stuck != 0 {

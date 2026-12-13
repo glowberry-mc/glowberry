@@ -10,7 +10,7 @@ use glowberry_protocol::packets::{block::BlockPos, play::GameMode};
 use super::{Game, Player, redstone::Present};
 use crate::{
     block::{BlockWorld, Effect, HORIZONTAL, Precipitation, flags, relative, snow_rests_on},
-    world::{Dimension, chunk::ChunkPos},
+    world::chunk::ChunkPos,
 };
 
 impl Game {
@@ -46,7 +46,7 @@ impl Game {
     }
 
     pub(super) fn random_tick_chunk(&mut self, pos: ChunkPos, speed: i32) {
-        if self.dimension() == Dimension::Overworld && self.world.loaded(pos).is_some() {
+        if self.world.has_weather() && self.world.loaded(pos).is_some() {
             if self.world.storm_active() {
                 self.tick_storm(pos);
             }

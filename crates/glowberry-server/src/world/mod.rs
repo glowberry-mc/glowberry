@@ -792,14 +792,18 @@ impl World {
         true
     }
 
+    pub fn has_weather(&self) -> bool {
+        self.dimension == Dimension::Overworld
+    }
+
     /// The target weather. The visible levels take time to reach it.
     pub fn is_raining(&self) -> bool {
-        self.dimension == Dimension::Overworld && self.state().weather.raining
+        self.has_weather() && self.state().weather.raining
     }
 
     #[cfg(test)]
     pub fn is_thundering(&self) -> bool {
-        self.dimension == Dimension::Overworld && self.state().weather.thundering
+        self.has_weather() && self.state().weather.thundering
     }
 
     /// Rain reaches the ground when the client starts drawing it.
@@ -816,7 +820,7 @@ impl World {
     }
 
     pub fn rain_level(&self) -> f32 {
-        if self.dimension == Dimension::Overworld {
+        if self.has_weather() {
             self.state().rain_level
         } else {
             0.0
@@ -824,7 +828,7 @@ impl World {
     }
 
     pub fn thunder_level(&self) -> f32 {
-        if self.dimension == Dimension::Overworld {
+        if self.has_weather() {
             self.state().thunder_level
         } else {
             0.0

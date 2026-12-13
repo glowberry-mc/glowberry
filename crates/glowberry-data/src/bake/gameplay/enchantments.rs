@@ -7,7 +7,8 @@ use super::{Decoded, File, OrderedTags, Tag};
 use crate::{
     SyncedRegistry, TagKey,
     enchantments::{
-        Action, Amount, Condition, Effect, Enchantment, Operation, Set, Target, ValueKind,
+        Action, Amount, Condition, Effect, Enchantment, MobEquipment, Operation, Set, Target,
+        ValueKind,
     },
 };
 
@@ -18,6 +19,9 @@ const ENCHANTMENT: &str = "minecraft:enchantment";
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct Root {
     definitions: Span<Definition>,
+    equipment_tag: Tag,
+    min_cost: u16,
+    max_cost_span: u16,
 }
 
 #[repr(C)]
@@ -127,6 +131,7 @@ impl EffectRecord {
 pub(crate) struct Definitions {
     pub entries: Box<[Enchantment]>,
     pub table_order: &'static [u32],
+    pub mob_equipment: MobEquipment,
 }
 
 pub(crate) fn definitions() -> &'static Definitions {
@@ -167,6 +172,11 @@ pub(crate) fn definitions() -> &'static Definitions {
         Definitions {
             entries,
             table_order: values.slice(*values),
+            mob_equipment: MobEquipment {
+                options: data.root().equipment_tag.key(),
+                min_cost: data.root().min_cost,
+                max_cost_span: data.root().max_cost_span,
+            },
         }
     })
 }
@@ -371,9 +381,18 @@ pub(in crate::bake) fn bake(
                 .ok_or_else(|| file.invalid(format!("unknown enchantment {name}")))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let file = File::resource("enchantment_provider", "minecraft:mob_spawn_equipment");
+    let provider = file.read(source)?;
+    if provider["type"] != "minecraft:by_cost_with_difficulty" {
+        return Err(file.invalid("expected a difficulty-based enchantment provider"));
+    }
+    let options = file.text(&provider["enchantments"], "enchantments")?;
     Ok((
         Root {
             definitions: out.slice(&definitions),
+            equipment_tag: Tag::resolve(&file, ENCHANTMENT, options)?,
+            min_cost: file.integer(&provider["min_cost"], "min_cost")?,
+            max_cost_span: file.integer(&provider["max_cost_span"], "max_cost_span")?,
         },
         values.slice(&table_order),
     ))
