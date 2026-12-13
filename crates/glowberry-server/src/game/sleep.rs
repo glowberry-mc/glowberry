@@ -1,7 +1,7 @@
 //! A bed's occupied bit is shared with villagers. The player's copy of the
 //! head position lasts only until wake-up, independently of their spawn.
 
-use glowberry_anvil::player::RespawnPoint;
+use glowberry_anvil::{PlayerData, player::RespawnPoint};
 use glowberry_data::{
     Aabb, BlockState, block,
     property::{CHARGES, Direction, FACING, OCCUPIED, PART, Part},
@@ -17,10 +17,7 @@ use glowberry_protocol::{
 use super::{Game, Player, respawn::bed_exit};
 use crate::{
     block::{BlockWorld, DirectionExt, flags, relative},
-    entity::{
-        intersects,
-        mob::vanilla::{enderman, nether},
-    },
+    entity::{intersects, mob::vanilla::nether},
     world::{Dimension, sky},
 };
 
@@ -33,6 +30,32 @@ pub(super) struct Sleep {
 const DEEP_SLEEP: u8 = 100;
 
 impl Sleep {
+    pub(super) fn save(&self, data: &mut PlayerData) {
+        if let Some(head) = self.bed {
+            data.data
+                .insert("sleeping_pos", vec![head.x, head.y, head.z]);
+            data.data.insert("SleepTimer", i16::from(self.ticks));
+        } else {
+            data.data.remove("sleeping_pos");
+            data.data.remove("SleepTimer");
+        }
+    }
+
+    fn saved_bed(data: &PlayerData) -> Option<BlockPos> {
+        if data.data_version() != Some(glowberry_data::WORLD_VERSION)
+            || data.dimension() != Some(Dimension::Overworld.id())
+        {
+            return None;
+        }
+        let &[x, y, z] = data.data.int_array("sleeping_pos")? else {
+            return None;
+        };
+        [x, y, z]
+            .into_iter()
+            .all(|n| n.unsigned_abs() < 30_000_000)
+            .then_some(BlockPos::new(x, y, z))
+    }
+
     pub(super) fn metadata(&self) -> [(u8, EntityData<'static>); 2] {
         let pose = if self.bed.is_some() {
             EntityPose::Sleeping
@@ -169,8 +192,7 @@ impl Game {
         if halves.iter().any(|&half| {
             self.world
                 .block(relative(half, Direction::Up))
-                .data()
-                .is_solid()
+                .can_suffocate()
         }) {
             player.bed_message("block.minecraft.bed.obstructed");
             return;
@@ -232,7 +254,8 @@ impl Game {
     }
 
     fn monsters_near(&self, head: BlockPos, index: usize) -> bool {
-        let [x, y, z] = centre(head);
+        let [x, _, z] = centre(head);
+        let y = f64::from(head.y);
         let area = Aabb {
             min: [x - 8.0, y - 5.0, z - 8.0],
             max: [x + 8.0, y + 5.0, z + 8.0],
@@ -244,12 +267,14 @@ impl Game {
                 return false;
             }
             match mob.type_id.name() {
-                enderman::NAME | nether::ZOMBIFIED => {
+                nether::ZOMBIFIED => {
                     mob.goal_target == player.entity_id
                         || nether::anger(mob)
                             .is_some_and(|(target, _)| target == player.uuid.as_u128())
                 }
-                "minecraft:slime" | "minecraft:magma_cube" | "minecraft:ghast" => false,
+                nether::HOGLIN | "minecraft:slime" | "minecraft:magma_cube" | "minecraft:ghast" => {
+                    false
+                }
                 _ => true,
             }
         })
@@ -284,7 +309,7 @@ impl Game {
         };
         *count = count.saturating_add(1);
         self.send_sleep(index);
-        self.sleep_progress();
+        self.sleep_progress(false);
     }
 
     fn send_sleep(&self, index: usize) {
@@ -299,25 +324,27 @@ impl Game {
     }
 
     pub(super) fn wake_player(&mut self, index: usize) {
+        if self.wake_without_progress(index) {
+            self.sleep_progress(true);
+        }
+    }
+
+    /// A disconnect or game mode change updates both counts together.
+    pub(super) fn wake_without_progress(&mut self, index: usize) -> bool {
+        if self.players[index].sleep.bed.is_none() {
+            return false;
+        }
         if let Some((pos, rotation)) = self.leave_bed(index) {
             self.teleport_player(index, pos, rotation, [false; 5]);
         }
+        true
     }
 
     /// A teleport or dimension change supplies its own destination.
     pub(super) fn leave_bed(&mut self, index: usize) -> Option<([f64; 3], [f32; 2])> {
         let head = self.players[index].sleep.bed.take()?;
         let player = &self.players[index];
-        let state = self.world.block(head);
-        let exit = state
-            .get(FACING)
-            .filter(|_| state.get(PART) == Some(Part::Head))
-            .map(|facing| {
-                bed_exit(&self.world, head, facing, player.yaw).unwrap_or_else(|| {
-                    let [x, _, z] = centre(head);
-                    ([x, f64::from(head.y) + 1.1, z], [player.yaw, player.pitch])
-                })
-            });
+        let rotation = [player.yaw, player.pitch];
         self.broadcast_in(
             self.dimension(),
             &play::Animate {
@@ -326,7 +353,40 @@ impl Game {
             },
         );
         self.send_sleep(index);
-        if exit.is_some() {
+        self.free_bed(head, rotation)
+    }
+
+    /// A hard stop can leave a sleeper on disk. Wait for the bed and its
+    /// exits before sending the first position, even across a chunk edge.
+    pub(super) fn wake_on_login(&mut self, data: &mut PlayerData) -> bool {
+        let Some(head) = Sleep::saved_bed(data) else {
+            return true;
+        };
+        self.enter(Dimension::Overworld);
+        let mut area = [crate::world::chunk::ChunkPos::of_block(head); 2];
+        if !super::portals::load_exit(&mut self.world, &mut area, head, 2) {
+            return false;
+        }
+        if let Some((pos, rotation)) = self.free_bed(head, data.rotation().unwrap_or_default()) {
+            data.set_pos(pos);
+            data.set_rotation(rotation);
+        }
+        data.data.remove("sleeping_pos");
+        data.data.remove("SleepTimer");
+        true
+    }
+
+    /// Find the exit while the bed still exists. Straw beds break on waking.
+    fn free_bed(&mut self, head: BlockPos, rotation: [f32; 2]) -> Option<([f64; 3], [f32; 2])> {
+        let state = self.world.block(head);
+        let facing = state
+            .get(FACING)
+            .filter(|_| state.get(PART) == Some(Part::Head))?;
+        let exit = bed_exit(&self.world, head, facing, rotation[0]).unwrap_or_else(|| {
+            let [x, _, z] = centre(head);
+            ([x, f64::from(head.y) + 1.1, z], rotation)
+        });
+        if state.get(OCCUPIED) == Some(true) {
             let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
             if state.block() == block::STRAW_BED.block() {
                 level.set_block(head, block::AIR, flags::DEFAULT | flags::NO_DROPS);
@@ -343,7 +403,7 @@ impl Game {
             let effects = level.effects;
             self.apply_effects(effects);
         }
-        exit
+        Some(exit)
     }
 
     pub(super) fn tick_sleep(&mut self, index: usize) {
@@ -373,12 +433,16 @@ impl Game {
             .max(1)
     }
 
-    fn sleep_progress(&self) {
+    /// Only show zero when the last sleeper leaves, never on an ordinary join.
+    pub(super) fn sleep_progress(&self, was_sleeping: bool) {
         let sleeping = self
             .players
             .iter()
             .filter(|p| p.sleep.bed.is_some())
             .count();
+        if sleeping == 0 && !was_sleeping {
+            return;
+        }
         let needed = self.needed_sleepers();
         let text = if self
             .world
@@ -423,7 +487,7 @@ impl Game {
             self.broadcast_time();
         }
         for index in 0..self.players.len() {
-            self.wake_player(index);
+            self.wake_without_progress(index);
         }
         if self.world.game_rules().advance_weather() && self.world.is_raining() {
             let step = self.world.set_weather(0, 0, false, false);

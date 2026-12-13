@@ -633,3 +633,370 @@ fn thunder_sleep_counts_only_local_non_spectators() {
     }
     game.shutdown();
 }
+
+#[test]
+fn bed_clearance_and_nearby_mobs_match_vanilla() {
+    use glowberry_data::{
+        BlockId,
+        property::{SLAB_TYPE, SlabLayer},
+    };
+    let Some(trace) = trace("conditions.txt") else {
+        return;
+    };
+    let (_dir, mut game, _packets) = plot();
+    game.world.set_day_time(18_000);
+    for line in trace.lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        let (bound, sleeping) = match fields[..] {
+            ["roof", kind, top, head, bound, sleeping] => {
+                let mut roof = BlockId::from_name(kind).unwrap().default_state();
+                if top == "true" {
+                    roof = roof.with(SLAB_TYPE, SlabLayer::Top).unwrap();
+                }
+                let half = if head == "true" { SITE } else { FOOT };
+                game.world.set_block(relative(half, Direction::Up), roof);
+                (bound, sleeping)
+            }
+            ["mob", kind, y, bound, sleeping] => {
+                game.summon(kind, [11.5, y.parse().unwrap(), 8.5], Compound::new())
+                    .unwrap();
+                (bound, sleeping)
+            }
+            _ => panic!("{line}"),
+        };
+        game.players[0].data.as_mut().unwrap().set_respawn(None);
+        game.players[0].position = HERE;
+        game.use_respawn_block(0, SITE);
+        let player = &game.players[0];
+        assert_eq!(
+            player.data.as_ref().unwrap().respawn().is_some(),
+            bound == "true",
+            "{line}"
+        );
+        assert_eq!(player.sleep.bed.is_some(), sleeping == "true", "{line}");
+        game.wake_player(0);
+        game.entities.remove_where(|_, _| true);
+        for half in [SITE, FOOT] {
+            game.world
+                .set_block(relative(half, Direction::Up), block::AIR);
+        }
+    }
+    game.shutdown();
+}
+
+#[test]
+fn damage_while_sleeping_matches_vanilla() {
+    use crate::{
+        effects::{Effect, EffectId},
+        vitals::DamageKind,
+    };
+    let Some(trace) = trace("hits.txt") else {
+        return;
+    };
+    let (_dir, mut game, _packets) = plot();
+    game.players[0].spawn_protection = 0;
+    game.world.set_day_time(18_000);
+    for line in trace.lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        game.players[0].vitals = Default::default();
+        game.players[0].position = HERE;
+        let mut damage = DamageKind::Magic;
+        match fields[0] {
+            "normal" | "zero" => {}
+            "cooldown" => game.hurt(0, damage, 3.0),
+            "creative" => {
+                game.set_game_mode(0, GameMode::Creative);
+            }
+            "fire_resistance" => {
+                let player = &mut game.players[0];
+                let id = EffectId::named("minecraft:fire_resistance").unwrap();
+                player
+                    .effects
+                    .add(player.entity_id, Effect::new(id, 100, 0, true));
+                damage = DamageKind::OnFire;
+            }
+            "immune" => {
+                use glowberry_data::{ItemId, SyncedRegistry};
+                use glowberry_protocol::item::{Enchantment, ItemStack};
+                let boots = ItemStack::new(
+                    ItemId::from_name("minecraft:diamond_boots").unwrap(),
+                    1,
+                    None,
+                );
+                let id = SyncedRegistry::get("minecraft:enchantment")
+                    .unwrap()
+                    .id_of("minecraft:frost_walker")
+                    .unwrap();
+                game.players[0].inventory.set_slot(
+                    8,
+                    crate::enchantments::with_list(
+                        &boots,
+                        false,
+                        &[Enchantment {
+                            id: id as i32,
+                            level: 1,
+                        }],
+                    ),
+                );
+                damage = DamageKind::HotFloor;
+            }
+            _ => panic!("{line}"),
+        }
+        game.use_respawn_block(0, SITE);
+        assert_eq!(game.players[0].sleep.bed, Some(SITE));
+        let health = game.players[0].vitals.health;
+        game.hurt(0, damage, if fields[0] == "zero" { 0.0 } else { 1.0 });
+        assert_eq!(
+            health - game.players[0].vitals.health,
+            fields[1].parse::<f32>().unwrap(),
+            "{line}"
+        );
+        assert_eq!(
+            game.players[0].sleep.bed.is_some(),
+            fields[2] == "true",
+            "{line}"
+        );
+        game.wake_player(0);
+        game.set_game_mode(0, GameMode::Survival);
+    }
+    game.shutdown();
+}
+
+#[test]
+fn a_villager_wakes_on_the_tick_after_its_bed_breaks() {
+    let (_dir, mut game, _packets) = plot();
+    game.world.set_day_time(18_000);
+    let slot = game
+        .summon("minecraft:villager", HERE, Compound::new())
+        .unwrap();
+    let asleep = |game: &Game| game.entities.mob(slot).villager().unwrap().sleeping == Some(SITE);
+    game.villager_goal(slot);
+    assert!(asleep(&game));
+    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    level.set_block(SITE, block::AIR, flags::DEFAULT);
+    let broken = asleep(&game);
+    game.villager_goal(slot);
+    let tick = asleep(&game);
+    layout(&mut game, "open", block::RED_BED);
+    game.use_respawn_block(0, SITE);
+    let replaced = asleep(&game);
+    let sleeping = game.players[0].sleep.bed == Some(SITE);
+    assert!(!tick && !replaced && sleeping);
+    if let Some(expected) = trace("villager.txt") {
+        // Replacing and using the bed before the villager ticks is different:
+        // vanilla never sees the gap in occupancy.
+        game.wake_player(0);
+        let mob = game.entities.mob_mut(slot);
+        mob.villager_mut().unwrap().sleeping = Some(SITE);
+        game.world.set_block(SITE, block::AIR);
+        layout(&mut game, "open", block::RED_BED);
+        game.use_respawn_block(0, SITE);
+        let immediate = asleep(&game);
+        let player = game.players[0].sleep.bed.is_some();
+        game.villager_goal(slot);
+        let next = asleep(&game);
+        let after = game.players[0].sleep.bed.is_some();
+        assert_eq!(
+            format!(
+                "broken {broken}\ntick {tick}\nreplaced {replaced} {sleeping}\nimmediate {immediate} {player}\nnext {next} {after}\n"
+            ),
+            expected
+        );
+    }
+    game.shutdown();
+}
+
+#[test]
+fn progress_tracks_the_sleepers_and_the_quorum() {
+    let Some(trace) = trace("progress.txt") else {
+        return;
+    };
+    let (_dir, mut game, mut packets) = plot();
+    game.world.set_day_time(18_000);
+    let mut other = join(&mut game);
+    let second = BlockPos::new(6, 160, 8);
+    game.world.set_block(second, game.world.block(SITE));
+    game.world
+        .set_block(relative(second, Direction::South), game.world.block(FOOT));
+    for line in trace.lines() {
+        while packets.try_recv().is_ok() {}
+        let fields: Vec<_> = line.split_whitespace().collect();
+        match fields[0] {
+            "first" | "restart" | "alone" => game.use_respawn_block(0, SITE),
+            "second" | "again" | "both" => game.use_respawn_block(1, second),
+            "wake" => game.wake_player(1),
+            "spectator" | "sleeping_spectator" => {
+                game.set_game_mode(1, GameMode::Spectator);
+            }
+            "survival" => {
+                game.set_game_mode(1, GameMode::Survival);
+            }
+            "disconnect" | "awake_leave" => game.leave(2, None),
+            "last" | "end" => game.wake_player(0),
+            "empty_join" | "awake_join" => other = join(&mut game),
+            "dawn" => {
+                for _ in 0..100 {
+                    game.tick_sleep(0);
+                }
+                game.skip_night();
+                assert!(game.players[0].sleep.bed.is_none());
+            }
+            _ => panic!("{line}"),
+        }
+        let mut overlays = Vec::new();
+        while let Ok(body) = packets.try_recv() {
+            if body.windows(6).any(|chunk| chunk == b"sleep.") {
+                overlays.push(body);
+            }
+        }
+        let expected = fields.get(1).map(|key| {
+            let text = match *key {
+                "sleep.players_sleeping" => Text::translate(
+                    "sleep.players_sleeping",
+                    [2, 3].map(|i| fields[i].parse::<i32>().unwrap().into()),
+                ),
+                "sleep.skipping_night" => Text::translate("sleep.skipping_night", []),
+                _ => panic!("{line}"),
+            };
+            encode(&play::SystemChat {
+                text: &text,
+                overlay: true,
+            })
+        });
+        assert_eq!(overlays, expected.as_slice(), "{line}");
+    }
+    drop(other);
+    game.shutdown();
+}
+
+#[test]
+fn autosave_during_sleep_wakes_on_login() {
+    let (dir, mut game, _packets) = plot();
+    let uuid = game.players[0].uuid;
+    // Head, foot and exit are in three different chunks.
+    let head = BlockPos::new(31, 160, 15);
+    let foot = relative(head, Direction::South);
+    for x in 1..=2 {
+        for z in 0..=1 {
+            load(&mut game, ChunkPos { x, z });
+        }
+    }
+    for x in 29..=33 {
+        for z in 13..=17 {
+            game.world.set_block(BlockPos::new(x, 159, z), block::STONE);
+        }
+    }
+    game.world.set_block(head, game.world.block(SITE));
+    game.world.set_block(foot, game.world.block(FOOT));
+    game.world.set_day_time(18_000);
+    game.players[0].position = [32.5, 160.0, 15.5];
+    game.use_respawn_block(0, head);
+    game.tick_sleep(0);
+    game.tick_sleep(0);
+    game.save_and_flush();
+    assert_eq!(game.players[0].sleep.bed, Some(head));
+    // Close just the IO worker, without the normal disconnect and wake-up.
+    game.world.shutdown();
+
+    let saved = || {
+        glowberry_anvil::PlayerData::read(&dir.0, uuid.as_u128())
+            .unwrap()
+            .unwrap()
+            .data
+    };
+    let data = saved();
+    let pos = data.int_array("sleeping_pos").unwrap();
+    let ticks = data.short("SleepTimer").unwrap();
+    let (game, _packets) = reconnect(&dir, uuid);
+    let player = &game.players[0];
+    assert_eq!(pos, [31, 160, 15]);
+    assert_eq!(ticks, 2);
+    assert_eq!(player.sleep.bed, None);
+    assert_eq!(player.position, [32.5, 160.0, 15.5]);
+    for at in [head, foot] {
+        assert_eq!(game.world.block(at).get(OCCUPIED), Some(false));
+    }
+    if let Some(trace) = trace("reload.txt") {
+        let fields: Vec<_> = trace.split_whitespace().collect();
+        assert_eq!(pos, [0, 1, 2].map(|i| fields[i].parse::<i32>().unwrap()));
+        assert_eq!(ticks, fields[3].parse::<i16>().unwrap());
+        assert_eq!(&fields[4..9], ["true", "true", "false", "false", "false"]);
+        assert_eq!(
+            player.position,
+            [9, 10, 11].map(|i| fields[i].parse::<f64>().unwrap())
+        );
+        angle(
+            player,
+            fields[12].parse().unwrap(),
+            fields[13].parse().unwrap(),
+        );
+    }
+    game.shutdown();
+    assert!(saved().int_array("sleeping_pos").is_none());
+}
+
+#[test]
+fn dying_far_from_home_resends_the_level_and_other_players() {
+    let (_dir, mut game, mut packets) = plot();
+    let mut other = join(&mut game);
+    game.world.set_weather(0, 1200, true, false);
+    for dimension in [Dimension::Overworld, Dimension::Nether] {
+        if dimension == Dimension::Nether {
+            game.change_dimension(0, dimension, HERE, [0.0; 2], false);
+            game.enter(Dimension::Overworld);
+            game.change_dimension(0, dimension, HERE, [0.0; 2], false);
+            load(&mut game, CHUNK);
+            layout(&mut game, "open", block::RESPAWN_ANCHOR);
+        }
+        game.use_respawn_block(0, SITE);
+        game.teleport_player(0, [520.5, 160.0, 8.5], [0.0; 2], [false; 5]);
+        game.views_changed = false;
+        game.players[0].chunks.batches_in_flight = 1;
+        while packets.try_recv().is_ok() {}
+        while other.try_recv().is_ok() {}
+        die(&mut game);
+        let player = &game.players[0];
+        let neighbour = &game.players[1];
+        let bodies: Vec<_> = std::iter::from_fn(|| packets.try_recv().ok()).collect();
+        let time = encode(&play::SetTime {
+            game_time: game.world.game_time(),
+            clocks: &game.time_packet(),
+        });
+        let rain = encode(&play::GameEvent {
+            kind: play::GameEventKind::StartRaining,
+            param: 0.0,
+        });
+        let add = encode(&neighbour.add_entity(game.player_entity_type));
+        let current = game.views_changed && player.view.contains(CHUNK);
+        let old = player.view.contains(ChunkPos { x: 32, z: 0 });
+        let actual = [
+            current,
+            old,
+            bodies.contains(&time),
+            bodies.contains(&rain),
+            bodies.contains(&add),
+        ];
+        if let Some(trace) = trace("packets.txt") {
+            let line = trace
+                .lines()
+                .find(|line| line.starts_with(dimension.id()))
+                .unwrap();
+            assert_eq!(
+                actual.as_slice(),
+                line.split_whitespace()
+                    .skip(1)
+                    .map(|f| f == "true")
+                    .collect::<Vec<_>>()
+            );
+        }
+        assert_eq!(
+            actual,
+            [true, false, true, dimension == Dimension::Overworld, true],
+            "{dimension:?}"
+        );
+        assert_eq!(player.chunks.batches_in_flight, 0);
+        expect(&mut other, &play::RemoveEntities(&[player.entity_id]));
+        expect(&mut other, &player.add_entity(game.player_entity_type));
+    }
+    game.shutdown();
+}

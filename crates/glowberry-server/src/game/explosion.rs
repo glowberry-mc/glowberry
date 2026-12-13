@@ -71,7 +71,9 @@ impl Explosion {
                     let neighbour = fluid(side);
                     neighbour.is_water()
                         && (neighbour.is_source()
-                            || fluid(relative(side, Direction::Down)).is_water())
+                            // A flow with water beneath it continues down the column.
+                            || neighbour.amount() > 1
+                                && !fluid(relative(side, Direction::Down)).is_water())
                 }));
         Some(Self {
             centre: [pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5),
@@ -630,9 +632,9 @@ mod tests {
 
     use super::*;
 
-    struct TerrainFixture(fn(BlockPos) -> BlockState);
+    struct TerrainFixture<'a>(&'a dyn Fn(BlockPos) -> BlockState);
 
-    impl Blocks for TerrainFixture {
+    impl Blocks for TerrainFixture<'_> {
         fn block(&self, pos: BlockPos) -> BlockState {
             self.0(pos)
         }
@@ -649,22 +651,6 @@ mod tests {
         };
         let trace = std::fs::read_to_string(path).unwrap();
         let site = BlockPos::new(8, 160, 8);
-        let ground = TerrainFixture(|pos| {
-            if pos.y == 159 {
-                block::DIRT
-            } else {
-                block::AIR
-            }
-        });
-        let wet = TerrainFixture(|pos| {
-            if pos == BlockPos::new(9, 160, 8) {
-                block::WATER
-            } else if pos.y == 159 {
-                block::DIRT
-            } else {
-                block::AIR
-            }
-        });
         for line in trace.lines() {
             let fields: Vec<_> = line.split_whitespace().collect();
             let state = match fields[1] {
@@ -673,7 +659,19 @@ mod tests {
                 "block.minecraft.respawn_anchor" => block::RESPAWN_ANCHOR,
                 other => panic!("unexpected block {other}"),
             };
-            let world = if fields[2] == "true" { &wet } else { &ground };
+            let (level, column) = fields[2].split_once(',').unwrap();
+            let water = match level {
+                "-1" => block::AIR,
+                level => block::WATER
+                    .with(glowberry_data::property::LEVEL, level.parse().unwrap())
+                    .unwrap(),
+            };
+            let world = &TerrainFixture(&|pos| match (pos.x, pos.y, pos.z) {
+                (9, 160, 8) => water,
+                (9, 159, 8) if column == "true" => block::WATER,
+                (_, 159, _) => block::DIRT,
+                _ => block::AIR,
+            });
             let Some(blast) = Explosion::respawn_block(world, site, state) else {
                 assert_eq!(fields[4], "none");
                 continue;
@@ -703,8 +701,8 @@ mod tests {
 
     #[test]
     fn seeded_craters_match_the_vanilla_probe() {
-        let ground = TerrainFixture(|pos| if pos.y == 79 { block::DIRT } else { block::AIR });
-        let stone = TerrainFixture(|pos| {
+        let ground = TerrainFixture(&|pos| if pos.y == 79 { block::DIRT } else { block::AIR });
+        let stone = TerrainFixture(&|pos| {
             if (73..=87).contains(&pos.y) {
                 block::STONE
             } else {
@@ -746,7 +744,7 @@ mod tests {
 
     #[test]
     fn distance_and_cover_match_damage_and_impulse_in_vanilla() {
-        let world = TerrainFixture(|pos| {
+        let world = TerrainFixture(&|pos| {
             if pos.x == 10 && (207..=210).contains(&pos.y) && (7..=9).contains(&pos.z) {
                 block::STONE
             } else {
@@ -787,7 +785,7 @@ mod tests {
 
     #[test]
     fn waterlogged_slab_shields_the_block_while_a_dry_slab_breaks() {
-        let world = TerrainFixture(|pos| {
+        let world = TerrainFixture(&|pos| {
             let slab = BlockId::from_name("minecraft:oak_slab")
                 .unwrap()
                 .default_state();

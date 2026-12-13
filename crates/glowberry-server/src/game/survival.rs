@@ -18,7 +18,9 @@ use glowberry_protocol::{
     },
 };
 
-use super::{Game, Player, View, projectiles::HitSource, redstone::Present, send_effects};
+use super::{
+    ChunkSender, Game, Player, View, projectiles::HitSource, redstone::Present, send_effects,
+};
 use crate::{
     block::{self, BlockWorld},
     block_entity::{BlockEntityData, StorageKind},
@@ -227,13 +229,12 @@ impl Player {
 impl Game {
     /// Puts a player in a game mode. Returns false if they were already in it.
     pub(super) fn set_game_mode(&mut self, index: usize, mode: GameMode) -> bool {
-        if mode == GameMode::Spectator {
-            self.wake_player(index);
-        }
-        let player = &mut self.players[index];
-        if player.game_mode == mode {
+        let previous = self.players[index].game_mode;
+        if previous == mode {
             return false;
         }
+        let was_sleeping = mode == GameMode::Spectator && self.wake_without_progress(index);
+        let player = &mut self.players[index];
         player.previous_game_mode = Some(player.game_mode);
         player.game_mode = mode;
         player
@@ -251,6 +252,9 @@ impl Game {
         player.send(&player.abilities());
         let uuid = player.uuid;
         self.broadcast(&play::PlayerInfoGameMode(&[(uuid, mode)]));
+        if previous == GameMode::Spectator || mode == GameMode::Spectator {
+            self.sleep_progress(was_sleeping);
+        }
         true
     }
 
@@ -1053,7 +1057,8 @@ impl Game {
             return false;
         }
         let player = &mut self.players[index];
-        if player.credits_pending
+        if amount <= 0.0
+            || player.credits_pending
             || !kind.bypasses_invulnerability()
                 && (player.game_mode.is_invulnerable() || player.spawn_protection > 0)
         {
@@ -1064,8 +1069,6 @@ impl Game {
         {
             return false;
         }
-        self.wake_player(index);
-        let player = &mut self.players[index];
         let resistance = player.effects.resistance(kind.registry_name());
         let previous_absorption = player.effects.absorption();
         let animate = player.vitals.invulnerable_ticks <= 10;
@@ -1101,6 +1104,9 @@ impl Game {
                 );
             }
         }
+        // Immunity prevents waking, but the cooldown on a previous hit does not.
+        self.wake_player(index);
+        let player = &mut self.players[index];
         let Some(taken) = player.vitals.hurt(kind, amount, |hit| {
             let damage = vitals::after_armour(
                 if helmet_hit { hit * 0.75 } else { hit },
@@ -1323,8 +1329,7 @@ impl Game {
         let arrived = self.dimension() != dimension;
         let index = if arrived {
             let player = self.take_player(index, dimension);
-            self.players.push(player);
-            self.players.len() - 1
+            self.add_player(player)
         } else {
             index
         };
@@ -1350,14 +1355,8 @@ impl Game {
         player.send(&SetHeldSlot(player.inventory.selected() as i32));
         let Player { inventory, out, .. } = player;
         inventory.send_all(&mut Player::sink(out));
-        let entity_id = player.entity_id;
-        player.send(&play::GameEvent {
-            kind: play::GameEventKind::LevelChunksLoadStart,
-            param: 0.0,
-        });
-        // The client starts its world afresh, so every chunk goes again.
-        player.chunks.sent.clear();
-        player.chunks.pending.clear();
+        // Respawn resets the client's view even in the same dimension.
+        player.chunks = ChunkSender::new();
         let center = ChunkPos::containing(spawn[0], spawn[2]);
         let view = View {
             center,
@@ -1371,29 +1370,18 @@ impl Game {
         player.chunks.update(view);
         self.teleport_player(index, spawn, rotation, [false; 5]);
         let player = &self.players[index];
-        if arrived {
-            // The client starts a new world, so it needs the others too.
-            self.send_level_info(player);
-            self.pair_with_others(player);
-            self.views_changed = true;
-            return;
-        }
-        // Others see the player vanish and appear at spawn.
-        let remove = encode(&play::RemoveEntities(&[entity_id]));
-        let add = encode(&player.add_entity(self.player_entity_type));
-        let data = player.pairing_data();
-        for other in self.players.iter().filter(|p| p.entity_id != entity_id) {
-            other.send_bytes(remove.clone());
-            other.send_bytes(add.clone());
-            if let Some(data) = &data {
-                other.send_bytes(data.clone());
+        self.send_level_info(player);
+        if !arrived {
+            let remove = encode(&play::RemoveEntities(&[player.entity_id]));
+            for other in self.players.iter().filter(|p| p.conn != player.conn) {
+                other.send_bytes(remove.clone());
             }
         }
-        // The respawn keeps no entity data, so the player's own client resets
-        // their skin layers and main hand until it hears them again.
-        if let Some(data) = data {
+        self.pair_with_others(player);
+        if let Some(data) = player.pairing_data() {
             player.send_bytes(data);
         }
+        self.views_changed = true;
     }
 
     /// Players count down their damage cooldown before checking their eyes.

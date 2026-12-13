@@ -37,6 +37,9 @@ pub enum DamageKind {
     Stalactite,
     Stalagmite,
     FallingBlock,
+    // The sleep probe exercises Frost Walker before hot floor contact is simulated.
+    #[cfg(test)]
+    HotFloor,
     OnFire,
     Lava,
     BerryBush,
@@ -70,6 +73,8 @@ impl DamageKind {
             DamageKind::Stalactite => "minecraft:falling_stalactite",
             DamageKind::Stalagmite => "minecraft:stalagmite",
             DamageKind::FallingBlock => "minecraft:falling_block",
+            #[cfg(test)]
+            DamageKind::HotFloor => "minecraft:hot_floor",
             DamageKind::OnFire => "minecraft:on_fire",
             DamageKind::Lava => "minecraft:lava",
             DamageKind::BerryBush => "minecraft:sweet_berry_bush",
@@ -326,6 +331,8 @@ pub fn death_message_key(kind: DamageKind, fall_distance: f64) -> &'static str {
         DamageKind::Stalactite => "death.attack.fallingStalactite",
         DamageKind::Stalagmite => "death.attack.stalagmite",
         DamageKind::FallingBlock => "death.attack.fallingBlock",
+        #[cfg(test)]
+        DamageKind::HotFloor => "death.attack.hotFloor",
         DamageKind::OnFire | DamageKind::UnattributedFireball => "death.attack.onFire",
         DamageKind::Fireball => "death.attack.fireball",
         DamageKind::Lava => "death.attack.lava",

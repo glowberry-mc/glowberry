@@ -163,8 +163,12 @@ impl Game {
                 }),
             });
         }
-        if villager.sleeping.is_some() {
-            if activity == Activity::Rest {
+        if let Some(bed) = villager.sleeping {
+            let state = self.world.block(bed);
+            if activity == Activity::Rest
+                && Kind::Bed.matches(state)
+                && state.get(OCCUPIED) == Some(true)
+            {
                 self.end_courtship(slot);
                 return Some(hold);
             }
@@ -224,7 +228,7 @@ impl Game {
                     let rested = villager
                         .memories
                         .last_woken
-                        .is_none_or(|woken| !(1..100).contains(&now.saturating_sub(woken)));
+                        .is_none_or(|woken| !(0..100).contains(&now.saturating_sub(woken)));
                     if closer_than(bed, pos, 2.0) && rested {
                         let state = self.world.block(bed);
                         if Kind::Bed.matches(state) && state.get(OCCUPIED) == Some(false) {

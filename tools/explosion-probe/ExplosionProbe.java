@@ -68,11 +68,15 @@ public final class ExplosionProbe {
             try (var out = new PrintWriter("respawn-blasts.txt")) {
                 for (var key : java.util.List.of(Level.NETHER, Level.END)) {
                     var level = server.getLevel(key);
-                    invalidSpawn(out, level, Blocks.BED.red(), 160, false);
-                    invalidSpawn(out, level, Blocks.STRAW_BED, 192, false);
+                    invalidSpawn(out, level, Blocks.BED.red(), 160, -1, false);
+                    invalidSpawn(out, level, Blocks.STRAW_BED, 192, -1, false);
                 }
-                invalidSpawn(out, world, Blocks.RESPAWN_ANCHOR, 160, false);
-                invalidSpawn(out, world, Blocks.RESPAWN_ANCHOR, 192, true);
+                invalidSpawn(out, world, Blocks.RESPAWN_ANCHOR, 160, -1, false);
+                for (int level = 0; level <= 15; level++) {
+                    for (boolean column : new boolean[]{false, true}) {
+                        invalidSpawn(out, world, Blocks.RESPAWN_ANCHOR, 272, level, column);
+                    }
+                }
             }
             server.close();
         } catch (Exception failure) {
@@ -83,7 +87,7 @@ public final class ExplosionProbe {
     }
 
 
-    private static void invalidSpawn(PrintWriter out, ServerLevel world, Block kind, int y, boolean wet) {
+    private static void invalidSpawn(PrintWriter out, ServerLevel world, Block kind, int y, int level, boolean column) {
         var site = new BlockPos(8, y, 8);
         var floor = BlockPos.betweenClosed(site.offset(-10, -1, -10), site.offset(10, -1, 10));
         for (var pos : floor) {
@@ -92,7 +96,17 @@ public final class ExplosionProbe {
         var state = kind.defaultBlockState();
         if (kind == Blocks.RESPAWN_ANCHOR) {
             state = state.setValue(BlockStateProperties.RESPAWN_ANCHOR_CHARGES, 1);
-            if (wet) world.setBlockAndUpdate(site.east(), Blocks.WATER.defaultBlockState());
+            if (level >= 0) {
+                // Reuse this floor, clearing any fire from the preceding blast.
+                for (var pos : floor) {
+                    world.setBlock(pos.above(), Blocks.AIR.defaultBlockState(), Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+                }
+                var flow = Blocks.WATER.defaultBlockState().setValue(BlockStateProperties.LEVEL, level);
+                world.setBlock(site.east(), flow, Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+                if (column) {
+                    world.setBlock(site.east().below(), Blocks.WATER.defaultBlockState(), Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+                }
+            }
         } else {
             state = state.setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.NORTH);
             world.setBlock(site.south(), state.setValue(BlockStateProperties.BED_PART, BedPart.FOOT),
@@ -114,7 +128,7 @@ public final class ExplosionProbe {
         var click = new BlockHitResult(Vec3.atCenterOf(site), Direction.UP, site, false);
         world.getRandom().setSeed(42);
         state.useWithoutItem(world, player, click);
-        out.printf("%s %s %b %b", world.dimension().identifier(), kind.getDescriptionId(), wet, world.getBlockState(site).is(kind));
+        out.printf("%s %s %d,%b %b", world.dimension().identifier(), kind.getDescriptionId(), level, column, world.getBlockState(site).is(kind));
         if (blasts.isEmpty()) {
             out.print(" none");
         } else {
@@ -122,6 +136,7 @@ public final class ExplosionProbe {
             out.printf(" %s %s %s %s %d", blast.center().x, blast.center().y - y, blast.center().z, blast.radius(), blast.blockCount());
         }
         for (var pos : floor) {
+            if (column && pos.equals(site.east().below())) continue;
             if (!world.getBlockState(pos).is(Blocks.DIRT)) out.printf(" %d,%d", pos.getX(), pos.getZ());
         }
         out.println();

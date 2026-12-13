@@ -724,11 +724,18 @@ impl Game {
 
     /// Finishes the joins whose player files have arrived.
     fn finish_joins(&mut self) {
-        for read in self.world.players_read() {
-            if let Some(index) = self.joining.iter().position(|j| j.conn == read.conn) {
-                let joining = self.joining.swap_remove(index);
-                self.join_with_stats(joining, read.data, read.rest);
+        for mut read in self.world.players_read() {
+            let Some(index) = self.joining.iter().position(|j| j.conn == read.conn) else {
+                continue;
+            };
+            if let Ok(Some(data)) = &mut read.data
+                && !self.wake_on_login(data)
+            {
+                self.world.defer_join(read);
+                continue;
             }
+            let joining = self.joining.swap_remove(index);
+            self.join_with_stats(joining, read.data, read.rest);
         }
     }
 
@@ -1031,8 +1038,7 @@ impl Game {
         )
         .color("yellow");
         player.out.release_login();
-        self.players.push(player);
-        self.views_changed = true;
+        self.add_player(player);
         self.shared.online.store(self.online(), Ordering::Relaxed);
         if !guest_join
             .is_some_and(|(conn, uuid, name)| self.guest_player_join(conn, uuid, &name, first_join))
@@ -1437,13 +1443,12 @@ impl Game {
         let Some(index) = self.locate(conn) else {
             return;
         };
-        self.wake_player(index);
+        let was_sleeping = self.wake_without_progress(index);
         // The cursor, open container and crafting grid go back in, or on the floor.
         self.close_open_container(index, false);
         self.players[index].inventory.close();
         self.throw_from_inventory(index);
-        let mut player = self.players.remove(index);
-        self.views_changed = true;
+        let mut player = self.remove_player(index, was_sleeping);
         if let Some(reason) = kick_reason {
             player.send(&play::Disconnect(&Text::plain(reason.to_owned())));
         }
@@ -1495,8 +1500,10 @@ impl Game {
             data.data.remove("TicksFrozen");
         }
         player.effects.save(&mut data.data);
+        let mut snapshot = data.clone();
+        player.sleep.save(&mut snapshot);
         self.world
-            .save_player(player.uuid.as_u128(), data.clone(), player.rest);
+            .save_player(player.uuid.as_u128(), snapshot, player.rest);
     }
 
     /// Saves every player in this dimension, as vanilla's autosave and
@@ -1872,7 +1879,10 @@ impl Game {
         rotation: [f32; 2],
         relative: [bool; 5],
     ) {
-        self.leave_bed(index);
+        if self.players[index].sleep.bed.is_some() {
+            self.leave_bed(index);
+            self.sleep_progress(true);
+        }
         let player = &mut self.players[index];
         let previous = [player.yaw, player.pitch];
         let delta = std::array::from_fn(|i| {

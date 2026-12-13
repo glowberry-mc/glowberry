@@ -65,7 +65,12 @@ impl Travel {
     }
 }
 
-fn load_exit(world: &mut World, held: &mut [ChunkPos; 2], centre: BlockPos, reach: i32) -> bool {
+pub(super) fn load_exit(
+    world: &mut World,
+    held: &mut [ChunkPos; 2],
+    centre: BlockPos,
+    reach: i32,
+) -> bool {
     let corner = |reach: i32| ChunkPos {
         x: (centre.x + reach) >> 4,
         z: (centre.z + reach) >> 4,

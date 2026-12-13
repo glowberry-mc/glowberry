@@ -1,29 +1,52 @@
 import com.mojang.authlib.GameProfile;
 import java.io.PrintWriter;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.network.Connection;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundBundlePacket;
+import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
+import net.minecraft.network.protocol.game.ClientboundSetTimePacket;
+import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.server.Bootstrap;
-import net.minecraft.stats.Stats;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.packs.repository.ServerPacksSource;
+import net.minecraft.stats.Stats;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.storage.LevelData;
 import net.minecraft.world.level.storage.LevelStorageSource;
@@ -44,9 +67,13 @@ public final class RespawnProbe {
             var initialise = GameTestServer.class.getDeclaredMethod("initServer");
             initialise.setAccessible(true);
             initialise.invoke(server);
+            if (args.length != 0) {
+                reload(server.overworld());
+                System.exit(0);
+            }
             try (var out = new PrintWriter("respawn.txt");
                  var binding = new PrintWriter("bind.txt")) {
-                for (var key : java.util.List.of(Level.OVERWORLD, Level.NETHER)) {
+                for (var key : List.of(Level.OVERWORLD, Level.NETHER)) {
                     var world = server.getLevel(key);
                     var player = player(world, "Sleeper", GameType.SURVIVAL);
                     for (String layout : new String[]{"open", "side", "boxed", "sealed", "missing"}) {
@@ -74,12 +101,317 @@ public final class RespawnProbe {
                     }
                 }
             }
-            server.close();
+            scenarios(server.overworld());
+            // Leave the completed save untouched by logout or shutdown.
         } catch (Exception failure) {
             failure.printStackTrace();
             System.exit(1);
         }
         System.exit(0);
+    }
+
+    // Straddle chunk boundaries with the bed and the exit.
+    static final BlockPos EDGE = new BlockPos(31, 160, 15);
+    static final GameProfile PROFILE = new GameProfile(new UUID(0, 75), "Resting");
+
+    static class Recorder extends Connection {
+        final List<Packet<?>> packets = new ArrayList<>();
+
+        Recorder() { super(PacketFlow.SERVERBOUND); }
+        @Override public <T extends net.minecraft.network.PacketListener> void setupInboundProtocol(
+            net.minecraft.network.ProtocolInfo<T> protocol, T listener) {}
+        @Override public void send(Packet<?> packet, io.netty.channel.ChannelFutureListener listener, boolean flush) {
+            if (packet instanceof ClientboundBundlePacket bundle) bundle.subPackets().forEach(this::send);
+            else packets.add(packet);
+        }
+
+        void progress(PrintWriter log, String action) {
+            log.print(action);
+            for (var packet : packets) {
+                if (packet instanceof ClientboundSystemChatPacket chat && chat.overlay()
+                    && chat.content().getContents() instanceof TranslatableContents text
+                    && text.getKey().startsWith("sleep.")) {
+                    log.print(" " + text.getKey());
+                    for (var arg : text.getArgs()) log.print(" " + arg);
+                }
+            }
+            log.println();
+            packets.clear();
+        }
+    }
+
+    static ServerPlayer connect(ServerLevel world, GameProfile profile, Recorder recorder) {
+        var server = world.getServer();
+        var player = new ServerPlayer(server, world, profile, ClientInformation.createDefault());
+        player.setPos(10.5, 160, 8.5);
+        server.getPlayerList().placeNewPlayer(recorder, player, CommonListenerCookie.createInitial(profile, false));
+        player.setGameMode(GameType.SURVIVAL);
+        player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+        return player;
+    }
+
+    static void bed(ServerLevel world, BlockPos head) {
+        var bed = Blocks.BED.red().defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.NORTH);
+        world.setBlock(head, bed.setValue(BlockStateProperties.BED_PART, BedPart.HEAD), Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+        world.setBlock(head.south(), bed.setValue(BlockStateProperties.BED_PART, BedPart.FOOT), Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+    }
+
+    static void use(ServerLevel world, ServerPlayer player, BlockPos head) {
+        player.setPos(head.getX() + 1.5, head.getY(), head.getZ() + 0.5);
+        player.setRespawnPosition(null, false);
+        var click = new BlockHitResult(Vec3.atCenterOf(head), Direction.UP, head, false);
+        world.getBlockState(head).useWithoutItem(world, player, click);
+    }
+
+    static void conditions(PrintWriter log, ServerLevel world, ServerPlayer player) {
+        for (var kind : List.of(Blocks.STONE, Blocks.GLASS, Blocks.OAK_SLAB, Blocks.OAK_TRAPDOOR,
+                Blocks.OAK_FENCE, Blocks.OAK_SIGN, Blocks.CHEST, Blocks.OAK_LEAVES, Blocks.GLOWSTONE, Blocks.ICE)) {
+            for (boolean top : kind == Blocks.OAK_SLAB ? new boolean[]{false, true} : new boolean[]{false}) {
+                var state = kind.defaultBlockState();
+                if (top) state = state.setValue(BlockStateProperties.SLAB_TYPE, SlabType.TOP);
+                for (var half : List.of(SITE, SITE.south())) {
+                    world.setBlock(half.above(), state, Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+                    use(world, player, SITE);
+                    log.printf("roof %s %b %b %b %b%n", BuiltInRegistries.BLOCK.getKey(kind), top, half.equals(SITE),
+                        player.getRespawnConfig() != null, player.isSleeping());
+                    if (player.isSleeping()) player.stopSleepInBed(true, true);
+                    world.setBlock(half.above(), Blocks.AIR.defaultBlockState(), Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+                }
+            }
+        }
+        for (var type : List.of(EntityTypes.ZOMBIE, EntityTypes.HOGLIN, EntityTypes.ZOGLIN,
+                EntityTypes.PIGLIN, EntityTypes.PIGLIN_BRUTE, EntityTypes.SLIME, EntityTypes.GHAST,
+                EntityTypes.MAGMA_CUBE, EntityTypes.ENDERMAN, EntityTypes.ZOMBIFIED_PIGLIN)) {
+            for (double y : type == EntityTypes.ZOMBIE ? new double[]{153, 153.1, 160, 164.9, 165, 165.1} : new double[]{160}) {
+                var mob = type.create(world, EntitySpawnReason.COMMAND);
+                mob.setPos(11.5, y, 8.5);
+                if (!world.addFreshEntity(mob)) throw new AssertionError(type);
+                if (world.getEntity(mob.getId()) == null) throw new AssertionError("Mob outside ticking area");
+                use(world, player, SITE);
+                log.printf("mob %s %s %b %b%n", EntityType.getKey(type), y, player.getRespawnConfig() != null, player.isSleeping());
+                if (player.isSleeping()) player.stopSleepInBed(true, true);
+                mob.discard();
+            }
+        }
+    }
+
+    static void hits(PrintWriter log, ServerLevel world, ServerPlayer player) {
+        var boots = new ItemStack(Items.DIAMOND_BOOTS);
+        boots.enchant(world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.FROST_WALKER), 1);
+        var sources = world.damageSources();
+        for (String kind : new String[]{"normal", "zero", "cooldown", "immune", "creative", "fire_resistance"}) {
+            player.setInvulnerableTime(0);
+            player.setHealth(20);
+            var source = sources.magic();
+            switch (kind) {
+                case "cooldown" -> player.hurtServer(world, source, 3);
+                case "immune" -> {
+                    player.setItemSlot(EquipmentSlot.FEET, boots);
+                    source = sources.hotFloor();
+                }
+                case "creative" -> player.setGameMode(GameType.CREATIVE);
+                case "fire_resistance" -> {
+                    player.addEffect(new MobEffectInstance(MobEffects.FIRE_RESISTANCE, 100));
+                    source = sources.onFire();
+                }
+            }
+            use(world, player, SITE);
+            if (!player.isSleeping()) throw new AssertionError(kind);
+            float health = player.getHealth();
+            player.hurtServer(world, source, kind.equals("zero") ? 0 : 1);
+            log.printf("%s %s %b%n", kind, health - player.getHealth(), player.isSleeping());
+            if (player.isSleeping()) player.stopSleepInBed(true, true);
+            player.setItemSlot(EquipmentSlot.FEET, ItemStack.EMPTY);
+            player.setGameMode(GameType.SURVIVAL);
+            player.removeAllEffects();
+        }
+    }
+
+    static void villager(PrintWriter log, ServerLevel world, ServerPlayer player) {
+        var villager = EntityTypes.VILLAGER.create(world, EntitySpawnReason.COMMAND);
+        villager.setPos(8.5, 160, 8.5);
+        world.addFreshEntity(villager);
+        villager.startSleeping(SITE);
+        if (!villager.isSleeping()) throw new AssertionError();
+        world.destroyBlock(SITE, false);
+        log.printf("broken %b%n", villager.isSleeping());
+        villager.tick();
+        log.printf("tick %b%n", villager.isSleeping());
+        bed(world, SITE);
+        use(world, player, SITE);
+        log.printf("replaced %b %b%n", villager.isSleeping(), player.isSleeping());
+        if (player.isSleeping()) player.stopSleepInBed(true, true);
+        villager.startSleeping(SITE);
+        world.destroyBlock(SITE, false);
+        bed(world, SITE);
+        use(world, player, SITE);
+        log.printf("immediate %b %b%n", villager.isSleeping(), player.isSleeping());
+        villager.tick();
+        log.printf("next %b %b%n", villager.isSleeping(), player.isSleeping());
+        if (player.isSleeping()) player.stopSleepInBed(true, true);
+        villager.discard();
+    }
+
+    static void progress(PrintWriter log, ServerLevel world, ServerPlayer player, Recorder recorder, ServerPlayer other) {
+        var second = SITE.west(2);
+        bed(world, second);
+        recorder.packets.clear();
+        use(world, player, SITE);
+        recorder.progress(log, "first");
+        use(world, other, second);
+        recorder.progress(log, "second");
+        other.stopSleepInBed(true, true);
+        recorder.progress(log, "wake");
+        other.setGameMode(GameType.SPECTATOR);
+        recorder.progress(log, "spectator");
+        other.setGameMode(GameType.SURVIVAL);
+        recorder.progress(log, "survival");
+        use(world, other, second);
+        recorder.progress(log, "again");
+        world.getServer().getPlayerList().remove(other);
+        recorder.progress(log, "disconnect");
+        player.stopSleepInBed(true, true);
+        recorder.progress(log, "last");
+        var newcomer = connect(world, new GameProfile(UUID.randomUUID(), "New"), new Recorder());
+        recorder.progress(log, "empty_join");
+        use(world, player, SITE);
+        recorder.progress(log, "restart");
+        world.getServer().getPlayerList().remove(newcomer);
+        recorder.progress(log, "awake_leave");
+        player.stopSleepInBed(true, true);
+        recorder.progress(log, "end");
+        use(world, player, SITE);
+        recorder.progress(log, "alone");
+        var late = connect(world, new GameProfile(UUID.randomUUID(), "Late"), new Recorder());
+        recorder.progress(log, "awake_join");
+        bed(world, second);
+        use(world, late, second);
+        recorder.progress(log, "both");
+        late.setGameMode(GameType.SPECTATOR);
+        recorder.progress(log, "sleeping_spectator");
+        for (int i = 0; i < 102; i++) {
+            world.tick(() -> true);
+            player.doTick();
+        }
+        recorder.progress(log, "dawn");
+    }
+
+    static ServerPlayer deathPackets(PrintWriter log, ServerLevel world, ServerPlayer player,
+                                    Recorder recorder, ServerPlayer other) {
+        var server = world.getServer();
+        var list = server.getPlayerList();
+        world.getWeatherData().setRaining(true);
+        world.setRainLevel(1);
+        world.updateSkyBrightness();
+        player.setRespawnPosition(new ServerPlayer.RespawnConfig(
+            LevelData.RespawnData.of(world.dimension(), SITE, 90, 0), false), false);
+        world.getChunkSource().move(other);
+        world.tick(() -> true);
+        player.setPos(520.5, 160, 8.5);
+        world.getChunkSource().move(player);
+        world.tick(() -> true);
+        if (!player.getChunkTrackingView().contains(32, 0)) throw new AssertionError("Player did not leave spawn");
+        player.kill(world);
+        recorder.packets.clear();
+        var back = list.respawn(player, false, Entity.RemovalReason.KILLED);
+        back.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+        for (int i = 0; i < 20; i++) {
+            for (int task = 0; task < 64 && world.getChunkSource().pollTask(); task++) {}
+            world.tick(() -> true);
+            back.doTick();
+            other.doTick();
+            world.getChunkSource().move(back);
+            back.connection.chunkSender.sendNextChunks(back);
+            back.connection.chunkSender.onChunkBatchReceivedByClient(10);
+        }
+        log.printf("%s %b %b %b %b %b%n", world.dimension().identifier(), back.getChunkTrackingView().contains(0, 0),
+            back.getChunkTrackingView().contains(32, 0),
+            recorder.packets.stream().anyMatch(p -> p instanceof ClientboundSetTimePacket),
+            recorder.packets.stream().anyMatch(p -> p instanceof ClientboundGameEventPacket e
+                && e.getEvent() == ClientboundGameEventPacket.START_RAINING),
+            recorder.packets.stream().anyMatch(p -> p instanceof ClientboundAddEntityPacket a && a.getId() == other.getId()));
+        return back;
+    }
+
+    static void reload(ServerLevel world) throws Exception {
+        try (var log = new PrintWriter("reload.txt")) {
+            var list = world.getServer().getPlayerList();
+            var saved = list.loadPlayerData(new net.minecraft.server.players.NameAndId(PROFILE)).orElseThrow();
+            var pos = saved.getIntArray("sleeping_pos").orElseThrow();
+            log.printf("%d %d %d %d %b %b%n", pos[0], pos[1], pos[2], saved.getShort("SleepTimer").orElseThrow(),
+                world.getBlockState(EDGE).getValue(BlockStateProperties.OCCUPIED),
+                world.getBlockState(EDGE.south()).getValue(BlockStateProperties.OCCUPIED));
+            var player = new ServerPlayer(world.getServer(), world, PROFILE, ClientInformation.createDefault());
+            player.load(net.minecraft.world.level.storage.TagValueInput.create(net.minecraft.util.ProblemReporter.DISCARDING,
+                world.registryAccess(), saved));
+            list.placeNewPlayer(new Recorder(), player, CommonListenerCookie.createInitial(PROFILE, false));
+            log.printf("%b %b %b %s %s %s %s %s%n", player.isSleeping(),
+                world.getBlockState(EDGE).getValue(BlockStateProperties.OCCUPIED),
+                world.getBlockState(EDGE.south()).getValue(BlockStateProperties.OCCUPIED),
+                player.getX(), player.getY(), player.getZ(), player.getYRot(), player.getXRot());
+        }
+    }
+
+    static void prepare(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        world.setChunkForced(0, 0, true);
+        var runTasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
+        runTasks.setAccessible(true);
+        long deadline = System.nanoTime() + 90_000_000_000L;
+        while (world.dimension() == Level.OVERWORLD && !world.areEntitiesActuallyLoadedAndTicking(new net.minecraft.world.level.ChunkPos(0, 0))) {
+            runTasks.invoke(server);
+            for (int task = 0; task < 64 && world.getChunkSource().pollTask(); task++) {}
+            world.tick(() -> true);
+            if (System.nanoTime() >= deadline) throw new IllegalStateException("Fixture chunk never started ticking");
+        }
+        for (var pos : BlockPos.betweenClosed(SITE.offset(-3, -1, -3), SITE.offset(3, 0, 3))) {
+            world.setBlock(pos, (pos.getY() == 159 ? Blocks.STONE : Blocks.AIR).defaultBlockState(), Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+        }
+    }
+
+    static void scenarios(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        for (var old : List.copyOf(world.players())) world.removePlayerImmediately(old, Entity.RemovalReason.DISCARDED);
+        server.setDifficulty(Difficulty.NORMAL, true);
+        world.getGameRules().set(GameRules.PLAYERS_SLEEPING_PERCENTAGE, 100, server);
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), "time set 18000");
+        world.updateSkyBrightness();
+        prepare(world);
+        bed(world, SITE);
+        var recorder = new Recorder();
+        var player = connect(world, PROFILE, recorder);
+        player.setPos(9.5, 160, 8.5);
+        for (int i = 0; i < 70; i++) {
+            world.tick(() -> true);
+            player.doTick();
+        }
+        try (var log = new PrintWriter("conditions.txt")) { conditions(log, world, player); }
+        try (var log = new PrintWriter("hits.txt")) { hits(log, world, player); }
+        try (var log = new PrintWriter("villager.txt")) { villager(log, world, player); }
+        var other = connect(world, new GameProfile(UUID.randomUUID(), "Other"), new Recorder());
+        try (var log = new PrintWriter("packets.txt")) {
+            player = deathPackets(log, world, player, recorder, other);
+            var nether = server.getLevel(Level.NETHER);
+            var away = new Recorder();
+            var traveller = connect(nether, new GameProfile(UUID.randomUUID(), "Traveller"), away);
+            var local = connect(nether, new GameProfile(UUID.randomUUID(), "Local"), new Recorder());
+            prepare(nether);
+            nether.setBlock(SITE, Blocks.RESPAWN_ANCHOR.defaultBlockState()
+                .setValue(BlockStateProperties.RESPAWN_ANCHOR_CHARGES, 2), Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+            deathPackets(log, nether, traveller, away, local);
+        }
+        try (var log = new PrintWriter("progress.txt")) { progress(log, world, player, recorder, other); }
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), "time set 18000");
+        world.updateSkyBrightness();
+        for (var pos : BlockPos.betweenClosed(EDGE.offset(-2, -1, -2), EDGE.offset(2, -1, 2))) {
+            world.setBlock(pos, Blocks.STONE.defaultBlockState(), Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+        }
+        bed(world, EDGE);
+        player.setYRot(90);
+        use(world, player, EDGE);
+        player.doTick();
+        player.doTick();
+        server.saveEverything(true, true, true);
     }
 
     static ServerPlayer player(ServerLevel world, String name, GameType mode) {
@@ -147,7 +479,7 @@ public final class RespawnProbe {
             if (tick == 1 || tick >= 99) {
                 log.printf("%d %b %d %b %b", tick, sleeper.isSleeping(), world.getOverworldClockTime(),
                     weather.isRaining(), weather.isThundering());
-                for (var p : java.util.List.of(sleeper, awake, observer)) {
+                for (var p : List.of(sleeper, awake, observer)) {
                     log.printf(" %d", p.getStats().getValue(Stats.CUSTOM, Stats.TIME_SINCE_REST));
                 }
                 log.println();
@@ -177,7 +509,7 @@ public final class RespawnProbe {
         world.addNewPlayer(player);
         var server = world.getServer();
         var source = server.createCommandSourceStack().withSuppressedOutput();
-        for (var kind : java.util.List.of(Blocks.BED.red(), Blocks.STRAW_BED)) {
+        for (var kind : List.of(Blocks.BED.red(), Blocks.STRAW_BED)) {
             for (int ticks : new int[]{6000, 12521, 12522, 12523, 12540, 18000, 23477, 23478, 23479}) {
                 server.getCommands().performPrefixedCommand(source, "time set " + ticks);
                 world.updateSkyBrightness();

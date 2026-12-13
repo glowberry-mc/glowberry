@@ -8,7 +8,8 @@ if [ "${1:-}" = respawn ]; then
         echo "$work/worlds exists. Use a fresh directory." >&2
         exit 1
     fi
-    exec "$here/../run-java.sh" "$here/RespawnProbe.java" "$work"
+    "$here/../run-java.sh" "$here/RespawnProbe.java" "$work"
+    exec "$here/../run-java.sh" "$here/RespawnProbe.java" "$work" reload
 fi
 if [ "${1:-}" = surface-scan ]; then
     work="$(realpath -m "${2:?Pass a fresh output directory for the surface scan}")"

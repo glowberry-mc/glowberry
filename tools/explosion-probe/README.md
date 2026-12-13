@@ -15,7 +15,9 @@ GLOWBERRY_BLAST_TRACE="$work/respawn-blasts.txt" cargo test -p glowberry-server 
 ```
 
 The probe also uses ordinary and straw beds in the Nether and End, and
-charged anchors in the overworld with and without water. The replay checks
+charged anchors in the overworld with and without water. It tests each
+water level from 0 to 15 beside the anchor, first above dirt and then
+above another water block. The replay checks
 the blast centre, power, affected count and every removed dirt block.
 Straw beds disappear without an explosion.
 
