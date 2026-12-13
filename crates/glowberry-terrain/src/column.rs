@@ -60,6 +60,130 @@ impl Column<'_> {
         self.eval_span(id, start, out, None, buffers);
     }
 
+    /// Combines an already-evaluated `left` span with `min(out, right)` only
+    /// where `mask` is true and `out` can still exceed `right`'s lower bound.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn eval_min_right(
+        &self,
+        left_id: NodeId,
+        right_id: NodeId,
+        bottom: i32,
+        out: &mut [f32],
+        mask: &[bool],
+        buffers: &mut Buffers,
+    ) {
+        let start = (bottom - MIN_Y) as usize;
+        let b_min = self.graph.bounds[right_id as usize].0;
+        let mut wanted = [false; LEN];
+        let wanted = &mut wanted[..out.len()];
+        let mut first = usize::MAX;
+        let mut end = 0usize;
+        if b_min.is_finite() {
+            for (i, ((w, &v), &req)) in wanted.iter_mut().zip(out.iter()).zip(mask).enumerate() {
+                if req && (v >= b_min || v.is_nan()) {
+                    *w = true;
+                    first = first.min(i);
+                    end = i + 1;
+                }
+            }
+        } else {
+            for (i, (w, &req)) in wanted.iter_mut().zip(mask).enumerate() {
+                if req {
+                    *w = true;
+                    first = first.min(i);
+                    end = i + 1;
+                }
+            }
+        }
+        if first < end {
+            self.apply_min_right(left_id, right_id, start, out, wanted, first, end, buffers);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_min_right(
+        &self,
+        left_id: NodeId,
+        right_id: NodeId,
+        start: usize,
+        out: &mut [f32],
+        wanted: &[bool],
+        first: usize,
+        end: usize,
+        buffers: &mut Buffers,
+    ) {
+        let graph = self.graph;
+        // Fast path for `min(a, RangeChoice { input: Upscale, inside: Constant(c), outside })`
+        // where `c >= max(a)` (e.g. `min(terrain, noodle)` with `inside = 64.0`):
+        // skip cells whose upscale corners are all strictly inside `[min, max)`.
+        if let Node::RangeChoice {
+            input,
+            min,
+            max,
+            inside,
+            outside,
+        } = graph.nodes[right_id as usize]
+            && let Node::Constant(c) = graph.nodes[inside as usize]
+            && c >= graph.bounds[left_id as usize].1
+            && matches!(graph.nodes[input as usize], Node::Upscale { .. })
+        {
+            let len = end - first;
+            let mut out_mask = [false; LEN];
+            if let Some((of, oe)) = self.lattices.range_choice_out_mask(
+                graph,
+                input,
+                [self.x, self.z],
+                start + first,
+                &wanted[first..end],
+                min,
+                max,
+                &mut out_mask[..len],
+            ) {
+                if of < oe {
+                    let mut right = buffers.take();
+                    let sub_len = oe - of;
+                    self.eval_span(
+                        outside,
+                        start + first + of,
+                        &mut right[..sub_len],
+                        Some(&out_mask[of..oe]),
+                        buffers,
+                    );
+                    for ((a, &w), &r) in out[first + of..first + oe]
+                        .iter_mut()
+                        .zip(&out_mask[of..oe])
+                        .zip(&right[..sub_len])
+                    {
+                        if w {
+                            *a = a.min(r);
+                        }
+                    }
+                    buffers.give(right);
+                }
+                return;
+            }
+        }
+        let mut right = buffers.take();
+        let len = end - first;
+        self.eval_span(
+            right_id,
+            start + first,
+            &mut right[..len],
+            Some(&wanted[first..end]),
+            buffers,
+        );
+        for ((a, &w), &r) in out[first..end]
+            .iter_mut()
+            .zip(&wanted[first..end])
+            .zip(&right[..len])
+        {
+            if w {
+                *a = a.min(r);
+            }
+        }
+        buffers.give(right);
+    }
+
     /// Fills the slice starting `start` blocks above the world's bottom.
     /// `mask = None` means every element in `out` is wanted.
     /// A branch visits only the span from its first wanted block to its last.
@@ -240,75 +364,7 @@ impl Column<'_> {
                             }
                         }
                         if first < end {
-                            // Fast path for `min(a, RangeChoice { input: Upscale, inside: Constant(c), outside })`
-                            // where `c >= max(a)` (e.g. `min(terrain, noodle)` with `inside = 64.0`):
-                            // skip cells whose upscale corners are all strictly inside `[min, max)`.
-                            if let Node::RangeChoice {
-                                input,
-                                min,
-                                max,
-                                inside,
-                                outside,
-                            } = graph.nodes[*b as usize]
-                                && let Node::Constant(c) = graph.nodes[inside as usize]
-                                && c >= graph.bounds[*a as usize].1
-                                && matches!(graph.nodes[input as usize], Node::Upscale { .. })
-                            {
-                                let len = end - first;
-                                let mut out_mask = [false; LEN];
-                                if let Some((of, oe)) = self.lattices.range_choice_out_mask(
-                                    graph,
-                                    input,
-                                    [self.x, self.z],
-                                    start + first,
-                                    &wanted[first..end],
-                                    min,
-                                    max,
-                                    &mut out_mask[..len],
-                                ) {
-                                    if of < oe {
-                                        let mut right = buffers.take();
-                                        let sub_len = oe - of;
-                                        self.eval_span(
-                                            outside,
-                                            start + first + of,
-                                            &mut right[..sub_len],
-                                            Some(&out_mask[of..oe]),
-                                            buffers,
-                                        );
-                                        for ((a, &w), &r) in out[first + of..first + oe]
-                                            .iter_mut()
-                                            .zip(&out_mask[of..oe])
-                                            .zip(&right[..sub_len])
-                                        {
-                                            if w {
-                                                *a = a.min(r);
-                                            }
-                                        }
-                                        buffers.give(right);
-                                    }
-                                    return;
-                                }
-                            }
-                            let mut right = buffers.take();
-                            let len = end - first;
-                            self.eval_span(
-                                *b,
-                                start + first,
-                                &mut right[..len],
-                                Some(&wanted[first..end]),
-                                buffers,
-                            );
-                            for ((a, &w), &r) in out[first..end]
-                                .iter_mut()
-                                .zip(&wanted[first..end])
-                                .zip(&right[..len])
-                            {
-                                if w {
-                                    *a = a.min(r);
-                                }
-                            }
-                            buffers.give(right);
+                            self.apply_min_right(*a, *b, start, out, wanted, first, end, buffers);
                         }
                     }
                     Binary::Max => {

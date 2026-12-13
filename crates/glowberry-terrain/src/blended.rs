@@ -65,6 +65,131 @@ impl Blended {
         self.sample_scalar(x, y, z)
     }
 
+    /// Evaluates eight vertical heights at a fixed `(x, z)`, bit-identical to
+    /// eight scalar `sample` calls.
+    pub fn sample_8y(&self, x: i32, z: i32, ys: [i32; 8]) -> [f32; 8] {
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: Runtime check above guarantees AVX2 support.
+            #[allow(unsafe_code)]
+            return unsafe { self.sample_8y_avx2(x, z, ys) };
+        }
+        ys.map(|y| self.sample_scalar(x, y, z))
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    #[allow(unsafe_code)]
+    unsafe fn sample_8y_avx2(&self, x: i32, z: i32, ys: [i32; 8]) -> [f32; 8] {
+        use std::arch::x86_64::*;
+
+        let (bx, bz) = (f64::from(x), f64::from(z));
+        let (sxz, sy_scale) = (self.xz_scale / self.xz_factor, self.y_scale / self.y_factor);
+        let (sx, sz) = (bx * sxz, bz * sxz);
+        let sys = ys.map(|y| f64::from(y) * sy_scale);
+        let (x, z) = (bx * self.xz_scale, bz * self.xz_scale);
+        let ys_scaled = ys.map(|y| f64::from(y) * self.y_scale);
+        let selector_smear = self.smear / self.y_factor;
+
+        let mut max_coord = x.abs().max(z.abs()).max(sx.abs()).max(sz.abs());
+        for (&yv, &syv) in ys_scaled.iter().zip(&sys) {
+            max_coord = max_coord.max(yv.abs()).max(syv.abs());
+        }
+        let no_wrap = max_coord <= 8_388_608.0;
+
+        let mut select_v = _mm256_setzero_ps();
+        let mut frequency = 1.0;
+        let mut inv_freq = 1.0;
+        for layer in &self.selector {
+            let (px, pys, pz) = if no_wrap {
+                (sx * frequency, sys.map(|y| y * frequency), sz * frequency)
+            } else {
+                (
+                    wrap(sx * frequency),
+                    sys.map(|y| wrap(y * frequency)),
+                    wrap(sz * frequency),
+                )
+            };
+            let smear = selector_smear * frequency;
+            let v = if smear == 0.0 || smear >= 1.000_001 {
+                unsafe { layer.sample_wrapped_8y_avx2(px, pys, pz) }
+            } else {
+                let caps = sys.map(|y| y * frequency);
+                unsafe { layer.sample_smeared_wrapped_8y_avx2(px, pys, pz, smear, caps) }
+            };
+            let w = _mm256_set1_ps((0.05 * inv_freq) as f32);
+            select_v = _mm256_add_ps(select_v, _mm256_mul_ps(v, w));
+            frequency *= 0.5;
+            inv_freq *= 2.0;
+        }
+        select_v = _mm256_add_ps(select_v, _mm256_set1_ps(0.5));
+
+        let mut select = [0.0f32; 8];
+        // SAFETY: `select` holds 8 `f32` values.
+        unsafe { _mm256_storeu_ps(select.as_mut_ptr(), select_v) };
+        let need_lower = select.iter().any(|&s| s < 1.0);
+        let need_upper = select.iter().any(|&s| s > 0.0);
+
+        let sample_stack = |stack: &[Gradient]| -> [f32; 8] {
+            let mut acc = _mm256_setzero_ps();
+            let mut frequency = 1.0;
+            let mut weight = 1.0f32;
+            for layer in stack {
+                let (px, pys, pz) = if no_wrap {
+                    (
+                        x * frequency,
+                        ys_scaled.map(|y| y * frequency),
+                        z * frequency,
+                    )
+                } else {
+                    (
+                        wrap(x * frequency),
+                        ys_scaled.map(|y| wrap(y * frequency)),
+                        wrap(z * frequency),
+                    )
+                };
+                let smear = self.smear * frequency;
+                let v = if smear == 0.0 || smear >= 1.000_001 {
+                    unsafe { layer.sample_wrapped_8y_avx2(px, pys, pz) }
+                } else {
+                    let caps = ys_scaled.map(|y| y * frequency);
+                    unsafe { layer.sample_smeared_wrapped_8y_avx2(px, pys, pz, smear, caps) }
+                };
+                acc = _mm256_add_ps(acc, _mm256_mul_ps(v, _mm256_set1_ps(weight)));
+                frequency *= 0.5;
+                weight *= 2.0;
+            }
+            let scaled = _mm256_div_ps(acc, _mm256_set1_ps(512.0));
+            let mut out = [0.0f32; 8];
+            // SAFETY: `out` holds 8 `f32` values.
+            unsafe { _mm256_storeu_ps(out.as_mut_ptr(), scaled) };
+            out
+        };
+
+        let lower = if need_lower {
+            sample_stack(&self.lower)
+        } else {
+            [0.0; 8]
+        };
+        let upper = if need_upper {
+            sample_stack(&self.upper)
+        } else {
+            [0.0; 8]
+        };
+
+        std::array::from_fn(|k| {
+            let s = select[k];
+            let value = if s <= 0.0 {
+                lower[k]
+            } else if s >= 1.0 {
+                upper[k]
+            } else {
+                lower[k] + s * (upper[k] - lower[k])
+            };
+            value / 128.0
+        })
+    }
+
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
     #[allow(unsafe_code)]
