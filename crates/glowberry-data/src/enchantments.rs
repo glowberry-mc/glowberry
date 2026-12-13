@@ -143,6 +143,18 @@ pub fn table_order() -> &'static [u32] {
     definitions().table_order
 }
 
+/// Enchantments available to newly equipped mobs, by regional difficulty.
+#[derive(Clone, Copy)]
+pub struct MobEquipment {
+    pub options: TagKey,
+    pub min_cost: u16,
+    pub max_cost_span: u16,
+}
+
+pub fn mob_equipment() -> MobEquipment {
+    definitions().mob_equipment
+}
+
 pub fn compatible(a: i32, b: i32) -> bool {
     a != b
         && definition(a)

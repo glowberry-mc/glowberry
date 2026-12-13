@@ -212,8 +212,8 @@ impl Game {
         {
             return;
         }
-        if self.entities.mob(slot).type_id.name() == storm::HORSE {
-            self.tick_trap(slot);
+        if self.entities.mob(slot).type_id.name() == storm::HORSE && self.tick_trap(slot) {
+            return;
         }
         self.tick_mob_effects(slot);
         if self.tick_zombification(slot) {

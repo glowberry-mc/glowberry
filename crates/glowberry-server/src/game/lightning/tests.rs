@@ -3,12 +3,14 @@
 use std::fmt::Write;
 
 use glowberry_anvil::{RuleValue, gamerules::find_rule};
-use glowberry_data::{BlockState, block, property::POWERED};
+use glowberry_data::{BlockState, ItemId, block, property::POWERED};
+use glowberry_features::random::CarverRandom;
 use glowberry_nbt::Compound;
-use glowberry_protocol::{Clientbound, Reader};
+use glowberry_protocol::{Clientbound, Reader, item::ItemStack};
 
 use super::*;
 use crate::{
+    enchantments,
     entity::saved::StoredEntity,
     game::{
         entity_chunks::tests::join_probe,
@@ -230,6 +232,10 @@ fn replay(input: &str) {
                 game.summon("minecraft:cow", foot(pos()), Compound::new())
                     .unwrap();
             }
+            "spectator" => {
+                join_probe(&mut game, foot(pos()));
+                game.players[0].game_mode = GameMode::Spectator;
+            }
             "target" => {
                 game.world.tick();
                 game.world.block_random = Legacy::new(f[1].parse().unwrap());
@@ -307,6 +313,42 @@ fn replay(input: &str) {
                     ],
                     [number(3), number(4), number(5)]
                 );
+                if number(1) == 10 {
+                    for mount in game.entities.mob_slots() {
+                        let horse = game.entities.mob(mount);
+                        let Some(riding) = horse.data::<storm::MountedBy>() else {
+                            continue;
+                        };
+                        let rider = game.entities.mob(game.entities.by_id(riding.0).unwrap());
+                        let enchanted =
+                            |slot| !enchantments::list(&rider.equipment(slot), false).is_empty();
+                        writeln!(
+                            actual,
+                            "rider {} {} {} {} {}",
+                            mount == slot,
+                            horse.spawn_protection,
+                            rider.spawn_protection,
+                            enchanted("mainhand"),
+                            enchanted("head")
+                        )
+                        .unwrap();
+                    }
+                }
+            }
+            "rider" => writeln!(expected, "{line}").unwrap(),
+            "gear" => {
+                let mut rng = CarverRandom::new(f[1].parse().unwrap());
+                let stack = ItemStack::new(ItemId::from_name(f[3]).unwrap(), 1, None);
+                let gear = traps::enchant_gear(&mut rng, f[2].parse().unwrap(), &stack);
+                let mut rolls = enchantments::list(&gear, false)
+                    .iter()
+                    .map(|e| {
+                        let name = glowberry_data::enchantments::definition(e.id).unwrap().name;
+                        format!("{name}={}", e.level)
+                    })
+                    .collect::<Vec<_>>();
+                rolls.sort_unstable();
+                assert_eq!(rolls, f[4..], "{line}");
             }
             _ if f[0].parse::<i32>().is_ok() => writeln!(expected, "{line}").unwrap(),
             _ => panic!("unknown trace line {line}"),
@@ -358,6 +400,9 @@ fn trap_riders_survive_a_save_and_reload_once_each() {
         if let Some(rider) = mob.data::<storm::MountedBy>() {
             let skeleton = game.entities.mob(game.entities.by_id(rider.0).unwrap());
             assert_eq!(skeleton.data::<storm::Riding>().unwrap().0, mob.id);
+            for slot in ["head", "mainhand"] {
+                assert!(!enchantments::list(&skeleton.equipment(slot), false).is_empty());
+            }
         } else {
             assert!(mob.data::<storm::Riding>().is_some());
         }
@@ -366,10 +411,71 @@ fn trap_riders_survive_a_save_and_reload_once_each() {
 }
 
 #[test]
+fn expired_traps_do_not_suffocate_on_their_last_tick() {
+    let (_dir, mut game) = plot(Dimension::Overworld, "plains", -1);
+    game.world
+        .set_block(relative(P, Direction::Up), block::STONE);
+    let horse = game
+        .summon(
+            storm::HORSE,
+            foot(P),
+            Compound::new()
+                .with("SkeletonTrap", true)
+                .with("SkeletonTrapTime", 18000),
+        )
+        .unwrap();
+    let before = game.entities.mob(horse).health;
+    game.tick_entities();
+    let mob = game.entities.mob(horse);
+    assert_eq!(mob.death_ticks, 20);
+    assert_eq!(mob.health, before);
+    game.shutdown();
+}
+
+#[test]
+fn only_the_first_completion_announces_an_advancement() {
+    let (_dir, mut game) = plot(Dimension::Overworld, "plains", 0);
+    let mut observer = join_probe(&mut game, [80., 180., 8.]);
+    while observer.try_recv().is_ok() {}
+    let mut announcements = || {
+        let mut count = 0;
+        while let Ok(body) = observer.try_recv() {
+            let mut reader = Reader::new(&body);
+            if reader.varint().unwrap() == play::SystemChat::ID {
+                let text = glowberry_nbt::read_network(
+                    reader.bytes(reader.remaining()).unwrap(),
+                    glowberry_nbt::Limits::network(),
+                )
+                .unwrap();
+                assert_eq!(
+                    text.as_compound().unwrap().str("translate"),
+                    Some("chat.type.advancement.task")
+                );
+                count += 1;
+            }
+        }
+        count
+    };
+    let id = game.players[0].entity_id;
+    game.channelled_villager(id);
+    game.channelled_villager(id);
+    assert_eq!(announcements(), 1);
+    game.world.set_game_rule(
+        find_rule("show_advancement_messages").unwrap(),
+        RuleValue::Bool(false),
+    );
+    game.channelled_villager(game.players[1].entity_id);
+    assert!(game.players[1].storm_progress.channelled);
+    assert_eq!(announcements(), 0);
+    game.shutdown();
+}
+
+#[test]
 fn only_a_real_strike_hurts_survival_players() {
     let (_dir, mut game) = plot(Dimension::Overworld, "plains", 0);
     game.players[0].position = foot(P);
     game.players[0].spawn_protection = 0;
+    game.players[0].projectile_fire = -1;
     for (mode, visual, health) in [
         (GameMode::Survival, true, 20.),
         (GameMode::Spectator, false, 20.),
@@ -381,6 +487,23 @@ fn only_a_real_strike_hurts_survival_players() {
         assert_eq!(game.players[0].vitals.health, health);
         game.bolts.clear();
     }
+    assert_eq!(game.players[0].projectile_fire, 160);
+    let helmet = ItemStack::new(ItemId::from_name("iron_helmet").unwrap(), 1, None);
+    let protection = glowberry_protocol::item::Enchantment {
+        id: glowberry_data::SyncedRegistry::get("minecraft:enchantment")
+            .unwrap()
+            .id_of("minecraft:fire_protection")
+            .unwrap() as i32,
+        level: 1,
+    };
+    game.players[0].inventory.set_slot(
+        crate::inventory::ARMOUR.start,
+        enchantments::with_list(&helmet, false, &[protection]),
+    );
+    game.players[0].projectile_fire = 0;
+    game.strike(foot(P), false, None);
+    game.tick_lightning();
+    assert_eq!(game.players[0].projectile_fire, 1);
     game.shutdown();
 }
 

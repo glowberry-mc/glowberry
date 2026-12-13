@@ -24,7 +24,9 @@ import net.minecraft.server.packs.repository.ServerPacksSource;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LightningBolt;
+import net.minecraft.world.entity.animal.equine.SkeletonHorse;
 import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.entity.projectile.hurtingprojectile.SmallFireball;
 import net.minecraft.world.item.ItemStack;
@@ -410,7 +412,7 @@ public final class FireProbe {
         var select = ServerLevel.class.getDeclaredMethod("findLightningTargetAround", BlockPos.class);
         select.setAccessible(true);
         for (int x = -4; x <= 4; x++) put(P.east(x).below(), Blocks.STONE);
-        for (int pass = 0; pass < 4; pass++) {
+        for (int pass = 0; pass < 5; pass++) {
             if (pass == 1) {
                 for (int x : new int[]{-2, 2}) {
                     var cow = EntityTypes.COW.create(world, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
@@ -424,6 +426,7 @@ public final class FireProbe {
                 put(P.west(3), named("waxed_lightning_rod"));
             }
             if (pass == 3) put(P.west(3).above(2), Blocks.STONE);
+            if (pass == 4) put(P.east(4).above(), Blocks.TORCH);
             var poll = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
             poll.setAccessible(true);
             for (int tasks = 0; tasks < 256 && (boolean) poll.invoke(world.getServer()); tasks++) {}
@@ -435,6 +438,25 @@ public final class FireProbe {
                 out.println("target " + seed + " " + x + " " + at(hit));
             }
         }
+        clearMobs();
+
+        // Isolate each positive edge of the search box from competing targets.
+        plot("edges", Difficulty.HARD, true, "plains", 0);
+        for (int x : new int[]{1, -3}) put(P.east(x).below(), Blocks.STONE);
+        var cow = EntityTypes.COW.create(world, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+        cow.setPos(Vec3.atBottomCenterOf(P.east(4)));
+        world.addFreshEntity(cow);
+        out.println("cow " + at(cow.blockPosition()));
+        var spectator = player();
+        spectator.setGameMode(GameType.SPECTATOR);
+        spectator.setPos(Vec3.atBottomCenterOf(P.west(3).south(3)));
+        out.println("spectator " + at(spectator.blockPosition()));
+        settleSky();
+        for (int x : new int[]{1, -3}) {
+            world.getRandom().setSeed(42);
+            out.println("target 42 " + x + " " + at((BlockPos) select.invoke(world, P.east(x))));
+        }
+        world.removePlayerImmediately(spectator, Entity.RemovalReason.DISCARDED);
         clearMobs();
     }
 
@@ -518,12 +540,12 @@ public final class FireProbe {
         int samples = 120000000;
         for (int n = 0; n < samples; n++) world.tickThunder(chunk);
         var strikes = world.getEntitiesOfClass(LightningBolt.class, area);
-        var horses = world.getEntitiesOfClass(net.minecraft.world.entity.animal.equine.SkeletonHorse.class, area);
+        var horses = world.getEntitiesOfClass(SkeletonHorse.class, area);
         out.println("trials " + samples + " " + strikes.size() + " " + horses.size()
             + " " + world.getCurrentDifficultyAt(P).getEffectiveDifficulty());
         strikes.forEach(Entity::discard);
         clearMobs();
-        var horse = new net.minecraft.world.entity.animal.equine.SkeletonHorse(EntityTypes.SKELETON_HORSE, world);
+        var horse = new SkeletonHorse(EntityTypes.SKELETON_HORSE, world);
         horse.setPos(Vec3.atBottomCenterOf(P));
         horse.setTrap(true);
         world.addFreshEntity(horse);
@@ -533,13 +555,42 @@ public final class FireProbe {
             if (t == 10) visitor.setPos(Vec3.atBottomCenterOf(P.west(8)));
             horse.tick();
             out.println("trap " + t + " " + horse.isTrap() + " "
-                + world.getEntitiesOfClass(net.minecraft.world.entity.animal.equine.SkeletonHorse.class, area).size()
+                + world.getEntitiesOfClass(SkeletonHorse.class, area).size()
                 + " " + world.getEntitiesOfClass(net.minecraft.world.entity.monster.skeleton.Skeleton.class, area).stream()
                     .filter(Entity::isPassenger).count()
                 + " " + world.getEntitiesOfClass(LightningBolt.class, area).size());
+            if (t == 10) {
+                for (var mount : world.getEntitiesOfClass(SkeletonHorse.class, area)) {
+                    var rider = (net.minecraft.world.entity.LivingEntity) mount.getFirstPassenger();
+                    out.println("rider " + (mount == horse) + " " + mount.getInvulnerableTime()
+                        + " " + rider.getInvulnerableTime() + " " + rider.getMainHandItem().isEnchanted()
+                        + " " + rider.getItemBySlot(EquipmentSlot.HEAD).isEnchanted());
+                }
+            }
         }
         world.removePlayerImmediately(visitor, Entity.RemovalReason.DISCARDED);
         clearMobs();
+
+        // Each rider has its own random stream. Seed the provider separately
+        // so every enchantment and level can be compared exactly.
+        var provider = net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.ENCHANTMENT_PROVIDER,
+            net.minecraft.resources.Identifier.withDefaultNamespace("mob_spawn_equipment"));
+        for (int inhabited : new int[]{0, 725000, 3600000}) {
+            chunk.setInhabitedTime(inhabited);
+            var difficulty = world.getCurrentDifficultyAt(P);
+            for (var item : List.of(Items.BOW, Items.IRON_HELMET)) {
+                for (int seed = 0; seed < 32; seed++) {
+                    var stack = new ItemStack(item);
+                    net.minecraft.world.item.enchantment.EnchantmentHelper.enchantItemFromProvider(
+                        stack, world.registryAccess(), provider, difficulty, net.minecraft.util.RandomSource.create(seed));
+                    var rolls = stack.getEnchantments().entrySet().stream()
+                        .map(e -> e.getKey().unwrapKey().orElseThrow().identifier() + "=" + e.getIntValue())
+                        .sorted().toList();
+                    out.println("gear " + seed + " " + difficulty.getSpecialMultiplier() + " "
+                        + BuiltInRegistries.ITEM.getKey(item) + " " + String.join(" ", rolls));
+                }
+            }
+        }
     }
 
     static boolean earned(ServerPlayer player, String id) {

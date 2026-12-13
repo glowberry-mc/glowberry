@@ -1,14 +1,20 @@
 //! A waiting horse needs only a counter. Once triggered, the four
 //! skeletons run their usual bow goal from their horses' backs.
 
+use glowberry_data::{ItemId, enchantments::mob_equipment};
 use glowberry_nbt::Compound;
-use glowberry_protocol::packets::play::GameMode;
+use glowberry_protocol::{item::ItemStack, packets::play::GameMode};
+use smallvec::SmallVec;
 use std::sync::Arc;
 
-use super::{Game, Slot, storm};
-use crate::entity::mob::{
-    Mob,
-    vanilla::storm::{MountedBy, Riding},
+use super::{ChunkPos, Difficulty, Game, Slot, storm};
+use crate::{
+    container::enchanting::{EnchantRandom, enchant_with_levels},
+    entity::mob::{
+        Mob,
+        vanilla::storm::{MountedBy, Riding},
+    },
+    rng::Rng,
 };
 
 impl Game {
@@ -17,15 +23,16 @@ impl Game {
         let _ = self.summon(storm::HORSE, pos, data);
     }
 
-    pub(in crate::game) fn tick_trap(&mut self, slot: Slot) {
+    /// Returns true when the waiting horse has expired and must stop ticking.
+    pub(in crate::game) fn tick_trap(&mut self, slot: Slot) -> bool {
         let horse = self.entities.mob_mut(slot);
         if horse.state[0] == 0 || horse.health <= 0.0 {
-            return;
+            return false;
         }
         let age = storm::trap_age(horse);
         if age >= 18000 {
             horse.death_ticks = 20;
-            return;
+            return true;
         }
         horse.state[1..].copy_from_slice(&(age + 1).to_ne_bytes());
         let pos = horse.pos;
@@ -39,10 +46,14 @@ impl Game {
                         < 100.
             })
         {
-            return;
+            return false;
         }
         horse.state[0] = 0;
         self.strike(pos, true, None);
+        let factor = self
+            .world
+            .spawn_equipment_factor(ChunkPos::containing(pos[0], pos[2]));
+        let hard = self.world.difficulty() == Difficulty::Hard;
         for i in 0..4 {
             let mount = if i == 0 {
                 slot
@@ -51,7 +62,9 @@ impl Game {
                     break;
                 };
                 let mut kick = || (self.rng.next_f64() - self.rng.next_f64()) * 1.1485;
-                self.entities.mob_mut(new).vel = [kick(), 0., kick()];
+                let horse = self.entities.mob_mut(new);
+                horse.vel = [kick(), 0., kick()];
+                horse.spawn_protection = 60;
                 new
             };
             let horse = self.entities.mob_mut(mount);
@@ -60,24 +73,15 @@ impl Game {
             let extra = Arc::make_mut(horse.extra.get_or_insert_with(Default::default));
             extra.insert("Tame", true);
             extra.insert("PersistenceRequired", true);
-            let gear = Compound::new()
-                .with(
-                    "head",
-                    Compound::new()
-                        .with("id", "minecraft:iron_helmet")
-                        .with("count", 1),
-                )
-                .with(
-                    "mainhand",
-                    Compound::new().with("id", "minecraft:bow").with("count", 1),
-                );
             let data = Compound::new()
-                .with("equipment", gear)
+                .with("equipment", rider_equipment(&mut self.rng, factor, hard))
                 .with("PersistenceRequired", true);
             if let Ok(rider) = self.summon("minecraft:skeleton", seat(pos), data) {
+                self.entities.mob_mut(rider).spawn_protection = 60;
                 self.mount_skeleton(mount, rider);
             }
         }
+        false
     }
 
     fn mount_skeleton(&mut self, mount: Slot, rider: Slot) {
@@ -120,4 +124,68 @@ impl Game {
 
 fn seat([x, y, z]: [f64; 3]) -> [f64; 3] {
     [x, y + 1.45, z]
+}
+
+/// The bow and helmet always get a roll. A rider keeps any armour rolled
+/// on spawn, with an iron helmet filling an otherwise empty head slot.
+fn rider_equipment(rng: &mut Rng, factor: f32, hard: bool) -> Compound {
+    let mut gear = Compound::new();
+    let mut helmet = ItemId::from_name("iron_helmet").unwrap();
+    if rng.next_f32() < 0.15 * factor {
+        let base = rng.below(3) as usize;
+        let upgrades = (0..3).filter(|_| rng.next_f32() < 0.1087).count();
+        let material = [
+            "leather",
+            "copper",
+            "golden",
+            "chainmail",
+            "iron",
+            "diamond",
+        ][base + upgrades];
+        let piece = |kind| ItemId::from_name(&format!("{material}_{kind}")).unwrap();
+        helmet = piece("helmet");
+        let stop = if hard { 0.1 } else { 0.25 };
+        for (slot, kind) in [
+            ("chest", "chestplate"),
+            ("legs", "leggings"),
+            ("feet", "boots"),
+        ] {
+            if rng.next_f32() < stop {
+                break;
+            }
+            let stack = ItemStack::new(piece(kind), 1, None);
+            let stack = if rng.next_f32() < 0.5 * factor {
+                enchant_gear(rng, factor, &stack)
+            } else {
+                stack
+            };
+            gear.insert(slot, stack.to_nbt(|_| {}).unwrap());
+        }
+    }
+    for (slot, item) in [
+        ("mainhand", ItemId::from_name("bow").unwrap()),
+        ("head", helmet),
+    ] {
+        let stack = enchant_gear(rng, factor, &ItemStack::new(item, 1, None));
+        gear.insert(slot, stack.to_nbt(|_| {}).unwrap());
+    }
+    gear
+}
+
+pub(super) fn enchant_gear(
+    rng: &mut impl EnchantRandom,
+    factor: f32,
+    stack: &ItemStack,
+) -> ItemStack {
+    let provider = mob_equipment();
+    let span = (f32::from(provider.max_cost_span) * factor) as u32;
+    let cost = i32::from(provider.min_cost) + rng.below(span + 1) as i32;
+    let options: SmallVec<[u32; 64]> = provider
+        .options
+        .ids()
+        .iter()
+        .copied()
+        .map(u32::from)
+        .collect();
+    enchant_with_levels(rng, stack, cost, &options)
 }

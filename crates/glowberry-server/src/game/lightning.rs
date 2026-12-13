@@ -92,7 +92,7 @@ impl Game {
         let [x, y, z] = [column.x, column.y, column.z].map(f64::from);
         let area = Aabb {
             min: [x - 3., y - 3., z - 3.],
-            max: [x + 3., f64::from(self.world.max_y()) + 3., z + 3.],
+            max: [x + 4., f64::from(self.world.max_y()) + 3., z + 4.],
         };
         let mut candidates = SmallVec::<[BlockPos; 8]>::new();
         let mut consider = |pos, bounds| {
@@ -108,7 +108,7 @@ impl Game {
             }
         });
         for player in &self.players {
-            if player.game_mode != GameMode::Spectator && !player.vitals.is_dead() {
+            if !player.vitals.is_dead() {
                 consider(player.position, player.hitbox());
             }
         }
@@ -137,7 +137,7 @@ impl Game {
                     centre.y - RADIUS..=centre.y + RADIUS,
                     |state| tags::block::LIGHTNING_RODS.contains(state.block().0),
                     |x, y, z| {
-                        if chunk.height(1, x, z) != y + 1 {
+                        if chunk.height(0, x, z) != y + 1 {
                             return;
                         }
                         let x = cx * 16 + x as i32;
@@ -302,8 +302,14 @@ impl Game {
                 bolt.hit.push(player.entity_id);
             }
             if !player.game_mode.is_invulnerable() {
-                let ticks = player.projectile_fire.saturating_add(1);
-                self.set_player_alight(i, ticks);
+                let fire = player.projectile_fire;
+                self.players[i].projectile_fire = fire.saturating_add(1);
+                if self.players[i].projectile_fire == 0 {
+                    self.set_player_alight(i, 160);
+                }
+                if fire <= 0 && self.players[i].projectile_fire > 0 {
+                    self.sync_player_use(i);
+                }
                 self.hurt(i, DamageKind::Lightning, 5.0);
             }
         }
@@ -319,6 +325,7 @@ impl Game {
                 return;
             }
             "minecraft:villager" if !peaceful => {
+                self.wake_villager(slot, self.world.game_time());
                 self.convert_mob(slot, storm::WITCH, false);
                 return;
             }

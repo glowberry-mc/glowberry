@@ -763,6 +763,27 @@ fn damage_while_sleeping_matches_vanilla() {
 }
 
 #[test]
+fn lightning_frees_both_halves_of_a_sleeping_villagers_bed() {
+    let (_dir, mut game, _packets) = plot();
+    game.world
+        .set_difficulty(glowberry_anvil::Difficulty::Normal);
+    game.world.set_day_time(18_000);
+    let slot = game
+        .summon("minecraft:villager", HERE, Compound::new())
+        .unwrap();
+    game.villager_goal(slot);
+    for at in [SITE, FOOT] {
+        assert_eq!(game.world.block(at).get(OCCUPIED), Some(true));
+    }
+    game.strike(HERE, false, None);
+    game.tick_lightning();
+    for at in [SITE, FOOT] {
+        assert_eq!(game.world.block(at).get(OCCUPIED), Some(false));
+    }
+    game.shutdown();
+}
+
+#[test]
 fn a_villager_wakes_on_the_tick_after_its_bed_breaks() {
     let (_dir, mut game, _packets) = plot();
     game.world.set_day_time(18_000);
