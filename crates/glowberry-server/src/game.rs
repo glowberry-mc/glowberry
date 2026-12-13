@@ -2073,48 +2073,35 @@ impl Game {
             Hand::Off => actor.off_hand,
         };
         let powder_bucket = item.item().name() == "minecraft:powder_snow_bucket";
-        let mut placed = false;
+        let mut placed = None;
         let mut shulker = None;
-        let mut placed_sign = None;
         let mut consumed = false;
         let mut pass = false;
         let mut wore_tool = false;
         if can_use && !handled {
             let obstacles: Vec<Aabb> = players.iter().map(Player::hitbox).collect();
             let mut level = BlockWorld::new(world, rules, changes);
-            let old = level.block(pos);
             let result = block::use_item_on(&mut level, &actor, item, packet.hand, hit, &obstacles);
-            placed = result == UseResult::Placed;
-            if placed && item.item().name().ends_with("_sign") {
-                placed_sign = Some(if level.block(pos) != old {
-                    pos
-                } else {
-                    block::relative(pos, hit.face)
-                });
-            }
-            if placed
-                && item.item().placed_block().and_then(StorageKind::for_block)
+            if let UseResult::Placed(at) = result {
+                placed = Some(at);
+                if item.item().placed_block().and_then(StorageKind::for_block)
                     == Some(StorageKind::ShulkerBox)
-            {
-                shulker = Some(item.clone());
+                {
+                    shulker = Some(item.clone());
+                }
+                if powder_bucket {
+                    level.play_sound(
+                        Some(actor.entity_id),
+                        at,
+                        "minecraft:item.bucket.empty_powder_snow",
+                        1.0,
+                        1.0,
+                    );
+                }
             }
             consumed = result == UseResult::Consumed;
             pass = result == UseResult::Ignored;
             wore_tool = result == UseResult::WoreTool;
-            if powder_bucket && placed {
-                let at = if level.block(pos) != old {
-                    pos
-                } else {
-                    block::relative(pos, hit.face)
-                };
-                level.play_sound(
-                    Some(actor.entity_id),
-                    at,
-                    "minecraft:item.bucket.empty_powder_snow",
-                    1.0,
-                    1.0,
-                );
-            }
             effects_out = level.effects;
             // Vanilla checks the top of the world twice over, and says so twice.
             let placing = result != UseResult::Done && is_placement_attempt(item);
@@ -2145,7 +2132,7 @@ impl Game {
                 .inventory
                 .consume(packet.hand == Hand::Off, 1);
         }
-        if placed {
+        if placed.is_some() {
             let off_hand = packet.hand == Hand::Off;
             if powder_bucket {
                 self.finish_bucket(index, packet.hand, buckets::empty_bucket());
@@ -2170,7 +2157,9 @@ impl Game {
             }
         }
         self.apply_effects(effects_out);
-        if let Some(pos) = placed_sign {
+        if let Some(pos) = placed
+            && glowberry_data::tags::block::ALL_SIGNS.contains(self.world.block(pos).block().0)
+        {
             self.open_sign(index, pos, true);
         }
         if pass {
@@ -2412,19 +2401,6 @@ impl Game {
     /// have been installed.
     fn tick_dimension(&mut self) {
         self.install_entities();
-        for pos in std::mem::take(&mut self.world.pending_text) {
-            let Some(entity) = self.world.block_entity(pos) else {
-                continue;
-            };
-            let mut data = entity.data.clone();
-            commands::resolve_block(self, pos, &mut data);
-            if let (BlockEntityData::Sign(old), BlockEntityData::Sign(new)) = (&entity.data, &data)
-                && old.faces == new.faces
-            {
-                continue;
-            }
-            self.world.set_block_entity(pos, data);
-        }
         if self.dimension() == Dimension::Overworld {
             self.skip_night();
             let step = self.world.step_time_and_weather();

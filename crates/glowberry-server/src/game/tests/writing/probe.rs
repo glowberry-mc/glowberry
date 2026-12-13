@@ -70,7 +70,7 @@ fn writing_matches_vanilla() {
             })
             .collect::<Vec<_>>()
     };
-    let (_dir, mut game, [mut packets, mut reader]) = readers();
+    let (dir, mut game, [mut packets, mut reader]) = readers();
     for (i, front) in [false, true].into_iter().enumerate() {
         game.open_sign(0, POS, front);
         let mut expected = BytesMut::new();
@@ -84,6 +84,10 @@ fn writing_matches_vanilla() {
             Tag::compound(commands::probe_tag(rows("view")[i][0]))
         );
     }
+
+    game.open_sign(0, POS, true);
+    receive(&mut game, serverbound::SIGN_UPDATE, rows("update")[1][0]);
+    assert_eq!(round_trip(&game), commands::probe_tag(rows("noop")[0][0]));
 
     for row in rows("orientation") {
         game.world
@@ -128,6 +132,16 @@ fn writing_matches_vanilla() {
         );
         assert_eq!(round_trip(&game), commands::probe_tag(row[2]));
     }
+    submit(&mut game, 0, true, "changed");
+    assert_eq!(round_trip(&game), commands::probe_tag(rows("noop")[1][0]));
+
+    while packets.try_recv().is_ok() {}
+    place_on_wall(&mut game);
+    let mut editor = BytesMut::new();
+    editor.put_varint(play::OpenSignEditor::ID);
+    editor.extend_from_slice(&bytes(rows("editor")[2][0]));
+    assert!(std::iter::from_fn(|| packets.try_recv().ok()).any(|packet| packet == editor));
+    game.world.set_block(BlockPos::new(0, 139, 0), block::STONE);
     game.players[0]
         .inventory
         .set_slot(HOTBAR.start, stack("writable_book"));
@@ -138,27 +152,51 @@ fn writing_matches_vanilla() {
     }
     let signed = game.players[0].inventory.main_hand().clone();
     let custom = ItemStack::from_nbt(&commands::probe_tag(rows("before")[0][1])).unwrap();
-    for (i, label) in ["opened", "after", "op"].into_iter().enumerate() {
+    for (i, (label, level)) in [
+        ("opened", 0),
+        ("after", 0),
+        ("op1", 1),
+        ("op2", 2),
+        ("op4", 4),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let index = usize::from(level > 0);
+        let player = &mut game.players[index];
         if i > 0 {
-            game.players[0]
-                .inventory
-                .set_slot(HOTBAR.start, custom.clone());
+            player.inventory.set_slot(HOTBAR.start, custom.clone());
         }
-        if i == 2 {
-            game.shared
-                .admin
-                .write()
-                .unwrap()
-                .op(game.players[0].uuid, "Author".into());
+        if level > 0 {
+            let ops = format!(
+                r#"[{{"name":"Reader","uuid":"{}","level":{level}}}]"#,
+                player.uuid
+            );
+            std::fs::write(dir.0.join("ops.json"), ops).unwrap();
+            *game.shared.admin.write().unwrap() = crate::admin::AdminLists::load(&dir.0, false);
         }
-        game.open_book(0, HOTBAR.start, Hand::Main);
+        game.open_book(index, HOTBAR.start, Hand::Main);
         let mut expected = BytesMut::new();
         expected.put_varint(play::OpenBook::ID);
         expected.extend_from_slice(&bytes(rows("open")[i][0]));
-        assert!(std::iter::from_fn(|| packets.try_recv().ok()).any(|packet| packet == expected));
+        let queue = if index == 0 {
+            &mut packets
+        } else {
+            &mut reader
+        };
+        assert!(std::iter::from_fn(|| queue.try_recv().ok()).any(|packet| packet == expected));
         let sample = &rows(label)[0];
-        check_stack(game.players[0].inventory.main_hand(), sample[0], sample[1]);
+        check_stack(
+            game.players[index].inventory.main_hand(),
+            sample[0],
+            sample[1],
+        );
     }
+    game.shared
+        .admin
+        .write()
+        .unwrap()
+        .op(game.players[0].uuid, "Author".into());
     game.world.set_block(POS, block::LECTERN);
     game.players[0].inventory.set_slot(HOTBAR.start, custom);
     game.put_book(0, POS, Hand::Main);
@@ -180,21 +218,28 @@ fn writing_matches_vanilla() {
     );
 
     let target = BlockPos::new(4, 140, 0);
-    game.players[0]
-        .inventory
-        .set_slot(HOTBAR.start, signed.clone());
     game.world.set_block(target, block::CHEST);
     game.world.set_block_entity(
         target,
         BlockEntityData::from_nbt(Box::new(Compound::new().with("id", "minecraft:chest"))),
     );
-    let data = &rows("nbt")[0];
-    commands::execute(
-        &mut game,
-        0,
-        &format!("setblock 0 140 0 oak_sign{}", data[0]),
-    );
-    assert_eq!(round_trip(&game), commands::probe_tag(data[1]));
+    let sample = ItemStack::from_nbt(&commands::probe_tag(rows("sample")[0][1])).unwrap();
+    for (kind, held) in [("nbt", signed.clone()), ("custom", sample)] {
+        game.players[0].inventory.set_slot(HOTBAR.start, held);
+        for data in rows(kind) {
+            commands::execute(
+                &mut game,
+                0,
+                &format!("setblock 0 140 0 oak_sign{}", data[0]),
+            );
+            assert_eq!(
+                round_trip(&game),
+                commands::probe_tag(data[1]),
+                "{}",
+                data[0]
+            );
+        }
+    }
     game.players[0]
         .inventory
         .set_slot(HOTBAR.start, ItemStack::EMPTY);
@@ -205,6 +250,26 @@ fn writing_matches_vanilla() {
             row[0], row[1]
         );
         commands::execute(&mut game, 0, &command);
+        if row[1] == "false" {
+            let dye = rows("dye")
+                .into_iter()
+                .find(|data| data[0] == row[0])
+                .unwrap();
+            game.players[0]
+                .inventory
+                .set_slot(HOTBAR.start, stack("red_dye"));
+            game.use_sign(0, POS, Hand::Main);
+            assert_eq!(
+                game.players[0].inventory.main_hand().count().to_string(),
+                dye[1]
+            );
+            assert_eq!(
+                game.world.block(target) == block::STONE,
+                dye[2] == "Block{minecraft:stone}"
+            );
+            assert_eq!(round_trip(&game), commands::probe_tag(dye[3]));
+            game.world.set_block(target, block::AIR);
+        }
         game.use_sign(0, POS, Hand::Main);
         assert_eq!(
             game.world.block(target) == block::STONE,

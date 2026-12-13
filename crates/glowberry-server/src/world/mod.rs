@@ -246,8 +246,6 @@ pub struct World {
     /// Open sign editors only. Removing the block revokes the edit even if
     /// another sign takes its place in the same tick.
     pub(crate) sign_editors: HashMap<BlockPos, (i32, bool)>,
-    /// Text that needs the game's players and entities after a chunk loads.
-    pub(crate) pending_text: Vec<BlockPos>,
     /// Players looking into each open trapped chest, which is its signal.
     pub(crate) chest_viewers: HashMap<BlockPos, u8>,
     /// Containers whose contents changed, for the comparators reading them.
@@ -574,7 +572,6 @@ impl World {
             handling_tick: false,
             chest_viewers: HashMap::new(),
             sign_editors: HashMap::new(),
-            pending_text: Vec::new(),
             container_changes: Vec::new(),
             rng: crate::rng::Rng::new(),
             light: Relighter::new(dimension.height()),
@@ -903,16 +900,6 @@ impl World {
                         }
                         let mut saved_cooldown = false;
                         for entry in &mut chunk.block_entities {
-                            let resolve = match &entry.data {
-                                BlockEntityData::Sign(sign) => sign.allows_commands(),
-                                BlockEntityData::Lectern(desk) => {
-                                    crate::books::unresolved(&desk.book)
-                                }
-                                _ => false,
-                            };
-                            if resolve {
-                                self.pending_text.push(entry.pos.world_pos(pos));
-                            }
                             if entry.data.ticks_inventory() {
                                 self.inventory_tickers.push(entry.pos.world_pos(pos));
                             }

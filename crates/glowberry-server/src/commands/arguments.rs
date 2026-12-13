@@ -276,6 +276,22 @@ enum Order {
     Random,
 }
 
+/// Blocks have a position for distance tests but no entity for @s.
+#[derive(Clone, Copy)]
+pub(in crate::game) enum Origin<'a> {
+    Player(&'a Player),
+    Block(BlockPos),
+}
+
+impl Origin<'_> {
+    pub(super) fn position(self) -> [f64; 3] {
+        match self {
+            Self::Player(player) => player.position,
+            Self::Block(pos) => [pos.x, pos.y, pos.z].map(|n| f64::from(n) + 0.5),
+        }
+    }
+}
+
 pub(super) enum Selector {
     Name(String),
     Id(Uuid),
@@ -414,7 +430,7 @@ impl Selector {
 
     pub fn select(&self, game: &Game, source: usize) -> Vec<usize> {
         self.resolve(
-            &game.players[source],
+            Origin::Player(&game.players[source]),
             game.players.iter().enumerate(),
             std::iter::empty(),
         )
@@ -422,7 +438,7 @@ impl Selector {
 
     pub fn select_living(&self, game: &Game, source: usize) -> Vec<Living> {
         self.resolve(
-            &game.players[source],
+            Origin::Player(&game.players[source]),
             game.players
                 .iter()
                 .enumerate()
@@ -442,22 +458,7 @@ impl Selector {
         }
     }
 
-    pub fn select_from_block(&self, game: &Game, origin: [f64; 3]) -> Vec<Target> {
-        let Self::Query(query) = self else {
-            return Vec::new();
-        };
-        query.select(
-            None,
-            origin,
-            game.players.iter().map(|p| (Target::Player(p.conn), p)),
-            game.entities
-                .all_slots()
-                .filter(|&slot| !game.entities.removed(slot))
-                .map(|slot| (Target::Entity(game.dimension(), slot), &game.entities, slot)),
-        )
-    }
-
-    pub fn select_entities(&self, game: &Game, source: usize) -> Vec<Target> {
+    pub fn select_entities(&self, game: &Game, source: Origin<'_>) -> Vec<Target> {
         // An explicit origin or distance (even 0..) limits the search to this dimension.
         let local = matches!(self, Self::Query(q) if q.source_only || q.distance.is_some()
             || q.origin.iter().any(Option::is_some));
@@ -472,13 +473,13 @@ impl Selector {
                 .all_slots()
                 .map(move |slot| (Target::Entity(dim, slot), entities, slot))
         });
-        self.resolve(&game.players[source], players, entities)
+        self.resolve(source, players, entities)
     }
 
     /// Each command supplies just the kinds of target it can act on.
     fn resolve<'a, T>(
         &self,
-        source: &Player,
+        source: Origin<'_>,
         mut players: impl Iterator<Item = (T, &'a Player)>,
         entities: impl Iterator<Item = (T, &'a Entities, Slot)>,
     ) -> Vec<T> {
@@ -499,9 +500,7 @@ impl Selector {
                 })
                 .into_iter()
                 .collect(),
-            Self::Query(query) => {
-                query.select(Some(source.conn), source.position, players, entities)
-            }
+            Self::Query(query) => query.select(source, players, entities),
         }
     }
 }
@@ -669,11 +668,11 @@ impl Query {
 
     fn select<'a, T>(
         &self,
-        source: Option<ConnId>,
-        position: [f64; 3],
+        source: Origin<'_>,
         players: impl Iterator<Item = (T, &'a Player)>,
         entities: impl Iterator<Item = (T, &'a Entities, Slot)>,
     ) -> Vec<T> {
+        let position = source.position();
         let origin: [f64; 3] = std::array::from_fn(|i| self.origin[i].unwrap_or(position[i]));
         let distance = |position: [f64; 3]| {
             position
@@ -687,7 +686,7 @@ impl Query {
         let matches_type = |kind: &str| self.types.iter().all(|filter| filter.matches(kind));
         let mut candidates: Vec<_> = players
             .filter_map(|(target, player)| {
-                if self.source_only && Some(player.conn) != source
+                if self.source_only && !matches!(source, Origin::Player(p) if p.conn == player.conn)
                     || self.alive_only && player.vitals.is_dead()
                 {
                     return None;

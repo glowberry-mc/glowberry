@@ -91,10 +91,6 @@ pub fn copy(stack: &ItemStack, count: i32) -> Option<ItemStack> {
     ))
 }
 
-pub fn unresolved(stack: &ItemStack) -> bool {
-    matches!(content(stack, SIGNED), Some(V::Record(fields)) if matches!(fields[4], V::Bool(false)))
-}
-
 pub fn resolve(stack: &ItemStack, mut resolve_text: impl FnMut(&mut Tag)) -> Option<ItemStack> {
     let V::Record(fields) = content(stack, SIGNED)? else {
         return None;

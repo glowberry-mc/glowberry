@@ -381,7 +381,7 @@ fn placement_matches_vanilla() {
                 diff.push(format!("{pos:?} vanilla {} ours {}", show(a), show(b)));
             }
         }
-        let done = matches!(result, UseResult::Done | UseResult::Placed);
+        let done = matches!(result, UseResult::Done | UseResult::Placed(_));
         if done != scenario.done && scenario.broken.is_none() {
             diff.push(format!("vanilla done {}, ours {result:?}", scenario.done));
         }
@@ -495,7 +495,7 @@ fn slab_placed_into_a_bottom_slab_makes_a_double() {
         Direction::Up,
         [0.5, 0.5, 0.5],
     );
-    assert_eq!(result, UseResult::Placed);
+    assert_eq!(result, UseResult::Placed(at(0, 0, 0)));
     assert_eq!(store.block(at(0, 0, 0)), state("stone_slab[type=double]"));
 }
 
@@ -918,7 +918,7 @@ fn levers_flip_buttons_spring_back_and_chests_take_the_click() {
         ..LOOKING_SOUTH
     };
     let result = sneaking.click(&mut store, "stone", at(4, 0, 0), Direction::Up, top);
-    assert_eq!(result, UseResult::Placed);
+    assert_eq!(result, UseResult::Placed(at(4, 1, 0)));
     assert_eq!(store.block(at(4, 1, 0)), state("stone"));
 }
 
@@ -1141,7 +1141,7 @@ fn plant_placement_checks_soil_and_water() {
     let mut store = world(&[(bare, "stone"), (crop, "farmland"), (sand, "sand")]);
     for (item, pos, want) in [
         ("wheat_seeds", bare, UseResult::Refused),
-        ("wheat_seeds", crop, UseResult::Placed),
+        ("wheat_seeds", crop, UseResult::Placed(at(1, 1, 0))),
         ("sugar_cane", sand, UseResult::Refused),
         ("kelp", bare, UseResult::Refused),
     ] {
@@ -1153,12 +1153,12 @@ fn plant_placement_checks_soil_and_water() {
     store.set_block(at(2, 0, 1), block::WATER);
     assert_eq!(
         LOOKING_SOUTH.click(&mut store, "sugar_cane", sand, Direction::Up, TOP),
-        UseResult::Placed
+        UseResult::Placed(at(2, 1, 0))
     );
     store.set_block(at(0, 1, 0), block::WATER);
     assert_eq!(
         LOOKING_SOUTH.click(&mut store, "kelp", bare, Direction::Up, TOP),
-        UseResult::Placed
+        UseResult::Placed(at(0, 1, 0))
     );
 }
 

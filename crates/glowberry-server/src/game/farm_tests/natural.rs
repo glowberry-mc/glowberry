@@ -29,7 +29,7 @@ fn matches_vanilla_natural_trace_in_world() {
                 let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
                 assert_eq!(
                     click(&mut level, target, &item),
-                    UseResult::Placed,
+                    UseResult::Placed(P),
                     "{line}"
                 );
                 let effects = level.effects;

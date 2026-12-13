@@ -153,7 +153,7 @@ impl Game {
             };
             let result = block::place_on_water(&mut level, &actor, item, hit, &obstacles);
             let effects = level.effects;
-            if result == UseResult::Placed {
+            if matches!(result, UseResult::Placed(_)) {
                 self.players[index].inventory.consume(hand == Hand::Off, 1);
             }
             self.apply_effects(effects);
@@ -526,7 +526,7 @@ mod tests {
         };
         assert_eq!(
             block::use_item_on(&mut level, &actor, &bucket, Hand::Main, powdered, &[]),
-            UseResult::Placed
+            UseResult::Placed(west)
         );
         assert_eq!(level.block(west), blocks::POWDER_SNOW);
         assert!(pick_up(&mut level, west).is_some());

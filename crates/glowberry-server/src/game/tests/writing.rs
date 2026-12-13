@@ -275,4 +275,125 @@ fn filtered_pages_survive_copying_and_resolve_on_the_lectern() {
     assert_eq!(page.str("filtered"), Some(""));
 }
 
+fn place_on_wall(game: &mut Game) {
+    game.world.set_block(POS, block::AIR);
+    let support = BlockPos::new(0, 139, 0);
+    let wall = block::COBBLESTONE_WALL
+        .with_str("east", "low")
+        .unwrap()
+        .with_str("west", "low")
+        .unwrap()
+        .with_str("up", "false")
+        .unwrap();
+    game.world.set_block(support, wall);
+    game.players[0]
+        .inventory
+        .set_slot(HOTBAR.start, stack("oak_sign"));
+    game.use_item_on(
+        0,
+        UseItemOn {
+            hand: Hand::Main,
+            sequence: 1,
+            hit: glowberry_protocol::packets::block::BlockHit {
+                pos: support,
+                face: Direction::Up,
+                cursor: [0.5, 1.0, 0.5],
+                inside: false,
+                world_border: false,
+            },
+        },
+    );
+    assert_eq!(game.world.block(support).get_str("up"), Some("true"));
+    assert_eq!(game.world.block(POS).block(), block::OAK_SIGN.block());
+}
+
+#[test]
+fn placing_a_sign_opens_its_editor_even_when_the_wall_gains_a_post() {
+    let (_dir, mut game, [mut packets, _]) = readers();
+    place_on_wall(&mut game);
+    let editor = encode(&play::OpenSignEditor {
+        pos: POS,
+        front: true,
+    });
+    assert!(std::iter::from_fn(|| packets.try_recv().ok()).any(|body| body == editor));
+    submit(&mut game, 0, true, "welcome");
+    assert_eq!(
+        sign(&game).faces[1].list("messages").unwrap()[0].as_str(),
+        Some("welcome")
+    );
+}
+
+fn unsaved(game: &Game) -> bool {
+    game.world
+        .loaded(ChunkPos::of_block(POS))
+        .unwrap()
+        .is_unsaved(game.world.game_time())
+}
+
+#[test]
+fn unchanged_and_waxed_edits_leave_a_clean_chunk_alone() {
+    let (_dir, mut game, _) = readers();
+    let data = commands::probe_tag(
+        r#"{id:"minecraft:sign",front_text:{messages:["same","","",""],filtered_messages:["safe","","",""]}}"#,
+    );
+    game.world
+        .set_block_entity(POS, BlockEntityData::from_nbt(Box::new(data)));
+    game.save_and_flush();
+    game.use_sign(0, POS, Hand::Main);
+    submit(&mut game, 0, true, "same");
+    assert!(!sign(&game).faces[1].contains("filtered_messages"));
+    assert!(unsaved(&game));
+
+    for waxed in [false, true] {
+        game.use_sign(0, POS, Hand::Main);
+        assert!(game.world.sign_editors.contains_key(&POS));
+        if waxed {
+            let BlockEntityData::Sign(sign) = &mut game.world.block_entity_mut(POS).unwrap().data
+            else {
+                panic!()
+            };
+            sign.waxed = true;
+        }
+        game.save_and_flush();
+        assert!(!unsaved(&game));
+        submit(&mut game, 0, true, if waxed { "changed" } else { "same" });
+        assert!(!unsaved(&game), "waxed={waxed}");
+        assert!(!game.world.sign_editors.contains_key(&POS));
+    }
+}
+
+#[test]
+fn loading_a_chunk_does_not_evaluate_saved_text() {
+    let (dir, mut game, _) = readers();
+    let desk = BlockPos::new(1, 140, 0);
+    game.world
+        .set_block(desk, block::LECTERN.with_str("has_book", "true").unwrap());
+    for (at, data) in [
+        (
+            POS,
+            r#"{id:"minecraft:sign",allow_op_features:1b,front_text:{messages:[{selector:"@p"},"","",""]}}"#,
+        ),
+        (
+            desk,
+            r#"{id:"minecraft:lectern",Book:{id:"minecraft:written_book",components:{"minecraft:written_book_content":{title:{raw:"Names"},author:"A",pages:[{raw:{selector:"@p"}}]}}}}"#,
+        ),
+    ] {
+        game.world.set_block_entity(
+            at,
+            BlockEntityData::from_nbt(Box::new(commands::probe_tag(data))),
+        );
+    }
+    let saved = |game: &Game| {
+        [POS, desk].map(|at| game.world.block_entity(at).unwrap().data.save_nbt(at, 0))
+    };
+    let expected = saved(&game);
+    game.world.shutdown();
+    let mut game = open_game(&dir.0);
+    entity_chunks::tests::load(&mut game, ChunkPos::of_block(POS));
+    assert!(!unsaved(&game));
+    game.tick_dimension();
+    assert_eq!(saved(&game), expected);
+    assert!(!unsaved(&game));
+}
+
 mod probe;
