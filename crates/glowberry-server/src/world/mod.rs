@@ -243,6 +243,11 @@ pub struct World {
     /// Set from the start of a game tick until its block events have run.
     /// A piston losing power in that window drops the block it is pushing.
     pub(crate) handling_tick: bool,
+    /// Open sign editors only. Removing the block revokes the edit even if
+    /// another sign takes its place in the same tick.
+    pub(crate) sign_editors: HashMap<BlockPos, (i32, bool)>,
+    /// Text that needs the game's players and entities after a chunk loads.
+    pub(crate) pending_text: Vec<BlockPos>,
     /// Players looking into each open trapped chest, which is its signal.
     pub(crate) chest_viewers: HashMap<BlockPos, u8>,
     /// Containers whose contents changed, for the comparators reading them.
@@ -568,6 +573,8 @@ impl World {
             moving_blocks: Vec::new(),
             handling_tick: false,
             chest_viewers: HashMap::new(),
+            sign_editors: HashMap::new(),
+            pending_text: Vec::new(),
             container_changes: Vec::new(),
             rng: crate::rng::Rng::new(),
             light: Relighter::new(dimension.height()),
@@ -896,6 +903,16 @@ impl World {
                         }
                         let mut saved_cooldown = false;
                         for entry in &mut chunk.block_entities {
+                            let resolve = match &entry.data {
+                                BlockEntityData::Sign(sign) => sign.allows_commands(),
+                                BlockEntityData::Lectern(desk) => {
+                                    crate::books::unresolved(&desk.book)
+                                }
+                                _ => false,
+                            };
+                            if resolve {
+                                self.pending_text.push(entry.pos.world_pos(pos));
+                            }
                             if entry.data.ticks_inventory() {
                                 self.inventory_tickers.push(entry.pos.world_pos(pos));
                             }
@@ -1432,6 +1449,22 @@ impl World {
         if old.block() != state.block() {
             if let Some(local) = crate::block_entity::LocalPos::from_block(pos) {
                 let removed = chunk.remove_block_entity(local);
+                if let Some(kind) = state.block().data().block_entity_type() {
+                    match kind.name() {
+                        "minecraft:sign" | "minecraft:hanging_sign" => {
+                            let data = glowberry_nbt::Compound::new().with("id", kind.name());
+                            chunk
+                                .set_block_entity(local, BlockEntityData::from_nbt(Box::new(data)));
+                        }
+                        "minecraft:lectern" => {
+                            chunk.set_block_entity(local, BlockEntityData::Lectern(Box::default()))
+                        }
+                        _ => {}
+                    }
+                }
+                if !self.sign_editors.is_empty() {
+                    self.sign_editors.remove(&pos);
+                }
                 if state == block::END_PORTAL {
                     chunk.set_block_entity(local, BlockEntityData::EndPortal);
                 }
@@ -1548,6 +1581,7 @@ impl World {
             if is_spawner_entity(&data) && !self.spawner_tickers.contains(&pos) {
                 self.spawner_tickers.push(pos);
             }
+            self.sign_editors.remove(&pos);
             chunk.set_block_entity(local, data);
         }
     }
@@ -1567,6 +1601,7 @@ impl World {
         let local = crate::block_entity::LocalPos::from_block(pos)?;
         let at = ChunkPos::of_block(pos);
         self.chunks.get(&at)?.block_entity(local)?;
+        self.sign_editors.remove(&pos);
         self.chunks.get_mut(&at)?.remove_block_entity(local)
     }
 

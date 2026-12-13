@@ -1,0 +1,392 @@
+//! Sign editors, book edits and lectern readers. The dimension owns an edit
+//! until the sign disappears, the player moves away or a reply consumes it.
+use crate::{
+    block::DirectionExt,
+    block_entity::Sign,
+    books,
+    inventory::{HOTBAR, OFF_HAND},
+};
+use glowberry_data::{
+    property::{FACING, ROTATION},
+    tags,
+};
+use glowberry_nbt::{Compound, Tag};
+use glowberry_protocol::item::dye_id;
+
+use super::*;
+
+fn can_edit(player: &Player, pos: BlockPos) -> bool {
+    player.game_mode.may_build()
+        && !player.vitals.is_dead()
+        && player.awaiting_teleport.is_none()
+        && player.actor().within_block_range(pos, 4.0)
+}
+
+/// Wall signs sit against their support. Other boards pivot around the centre.
+fn front(state: BlockState, pos: BlockPos, position: [f64; 3]) -> bool {
+    let x = position[0] - f64::from(pos.x) - 0.5;
+    let z = position[2] - f64::from(pos.z) - 0.5;
+    if let Some(facing) = state.get(FACING) {
+        let [dx, _, dz] = facing.step();
+        let offset = if tags::block::WALL_SIGNS.contains(state.block().0) {
+            7.0 / 16.0
+        } else {
+            0.0
+        };
+        return x * f64::from(dx) + z * f64::from(dz) + offset >= 0.0;
+    }
+    let rotation = state.get(ROTATION).unwrap_or(0);
+    // The vanilla probe puts the exact southern edge of a west-facing
+    // board on the back. The other cardinal ties go to the front.
+    if rotation == 4 && x == 0.0 && z > 0.0 {
+        return false;
+    }
+    let angle = f64::from(rotation) * std::f64::consts::TAU / 16.0;
+    z * angle.cos() - x * angle.sin() >= -1.0e-8
+}
+
+fn messages(face: &Compound, filtered: bool) -> &[Tag] {
+    if filtered
+        && let Some(lines) = face.list("filtered_messages")
+        && lines.len() == 4
+    {
+        return lines;
+    }
+    face.list("messages").unwrap_or_default()
+}
+
+fn literal(line: &Tag) -> Option<&str> {
+    line.as_str().or_else(|| line.as_compound()?.str("text"))
+}
+
+fn command(line: &Tag) -> Option<&str> {
+    let event = line.as_compound()?.compound("click_event")?;
+    (event.str("action")? == "run_command").then(|| event.str("command"))?
+}
+
+fn styled_line(old: &Tag, mut line: String) -> Tag {
+    // Strip legacy formatting codes from player text. Only the server can
+    // supply a style or click event, never the string in an edit packet.
+    if line.contains('§') {
+        let mut chars = line.chars().peekable();
+        let mut clean = String::new();
+        while let Some(ch) = chars.next() {
+            if ch == '§'
+                && chars
+                    .next_if(
+                        |c| matches!(c.to_ascii_lowercase(), '0'..='9'|'a'..='f'|'k'..='o'|'r'),
+                    )
+                    .is_some()
+            {
+                continue;
+            }
+            clean.push(ch);
+        }
+        line = clean;
+    }
+    let Some(fields) = old.as_compound() else {
+        return Tag::string(line);
+    };
+    let mut style = fields.clone();
+    style.remove("extra");
+    style.insert("text", line);
+    Tag::compound(style)
+}
+
+enum Treatment {
+    Wax,
+    Dye(&'static str),
+    Glow(bool),
+}
+
+impl Treatment {
+    fn for_item(item: &'static str) -> Option<Self> {
+        Some(match item {
+            "minecraft:honeycomb" => Self::Wax,
+            "minecraft:glow_ink_sac" => Self::Glow(true),
+            "minecraft:ink_sac" => Self::Glow(false),
+            _ => {
+                let colour = item.strip_prefix("minecraft:")?.strip_suffix("_dye")?;
+                dye_id(colour)?;
+                Self::Dye(colour)
+            }
+        })
+    }
+
+    fn apply(self, sign: &mut Sign, side: usize) -> &'static str {
+        let face = &mut sign.faces[side];
+        match self {
+            Self::Wax => {
+                sign.waxed = true;
+                "minecraft:item.honeycomb.wax_on"
+            }
+            Self::Dye(colour) => {
+                face.insert("color", colour);
+                "minecraft:item.dye.use"
+            }
+            Self::Glow(on) => {
+                face.insert("has_glowing_text", on);
+                if on {
+                    "minecraft:item.glow_ink_sac.use"
+                } else {
+                    "minecraft:item.ink_sac.use"
+                }
+            }
+        }
+    }
+}
+
+impl Game {
+    pub(super) fn release_sign_editors(&mut self) {
+        self.world.sign_editors.retain(|&pos, (id, _)| {
+            self.players
+                .iter()
+                .any(|p| p.entity_id == *id && can_edit(p, pos))
+        });
+    }
+
+    pub(super) fn open_sign(&mut self, index: usize, pos: BlockPos, front: bool) {
+        let player = &self.players[index];
+        if !can_edit(player, pos)
+            || self
+                .world
+                .block_entity(pos)
+                .and_then(|be| be.sign())
+                .is_none_or(|s| s.waxed)
+        {
+            return;
+        }
+        let editors = &mut self.world.sign_editors;
+        if editors
+            .get(&pos)
+            .is_some_and(|&(id, _)| id != player.entity_id)
+        {
+            return;
+        }
+        editors.retain(|_, (id, _)| *id != player.entity_id);
+        editors.insert(pos, (player.entity_id, front));
+        player.send(&play::OpenSignEditor { pos, front });
+    }
+
+    pub(super) fn finish_sign(
+        &mut self,
+        index: usize,
+        pos: BlockPos,
+        front: bool,
+        lines: [String; 4],
+    ) {
+        let player = &self.players[index];
+        if self.world.sign_editors.get(&pos) != Some(&(player.entity_id, front)) {
+            return;
+        }
+        self.world.sign_editors.remove(&pos);
+        if !can_edit(player, pos) || self.spawn_protects(index, pos) {
+            return;
+        }
+        let Some(entity) = self.world.block_entity_mut(pos) else {
+            return;
+        };
+        let BlockEntityData::Sign(sign) = &mut entity.data else {
+            return;
+        };
+        if sign.waxed {
+            return;
+        }
+        let face = &mut sign.faces[usize::from(front)];
+        let old = messages(face, player.client.text_filtering);
+        let updated: Vec<Tag> = old
+            .iter()
+            .zip(lines)
+            .map(|(old, line)| styled_line(old, line))
+            .collect();
+        face.insert("messages", updated);
+        // Both versions now contain the same player-supplied, unfiltered text.
+        face.remove("filtered_messages");
+        self.send_sign(pos);
+    }
+
+    pub(super) fn sign_packet(&self, pos: BlockPos) -> Option<Bytes> {
+        let sign = self.world.block_entity(pos)?.sign()?;
+        let kind = StaticRegistry::get("minecraft:block_entity_type")
+            .unwrap()
+            .id_of(sign.id())
+            .unwrap();
+        Some(encode(&play::BlockEntityUpdate {
+            pos,
+            kind: kind as i32,
+            tag: &sign.update(),
+        }))
+    }
+
+    pub(super) fn send_sign(&self, pos: BlockPos) {
+        let Some(body) = self.sign_packet(pos) else {
+            return;
+        };
+        let chunk = ChunkPos::of_block(pos);
+        for player in self
+            .players
+            .iter()
+            .filter(|p| p.chunks.sent.contains(&chunk))
+        {
+            player.send_bytes(body.clone());
+        }
+    }
+
+    pub(super) fn use_sign(&mut self, index: usize, pos: BlockPos, hand: Hand) {
+        self.release_sign_editors();
+        let player = &self.players[index];
+        let Some(sign) = self.world.block_entity(pos).and_then(|be| be.sign()) else {
+            return;
+        };
+        let front = front(self.world.block(pos), pos, player.position);
+        let side = usize::from(front);
+        let face = &sign.faces[side];
+        let lines = messages(face, player.client.text_filtering);
+        let busy = self
+            .world
+            .sign_editors
+            .get(&pos)
+            .is_some_and(|&(id, _)| id != player.entity_id);
+        let held = player.inventory.slot(bows::hand_slot(player, hand));
+        if !busy
+            && !sign.waxed
+            && can_edit(player, pos)
+            && let Some(treatment) = Treatment::for_item(held.item().name())
+        {
+            let has_text = lines.iter().any(|l| literal(l) != Some(""));
+            let changes = match treatment {
+                Treatment::Wax => true,
+                Treatment::Glow(on) => has_text && face.bool("has_glowing_text") != Some(on),
+                Treatment::Dye(colour) => has_text && face.str("color") != Some(colour),
+            };
+            if changes {
+                let Some(entity) = self.world.block_entity_mut(pos) else {
+                    return;
+                };
+                let BlockEntityData::Sign(sign) = &mut entity.data else {
+                    return;
+                };
+                let sound = treatment.apply(sign, side);
+                self.world.sign_editors.remove(&pos);
+                self.players[index].inventory.consume(hand == Hand::Off, 1);
+                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                level.play_sound(None, pos, sound, 1.0, 1.0);
+                if sound == "minecraft:item.honeycomb.wax_on" {
+                    level.level_event(None, 3003, pos, 0);
+                }
+                let effects = level.effects;
+                self.apply_effects(effects);
+                self.send_sign(pos);
+                return;
+            }
+        }
+        let actions: Vec<_> = lines
+            .iter()
+            .filter_map(command)
+            .map(str::to_owned)
+            .collect();
+        if !actions.is_empty() {
+            if !sign.allows_commands() {
+                player.send(&play::SystemChat {
+                    text: &Text::translate("sign.click_actions_disabled", []).color("red"),
+                    overlay: true,
+                });
+                return;
+            }
+            let conn = player.conn;
+            for action in actions {
+                let Some(index) = self.players.iter().position(|p| p.conn == conn) else {
+                    break;
+                };
+                commands::sign_command(self, index, pos, &action);
+            }
+        } else if sign.waxed {
+            let sound = if sign.id() == "minecraft:hanging_sign" {
+                "minecraft:block.hanging_sign.waxed_interact_fail"
+            } else {
+                "minecraft:block.sign.waxed_interact_fail"
+            };
+            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            level.play_sound(None, pos, sound, 1.0, 1.0);
+            let effects = level.effects;
+            self.apply_effects(effects);
+        } else if !busy && lines.iter().all(|line| literal(line).is_some()) {
+            self.open_sign(index, pos, front);
+        }
+    }
+
+    pub(super) fn edit_book(
+        &mut self,
+        index: usize,
+        slot: i32,
+        pages: Vec<String>,
+        title: Option<String>,
+    ) {
+        let slot = match slot {
+            0..=8 => HOTBAR.start + slot as usize,
+            40 => OFF_HAND,
+            _ => return,
+        };
+        let player = &mut self.players[index];
+        let stack = player.inventory.slot(slot);
+        if player.game_mode == GameMode::Spectator
+            || player.vitals.is_dead()
+            || stack.item().name() != "minecraft:writable_book"
+        {
+            return;
+        }
+        let stack = books::edit(stack, pages, title, &player.name);
+        player.inventory.set_slot(slot, stack);
+    }
+
+    pub(super) fn open_book(&mut self, index: usize, slot: usize, hand: Hand) {
+        let player = &mut self.players[index];
+        if player.game_mode == GameMode::Spectator
+            || player.vitals.is_dead()
+            || player.awaiting_teleport.is_some()
+        {
+            return;
+        }
+        // The handheld reader resolves without an operator command source.
+        if let Some(book) = books::resolve(player.inventory.slot(slot), |_| {}) {
+            player.inventory.set_slot(slot, book);
+            player
+                .inventory
+                .send_changes(&mut Player::sink(&player.out));
+        }
+        player.send(&play::OpenBook(hand));
+    }
+
+    pub(super) fn put_book(&mut self, index: usize, pos: BlockPos, hand: Hand) {
+        let player = &self.players[index];
+        let held = player.inventory.slot(bows::hand_slot(player, hand));
+        if !tags::item::LECTERN_BOOKS.contains(held.item().0) {
+            return;
+        }
+        let book = books::resolve(held, |tag| commands::resolve_text(self, pos, tag))
+            .unwrap_or_else(|| held.clone());
+        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        if block::lectern::insert(&mut level, pos, book.with_count(1)) {
+            self.players[index].inventory.consume(hand == Hand::Off, 1);
+        }
+        let effects = level.effects;
+        self.apply_effects(effects);
+    }
+
+    pub(super) fn lectern_button(&mut self, index: usize, pos: BlockPos, button: i32) {
+        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let taken = block::lectern::button(&mut level, pos, button);
+        let effects = level.effects;
+        self.apply_effects(effects);
+        if let Some(book) = taken {
+            self.players[index].inventory.add_or_throw(book);
+            self.throw_from_inventory(index);
+            for i in 0..self.players.len() {
+                if matches!(&self.players[i].open_container, Some(c) if matches!(c.kind, ContainerKind::Lectern {pos: at, ..} if at == pos))
+                {
+                    self.close_open_container(i, true);
+                }
+            }
+        }
+    }
+}

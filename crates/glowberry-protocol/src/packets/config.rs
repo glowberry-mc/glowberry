@@ -96,6 +96,7 @@ pub struct ClientInformation {
     /// right sleeve, left and right trouser leg, hat.
     pub model_customisation: u8,
     pub main_hand: MainHand,
+    pub text_filtering: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +112,7 @@ impl Default for ClientInformation {
             view_distance: 2,
             model_customisation: 0,
             main_hand: MainHand::Right,
+            text_filtering: false,
         }
     }
 }
@@ -126,13 +128,14 @@ impl ClientInformation {
             0 => MainHand::Left,
             _ => MainHand::Right,
         };
-        let _text_filtering = r.bool()?;
+        let text_filtering = r.bool()?;
         let _allows_listing = r.bool()?;
         let _particles = r.varint()?;
         Ok(Self {
             view_distance,
             model_customisation,
             main_hand,
+            text_filtering,
         })
     }
 }

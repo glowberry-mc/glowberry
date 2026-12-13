@@ -5,9 +5,7 @@
 
 use glowberry_data::{
     BlockId, BlockState,
-    property::{
-        CHARGES, COMPARATOR_MODE, Comparison, DELAY, HAS_BOOK, HAS_RECORD, INVERTED, POWERED,
-    },
+    property::{CHARGES, COMPARATOR_MODE, Comparison, DELAY, HAS_RECORD, INVERTED, POWERED},
 };
 use glowberry_protocol::packets::block::{BlockPos, Hand};
 
@@ -202,9 +200,25 @@ fn invert_detector(
     true
 }
 
-/// Lecterns and jukeboxes only react with something in them.
+pub(super) fn sign(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    _: BlockState,
+    actor: &Actor<'_>,
+    hand: Hand,
+    _: &glowberry_protocol::item::ItemStack,
+) -> bool {
+    level.effects.push(Effect::UseSign {
+        entity_id: actor.entity_id,
+        pos,
+        hand,
+    });
+    true
+}
+
+/// Jukeboxes only react with something in them.
 fn when_filled(_: &mut BlockWorld<'_>, _: BlockPos, state: BlockState, _: &Actor<'_>) -> bool {
-    state.get(HAS_BOOK).or(state.get(HAS_RECORD)) == Some(true)
+    state.get(HAS_RECORD) == Some(true)
 }
 
 /// Gives every vanilla block that reacts to a click its reaction.
@@ -214,7 +228,7 @@ pub fn register(rules: &mut Rules, block: BlockId, name: &str) {
         "repeater" => cycle_delay,
         "comparator" => toggle_comparator,
         "daylight_detector" => invert_detector,
-        "lectern" | "jukebox" => when_filled,
+        "jukebox" => when_filled,
         "crafting_table" | "chest" | "trapped_chest" | "barrel" | "furnace" | "blast_furnace"
         | "smoker" | "enchanting_table" | "anvil" | "chipped_anvil" | "damaged_anvil"
         | "grindstone" | "stonecutter" | "loom" | "smithing_table" | "dispenser" | "dropper"
@@ -223,8 +237,6 @@ pub fn register(rules: &mut Rules, block: BlockId, name: &str) {
         | "beacon" | "bell" | "cake" => take_click,
         _ if ends("_bed") => use_respawn_block,
         _ if ends("copper_chest") || ends("_shulker_box") || ends("candle_cake") => take_click,
-        // Signs open their editor.
-        _ if ends("_sign") => take_click,
         _ => return,
     };
     rules.set_interact(block, interact);

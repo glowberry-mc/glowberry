@@ -58,6 +58,8 @@ enum Kind<'a> {
     /// Set, but shaped by the neighbours first, as a builder's block is.
     Place([i32; 3], [i32; 3], BlockState),
     Use([i32; 3]),
+    Book([i32; 3], usize),
+    Button([i32; 3], i32),
     Summon(&'a str, [f64; 3], &'a str),
     Kill,
     Items([i32; 3], usize, &'a str, i32),
@@ -150,6 +152,11 @@ fn parse(layouts: &str) -> Vec<Layout<'_>> {
         };
         let kind = match fields[1] {
             "use" => Kind::Use([number(2), number(3), number(4)]),
+            "book" => Kind::Book(
+                [number(2), number(3), number(4)],
+                fields[5].parse().unwrap(),
+            ),
+            "button" => Kind::Button([number(2), number(3), number(4)], number(5)),
             "items" => Kind::Items(
                 [number(2), number(3), number(4)],
                 fields[5].parse().unwrap(),
@@ -227,6 +234,18 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
         Kind::Use([x, y, z]) => {
             let pos = BlockPos::new(x, layout.y + y, z);
             level.use_empty_hand(pos);
+        }
+        Kind::Book([x, y, z], pages) => {
+            let book = ItemStack::new(ItemId::from_name("writable_book").unwrap(), 1, None);
+            let stack = crate::books::edit(&book, vec!["a".to_string(); pages], None, "");
+            assert!(crate::block::lectern::insert(
+                &mut level,
+                BlockPos::new(x, layout.y + y, z),
+                stack
+            ));
+        }
+        Kind::Button([x, y, z], button) => {
+            crate::block::lectern::button(&mut level, BlockPos::new(x, layout.y + y, z), button);
         }
         Kind::Items([x, y, z], slot, item, count) => {
             let pos = BlockPos::new(x, layout.y + y, z);
@@ -313,6 +332,84 @@ pub(in crate::game) fn trace_effect(trace: &mut Vec<String>, effect: &Effect) {
     }
 }
 
+fn drain_trace(out: &mut String, prefix: &str, layout: &Layout<'_>, game: &mut Game) {
+    for traced in game.world.trace.iter_mut().flat_map(|v| v.drain(..)) {
+        match traced {
+            Traced::Set(pos, state) if layout.inside(pos) => {
+                writeln!(out, "{prefix}s {}={}", layout.at(pos), state.id()).unwrap();
+            }
+            Traced::Event(event) if layout.inside(event.pos) => {
+                let name = event.block.name();
+                writeln!(
+                    out,
+                    "{prefix}e {} {} {} {}",
+                    layout.at(event.pos),
+                    name.strip_prefix("minecraft:").unwrap_or(name),
+                    event.kind,
+                    event.data
+                )
+                .unwrap();
+            }
+            _ => {}
+        }
+    }
+    for line in game.effect_trace.iter_mut().flat_map(|v| v.drain(..)) {
+        let fields: Vec<&str> = line.split(' ').collect();
+        let relative = |text: &str| -> String {
+            match text.parse::<i32>() {
+                Ok(y) => (y - layout.y).to_string(),
+                Err(_) => {
+                    format!("{:?}", text.parse::<f64>().unwrap() - f64::from(layout.y))
+                }
+            }
+        };
+        match fields[0] {
+            "l" => {
+                let pos = BlockPos::new(
+                    fields[2].parse().unwrap(),
+                    fields[3].parse().unwrap(),
+                    fields[4].parse().unwrap(),
+                );
+                if layout.inside(pos) {
+                    writeln!(
+                        out,
+                        "{prefix}l {} {} {}",
+                        fields[1],
+                        layout.at(pos),
+                        fields[5]
+                    )
+                    .unwrap();
+                }
+            }
+            "x" => writeln!(
+                out,
+                "{prefix}x {} {} {} {}",
+                fields[1],
+                relative(fields[2]),
+                fields[3],
+                fields[4]
+            )
+            .unwrap(),
+            _ => {
+                let at = [2, 3, 4].map(|i| fields[i].parse::<f64>().unwrap().floor() as i32);
+                if layout.inside(BlockPos::new(at[0], at[1], at[2])) {
+                    writeln!(
+                        out,
+                        "{prefix}p {} {} {} {} {} {}",
+                        fields[1],
+                        fields[2],
+                        relative(fields[3]),
+                        fields[4],
+                        fields[5],
+                        fields[6]
+                    )
+                    .unwrap();
+                }
+            }
+        }
+    }
+}
+
 fn run(layouts: &[Layout<'_>]) -> String {
     let dir =
         TestWorld(std::env::temp_dir().join(format!("glowberry-redstone-{}", Uuid::new_v4())));
@@ -341,87 +438,17 @@ fn run(layouts: &[Layout<'_>]) -> String {
             for action in &layout.actions {
                 if action.due(tick) {
                     apply(&mut game, layout, action);
+                    // A menu button can emit a level event before the scheduled
+                    // block ticks run. Keep that ordering in the combined trace.
+                    drain_trace(&mut out, &prefix, layout, &mut game);
                 }
             }
             if tick != 0 {
                 step(&mut game);
             }
-            for traced in game.world.trace.take().unwrap_or_default() {
-                match traced {
-                    Traced::Set(pos, state) if layout.inside(pos) => {
-                        writeln!(out, "{prefix}s {}={}", layout.at(pos), state.id()).unwrap();
-                    }
-                    Traced::Event(event) if layout.inside(event.pos) => {
-                        let name = event.block.name();
-                        writeln!(
-                            out,
-                            "{prefix}e {} {} {} {}",
-                            layout.at(event.pos),
-                            name.strip_prefix("minecraft:").unwrap_or(name),
-                            event.kind,
-                            event.data
-                        )
-                        .unwrap();
-                    }
-                    _ => {}
-                }
-            }
-            for line in game.effect_trace.take().unwrap_or_default() {
-                let fields: Vec<&str> = line.split(' ').collect();
-                let relative = |text: &str| -> String {
-                    match text.parse::<i32>() {
-                        Ok(y) => (y - layout.y).to_string(),
-                        Err(_) => {
-                            format!("{:?}", text.parse::<f64>().unwrap() - f64::from(layout.y))
-                        }
-                    }
-                };
-                match fields[0] {
-                    "l" => {
-                        let pos = BlockPos::new(
-                            fields[2].parse().unwrap(),
-                            fields[3].parse().unwrap(),
-                            fields[4].parse().unwrap(),
-                        );
-                        if layout.inside(pos) {
-                            writeln!(
-                                out,
-                                "{prefix}l {} {} {}",
-                                fields[1],
-                                layout.at(pos),
-                                fields[5]
-                            )
-                            .unwrap();
-                        }
-                    }
-                    "x" => writeln!(
-                        out,
-                        "{prefix}x {} {} {} {}",
-                        fields[1],
-                        relative(fields[2]),
-                        fields[3],
-                        fields[4]
-                    )
-                    .unwrap(),
-                    _ => {
-                        let at =
-                            [2, 3, 4].map(|i| fields[i].parse::<f64>().unwrap().floor() as i32);
-                        if layout.inside(BlockPos::new(at[0], at[1], at[2])) {
-                            writeln!(
-                                out,
-                                "{prefix}p {} {} {} {} {} {}",
-                                fields[1],
-                                fields[2],
-                                relative(fields[3]),
-                                fields[4],
-                                fields[5],
-                                fields[6]
-                            )
-                            .unwrap();
-                        }
-                    }
-                }
-            }
+            drain_trace(&mut out, &prefix, layout, &mut game);
+            game.world.trace = None;
+            game.effect_trace = None;
             let snapshot = layout.snapshot(&mut previous, |pos| game.world.block(pos).id().into());
             writeln!(out, "{prefix}={snapshot}").unwrap();
             for line in game.moving_for_trace(&layout.bounds, layout.y, layout.bottom..=layout.top)
@@ -498,6 +525,14 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
             let height: f64 = fields[1].parse().unwrap();
             rest = format!("{height:.3} {}", fields[3]);
         }
+        // Lectern actions have deterministic sounds and level events. Check
+        // their order relative to block writes as well as each other.
+        let kind = if case.starts_with("lectern_") && matches!(kind, "s" | "l" | "p") {
+            rest = format!("{kind} {rest}");
+            "ordered"
+        } else {
+            kind
+        };
         if cases.last() != Some(&case) {
             cases.push(case);
         }
@@ -534,7 +569,7 @@ fn differences(expected: &str, actual: &str) -> Vec<String> {
             .zip(&got)
             .find(|(want, got)| want != got)
             .map(|(want, got)| {
-                let kind = ["s", "e", "l", "p", "x", "=", "m", "n"]
+                let kind = ["s", "e", "l", "p", "x", "=", "m", "n", "ordered"]
                     .into_iter()
                     .find(|kind| want.1.get(kind) != got.1.get(kind))
                     .unwrap_or("?");

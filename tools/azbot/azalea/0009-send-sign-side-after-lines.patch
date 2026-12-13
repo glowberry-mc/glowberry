@@ -1,0 +1,12 @@
+diff --git a/azalea-protocol/src/packets/game/s_sign_update.rs b/azalea-protocol/src/packets/game/s_sign_update.rs
+index 913af5f..90276e7 100644
+--- a/azalea-protocol/src/packets/game/s_sign_update.rs
++++ b/azalea-protocol/src/packets/game/s_sign_update.rs
+@@ -5,6 +5,6 @@ use azalea_protocol_macros::ServerboundGamePacket;
+ #[derive(AzBuf, Clone, Debug, PartialEq, ServerboundGamePacket)]
+ pub struct ServerboundSignUpdate {
+     pub pos: BlockPos,
+-    pub is_front_text: bool,
+     pub lines: [String; 4],
++    pub is_front_text: bool,
+ }

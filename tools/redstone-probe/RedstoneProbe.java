@@ -11,6 +11,13 @@ import net.minecraft.SharedConstants;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.server.network.Filterable;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.WritableBookContent;
+import net.minecraft.world.level.block.LecternBlock;
+import net.minecraft.world.level.block.entity.LecternBlockEntity;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestServer;
@@ -258,6 +265,17 @@ public final class RedstoneProbe {
                 var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
                 world.getBlockState(pos).useWithoutItem(world, player, hit);
             }
+            case "book" -> {
+                var pos = action.min();
+                var book = new ItemStack(Items.WRITABLE_BOOK);
+                var pages = java.util.Collections.nCopies(Integer.parseInt(action.text()), Filterable.passThrough("a"));
+                book.set(DataComponents.WRITABLE_BOOK_CONTENT, new WritableBookContent(pages));
+                LecternBlock.tryPlaceBook(player, world, pos, world.getBlockState(pos), book);
+            }
+            case "button" -> {
+                var desk = (LecternBlockEntity) world.getBlockEntity(action.min());
+                desk.createMenu(1, player.getInventory(), player).clickMenuButton(player, Integer.parseInt(action.text()));
+            }
             case "cmd" -> server.getCommands().performPrefixedCommand(
                 server.createCommandSourceStack().withSuppressedOutput(), action.text());
             default -> throw new IllegalArgumentException(action.kind());
@@ -338,6 +356,9 @@ public final class RedstoneProbe {
             if (fields[1].equals("use")) {
                 var pos = position(fields, 2, layout.y());
                 layout.actions().add(new Action(tick, period, "use", pos, pos, null, null));
+            } else if (fields[1].equals("book") || fields[1].equals("button")) {
+                var pos = position(fields, 2, layout.y());
+                layout.actions().add(new Action(tick, period, fields[1], pos, pos, null, fields[5]));
             } else if (fields[1].equals("items")) {
                 var pos = position(fields, 2, layout.y());
                 String command = "item replace block " + pos.getX() + " " + pos.getY() + " " + pos.getZ()

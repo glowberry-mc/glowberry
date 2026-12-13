@@ -165,7 +165,7 @@ fn sender_block_pos(game: &Game, source: usize) -> BlockPos {
     )
 }
 
-fn resolve_block_pos(
+pub(super) fn resolve_block_pos(
     game: &Game,
     source: usize,
     context: &Context<'_>,
@@ -175,7 +175,11 @@ fn resolve_block_pos(
         return None;
     };
     let player = &game.players[source];
-    Some(coords.block_pos(player.position, player.yaw, player.pitch))
+    Some(coords.block_pos(
+        context.origin.unwrap_or(player.position),
+        player.yaw,
+        player.pitch,
+    ))
 }
 
 fn check_pos_loaded(game: &Game, pos: BlockPos) -> Result<(), CommandError> {
@@ -246,8 +250,12 @@ fn setblock(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(),
             data.insert("x", pos.x);
             data.insert("y", pos.y);
             data.insert("z", pos.z);
-            game.world
-                .set_block_entity(pos, BlockEntityData::from_nbt(data));
+            let mut entity = BlockEntityData::from_nbt(data);
+            writing::resolve_block(game, pos, &mut entity);
+            game.world.set_block_entity(pos, entity);
+            if !changed {
+                game.send_sign(pos);
+            }
             true
         }
         _ => false,

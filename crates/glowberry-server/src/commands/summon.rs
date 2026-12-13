@@ -42,10 +42,12 @@ fn summon(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), C
         .ok_or_else(|| CommandError::new("commands.summon.failed"))?;
     let player = &game.players[source];
     let pos = match context.get("pos") {
-        Some(Argument::Position(coords)) => {
-            coords.position(player.position, player.yaw, player.pitch)
-        }
-        _ => player.position,
+        Some(Argument::Position(coords)) => coords.position(
+            context.origin.unwrap_or(player.position),
+            player.yaw,
+            player.pitch,
+        ),
+        _ => context.origin.unwrap_or(player.position),
     };
     const LIMITS: [f64; 3] = [30_000_000.0, 20_000_000.0, 30_000_000.0];
     if pos

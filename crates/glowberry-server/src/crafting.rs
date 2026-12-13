@@ -48,7 +48,25 @@ pub fn evaluate_grid(
         });
         return ItemStack::new(recipe.result, i32::from(recipe.count), patch);
     }
+    if let Some((source, count)) = cloning_inputs(grid) {
+        return crate::books::copy(&grid[source], count).unwrap_or_default();
+    }
     repair_item(grid)
+}
+
+fn cloning_inputs(grid: &[ItemStack]) -> Option<(usize, i32)> {
+    let mut source = None;
+    let mut blanks = 0;
+    for (i, stack) in grid.iter().enumerate().filter(|(_, s)| !s.is_empty()) {
+        if glowberry_data::tags::item::BOOK_CLONING_TARGET.contains(stack.item().0) {
+            blanks += 1;
+        } else if source.is_none() && stack.item().name() == "minecraft:written_book" {
+            source = Some(i);
+        } else {
+            return None;
+        }
+    }
+    (blanks > 0).then_some((source?, blanks))
 }
 
 /// Teaches the player the recipe the grid makes, as taking its result does.
@@ -123,8 +141,9 @@ pub fn crafting_remainder(item: ItemId) -> Option<ItemId> {
 /// placing crafting remainders back into the slot when possible or passing
 /// them to `add_or_throw` (into the player's inventory, or dropped).
 pub fn consume_grid(grid: &mut [ItemStack], add_or_throw: &mut impl FnMut(ItemStack)) {
-    for slot in grid.iter_mut() {
-        if slot.is_empty() {
+    let original = cloning_inputs(grid).map(|(index, _)| index);
+    for (i, slot) in grid.iter_mut().enumerate() {
+        if slot.is_empty() || original == Some(i) {
             continue;
         }
         let remainder = crafting_remainder(slot.item()).map(|id| ItemStack::new(id, 1, None));

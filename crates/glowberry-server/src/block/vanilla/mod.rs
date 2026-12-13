@@ -15,6 +15,7 @@ mod coral;
 mod dripstone;
 mod end_portal;
 mod fire;
+pub(crate) mod lectern;
 pub use fire::burning_at;
 pub(crate) mod gravity;
 pub(crate) mod ice;
@@ -222,6 +223,7 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
         _ if ends("_amethyst_bud") => &AMETHYST,
         "podzol" => &SNOWY,
         "lever" => &LEVER,
+        "lectern" => &lectern::LECTERN,
         "respawn_anchor" => &usable::ANCHOR,
         "grindstone" => &GRINDSTONE,
         "iron_bars" => &PANE,

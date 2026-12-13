@@ -105,6 +105,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     )));
     admin::register(commands);
     world::register(commands);
+    data::register(commands);
     summon::register(commands);
     effects::register(commands);
     feedback::register(commands);
@@ -534,7 +535,11 @@ fn teleport(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(),
     let mut source = source;
     let targets = select(game, source, context, "targets")?;
     let player = &game.players[source];
-    let (mut origin, yaw, pitch) = (player.position, player.yaw, player.pitch);
+    let (mut origin, yaw, pitch) = (
+        context.origin.unwrap_or(player.position),
+        player.yaw,
+        player.pitch,
+    );
     // `execute in` scales where the command runs from, as a portal would.
     let dimension = match context.get("dimension") {
         Some(Argument::Dimension(dimension)) => *dimension,

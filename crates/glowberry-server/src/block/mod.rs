@@ -15,7 +15,7 @@ mod shape;
 #[cfg(test)]
 mod tests;
 mod vanilla;
-pub(crate) use vanilla::gravity;
+pub(crate) use vanilla::{gravity, lectern};
 
 pub use behaviour::{
     Behaviour, InsideAction, InsideEffect, Interact, ItemPlacement, NeighbourChange, Precipitation,

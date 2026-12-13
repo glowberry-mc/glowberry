@@ -3,6 +3,7 @@
 
 mod admin;
 mod arguments;
+mod data;
 mod effects;
 mod feedback;
 mod names;
@@ -10,6 +11,8 @@ mod recipe;
 mod summon;
 mod vanilla;
 mod world;
+mod writing;
+pub(super) use writing::{resolve_block, resolve_text};
 
 use std::borrow::Cow;
 
@@ -34,6 +37,12 @@ pub(super) use vanilla::valid_teleport_position;
 
 use arguments::{BlockPredicate, Coordinates, Cursor, SELECTORS, Selector};
 use names::entity_display_name;
+
+#[cfg(test)]
+pub(super) fn probe_tag(snbt: &str) -> glowberry_nbt::Compound {
+    arguments::parse_compound(&mut Cursor::new(snbt, 0))
+        .unwrap_or_else(|e| panic!("{} in {snbt}", e.key))
+}
 
 type NativeExecute = fn(&mut Game, usize, &Context<'_>) -> Result<(), CommandError>;
 
@@ -318,7 +327,36 @@ pub(super) fn execute(game: &mut Game, source: usize, input: &str) {
         game.guest_execute_command(source, level, input);
         return;
     }
-    let parsed = game.commands.dispatcher.parse(input, 0, level);
+    dispatch(game, source, input, level, None);
+}
+
+/// The permission belongs to the trusted sign, even for an operator clicking it.
+pub(super) fn sign_command(
+    game: &mut Game,
+    source: usize,
+    pos: glowberry_protocol::packets::block::BlockPos,
+    input: &str,
+) {
+    let origin = [pos.x, pos.y, pos.z].map(|n| f64::from(n) + 0.5);
+    dispatch(
+        game,
+        source,
+        input.strip_prefix('/').unwrap_or(input),
+        2,
+        Some(origin),
+    );
+}
+
+fn dispatch(game: &mut Game, source: usize, input: &str, level: u8, origin: Option<[f64; 3]>) {
+    let mut parsed = game.commands.dispatcher.parse(input, 0, level);
+    if let Some(origin) = origin {
+        parsed.context.origin = Some(origin);
+        for (_, arg) in &mut parsed.context.args {
+            if let Argument::Entity(selector, _) = arg {
+                selector.set_origin(origin);
+            }
+        }
+    }
     // `execute in` only moves a teleport: every other command works on the
     // dimension its sender is in. The client shows an unknown key as it is.
     let elsewhere = matches!(
@@ -832,6 +870,7 @@ struct Parsed<'a> {
 
 #[derive(Default)]
 struct Context<'a> {
+    origin: Option<[f64; 3]>,
     args: Vec<(&'static str, Argument<'a>)>,
     /// Matched literal node names, innermost first.
     literals: Vec<&'a str>,

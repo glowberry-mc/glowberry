@@ -50,6 +50,16 @@ pub enum Serverbound {
     },
     ContainerClose(i32),
     RenameItem(String),
+    SignUpdate {
+        pos: BlockPos,
+        lines: Box<[String; 4]>,
+        front: bool,
+    },
+    EditBook {
+        slot: i32,
+        pages: Vec<String>,
+        title: Option<String>,
+    },
     /// The player picked a trade in a merchant menu.
     SelectTrade(i32),
     /// The client changed its selected hotbar slot.
@@ -241,6 +251,31 @@ impl Serverbound {
                 2 => ClientCommand::RequestGameRules,
                 _ => return Err(DecodeError::Invalid("client command action")),
             }),
+            serverbound::SIGN_UPDATE => {
+                let pos = BlockPos::from_packed(r.i64()?);
+                let mut lines = Box::<[String; 4]>::default();
+                for line in &mut *lines {
+                    *line = r.string(384)?.to_owned();
+                }
+                let front = match r.varint()? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(DecodeError::Invalid("sign side")),
+                };
+                Self::SignUpdate { pos, lines, front }
+            }
+            serverbound::EDIT_BOOK => {
+                let slot = r.varint()?;
+                let count = crate::item::read_len(&mut r, 100)?;
+                let pages = (0..count)
+                    .map(|_| r.string(1024).map(str::to_owned))
+                    .collect::<Result<_, _>>()?;
+                let title = r
+                    .bool()?
+                    .then(|| r.string(32).map(str::to_owned))
+                    .transpose()?;
+                Self::EditBook { slot, pages, title }
+            }
             serverbound::PLACE_RECIPE => Self::PlaceRecipe(PlaceRecipe::read(&mut r)?),
             serverbound::RECIPE_BOOK_CHANGE_SETTINGS => {
                 Self::RecipeBookChangeSettings(RecipeBookChangeSettings::read(&mut r)?)
@@ -454,6 +489,43 @@ impl Clientbound for CustomPayload<'_> {
     fn write(&self, out: &mut BytesMut) {
         out.put_string(self.channel);
         out.extend_from_slice(self.data);
+    }
+}
+
+pub struct OpenSignEditor {
+    pub pos: BlockPos,
+    pub front: bool,
+}
+
+impl Clientbound for OpenSignEditor {
+    const ID: i32 = clientbound::OPEN_SIGN_EDITOR;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_i64(self.pos.packed());
+        out.put_varint(i32::from(self.front));
+    }
+}
+
+pub struct OpenBook(pub Hand);
+
+impl Clientbound for OpenBook {
+    const ID: i32 = clientbound::OPEN_BOOK;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(i32::from(self.0 == Hand::Off));
+    }
+}
+
+pub struct BlockEntityUpdate<'a> {
+    pub pos: BlockPos,
+    pub kind: i32,
+    pub tag: &'a crate::nbt::Tag,
+}
+
+impl Clientbound for BlockEntityUpdate<'_> {
+    const ID: i32 = clientbound::BLOCK_ENTITY_DATA;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_i64(self.pos.packed());
+        out.put_varint(self.kind);
+        self.tag.write_network(out);
     }
 }
 

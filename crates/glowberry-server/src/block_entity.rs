@@ -22,6 +22,8 @@ use tracing::warn;
 use crate::world::chunk::{ChunkPos, HEIGHT, MIN_Y};
 
 pub mod furnace;
+pub mod writing;
+pub use writing::{Lectern, Sign};
 pub mod transfer;
 use furnace::{Furnace, FurnaceKind};
 
@@ -437,6 +439,8 @@ pub enum BlockEntityData {
     Comparator(u8),
     Moving(MovingBlock),
     EndPortal,
+    Sign(Box<Sign>),
+    Lectern(Box<Lectern>),
     /// Any block entity type Glowberry doesn't model yet, preserved losslessly.
     Unmodelled(Box<Compound>),
 }
@@ -459,6 +463,10 @@ impl BlockEntityData {
             Self::Storage(parse_storage(kind, *nbt))
         } else if let Some(kind) = FurnaceKind::from_id(id) {
             Self::Furnace(Box::new(Furnace::from_nbt(kind, *nbt)))
+        } else if matches!(id, "minecraft:sign" | "minecraft:hanging_sign") {
+            Self::Sign(Box::new(Sign::load(*nbt)))
+        } else if id == "minecraft:lectern" {
+            Self::Lectern(Box::new(Lectern::load(*nbt)))
         } else if id == COMPARATOR_ID {
             Self::Comparator(nbt.int("OutputSignal").unwrap_or(0).clamp(0, 15) as u8)
         } else if id == MOVING_ID
@@ -478,6 +486,20 @@ pub struct BlockEntity {
 }
 
 impl BlockEntity {
+    pub fn lectern(&self) -> Option<&Lectern> {
+        match &self.data {
+            BlockEntityData::Lectern(desk) => Some(desk),
+            _ => None,
+        }
+    }
+
+    pub fn sign(&self) -> Option<&Sign> {
+        match &self.data {
+            BlockEntityData::Sign(sign) => Some(sign),
+            _ => None,
+        }
+    }
+
     pub fn as_furnace(&self) -> Option<&Furnace> {
         match &self.data {
             BlockEntityData::Furnace(furnace) => Some(furnace),
@@ -628,6 +650,8 @@ impl BlockEntityData {
                 moving.write_nbt(&mut nbt);
                 nbt
             }
+            Self::Sign(sign) => sign.save(base(sign.id())),
+            Self::Lectern(desk) => desk.save(base("minecraft:lectern")),
             Self::EndPortal => base("minecraft:end_portal"),
             Self::Unmodelled(nbt) => (**nbt).clone(),
         }
@@ -664,6 +688,12 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
                 .map(|id| id as i32),
             BlockEntityData::Moving(_) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of(MOVING_ID))
+                .map(|id| id as i32),
+            BlockEntityData::Sign(sign) => StaticRegistry::get("minecraft:block_entity_type")
+                .and_then(|r| r.id_of(sign.id()))
+                .map(|id| id as i32),
+            BlockEntityData::Lectern(_) => StaticRegistry::get("minecraft:block_entity_type")
+                .and_then(|r| r.id_of("minecraft:lectern"))
                 .map(|id| id as i32),
             BlockEntityData::EndPortal => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of("minecraft:end_portal"))
@@ -704,6 +734,8 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
                 }
             }
             Tag::compound(update).write_network(out);
+        } else if let BlockEntityData::Sign(sign) = &be.data {
+            sign.update().write_network(out);
         } else if let BlockEntityData::Moving(moving) = &be.data {
             // A client that gets the chunk mid-move carries on from here.
             let mut update = Compound::new();
@@ -993,7 +1025,8 @@ mod tests {
             .with("x", 19i32)
             .with("y", 64i32)
             .with("z", -3i32)
-            .with("is_waxed", 1i8);
+            .with("is_waxed", 1i8)
+            .with("example:key", "kept");
         let mut extra = Compound::new().with(
             "block_entities",
             Tag::list(vec![
@@ -1032,14 +1065,10 @@ mod tests {
                 .and_then(|e| e.str("CustomName")),
             Some("\"My Stash\"")
         );
-        // Unmodelled sign survived intact.
         let sign_pos = LocalPos::from_block(BlockPos::new(19, 64, -3)).unwrap();
-        match &find(&reloaded, sign_pos).unwrap().data {
-            BlockEntityData::Unmodelled(nbt) => {
-                assert_eq!(nbt.str("id"), Some("minecraft:sign"));
-                assert_eq!(nbt.byte("is_waxed"), Some(1));
-            }
-            _ => panic!("expected unmodelled sign"),
-        }
+        let sign = find(&reloaded, sign_pos).unwrap().sign().unwrap();
+        assert_eq!(sign.id(), "minecraft:sign");
+        assert!(sign.waxed);
+        assert_eq!(sign.save(Compound::new()).str("example:key"), Some("kept"));
     }
 }

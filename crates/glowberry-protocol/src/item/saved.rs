@@ -128,6 +128,31 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
         "villager_food" => {
             Component::Other(ComponentValue::VarInt(tag.as_compound()?.int("nutrition")?))
         }
+        "writable_book_content" | "written_book_content" => {
+            use ComponentValue as V;
+            let data = tag.as_compound()?;
+            let written = name == "written_book_content";
+            let pages = data
+                .list("pages")
+                .unwrap_or_default()
+                .iter()
+                .map(|page| filterable(page, written))
+                .collect::<Option<Box<[_]>>>()?;
+            Component::Other(if written {
+                V::Record(
+                    [
+                        filterable(data.get("title")?, false)?,
+                        string(data.get("author")?)?,
+                        V::VarInt(data.int("generation").unwrap_or(0)),
+                        V::List(pages),
+                        V::Bool(data.bool("resolved").unwrap_or(false)),
+                    ]
+                    .into(),
+                )
+            } else {
+                V::List(pages)
+            })
+        }
         "custom_name" | "item_name" => Component::Text(tag.clone()),
         "lock" | "container_loot" => Component::Other(ComponentValue::Nbt(tag.clone())),
         "lore" => Component::Lore(tag.as_list()?.into()),
@@ -346,6 +371,20 @@ fn optional(
         Some(tag) => Some(Box::new(read(tag)?)),
         None => None,
     }))
+}
+
+fn filterable(tag: &Tag, rich: bool) -> Option<ComponentValue> {
+    let data = tag.as_compound()?;
+    let read = |value: &Tag| {
+        if rich {
+            Some(ComponentValue::Nbt(value.clone()))
+        } else {
+            string(value)
+        }
+    };
+    Some(ComponentValue::Record(
+        [read(data.get("raw")?)?, optional(data, "filtered", read)?].into(),
+    ))
 }
 
 fn string(tag: &Tag) -> Option<ComponentValue> {

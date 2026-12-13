@@ -261,6 +261,7 @@ fn solid_behind(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> boo
 
 /// Standing signs: turned to face the player in sixteenths.
 pub static STANDING_SIGN: Behaviour = Behaviour {
+    interact_item: super::usable::sign,
     placement: |context, block| {
         let rotation = sixteenths(context.yaw() + 180.0);
         Some(waterlog(
@@ -275,6 +276,7 @@ pub static STANDING_SIGN: Behaviour = Behaviour {
 
 /// Wall signs: against anything solid.
 pub static WALL_SIGN: Behaviour = Behaviour {
+    interact_item: super::usable::sign,
     placement: |context, block| {
         let state = wall_facing(context, block.default_state(), |_, state| {
             survives(context.level, context.pos(), state)
@@ -333,6 +335,7 @@ pub static WALL_SKULL: Behaviour = Behaviour {
 /// Hanging signs: hang from the centre of the block above,
 /// on chains to its middle unless that block's whole underside holds it.
 pub static CEILING_HANGING_SIGN: Behaviour = Behaviour {
+    interact_item: super::usable::sign,
     placement: |context, block| {
         let level = context.level;
         let above = level.block(relative(context.pos(), Direction::Up));
@@ -392,6 +395,7 @@ fn hanging_sign_holds(
 /// Wall hanging signs: hang from a beam out of a wall to either side.
 /// Once placed it never drops.
 pub static WALL_HANGING_SIGN: Behaviour = Behaviour {
+    interact_item: super::usable::sign,
     placement: |context, block| {
         let level = context.level;
         let pos = context.pos();

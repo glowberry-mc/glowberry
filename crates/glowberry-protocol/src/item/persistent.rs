@@ -499,6 +499,7 @@ fn text_value(tag: &Tag) -> Option<Persistent> {
                             .collect::<Option<Vec<_>>>()?,
                     ),
                     "separator" => text_value(value)?,
+                    "click_event" | "hover_event" | "score" => nbt_compound(value.as_compound()?),
                     _ => return None,
                 };
                 entries.push((string(key), hash));

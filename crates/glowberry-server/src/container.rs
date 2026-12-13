@@ -15,7 +15,9 @@ use glowberry_protocol::{
     item::ItemStack,
     packets::{
         block::BlockPos,
-        inventory::{ContainerClick, ContainerClose, ContainerSetData, OpenScreen},
+        inventory::{
+            ContainerClick, ContainerClose, ContainerSetContent, ContainerSetData, OpenScreen,
+        },
     },
 };
 
@@ -54,6 +56,9 @@ pub use workstation::{StationKind, Used as WorkstationUse};
 /// Read/write access to container block entities, implemented by `World` and by
 /// in-memory maps in unit tests.
 pub trait BlockEntityStore {
+    fn lectern(&self, _pos: BlockPos) -> Option<&crate::block_entity::Lectern> {
+        None
+    }
     fn furnace(&self, _pos: BlockPos) -> Option<&Furnace> {
         None
     }
@@ -65,6 +70,9 @@ pub trait BlockEntityStore {
 }
 
 impl BlockEntityStore for World {
+    fn lectern(&self, pos: BlockPos) -> Option<&crate::block_entity::Lectern> {
+        self.block_entity(pos)?.lectern()
+    }
     fn furnace(&self, pos: BlockPos) -> Option<&Furnace> {
         self.block_entity(pos)?.as_furnace()
     }
@@ -95,6 +103,10 @@ impl BlockEntityStore for World {
 
 /// What kind of container a player currently has open.
 pub enum ContainerKind {
+    Lectern {
+        pos: BlockPos,
+        page: [i16; 1],
+    },
     Workstation(Box<Workstation>),
     Merchant(Box<Merchant>),
     Furnace {
@@ -124,6 +136,27 @@ pub struct OpenContainer {
 }
 
 impl OpenContainer {
+    pub fn open_lectern(
+        id: i32,
+        pos: BlockPos,
+        inventory: &Inventory,
+        world: &World,
+        send: &mut impl FnMut(Bytes),
+    ) -> Self {
+        send(encode(&OpenScreen {
+            container_id: id,
+            menu_type: menu_type_id("minecraft:lectern"),
+            title: &Text::translate("container.lectern", []),
+        }));
+        let mut screen = Self {
+            sync: MenuSync::new(id, Vec::new()),
+            carried: ItemStack::EMPTY,
+            kind: ContainerKind::Lectern { pos, page: [0] },
+        };
+        screen.send_all(inventory, world, send);
+        screen
+    }
+
     pub fn open_workstation(
         id: i32,
         station: (BlockPos, StationKind),
@@ -279,6 +312,18 @@ impl OpenContainer {
         send: &mut impl FnMut(Bytes),
     ) {
         match &mut self.kind {
+            ContainerKind::Lectern { pos, page } => {
+                if let Some(desk) = store.lectern(*pos) {
+                    let container_id = self.sync.container_id;
+                    send(encode(&ContainerSetContent {
+                        container_id,
+                        state_id: self.sync.next_state_id(),
+                        items: std::slice::from_ref(&desk.book),
+                        carried_item: &self.carried,
+                    }));
+                    sync_properties(container_id, page, [desk.page as i16], true, send);
+                }
+            }
             ContainerKind::Workstation(station) => {
                 self.sync
                     .send_all(&station.view(inventory), &self.carried, send);
@@ -343,6 +388,17 @@ impl OpenContainer {
         send: &mut impl FnMut(Bytes),
     ) {
         match &mut self.kind {
+            ContainerKind::Lectern { pos, page } => {
+                if let Some(desk) = store.lectern(*pos) {
+                    sync_properties(
+                        self.sync.container_id,
+                        page,
+                        [desk.page as i16],
+                        false,
+                        send,
+                    );
+                }
+            }
             ContainerKind::Workstation(station) => {
                 self.sync
                     .send_changes(&station.view(inventory), &self.carried, send);
@@ -408,6 +464,8 @@ impl OpenContainer {
         send: &mut impl FnMut(Bytes),
     ) -> (bool, Option<BlockPos>) {
         match &mut self.kind {
+            // The lectern only accepts menu buttons. Slot clicks cannot take the book.
+            ContainerKind::Lectern { .. } => (false, None),
             ContainerKind::Workstation(station) => {
                 let mut view = workstation::View { station, inventory };
                 (
@@ -479,6 +537,7 @@ impl OpenContainer {
                 FurnaceKind::Smoker => BookMenu::Smoker,
             },
             ContainerKind::Storage { .. }
+            | ContainerKind::Lectern { .. }
             | ContainerKind::Workstation(_)
             | ContainerKind::Merchant(_) => BookMenu::None,
         }
@@ -535,6 +594,7 @@ impl OpenContainer {
                 placed
             }
             ContainerKind::Storage { .. }
+            | ContainerKind::Lectern { .. }
             | ContainerKind::Workstation(_)
             | ContainerKind::Merchant(_) => Placed::Nothing,
         }
@@ -610,6 +670,12 @@ impl OpenContainer {
         block_at: impl Fn(BlockPos) -> BlockState,
     ) -> bool {
         match &self.kind {
+            ContainerKind::Lectern { pos, .. } => {
+                let state = block_at(*pos);
+                state.block().name() == "minecraft:lectern"
+                    && state.get(glowberry_data::property::HAS_BOOK) == Some(true)
+                    && within_reach(player_pos, *pos)
+            }
             ContainerKind::Merchant(_) => true,
             ContainerKind::Workstation(station) => {
                 within_reach(player_pos, station.pos)
