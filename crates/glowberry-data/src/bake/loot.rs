@@ -314,7 +314,10 @@ impl LootRecord for FunctionRecord {
             formula,
         };
         let kind = match self.kind {
-            Self::SET_DAMAGE => LootFunctionKind::SetDamage(self.count.decode()),
+            Self::SET_DAMAGE => LootFunctionKind::SetDamage {
+                fraction: self.count.decode(),
+                add: self.flags != 0,
+            },
             Self::ENCHANT_WITH_LEVELS => LootFunctionKind::EnchantWithLevels {
                 levels: self.count.decode(),
                 options: TagKey::lookup("minecraft:enchantment", image.str(self.name))
@@ -828,6 +831,7 @@ impl Baker<'_> {
             }
             "minecraft:set_damage" => {
                 raw.count = self.number(&modifier["damage"]);
+                raw.flags = u8::from(modifier["add"].as_bool().unwrap_or(false));
                 FunctionRecord::SET_DAMAGE
             }
             "minecraft:enchant_with_levels" => {

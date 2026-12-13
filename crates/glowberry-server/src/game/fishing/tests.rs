@@ -175,9 +175,9 @@ fn pond(game: &mut Game, shape: &str) {
         for z in 0..16 {
             for y in 98..=101 {
                 let state = match (shape, x, y, z) {
-                    ("shallow", 8, 98, 9) | ("wall", 10, 101, 10) => block::STONE,
+                    ("shallow" | "grounded", 8, 98, 9) | ("wall", 10, 101, 10) => block::STONE,
                     ("lily", 9, 100, 10) => block::LILY_PAD,
-                    ("flow", 6, 99, 11) => block::WATER.with_str("level", "2").unwrap(),
+                    ("flow", 10.., 99, _) => block::WATER.with_str("level", "2").unwrap(),
                     ("weeds", 6, 99, 11) => block::SEAGRASS,
                     (_, _, 98..=99, _) => block::WATER,
                     _ => block::AIR,
@@ -235,13 +235,17 @@ fn fishing_casts_match_vanilla() {
                 compare(hook.velocity, &f[6..], row);
                 assert_eq!(hook.open, f[9] == "true", "{row}");
                 assert_eq!(hook.biting(), f[10] == "true", "{row}");
+                assert_eq!(hook.grounded(), f[11] == "true", "{row}");
             }
             "reel" => {
                 click(&mut game);
                 assert_eq!(
                     damage(game.players[0].inventory.main_hand()).to_string(),
-                    f[1]
+                    f[1],
+                    "{row}"
                 );
+                assert_eq!(game.entities.slots().count(), 1, "catch for {row}");
+                assert_eq!(game.entities.orb_slots().count(), 1, "experience for {row}");
                 let item = game.entities.item(game.entities.slots().next().unwrap());
                 compare(item.vel, &f[2..], row);
                 let orb = game.entities.orb(game.entities.orb_slots().next().unwrap());
@@ -253,7 +257,7 @@ fn fishing_casts_match_vanilla() {
             _ => {}
         }
     }
-    assert_eq!(catches, 8);
+    assert_eq!(catches, 9);
 }
 
 #[test]
@@ -268,12 +272,21 @@ fn fishing_pulls_and_line_breaks_match_vanilla() {
             "pull" => {
                 let (slot, target) = *pair.get_or_insert_with(|| {
                     game.players[0].inventory.set_slot(HOTBAR.start, rod());
-                    let pos = [8.5, 101., 7.5];
                     if f[1] == "item" {
-                        game.spawn_item(pos, [0.; 3], loot::farm_stack("stick", 1), 0, None);
+                        game.spawn_item(
+                            [8.66, 101., 7.5],
+                            [0.; 3],
+                            loot::farm_stack("stick", 1),
+                            0,
+                            None,
+                        );
                     } else {
-                        game.summon("minecraft:pig", pos, Compound::new().with("NoAI", 1_i8))
-                            .unwrap();
+                        game.summon(
+                            "minecraft:pig",
+                            [8.5, 101., 7.5],
+                            Compound::new().with("NoAI", 1_i8),
+                        )
+                        .unwrap();
                     }
                     let target = game.entities.at(0);
                     let slot = cast(&mut game);
@@ -330,6 +343,22 @@ fn fishing_pulls_and_line_breaks_match_vanilla() {
                     "{row}"
                 );
                 game.sweep_entities();
+            }
+            "expire" => {
+                game.world.set_block(BlockPos::new(11, 99, 6), block::STONE);
+                let slot = cast(&mut game);
+                game.entities.bobber_mut(slot).pos = [11.5, 100., 6.5];
+                let age = f[1].parse::<usize>().unwrap();
+                for tick in 1..=age {
+                    game.entities.bobber_mut(slot).velocity = [0., -0.1, 0.];
+                    game.tick_bobber(slot);
+                    assert_eq!(
+                        game.entities.removed(slot),
+                        tick == age,
+                        "{row}, tick {tick}"
+                    );
+                }
+                assert!(game.players[0].bobber.is_none());
             }
             _ => {}
         }

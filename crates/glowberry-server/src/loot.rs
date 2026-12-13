@@ -560,10 +560,15 @@ fn modify<R: LootRandom>(
             continue;
         }
         match function.kind {
-            LootFunctionKind::SetDamage(fraction) => {
+            LootFunctionKind::SetDamage { fraction, add } => {
                 if let Some(max) = drop.item.max_damage() {
-                    let remaining = float(fraction, rng).clamp(0.0, 1.0);
-                    drop.damage = Some(((1.0 - remaining) * f32::from(max)).floor() as i32);
+                    let max = f32::from(max);
+                    // The modifier works in fractions of durability left.
+                    let mut remaining = float(fraction, rng);
+                    if add {
+                        remaining += 1.0 - drop.damage.unwrap_or(0) as f32 / max;
+                    }
+                    drop.damage = Some(((1.0 - remaining.clamp(0.0, 1.0)) * max).floor() as i32);
                 }
             }
             LootFunctionKind::EnchantWithLevels { levels, options } => {
@@ -572,7 +577,10 @@ fn modify<R: LootRandom>(
                 let stack = ItemStack::new(drop.item, 1, None);
                 let cost = int(levels, rng) as i32;
                 let enchanted = enchant_with_levels(rng, &stack, cost, &ids);
-                drop.item = enchanted.item();
+                if enchanted.item() != drop.item {
+                    drop.item = enchanted.item();
+                    drop.count = i64::from(enchanted.count());
+                }
                 let stored = drop.item.name() == "minecraft:enchanted_book";
                 let values = crate::enchantments::list(&enchanted, stored);
                 if !values.is_empty() {

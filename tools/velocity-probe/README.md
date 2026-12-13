@@ -55,13 +55,16 @@ GLOWBERRY_FISH_TRACE="$work/fishing.txt" cargo test -p glowberry-server --lib ga
 The probe samples 512 launches at each of four pitches. For the flight
 comparison it fixes the angler's position, the launch velocity and both
 random seeds, then ticks only the hook. Each row records position, velocity,
-open water and the bite flag. The cases cover clear weather, rain, a shallow
-spot, a wall, a lily pad, flowing water, seagrass and Lure III. The last
-cast misses a bite before reeling in the next one.
+open water, the bite flag and ground contact. The cases cover clear weather,
+rain, a shallow spot, a wall, a lily pad, flowing water, seagrass and Lure III.
+The shallow casts reel in on the bite and when it pulls the hook down to
+the bottom. The flowing water lies under the ripples, clear of the hook.
+The last cast misses a bite before reeling in the next one.
 
 Retrieval checks rod wear, item velocity and the position and value of
 the experience orb. Separate casts check hooking a pig and a dropped
-item, the line's distance limit and reeling in over land.
+item, the line's distance limit, reeling in over land and the lifetime
+of a hook held against the ground.
 
 The loot replay uses the actual hook during a bite in open and shallow
 water, in plains and jungle biomes. It gives the fishing table 2,048 seeds

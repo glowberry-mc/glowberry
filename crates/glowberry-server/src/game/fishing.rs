@@ -65,13 +65,7 @@ impl Game {
             let cost = self.reel(index, slot, hand_slot);
             self.entities.bobber_mut(slot).removed = true;
             self.damage_held_item(index, packet.hand == Hand::Off, cost);
-            self.entity_sound_from(
-                "minecraft:entity.fishing_bobber.retrieve",
-                pos,
-                1.0,
-                pitch,
-                7,
-            );
+            self.entity_sound("minecraft:entity.fishing_bobber.retrieve", pos, 1.0, pitch);
             return;
         }
 
@@ -99,7 +93,7 @@ impl Game {
         player.bobber = std::num::NonZeroI32::new(hook.id);
         self.next_entity_id += 1;
         self.entities.add_bobber(hook);
-        self.entity_sound_from("minecraft:entity.fishing_bobber.throw", pos, 0.5, pitch, 7);
+        self.entity_sound("minecraft:entity.fishing_bobber.throw", pos, 0.5, pitch);
     }
 
     fn reel(&mut self, index: usize, slot: Slot, hand_slot: usize) -> u16 {
@@ -111,7 +105,8 @@ impl Game {
         }
         let pos = hook.pos;
         let mut pull = [x - pos[0], y - pos[1], z - pos[2]].map(|v| v * 0.1);
-        if let Some(target) = hook.target() {
+        let grounded = hook.grounded();
+        let cost = if let Some(target) = hook.target() {
             let id = hook.id;
             let cost = self.pull_target(target, pull);
             if cost != 0 {
@@ -123,31 +118,29 @@ impl Game {
                     }),
                 );
             }
-            return cost;
-        }
-        if hook.grounded() {
-            return 2;
-        }
-        if !hook.biting() {
-            return 0;
-        }
-
-        let at = block_at(pos);
-        let stacks = loot::fishing(
-            player.inventory.slot(hand_slot),
-            hook.luck + player.effects.luck(),
-            hook.open,
-            self.world.biome([at.x, at.y, at.z]),
-            self.rng.next_u64() as i64,
-        );
-        let distance = length_squared([x - pos[0], y - pos[1], z - pos[2]]).sqrt();
-        pull[1] += 0.08 * distance.sqrt();
-        for stack in stacks {
-            self.spawn_item(pos, pull, stack, 0, None);
-            let xp = self.entities.bobber_mut(slot).random.between(1, 6);
-            self.add_experience_orb([x, y + 0.5, z + 0.5], xp);
-        }
-        1
+            cost
+        } else if hook.biting() {
+            let at = block_at(pos);
+            let stacks = loot::fishing(
+                player.inventory.slot(hand_slot),
+                hook.luck + player.effects.luck(),
+                hook.open,
+                self.world.biome([at.x, at.y, at.z]),
+                self.rng.next_u64() as i64,
+            );
+            let distance = length_squared([x - pos[0], y - pos[1], z - pos[2]]).sqrt();
+            pull[1] += 0.08 * distance.sqrt();
+            for stack in stacks {
+                self.spawn_item(pos, pull, stack, 0, None);
+                let xp = self.entities.bobber_mut(slot).random.between(1, 6);
+                self.add_experience_orb([x, y + 0.5, z + 0.5], xp);
+            }
+            1
+        } else {
+            0
+        };
+        // Contact with the bottom changes the wear even on a successful catch.
+        if grounded { 2 } else { cost }
     }
 
     fn pull_target(&mut self, id: i32, pull: [f64; 3]) -> u16 {
@@ -199,7 +192,8 @@ impl Game {
             return;
         };
         let player = &self.players[owner];
-        if !hookable(player)
+        if hook.expired()
+            || !hookable(player)
             || !player.holds_rod()
             || !hook.in_range(player.position)
             || !self
@@ -242,9 +236,7 @@ impl Game {
         }
         self.entities.refile(slot, before);
         let hook = self.entities.bobber(slot);
-        if hook.removed {
-            self.cut_line(owner);
-        } else if old != (hook.target(), hook.biting()) {
+        if old != (hook.target(), hook.biting()) {
             self.broadcast_entity(id, metadata(hook));
         }
     }
@@ -255,7 +247,8 @@ impl Game {
         let ray = Ray::between(hook.pos, end);
         let mut stop = ray.collision(&self.world).map_or(1.0, |(_, t)| t);
         let mut result = None;
-        let margin = f64::from((f32::from(hook.ticks.saturating_sub(2)) / 20.0).min(0.3));
+        // The third flight tick is the first with extra reach. Only completed ticks count here.
+        let margin = f64::from((f32::from(hook.ticks.saturating_sub(1)) / 20.0).min(0.3));
         let mut consider = |id: i32, bounds: Aabb| {
             if id == hook.owner {
                 return;
@@ -289,7 +282,10 @@ impl Game {
     }
 
     fn fishing_ripple(&mut self, id: i32, pos: [f64; 3], ripple: Ripple) {
-        let send = |name, position, count, speed| {
+        if let Ripple::Bite(pitch) = ripple {
+            self.entity_sound("minecraft:entity.fishing_bobber.splash", pos, 0.25, pitch);
+        }
+        let send = |name, position, delta, count, speed| {
             let particle_id = StaticRegistry::get("minecraft:particle_type")
                 .unwrap()
                 .id_of(name)
@@ -301,30 +297,41 @@ impl Game {
                     override_limiter: false,
                     always_show: false,
                     position,
-                    delta: [0.1, 0.0, 0.1],
+                    delta,
                     speed,
                     count,
                 }),
             );
         };
         match ripple {
-            Ripple::Splash(point, count) => send("minecraft:splash", point, count, 0.0),
-            Ripple::Wake(point, bubble) => {
-                send("minecraft:fishing", point, 2, 0.01);
+            Ripple::Splash(point, count) => {
+                send("minecraft:splash", point, [0.1, 0.0, 0.1], count, 0.0)
+            }
+            Ripple::Wake {
+                pos: point,
+                direction: [dx, dz],
+                bubble,
+            } => {
                 if bubble {
-                    send("minecraft:bubble", point, 1, 0.0);
+                    let [x, y, z] = point;
+                    send("minecraft:bubble", [x, y - 0.1, z], [dx, 0.1, dz], 1, 0.0);
+                }
+                // A zero count gives one particle a velocity instead of a random spread.
+                for side in [0.04, -0.04] {
+                    send(
+                        "minecraft:fishing",
+                        point,
+                        [dz * side, 0.01, -dx * side],
+                        0,
+                        1.0,
+                    );
                 }
             }
-            Ripple::Bite(pitch) => {
-                send("minecraft:bubble", pos, 6, 0.2);
-                send("minecraft:fishing", pos, 6, 0.2);
-                self.entity_sound_from(
-                    "minecraft:entity.fishing_bobber.splash",
-                    pos,
-                    0.25,
-                    pitch,
-                    8,
-                );
+            Ripple::Bite(_) => {
+                let [x, y, z] = pos;
+                for name in ["minecraft:bubble", "minecraft:fishing"] {
+                    send(name, [x, y + 0.5, z], [0.25, 0.0, 0.25], 6, 0.2);
+                }
             }
         }
     }

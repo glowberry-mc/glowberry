@@ -214,7 +214,10 @@ pub struct LootFunction {
 
 #[derive(Debug)]
 pub enum LootFunctionKind {
-    SetDamage(LootNumber),
+    SetDamage {
+        fraction: LootNumber,
+        add: bool,
+    },
     EnchantWithLevels {
         levels: LootNumber,
         options: TagKey,

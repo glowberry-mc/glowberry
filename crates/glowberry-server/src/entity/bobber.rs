@@ -25,7 +25,11 @@ enum Phase {
 
 pub enum Ripple {
     Splash([f64; 3], i32),
-    Wake([f64; 3], bool),
+    Wake {
+        pos: [f64; 3],
+        direction: [f32; 2],
+        bubble: bool,
+    },
     Bite(f32),
 }
 
@@ -84,6 +88,10 @@ impl Bobber {
 
     pub fn grounded(&self) -> bool {
         self.grounded != 0
+    }
+
+    pub fn expired(&self) -> bool {
+        self.grounded >= 1200
     }
 
     pub fn flying(&self) -> bool {
@@ -165,7 +173,7 @@ impl Bobber {
             }
             if let Some(id) = target {
                 self.phase = Phase::Attached { id, settled: false };
-            } else {
+            } else if !self.grounded() {
                 self.velocity[1] -= f64::from(0.03_f32);
             }
         } else {
@@ -203,7 +211,6 @@ impl Bobber {
         } else {
             0
         };
-        self.removed = self.grounded >= 1200;
         for i in 0..3 {
             self.pos[i] += movement.delta[i];
             self.velocity[i] = if movement.collided[i] {
@@ -225,12 +232,15 @@ impl Bobber {
         let [x, y, z] = self.pos;
         let point = |angle: f32, radius: f32| {
             let (sin, cos) = angle.to_radians().sin_cos();
-            [
+            let pos = [
                 x + f64::from(sin * radius),
                 y.floor() + 1.0,
                 z + f64::from(cos * radius),
-            ]
+            ];
+            (pos, [sin, cos])
         };
+        // Flowing water supports ripples and their random draws, even though
+        // it rules out open water for treasure.
         let over_water = |[x, y, z]: [f64; 3]| {
             terrain
                 .block(block_at([x, y - 1.0, z]))
@@ -251,7 +261,7 @@ impl Bobber {
                         _ => 0.0,
                     };
                 if rng.next_f32() < chance {
-                    let pos = point(rng.next_f32() * 360.0, 2.5 + rng.next_f32() * 3.5);
+                    let (pos, _) = point(rng.next_f32() * 360.0, 2.5 + rng.next_f32() * 3.5);
                     if over_water(pos) {
                         effect = Some(Ripple::Splash(pos, 2 + rng.below(2)));
                     }
@@ -268,9 +278,13 @@ impl Bobber {
             Phase::Approaching { ticks, angle } if ticks > pace => {
                 let ticks = ticks - pace;
                 let angle = angle + ((rng.next_f64() - rng.next_f64()) * 9.188) as f32;
-                let pos = point(angle, ticks as f32 * 0.1);
+                let (pos, direction) = point(angle, ticks as f32 * 0.1);
                 if over_water(pos) {
-                    effect = Some(Ripple::Wake(pos, rng.next_f32() < 0.15));
+                    effect = Some(Ripple::Wake {
+                        pos,
+                        direction,
+                        bubble: rng.next_f32() < 0.15,
+                    });
                 }
                 Phase::Approaching { ticks, angle }
             }

@@ -162,8 +162,8 @@ fn table_selection(
     chosen
 }
 
-/// Enchants `stack` as if at `cost` levels from `options`, turning a book
-/// into an enchanted book. Gives the stack back unchanged when nothing fits.
+/// Enchants `stack` at `cost` levels. A stack of books becomes one enchanted
+/// book even when none of the options fit.
 pub(crate) fn enchant_with_levels(
     rng: &mut impl EnchantRandom,
     stack: &ItemStack,
@@ -175,14 +175,14 @@ pub(crate) fn enchant_with_levels(
     let output = if book {
         ItemStack::new(
             ItemId::from_name("minecraft:enchanted_book").expect("enchanted book"),
-            stack.count(),
+            1,
             stack.patch().cloned(),
         )
     } else {
         stack.clone()
     };
     if chosen.is_empty() {
-        return stack.clone();
+        return output;
     }
     let stored = output.item().name() == "minecraft:enchanted_book";
     enchantments::with_list(&output, stored, &chosen)
