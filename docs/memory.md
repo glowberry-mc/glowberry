@@ -691,6 +691,12 @@ loaded chunks. The stock trial lost a bot to the void while terrain was
 loading. The repeat used creative bots and teleported them to y 256 so
 they could land once their chunks arrived.
 
+`cargo xtask ram` now teleports bots in creative to y 320 on both servers,
+on flat and normal terrain alike. A bot sent straight to a flat world's
+surface at y -60 can fall through it before the chunk arrives. A death or
+disconnect invalidates the trial. Glowberry's status line must also show
+the requested player count once the bots' views settle.
+
 ### Scenario estimate
 
 | | Vanilla | Glowberry |
