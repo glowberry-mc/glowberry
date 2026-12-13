@@ -177,9 +177,10 @@ from `cargo xtask datagen` and nightly Rust for Azbot. Run
 to reuse the jar from another checkout. Running the vanilla comparison accepts
 Mojang's EULA for its temporary servers.
 
-The default is three trials each with 0, 1 and 5 bots. Use `--runs 5` for more
-repetitions, `--bots 1,5` to select scenarios, or `--glowberry-only` to skip Java
-and the heap search. With `--glowberry-only`, `--structures` turns Glowberry's
+The default is three trials each with 0, 1 and 5 bots. Three is the minimum.
+Use `--runs 5` for more repetitions, `--bots 1,5` to select scenarios, or
+`--glowberry-only` to skip Java and the heap search.
+With `--glowberry-only`, `--structures` turns Glowberry's
 structures on, to measure what they cost. Each trial uses a fresh world under `/tmp`, offline
 mode and both distances set to 10. The world is flat unless you pass
 `--level normal` (with `--seed 42`, say; the default seed is 1). On flat worlds
@@ -187,9 +188,11 @@ vanilla uses the plains biome and matching bedrock, dirt and grass layers. Both
 servers run with structures disabled and peaceful difficulty. The servers use loopback ports 25731 and 25732. The benchmark
 removes its trial directories and stops its children on exit or Ctrl-C.
 
-The bots teleport to fixed positions 12 chunks apart. On normal terrain they
-start in creative at y 320 and fall to the surface. A trial samples once
-they are in place, have received the inner 13 by 13 chunks and four view-edge
+On both flat and normal terrain the bots teleport in creative to y 320 at
+fixed positions 12 chunks apart. The fall gives each destination chunk time
+to load. A trial fails if a bot dies or disconnects, or if Glowberry reports
+the wrong player count after the views settle. Sampling starts once all
+bots are in place, have received the inner 13 by 13 chunks and four view-edge
 chunks, and have seen no new chunks for 10 seconds. Glowberry also waits for its
 chunk count from the status line, which prints once per minute. RSS and peak RSS
 are read from Linux `/proc`, so peak RSS includes startup and fresh terrain

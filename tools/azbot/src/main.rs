@@ -99,8 +99,8 @@ async fn main() -> AppExit {
                     eprintln!("usage: azbot <name> <address> --ram <x> <z> [y]");
                     std::process::exit(2);
                 };
-                // The RAM benchmark stands on a flat world's surface. A load
-                // run on normal terrain names a height above the ground.
+                // The benchmark supplies a height above the terrain. Without
+                // one, a manual run starts on a flat world's surface.
                 let y = args.peek().and_then(|y| y.parse::<f64>().ok());
                 if y.is_some() {
                     args.next();

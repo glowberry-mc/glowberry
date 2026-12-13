@@ -365,16 +365,15 @@ impl Benchmark {
         }
         fs::write(dir.join("ops.json"), serde_json::to_vec(&operators)?)?;
 
-        // A normal world's surface depends on the seed and the column. Start
-        // above it in creative so the bot can land without taking damage.
-        let (game_mode, bot_height) = match self.level {
-            Level::Flat => ("survival", "-60"),
-            Level::Normal => ("creative", "320"),
-        };
+        // Even on flat terrain the destination chunk can arrive after the
+        // teleport. Start high enough for it to load and land without damage.
+        let settings =
+            "gamemode=creative\ndifficulty=peaceful\nview-distance=10\nsimulation-distance=10\n";
         let mut command = Command::new("nice");
         command.args(["-n", "15"]);
         let ready = match server {
             Server::Glowberry => {
+                fs::write(dir.join("server.properties"), settings)?;
                 command
                     .arg(&self.glowberry)
                     .env("GLOWBERRY_CACHE", &self.content)
@@ -382,9 +381,9 @@ impl Benchmark {
                     .env("GLOWBERRY_EULA", "true")
                     .env("GLOWBERRY_BIND", GLOWBERRY_ADDRESS)
                     .env("GLOWBERRY_ONLINE_MODE", "false")
-                    .env("GLOWBERRY_VIEW_DISTANCE", "10")
+                    .env_remove("GLOWBERRY_VIEW_DISTANCE")
                     .env("GLOWBERRY_WORLD", "world")
-                    .env("GLOWBERRY_GAMEMODE", game_mode)
+                    .env_remove("GLOWBERRY_GAMEMODE")
                     .env(
                         "GLOWBERRY_LEVEL_TYPE",
                         match self.level {
@@ -414,8 +413,7 @@ impl Benchmark {
                     dir.join("server.properties"),
                     format!(
                         "server-ip=127.0.0.1\nserver-port=25732\nonline-mode=false\n\
-                         {level}\nlevel-seed={}\ngamemode={game_mode}\nview-distance=10\nsimulation-distance=10\n\
-                         generate-structures=false\ndifficulty=peaceful\n",
+                         {level}\nlevel-seed={}\ngenerate-structures=false\n{settings}",
                         self.seed
                     ),
                 )?;
@@ -462,7 +460,7 @@ impl Benchmark {
                 "--ram",
                 &format!("{x}.5"),
                 &format!("{z}.5"),
-                bot_height,
+                "320",
             ]);
             bots.push((Process::logged(command, dir, &log)?, log, 0));
         }
@@ -478,10 +476,10 @@ impl Benchmark {
                 return Ok(Err(error));
             }
             let mut positioned = true;
-            for (bot, path, last_chunks) in &mut bots {
+            for (index, (bot, path, last_chunks)) in bots.iter_mut().enumerate() {
                 let log = fs::read_to_string(path)?;
                 if let Some(error) = workload_error(bot, &log)? {
-                    return Ok(Err(error));
+                    return Ok(Err(format!("RamBot{index}: {error}")));
                 }
                 positioned &= log.contains("ram ready") && log.contains("ram view ready");
                 let received_chunks = log.lines().filter(|line| *line == "ram chunk").count();
@@ -494,9 +492,15 @@ impl Benchmark {
                 last_activity = Instant::now();
             }
 
+            let statuses = log.lines().filter_map(glowberry_status);
             if last_activity.elapsed() >= QUIET {
-                if chunks.is_none() && log.matches("status players=").count() > stale_statuses {
-                    chunks = glowberry_chunks(&log, count);
+                for (players, loaded) in statuses.skip(stale_statuses) {
+                    if players != count {
+                        return Ok(Err(format!(
+                            "Glowberry reported {players} players, expected {count}"
+                        )));
+                    }
+                    chunks.get_or_insert(loaded);
                 }
                 if reading.is_none() {
                     reading = Some((Instant::now(), Reading::read(process.0.id())?));
@@ -521,7 +525,7 @@ impl Benchmark {
                 chunks = None;
                 // A status logged during the chunk burst can still include the
                 // old view. Use the first status after that burst.
-                stale_statuses = log.matches("status players=").count();
+                stale_statuses = statuses.count();
             }
             if reading.is_none() && joining.elapsed() >= TIMEOUT {
                 return Ok(Err(log_tail(
@@ -547,17 +551,13 @@ fn check_interrupt() -> Result<()> {
     Ok(())
 }
 
-fn glowberry_chunks(log: &str, bots: usize) -> Option<u64> {
-    let status = log
-        .lines()
-        .rev()
-        .find(|line| line.contains("status players="))?;
-    let fields = status.split_once("status players=")?.1;
+fn glowberry_status(line: &str) -> Option<(usize, u64)> {
+    let fields = line.split_once("status players=")?.1;
     let (players, fields) = fields.split_once(" chunks=")?;
-    if players.parse::<usize>().ok()? != bots {
-        return None;
-    }
-    fields.split_whitespace().next()?.parse().ok()
+    Some((
+        players.parse().ok()?,
+        fields.split_whitespace().next()?.parse().ok()?,
+    ))
 }
 
 fn workload_error(process: &mut Process, log: &str) -> Result<Option<String>> {
