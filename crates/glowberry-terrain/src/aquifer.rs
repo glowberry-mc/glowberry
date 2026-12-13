@@ -119,27 +119,6 @@ pub struct AquiferSampler<'a> {
 }
 
 impl<'a> AquiferSampler<'a> {
-    pub fn new(
-        graph: &'a Graph,
-        memo: &'a Memo,
-        functions: &'a AquiferFunctions,
-        random: XoroshiroSeeder,
-        sea_level: i32,
-        chunk_x: i32,
-        chunk_z: i32,
-    ) -> Self {
-        Self::with_scratch(
-            graph,
-            memo,
-            functions,
-            random,
-            sea_level,
-            chunk_x,
-            chunk_z,
-            AquiferScratch::default(),
-        )
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn with_scratch(
         graph: &'a Graph,

@@ -156,6 +156,11 @@ impl Lattices {
         self.memo.clear();
     }
 
+    /// Whether this lattice storage already holds corners for `(chunk_x, chunk_z)`.
+    pub fn is_at(&self, chunk_x: i32, chunk_z: i32) -> bool {
+        self.origin == [chunk_x * 16, chunk_z * 16]
+    }
+
     /// Whether this lattice storage matches `plan` and `layers`.
     pub fn matches(&self, plan: &Arc<LatticePlan>, min_y: i32, height: i32) -> bool {
         let layers = (height / 8 + 1) as usize;
