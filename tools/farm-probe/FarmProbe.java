@@ -691,6 +691,11 @@ public final class FarmProbe {
     // soil and the three unclicked saplings, then undo it before the next run.
     static void shape(ServerLevel world, PrintWriter out, String plantName, String soil, String layout,
                       int seed) throws Exception {
+        shape(world, out, plantName, soil, layout, seed, Map.of());
+    }
+
+    static void shape(ServerLevel world, PrintWriter out, String plantName, String soil, String layout,
+                      int seed, Map<BlockPos, BlockState> neighbours) throws Exception {
         var plant = state(plantName);
         var ground = state(soil);
         var air = Blocks.AIR.defaultBlockState();
@@ -756,6 +761,7 @@ public final class FarmProbe {
                 cells.put(P.offset(3, 4, 0), state("redstone_lamp[lit=true]"));
             }
         }
+        cells.putAll(neighbours);
         cells.put(P, plant);
         cells.forEach((p, block) -> reset(world, p, block));
         var random = new WorldgenRandom(new XoroshiroRandomSource(seed));
@@ -1097,6 +1103,8 @@ public final class FarmProbe {
                     if (!p.equals(P)) cells.put(p.immutable(), state("dirt"));
                 trials(world, out, cells, 512);
                 cells.put(P.east().above(), state("snow"));
+                cells.put(P.north().west().above(), state("powder_snow"));
+                cells.put(P.south().west().above(), state("snow_block"));
                 cells.put(P.west().above(), state("water[level=2]"));
                 cells.put(P.south().above(), state("water"));
                 cells.put(P.north().above(), state("stone"));
@@ -1132,9 +1140,9 @@ public final class FarmProbe {
         for (boolean allow : new boolean[]{false, true}) {
             world.getGameRules().set(GameRules.SPREAD_VINES, allow, world.getServer());
             trials(world, out, Map.of(P, vine, P.north(), stone), N);
-            trials(world, out, Map.of(P, state("twisting_vines"), P.below(), stone), N);
-            trials(world, out, Map.of(P, state("weeping_vines"), P.above(), stone), N);
-            trials(world, out, Map.of(P, state("cave_vines"), P.above(), stone), N);
+            trials(world, out, Map.of(P, state("twisting_vines"), P.below(), stone), LARGE_SAMPLE);
+            trials(world, out, Map.of(P, state("weeping_vines"), P.above(), stone), LARGE_SAMPLE);
+            trials(world, out, Map.of(P, state("cave_vines"), P.above(), stone), LARGE_SAMPLE);
             trials(world, out, Map.of(P, state("weeping_vines[age=25]"), P.above(), stone), 128);
         }
         trials(world, out, Map.of(P, vine, P.north(), stone, P.north().above(), stone,
@@ -1155,18 +1163,20 @@ public final class FarmProbe {
         trials(world, out, cross, N);
     }
 
-    // Bushes pick a vacant neighbour using the level's random source.
+    // Bushes and tall dry grass pick a vacant neighbour using the level's random source.
     static void shrubs(ServerLevel world, PrintWriter out, String name, int walls) throws Exception {
         var plant = state(name);
         var target = (BonemealableBlock)plant.getBlock();
         var source = BonemealSource.INTERACTION;
         var sides = new BlockPos[]{P.north(), P.east(), P.south(), P.west()};
         var air = Blocks.AIR.defaultBlockState();
-        var dirt = Blocks.DIRT.defaultBlockState();
-        reset(world, P.below(), dirt);
+        boolean dry = plant.is(Blocks.TALL_DRY_GRASS);
+        var soil = dry ? state("sand") : state("dirt");
+        var child = dry ? state("short_dry_grass") : plant;
+        reset(world, P.below(), soil);
         reset(world, P, plant);
         for (int i = 0; i < 4; i++) {
-            reset(world, sides[i].below(), dirt);
+            reset(world, sides[i].below(), soil);
             if (i < walls) reset(world, sides[i], Blocks.STONE.defaultBlockState());
         }
         var count = new int[4];
@@ -1176,13 +1186,13 @@ public final class FarmProbe {
             used++;
             target.performBonemeal(world, world.getRandom(), P, plant, source);
             for (int k = 0; k < 4; k++) {
-                if (world.getBlockState(sides[k]) == plant) {
+                if (world.getBlockState(sides[k]) == child) {
                     count[k]++;
                     reset(world, sides[k], air);
                 }
             }
         }
-        out.printf("shrub %d %d %d %d", Block.getId(plant), walls, N, used);
+        out.printf("shrub %d %d %d %d %d %d", Block.getId(plant), Block.getId(soil), Block.getId(child), walls, N, used);
         for (int c : count) out.print(" " + c);
         out.println();
         for (var at : sides) {
@@ -1191,6 +1201,62 @@ public final class FarmProbe {
         }
         reset(world, P, air);
         reset(world, P.below(), air);
+    }
+
+    static void wallPlants(ServerLevel world, PrintWriter out) throws Exception {
+        var stone = state("stone");
+        var wall = Map.of(P.east(), stone, P.east().above(), stone);
+        String carpet = "pale_moss_carpet[east=low]";
+        shape(world, out, carpet, "dirt", "ledge", 0, Map.of(P.east(), stone));
+        shape(world, out, carpet, "dirt", "wall", 0, wall);
+        shape(world, out, carpet, "dirt", "covered", 0, wall);
+        shape(world, out, carpet, "dirt", "wet", 0, wall);
+        var corner = new LinkedHashMap<>(wall);
+        corner.put(P.north(), stone);
+        corner.put(P.north().above(), stone);
+        shape(world, out, "pale_moss_carpet[east=low,north=low]", "dirt", "corner", 0, corner);
+        corner.put(P.above(), state("pale_moss_carpet[bottom=false,north=low]"));
+        shape(world, out, "pale_moss_carpet[east=low,north=tall]", "dirt", "partial", 0, corner);
+        corner.put(P.above(), state("pale_moss_carpet[bottom=false,north=low,east=low]"));
+        shape(world, out, "pale_moss_carpet[east=tall,north=tall]", "dirt", "complete", 0, corner);
+        shape(world, out, "pale_moss_carpet[bottom=false,east=low]", "air", "carpet_top", 0,
+            Map.of(P.below(2), stone, P.below(), state("pale_moss_carpet[east=tall]"),
+                P.below().east(), stone, P.east(), stone, P.above().east(), stone));
+
+        shape(world, out, "short_dry_grass", "sand", "single", 0);
+        shape(world, out, "short_dry_grass", "sand", "covered", 0);
+        shape(world, out, "short_dry_grass", "dirt", "detector", 0);
+        for (String next : new String[]{"air", "short_dry_grass", "water"}) {
+            shape(world, out, "tall_dry_grass", "stone", "sand_edge", 0,
+                Map.of(P.below(), state("sand"), P.east().below(), state("sand"), P.east(), state(next)));
+        }
+        for (int age : new int[]{0, 1}) {
+            shape(world, out, "shelf_mushroom[facing=north,age=" + age + "]", "air", "detector", 0,
+                Map.of(P.south(), state("oak_log")));
+            shape(world, out, "shelf_mushroom[facing=west,age=" + age + "]", "dirt", "log", 0,
+                Map.of(P.east(), state("oak_log"), P.east().above(), state("oak_log")));
+        }
+
+        String lichen = "glow_lichen[north=true]";
+        var ridge = Map.of(P.north(), stone);
+        for (int seed = 0; seed < 8; seed++) {
+            shape(world, out, lichen, "air", "ridge", seed, ridge);
+            shape(world, out, lichen, "air", "corner", seed, Map.of(P.north(), stone, P.east(), stone));
+            shape(world, out, "glow_lichen[down=true]", "stone", "floor", seed);
+            shape(world, out, "glow_lichen[north=true,down=true]", "air", "faces", seed,
+                Map.of(P.north(), stone, P.below(), stone));
+        }
+        // Fill three neighbours, leaving only the eastern face to spread to.
+        var sheet = new LinkedHashMap<>(ridge);
+        for (var p : new BlockPos[]{P.above(), P.below(), P.west(), P.east()}) {
+            sheet.put(p.north(), stone);
+            sheet.put(p, state(lichen));
+        }
+        sheet.put(P.east().south(), stone);
+        for (String next : new String[]{lichen, "air", "water", "water[level=2]", "glow_lichen[south=true]"}) {
+            sheet.put(P.east(), state(next));
+            shape(world, out, lichen, "air", "sheet", 0, sheet);
+        }
     }
 
     static boolean surfaceMode;
@@ -1225,9 +1291,10 @@ public final class FarmProbe {
         out.flush();
         patches(world, out);
         vines(world, out);
-        for (String name : new String[]{"bush", "firefly_bush", "red_shrub"}) {
+        for (String name : new String[]{"bush", "firefly_bush", "red_shrub", "tall_dry_grass"}) {
             for (int walls : new int[]{0, 2, 4}) shrubs(world, out, name, walls);
         }
+        wallPlants(world, out);
         for (int seed = 0; seed < 8; seed++) {
             for (String name : new String[]{"grass_block", "crimson_nylium", "warped_nylium", "moss_block", "pale_moss_block"})
                 shape(world, out, name, name.endsWith("moss_block") ? "stone" : name, "surface", seed);

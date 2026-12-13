@@ -148,10 +148,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         let entries = collect(source, &format!("worldgen/{registry}"))?;
         root.insert(registry.into(), Value::Object(entries));
     }
-    // This feature tag belongs to world generation and is never sent to the client.
-    let flowers =
-        source.json("data/minecraft/tags/worldgen/feature/can_spawn_from_bone_meal.json")?;
-    root.insert("bone_meal_flowers".into(), flowers["values"].clone());
+    root.insert("bone_meal_flowers".into(), bone_meal_flowers(source)?);
     // Only the processor lists features name: the rest belong to structures.
     let mut processors = collect(source, "worldgen/processor_list")?;
     let named: HashSet<&str> = root["feature"]
@@ -193,6 +190,26 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     Ok(())
 }
 
+// These tags belong to world generation and are never sent to the client.
+fn bone_meal_flowers(source: &dyn Source) -> Result<Value, Error> {
+    let mut flowers = Vec::new();
+    for tag in source.resources("tags/worldgen/feature")? {
+        if !tag.id.ends_with(":can_spawn_from_bone_meal") {
+            continue;
+        }
+        let data = source.json(&tag.path)?;
+        let ids = data["values"]
+            .as_array()
+            .ok_or_else(|| Error::new(format!("{} needs a values array", tag.path)))?;
+        for id in ids {
+            if !flowers.contains(id) {
+                flowers.push(id.clone());
+            }
+        }
+    }
+    Ok(Value::Array(flowers))
+}
+
 /// Every resource of `kind` in every namespace, keyed by its id.
 fn collect(source: &dyn Source, kind: &str) -> Result<Map<String, Value>, Error> {
     let mut out = Map::new();
@@ -200,4 +217,26 @@ fn collect(source: &dyn Source, kind: &str) -> Result<Map<String, Value>, Error>
         out.insert(resource.id, source.json(&resource.path)?);
     }
     Ok(out)
+}
+
+#[test]
+fn bone_meal_tags_keep_distinct_feature_ids_across_namespaces() {
+    let source = glowberry_bake::MemorySource::new([
+        (
+            "data/minecraft/tags/worldgen/feature/can_spawn_from_bone_meal.json".into(),
+            br#"{"values":["minecraft:flower_plain"]}"#.to_vec(),
+        ),
+        (
+            "data/test/tags/worldgen/feature/can_spawn_from_bone_meal.json".into(),
+            br#"{"values":["minecraft:flower_plain","test:flower_plain"]}"#.to_vec(),
+        ),
+        (
+            "data/test/tags/worldgen/feature/unrelated.json".into(),
+            br#"{"values":["test:tree"]}"#.to_vec(),
+        ),
+    ]);
+    assert_eq!(
+        bone_meal_flowers(&source).unwrap(),
+        serde_json::json!(["minecraft:flower_plain", "test:flower_plain"])
+    );
 }

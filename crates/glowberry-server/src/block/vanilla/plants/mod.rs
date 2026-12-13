@@ -722,7 +722,34 @@ fn moss_sides(level: &BlockWorld<'_>, pos: BlockPos, mut state: BlockState) -> B
     unless(any, state)
 }
 
+fn grow_carpet(level: &mut BlockWorld<'_>, pos: BlockPos, base: BlockState) -> bool {
+    if base.get(BOTTOM) != Some(true) || pos.y >= level.max_y() {
+        return false;
+    }
+    let above = relative(pos, Direction::Up);
+    let old = level.block(above);
+    let mut top = if old.block() == base.block() && old.get(BOTTOM) == Some(false) {
+        old
+    } else if old.data().is_replaceable() {
+        set(block::PALE_MOSS_CARPET, BOTTOM, false)
+    } else {
+        return false;
+    };
+    // Grow all the missing faces together. The shape update below turns
+    // the matching low sides into tall ones.
+    let mut grew = false;
+    for side in HORIZONTAL {
+        let name = face_name(side);
+        if base.get_str(name) == Some("low") && faces::wall_attaches(level, above, side) {
+            top = top.with_str(name, "low").unwrap();
+            grew = true;
+        }
+    }
+    grew && level.set_block(above, top, flags::DEFAULT)
+}
+
 static PALE_MOSS_CARPET: Behaviour = Behaviour {
+    use_item: feed_plant,
     placement: |context, block| {
         Some(moss_sides(
             context.level,
@@ -748,6 +775,11 @@ static PALE_MOSS_CARPET: Behaviour = Behaviour {
     ..LIVE
 };
 
+static DRY_GRASS: Behaviour = Behaviour {
+    use_item: feed_plant,
+    ..DRY_PLANT
+};
+
 pub(super) fn family(name: &str) -> Option<&'static Behaviour> {
     if let Some(behaviour) = columns::family(name).or_else(|| faces::family(name)) {
         return Some(behaviour);
@@ -769,7 +801,8 @@ pub(super) fn family(name: &str) -> Option<&'static Behaviour> {
         "warped_roots" => &WARPED_ROOTS,
         "nether_sprouts" => &NETHER_SPROUTS,
         "nether_wart" => &NETHER_WART,
-        "dead_bush" | "short_dry_grass" | "tall_dry_grass" => &DRY_PLANT,
+        "dead_bush" => &DRY_PLANT,
+        "short_dry_grass" | "tall_dry_grass" => &DRY_GRASS,
         "cocoa" => &COCOA,
         "pink_petals" | "wildflowers" => &FLOWER_BED,
         "leaf_litter" => &LEAF_LITTER,
