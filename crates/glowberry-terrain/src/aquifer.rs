@@ -94,6 +94,8 @@ pub struct AquiferFunctions {
 /// Reusable working storage for [`AquiferSampler`].
 #[derive(Default)]
 pub(crate) struct AquiferScratch {
+    /// Cached key `(chunk_x, chunk_z, sea_level, random)` when warm.
+    key: Option<(i32, i32, i32, XoroshiroSeeder)>,
     cells: Vec<Option<([i32; 3], Option<Fluid>)>>,
     uniform: Vec<Option<Option<Fluid>>>,
     surfaces: Vec<((i32, i32), i32)>,
@@ -106,6 +108,7 @@ pub struct AquiferSampler<'a> {
     functions: &'a AquiferFunctions,
     random: XoroshiroSeeder,
     sea_level: i32,
+    chunk: [i32; 2],
     /// The lowest cell this chunk can reach, and how many there are in x and z.
     min: [i32; 3],
     size: [usize; 2],
@@ -146,17 +149,21 @@ impl<'a> AquiferSampler<'a> {
             (max[2] - min[2] + 1) as usize,
         ];
         let count = size[0] * size[1] * (max[1] - min[1] + 1) as usize;
-        scratch.cells.clear();
-        scratch.cells.resize(count, None);
-        scratch.uniform.clear();
-        scratch.uniform.resize(count, None);
-        scratch.surfaces.clear();
+        let key = (chunk_x, chunk_z, sea_level, random);
+        if scratch.key != Some(key) || scratch.cells.len() != count {
+            scratch.cells.clear();
+            scratch.cells.resize(count, None);
+            scratch.uniform.clear();
+            scratch.uniform.resize(count, None);
+            scratch.surfaces.clear();
+        }
         Self {
             graph,
             memo,
             functions,
             random,
             sea_level,
+            chunk: [chunk_x, chunk_z],
             min,
             size,
             cells: scratch.cells,
@@ -167,6 +174,7 @@ impl<'a> AquiferSampler<'a> {
 
     pub(crate) fn into_scratch(self) -> AquiferScratch {
         AquiferScratch {
+            key: Some((self.chunk[0], self.chunk[1], self.sea_level, self.random)),
             cells: self.cells,
             uniform: self.uniform,
             surfaces: self.surfaces,

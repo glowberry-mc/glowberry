@@ -56,6 +56,211 @@ impl Blended {
     }
 
     pub fn sample(&self, x: i32, y: i32, z: i32) -> f32 {
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: Runtime check above guarantees AVX2 support.
+            #[allow(unsafe_code)]
+            return unsafe { self.sample_avx2(x, y, z) };
+        }
+        self.sample_scalar(x, y, z)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    #[allow(unsafe_code)]
+    unsafe fn sample_avx2(&self, x: i32, y: i32, z: i32) -> f32 {
+        let (bx, by, bz) = (f64::from(x), f64::from(y), f64::from(z));
+        let (sxz, sy_scale) = (self.xz_scale / self.xz_factor, self.y_scale / self.y_factor);
+        let (sx, sy, sz) = (bx * sxz, by * sy_scale, bz * sxz);
+        let (x, y, z) = (bx * self.xz_scale, by * self.y_scale, bz * self.xz_scale);
+        let selector_smear = self.smear / self.y_factor;
+        let no_wrap = x
+            .abs()
+            .max(y.abs())
+            .max(z.abs())
+            .max(sx.abs())
+            .max(sy.abs())
+            .max(sz.abs())
+            <= 8_388_608.0;
+
+        #[target_feature(enable = "avx2")]
+        #[inline]
+        #[allow(clippy::too_many_arguments)]
+        unsafe fn sample_pair(
+            la: &Gradient,
+            pxa: f64,
+            pya: f64,
+            pza: f64,
+            smear_a: f64,
+            cap_a: f64,
+            lb: &Gradient,
+            pxb: f64,
+            pyb: f64,
+            pzb: f64,
+            smear_b: f64,
+            cap_b: f64,
+        ) -> (f32, f32) {
+            let unsmeared_a = smear_a == 0.0 || smear_a >= 1.000_001;
+            let unsmeared_b = smear_b == 0.0 || smear_b >= 1.000_001;
+            if unsmeared_a && unsmeared_b {
+                // SAFETY: Caller verified AVX2.
+                unsafe { la.sample_wrapped_pair_avx2(pxa, pya, pza, lb, pxb, pyb, pzb) }
+            } else if !unsmeared_a && !unsmeared_b {
+                // SAFETY: Caller verified AVX2.
+                unsafe {
+                    la.sample_smeared_wrapped_pair_avx2(
+                        pxa, pya, pza, smear_a, cap_a, lb, pxb, pyb, pzb, smear_b, cap_b,
+                    )
+                }
+            } else {
+                let va = if unsmeared_a {
+                    la.sample_wrapped(pxa, pya, pza)
+                } else {
+                    la.sample_smeared_wrapped(pxa, pya, pza, smear_a, cap_a)
+                };
+                let vb = if unsmeared_b {
+                    lb.sample_wrapped(pxb, pyb, pzb)
+                } else {
+                    lb.sample_smeared_wrapped(pxb, pyb, pzb, smear_b, cap_b)
+                };
+                (va, vb)
+            }
+        }
+
+        let coords = |cx: f64, cy: f64, cz: f64, f: f64| {
+            if no_wrap {
+                (cx * f, cy * f, cz * f)
+            } else {
+                (wrap(cx * f), wrap(cy * f), wrap(cz * f))
+            }
+        };
+
+        let mut select = 0.0f32;
+        let mut frequency = 1.0;
+        let mut inv_freq = 1.0;
+        let (sel_pairs, sel_rem) = self.selector.as_chunks::<2>();
+        for pair in sel_pairs {
+            let f0 = frequency;
+            let f1 = frequency * 0.5;
+            let (px0, py0, pz0) = coords(sx, sy, sz, f0);
+            let (px1, py1, pz1) = coords(sx, sy, sz, f1);
+            // SAFETY: Caller verified AVX2.
+            let (v0, v1) = unsafe {
+                sample_pair(
+                    &pair[0],
+                    px0,
+                    py0,
+                    pz0,
+                    selector_smear * f0,
+                    sy * f0,
+                    &pair[1],
+                    px1,
+                    py1,
+                    pz1,
+                    selector_smear * f1,
+                    sy * f1,
+                )
+            };
+            select += v0 * (0.05 * inv_freq) as f32;
+            inv_freq *= 2.0;
+            select += v1 * (0.05 * inv_freq) as f32;
+            inv_freq *= 2.0;
+            frequency *= 0.25;
+        }
+        for layer in sel_rem {
+            let (px, py, pz) = coords(sx, sy, sz, frequency);
+            let smear = selector_smear * frequency;
+            let v = if smear == 0.0 || smear >= 1.000_001 {
+                layer.sample_wrapped(px, py, pz)
+            } else {
+                layer.sample_smeared_wrapped(px, py, pz, smear, sy * frequency)
+            };
+            select += v * (0.05 * inv_freq) as f32;
+            frequency *= 0.5;
+            inv_freq *= 2.0;
+        }
+        let select = select + 0.5;
+
+        let value = if select <= 0.0 || select >= 1.0 {
+            let stack = if select <= 0.0 {
+                &self.lower
+            } else {
+                &self.upper
+            };
+            let mut acc = 0.0f32;
+            let mut frequency = 1.0;
+            let mut weight = 1.0f32;
+            let (pairs, rem) = stack.as_chunks::<2>();
+            for pair in pairs {
+                let f0 = frequency;
+                let f1 = frequency * 0.5;
+                let (px0, py0, pz0) = coords(x, y, z, f0);
+                let (px1, py1, pz1) = coords(x, y, z, f1);
+                // SAFETY: Caller verified AVX2.
+                let (v0, v1) = unsafe {
+                    sample_pair(
+                        &pair[0],
+                        px0,
+                        py0,
+                        pz0,
+                        self.smear * f0,
+                        y * f0,
+                        &pair[1],
+                        px1,
+                        py1,
+                        pz1,
+                        self.smear * f1,
+                        y * f1,
+                    )
+                };
+                acc += v0 * weight;
+                weight *= 2.0;
+                acc += v1 * weight;
+                weight *= 2.0;
+                frequency *= 0.25;
+            }
+            for layer in rem {
+                let (px, py, pz) = coords(x, y, z, frequency);
+                let smear = self.smear * frequency;
+                let v = if smear == 0.0 || smear >= 1.000_001 {
+                    layer.sample_wrapped(px, py, pz)
+                } else {
+                    layer.sample_smeared_wrapped(px, py, pz, smear, y * frequency)
+                };
+                acc += v * weight;
+                frequency *= 0.5;
+                weight *= 2.0;
+            }
+            acc / 512.0
+        } else {
+            let (mut lower, mut upper) = (0.0f32, 0.0f32);
+            let mut frequency = 1.0;
+            let mut weight = 1.0f32;
+            for (low, high) in self.lower.iter().zip(&self.upper) {
+                let (px, py, pz) = coords(x, y, z, frequency);
+                let (smear, cap) = (self.smear * frequency, y * frequency);
+                // SAFETY: Caller verified AVX2.
+                let (vl, vh) = unsafe {
+                    if smear == 0.0 || smear >= 1.000_001 {
+                        low.sample_wrapped_pair_avx2(px, py, pz, high, px, py, pz)
+                    } else {
+                        low.sample_smeared_wrapped_pair_avx2(
+                            px, py, pz, smear, cap, high, px, py, pz, smear, cap,
+                        )
+                    }
+                };
+                lower += vl * weight;
+                upper += vh * weight;
+                frequency *= 0.5;
+                weight *= 2.0;
+            }
+            let (lower, upper) = (lower / 512.0, upper / 512.0);
+            lower + select * (upper - lower)
+        };
+        value / 128.0
+    }
+
+    fn sample_scalar(&self, x: i32, y: i32, z: i32) -> f32 {
         let (bx, by, bz) = (f64::from(x), f64::from(y), f64::from(z));
         // The selector's scale is folded into one factor per axis first, which
         // rounds differently from scaling twice once coordinates are large.

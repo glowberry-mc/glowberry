@@ -271,7 +271,7 @@ impl Rng for Xoroshiro {
 }
 
 /// Hands out Xoroshiro generators by position or name.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct XoroshiroSeeder {
     lo: i64,
     hi: i64,
