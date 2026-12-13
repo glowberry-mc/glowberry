@@ -2,6 +2,11 @@ name: Release build
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - '.cargo/config.toml'
+      - '.github/workflows/release.yml'
+      - '.github/scripts/release-linux.sh'
   push:
     tags: ['v*']
 
@@ -12,9 +17,11 @@ jobs:
   # Generate the vanilla reports used by the built-in tables before compiling.
   linux-x86_64:
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    strategy:
+      matrix:
+        cpu: [x86-64, x86-64-v3]
     env:
       RUSTUP_TOOLCHAIN: '1.100.1'
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=.
     steps:
       - uses: actions/checkout@v4
 
@@ -29,11 +36,17 @@ jobs:
       - name: Generate vanilla data
         run: cargo xtask datagen
 
-      - name: Build Glowberry
+      - name: Install CPU emulator
+        run: sudo apt-get update && sudo apt-get install -y qemu-user
+
+      - name: Build, check target features and exercise the packaged binaries
         env:
           GLOWBERRY_BUILD_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}.git
           GLOWBERRY_BUILD_SOURCE_REV: ${{ github.sha }}
-        run: cargo build --locked --release -p glowberry-server --target x86_64-unknown-linux-gnu
+        run: .github/scripts/release-linux.sh "${{ matrix.cpu }}"
 
-      - name: Build the plugin compiler
-        run: cargo build --locked --release --manifest-path tools/glowberry-plugc/Cargo.toml --target-dir target --target x86_64-unknown-linux-gnu
+      - uses: actions/upload-artifact@v4
+        with:
+          name: glowberry-linux-${{ matrix.cpu }}
+          path: glowberry-linux-${{ matrix.cpu }}.tar.gz
+          if-no-files-found: error
