@@ -168,6 +168,8 @@ impl ItemStack {
         Ok(())
     }
 
+    // A template stack sends the item before the count, then an inline patch,
+    // even when nested inside a length-delimited component of an untrusted stack.
     fn read_template(
         r: &mut Reader<'_>,
         context: &mut ReadContext,
