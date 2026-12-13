@@ -9,7 +9,7 @@
 use serde_json::{Map, Value};
 
 use crate::{
-    density::{Builder, Graph, Memo, Mode, NodeId},
+    density::{Builder, Graph, Lattices, Memo, Mode, Node, NodeId},
     noise::PairedGradientNoise,
     random::{PositionSeeder, Rng, XoroshiroSeeder},
 };
@@ -92,6 +92,16 @@ pub enum Rule {
     OreVein(Box<OreVein>),
 }
 
+/// Chunk-level gate on an `Upscale` node: when every corner covering
+/// `y_range` lies strictly inside `(inside_min, inside_max)`, the vein's
+/// density is guaranteed `<= 0.0` across the whole chunk.
+#[derive(Clone, Copy, Debug)]
+struct VeinGate {
+    upscale: NodeId,
+    inside_min: f32,
+    inside_max: f32,
+}
+
 #[derive(Clone, Debug)]
 pub struct OreVein {
     density: NodeId,
@@ -100,10 +110,32 @@ pub struct OreVein {
     /// Conservative vertical range where `density` can be positive, derived
     /// from the density graph when `density` gates on a y gradient.
     y_range: Option<std::ops::Range<i32>>,
+    gate: Option<VeinGate>,
     ore: State,
     raw_ore: State,
     filler: State,
     raw_ore_chance: f32,
+}
+
+/// One vertical band of a context-free underground rule, compiled once per chunk.
+pub(crate) struct BandRule {
+    pub range: std::ops::Range<i32>,
+    pub kind: BandKind,
+}
+
+pub(crate) enum BandKind {
+    /// Unconditional replacement of `default_block` with `State`.
+    Block(State),
+    /// Single vertical gradient choosing `state`, with an optional unconditional fallback.
+    GradientBlock {
+        random: PositionSeeder,
+        true_at: i32,
+        false_at: i32,
+        state: State,
+        fallback: Option<State>,
+    },
+    /// General rule fallback (e.g. active ore veins or cave-biome bands).
+    General(Rule),
 }
 
 #[derive(Clone, Debug)]
@@ -211,11 +243,13 @@ impl RuleBuilder<'_, '_> {
                 let gap = self.density.build(field("filler_gap")?)?;
                 let y_range =
                     positive_y_range(self.density.graph(), density, self.min_y, self.height);
+                let gate = detect_vein_gate(self.density.graph(), density);
                 Rule::OreVein(Box::new(OreVein {
                     density,
                     richness,
                     gap,
                     y_range,
+                    gate,
                     ore: block("ore_block")?,
                     raw_ore: block("raw_ore_block")?,
                     filler: block("filler_block")?,
@@ -517,6 +551,183 @@ impl Rule {
         }
     }
 
+    /// Drops any `OreVein` whose lattice gate proves `density <= 0.0` across
+    /// the entire chunk, simplifying sequences afterwards.
+    pub(crate) fn prune_ore_veins(&self, graph: &Graph, lattices: &Lattices) -> Option<Rule> {
+        match self {
+            Rule::Block(s) => Some(Rule::Block(*s)),
+            Rule::Bandlands => Some(Rule::Bandlands),
+            Rule::OreVein(vein) => {
+                if let (Some(range), Some(gate)) = (&vein.y_range, vein.gate)
+                    && lattices.all_corners_strictly_inside(
+                        graph,
+                        gate.upscale,
+                        range,
+                        gate.inside_min,
+                        gate.inside_max,
+                    )
+                {
+                    return None;
+                }
+                Some(Rule::OreVein(vein.clone()))
+            }
+            Rule::If(cond, inner) => {
+                let inner = inner.prune_ore_veins(graph, lattices)?;
+                Some(Rule::If(cond.clone(), Box::new(inner)))
+            }
+            Rule::Sequence(rules) => {
+                let mut out = Vec::with_capacity(rules.len());
+                for r in rules {
+                    let Some(kept) = r.prune_ore_veins(graph, lattices) else {
+                        continue;
+                    };
+                    let unconditional = matches!(kept, Rule::Block(_) | Rule::Bandlands);
+                    match kept {
+                        Rule::Sequence(nested) => out.extend(nested),
+                        other => out.push(other),
+                    }
+                    if unconditional {
+                        break;
+                    }
+                }
+                match out.len() {
+                    0 => None,
+                    1 => out.pop(),
+                    _ => Some(Rule::Sequence(out.into_boxed_slice())),
+                }
+            }
+        }
+    }
+
+    /// Whether evaluating this rule reads `stone_above`, `stone_below`, or `water`.
+    pub(crate) fn uses_column_context(&self) -> bool {
+        match self {
+            Rule::Block(_) | Rule::Bandlands | Rule::OreVein(_) => false,
+            Rule::Sequence(rules) => rules.iter().any(Rule::uses_column_context),
+            Rule::If(cond, inner) => cond.uses_column_context() || inner.uses_column_context(),
+        }
+    }
+
+    /// Maximum `stone_below` depth this rule can distinguish: `Some(0)` if
+    /// `stone_below` is never read, `Some(1)` if only `stone_below <= 1`
+    /// (`on_ceiling`) is tested, or `None` if arbitrary depth is needed.
+    pub(crate) fn max_stone_below(&self) -> Option<i32> {
+        match self {
+            Rule::Block(_) | Rule::Bandlands | Rule::OreVein(_) => Some(0),
+            Rule::Sequence(rules) => {
+                let mut max = 0;
+                for r in rules {
+                    max = max.max(r.max_stone_below()?);
+                }
+                Some(max)
+            }
+            Rule::If(cond, inner) => Some(cond.max_stone_below()?.max(inner.max_stone_below()?)),
+        }
+    }
+
+    /// Compiles a context-free rule into non-overlapping vertical bands so
+    /// uniform bands (such as deepslate) and single-gradient bands run without
+    /// recursive rule dispatch, and empty bands are skipped entirely.
+    pub(crate) fn compile_y_bands(
+        &self,
+        min_y: i32,
+        max_y: i32,
+        default_block: State,
+    ) -> Vec<BandRule> {
+        let mut cuts = Vec::with_capacity(12);
+        cuts.push(min_y);
+        cuts.push(max_y);
+        self.collect_y_cuts(min_y, max_y, &mut cuts);
+        cuts.sort_unstable();
+        cuts.dedup();
+        let mut bands = Vec::with_capacity(cuts.len());
+        for pair in cuts.windows(2) {
+            let range = pair[0]..pair[1];
+            if range.start >= range.end {
+                continue;
+            }
+            let Some(rule) = self
+                .specialise_y_range(&range)
+                .and_then(|r| r.strip_default_fallback(default_block))
+            else {
+                continue;
+            };
+            let kind = classify_band(rule);
+            bands.push(BandRule { range, kind });
+        }
+        bands
+    }
+
+    fn collect_y_cuts(&self, min_y: i32, max_y: i32, cuts: &mut Vec<i32>) {
+        let mut push = |y: i32| {
+            if y > min_y && y < max_y {
+                cuts.push(y);
+            }
+        };
+        match self {
+            Rule::Block(_) | Rule::Bandlands => {}
+            Rule::OreVein(vein) => {
+                if let Some(r) = &vein.y_range {
+                    push(r.start);
+                    push(r.end);
+                }
+            }
+            Rule::If(cond, inner) => {
+                cond.collect_y_cuts(min_y, max_y, cuts);
+                inner.collect_y_cuts(min_y, max_y, cuts);
+            }
+            Rule::Sequence(rules) => {
+                for r in rules {
+                    r.collect_y_cuts(min_y, max_y, cuts);
+                }
+            }
+        }
+    }
+
+    fn specialise_y_range(&self, range: &std::ops::Range<i32>) -> Option<Rule> {
+        match self {
+            Rule::Block(s) => Some(Rule::Block(*s)),
+            Rule::Bandlands => Some(Rule::Bandlands),
+            Rule::OreVein(vein) => {
+                if let Some(vr) = &vein.y_range
+                    && (range.end <= vr.start || range.start >= vr.end)
+                {
+                    return None;
+                }
+                Some(Rule::OreVein(vein.clone()))
+            }
+            Rule::Sequence(rules) => {
+                let mut out = Vec::new();
+                for r in rules {
+                    let Some(spec) = r.specialise_y_range(range) else {
+                        continue;
+                    };
+                    let unconditional = matches!(spec, Rule::Block(_) | Rule::Bandlands);
+                    match spec {
+                        Rule::Sequence(nested) => out.extend(nested),
+                        other => out.push(other),
+                    }
+                    if unconditional {
+                        break;
+                    }
+                }
+                match out.len() {
+                    0 => None,
+                    1 => out.pop(),
+                    _ => Some(Rule::Sequence(out.into_boxed_slice())),
+                }
+            }
+            Rule::If(cond, inner) => match cond.specialise_y_range(range) {
+                SpecCond::Never => None,
+                SpecCond::Always => inner.specialise_y_range(range),
+                SpecCond::Test(c) => {
+                    let inner = inner.specialise_y_range(range)?;
+                    Some(Rule::If(Box::new(c), Box::new(inner)))
+                }
+            },
+        }
+    }
+
     /// Conservative exclusive upper y bound above which this rule always
     /// returns `None`, or `None` if it may match at any height.
     pub(crate) fn max_y_exclusive(&self) -> Option<i32> {
@@ -636,6 +847,130 @@ fn positive_y_range(
     })
 }
 
+fn strip_cache(graph: &Graph, mut id: NodeId) -> NodeId {
+    while let Node::Cache(inner) = graph.nodes[id as usize] {
+        id = inner;
+    }
+    id
+}
+
+/// Detects the vanilla ore-vein gate pattern:
+/// `RangeChoice(Y, _, RangeChoice(mask, m_min..m_max, _, <=0), <=0)`
+/// where `mask = Cache(RangeChoice(Upscale(toggle), t_min..t_max, Constant(c), _))`
+/// and `c` falls outside `[m_min, m_max)`.
+fn detect_vein_gate(graph: &Graph, density: NodeId) -> Option<VeinGate> {
+    let Node::RangeChoice {
+        input: y_in,
+        inside: mask_rc,
+        outside: y_out,
+        ..
+    } = graph.nodes[strip_cache(graph, density) as usize]
+    else {
+        return None;
+    };
+    if !matches!(graph.nodes[y_out as usize], Node::Constant(c) if c <= 0.0) {
+        return None;
+    }
+    if !matches!(graph.nodes[y_in as usize], Node::Gradient(g) if g.axis == crate::density::Axis::Y)
+    {
+        return None;
+    }
+    let Node::RangeChoice {
+        input: mask_in,
+        min: m_min,
+        max: m_max,
+        outside: m_out,
+        ..
+    } = graph.nodes[strip_cache(graph, mask_rc) as usize]
+    else {
+        return None;
+    };
+    if !matches!(graph.nodes[m_out as usize], Node::Constant(c) if c <= 0.0) {
+        return None;
+    }
+    let Node::RangeChoice {
+        input: toggle_in,
+        min: t_min,
+        max: t_max,
+        inside: t_inside,
+        ..
+    } = graph.nodes[strip_cache(graph, mask_in) as usize]
+    else {
+        return None;
+    };
+    let Node::Constant(in_val) = graph.nodes[strip_cache(graph, t_inside) as usize] else {
+        return None;
+    };
+    if in_val >= m_min && in_val < m_max {
+        return None;
+    }
+    let upscale = strip_cache(graph, toggle_in);
+    if !matches!(
+        graph.nodes[upscale as usize],
+        Node::Upscale {
+            cells: [4, 8, 4],
+            ..
+        }
+    ) {
+        return None;
+    }
+    Some(VeinGate {
+        upscale,
+        inside_min: t_min,
+        inside_max: t_max,
+    })
+}
+
+fn classify_band(rule: Rule) -> BandKind {
+    match rule {
+        Rule::Block(s) => BandKind::Block(s),
+        Rule::If(cond, inner) => {
+            if let (
+                Condition::Gradient {
+                    random,
+                    true_at,
+                    false_at,
+                },
+                Rule::Block(state),
+            ) = (cond.as_ref(), inner.as_ref())
+            {
+                BandKind::GradientBlock {
+                    random: *random,
+                    true_at: *true_at,
+                    false_at: *false_at,
+                    state: *state,
+                    fallback: None,
+                }
+            } else {
+                BandKind::General(Rule::If(cond, inner))
+            }
+        }
+        Rule::Sequence(rules) => {
+            if let [Rule::If(cond, inner), Rule::Block(fallback)] = rules.as_ref()
+                && let (
+                    Condition::Gradient {
+                        random,
+                        true_at,
+                        false_at,
+                    },
+                    Rule::Block(state),
+                ) = (cond.as_ref(), inner.as_ref())
+            {
+                BandKind::GradientBlock {
+                    random: *random,
+                    true_at: *true_at,
+                    false_at: *false_at,
+                    state: *state,
+                    fallback: Some(*fallback),
+                }
+            } else {
+                BandKind::General(Rule::Sequence(rules))
+            }
+        }
+        other => BandKind::General(other),
+    }
+}
+
 enum SpecCond {
     Always,
     Never,
@@ -672,6 +1007,76 @@ impl Condition {
                 SpecCond::Test(Condition::Biome(kept.into_boxed_slice()))
             }
             Condition::Not(inner) => match inner.specialise(biomes, single, above_preliminary) {
+                SpecCond::Always => SpecCond::Never,
+                SpecCond::Never => SpecCond::Always,
+                SpecCond::Test(c) => SpecCond::Test(Condition::Not(Box::new(c))),
+            },
+            other => SpecCond::Test(other.clone()),
+        }
+    }
+
+    fn uses_column_context(&self) -> bool {
+        match self {
+            Condition::StoneDepth { .. } | Condition::Water { .. } => true,
+            Condition::YAbove {
+                add_stone_depth, ..
+            } => *add_stone_depth,
+            Condition::Not(inner) => inner.uses_column_context(),
+            Condition::Biome(_)
+            | Condition::Noise { .. }
+            | Condition::Gradient { .. }
+            | Condition::Temperature
+            | Condition::Steep
+            | Condition::Hole
+            | Condition::AbovePreliminarySurface => false,
+        }
+    }
+
+    fn max_stone_below(&self) -> Option<i32> {
+        match self {
+            Condition::StoneDepth {
+                offset,
+                add_surface_depth,
+                secondary_range,
+                ceiling: true,
+            } => (*offset == 0 && !add_surface_depth && *secondary_range == 0).then_some(1),
+            Condition::Not(inner) => inner.max_stone_below(),
+            _ => Some(0),
+        }
+    }
+
+    fn collect_y_cuts(&self, min_y: i32, max_y: i32, cuts: &mut Vec<i32>) {
+        match self {
+            Condition::Gradient {
+                true_at, false_at, ..
+            } => {
+                let a = true_at.saturating_add(1);
+                if a > min_y && a < max_y {
+                    cuts.push(a);
+                }
+                if *false_at > min_y && *false_at < max_y {
+                    cuts.push(*false_at);
+                }
+            }
+            Condition::Not(inner) => inner.collect_y_cuts(min_y, max_y, cuts),
+            _ => {}
+        }
+    }
+
+    fn specialise_y_range(&self, range: &std::ops::Range<i32>) -> SpecCond {
+        match self {
+            Condition::Gradient {
+                true_at, false_at, ..
+            } => {
+                if range.end - 1 <= *true_at {
+                    SpecCond::Always
+                } else if range.start > *true_at && range.start >= *false_at {
+                    SpecCond::Never
+                } else {
+                    SpecCond::Test(self.clone())
+                }
+            }
+            Condition::Not(inner) => match inner.specialise_y_range(range) {
                 SpecCond::Always => SpecCond::Never,
                 SpecCond::Never => SpecCond::Always,
                 SpecCond::Test(c) => SpecCond::Test(Condition::Not(Box::new(c))),

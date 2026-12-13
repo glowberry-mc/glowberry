@@ -275,6 +275,56 @@ impl Lattices {
         self.computed[col].set(self.computed[col].get() | done_mask);
     }
 
+    /// Returns true if every corner of `Upscale` node `id` covering `y_range`
+    /// across the entire chunk lies strictly inside `(min, max)` with rounding
+    /// headroom, proving every interpolated block in `y_range` is in `[min, max)`.
+    pub(crate) fn all_corners_strictly_inside(
+        &self,
+        graph: &Graph,
+        id: NodeId,
+        y_range: &std::ops::Range<i32>,
+        min: f32,
+        max: f32,
+    ) -> bool {
+        if y_range.start >= y_range.end {
+            return true;
+        }
+        let slot = self.plan.slots[id as usize];
+        if slot == Self::NONE {
+            return false;
+        }
+        let slot = usize::from(slot);
+        let max_layer = self.layers as i32 - 1;
+        let first_layer = (y_range.start - self.min_y)
+            .div_euclid(8)
+            .clamp(0, max_layer) as usize;
+        let last_layer =
+            ((y_range.end - 1 - self.min_y).div_euclid(8) + 1).clamp(0, max_layer) as usize;
+        let span = last_layer - first_layer + 1;
+        let needed_bits = if span >= 64 {
+            u64::MAX
+        } else {
+            ((1u64 << span) - 1) << first_layer
+        };
+        let safe_min = min + 1.0e-5;
+        let safe_max = max - 1.0e-5;
+        let base_col = slot * Self::COLS;
+        for cz in 0..Self::XZ {
+            for cx in 0..Self::XZ {
+                self.ensure_column_bits(graph, slot, cx, cz, needed_bits);
+                let col = base_col + cz * Self::XZ + cx;
+                let off = col * self.layers;
+                for l in first_layer..=last_layer {
+                    let v = self.values[off + l].get();
+                    if !(v >= safe_min && v <= safe_max) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+
     /// Computes which lattice layers are needed by cells that have at least one
     /// `true` entry in `mask`.
     #[inline]
