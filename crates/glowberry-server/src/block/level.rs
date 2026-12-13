@@ -276,6 +276,10 @@ pub trait Blocks {
     fn brightness(&self, _pos: BlockPos) -> u8 {
         15
     }
+    /// The brighter of block light and skylight after time and weather.
+    fn ambient_brightness(&self, pos: BlockPos) -> u8 {
+        self.brightness(pos)
+    }
     fn block_entity_data(&self, _pos: BlockPos) -> Option<Box<Compound>> {
         None
     }
@@ -318,6 +322,10 @@ impl Blocks for World {
 
     fn brightness(&self, pos: BlockPos) -> u8 {
         World::brightness(self, pos)
+    }
+
+    fn ambient_brightness(&self, pos: BlockPos) -> u8 {
+        self.local_brightness(pos, self.sky_darken())
     }
 
     fn block_entity_data(&self, pos: BlockPos) -> Option<Box<Compound>> {
@@ -448,6 +456,10 @@ impl<'a> BlockWorld<'a> {
 
     pub fn brightness(&self, pos: BlockPos) -> u8 {
         self.world.brightness(pos)
+    }
+
+    pub fn ambient_brightness(&self, pos: BlockPos) -> u8 {
+        self.world.ambient_brightness(pos)
     }
 
     pub fn min_y(&self) -> i32 {

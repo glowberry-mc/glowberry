@@ -373,32 +373,62 @@ impl<'a, L: FeatureWorld> Growth<'a, L> {
             }
             std::mem::swap(&mut layer, &mut next);
         }
-        self.update_edges(&shape);
+        self.level.tree_edges(shape);
+    }
+}
+
+/// The blocks a tree wrote and the leaves it reached, as bits over its bounding box.
+pub struct TreeFootprint {
+    low: [i32; 3],
+    size: [i32; 3],
+    bits: Vec<u64>,
+}
+
+impl TreeFootprint {
+    fn new(low: [i32; 3], high: [i32; 3]) -> Self {
+        let size = [0, 1, 2].map(|i| (high[i] - low[i] + 1).max(0));
+        let count = size[0] as usize * size[1] as usize * size[2] as usize;
+        Self {
+            low,
+            size,
+            bits: vec![0; count.div_ceil(64)],
+        }
     }
 
-    /// Runs shape updates across the boundary of the placed tree in vanilla's
-    /// Z, Y, X axis order so adjacent plants and snowy soil stay consistent.
-    fn update_edges(&mut self, shape: &TreeFootprint) {
-        let [lx, ly, lz] = shape.low;
-        let [sx, sy, sz] = shape.size;
-        let visit = |this: &mut Self, a: [i32; 3], b: [i32; 3], dir: Direction| {
-            if !this.level.tree_edge(a, b, dir) {
-                this.refresh_edge(a, dir);
-                this.refresh_edge(b, dir.opposite());
-            }
-        };
+    fn index(&self, dx: i32, dy: i32, dz: i32) -> usize {
+        ((dx as usize * self.size[1] as usize) + dy as usize) * self.size[2] as usize + dz as usize
+    }
+
+    fn fill(&mut self, pos: [i32; 3]) {
+        let d = [0, 1, 2].map(|i| pos[i] - self.low[i]);
+        if (0..3).all(|i| (0..self.size[i]).contains(&d[i])) {
+            let idx = self.index(d[0], d[1], d[2]);
+            self.bits[idx / 64] |= 1 << (idx % 64);
+        }
+    }
+
+    fn get(&self, dx: i32, dy: i32, dz: i32) -> bool {
+        let idx = self.index(dx, dy, dz);
+        (self.bits[idx / 64] >> (idx % 64)) & 1 != 0
+    }
+
+    /// Visit exposed faces in vanilla's Z, Y, X axis order. Each call gets
+    /// the inside block, its outside neighbour and the direction towards it.
+    pub fn visit_edges(&self, mut visit: impl FnMut([i32; 3], [i32; 3], Direction)) {
+        let [lx, ly, lz] = self.low;
+        let [sx, sy, sz] = self.size;
         for dx in 0..sx {
             for dy in 0..sy {
                 for dz in 0..sz {
-                    if !shape.get(dx, dy, dz) {
+                    if !self.get(dx, dy, dz) {
                         continue;
                     }
                     let pos = [lx + dx, ly + dy, lz + dz];
-                    if dz == 0 || !shape.get(dx, dy, dz - 1) {
-                        visit(self, pos, [pos[0], pos[1], pos[2] - 1], Direction::North);
+                    if dz == 0 || !self.get(dx, dy, dz - 1) {
+                        visit(pos, [pos[0], pos[1], pos[2] - 1], Direction::North);
                     }
-                    if dz + 1 == sz || !shape.get(dx, dy, dz + 1) {
-                        visit(self, pos, [pos[0], pos[1], pos[2] + 1], Direction::South);
+                    if dz + 1 == sz || !self.get(dx, dy, dz + 1) {
+                        visit(pos, [pos[0], pos[1], pos[2] + 1], Direction::South);
                     }
                 }
             }
@@ -406,15 +436,15 @@ impl<'a, L: FeatureWorld> Growth<'a, L> {
         for dz in 0..sz {
             for dx in 0..sx {
                 for dy in 0..sy {
-                    if !shape.get(dx, dy, dz) {
+                    if !self.get(dx, dy, dz) {
                         continue;
                     }
                     let pos = [lx + dx, ly + dy, lz + dz];
-                    if dy == 0 || !shape.get(dx, dy - 1, dz) {
-                        visit(self, pos, [pos[0], pos[1] - 1, pos[2]], Direction::Down);
+                    if dy == 0 || !self.get(dx, dy - 1, dz) {
+                        visit(pos, [pos[0], pos[1] - 1, pos[2]], Direction::Down);
                     }
-                    if dy + 1 == sy || !shape.get(dx, dy + 1, dz) {
-                        visit(self, pos, [pos[0], pos[1] + 1, pos[2]], Direction::Up);
+                    if dy + 1 == sy || !self.get(dx, dy + 1, dz) {
+                        visit(pos, [pos[0], pos[1] + 1, pos[2]], Direction::Up);
                     }
                 }
             }
@@ -422,62 +452,68 @@ impl<'a, L: FeatureWorld> Growth<'a, L> {
         for dy in 0..sy {
             for dz in 0..sz {
                 for dx in 0..sx {
-                    if !shape.get(dx, dy, dz) {
+                    if !self.get(dx, dy, dz) {
                         continue;
                     }
                     let pos = [lx + dx, ly + dy, lz + dz];
-                    if dx == 0 || !shape.get(dx - 1, dy, dz) {
-                        visit(self, pos, [pos[0] - 1, pos[1], pos[2]], Direction::West);
+                    if dx == 0 || !self.get(dx - 1, dy, dz) {
+                        visit(pos, [pos[0] - 1, pos[1], pos[2]], Direction::West);
                     }
-                    if dx + 1 == sx || !shape.get(dx + 1, dy, dz) {
-                        visit(self, pos, [pos[0] + 1, pos[1], pos[2]], Direction::East);
+                    if dx + 1 == sx || !self.get(dx + 1, dy, dz) {
+                        visit(pos, [pos[0] + 1, pos[1], pos[2]], Direction::East);
                     }
                 }
             }
         }
     }
 
-    fn refresh_edge(&mut self, pos: [i32; 3], from: Direction) {
+    pub(crate) fn refresh(&self, level: &mut impl FeatureWorld) {
+        self.visit_edges(|a, b, dir| {
+            Self::refresh_edge(level, a, dir);
+            Self::refresh_edge(level, b, dir.opposite());
+        });
+    }
+
+    fn refresh_edge(level: &mut impl FeatureWorld, pos: [i32; 3], from: Direction) {
         use glowberry_data::block::{
             AIR, BROWN_MUSHROOM, COCOA, FERN, LAVA, MANGROVE_LEAVES, MANGROVE_PROPAGULE,
             MELON_STEM, PALE_HANGING_MOSS, PUMPKIN_STEM, RED_MUSHROOM, SHORT_GRASS,
             SWEET_BERRY_BUSH, VINE, WATER,
         };
         use glowberry_data::property::{self, TallHalf};
-        let state = self.get(pos);
+        let state = level.block(pos[0], pos[1], pos[2]);
         if state.data().is_air() {
             return;
         }
         let block = state.block();
         let [x, y, z] = pos;
         let [dx, dy, dz] = from.offset();
-        let neighbour = || self.get([x + dx, y + dy, z + dz]);
+        let neighbour = || level.block(x + dx, y + dy, z + dz);
         let updated = if let Some(distance) = state.get(property::DISTANCE)
             && state.get(property::PERSISTENT).is_some()
         {
             if !is_log(neighbour()) || distance != 1 {
-                self.level.schedule_block_tick(x, y, z, block);
+                level.schedule_block_tick(x, y, z, block);
             }
             if state.get(property::WATERLOGGED) == Some(true) {
-                self.level
-                    .schedule_fluid_tick(x, y, z, state.data().fluid.kind());
+                level.schedule_fluid_tick(x, y, z, state.data().fluid.kind());
             }
             state
         } else if block == WATER.block() || block == LAVA.block() {
             let fluid = state.data().fluid;
             if fluid.is_source() || neighbour().data().fluid.is_source() {
-                self.level.schedule_fluid_tick(x, y, z, fluid.kind());
+                level.schedule_fluid_tick(x, y, z, fluid.kind());
             }
             state
         } else if let Some(fence) = crate::block::fence_side(state, from, neighbour) {
             fence
         } else if block == VINE.block() {
-            update_vine(self.level, pos, state, from)
+            update_vine(level, pos, state, from)
         } else if [SHORT_GRASS, FERN, RED_MUSHROOM, BROWN_MUSHROOM]
             .iter()
             .any(|plant| block == plant.block())
         {
-            if crate::predicate::survives(state, self.level, pos) {
+            if crate::predicate::survives(state, level, pos) {
                 state
             } else {
                 AIR
@@ -485,27 +521,26 @@ impl<'a, L: FeatureWorld> Growth<'a, L> {
         } else if block == MANGROVE_PROPAGULE.block() {
             if state.get(property::HANGING) == Some(true) {
                 if from == Direction::Up
-                    && self.get([pos[0], pos[1] + 1, pos[2]]).block() != MANGROVE_LEAVES.block()
+                    && level.block(x, y + 1, z).block() != MANGROVE_LEAVES.block()
                 {
                     AIR
                 } else {
                     state
                 }
-            } else if from == Direction::Down && !crate::predicate::survives(state, self.level, pos)
-            {
+            } else if from == Direction::Down && !crate::predicate::survives(state, level, pos) {
                 AIR
             } else {
                 state
             }
         } else if block == PALE_HANGING_MOSS.block() {
             if from == Direction::Up {
-                let above = self.get([pos[0], pos[1] + 1, pos[2]]);
+                let above = level.block(x, y + 1, z);
                 let ok = above.block() == PALE_HANGING_MOSS.block()
                     || air_or_leaves(above) && !above.data().is_air()
                     || crate::block::supports_on(above, Direction::Down);
                 if ok { state } else { AIR }
             } else if from == Direction::Down {
-                let below = self.get([pos[0], pos[1] - 1, pos[2]]);
+                let below = level.block(x, y - 1, z);
                 let tip = below.block() != PALE_HANGING_MOSS.block();
                 state.with(property::TIP, tip).unwrap_or(state)
             } else {
@@ -520,7 +555,7 @@ impl<'a, L: FeatureWorld> Growth<'a, L> {
             };
             if from == facing {
                 let [dx, dy, dz] = facing.offset();
-                let support = self.get([pos[0] + dx, pos[1] + dy, pos[2] + dz]);
+                let support = level.block(x + dx, y + dy, z + dz);
                 if tags::JUNGLE_LOGS.contains(support.block().0) {
                     state
                 } else {
@@ -530,15 +565,15 @@ impl<'a, L: FeatureWorld> Growth<'a, L> {
                 state
             }
         } else if is_crop(state) && state.get(property::DOUBLE_BLOCK_HALF).is_none() {
-            let supported = tags::SUPPORTS_CROPS.contains(self.get([x, y - 1, z]).block().0);
+            let supported = tags::SUPPORTS_CROPS.contains(level.block(x, y - 1, z).block().0);
             let keeps_in_dark = block == MELON_STEM.block() || block == PUMPKIN_STEM.block();
-            if supported && (keeps_in_dark || self.level.light_level(pos) >= 8) {
+            if supported && (keeps_in_dark || level.light_level(pos) >= 8) {
                 state
             } else {
                 AIR
             }
         } else if [SHORT_GRASS.block(), FERN.block(), SWEET_BERRY_BUSH.block()].contains(&block) {
-            if crate::predicate::survives(state, self.level, pos) {
+            if crate::predicate::survives(state, level, pos) {
                 state
             } else {
                 AIR
@@ -546,7 +581,7 @@ impl<'a, L: FeatureWorld> Growth<'a, L> {
         } else if let Some(half) = state.get(property::DOUBLE_BLOCK_HALF) {
             match (half, from) {
                 (TallHalf::Lower, Direction::Up) => {
-                    let above = self.get([pos[0], pos[1] + 1, pos[2]]);
+                    let above = level.block(x, y + 1, z);
                     if above.block() == block
                         && above.get(property::DOUBLE_BLOCK_HALF) == Some(TallHalf::Upper)
                     {
@@ -556,7 +591,7 @@ impl<'a, L: FeatureWorld> Growth<'a, L> {
                     }
                 }
                 (TallHalf::Upper, Direction::Down) => {
-                    let below = self.get([pos[0], pos[1] - 1, pos[2]]);
+                    let below = level.block(x, y - 1, z);
                     if below.block() == block
                         && below.get(property::DOUBLE_BLOCK_HALF) == Some(TallHalf::Lower)
                     {
@@ -566,21 +601,21 @@ impl<'a, L: FeatureWorld> Growth<'a, L> {
                     }
                 }
                 (TallHalf::Lower, Direction::Down)
-                    if !crate::predicate::survives(state, self.level, pos) =>
+                    if !crate::predicate::survives(state, level, pos) =>
                 {
                     AIR
                 }
                 _ => state,
             }
         } else if from == Direction::Up && state.get(property::SNOWY).is_some() {
-            let above = self.get([pos[0], pos[1] + 1, pos[2]]);
+            let above = level.block(x, y + 1, z);
             let snowy = tags::SNOW.contains(above.block().0);
             state.with(property::SNOWY, snowy).unwrap_or(state)
         } else {
             return;
         };
         if updated != state {
-            self.level.set_block(pos[0], pos[1], pos[2], updated);
+            level.set_block(pos[0], pos[1], pos[2], updated);
         }
     }
 }
@@ -636,42 +671,6 @@ fn update_vine(
         return glowberry_data::block::AIR;
     }
     updated
-}
-
-/// The blocks a tree wrote and the leaves it reached, as bits over its bounding box.
-struct TreeFootprint {
-    low: [i32; 3],
-    size: [i32; 3],
-    bits: Vec<u64>,
-}
-
-impl TreeFootprint {
-    fn new(low: [i32; 3], high: [i32; 3]) -> Self {
-        let size = [0, 1, 2].map(|i| (high[i] - low[i] + 1).max(0));
-        let count = size[0] as usize * size[1] as usize * size[2] as usize;
-        Self {
-            low,
-            size,
-            bits: vec![0; count.div_ceil(64)],
-        }
-    }
-
-    fn index(&self, dx: i32, dy: i32, dz: i32) -> usize {
-        ((dx as usize * self.size[1] as usize) + dy as usize) * self.size[2] as usize + dz as usize
-    }
-
-    fn fill(&mut self, pos: [i32; 3]) {
-        let d = [0, 1, 2].map(|i| pos[i] - self.low[i]);
-        if (0..3).all(|i| (0..self.size[i]).contains(&d[i])) {
-            let idx = self.index(d[0], d[1], d[2]);
-            self.bits[idx / 64] |= 1 << (idx % 64);
-        }
-    }
-
-    fn get(&self, dx: i32, dy: i32, dz: i32) -> bool {
-        let idx = self.index(dx, dy, dz);
-        (self.bits[idx / 64] >> (idx % 64)) & 1 != 0
-    }
 }
 
 /// Down, up, north, south, west, east: the order vanilla visits them in.

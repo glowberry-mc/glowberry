@@ -39,7 +39,7 @@ fn square(origin: BlockPos) -> [BlockPos; 4] {
     ]
 }
 
-fn corner(level: &BlockWorld<'_>, pos: BlockPos, kind: BlockId) -> Option<BlockPos> {
+fn corner(pos: BlockPos, kind: BlockId, read: impl Fn(BlockPos) -> BlockState) -> Option<BlockPos> {
     [
         pos,
         offset(pos, 0, 0, -1),
@@ -47,24 +47,19 @@ fn corner(level: &BlockWorld<'_>, pos: BlockPos, kind: BlockId) -> Option<BlockP
         offset(pos, -1, 0, -1),
     ]
     .into_iter()
-    .find(|&origin| {
-        square(origin)
-            .iter()
-            .all(|&at| level.block(at).block() == kind)
-    })
+    .find(|&origin| square(origin).iter().all(|&at| read(at).block() == kind))
 }
 
-fn flowers(level: &BlockWorld<'_>, pos: BlockPos) -> bool {
-    (-2..=2).any(|x| {
-        (-2..=2).any(|z| (-1..=1).any(|y| tag!(FLOWERS, level.block(offset(pos, x, y, z)))))
-    })
+fn flowers(plot: &plot::Plot<'_, '_>, pos: BlockPos) -> bool {
+    (-2..=2)
+        .any(|x| (-2..=2).any(|z| (-1..=1).any(|y| tag!(FLOWERS, plot.read(offset(pos, x, y, z))))))
 }
 
 pub(super) fn tick(level: &mut BlockWorld<'_>, pos: BlockPos, plant: BlockState, rng: &mut Rng) {
     if plant.get(HANGING) == Some(true) {
         grow_one(level, pos, plant);
     } else if (plant.block() == block::MANGROVE_PROPAGULE.block()
-        || level.brightness(relative(pos, Direction::Up)) >= 9)
+        || level.ambient_brightness(relative(pos, Direction::Up)) >= 9)
         && rng.below(7) == 0
     {
         advance(level, pos, plant, rng.next_u64() as i64);
@@ -76,7 +71,7 @@ fn meal_chance(level: &BlockWorld<'_>, pos: BlockPos, plant: BlockState) -> Opti
     let kind = plant.block();
     match kind.name() {
         "minecraft:dark_oak_sapling" | "minecraft:pale_oak_sapling" => {
-            corner(level, pos, kind).map(|_| 0.45)
+            corner(pos, kind, |at| level.block(at)).map(|_| 0.45)
         }
         "minecraft:mangrove_leaves" => below(level, pos).data().is_air().then_some(1.0),
         "minecraft:mangrove_propagule" if plant.get(HANGING) == Some(true) => {
@@ -161,6 +156,7 @@ fn advance(level: &mut BlockWorld<'_>, pos: BlockPos, plant: BlockState, seed: i
         return;
     }
     let mut random = FeatureRandom::new(seed);
+    let plot = plot::Plot::new(level);
     let kind = plant.block();
     let f = features();
     // A single-entry pool still spends a draw. Spruce and jungle draw for
@@ -175,13 +171,13 @@ fn advance(level: &mut BlockWorld<'_>, pos: BlockPos, plant: BlockState, seed: i
         _ => None,
     };
     if let Some(feature) = large
-        && let Some(origin) = corner(level, pos, kind)
+        && let Some(origin) = corner(pos, kind, |at| plot.read(at))
     {
-        plot::grow(level, feature, &mut random, &square(origin));
+        plot.grow(feature, &mut random, &square(origin));
         return;
     }
     let feature = match kind.name() {
-        "minecraft:oak_sapling" => match (random.below(10) == 9, flowers(level, pos)) {
+        "minecraft:oak_sapling" => match (random.below(10) == 9, flowers(&plot, pos)) {
             (false, false) => &f.oak,
             (true, false) => &f.fancy_oak,
             (false, true) => &f.oak_bees_005,
@@ -195,9 +191,9 @@ fn advance(level: &mut BlockWorld<'_>, pos: BlockPos, plant: BlockState, seed: i
                 &f.tall_mangrove
             }
         }
-        "minecraft:birch_sapling" if flowers(level, pos) => pick(&[&f.birch_bees_005]),
+        "minecraft:birch_sapling" if flowers(&plot, pos) => pick(&[&f.birch_bees_005]),
         "minecraft:birch_sapling" => pick(&[&f.birch]),
-        "minecraft:cherry_sapling" if flowers(level, pos) => pick(&[&f.cherry_bees_005]),
+        "minecraft:cherry_sapling" if flowers(&plot, pos) => pick(&[&f.cherry_bees_005]),
         "minecraft:cherry_sapling" => pick(&[&f.cherry]),
         "minecraft:spruce_sapling" => pick(&[&f.spruce]),
         "minecraft:jungle_sapling" => pick(&[&f.jungle_tree_no_vine]),
@@ -209,7 +205,7 @@ fn advance(level: &mut BlockWorld<'_>, pos: BlockPos, plant: BlockState, seed: i
         "minecraft:warped_fungus" => &f.warped_fungus_planted,
         _ => return,
     };
-    plot::grow(level, feature, &mut random, &[pos]);
+    plot.grow(feature, &mut random, &[pos]);
 }
 
 /// A successful tick tries five steps, moving the starting point only

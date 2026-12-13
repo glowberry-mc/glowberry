@@ -243,6 +243,49 @@ fn dark_oak_needs_four_saplings_and_leaves_the_square_intact_when_blocked() {
 }
 
 #[test]
+fn a_lit_sapling_grows_at_midnight_and_conducts_power_through_the_trunk() {
+    use glowberry_data::property::{LIT, POWERED};
+
+    let (_dir, mut game) = farm();
+    game.world.set_day_time(18_000);
+    game.world.step_time_and_weather();
+    let at = |x, y| BlockPos::new(x, y, P.z);
+    let lamp = at(9, 80);
+    let repeater = block::REPEATER
+        .with(FACING, Direction::West)
+        .unwrap()
+        .with(POWERED, true)
+        .unwrap();
+    for (pos, block) in [
+        (at(7, 79), block::DIRT),
+        (at(8, 79), block::DIRT),
+        (at(6, 80), block::REDSTONE_BLOCK),
+        (at(7, 80), repeater),
+        (P, block::OAK_SAPLING),
+        (lamp, block::REDSTONE_LAMP),
+    ] {
+        game.world.set_block(pos, block);
+    }
+    game.world.tick();
+    assert_eq!(game.world.brightness(TOP), 15);
+    assert_eq!(game.world.ambient_brightness(TOP), 4);
+    for _ in 0..128 {
+        tick_soil(&mut game);
+    }
+    assert_eq!(game.world.block(P), block::OAK_SAPLING);
+    assert_eq!(game.world.block(lamp).get(LIT), Some(false));
+
+    edit(&mut game, at(14, 81), block::GLOWSTONE);
+    game.world.tick();
+    assert_eq!(game.world.ambient_brightness(TOP), 9);
+    for _ in 0..128 {
+        tick_soil(&mut game);
+    }
+    assert_eq!(game.world.block(P), block::OAK_LOG);
+    assert_eq!(game.world.block(lamp).get(LIT), Some(true));
+}
+
+#[test]
 fn a_canopy_waits_for_the_neighbouring_chunk() {
     use glowberry_data::property::STAGE;
 
@@ -260,6 +303,9 @@ fn a_canopy_waits_for_the_neighbouring_chunk() {
     }
     assert_eq!(game.world.block_revision(), before);
     load(&mut game, neighbour);
+    let trunk = BlockPos::new(31, 81, 8);
+    game.world.set_block(trunk, block::VOID_AIR);
+    assert_eq!(game.world.block(trunk), block::VOID_AIR);
     let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
     for _ in 0..16 {
         if level.block(pos) == block::BIRCH_LOG {
@@ -268,6 +314,7 @@ fn a_canopy_waits_for_the_neighbouring_chunk() {
         assert_eq!(click(&mut level, pos, &meal), UseResult::Consumed);
     }
     assert_eq!(level.block(pos), block::BIRCH_LOG);
+    assert_eq!(level.block(trunk), block::BIRCH_LOG);
     assert!(
         (82..=88)
             .any(|y| level.block(BlockPos::new(32, y, 8)).block() == block::BIRCH_LEAVES.block())
