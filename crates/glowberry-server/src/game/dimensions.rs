@@ -377,6 +377,9 @@ impl Game {
 
     pub(super) fn remove_player(&mut self, index: usize, was_sleeping: bool) -> Player {
         let player = self.players.remove(index);
+        self.world
+            .sign_editors
+            .retain(|_, (id, _)| *id != player.entity_id);
         self.views_changed = true;
         if player.game_mode != play::GameMode::Spectator {
             self.sleep_progress(was_sleeping);

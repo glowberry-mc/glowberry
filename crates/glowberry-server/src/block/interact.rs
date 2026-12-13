@@ -39,7 +39,11 @@ impl Actor<'_> {
     /// player's eyes: 4.5 blocks, or 5 in creative, with the extra block of
     /// slack vanilla's server allows.
     pub fn can_reach(&self, pos: BlockPos) -> bool {
-        let reach = if self.creative { 5.0 } else { 4.5 } + 1.0;
+        self.within_block_range(pos, 1.0)
+    }
+
+    pub(crate) fn within_block_range(&self, pos: BlockPos, slack: f64) -> bool {
+        let reach = if self.creative { 5.0 } else { 4.5 } + slack;
         let eye = self.eye_position();
         let min = [pos.x, pos.y, pos.z].map(f64::from);
         let distance_sq: f64 = (0..3)

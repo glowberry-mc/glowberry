@@ -387,6 +387,7 @@ impl Game {
                         self.spawn_block_drop(pos, stack);
                     }
                 }
+                Some(BlockEntityData::Lectern(desk)) => self.spawn_block_drop(pos, desk.book),
                 Some(BlockEntityData::Furnace(furnace)) => {
                     for stack in furnace.items {
                         self.spawn_block_drop(pos, stack);

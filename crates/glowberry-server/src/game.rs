@@ -104,6 +104,7 @@ mod stats;
 mod survival;
 mod tnt;
 mod villagers;
+mod writing;
 
 const WORLD_BORDER: f64 = 29_999_984.0;
 
@@ -1062,6 +1063,12 @@ impl Game {
         {
             return;
         }
+        if let ContainerKind::Lectern { pos, .. } = container.kind {
+            if button != 3 || player.game_mode.may_build() {
+                self.lectern_button(index, pos, button);
+            }
+            return;
+        }
         let enchanted_at = container.enchant(
             button as usize,
             &mut player.enchantment_seed,
@@ -1186,6 +1193,27 @@ impl Game {
     pub(super) fn open_menu(&mut self, index: usize, pos: BlockPos) {
         let state = self.world.block(pos);
         let name = state.block().name();
+        if name == "minecraft:lectern" {
+            if self
+                .world
+                .block_entity(pos)
+                .and_then(|be| be.lectern())
+                .is_none_or(|desk| desk.book.is_empty())
+            {
+                return;
+            }
+            self.close_open_container(index, false);
+            let player = &mut self.players[index];
+            player.next_container_id = player.next_container_id % 100 + 1;
+            player.open_container = Some(OpenContainer::open_lectern(
+                player.next_container_id,
+                pos,
+                &player.inventory,
+                &self.world,
+                &mut Player::sink(&player.out),
+            ));
+            return;
+        }
         if let Some(kind) = StationKind::at(name) {
             self.close_open_container(index, false);
             let player = &mut self.players[index];
@@ -1739,6 +1767,12 @@ impl Game {
                 }
                 self.throw_from_inventory(index);
             }
+            play::Serverbound::SignUpdate { pos, lines, front } => {
+                self.finish_sign(index, pos, front, *lines)
+            }
+            play::Serverbound::EditBook { slot, pages, title } => {
+                self.edit_book(index, slot, pages, title)
+            }
             play::Serverbound::RenameItem(name) => {
                 self.rename_item(index, &name);
             }
@@ -2041,6 +2075,7 @@ impl Game {
         let powder_bucket = item.item().name() == "minecraft:powder_snow_bucket";
         let mut placed = false;
         let mut shulker = None;
+        let mut placed_sign = None;
         let mut consumed = false;
         let mut pass = false;
         let mut wore_tool = false;
@@ -2050,6 +2085,13 @@ impl Game {
             let old = level.block(pos);
             let result = block::use_item_on(&mut level, &actor, item, packet.hand, hit, &obstacles);
             placed = result == UseResult::Placed;
+            if placed && item.item().name().ends_with("_sign") {
+                placed_sign = Some(if level.block(pos) != old {
+                    pos
+                } else {
+                    block::relative(pos, hit.face)
+                });
+            }
             if placed
                 && item.item().placed_block().and_then(StorageKind::for_block)
                     == Some(StorageKind::ShulkerBox)
@@ -2128,6 +2170,9 @@ impl Game {
             }
         }
         self.apply_effects(effects_out);
+        if let Some(pos) = placed_sign {
+            self.open_sign(index, pos, true);
+        }
         if pass {
             let slot = bows::hand_slot(&self.players[index], packet.hand);
             self.start_eating(index, packet.hand, slot);
@@ -2190,10 +2235,13 @@ impl Game {
                 };
                 if let [rel] = section[..] {
                     let at = block_at(rel);
-                    bodies.push(encode(&BlockUpdate {
-                        pos: at,
-                        state: self.world.block(at),
-                    }));
+                    let state = self.world.block(at);
+                    bodies.push(encode(&BlockUpdate { pos: at, state }));
+                    if glowberry_data::tags::block::ALL_SIGNS.contains(state.block().0)
+                        && let Some(update) = self.sign_packet(at)
+                    {
+                        bodies.push(update);
+                    }
                 } else {
                     let states: Vec<_> = section
                         .iter()
@@ -2203,6 +2251,13 @@ impl Game {
                         section: [pos.x, section_y, pos.z],
                         changes: &states,
                     }));
+                    for (rel, state) in states {
+                        if glowberry_data::tags::block::ALL_SIGNS.contains(state.block().0)
+                            && let Some(update) = self.sign_packet(block_at(rel))
+                        {
+                            bodies.push(update);
+                        }
+                    }
                 }
             }
             for viewer in viewers {
@@ -2357,6 +2412,19 @@ impl Game {
     /// have been installed.
     fn tick_dimension(&mut self) {
         self.install_entities();
+        for pos in std::mem::take(&mut self.world.pending_text) {
+            let Some(entity) = self.world.block_entity(pos) else {
+                continue;
+            };
+            let mut data = entity.data.clone();
+            commands::resolve_block(self, pos, &mut data);
+            if let (BlockEntityData::Sign(old), BlockEntityData::Sign(new)) = (&entity.data, &data)
+                && old.faces == new.faces
+            {
+                continue;
+            }
+            self.world.set_block_entity(pos, data);
+        }
         if self.dimension() == Dimension::Overworld {
             self.skip_night();
             let step = self.world.step_time_and_weather();
@@ -2414,6 +2482,7 @@ impl Game {
             }
         }
 
+        self.release_sign_editors();
         self.send_block_changes();
         // Validate and sync open containers before syncing player inventories.
         for i in 0..self.players.len() {
@@ -2635,6 +2704,8 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
             | Effect::PrimeTnt { .. }
             | Effect::Dispense { .. }
             | Effect::OpenMenu { .. }
+            | Effect::PutBook { .. }
+            | Effect::UseSign { .. }
             | Effect::UseRespawnBlock { .. }
             | Effect::ChangeHeldItem { .. } => {
                 continue;
@@ -2672,6 +2743,7 @@ fn is_placement_attempt(item: &ItemStack) -> bool {
 #[cfg(test)]
 mod tests {
     mod workstations;
+    mod writing;
     use super::*;
     use crate::net::{OutboundReceiver, play_channel};
     use entity_chunks::tests::{TestWorld, open_game};

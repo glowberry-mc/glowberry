@@ -25,3 +25,5 @@ again.
   its GPL-licensed dependency.
 - `0008-read-workstation-components.patch` reads armour trim materials, trim
   patterns and banner patterns as registry holders.
+- `0009-send-sign-side-after-lines.patch` puts the sign side after the four
+  lines in the serverbound edit packet.

@@ -529,6 +529,7 @@ impl Game {
                     self.spawn_block_drop(pos, stack);
                 }
             }
+            BlockEntityData::Lectern(desk) => self.spawn_block_drop(pos, desk.book),
             BlockEntityData::Furnace(mut furnace) => {
                 for stack in std::mem::take(&mut furnace.items) {
                     self.spawn_block_drop(pos, stack);
@@ -797,6 +798,26 @@ impl Game {
                     if let Some(index) = self.players.iter().position(|p| p.entity_id == entity_id)
                     {
                         self.use_respawn_block(index, pos);
+                    }
+                }
+                block::Effect::UseSign {
+                    entity_id,
+                    pos,
+                    hand,
+                } => {
+                    if let Some(index) = self.players.iter().position(|p| p.entity_id == entity_id)
+                    {
+                        self.use_sign(index, pos, hand);
+                    }
+                }
+                block::Effect::PutBook {
+                    entity_id,
+                    pos,
+                    hand,
+                } => {
+                    if let Some(index) = self.players.iter().position(|p| p.entity_id == entity_id)
+                    {
+                        self.put_book(index, pos, hand);
                     }
                 }
                 block::Effect::OpenMenu { entity_id, pos } => {

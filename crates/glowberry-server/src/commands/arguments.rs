@@ -433,6 +433,30 @@ impl Selector {
         )
     }
 
+    /// Explicit selector coordinates override the sign's position one axis at a time.
+    pub fn set_origin(&mut self, position: [f64; 3]) {
+        if let Self::Query(query) = self {
+            for (axis, fallback) in query.origin.iter_mut().zip(position) {
+                axis.get_or_insert(fallback);
+            }
+        }
+    }
+
+    pub fn select_from_block(&self, game: &Game, origin: [f64; 3]) -> Vec<Target> {
+        let Self::Query(query) = self else {
+            return Vec::new();
+        };
+        query.select(
+            None,
+            origin,
+            game.players.iter().map(|p| (Target::Player(p.conn), p)),
+            game.entities
+                .all_slots()
+                .filter(|&slot| !game.entities.removed(slot))
+                .map(|slot| (Target::Entity(game.dimension(), slot), &game.entities, slot)),
+        )
+    }
+
     pub fn select_entities(&self, game: &Game, source: usize) -> Vec<Target> {
         // An explicit origin or distance (even 0..) limits the search to this dimension.
         let local = matches!(self, Self::Query(q) if q.source_only || q.distance.is_some()
@@ -475,7 +499,9 @@ impl Selector {
                 })
                 .into_iter()
                 .collect(),
-            Self::Query(query) => query.select(source, players, entities),
+            Self::Query(query) => {
+                query.select(Some(source.conn), source.position, players, entities)
+            }
         }
     }
 }
@@ -643,12 +669,12 @@ impl Query {
 
     fn select<'a, T>(
         &self,
-        source: &Player,
+        source: Option<ConnId>,
+        position: [f64; 3],
         players: impl Iterator<Item = (T, &'a Player)>,
         entities: impl Iterator<Item = (T, &'a Entities, Slot)>,
     ) -> Vec<T> {
-        let origin: [f64; 3] =
-            std::array::from_fn(|i| self.origin[i].unwrap_or(source.position[i]));
+        let origin: [f64; 3] = std::array::from_fn(|i| self.origin[i].unwrap_or(position[i]));
         let distance = |position: [f64; 3]| {
             position
                 .into_iter()
@@ -661,7 +687,7 @@ impl Query {
         let matches_type = |kind: &str| self.types.iter().all(|filter| filter.matches(kind));
         let mut candidates: Vec<_> = players
             .filter_map(|(target, player)| {
-                if self.source_only && player.conn != source.conn
+                if self.source_only && Some(player.conn) != source
                     || self.alive_only && player.vitals.is_dead()
                 {
                     return None;

@@ -233,7 +233,7 @@ jobs:
           - villager-breed end gravity craft timber slime
           - fortress skeleton end-eye villager breed path
           - spawning piglin hopper zombie creeper mob bucket sleep
-          - enderman nether survival walk-seed-42 plants strider recipe workstations
+          - enderman nether survival walk-seed-42 plants strider recipe workstations signs
           - smelt spider redstone walk-flat ghast cauldron farm growth trees spread natural
     steps:
       - uses: actions/checkout@v4

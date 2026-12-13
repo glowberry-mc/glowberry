@@ -26,6 +26,7 @@
 //! With `--zombie` it checks pursuit, melee, experience and daylight burning.
 //! With `--creeper` it checks swelling, blast damage, the crater and defusing.
 //! With `--skeleton` it takes an arrow hit and kills a skeleton with a bow.
+//! With `--signs` it writes both sides of a sign and reads a signed book on a lectern.
 //! With `--workstations` it cuts stone, upgrades a sword, trims armour and patterns a banner.
 //! With `--enchant` it checks enchanting, anvil repair, effects and mining speed.
 //! With `--redstone` it checks a lever circuit, a repeater clock, a sticky
@@ -75,8 +76,8 @@ mod nether;
 mod piglin;
 mod plants;
 mod recipe;
-mod timber;
 mod redstone;
+mod signs;
 mod skeleton;
 mod sleep;
 mod slime;
@@ -84,6 +85,7 @@ mod spawning;
 mod spider;
 mod strider;
 mod suffocate;
+mod timber;
 mod villager;
 mod villager_breed;
 mod workstations;
@@ -131,6 +133,7 @@ async fn main() -> AppExit {
             "--natural" => state.farm = Some(farm::Mode::Natural),
             "--gravity" => state.gravity = true,
             "--suffocate" => state.suffocate = true,
+            "--signs" => state.signs = Some(Default::default()),
             "--redstone" => state.redstone = true,
             "--mob" => state.mob = true,
             "--breed" => state.breed = true,
@@ -199,6 +202,7 @@ pub struct State {
     suffocate: bool,
     suffocate_hits: suffocate::Hits,
     redstone: bool,
+    signs: Option<signs::Wire>,
     mob: bool,
     breed: bool,
     path: bool,
@@ -321,6 +325,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.mob {
         return mob(bot, event).await;
+    }
+    if let Some(wire) = state.signs {
+        return signs::handle(bot, event, wire).await;
     }
     if state.redstone {
         return redstone::handle(bot, event).await;

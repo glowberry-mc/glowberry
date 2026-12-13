@@ -815,3 +815,31 @@ case anchor_charges 264 26 -1 1
 17 4 0 4 respawn_anchor[charges=2]
 20 4 0 4 respawn_anchor[charges=1]
 23 4 0 4 respawn_anchor[charges=0]
+
+case lectern_pages 272 35 -2 1
+0 0 -2 0 15 -2 15 stone
+0 0 -1 0 15 -1 15 stone
+0 4 0 4 lectern
+0 5 0 4 comparator[facing=west]
+0 place 6 0 4 redstone_wire
+0 place 4 0 5 redstone_wire
+0 3 -1 4 air
+0 place 3 -1 4 redstone_wire
+1 book 4 0 4 4
+5 button 4 0 4 2
+9 button 4 0 4 2
+13 button 4 0 4 103
+16 button 4 0 4 2
+19 button 4 0 4 1
+20 button 4 0 4 100
+24 button 4 0 4 3
+28 book 4 0 4 1
+32 button 4 0 4 3
+
+case lectern_interrupt 280 10 -1 1
+0 0 -1 0 15 -1 15 stone
+0 4 0 4 lectern
+0 place 4 0 5 redstone_wire
+1 book 4 0 4 3
+4 button 4 0 4 2
+5 button 4 0 4 3

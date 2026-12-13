@@ -27,6 +27,25 @@ trace recorded from it, to run a few cases, and `GLOWBERRY_REDSTONE_ACTUAL` to a
 scratch file to keep Glowberry's trace for a diff. Keep traces and test worlds outside the
 repository.
 
+## Lecterns
+
+`book x y z pages` inserts a book and quill with the given number of pages.
+`button x y z id` uses a lectern menu button. Buttons 1 and 2 go back and
+forward, 3 takes the book and 100 plus a zero-based page number jumps to it.
+`lectern_pages` measures the comparator and dust beside and below the lectern,
+including an unchanged page, consecutive turns and a single-page book.
+`lectern_interrupt` takes a book during the pulse.
+
+To replay just those circuits, run the following from the repository root.
+
+```sh
+work="$(mktemp -d)"
+awk '/^case / {keep=$2 ~ /^lectern_/} keep' tools/redstone-probe/layouts.txt > "$work/layouts.txt"
+tools/redstone-probe/run.sh "$work" "$work/layouts.txt"
+GLOWBERRY_REDSTONE_LAYOUTS="$work/layouts.txt" GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
+  cargo test -p glowberry-server matches_vanilla_redstone_traces
+```
+
 ## Respawn anchors
 
 The `anchor_charges` layout takes an anchor from zero charges to four and
