@@ -1108,36 +1108,73 @@ impl Geode {
         let mut crystal_hosts = Vec::new();
         let lo = self.min_gen_offset.min(self.max_gen_offset);
         let hi = self.min_gen_offset.max(self.max_gen_offset);
-        // Each `Gradient3::sample` is bounded by 2.0, so `GeodeNoise::sample` is
-        // bounded by `4.0 * (5/6) < 3.35`. Skipping voxels that cannot reach
-        // `outer_limit` even under the maximum possible noise bump avoids
-        // >90% of `GeodeNoise::sample` calls while preserving exact sum order.
-        let max_bump_total = 3.35 * self.noise_multiplier.abs() * (centres.len() as f64) + 1.0e-9;
-        let can_prune = centres.len() <= 8;
+        // Each 3D Perlin `Gradient3::sample` is bounded by ~1.037 (< 1.05), so
+        // `GeodeNoise::sample` is bounded by `2.0 * 1.05 * (5/6) = 1.75`.
+        // Skip the two-pass check when even the farthest corner of `[lo..=hi]^3`
+        // could reach `outer_limit` under that bound.
+        let max_bump_total = 1.75 * self.noise_multiplier.abs() * (centres.len() as f64) + 1.0e-9;
+        let can_prune = centres.len() <= 8 && {
+            let min_corner_field: f64 = centres
+                .iter()
+                .map(|&(centre, spread)| {
+                    let mut d2 = f64::from(spread);
+                    for axis in 0..3 {
+                        let a = f64::from(origin[axis] + lo - centre[axis]).abs();
+                        let b = f64::from(origin[axis] + hi - centre[axis]).abs();
+                        let m = a.max(b);
+                        d2 += m * m;
+                    }
+                    inv_sqrt(d2)
+                })
+                .sum();
+            min_corner_field + max_bump_total < outer_limit
+        };
         let mut terms = [0.0f64; 8];
+        let mut dy_dz_sq = [0.0f64; 8];
+        let use_stack = centres.len() <= 8;
 
         for dz in lo..=hi {
+            let wz = origin[2] + dz;
             for dy in lo..=hi {
+                let wy = origin[1] + dy;
+                let mut noise_row = noise.row(wy, wz);
+                if use_stack {
+                    for (slot, &(centre, spread)) in dy_dz_sq.iter_mut().zip(&centres) {
+                        let dy_c = f64::from(wy - centre[1]);
+                        let dz_c = f64::from(wz - centre[2]);
+                        *slot = dy_c * dy_c + dz_c * dz_c + f64::from(spread);
+                    }
+                }
                 for dx in lo..=hi {
-                    let pos = [origin[0] + dx, origin[1] + dy, origin[2] + dz];
+                    let wx = origin[0] + dx;
+                    let pos = [wx, wy, wz];
                     let (bump, shell_field) = if can_prune {
                         let mut base_field = 0.0;
-                        for (slot, &(centre, spread)) in terms.iter_mut().zip(&centres) {
-                            let term = inv_sqrt(dist_sq(pos, centre) + f64::from(spread));
-                            *slot = term;
+                        for (i, &(centre, _)) in centres.iter().enumerate() {
+                            let dx_c = f64::from(wx - centre[0]);
+                            let term = inv_sqrt(dx_c * dx_c + dy_dz_sq[i]);
+                            terms[i] = term;
                             base_field += term;
                         }
                         if base_field + max_bump_total < outer_limit {
                             continue;
                         }
-                        let bump = noise.sample(pos[0], pos[1], pos[2]) * self.noise_multiplier;
+                        let bump = noise_row.sample_x(wx) * self.noise_multiplier;
                         let mut shell_field = 0.0;
                         for &term in &terms[..centres.len()] {
                             shell_field += term + bump;
                         }
                         (bump, shell_field)
+                    } else if use_stack {
+                        let bump = noise_row.sample_x(wx) * self.noise_multiplier;
+                        let mut shell_field = 0.0;
+                        for (i, &(centre, _)) in centres.iter().enumerate() {
+                            let dx_c = f64::from(wx - centre[0]);
+                            shell_field += inv_sqrt(dx_c * dx_c + dy_dz_sq[i]) + bump;
+                        }
+                        (bump, shell_field)
                     } else {
-                        let bump = noise.sample(pos[0], pos[1], pos[2]) * self.noise_multiplier;
+                        let bump = noise_row.sample_x(wx) * self.noise_multiplier;
                         let mut shell_field = 0.0;
                         for &(centre, spread) in &centres {
                             shell_field +=
@@ -1263,31 +1300,156 @@ impl GeodeNoise {
         Self { first, second }
     }
 
+    const FREQ: f64 = 1.0 / 16.0;
+    const STRETCH: f64 = 1.018_126_888_217_522_7;
+    const VALUE_FACTOR: f32 = (5.0_f64 / 6.0_f64) as f32;
+
+    fn row(&self, y: i32, z: i32) -> GeodeNoiseRow<'_> {
+        let (fy, fz) = (f64::from(y), f64::from(z));
+        GeodeNoiseRow {
+            first: self.first.row(wrap(fy * Self::FREQ), wrap(fz * Self::FREQ)),
+            second: self.second.row(
+                wrap(fy * Self::STRETCH * Self::FREQ),
+                wrap(fz * Self::STRETCH * Self::FREQ),
+            ),
+        }
+    }
+
+    #[cfg(test)]
     fn sample(&self, x: i32, y: i32, z: i32) -> f64 {
-        const FREQ: f64 = 1.0 / 16.0;
-        const STRETCH: f64 = 1.018_126_888_217_522_7;
-        const VALUE_FACTOR: f32 = (5.0_f64 / 6.0_f64) as f32;
         let (fx, fy, fz) = (f64::from(x), f64::from(y), f64::from(z));
-        let a = self
-            .first
-            .sample(wrap(fx * FREQ), wrap(fy * FREQ), wrap(fz * FREQ));
-        let b = self.second.sample(
-            wrap(fx * STRETCH * FREQ),
-            wrap(fy * STRETCH * FREQ),
-            wrap(fz * STRETCH * FREQ),
+        let a = self.first.sample(
+            wrap(fx * Self::FREQ),
+            wrap(fy * Self::FREQ),
+            wrap(fz * Self::FREQ),
         );
-        f64::from((a + b) * VALUE_FACTOR)
+        let b = self.second.sample(
+            wrap(fx * Self::STRETCH * Self::FREQ),
+            wrap(fy * Self::STRETCH * Self::FREQ),
+            wrap(fz * Self::STRETCH * Self::FREQ),
+        );
+        f64::from((a + b) * Self::VALUE_FACTOR)
     }
 }
 
+/// Row-hoisted [`GeodeNoise`] evaluator for fixed `(y, z)` and varying `x`.
+struct GeodeNoiseRow<'a> {
+    first: Gradient3Row<'a>,
+    second: Gradient3Row<'a>,
+}
+
+impl GeodeNoiseRow<'_> {
+    #[inline]
+    fn sample_x(&mut self, x: i32) -> f64 {
+        let fx = f64::from(x);
+        let a = self.first.sample_x(wrap(fx * GeodeNoise::FREQ));
+        let b = self
+            .second
+            .sample_x(wrap(fx * GeodeNoise::STRETCH * GeodeNoise::FREQ));
+        f64::from((a + b) * GeodeNoise::VALUE_FACTOR)
+    }
+}
+
+#[inline]
 fn wrap(v: f64) -> f64 {
     const PERIOD: f64 = 33_554_432.0;
+    const HALF: f64 = PERIOD * 0.5;
+    if (-HALF..HALF).contains(&v) {
+        return v;
+    }
     v - (v / PERIOD + 0.5).floor() * PERIOD
+}
+
+#[inline]
+fn fade(t: f32) -> f32 {
+    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+}
+
+#[inline]
+fn lerp(t: f32, a: f32, b: f32) -> f32 {
+    a + t * (b - a)
 }
 
 struct Gradient3 {
     offset: [f64; 3],
     perm: [u8; 256],
+}
+
+/// Row-hoisted [`Gradient3`] evaluator caching `y`/`z` hashes, fades and
+/// per-cell `(gx, gy*dy, gz*dz)` across consecutive `x` inside each 16-block cell.
+struct Gradient3Row<'a> {
+    grad: &'a Gradient3,
+    iy: i32,
+    iz: i32,
+    ty: f32,
+    tz: f32,
+    v: f32,
+    w: f32,
+    cell_ix: i32,
+    gx: [f32; 8],
+    gy_dy: [f32; 8],
+    gz_dz: [f32; 8],
+}
+
+impl Gradient3Row<'_> {
+    #[inline]
+    fn sample_x(&mut self, x: f64) -> f32 {
+        let x = x + self.grad.offset[0];
+        let fx = x.floor();
+        let ix = fx as i32;
+        let tx = (x - fx) as f32;
+        if ix != self.cell_ix {
+            self.load_cell(ix);
+        }
+        let tx1 = tx - 1.0;
+        let d000 = self.gx[0] * tx + self.gy_dy[0] + self.gz_dz[0];
+        let d100 = self.gx[1] * tx1 + self.gy_dy[1] + self.gz_dz[1];
+        let d010 = self.gx[2] * tx + self.gy_dy[2] + self.gz_dz[2];
+        let d110 = self.gx[3] * tx1 + self.gy_dy[3] + self.gz_dz[3];
+        let d001 = self.gx[4] * tx + self.gy_dy[4] + self.gz_dz[4];
+        let d101 = self.gx[5] * tx1 + self.gy_dy[5] + self.gz_dz[5];
+        let d011 = self.gx[6] * tx + self.gy_dy[6] + self.gz_dz[6];
+        let d111 = self.gx[7] * tx1 + self.gy_dy[7] + self.gz_dz[7];
+        let u = fade(tx);
+        lerp(
+            self.w,
+            lerp(self.v, lerp(u, d000, d100), lerp(u, d010, d110)),
+            lerp(self.v, lerp(u, d001, d101), lerp(u, d011, d111)),
+        )
+    }
+
+    #[cold]
+    fn load_cell(&mut self, ix: i32) {
+        self.cell_ix = ix;
+        let a = self.grad.hash(ix);
+        let b = self.grad.hash(ix + 1);
+        let aa = self.grad.hash(a + self.iy);
+        let ab = self.grad.hash(a + self.iy + 1);
+        let ba = self.grad.hash(b + self.iy);
+        let bb = self.grad.hash(b + self.iy + 1);
+        let hashes = [
+            self.grad.hash(aa + self.iz),
+            self.grad.hash(ba + self.iz),
+            self.grad.hash(ab + self.iz),
+            self.grad.hash(bb + self.iz),
+            self.grad.hash(aa + self.iz + 1),
+            self.grad.hash(ba + self.iz + 1),
+            self.grad.hash(ab + self.iz + 1),
+            self.grad.hash(bb + self.iz + 1),
+        ];
+        let ty = self.ty;
+        let ty1 = ty - 1.0;
+        let tz = self.tz;
+        let tz1 = tz - 1.0;
+        let dys = [ty, ty, ty1, ty1, ty, ty, ty1, ty1];
+        let dzs = [tz, tz, tz, tz, tz1, tz1, tz1, tz1];
+        for i in 0..8 {
+            let [gx, gy, gz] = GRADIENTS_3D[(hashes[i] & 15) as usize];
+            self.gx[i] = f32::from(gx);
+            self.gy_dy[i] = f32::from(gy) * dys[i];
+            self.gz_dz[i] = f32::from(gz) * dzs[i];
+        }
+    }
 }
 
 const GRADIENTS_3D: [[i8; 3]; 16] = [
@@ -1329,6 +1491,27 @@ impl Gradient3 {
         i32::from(self.perm[(i & 255) as usize])
     }
 
+    fn row(&self, y: f64, z: f64) -> Gradient3Row<'_> {
+        let (y, z) = (y + self.offset[1], z + self.offset[2]);
+        let (fy, fz) = (y.floor(), z.floor());
+        let (iy, iz) = (fy as i32, fz as i32);
+        let (ty, tz) = ((y - fy) as f32, (z - fz) as f32);
+        Gradient3Row {
+            grad: self,
+            iy,
+            iz,
+            ty,
+            tz,
+            v: fade(ty),
+            w: fade(tz),
+            cell_ix: i32::MIN,
+            gx: [0.0; 8],
+            gy_dy: [0.0; 8],
+            gz_dz: [0.0; 8],
+        }
+    }
+
+    #[cfg(test)]
     fn sample(&self, x: f64, y: f64, z: f64) -> f32 {
         let (x, y, z) = (x + self.offset[0], y + self.offset[1], z + self.offset[2]);
         let (fx, fy, fz) = (x.floor(), y.floor(), z.floor());
@@ -1355,13 +1538,38 @@ impl Gradient3 {
         let d011 = dot(self.hash(ab + iz + 1), tx, ty - 1.0, tz - 1.0);
         let d111 = dot(self.hash(bb + iz + 1), tx - 1.0, ty - 1.0, tz - 1.0);
 
-        let fade = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-        let lerp = |t: f32, a: f32, b: f32| a + t * (b - a);
         let (u, v, w) = (fade(tx), fade(ty), fade(tz));
         lerp(
             w,
             lerp(v, lerp(u, d000, d100), lerp(u, d010, d110)),
             lerp(v, lerp(u, d001, d101), lerp(u, d011, d111)),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn geode_noise_row_matches_point_sample_bit_for_bit() {
+        let noise = GeodeNoise::new(42);
+        for &origin in &[
+            [0, 0, 0],
+            [-5000, -40, 12345],
+            [536_870_900, 10, -536_870_900],
+        ] {
+            for dz in -16..=16 {
+                for dy in (-16..=16).step_by(5) {
+                    let mut row = noise.row(origin[1] + dy, origin[2] + dz);
+                    for dx in -16..=16 {
+                        let got = row.sample_x(origin[0] + dx);
+                        let expected = noise.sample(origin[0] + dx, origin[1] + dy, origin[2] + dz);
+                        assert_eq!(got.to_bits(), expected.to_bits());
+                        assert!(got.abs() <= 1.75, "geode noise exceeded bound: {got}");
+                    }
+                }
+            }
+        }
     }
 }
