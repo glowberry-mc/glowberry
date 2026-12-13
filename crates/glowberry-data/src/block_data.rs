@@ -164,6 +164,25 @@ impl ItemId {
         Some(ITEM_VILLAGER_FOOD[index].1)
     }
 
+    pub fn knockback_resistance(self) -> f32 {
+        ITEM_KNOCKBACK_RESISTANCE
+            .iter()
+            .find(|(id, _)| *id == self.0)
+            .map_or(0., |(_, amount)| *amount)
+    }
+
+    pub fn blocking(self) -> Option<&'static Blocking> {
+        BLOCKING
+            .iter()
+            .find(|(id, _)| *id == self.0)
+            .map(|(_, data)| data)
+    }
+
+    pub fn spear(self) -> Option<&'static Spear> {
+        let index = SPEARS.binary_search_by_key(&self.0, |&(id, _)| id).ok()?;
+        Some(&SPEARS[index].1)
+    }
+
     /// Attack attributes with this item in the main hand.
     pub fn melee(self) -> MeleeData {
         ITEM_MELEE
@@ -173,7 +192,7 @@ impl ItemId {
                     damage: 1.0,
                     speed: 4.0,
                     durability: 0,
-                    piercing: false,
+                    disable_ticks: 0,
                 },
                 |index| ITEM_MELEE[index].1,
             )
@@ -398,7 +417,36 @@ pub struct MeleeData {
     pub damage: f64,
     pub speed: f64,
     pub durability: u8,
-    pub piercing: bool,
+    pub disable_ticks: u16,
+}
+
+#[derive(Debug)]
+pub struct Blocking {
+    pub delay: u16,
+    pub threshold: f32,
+    pub base: f32,
+    pub factor: f32,
+    pub sound: &'static str,
+    pub disabled_sound: &'static str,
+}
+
+#[derive(Debug)]
+pub struct Spear {
+    pub duration: i32,
+    pub min: f64,
+    pub max: f64,
+    pub creative: f64,
+    pub margin: f64,
+    pub delay: u16,
+    pub contact_cooldown: u16,
+    /// Each condition gives the last active tick and minimum speed in blocks per second.
+    pub damage: (u16, f64),
+    pub knockback: (u16, f64),
+    pub dismount: (u16, f64),
+    pub multiplier: f32,
+    pub jab_sound: &'static str,
+    pub charge_sound: &'static str,
+    pub hit_sound: &'static str,
 }
 
 #[derive(Debug)]

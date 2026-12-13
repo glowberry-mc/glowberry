@@ -59,6 +59,7 @@ mod bows;
 mod bubbles;
 mod buckets;
 mod cauldrons;
+mod combat;
 #[path = "commands/mod.rs"]
 mod commands;
 mod dimensions;
@@ -244,6 +245,7 @@ struct Game {
     player_entity_type: i32,
     chat_type: i32,
     commands: commands::Commands,
+    teams: Vec<combat::Team>,
     #[cfg(feature = "plugins")]
     plugins: Option<Box<plugins::Host>>,
     #[cfg(feature = "plugins")]
@@ -332,11 +334,12 @@ struct Player {
     experience: Experience,
     enchantment_seed: i32,
     orb_delay: u8,
+    combat: combat::Combat,
     last_attack: Option<u64>,
     attack_item: glowberry_data::ItemId,
     draw: Option<bows::Draw>,
     bobber: Option<std::num::NonZeroI32>,
-    sent_hands: [ItemStack; 2],
+    sent_equipment: [ItemStack; 6],
     sent_enchantment_attributes: [f32; 4],
     last_tick_position: [f64; 3],
     known_movement: [f64; 3],
@@ -607,6 +610,7 @@ impl Game {
             shared,
             world,
             players: Vec::new(),
+            teams: Vec::new(),
             views_changed: false,
             after_break: Vec::new(),
             parked: Vec::new(),
@@ -914,11 +918,12 @@ impl Game {
                 .map_or_else(Experience::default, |r| r.experience),
             enchantment_seed,
             orb_delay: 0,
+            combat: Default::default(),
             last_attack: None,
             attack_item: glowberry_data::ItemId(0),
             draw: None,
             bobber: None,
-            sent_hands: [ItemStack::EMPTY; 2],
+            sent_equipment: [ItemStack::EMPTY; 6],
             sent_enchantment_attributes: [0.0, 0.2, 0.0, 0.0],
             last_tick_position: position,
             known_movement: [0.0; 3],
@@ -1694,7 +1699,11 @@ impl Game {
             }
             play::Serverbound::PlayerAction(action) => self.player_action(index, action),
             play::Serverbound::UseItemOn(packet) => self.use_item_on(index, packet),
-            play::Serverbound::Attack(id) => self.attack_mob(index, id),
+            play::Serverbound::Attack(id) => self.attack(index, id),
+            play::Serverbound::Punch => {
+                player.last_attack = Some(self.ticks);
+                self.swing(index, Hand::Main);
+            }
             play::Serverbound::Interact {
                 entity_id,
                 hand,
@@ -1707,14 +1716,19 @@ impl Game {
             play::Serverbound::PickItemFromBlock(packet) => self.pick_block(index, packet),
             // Only players are entities so far, and nothing picks a player.
             play::Serverbound::PickItemFromEntity(_) => {}
-            play::Serverbound::PlayerInput(input) => player.sneaking = input.shift(),
+            play::Serverbound::PlayerInput(input) => {
+                player.sneaking = input.shift();
+                if player.sneaking && player.combat.mount.is_some() {
+                    self.dismount(index);
+                }
+            }
             play::Serverbound::PlayerAbilities { flying } => {
                 player.flying = flying && player.may_fly();
             }
             play::Serverbound::PlayerCommand(command) => match command {
                 play::PlayerCommand::LeaveBed => self.wake_player(index),
-                play::PlayerCommand::StartSprinting => player.sprinting = true,
-                play::PlayerCommand::StopSprinting => player.sprinting = false,
+                play::PlayerCommand::StartSprinting => self.set_sprinting(index, true),
+                play::PlayerCommand::StopSprinting => self.set_sprinting(index, false),
                 _ => {}
             },
             play::Serverbound::ClientCommand(play::ClientCommand::Respawn) => self.respawn(index),
@@ -1738,6 +1752,7 @@ impl Game {
         rotation: [f32; 2],
         relative: [bool; 5],
     ) {
+        self.dismount(index);
         if self.players[index].sleep.bed.is_some() {
             self.leave_bed(index);
             self.sleep_progress(true);
@@ -1812,6 +1827,7 @@ impl Game {
                 player.inventory.swap_hands();
                 self.cancel_bow(index);
             }
+            PlayerActionKind::Stab if !spectator => self.jab(index),
             PlayerActionKind::ReleaseUseItem if !spectator => self.release_bow(index),
             PlayerActionKind::CancelUseItem if !spectator => self.cancel_bow(index),
             _ => {}
@@ -2065,7 +2081,9 @@ impl Game {
             return;
         }
         let (from, was_on_ground) = (player.position, player.on_ground);
-        if let Some(position) = movement.position {
+        if let Some(position) = movement.position
+            && player.combat.mount.is_none()
+        {
             if position.iter().any(|v| !v.is_finite() || v.abs() > 3.0e7) {
                 let conn = player.conn;
                 self.leave(conn, Some("Invalid move player packet received"));
@@ -2094,13 +2112,19 @@ impl Game {
             player.yaw = yaw;
             player.pitch = pitch.clamp(-90.0, 90.0);
         }
-        player.on_ground = movement.on_ground;
         player.moved = true;
+        if player.combat.mount.is_some() {
+            return;
+        }
+        player.on_ground = movement.on_ground;
         if !player.vitals.is_dead() && player.game_mode != GameMode::Spectator {
             self.moved(index, from, was_on_ground);
         }
-        let player = &mut self.players[index];
+        self.update_view_center(index);
+    }
 
+    fn update_view_center(&mut self, index: usize) {
+        let player = &self.players[index];
         let center = ChunkPos::containing(player.position[0], player.position[2]);
         if center != player.view.center {
             let view = View {
@@ -2221,6 +2245,7 @@ impl Game {
             if self.players[i].credits_pending {
                 continue;
             }
+            self.tick_combat(i);
             self.tick_sleep(i);
             self.tick_digging(i);
             self.tick_player_suffocation(i);
@@ -2301,8 +2326,8 @@ impl Game {
             } else {
                 inventory.send_changes(&mut Player::sink(out));
             }
-            player.sync_vitals();
         }
+        self.finish_combat_tick();
     }
 
     /// The end of a dimension's tick: chunk sending, keep-alives, unloading

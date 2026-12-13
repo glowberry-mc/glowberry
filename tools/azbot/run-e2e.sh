@@ -21,7 +21,7 @@ level=flat
 structures=true
 args=("--$mode")
 case "$mode" in
-    sleep|throw|fish|storm) ;;
+    sleep|throw|fish|storm|combat) ;;
     walk-flat) args=() ;;
     walk-seed-42) level=normal; args=() ;;
     nether) level=normal; structures=false ;;
@@ -88,10 +88,12 @@ JSON
             sleep 1
         done
 
-        if [[ $mode == fish ]]; then
-            timeout 90 "$bot" observer "$address" --fish-watch > observer.log 2>&1 &
+        if [[ $mode == fish || $mode == combat ]]; then
+            local ready='Watching for a fishing line'
+            if [[ $mode == combat ]]; then ready='Ready for combat'; fi
+            timeout 90 "$bot" observer "$address" "--$mode-watch" > observer.log 2>&1 &
             observer=$!
-            until grep -Fq 'Watching for a fishing line' observer.log; do
+            until grep -Fq "$ready" observer.log; do
                 if ! kill -0 "$observer" 2>/dev/null; then
                     cat observer.log >&2
                     exit 1

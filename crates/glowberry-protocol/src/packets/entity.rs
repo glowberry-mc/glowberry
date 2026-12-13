@@ -261,10 +261,11 @@ impl Clientbound for Animate {
     }
 }
 
-/// `swing_animation`: the standard item interaction swing.
+/// `swing_animation`: a normal six tick swing or a weapon's stab.
 pub struct HandSwing {
     pub entity_id: i32,
     pub hand: Hand,
+    pub stab_ticks: Option<i32>,
 }
 
 impl Clientbound for HandSwing {
@@ -273,8 +274,8 @@ impl Clientbound for HandSwing {
     fn write(&self, out: &mut BytesMut) {
         out.put_varint(self.entity_id);
         out.put_varint(i32::from(self.hand == Hand::Off));
-        out.put_varint(1); // Whack
-        out.put_varint(6); // Duration in ticks
+        out.put_varint(if self.stab_ticks.is_some() { 2 } else { 1 });
+        out.put_varint(self.stab_ticks.unwrap_or(6));
     }
 }
 

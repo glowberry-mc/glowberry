@@ -183,7 +183,8 @@ mod tests {
             .unwrap();
         let id = game.entities.fireball(shot).id;
         game.players[0].tracking.insert(id);
-        game.attack_mob(0, id);
+        game.players[0].awaiting_teleport = None;
+        game.attack(0, id);
         assert_eq!(game.entities.fireball(shot).velocity[0], 1.0);
         let beside = block_at([10.5, 71.0, 8.5]);
         game.world.set_block(beside, block::NETHERRACK);

@@ -15,6 +15,21 @@ import java.util.function.Supplier;
 import com.mojang.authlib.GameProfile;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.ClientboundAnimatePacket;
+import net.minecraft.network.protocol.game.ClientboundBundlePacket;
+import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
+import net.minecraft.network.protocol.game.ClientboundCooldownPacket;
+import net.minecraft.network.protocol.game.ClientboundDamageEventPacket;
+import net.minecraft.network.protocol.game.ClientboundEntityEventPacket;
+import net.minecraft.network.protocol.game.ClientboundHurtAnimationPacket;
+import net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerCombatKillPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEquipmentPacket;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.network.protocol.game.ServerboundAttackPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.network.protocol.game.ClientboundMerchantOffersPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundSetHealthPacket;
@@ -27,6 +42,7 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.zombie.ZombifiedPiglin;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.KineticWeapon;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.item.alchemy.Potions;
@@ -147,6 +163,7 @@ public final class MobProbe {
             try (var file = new PrintWriter(Files.newBufferedWriter(Path.of("mobs.txt")))) {
                 dump = file;
                 switch (args[0]) {
+                    case "combat" -> combat(server.overworld());
                     case "flat" -> flat(server.overworld(), args);
                     case "normal" -> normal(server.overworld(), args);
                     case "survey" -> survey(server.overworld(), args);
@@ -241,6 +258,283 @@ public final class MobProbe {
         mob.setNoGravity(true);
         if (!world.addFreshEntity(mob)) throw new IllegalStateException("Could not add " + mob);
         return mob;
+    }
+
+    // One connection per player. Preserve packet order within each stream.
+    static class CombatClient extends Connection {
+        final List<String> events = new ArrayList<>();
+
+        CombatClient() { super(PacketFlow.SERVERBOUND); }
+        @Override public <T extends net.minecraft.network.PacketListener> void setupInboundProtocol(
+            net.minecraft.network.ProtocolInfo<T> protocol, T listener) {}
+        @Override public boolean isConnected() { return true; }
+        @Override public void flushChannel() {}
+        @Override public void send(net.minecraft.network.protocol.Packet<?> packet,
+                io.netty.channel.ChannelFutureListener listener, boolean flush) {
+            switch (packet) {
+                case ClientboundBundlePacket bundle -> bundle.subPackets().forEach(this::send);
+                case ClientboundSoundPacket p -> events.add(p.getSound().value().location().getPath());
+                case ClientboundSetEntityMotionPacket p -> events.add("motion:" + vector(p.movement()));
+                case ClientboundCooldownPacket p -> events.add("cooldown:" + p.duration());
+                case ClientboundHurtAnimationPacket p -> events.add("hurt:" + p.yaw());
+                case ClientboundDamageEventPacket p -> events.add("damage:" + p.sourceType().value().msgId());
+                case ClientboundEntityEventPacket p -> events.add("event:" + p.getEventId());
+                case ClientboundSetHealthPacket p -> events.add("hp:" + p.getHealth());
+                case ClientboundAnimatePacket p -> events.add("animate:" + p.getAction());
+                case ClientboundLevelParticlesPacket p -> events.add("particles:" + BuiltInRegistries.PARTICLE_TYPE.getKey(p.particle().getType()).getPath() + ":" + p.count());
+                case ClientboundSetEquipmentPacket p -> events.add("equip");
+                case ClientboundContainerSetSlotPacket p -> events.add("slot:" + p.getSlot());
+                case ClientboundPlayerCombatKillPacket p -> events.add("death:" + p.message().getString().replace(' ', '_'));
+                default -> {}
+            }
+        }
+
+        ServerPlayer join(ServerLevel level, String name) {
+            var profile = new GameProfile(UUID.randomUUID(), name);
+            var server = level.getServer();
+            var player = new ServerPlayer(server, level, profile, ClientInformation.createDefault());
+            server.getPlayerList().placeNewPlayer(this, player, CommonListenerCookie.createInitial(profile, false));
+            player.setGameMode(GameType.SURVIVAL);
+            player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+            return player;
+        }
+
+        String drain() {
+            String result = events.isEmpty() ? "-" : String.join("/", events);
+            events.clear();
+            return result;
+        }
+    }
+
+    static String vector(Vec3 v) {
+        return String.format(java.util.Locale.ROOT, "%.5f,%.5f,%.5f", v.x, v.y, v.z);
+    }
+
+    static void loadArena(ServerLevel world) throws Exception {
+        world.setChunkForced(0, 0, true);
+        var tasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
+        tasks.setAccessible(true);
+        var clock = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
+        clock.setAccessible(true);
+        var poll = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
+        poll.setAccessible(true);
+        long deadline = System.nanoTime() + 90_000_000_000L;
+        while (!world.areEntitiesActuallyLoadedAndTicking(new ChunkPos(0, 0))) {
+            tasks.invoke(world.getServer());
+            clock.setInt(world.getServer(), clock.getInt(world.getServer()) + 1);
+            for (int i = 0; i < 256 && (boolean)poll.invoke(world.getServer()); i++) {}
+            for (int task = 0; task < 64 && world.getChunkSource().pollTask(); task++) {}
+            world.tick(() -> true);
+            if (System.nanoTime() >= deadline) throw new IllegalStateException("Fixture chunk never started ticking");
+        }
+    }
+
+    static void combat(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        world.getGameRules().set(GameRules.NATURAL_HEALTH_REGENERATION, false, server);
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        loadArena(world);
+        var left = new CombatClient();
+        var right = new CombatClient();
+        var a = left.join(world, "Alice");
+        var b = right.join(world, "Bob");
+        a.setNoGravity(true);
+        b.setNoGravity(true);
+        b.getAttribute(Attributes.MAX_HEALTH).setBaseValue(100);
+        var team = world.getScoreboard().addPlayerTeam("test");
+        for (String name : List.of(
+                "sword", "moving", "sword9", "sword10", "sword11", "sword12", "weak", "repeat",
+                "sprint", "sprintWeak", "crit", "mob", "near", "far", "arrow", "arrowBlock", "arrowPvp",
+                "pvp", "friends", "team", "early", "front", "back", "side", "main", "broken", "axe",
+                "axeWeak", "fist", "armour", "armourSwap", "swap", "shieldAgain",
+                "jab", "jabPvp", "jabNear", "jabFar", "jabEdge", "jabClose", "jabWeak", "stabBlock", "spearMob",
+                "charge", "slow", "ride", "towards", "away", "glance", "fast", "rider", "barely", "lateral",
+                "chargeBlock", "chargePvp", "chargeLate", "charge14", "charge148", "charge149",
+                "charge238", "charge239", "chargeSlow", "chargeExact", "chargeHigh", "chargeMiddle",
+                "smash", "short", "mace5", "mace6", "heavy", "long", "air", "smashWeak", "smashBlock", "kill")) {
+            boolean spear = name.equals("spearMob") || name.startsWith("jab") || name.equals("stabBlock");
+            boolean kinetic = name.startsWith("charge") || List.of("slow", "ride", "towards", "away",
+                "glance", "fast", "rider", "barely", "lateral").contains(name);
+            boolean mace = name.startsWith("mace") || name.startsWith("smash") ||
+                List.of("short", "heavy", "long", "air").contains(name);
+            boolean block = name.endsWith("Block") || List.of("early", "front", "back", "side", "main",
+                "broken", "axe", "fist", "swap", "axeWeak", "shieldAgain").contains(name);
+            int recharge = name.matches("sword[0-9]+") ? Integer.parseInt(name.substring(5)) :
+                name.equals("weak") || name.endsWith("Weak") ? 0 : 80;
+            boolean allies = name.equals("friends") || name.equals("team");
+            world.getGameRules().set(GameRules.PVP, !name.equals("pvp") && !name.endsWith("Pvp"), server);
+            if (allies) {
+                team.setAllowFriendlyFire(name.equals("team"));
+                world.getScoreboard().addPlayerToTeam("Alice", team);
+                world.getScoreboard().addPlayerToTeam("Bob", team);
+            } else if (world.getScoreboard().getPlayersTeam("Alice") != null) {
+                world.getScoreboard().removePlayerFromTeam("Alice", team);
+                world.getScoreboard().removePlayerFromTeam("Bob", team);
+            }
+            double distance = switch (name) {
+                case "near" -> 6.29;
+                case "far" -> 6.31;
+                case "jabNear" -> 1.5;
+                case "jabFar" -> 5.0;
+                case "jabEdge" -> 4.8;
+                case "jabClose" -> 2.0;
+                default -> spear || kinetic ? 3.0 : 2.0;
+            };
+            var item = spear || kinetic ? Items.IRON_SPEAR : mace ? Items.MACE :
+                name.startsWith("axe") ? Items.IRON_AXE : name.equals("fist") ? Items.AIR : Items.IRON_SWORD;
+            a.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(item));
+            b.getCooldowns().removeCooldown(Identifier.parse("shield"));
+            b.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
+            b.setItemSlot(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
+            b.setItemSlot(EquipmentSlot.CHEST, ItemStack.EMPTY);
+            var shield = new ItemStack(Items.SHIELD);
+            if (name.equals("broken")) shield.setDamageValue(335);
+            boolean main = name.equals("main");
+            if (block) b.setItemSlot(main ? EquipmentSlot.MAINHAND : EquipmentSlot.OFFHAND, shield);
+            if (name.equals("armour")) b.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+            b.setHealth(name.equals("kill") ? 1 : mace || kinetic ? 100 : 20);
+            a.setHealth(20);
+            a.setOnGround(true);
+            b.setOnGround(true);
+            a.setSprinting(false);
+            a.setKnownMovement(Vec3.ZERO);
+            b.setKnownMovement(Vec3.ZERO);
+            for (int i = 0; i < 80; ++i) {
+                a.setPos(8, 100, 4);
+                a.setDeltaMovement(Vec3.ZERO);
+                b.setDeltaMovement(Vec3.ZERO);
+                b.setPos(8, 100, 4 + distance);
+                a.setYRot(0);
+                a.setXRot(0);
+                b.setYRot(name.equals("back") ? 0 : name.equals("side") ? 90 : 180);
+                a.tick();
+                b.tick();
+                a.doTick();
+                b.doTick();
+                if (block && i == (name.equals("early") ? 75 : 74)) b.startUsingItem(main ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND);
+                if (79 - i == recharge) a.resetAttackStrengthTicker();
+            }
+            if (name.equals("armourSwap")) b.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+            if (name.equals("swap")) b.setItemSlot(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
+            if (name.startsWith("sprint")) a.setSprinting(true);
+            if (name.equals("moving")) a.setKnownMovement(new Vec3(0, 0, 0.3));
+            var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 9, 100, 6);
+            if (name.equals("mob")) b.setPos(8, 100, 12);
+            if (name.equals("spearMob")) pig.setPos(8, 101, 8);
+            pig.setOnGround(true);
+            a.setDeltaMovement(Vec3.ZERO);
+            b.setDeltaMovement(Vec3.ZERO);
+            a.fallDistance = switch (name) {
+                case "mace5" -> 5;
+                case "mace6" -> 6;
+                case "short" -> 1.5;
+                case "crit" -> 1;
+                case "heavy" -> 8;
+                case "long" -> 13;
+                default -> mace ? 2 : 0;
+            };
+            a.setOnGround(a.fallDistance == 0);
+            b.setOnGround(!name.equals("air"));
+            // No entity tracker runs between cases to consume pending impulses.
+            a.syncVelocity = false;
+            b.syncVelocity = false;
+            left.drain();
+            right.drain();
+            if (name.equals("ride")) {
+                pig.setPos(8, 99, 4);
+                a.startRiding(pig, true, false);
+                pig.setDeltaMovement(0, 0, 0.6);
+                pig.setYRot(0);
+                pig.setYBodyRot(0);
+            }
+            if (name.equals("rider")) {
+                pig.setPos(8, 99, 7);
+                b.startRiding(pig, true, false);
+            }
+            dump.printf("setup %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s%n",
+                name, BuiltInRegistries.ITEM.getKey(item).getPath(), b.getZ(), b.getYRot(), b.getHealth(),
+                vector(pig.position()), a.fallDistance, vector(a.getKnownMovement()), a.isSprinting(),
+                b.onGround(), b.isUsingItem() ? b.getTicksUsingItem() : -1, main, shield.getDamageValue(),
+                name.equals("armour"), name.equals("armourSwap"), name.equals("swap"),
+                world.getGameRules().get(GameRules.PVP), allies, team.isAllowFriendlyFire(), recharge, a.isPassenger(), b.isPassenger());
+            if (kinetic) a.startUsingItem(InteractionHand.MAIN_HAND);
+            boolean repeat = name.equals("repeat") || name.equals("shieldAgain");
+            // The numbered cases bring Bob into reach for the first time
+            // on this tick. In chargeLate he stays in reach as Alice speeds up.
+            int begin = name.matches("charge[0-9]+") ? Integer.parseInt(name.substring(6)) : 0;
+            int end = begin > 0 ? begin + 1 : kinetic ? 28 : repeat ? 13 : name.equals("broken") ? 3 : 1;
+            for (int tick = 0; tick <= end; ++tick) {
+                float charge = a.getAttackStrengthScale(0.5f);
+                String action = "start";
+                Vec3 forward = Vec3.ZERO;
+                Vec3 target = Vec3.ZERO;
+                if (name.startsWith("arrow") && tick == 0) {
+                    action = "arrow";
+                    var arrow = EntityTypes.ARROW.create(world, EntitySpawnReason.COMMAND);
+                    arrow.setPos(8, 101, 5);
+                    arrow.setDeltaMovement(0, 0, 1);
+                    arrow.setOwner(a);
+                    b.hurtServer(world, world.damageSources().arrow(arrow, a), 6);
+                } else if (spear && tick == 0) {
+                    action = "jab";
+                    a.connection.handlePlayerAction(new ServerboundPlayerActionPacket(
+                        ServerboundPlayerActionPacket.Action.STAB, BlockPos.ZERO, net.minecraft.core.Direction.DOWN));
+                } else if (!kinetic && (tick == 0 || repeat && (tick == 1 || tick == 12))) {
+                    action = name.equals("mob") ? "mob" : "hit";
+                    a.connection.handleAttack(new ServerboundAttackPacket((name.equals("mob") ? pig : b).getId()));
+                } else if (tick > 0) {
+                    action = "tick";
+                    double speed = switch (name) {
+                        case "slow" -> 0.2;
+                        case "chargeExact" -> 0.23;
+                        case "chargeHigh" -> 1.0;
+                        case "chargeMiddle" -> 0.33;
+                        case "chargeSlow" -> 0.4;
+                        case "glance" -> 0.24;
+                        case "barely" -> 0.26;
+                        case "ride", "rider" -> 0.6;
+                        case "fast" -> 0.55;
+                        case "lateral", "towards" -> 0;
+                        case "chargeLate" -> tick < 14 ? 0 : 0.3;
+                        default -> 0.3;
+                    };
+                    if (kinetic) a.setKnownMovement(new Vec3(name.equals("lateral") ? 0.5 : 0, 0, speed));
+                    b.setKnownMovement(new Vec3(0, 0, name.equals("towards") ? -0.3 : name.equals("away") ? 0.2 : 0));
+                    if (kinetic) {
+                        a.setYRot(0);
+                        a.setXRot(0);
+                        forward = KineticWeapon.getMotion(a);
+                        target = KineticWeapon.getMotion(b);
+                        // Move the hit box independently of the reported velocity.
+                        b.setPos(8, 100, tick < begin ? 13 : 7);
+                        b.setDeltaMovement(Vec3.ZERO);
+                        b.setOnGround(!b.isPassenger());
+                        a.setPos(8, 100, 4);
+                    }
+
+                    server.getWorldData().overworldData().setGameTime(world.getGameTime() + 1);
+                    a.tick();
+                    b.tick();
+                    a.doTick();
+                    b.doTick();
+                }
+                dump.printf("%s %d %s %s %s %s %s %s %d %d %d %d %s %s %s %s %s %s %s %s %s %s %s %s %s %s%n",
+                    name, tick, charge, a.getAttackStrengthScale(0.5f), a.getHealth(), b.getHealth(),
+                    pig.getHealth(), a.fallDistance, a.getMainHandItem().getDamageValue(),
+                    b.getItemBySlot(main ? EquipmentSlot.MAINHAND : EquipmentSlot.OFFHAND).getDamageValue(),
+                    b.getItemBySlot(EquipmentSlot.CHEST).getDamageValue(), b.damageCooldownTime, b.isUsingItem(),
+                    b.getCooldowns().isOnCooldown(shield), a.isSprinting(), vector(a.getDeltaMovement()),
+                    vector(b.getDeltaMovement()), vector(pig.getDeltaMovement()), left.drain(), right.drain(), a.isPassenger(), b.isPassenger(),
+                    action, vector(forward), vector(target), b.getZ());
+            }
+            b.stopRiding();
+            a.stopRiding();
+            a.stopUsingItem();
+            b.stopUsingItem();
+            pig.discard();
+        }
+        server.getPlayerList().remove(a);
+        server.getPlayerList().remove(b);
     }
 
     static CompoundTag saveMob(ServerLevel world, Mob mob) {
@@ -1800,22 +2094,7 @@ public final class MobProbe {
     static void prepareImpacts(ServerLevel world) throws Exception {
         var server = world.getServer();
         server.setDifficulty(Difficulty.NORMAL, true);
-        world.setChunkForced(0, 0, true);
-        var tasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
-        tasks.setAccessible(true);
-        var clock = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
-        clock.setAccessible(true);
-        var poll = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
-        poll.setAccessible(true);
-        long deadline = System.nanoTime() + 90_000_000_000L;
-        while (!world.areEntitiesActuallyLoadedAndTicking(new ChunkPos(0, 0))) {
-            tasks.invoke(world.getServer());
-            clock.setInt(world.getServer(), clock.getInt(world.getServer()) + 1);
-            for (int i = 0; i < 256 && (boolean)poll.invoke(world.getServer()); i++) {}
-            for (int task = 0; task < 64 && world.getChunkSource().pollTask(); task++) {}
-            world.tick(() -> true);
-            if (System.nanoTime() >= deadline) throw new IllegalStateException("Fixture chunk never started ticking");
-        }
+        loadArena(world);
     }
 
     static void impacts(ServerLevel world, boolean spawns) throws Exception {

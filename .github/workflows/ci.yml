@@ -231,7 +231,7 @@ jobs:
         # on their measured times (about 85 seconds each).
         shard:
           - villager-breed end gravity craft special-crafting timber slime fire storm
-          - fortress skeleton end-eye villager breed path throw fish brew
+          - fortress skeleton end-eye villager breed path throw fish brew combat
           - spawning piglin hopper storage zombie creeper mob bucket sleep
           - enderman nether survival walk-seed-42 plants strider recipe workstations signs
           - smelt spider redstone walk-flat ghast cauldron farm growth trees spread natural

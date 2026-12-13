@@ -330,8 +330,12 @@ const OPERATIONS: [(&str, Operation, &str); 4] = [
         "chance",
     ),
 ];
-const VALUE_KINDS: [(&str, ValueKind); 11] = [
+const VALUE_KINDS: [(&str, ValueKind); 12] = [
     ("minecraft:damage", ValueKind::Damage),
+    (
+        "minecraft:smash_damage_per_fallen_block",
+        ValueKind::SmashDamage,
+    ),
     ("minecraft:knockback", ValueKind::Knockback),
     ("minecraft:damage_protection", ValueKind::Protection),
     (

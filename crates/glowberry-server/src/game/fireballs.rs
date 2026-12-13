@@ -540,7 +540,7 @@ impl Game {
             cause: shooter,
             direct: Some(id),
             direction: Some([velocity[0], velocity[2]]),
-            push: [0.0; 3],
+            ..HitSource::default()
         };
         match victim {
             Living::Mob(target) => {

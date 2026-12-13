@@ -21,11 +21,15 @@ use crate::{
     vitals::DamageKind,
 };
 
+type Contacts = smallvec::SmallVec<[(i32, u16); 4]>;
+
 pub(super) struct Draw {
-    hand: Hand,
-    slot: usize,
-    start: u64,
-    stack: ItemStack,
+    pub(super) hand: Hand,
+    pub(super) slot: usize,
+    pub(super) start: u64,
+    pub(super) stack: ItemStack,
+    /// Only allocated while a charging spear has recent contacts.
+    pub(super) contacts: Option<Box<Contacts>>,
     eat_ticks: Option<u16>,
 }
 
@@ -34,7 +38,7 @@ impl Draw {
         self.hand == Hand::Main
     }
 
-    fn still_held(&self, player: &Player) -> bool {
+    pub(super) fn still_held(&self, player: &Player) -> bool {
         player.game_mode != GameMode::Spectator
             && !player.vitals.is_dead()
             && self.slot == hand_slot(player, self.hand)
@@ -68,11 +72,21 @@ fn bow_power(ticks: u64) -> f32 {
 }
 
 impl Player {
-    pub(super) fn hand_equipment(&self) -> [(u8, ItemStack); 2] {
+    pub(super) fn equipment(&self) -> [(u8, ItemStack); 6] {
         [
             (0, self.inventory.main_hand().clone()),
             (1, self.inventory.off_hand().clone()),
+            (2, self.inventory.slot(8).clone()),
+            (3, self.inventory.slot(7).clone()),
+            (4, self.inventory.slot(6).clone()),
+            (5, self.inventory.slot(5).clone()),
         ]
+    }
+
+    pub(super) fn shared_flags(&self) -> u8 {
+        u8::from(self.projectile_fire > 0)
+            | (u8::from(self.sprinting) << 3)
+            | self.effects.shared_flags()
     }
 
     pub(super) fn hands_metadata(&self) -> [(u8, EntityData<'static>); 4] {
@@ -88,7 +102,7 @@ impl Player {
             (play::LIVING_HAND_STATES, EntityData::Byte(hands)),
             (
                 play::ENTITY_SHARED_FLAGS,
-                EntityData::Byte(u8::from(self.projectile_fire > 0) | self.effects.shared_flags()),
+                EntityData::Byte(self.shared_flags()),
             ),
             (
                 play::LIVING_ARROW_COUNT,
@@ -124,7 +138,9 @@ impl Game {
             self.use_throwable(index, packet, slot, kind);
             return;
         }
-        if bow.item().name() != "minecraft:bow" {
+        let shield = bow.item().blocking().is_some();
+        let spear = bow.item().spear();
+        if !shield && spear.is_none() && bow.item().name() != "minecraft:bow" {
             if self.start_eating(index, packet.hand, slot) {
                 self.acknowledge(index, packet.sequence);
             } else {
@@ -143,7 +159,12 @@ impl Game {
             || player.awaiting_teleport.is_some()
             || !packet.yaw.is_finite()
             || !packet.pitch.is_finite()
-            || player.game_mode != GameMode::Creative && ammo_slot(player).is_none()
+            || shield && player.combat.disabled > 0
+            || spear.is_some() && packet.hand != Hand::Main
+            || !shield
+                && spear.is_none()
+                && player.game_mode != GameMode::Creative
+                && ammo_slot(player).is_none()
         {
             return;
         }
@@ -153,9 +174,13 @@ impl Game {
             hand: packet.hand,
             slot,
             start: self.ticks,
+            contacts: None,
             stack: player.inventory.slot(slot).clone(),
             eat_ticks: None,
         });
+        if let Some(spear) = spear {
+            self.combat_sound_except(index, spear.charge_sound);
+        }
         self.sync_hands(index);
         self.sync_player_use(index);
     }
@@ -172,7 +197,8 @@ impl Game {
         };
         self.sync_player_use(index);
         let player = &mut self.players[index];
-        if draw.eat_ticks.is_some()
+        if draw.stack.item().name() != "minecraft:bow"
+            || draw.eat_ticks.is_some()
             || !draw.still_held(player)
             || player.awaiting_teleport.is_some()
         {
@@ -299,6 +325,7 @@ impl Game {
                 hand,
                 slot,
                 start: self.ticks,
+                contacts: None,
                 stack: stack.clone(),
                 eat_ticks: Some(meal.ticks),
             });
@@ -309,15 +336,18 @@ impl Game {
 
     fn sync_hands(&mut self, index: usize) {
         let player = &mut self.players[index];
-        let equipment = player.hand_equipment();
-        if equipment
-            .iter()
-            .zip(&player.sent_hands)
-            .all(|((_, held), sent)| same_stack(held, sent))
-        {
+        let mut equipment = smallvec::SmallVec::<[_; 6]>::new();
+        for (slot, stack) in player.equipment() {
+            let previous = &mut player.sent_equipment[usize::from(slot)];
+            if !same_stack(&stack, previous) {
+                *previous = stack.clone();
+                equipment.push((slot, stack));
+            }
+        }
+        if equipment.is_empty() {
             return;
         }
-        player.sent_hands = equipment.clone().map(|(_, stack)| stack);
+
         let body = encode(&play::SetEquipment {
             entity_id: player.entity_id,
             slots: &equipment,

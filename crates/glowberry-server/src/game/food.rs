@@ -191,6 +191,7 @@ impl Game {
                 self.broadcast_entity_sound(
                     position,
                     f64::from(fixed_range.unwrap_or(16.0)),
+                    None,
                     |seed| {
                         encode(&Sound {
                             id,
