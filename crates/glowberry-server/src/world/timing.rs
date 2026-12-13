@@ -112,6 +112,11 @@ impl Queue {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn depth(&self) -> u64 {
+        self.depth.load(Relaxed)
+    }
+
     fn timestamp() -> Option<u64> {
         let now = mark()?;
         let start = *START.get()?;
@@ -163,6 +168,21 @@ impl Queue {
     }
 }
 
+static PARTIALS: AtomicU64 = AtomicU64::new(0);
+static UNLOAD_BYTES: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn partials(count: usize) {
+    if START.get().is_some() && END.get().is_none() {
+        PARTIALS.fetch_max(count as u64, Relaxed);
+    }
+}
+
+pub(super) fn unload_bytes(bytes: usize) {
+    if START.get().is_some() && END.get().is_none() {
+        UNLOAD_BYTES.fetch_max(bytes as u64, Relaxed);
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn peaks() -> serde_json::Value {
     serde_json::json!({
@@ -171,6 +191,8 @@ pub(super) fn peaks() -> serde_json::Value {
         "promotion": PROMOTION.peak.load(Relaxed),
         "save_requests": SAVES.peak.load(Relaxed),
         "pending_writes": WRITES.peak.load(Relaxed),
+        "partial_chunks": PARTIALS.load(Relaxed),
+        "pending_unload_bytes": UNLOAD_BYTES.load(Relaxed),
     })
 }
 

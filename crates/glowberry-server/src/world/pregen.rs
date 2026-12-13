@@ -230,8 +230,8 @@ fn save_entities(
 const PREGEN_BENCH_USAGE: &str = "usage: glowberry pregen-bench [--seed N] [--threads N] [--warmup-blocks N] [--centre-x N] [--centre-z N] [--radius-blocks N] [--world DIR] [--keep-world] [--json] [--fingerprint | --record-reference FILE | --check-reference FILE]";
 
 /// Full-server pregeneration benchmark (terrain, decoration, light, entity
-/// saves, region compression and disk flush). Verify both squares outside
-/// the timed interval, including writes deferred until shutdown.
+/// saves, region compression, disk flush and shutdown). Verify both squares
+/// after stopping the clock.
 pub fn run_bench(
     base_config: &Config,
     mut args: impl Iterator<Item = String>,
@@ -365,21 +365,27 @@ pub fn run_bench(
             let started = Instant::now();
             timing::start(started);
             timed.generate(&mut world, Schedule::Live)?;
-            let end = Instant::now();
-            timing::stop(end);
-            let elapsed_ms = (end - started).as_secs_f64() * 1e3;
-            let cpu_ms = cpu_before
-                .zip(bench::process_cpu_ms())
-                .map(|(start, end)| (end - start).max(0.0));
-            let written = writes_before
-                .zip(bytes_written())
-                .map(|(a, b)| b.saturating_sub(a));
-            Ok((bytes_before, elapsed_ms, cpu_ms, written))
+            if timing::PROMOTION.depth() != 0
+                || timing::WRITES.depth() != 0
+                || timing::SAVES.depth() != 0
+            {
+                return Err("chunk queues did not drain at the timed flush".into());
+            }
+            Ok((bytes_before, writes_before, cpu_before, started))
         })();
         let rss_bytes = crate::rss_bytes().unwrap_or(0);
-        let peak_rss_bytes = bench::peak_rss_bytes().unwrap_or(rss_bytes);
         let saved = world.shutdown_checked();
-        let (bytes_before, elapsed_ms, cpu_ms, written) = measurement?;
+        let end = Instant::now();
+        let (bytes_before, writes_before, cpu_before, started) = measurement?;
+        timing::stop(end);
+        let elapsed_ms = (end - started).as_secs_f64() * 1e3;
+        let cpu_ms = cpu_before
+            .zip(bench::process_cpu_ms())
+            .map(|(start, end)| (end - start).max(0.0));
+        let written = writes_before
+            .zip(bytes_written())
+            .map(|(a, b)| b.saturating_sub(a));
+        let peak_rss_bytes = bench::peak_rss_bytes().unwrap_or(rss_bytes);
         let stages = timing::report();
         let peaks = timing::peaks();
         if !saved {
@@ -505,7 +511,8 @@ impl Square {
         }
     }
 
-    /// Generate in strips. Retain the last row for the next lighting pass.
+    /// Generate in a bounded row window, retaining the latest completed row
+    /// until the next row finishes so lighting settles across every shared edge.
     fn generate(self, world: &mut World, schedule: Schedule) -> Result<(), String> {
         const STRIP_ROWS: i32 = 8;
         let Self {
@@ -514,26 +521,50 @@ impl Square {
             max_x,
             max_z,
         } = self;
-        let mut z = min_z;
-        while z < max_z {
-            let z_end = (z + STRIP_ROWS).min(max_z);
-            match schedule {
-                Schedule::Live => {
-                    for row in z..z_end {
+        match schedule {
+            Schedule::Live => {
+                world.io.send(io::Request::BenchmarkRows);
+                world.chunks.limit_unloads();
+                let mut next_z = min_z;
+                let mut done_z = min_z;
+                let mut unloaded_z = min_z;
+                loop {
+                    let end = (unloaded_z + STRIP_ROWS).min(max_z);
+                    for z in next_z..end {
                         for x in min_x..max_x {
-                            world.chunk(ChunkPos { x, z: row });
+                            world.chunk(ChunkPos { x, z });
                         }
                     }
-                    while world.waiting_chunks() > 0 {
-                        let before = world.arrived_chunks();
-                        world.tick();
-                        Self::save_arrivals(world)?;
-                        if world.waiting_chunks() > 0 && world.arrived_chunks() == before {
-                            timing::WAIT.measure(|| thread::sleep(Duration::from_millis(1)));
-                        }
+                    next_z = end;
+                    if next_z == max_z && world.waiting_chunks() == 0 {
+                        break;
+                    }
+                    let before = world.arrived_chunks();
+                    let mut first = world.io.next_loaded();
+                    if first.is_none() && world.waiting_chunks() > 0 {
+                        first = timing::WAIT.measure(|| world.io.wait_loaded());
+                    }
+                    // Arrival bursts must not age scheduled work.
+                    world.tick_with(world.time, |io| first.take().or_else(|| io.next_loaded()));
+                    Self::save_arrivals(world)?;
+                    if world.waiting_chunks() > 0 && world.arrived_chunks() == before {
+                        return Err("chunk IO stopped during pregeneration".into());
+                    }
+                    done_z = self.first_incomplete(done_z, next_z, &world.loading);
+                    // Keep row `done_z - 1` loaded until row `done_z` is also
+                    // promoted so lighting across every shared north/south face
+                    // settles before unloading.
+                    if done_z >= unloaded_z + 2 {
+                        let keep_from = done_z - 1;
+                        world.unload_unless(|pos| pos.z >= keep_from);
+                        unloaded_z = keep_from;
                     }
                 }
-                Schedule::Ordered => {
+            }
+            Schedule::Ordered => {
+                let mut z = min_z;
+                while z < max_z {
+                    let z_end = (z + STRIP_ROWS).min(max_z);
                     // Bound the reorder buffer even when an early dependency
                     // finishes last. The whole strip shares one live world.
                     const WIDTH: i32 = 8;
@@ -543,18 +574,25 @@ impl Square {
                             (z..z_end).flat_map(|z| (x..end).map(move |x| ChunkPos { x, z }));
                         Self::ordered_batch(world, batch)?;
                     }
+                    // Keep the last row of this strip loaded while the next strip lights
+                    // across the shared border, and unload everything north of it to save.
+                    let keep_from = z_end - 1;
+                    world.unload_unless(|pos| pos.z >= keep_from);
+                    z = z_end;
                 }
             }
-            // Keep the last row of this strip loaded while the next strip lights
-            // across the shared border, and unload everything north of it to save.
-            let keep_from = z_end - 1;
-            world.unload_unless(|pos| pos.z >= keep_from);
-            z = z_end;
         }
         world.unload_unless(|_| false);
         timing::FLUSH
             .measure(|| world.flush_save().recv())
             .map_err(|_| "chunk IO stopped before flush".to_string())
+    }
+
+    /// Later rows can arrive first. Only advance past a contiguous prefix.
+    fn first_incomplete(self, from: i32, end: i32, waiting: &HashSet<ChunkPos>) -> i32 {
+        (from..end)
+            .find(|&z| (self.min_x..self.max_x).any(|x| waiting.contains(&ChunkPos { x, z })))
+            .unwrap_or(end)
     }
 
     fn ordered_batch(
@@ -674,6 +712,65 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_delayed_first_row_holds_back_the_window() {
+        let square = Square::new(0, 0, 80);
+        let mut waiting = HashSet::from([ChunkPos { x: 4, z: -5 }, ChunkPos { x: -5, z: 1 }]);
+        assert_eq!(square.first_incomplete(-5, 3, &waiting), -5);
+        waiting.remove(&ChunkPos { x: 4, z: -5 });
+        assert_eq!(square.first_incomplete(-5, 3, &waiting), 1);
+        waiting.clear();
+        assert_eq!(square.first_incomplete(1, 5, &waiting), 5);
+    }
+
+    #[test]
+    fn arrivals_do_not_age_ticks_on_either_side_of_the_window_size() {
+        use crate::world::scheduled::Kind;
+        use glowberry_data::block;
+        use glowberry_protocol::packets::block::BlockPos;
+
+        for radius in [48, 80] {
+            let root = tempfile::tempdir().unwrap();
+            let config = Config {
+                level_type: LevelType::Flat,
+                world: root.path().to_owned(),
+                ..Config::default()
+            };
+            let mut world =
+                World::open_with_packs(&config, MobRegistry::vanilla(), &root.path().join("mods"))
+                    .unwrap();
+            let square = Square::new(0, 0, radius);
+            let at = ChunkPos {
+                x: square.min_x,
+                z: square.min_z,
+            };
+            world.chunk(at);
+            while world.waiting_chunks() > 0 {
+                world.tick();
+                thread::yield_now();
+            }
+            let pos = BlockPos::new(at.x * 16, 0, at.z * 16);
+            world.schedule_block_tick(pos, block::STONE.block(), 37);
+            world.schedule_tick(Kind::Fluid, pos, block::WATER.data().fluid.kind().0, 19, 0);
+            let start = world.time;
+            square.generate(&mut world, Schedule::Live).unwrap();
+            assert_eq!(world.time, start);
+            assert_eq!(world.io.copy_bytes(), 0);
+            assert!(world.shutdown_checked());
+            square
+                .verify(root.path(), |chunk| {
+                    if (chunk.x, chunk.z) == (at.x, at.z) {
+                        for (key, delay) in [("block_ticks", 37), ("fluid_ticks", 19)] {
+                            let tick = chunk.extra.list(key).unwrap()[0].as_compound().unwrap();
+                            assert_eq!(tick.int("t"), Some(delay));
+                        }
+                    }
+                    Ok(())
+                })
+                .unwrap();
+        }
+    }
+
+    #[test]
     fn saved_generation_matches_across_worker_counts() {
         let squares = [Square::new(0, 0, 16), Square::new(1_000_000, 1_000_000, 16)];
         let generate = |threads| {
@@ -693,7 +790,30 @@ mod tests {
             for square in squares {
                 square.generate(&mut world, Schedule::Live).unwrap();
             }
+            // A flush must include the dirty margin as well as the full square.
+            let regions = || {
+                fs::read_dir(Dimension::Overworld.folder(&root).join("region"))
+                    .unwrap()
+                    .map(|entry| {
+                        let file = entry.unwrap().path();
+                        // Closing a region pads its last sector with zeroes.
+                        let mut bytes = fs::read(&file).unwrap();
+                        bytes.resize(
+                            bytes
+                                .len()
+                                .next_multiple_of(glowberry_anvil::region::SECTOR),
+                            0,
+                        );
+                        (file, bytes)
+                    })
+                    .collect::<HashMap<_, _>>()
+            };
+            let flushed = regions();
             assert!(world.shutdown_checked());
+            assert!(
+                regions() == flushed,
+                "shutdown rewrote a region after flush"
+            );
             let saved = fingerprint::verify(&root, threads, squares.into_iter());
             let ordered = verify_ordered(&config, squares.into_iter());
             let (hashes, check) =

@@ -74,6 +74,15 @@ const SWEEP: Duration = Duration::from_secs(1);
 /// Global limit on partials retained solely for future requests.
 const PARTIAL_CACHE: usize = 64;
 
+/// Row priority and deterministic decoration are exclusive to offline benchmarks.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Order {
+    #[default]
+    Live,
+    Rows,
+    Ordered,
+}
+
 pub struct Pipeline {
     pool: Pool,
     slots: HashMap<ChunkPos, Slot>,
@@ -92,8 +101,7 @@ pub struct Pipeline {
     last_sweep: Instant,
     sweep_now: bool,
     was_busy: bool,
-    /// Only the untimed verification pass orders overlapping decorations.
-    pub(super) ordered: bool,
+    pub(super) order: Order,
 }
 
 pub(super) fn around(pos: ChunkPos, radius: i32) -> impl DoubleEndedIterator<Item = ChunkPos> {
@@ -109,9 +117,11 @@ fn needed(wanted: &HashSet<ChunkPos>, pos: ChunkPos, margin: i32) -> bool {
     around(pos, margin).any(|target| wanted.contains(&target))
 }
 
-fn priority(views: &[View], pos: ChunkPos, margin: i32) -> u32 {
+fn priority(views: &[View], order: Order, pos: ChunkPos, margin: i32) -> u32 {
     // Dependencies inherit the priority of the closest target they can unblock.
-    // Pregeneration has no player distances, so ties follow submission order.
+    if order == Order::Rows && views.is_empty() {
+        return (pos.z.saturating_sub(margin) as u32) ^ 0x8000_0000;
+    }
     views
         .iter()
         .filter_map(|view| view.distance(pos, margin as u32))
@@ -135,7 +145,7 @@ impl Pipeline {
             last_sweep: Instant::now(),
             sweep_now: false,
             was_busy: false,
-            ordered: false,
+            order: Order::Live,
         }
     }
 
@@ -153,7 +163,7 @@ impl Pipeline {
         for job in self.pool.reprioritise(|job| {
             let (pos, margin) = job.target();
             self.needed(pos, margin)
-                .then(|| priority(&self.views, pos, margin))
+                .then(|| priority(&self.views, self.order, pos, margin))
         }) {
             self.jobs -= 1;
             match job {
@@ -232,10 +242,11 @@ impl Pipeline {
 
     fn check_centres_around(&mut self, pos: ChunkPos, radius: i32) {
         let views = &self.views;
+        let order = self.order;
         self.check_centres.extend(
             around(pos, radius)
                 .rev()
-                .map(|centre| (priority(views, centre, 1), centre)),
+                .map(|centre| (priority(views, order, centre, 1), centre)),
         );
     }
 
@@ -335,6 +346,9 @@ impl Pipeline {
     /// Keeps active dependencies and a bounded set of other partials near
     /// player views. Saves evicted partials whose terrain cannot be rebuilt.
     pub fn sweep(&mut self) -> Vec<(ChunkPos, Box<Chunk>, Stage)> {
+        if self.order == Order::Rows {
+            super::timing::partials(self.slots.len());
+        }
         let busy = self.is_busy();
         let became_idle = std::mem::replace(&mut self.was_busy, busy) && !busy;
         if !std::mem::take(&mut self.sweep_now) && !became_idle && self.last_sweep.elapsed() < SWEEP
@@ -419,7 +433,7 @@ impl Pipeline {
         // Centres of the same colour have disjoint 3 by 3 loans. Only
         // overlapping jobs need to agree on an order. return_region revisits
         // all the centres waiting here when a predecessor finishes.
-        if self.ordered {
+        if self.order == Order::Ordered {
             let colour = |p: ChunkPos| (p.z.rem_euclid(3), p.x.rem_euclid(3));
             if around(pos, 2).any(|other| {
                 colour(other) < colour(pos)
@@ -464,7 +478,9 @@ impl Pipeline {
     }
 
     fn accept_stored(&mut self, pos: ChunkPos, stored: Stored) -> bool {
-        if self.ordered && matches!(stored, Stored::Full | Stored::Partial(_, Stage::Decorated)) {
+        if self.order == Order::Ordered
+            && matches!(stored, Stored::Full | Stored::Partial(_, Stage::Decorated))
+        {
             // A predecessor on the previous strip can already be on disk.
             self.check_centres_around(pos, 2);
         }
@@ -488,8 +504,10 @@ impl Pipeline {
     fn queue_terrain(&mut self, pos: ChunkPos, saved: Option<Box<Chunk>>) -> bool {
         self.queued.insert(pos);
         self.jobs += 1;
-        self.pool
-            .submit(Job::Terrain(pos, saved), priority(&self.views, pos, 2));
+        self.pool.submit(
+            Job::Terrain(pos, saved),
+            priority(&self.views, self.order, pos, 2),
+        );
         false
     }
 }
@@ -508,6 +526,22 @@ mod tests {
         let (done, _) = channel();
         // Leave every submission in the queue so the cancellation is deterministic.
         Pipeline::new(Pool::start(Arc::new(Overworld::new(42, true)), 0, done))
+    }
+
+    #[test]
+    fn only_the_benchmark_orders_viewless_jobs_by_row() {
+        let view = View {
+            center: FAR,
+            radius: 12,
+        };
+        for pos in view.chunks() {
+            assert!(
+                priority(&[view], Order::Live, ORIGIN, 2) <= priority(&[view], Order::Live, pos, 2)
+            );
+        }
+        assert_eq!(priority(&[], Order::Live, FAR, 2), 0);
+        assert_eq!(priority(&[], Order::Ordered, FAR, 2), 0);
+        assert!(priority(&[], Order::Rows, ORIGIN, 2) < priority(&[], Order::Rows, FAR, 2));
     }
 
     #[test]

@@ -16,11 +16,11 @@ It reports the median of three trials with 28 worldgen workers.
 Without a preset the same workload runs at 1, 2, 4 and 8 workers.
 Explicit options override either set of defaults.
 
-The clock starts after warm-up and runs through the timed square's
-save flush. It includes terrain, structures, features, shape updates,
+Warm-up ends after flushing both the full chunks and their dirty neighbours.
+The clock then runs through the timed square's flush and world shutdown. It includes terrain, structures, features, shape updates,
 lighting, population, serialisation, compression and region writes.
 Only the 16,384 requested full chunks count towards the rate. The work
-includes their neighbours. The server then shuts down, trims the heap
+includes their neighbours. The server then trims the heap
 and reads back both squares. Missing, misplaced or unfinished chunks
 fail the run.
 
@@ -62,9 +62,18 @@ also saves the commit, seed, warm-up radius, timed centre and radius, and
 structure setting. A check rejects a different workload before generating
 chunks. A single reference covers every worker count.
 
-The measured world always uses the live scheduler. The benchmark requests
-eight rows at a time, polls the usual world tick and installs chunks as
-they arrive. Neighbouring decorations can finish in either order. Their
+Only the measured benchmark and its warm-up prioritise earlier rows. They
+request up to eight rows at a time, including one completed row kept for
+lighting until its southern neighbour finishes. Later rows can finish
+first. A gap holds back the window. A two-chunk margin for generation
+sits outside that limit. The benchmark pauses unloads when outstanding
+full chunks reach the 8 MiB save budget, so a slow disk can delay the
+benchmark without adding waits to player ticks. Ordinary pregeneration
+and player views keep their existing scheduling.
+
+Game time stays fixed while each square loads, so extra batches of
+arrivals cannot shorten saved block or fluid tick delays.
+Neighbouring decorations can finish in either order. Their
 writes can overlap, changing blocks, light, heights, block entities,
 animal placement and scheduled ticks. Even two runs at the same worker
 count can differ.
@@ -132,7 +141,12 @@ Stage times are elapsed milliseconds summed across threads. Parallel
 work overlaps. Queue residence is summed over entries and overlaps the
 work itself. Dividing a queue's wait by elapsed milliseconds gives its
 mean depth. Compare that with `queue_peaks` to distinguish short bursts
-from a sustained backlog.
+from a sustained backlog. Two more peaks describe the window's memory use.
+`partial_chunks` counts positions held by the generation pipeline at its
+sweep checks, including chunks on loan to workers. `pending_unload_bytes`
+counts the estimated heap of full chunks submitted for saving until the
+write completes. The last submitted chunk can take it over the budget.
+Partial writes and encoded data sit outside that number.
 
 | Wait | Queue peak | What is waiting |
 | :--- | :--- | :--- |
