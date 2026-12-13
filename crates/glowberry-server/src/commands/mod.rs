@@ -3,7 +3,6 @@
 
 mod admin;
 mod arguments;
-mod combat;
 mod data;
 mod effects;
 mod feedback;

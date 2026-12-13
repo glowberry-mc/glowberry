@@ -437,8 +437,8 @@ creeper and measures its cloud and the dose received by a fresh pig.
 
 ## Player combat
 
-Record combat on 26.4 with two survival players and a pig in a loaded
-chunk. The server runs locally without a network listener. Use a fresh
+Record combat on 26.4 with two survival players and a pig or zombie in a
+loaded chunk. The server runs locally without a network listener. Use a fresh
 directory and keep the recording outside the repository.
 
 ```sh
@@ -447,7 +447,8 @@ tools/mob-probe/run.sh "$arena" combat
 GLOWBERRY_COMBAT_TRACE="$arena/mobs.txt" cargo test -p glowberry-server --lib replay_vanilla_combat
 ```
 
-Each `setup` line records the equipment, positions, fall, movement,
+Each `setup` line records the weapon and blocking stack as wire bytes in
+hexadecimal, along with positions, fall, movement,
 charge, riders, shield timing, team and PvP rules. An action row handles
 one packet or starts item use. A `tick` row advances both players. This
 distinction lets two attacks arrive in the same tick. For a charge the
@@ -456,10 +457,25 @@ per second. Its contact clock advances with game time.
 
 The replay compares health, attack strength before and after each row,
 fall distance, item wear, immunity, sprinting, shield use and cooldown,
-passengers, pig velocity and each client's ordered combat packets. The
+mob velocity and each client's ordered combat packets. The
 clients see their own damage, hurt animation, motion, item slots, health
 and death, plus the sounds and particles sent to the arena. They do not
 subscribe to chunks, so tracker updates for other entities are outside
 this comparison. The arrow case applies the impact directly and checks
-the impulse against the recorded server velocity. The two networked bots
+the impulse against the recorded server velocity. TNT and Wind Burst
+compare blast centres, particles, sound and impulses. A `landing` row
+checks health after a 12 block drop to the given height. The `custom`
+cases put blocking rules on an iron sword to test the angle, partial
+damage reduction and the item and duration of a cooldown. Named weapons
+are checked on a direct kill and an assisted fall. The two networked bots
 exercise tracking in `tools/azbot/run-e2e.sh combat <server> <bot>`.
+
+Four scenarios are recorded for later work and skipped during replay.
+
+* For #20, `ride` records a mounted attacker. The pig has a pending
+  velocity but its seat has not moved, so the charge does no damage.
+  In `rider` the defender starts on the pig. The first hit at tick 13
+  deals 12 damage and dismounts the defender. Each row records both
+  passengers' flags and the motion used for the charge.
+* For #90, `friends` and `team` put both players on the same scoreboard
+  team and switch friendly fire off and on respectively.

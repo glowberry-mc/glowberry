@@ -5,9 +5,15 @@ mod spear;
 #[cfg(test)]
 mod tests;
 
-use std::num::NonZeroI32;
+use std::num::NonZeroU16;
 
-use glowberry_data::{Aabb, SoundEventId, StaticRegistry, enchantments::ValueKind, tags};
+pub(super) use blocking::can_block;
+
+use glowberry_data::{
+    Aabb, ItemId, SoundEventId, StaticRegistry,
+    enchantments::{Action, ValueKind},
+    tags,
+};
 use glowberry_protocol::{
     encode,
     item::ItemStack,
@@ -21,29 +27,23 @@ use smallvec::SmallVec;
 use super::{
     Game, Player,
     effects::Living,
+    explosion::{Explosion, Interaction},
     mobs::{attack_charge, distance_squared, distance_to_box, melee_attribute, scaled_damage},
     projectiles::HitSource,
 };
 use crate::{
     enchantments::{self, Context, MAIN},
-    entity::{Slot, intersects, physics},
+    entity::{intersects, physics},
     inventory::ARMOUR,
     loot,
     vitals::DamageKind,
 };
 
-pub(super) struct Team {
-    pub name: String,
-    pub friendly_fire: bool,
-}
-
 #[derive(Default)]
 pub(super) struct Combat {
-    pub team: Option<usize>,
-    pub mount: Option<NonZeroI32>,
     pub last_player: i32,
     pub credit: u8,
-    pub disabled: u16,
+    pub disabled: Option<(ItemId, NonZeroU16)>,
 }
 
 impl Player {
@@ -71,10 +71,6 @@ impl Player {
             && !self.credits_pending
             && self.awaiting_teleport.is_none()
             && self.sleep.bed.is_none()
-    }
-
-    pub(super) fn allied(&self, other: &Self) -> bool {
-        self.combat.team.is_some() && self.combat.team == other.combat.team
     }
 
     pub(super) fn knockback_scale(&self) -> f64 {
@@ -134,27 +130,24 @@ impl Living {
 impl Game {
     pub(super) fn pvp_allowed(&self, attacker: &Player, target: &Player) -> bool {
         self.world.game_rules().get_bool("minecraft:pvp", true)
-            && (!target.allied(attacker)
-                || target
-                    .combat
-                    .team
-                    .is_some_and(|id| self.teams[id].friendly_fire))
+            && !self.team_protects(attacker, target)
+    }
+
+    // #90 will look up shared scoreboard teams with friendly fire disabled.
+    fn team_protects(&self, _attacker: &Player, _target: &Player) -> bool {
+        false
     }
 
     pub(super) fn tick_combat(&mut self, index: usize) {
         let player = &mut self.players[index];
         let state = &mut player.combat;
         state.credit = state.credit.saturating_sub(1);
-        if state.disabled > 0 {
-            state.disabled -= 1;
-            if state.disabled == 0 {
-                player.send(&play::Cooldown {
-                    item: glowberry_data::ItemId::from_name("minecraft:shield").unwrap(),
-                    ticks: 0,
-                });
+        if let Some((item, remaining)) = state.disabled {
+            state.disabled = NonZeroU16::new(remaining.get() - 1).map(|ticks| (item, ticks));
+            if state.disabled.is_none() {
+                player.send(&play::Cooldown { item, ticks: 0 });
             }
         }
-        self.follow_vehicle(index);
     }
 
     // A charge samples both players' movement this tick. Its wear is visible
@@ -243,7 +236,6 @@ impl Game {
             && !player.flying
             && !sprint
             && fall > 0.0
-            && player.combat.mount.is_none()
             && player.effects.level("minecraft:blindness") == 0
             && !physics::in_water(&self.world, player.position);
         let [dx, _, dz] = player.known_movement;
@@ -321,7 +313,7 @@ impl Game {
             for other in self.nearby(index, area) {
                 if other == target
                     || distance_squared(pos, other.position(self)) >= 9.0
-                    || matches!(other, Living::Player(i) if self.players[i].allied(&self.players[index]))
+                    || matches!(other, Living::Player(i) if self.team_protects(&self.players[index], &self.players[i]))
                 {
                     continue;
                 }
@@ -361,6 +353,27 @@ impl Game {
         }
         if smash {
             self.smash(index, target, fall);
+        }
+        // The enchantment includes its lower bound. The smash itself needs
+        // a longer fall and has already reset the distance by this point.
+        if !self.players[index].flying {
+            for (level, effect) in enchantments::effects(&weapon, MAIN) {
+                if let Action::WindBurst {
+                    min_fall,
+                    radius,
+                    knockback,
+                } = effect.action
+                    && fall >= min_fall
+                {
+                    self.explode(Explosion {
+                        centre: pos,
+                        power: radius.value(level),
+                        fire: false,
+                        interaction: Interaction::WindBurst(knockback.value(level)),
+                        source: None,
+                    });
+                }
+            }
         }
         self.after_attack(index, target, &weapon, health);
     }
@@ -482,6 +495,8 @@ impl Game {
         };
         let player = &mut self.players[index];
         player.vitals.fall_distance = 0.0;
+        player.wind_origin = Some(player.position[1]);
+        player.wind_grace = 40;
         player.send(&play::SetEntityMotion {
             entity_id: player.entity_id,
             velocity: [0., 0.01, 0.],
@@ -490,7 +505,7 @@ impl Game {
         self.entity_sound_from(sound, centre, 1.0, 1.0, 7);
         for other in self.nearby(index, inflate(target.bounds(self), [3.5; 3])) {
             if other == target
-                || matches!(other, Living::Player(i) if self.players[index].allied(&self.players[i]))
+                || matches!(other, Living::Player(i) if self.team_protects(&self.players[index], &self.players[i]))
             {
                 continue;
             }

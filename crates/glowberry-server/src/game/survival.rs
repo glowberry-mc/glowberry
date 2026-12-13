@@ -31,6 +31,28 @@ use crate::{
     world::{Dimension, chunk::ChunkPos, fluid, scheduled::Kind},
 };
 
+fn attributed_death(key: &'static str, victim: Text, killer: Text, weapon: &ItemStack) -> Text {
+    if let Some(Some(Component::Text(name))) =
+        enchanting::component(weapon, "minecraft:custom_name")
+    {
+        let item_key = match key {
+            "death.attack.player" => Some("death.attack.player.item"),
+            "death.attack.mob" => Some("death.attack.mob.item"),
+            "death.attack.spear" => Some("death.attack.spear.item"),
+            "death.attack.mace_smash" => Some("death.attack.mace_smash.item"),
+            "death.attack.arrow" => Some("death.attack.arrow.item"),
+            "death.fell.assist" => Some("death.fell.assist.item"),
+            _ => None,
+        };
+        if let Some(key) = item_key {
+            let label = Text::from_nbt(name.clone()).italic();
+            let item = Text::translate("chat.square_brackets", [label.into()]);
+            return Text::translate(key, [victim.into(), killer.into(), item.into()]);
+        }
+    }
+    Text::translate(key, [victim.into(), killer.into()])
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Stance {
     Standing,
@@ -1131,9 +1153,11 @@ impl Game {
         } else {
             None
         };
-        if self.blocked(index, kind, amount, attack) {
+        let blocked = self.blocked(index, kind, amount, attack);
+        if blocked > 0. && blocked == amount {
             return false;
         }
+        let amount = amount - blocked;
         let player = &self.players[index];
         let resistance = player.effects.resistance(kind.registry_name());
         let previous_absorption = player.effects.absorption();
@@ -1226,18 +1250,20 @@ impl Game {
         let mut motion = attack.push;
         let scale = player.knockback_scale();
         if animate {
-            let source_type = SyncedRegistry::get("minecraft:damage_type")
-                .and_then(|r| r.id_of(kind.registry_name()))
-                .expect("vanilla damage type") as i32;
-            let body = encode(&play::DamageEvent {
-                entity_id: player.entity_id,
-                source_type,
-                source_cause_id: attack.cause.map(|(id, _)| id),
-                source_direct_id: attack.direct,
-                source_position: None,
-            });
+            if blocked == 0. {
+                let source_type = SyncedRegistry::get("minecraft:damage_type")
+                    .and_then(|r| r.id_of(kind.registry_name()))
+                    .expect("vanilla damage type") as i32;
+                let body = encode(&play::DamageEvent {
+                    entity_id: player.entity_id,
+                    source_type,
+                    source_cause_id: attack.cause.map(|(id, _)| id),
+                    source_direct_id: attack.direct,
+                    source_position: None,
+                });
+                self.players.iter().for_each(|p| p.send_bytes(body.clone()));
+            }
             let player = &self.players[index];
-            self.players.iter().for_each(|p| p.send_bytes(body.clone()));
             if !enchanting::damage_tag(kind.registry_name(), tags::damage_type::NO_KNOCKBACK)
                 && let Some((_, pos)) = attack.cause
             {
@@ -1249,19 +1275,24 @@ impl Game {
                     dz = (self.rng.next_f64() - self.rng.next_f64()) * 0.01;
                 }
                 let strength = f64::from(0.4_f32) * scale;
-                motion[0] += dx * strength / dx.hypot(dz);
+                // The horizontal impulse is the same for a quarter and a
+                // half block. Only the damage and wear follow the fraction.
+                let horizontal = if blocked > 0. { 0.15 * scale } else { strength };
+                motion[0] += dx * horizontal / dx.hypot(dz);
                 motion[1] += if player.on_ground {
                     strength.min(0.4)
                 } else {
                     0.0
                 };
-                motion[2] += dz * strength / dx.hypot(dz);
-                player.send(&play::HurtAnimation {
-                    entity_id: player.entity_id,
-                    yaw: (-dz).atan2(-dx).to_degrees() as f32 - player.yaw,
-                });
+                motion[2] += dz * horizontal / dx.hypot(dz);
+                if blocked == 0. {
+                    player.send(&play::HurtAnimation {
+                        entity_id: player.entity_id,
+                        yaw: (-dz).atan2(-dx).to_degrees() as f32 - player.yaw,
+                    });
+                }
             }
-            if attack.cause.is_some() {
+            if blocked == 0. && (attack.cause.is_some() || kind.is_explosion()) {
                 let sound = if player.vitals.is_dead() {
                     "minecraft:entity.player.death"
                 } else {
@@ -1290,16 +1321,13 @@ impl Game {
         if self.players[index].effects.absorption() != previous_absorption {
             self.sync_player_effect_data(index);
         }
-        if attack.cause.is_none() {
-            self.players[index].sync_vitals();
-        }
         if let Some((id, _)) = attack.cause
             && kind != DamageKind::Thorns
         {
             self.player_thorns(index, id);
         }
         if self.players[index].vitals.is_dead() {
-            self.die(index, attack.cause.map(|(id, _)| id));
+            self.die(index, attack.cause.map(|(id, _)| id), weapon.as_ref());
         }
         if motion != [0.0; 3] {
             self.players[index].send(&play::SetEntityMotion {
@@ -1313,15 +1341,14 @@ impl Game {
         true
     }
 
-    /// The player died: the death screen, the message, their items on the floor.
     /// `/kill`: enough damage to kill anyone, creative players included.
     pub(crate) fn kill(&mut self, index: usize) {
         self.hurt(index, DamageKind::GenericKill, f32::MAX);
     }
 
-    fn die(&mut self, index: usize, attacker: Option<i32>) {
+    /// Send the death screen and the announcement before dropping the inventory.
+    fn die(&mut self, index: usize, attacker: Option<i32>, weapon: Option<&ItemStack>) {
         self.cut_line(index);
-        self.dismount(index);
         let index = if self.guest.is_some() {
             let conn = self.players[index].conn;
             self.guest_player_death(conn);
@@ -1362,14 +1389,12 @@ impl Game {
                 ],
             )
         } else if let Some(mob) = mob {
-            Text::translate(
+            attributed_death(
                 key,
-                [
-                    name.into(),
-                    super::mobs::custom_name(mob)
-                        .unwrap_or_else(|| Text::translate(mob.ty.translation, []))
-                        .into(),
-                ],
+                name,
+                super::mobs::custom_name(mob)
+                    .unwrap_or_else(|| Text::translate(mob.ty.translation, [])),
+                weapon.unwrap_or(&mob.equipment("mainhand")),
             )
         } else if let Some(killer) = attacker_player {
             let key = match kind {
@@ -1390,9 +1415,11 @@ impl Game {
                 DamageKind::BerryBush => "death.attack.sweetBerryBush.player",
                 _ => key,
             };
-            Text::translate(
+            attributed_death(
                 key,
-                [name.into(), super::commands::display_name(killer).into()],
+                name,
+                super::commands::display_name(killer),
+                weapon.unwrap_or_else(|| killer.inventory.main_hand()),
             )
         } else if kind == DamageKind::Arrow {
             Text::translate(
@@ -1492,8 +1519,7 @@ impl Game {
             data_to_keep: 0,
         });
         player.vitals = Vitals::default();
-        player.combat.credit = 0;
-        player.combat.disabled = 0;
+        player.combat = Default::default();
         player.wind_origin = None;
         player.wind_ready = 0;
         player.pearl_ready = 0;

@@ -6,73 +6,6 @@ use crate::entity::mob::vanilla::storm;
 use glowberry_data::Spear;
 
 impl Game {
-    pub(in crate::game) fn mount(&mut self, index: usize, slot: Slot) -> bool {
-        let mob = self.entities.mob(slot);
-        let vehicle = mob.id;
-        let player = &mut self.players[index];
-        if player.combat.mount.is_some()
-            || !player.can_attack()
-            || mob.health <= 0.0
-            || mob.data::<storm::MountedBy>().is_some()
-            || mob.data::<storm::Riding>().is_some()
-        {
-            return false;
-        }
-        let rider = player.entity_id;
-        if self
-            .players
-            .iter()
-            .any(|p| p.combat.mount.is_some_and(|id| id.get() == vehicle))
-        {
-            return false;
-        }
-        self.players[index].combat.mount = NonZeroI32::new(vehicle);
-        self.follow_vehicle(index);
-        self.players[index].last_tick_position = self.players[index].position;
-        self.broadcast_in(
-            self.dimension(),
-            &play::SetPassengers {
-                vehicle,
-                passengers: &[rider],
-            },
-        );
-        true
-    }
-
-    pub(in crate::game) fn dismount(&mut self, index: usize) -> Option<Slot> {
-        let id = self.players[index].combat.mount.take()?.get();
-        self.broadcast_in(
-            self.dimension(),
-            &play::SetPassengers {
-                vehicle: id,
-                passengers: &[],
-            },
-        );
-        self.entities.by_id(id)
-    }
-
-    pub(super) fn follow_vehicle(&mut self, index: usize) {
-        let player = &mut self.players[index];
-        let Some(id) = player.combat.mount else {
-            return;
-        };
-        let Some(slot) = self.entities.by_id(id.get()).filter(|slot| slot.is_mob()) else {
-            player.combat.mount = None;
-            return;
-        };
-        let mob = self.entities.mob(slot);
-        if mob.health <= 0.0 {
-            self.dismount(index);
-            return;
-        }
-        player.position = mob.pos;
-        player.position[1] += mob.dimensions()[1] * 0.75;
-        player.vitals.fall_distance = 0.0;
-        player.on_ground = false;
-        player.moved = true;
-        self.update_view_center(index);
-    }
-
     pub(in crate::game) fn jab(&mut self, index: usize) {
         let player = &mut self.players[index];
         let Some(spear) = player.inventory.main_hand().item().spear() else {
@@ -143,12 +76,7 @@ impl Game {
         let mut hits = self.nearby(index, area);
         hits.retain(|target| {
             let bounds = inflate(target.bounds(self), [spear.margin; 3]);
-            if !ray.intersects(&bounds)
-                || player
-                    .combat
-                    .mount
-                    .is_some_and(|id| id.get() == target.id(self))
-            {
+            if !ray.intersects(&bounds) {
                 return false;
             }
             if let Living::Player(i) = *target
@@ -225,28 +153,20 @@ impl Game {
                         .knockback([x, z], strength, &mut self.rng);
                 }
             }
-            if eject {
-                match victim {
-                    Living::Player(i) => {
-                        self.dismount(i);
-                    }
-                    Living::Mob(slot) => {
-                        if let Some(vehicle) =
-                            self.entities.mob(slot).data::<storm::Riding>().map(|r| r.0)
-                            && let Some(mount) = self.entities.by_id(vehicle)
-                        {
-                            self.entities.mob_mut(mount).data = None;
-                            self.entities.mob_mut(slot).data = None;
-                            self.broadcast_entity(
-                                vehicle,
-                                encode(&play::SetPassengers {
-                                    vehicle,
-                                    passengers: &[],
-                                }),
-                            );
-                        }
-                    }
-                }
+            if eject
+                && let Living::Mob(slot) = victim
+                && let Some(vehicle) = self.entities.mob(slot).data::<storm::Riding>().map(|r| r.0)
+                && let Some(mount) = self.entities.by_id(vehicle)
+            {
+                self.entities.mob_mut(mount).data = None;
+                self.entities.mob_mut(slot).data = None;
+                self.broadcast_entity(
+                    vehicle,
+                    encode(&play::SetPassengers {
+                        vehicle,
+                        passengers: &[],
+                    }),
+                );
             }
             if landed || push || eject {
                 contact = true;
@@ -290,8 +210,6 @@ impl Game {
 
     fn combat_velocity(&self, target: Living) -> [f64; 3] {
         match target {
-            // A passenger moves with its seat. A stationary vehicle can
-            // still have velocity pending for its next movement tick.
             Living::Player(i) => self.players[i].known_movement,
             Living::Mob(slot) => self.entities.mob(slot).vel,
         }

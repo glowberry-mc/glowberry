@@ -421,13 +421,24 @@ pub struct MeleeData {
 }
 
 #[derive(Debug)]
+pub struct DamageReduction {
+    pub angle: f32,
+    pub base: f32,
+    pub factor: f32,
+    pub types: Option<&'static [&'static str]>,
+}
+
+#[derive(Debug)]
 pub struct Blocking {
     pub delay: u16,
+    pub disable_scale: f32,
+    pub reductions: &'static [DamageReduction],
+    pub bypass: &'static [&'static str],
     pub threshold: f32,
     pub base: f32,
     pub factor: f32,
-    pub sound: &'static str,
-    pub disabled_sound: &'static str,
+    pub sound: Option<&'static str>,
+    pub disabled_sound: Option<&'static str>,
 }
 
 #[derive(Debug)]

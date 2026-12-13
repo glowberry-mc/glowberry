@@ -138,7 +138,7 @@ impl Game {
             self.use_throwable(index, packet, slot, kind);
             return;
         }
-        let shield = bow.item().blocking().is_some();
+        let shield = super::combat::can_block(bow);
         let spear = bow.item().spear();
         if !shield && spear.is_none() && bow.item().name() != "minecraft:bow" {
             if self.start_eating(index, packet.hand, slot) {
@@ -159,7 +159,11 @@ impl Game {
             || player.awaiting_teleport.is_some()
             || !packet.yaw.is_finite()
             || !packet.pitch.is_finite()
-            || shield && player.combat.disabled > 0
+            || shield
+                && player
+                    .combat
+                    .disabled
+                    .is_some_and(|(item, _)| item == player.inventory.slot(slot).item())
             || spear.is_some() && packet.hand != Hand::Main
             || !shield
                 && spear.is_none()
