@@ -412,6 +412,9 @@ pub struct RegionStorage {
     max_open: usize,
     /// Least recently used first.
     open: Vec<((i32, i32), RegionFile)>,
+    /// Bounded negative cache of region coordinates known absent on disk so
+    /// fresh chunk reads avoid repeated `open()` ENOENT syscalls.
+    missing: Vec<(i32, i32)>,
 }
 
 impl RegionStorage {
@@ -422,6 +425,7 @@ impl RegionStorage {
             compression,
             max_open: max_open.max(1),
             open: Vec::new(),
+            missing: Vec::new(),
         }
     }
 
@@ -466,19 +470,32 @@ impl RegionStorage {
     /// Closes every open region file.
     pub fn close_all(&mut self) {
         self.open.clear();
+        self.missing.clear();
     }
 
     fn region(&mut self, x: i32, z: i32, create: bool) -> Result<Option<&mut RegionFile>> {
+        const MAX_MISSING: usize = 64;
         let key = (x >> 5, z >> 5);
         if let Some(i) = self.open.iter().position(|(k, _)| *k == key) {
             let entry = self.open.remove(i);
             self.open.push(entry);
         } else {
-            if create {
+            if !create {
+                if self.missing.contains(&key) {
+                    return Ok(None);
+                }
+            } else {
+                if let Some(i) = self.missing.iter().position(|&k| k == key) {
+                    self.missing.swap_remove(i);
+                }
                 fs::create_dir_all(&self.dir)?;
             }
             let path = self.dir.join(format!("r.{}.{}.mca", key.0, key.1));
             let Some(region) = RegionFile::open(&path, create)? else {
+                if self.missing.len() >= MAX_MISSING {
+                    self.missing.remove(0);
+                }
+                self.missing.push(key);
                 return Ok(None);
             };
             if self.open.len() >= self.max_open {

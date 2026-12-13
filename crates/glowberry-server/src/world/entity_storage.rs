@@ -45,7 +45,7 @@ impl EntityStorage {
     pub fn new(dimension: &Path, mobs: Arc<MobRegistry>) -> Self {
         let compression = Compression::default();
         Self {
-            regions: RegionStorage::new(dimension.join("entities"), compression, 4),
+            regions: RegionStorage::new(dimension.join("entities"), compression, 16),
             compressor: Compressor::new(compression),
             mobs,
         }

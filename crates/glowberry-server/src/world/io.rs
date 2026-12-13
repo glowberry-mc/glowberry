@@ -659,7 +659,10 @@ impl Worker {
             }
             let request = if let Some(request) = self.deferred.pop_front() {
                 request
-            } else if !self.order.is_empty() {
+            } else if !self.order.is_empty()
+                && (self.in_flight_writes == 0
+                    || self.in_flight_writes < self.max_in_flight_writes())
+            {
                 match requests.try_recv() {
                     Ok(request) => request,
                     Err(TryRecvError::Empty) => {
@@ -717,9 +720,39 @@ impl Worker {
                     continue;
                 }
                 other => {
-                    // Hand finished chunks to the game before a later view can cancel
-                    // them or another completion can overtake them.
+                    // Drain a bounded burst of routine requests before pumping the
+                    // pipeline once so completed jobs release their lent chunks
+                    // together, while stopping immediately before view updates or
+                    // control messages so finished chunks still reach the game first.
+                    let batchable = |req: &Request| {
+                        matches!(
+                            req,
+                            Request::Load(_)
+                                | Request::Save { .. }
+                                | Request::SaveEntities(..)
+                                | Request::Generated(_)
+                                | Request::EncodedSave(_)
+                                | Request::Prelit(..)
+                        )
+                    };
+                    let can_batch = batchable(&other);
                     self.handle(other);
+                    if can_batch && self.deferred.is_empty() {
+                        const MAX_BATCH: usize = 64;
+                        for _ in 1..MAX_BATCH {
+                            if self.copies_come_first() {
+                                break;
+                            }
+                            match requests.try_recv() {
+                                Ok(next) if batchable(&next) => self.handle(next),
+                                Ok(next) => {
+                                    self.deferred.push_back(next);
+                                    break;
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                    }
                     self.advance();
                     self.dispatch_writes();
                 }
@@ -749,18 +782,30 @@ impl Worker {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn dispatch_writes(&mut self) {
-        let Some(compression) = disk_compression(&self.storage) else {
-            return;
-        };
+    fn max_in_flight_writes(&self) -> usize {
+        if disk_compression(&self.storage).is_none() {
+            return 0;
+        }
         let Generation::Staged(pipeline) = &self.generation else {
-            return;
+            return 0;
         };
         let threads = pipeline.max_threads();
         if threads == 0 {
+            0
+        } else {
+            (threads * 2).clamp(1, 64)
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn dispatch_writes(&mut self) {
+        let max_in_flight = self.max_in_flight_writes();
+        if max_in_flight == 0 {
             return;
         }
-        let max_in_flight = (threads * 2).clamp(1, 64);
+        let Some(compression) = disk_compression(&self.storage) else {
+            return;
+        };
         while self.in_flight_writes < max_in_flight {
             let Some(&pos) = self.order.front() else {
                 break;
