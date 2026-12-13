@@ -31,6 +31,7 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
 public class ThrowProbe {
     public static void main(String[] args) {
@@ -76,23 +77,35 @@ public class ThrowProbe {
             if (System.nanoTime() >= deadline) throw new IllegalStateException("Chunk never started ticking");
         }
         var profile = new GameProfile(UUID.randomUUID(), "Throw");
-        var player = new ServerPlayer(world.getServer(), world, profile, ClientInformation.createDefault());
+        var player = new ServerPlayer(world.getServer(), world, profile, ClientInformation.createDefault()) {
+            @Override public Vec3 getKnownMovement() { return getDeltaMovement(); }
+        };
         player.connection = new ServerGamePacketListenerImpl(world.getServer(), new Connection(PacketFlow.SERVERBOUND),
                 player, CommonListenerCookie.createInitial(profile, false)) {
             @Override public void send(Packet<?> packet) {}
         };
         player.setPos(8.5, 100, 4.5);
-        player.setYRot(0);
-        player.setXRot(0);
         world.addNewPlayer(player);
         player.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
         var area = new AABB(0, 90, 0, 16, 110, 16);
+        var server = world.getServer();
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), "summon wind_charge 8 102 8");
+        var charge = world.getEntities(player, area).getFirst();
+        var saved = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+        charge.saveWithoutId(saved);
+        out.printf("summon %s %s%n", name(charge), saved.buildResult().getDouble("acceleration_power").orElseThrow());
+        charge.discard();
         for (var item : List.of(Items.SNOWBALL, Items.EGG, Items.BLUE_EGG, Items.BROWN_EGG, Items.EXPERIENCE_BOTTLE,
                 Items.ENDER_PEARL, Items.WIND_CHARGE)) {
             var key = BuiltInRegistries.ITEM.getKey(item).getPath();
             for (var mode : List.of(GameType.SURVIVAL, GameType.CREATIVE)) {
                 player.setGameMode(mode);
                 for (var hand : InteractionHand.values()) {
+                    boolean moving = hand == InteractionHand.OFF_HAND;
+                    player.setYRot(moving ? 40 : 0);
+                    player.setXRot(moving ? -35 : 0);
+                    player.setOnGround(mode == GameType.CREATIVE);
+                    player.setDeltaMovement(moving ? new Vec3(0.3, 0.2, -0.1) : Vec3.ZERO);
                     var stack = new ItemStack(item, 3);
                     player.setItemInHand(hand, stack);
                     player.gameMode.useItem(player, world, stack, hand);
@@ -104,8 +117,9 @@ public class ThrowProbe {
                     }
                     var data = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
                     e.saveWithoutId(data);
-                    out.printf("use %s %s %s %s %d %d %s %s %s %s%n", key, mode, hand, name(e), stack.getCount(),
-                        cooldown, data.buildResult().contains("Owner"), e.getY(), e.getDeltaMovement().y, e.getDeltaMovement().z);
+                    out.printf("use %s %s %s %s %d %d %s %s %s %s %s%n", key, mode, hand, name(e), stack.getCount(),
+                        cooldown, data.buildResult().contains("Owner"), e.getY(), e.getDeltaMovement().x,
+                        e.getDeltaMovement().y, e.getDeltaMovement().z);
                     if (mode == GameType.SURVIVAL && hand == InteractionHand.MAIN_HAND) {
                         e.setDeltaMovement(0, 0, 1.5);
                         for (int tick = 1; tick <= 4; tick++) {

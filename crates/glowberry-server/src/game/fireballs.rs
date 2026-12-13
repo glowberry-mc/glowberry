@@ -211,6 +211,7 @@ impl Game {
             return;
         }
         let fireball = self.entities.fireball(slot);
+        let ticket = super::pearls::ticket(fireball);
         // Thrown items pause while the destination chunk loads.
         if !self
             .world
@@ -334,6 +335,7 @@ impl Game {
             self.break_throwable(slot, Thrown::Wind, None, before);
         }
         let fireball = self.entities.fireball(slot);
+        self.views_changed |= ticket != super::pearls::ticket(fireball);
         if !fireball.removed && !fireball.left_owner {
             self.update_left_owner(slot);
         }

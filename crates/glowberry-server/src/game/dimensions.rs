@@ -138,9 +138,9 @@ impl Game {
     }
 
     pub(super) fn discard_pearls(&mut self, owner: u128) {
-        self.entities.discard_pearls(owner);
+        self.views_changed |= self.entities.discard_pearls(owner);
         for parked in &mut self.parked {
-            parked.entities.discard_pearls(owner);
+            parked.views_changed |= parked.entities.discard_pearls(owner);
         }
     }
 
@@ -298,13 +298,14 @@ impl Game {
 
     /// Moves player `index` to `position` in another dimension, as vanilla
     /// does for a portal or a teleport across dimensions. Returns their
-    /// index there, and leaves the game thread working there.
+    /// index there, and leaves the game thread working there. Pass no rotation
+    /// to retain the client's current view, including any turns since its last packet.
     pub(super) fn change_dimension(
         &mut self,
         index: usize,
         dimension: Dimension,
         position: [f64; 3],
-        rotation: [f32; 2],
+        rotation: impl Into<Option<[f32; 2]>>,
         keep_velocity: bool,
     ) -> usize {
         let mut player = self.take_player(index, dimension);
@@ -333,26 +334,21 @@ impl Game {
         if !keep_velocity {
             player.known_movement = [0.0; 3];
         }
-        [player.yaw, player.pitch] = rotation;
         player.moved = false;
         player.on_ground = false;
-        player.last_teleport_id = if player.last_teleport_id == i32::MAX - 1 {
-            0
+        let mut flags = if keep_velocity {
+            play::PlayerPosition::KEEP_VELOCITY
         } else {
-            player.last_teleport_id + 1
+            0
         };
-        player.awaiting_teleport = Some(player.last_teleport_id);
-        player.send(&play::PlayerPosition {
-            teleport_id: player.last_teleport_id,
-            position,
-            yaw: player.yaw,
-            pitch: player.pitch,
-            relative_flags: if keep_velocity {
-                play::PlayerPosition::KEEP_VELOCITY
-            } else {
-                0
-            },
-        });
+        let angles = if let Some(rotation) = rotation.into() {
+            [player.yaw, player.pitch] = rotation;
+            rotation
+        } else {
+            flags |= play::PlayerPosition::KEEP_ROTATION;
+            [0.0; 2]
+        };
+        player.send_teleport(position, angles, flags);
         player.send(&player.abilities());
 
         self.send_level_info(&player);

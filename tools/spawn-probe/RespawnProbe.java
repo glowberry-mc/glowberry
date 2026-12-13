@@ -361,9 +361,15 @@ public final class RespawnProbe {
         world.setChunkForced(0, 0, true);
         var runTasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
         runTasks.setAccessible(true);
+        var clock = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
+        clock.setAccessible(true);
+        var poll = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
+        poll.setAccessible(true);
         long deadline = System.nanoTime() + 90_000_000_000L;
         while (world.dimension() == Level.OVERWORLD && !world.areEntitiesActuallyLoadedAndTicking(new net.minecraft.world.level.ChunkPos(0, 0))) {
             runTasks.invoke(server);
+            clock.setInt(server, clock.getInt(server) + 1);
+            for (int i = 0; i < 256 && (boolean)poll.invoke(server); i++) {}
             for (int task = 0; task < 64 && world.getChunkSource().pollTask(); task++) {}
             world.tick(() -> true);
             if (System.nanoTime() >= deadline) throw new IllegalStateException("Fixture chunk never started ticking");
@@ -394,11 +400,13 @@ public final class RespawnProbe {
     }
 
     static void land(PrintWriter out, String action, ServerPlayer player, Entity pearl, ServerLevel world) {
+        player.setDeltaMovement(0.5, 0.2, -0.3);
         pearl.setPos(8.5, 160.5, 8.5);
         pearl.setDeltaMovement(0, -1, 0);
         world.tickNonPassenger(pearl);
-        out.printf("%s %s %s %s %s %b %s%n", action, player.getX(), player.getY(), player.getZ(),
-            player.getHealth(), pearl.isRemoved(), player.level().dimension().identifier());
+        var v = player.getDeltaMovement();
+        out.printf("%s %s %s %s %s %b %s %s %s %s%n", action, player.getX(), player.getY(), player.getZ(),
+            player.getHealth(), pearl.isRemoved(), player.level().dimension().identifier(), v.x, v.y, v.z);
     }
 
     static void pearls(ServerLevel world) throws Exception {
@@ -458,7 +466,8 @@ public final class RespawnProbe {
             player = new ServerPlayer(server, world, profile, ClientInformation.createDefault());
             player.load(net.minecraft.world.level.storage.TagValueInput.create(net.minecraft.util.ProblemReporter.DISCARDING,
                 world.registryAccess(), saved));
-            list.placeNewPlayer(connected(), player, CommonListenerCookie.createInitial(profile, false));
+            recorder = connected();
+            list.placeNewPlayer(recorder, player, CommonListenerCookie.createInitial(profile, false));
             player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
             player.loadAndSpawnEnderPearls(net.minecraft.world.level.storage.TagValueInput.create(
                 net.minecraft.util.ProblemReporter.DISCARDING, world.registryAccess(), saved));
@@ -476,8 +485,59 @@ public final class RespawnProbe {
             int before = traveller.tickCount;
             for (int i = 0; i < 100; i++) world.tick(() -> true);
             out.printf("ticking %b%n", traveller.tickCount - before == 100);
+            traveller.setPos(8.5, 162, 8.5);
+            traveller.setDeltaMovement(32, 0, 0);
+            world.tickNonPassenger(traveller);
+            out.printf("fast %s %s%n", traveller.getX(), traveller.getDeltaMovement().x);
+            recorder.packets.clear();
             land(out, "return", player, traveller, world);
+            for (var packet : recorder.packets) {
+                if (packet instanceof net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket move)
+                    out.printf("flags %d%n", net.minecraft.world.entity.Relative.pack(move.relatives()));
+            }
+            crossDimensionSpawn(out, world, player);
+            var pearls = new ArrayList<Entity>();
+            for (int i = 0; i < 5; i++) {
+                player.setPos(8.5, 170 + i * 5, 8.5);
+                var waiting = launch(player);
+                waiting.setNoGravity(true);
+                waiting.setDeltaMovement(0, 0, 0);
+                pearls.add(waiting);
+                while (player.getCooldowns().isOnCooldown(player.getMainHandItem())) player.getCooldowns().tick();
+            }
+            server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "execute in minecraft:the_nether run teleport Travel 5.5 160 6.5");
+            for (int i = 0; i < 100; i++) world.tick(() -> true);
+            out.printf("concurrent %d%n", pearls.stream().filter(p -> !p.isRemoved() && p.tickCount > 100).count());
         }
+    }
+
+    // Keep the launch, departure and impact positions distinct.
+    static void crossDimensionSpawn(PrintWriter out, ServerLevel world, ServerPlayer player) {
+        var server = world.getServer();
+        var nether = server.getLevel(Level.NETHER);
+        var area = player.getBoundingBox().inflate(12);
+        for (var level : List.of(world, nether))
+            level.getEntities(player, area, e -> e.getType() == EntityTypes.ENDERMITE).forEach(Entity::discard);
+        player.setGameMode(GameType.CREATIVE);
+        for (int trial = 0; trial < 512; trial++) {
+            player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+            player.setPos(10.5, 160, 8.5);
+            var pearl = launch(player);
+            while (player.getCooldowns().isOnCooldown(player.getMainHandItem())) player.getCooldowns().tick();
+            server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "execute in minecraft:the_nether run teleport Travel 5.5 160 6.5");
+            pearl.setPos(8.5, 160.5, 8.5);
+            pearl.setDeltaMovement(0, -1, 0);
+            world.tickNonPassenger(pearl);
+            for (var level : List.of(world, nether)) {
+                for (var mite : level.getEntities(player, area, e -> e.getType() == EntityTypes.ENDERMITE)) {
+                    out.printf("mite %s %s %s %s%n", level.dimension().identifier(), mite.getX(), mite.getY(), mite.getZ());
+                    return;
+                }
+            }
+        }
+        throw new AssertionError("No endermite from 512 returns");
     }
 
     static void scenarios(ServerLevel world) throws Exception {

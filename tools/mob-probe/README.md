@@ -394,7 +394,10 @@ used up before that tick's check.
 
 Launch each projectile at a blaze and a pig by hand and from a dispenser.
 The trace records the collision tick and position, health, knockback, the
-thrower's position and both bottle events. Run from the repository root.
+thrower's position and both bottle events. Snowballs and wind charges also
+hit a blaze wearing a diamond chestplate, first plain, then with Projectile
+Protection IV, then plain again with the thrower switching to a Breach IV
+mace before impact. Run from the repository root.
 
 ```sh
 work="$(mktemp -d)"

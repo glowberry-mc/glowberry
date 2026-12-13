@@ -164,6 +164,7 @@ impl Game {
     }
 
     pub(super) fn tick_entities(&mut self) {
+        self.assign_pearl_tickets();
         for player in &mut self.players {
             player.update_attack_item(self.ticks);
         }
@@ -570,16 +571,13 @@ impl Game {
             return false;
         }
         let arrow = source == "minecraft:arrow";
-        let player_attack = source == "minecraft:player_attack"
-            || matches!(
-                source,
-                "minecraft:arrow" | "minecraft:thrown" | "minecraft:wind_charge"
-            ) && attack
-                .cause
-                .is_some_and(|(id, _)| self.players.iter().any(|p| p.entity_id == id));
+        let melee = source == "minecraft:player_attack";
+        let thrown = matches!(source, "minecraft:thrown" | "minecraft:wind_charge");
         let attacker = attack
             .cause
             .and_then(|(id, _)| self.players.iter().find(|p| p.entity_id == id));
+        // Credit a player for their projectiles independently of which item hit.
+        let player_attack = melee || ((arrow || thrown) && attacker.is_some());
         let victim = self.entities.mob(slot).type_id.name();
         let amount = if glowberry_data::tags::entity_type::FREEZE_HURTS_EXTRA_TYPES
             .contains(self.entities.mob(slot).type_id.0)
@@ -601,8 +599,19 @@ impl Game {
             });
         let context = if arrow {
             EnchantContext::arrow(victim, attacker.map(|_| "minecraft:player"))
-        } else if player_attack {
+        } else if melee {
             EnchantContext::melee(victim)
+        } else if thrown {
+            EnchantContext {
+                target: Some(victim),
+                attacker: attacker.map(|_| "minecraft:player"),
+                direct: attack
+                    .direct
+                    .and_then(|id| self.entities.by_id(id))
+                    .map(|slot| self.entities.description(slot).0),
+                damage: Some(source),
+                item: None,
+            }
         } else {
             EnchantContext {
                 damage: Some(source),
@@ -615,6 +624,8 @@ impl Game {
                 .and_then(|id| self.entities.by_id(id))
                 .filter(|slot| slot.pool() == crate::entity::ARROWS)
                 .map(|slot| self.entities.arrow(slot).weapon.clone())
+        } else if thrown {
+            None
         } else {
             attacker.map(|attacker| attacker.inventory.main_hand().clone())
         };

@@ -124,6 +124,12 @@ impl Game {
                 .push((id, entry));
         };
         let gone = self.entities.remove_where(|entities, slot| {
+            // A waiting pearl can outlive its chunk. The player file owns it.
+            if slot.pool() == crate::entity::PEARLS
+                && entities.fireball(slot).pearl_ticket.is_some()
+            {
+                return false;
+            }
             let (id, _, pos) = entities.identity(slot);
             if !selected(ChunkPos::containing(pos[0], pos[2])) {
                 return false;
