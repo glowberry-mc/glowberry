@@ -403,17 +403,27 @@ impl Structures {
         set_index: u16,
         chunk: (i32, i32),
     ) -> Option<Arc<Start>> {
+        match self.try_start_at(terrain, set_index, chunk) {
+            Ok(start) => start,
+            Err(waiting) => waiting.wait(),
+        }
+    }
+
+    /// Returns a ready or freshly computed start, or `Err(in_flight)` without
+    /// blocking if another worker is already computing the same start.
+    fn try_start_at(
+        &self,
+        terrain: &impl Terrain,
+        set_index: u16,
+        chunk: (i32, i32),
+    ) -> Result<Option<Arc<Start>>, Arc<InFlight>> {
         let key = (set_index, chunk.0, chunk.1);
         let shard_lock = &self.shards[shard_of(key)];
         let in_flight = {
             let mut shard = shard_lock.lock().expect("no panics hold it");
             match shard.entries.get(&key) {
-                Some(Slot::Ready(known)) => return known.clone(),
-                Some(Slot::Pending(waiting)) => {
-                    let waiting = Arc::clone(waiting);
-                    drop(shard);
-                    return waiting.wait();
-                }
+                Some(Slot::Ready(known)) => return Ok(known.clone()),
+                Some(Slot::Pending(waiting)) => return Err(Arc::clone(waiting)),
                 None => {
                     let pending = Arc::new(InFlight::new());
                     shard
@@ -465,7 +475,7 @@ impl Structures {
             shard.insert_ready(key, start.clone(), &self.total_pieces);
         }
         in_flight.resolve(start.clone());
-        start
+        Ok(start)
     }
 
     /// Tries a set's structures until one starts: the only one, or by
@@ -566,6 +576,9 @@ impl Structures {
     ) -> Vec<Arc<Start>> {
         let column = Bounds::of_chunk(chunk);
         let mut starts = Vec::new();
+        // Defer waits on starts already being computed by another worker so
+        // this worker finishes any unstarted candidates in parallel first.
+        let mut pending = Vec::new();
         for set in &self.sets {
             if adapted && !set.adapted {
                 continue;
@@ -588,22 +601,34 @@ impl Structures {
                     {
                         continue;
                     }
-                    if self.passes_frequency_and_exclusion(spread, candidate)
-                        && let Some(start) = self.start_at(terrain, set.index, candidate)
-                        && start.bounds().touches(&column)
-                    {
-                        starts.push(start);
+                    if self.passes_frequency_and_exclusion(spread, candidate) {
+                        match self.try_start_at(terrain, set.index, candidate) {
+                            Ok(Some(start)) if start.bounds().touches(&column) => {
+                                starts.push(start);
+                            }
+                            Ok(_) => {}
+                            Err(waiting) => pending.push(waiting),
+                        }
                     }
                 }
             }
         }
         for (set, rings) in &self.rings {
             for candidate in rings.near(terrain, chunk, REACH) {
-                if let Some(start) = self.start_at(terrain, *set, candidate)
-                    && start.bounds().touches(&column)
-                {
-                    starts.push(start);
+                match self.try_start_at(terrain, *set, candidate) {
+                    Ok(Some(start)) if start.bounds().touches(&column) => {
+                        starts.push(start);
+                    }
+                    Ok(_) => {}
+                    Err(waiting) => pending.push(waiting),
                 }
+            }
+        }
+        for waiting in pending {
+            if let Some(start) = waiting.wait()
+                && start.bounds().touches(&column)
+            {
+                starts.push(start);
             }
         }
         starts.sort_by_key(|start| (start.step(), start.structure));

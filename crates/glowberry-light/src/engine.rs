@@ -714,6 +714,13 @@ impl Relighter {
         for &[x, z] in loads {
             for direction in Direction::HORIZONTAL {
                 let [nx, _, nz] = direction.step([x, 0, z]);
+                // `loads` is sorted, so West and North neighbours in the same
+                // batch already seeded and settled this shared face from East/South.
+                if matches!(direction, Direction::West | Direction::North)
+                    && loads.binary_search(&[nx, nz]).is_ok()
+                {
+                    continue;
+                }
                 let (Some(chunk), Some(neighbour)) = (world.chunk(x, z), world.chunk(nx, nz))
                 else {
                     continue;

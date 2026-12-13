@@ -1535,9 +1535,13 @@ impl Generator {
         let default_fluid = self.blocks.default_fluid;
         let lava = self.blocks.lava;
         let lava_floor = aquifer.lava_floor();
-        for lx in 0..16 {
-            let cx = lx >> 2;
-            for lz in 0..16 {
+        // Iterate `lz` outer and `lx` inner so consecutive columns write into
+        // adjacent `u16` slots of the same 32-byte cache line in `sec_blocks`.
+        // `fluid_updates` is sorted back into `(lx, lz, y desc)` order below.
+        for lz in 0..16 {
+            let cz = lz >> 2;
+            for lx in 0..16 {
+                let cx = lx >> 2;
                 let column = (lz << 4) | lx;
                 let (x, z) = (chunk_x * 16 + lx as i32, chunk_z * 16 + lz as i32);
                 let pass = column::Column {
@@ -1557,7 +1561,7 @@ impl Generator {
                             _ => None,
                         };
                         if let Some(gate) = plan.noodle_gate {
-                            let sub = ((lz >> 2) << 2) | cx;
+                            let sub = (cz << 2) | cx;
                             let skip_cells = noodle_checked[sub] & !noodle_active[sub];
                             let mut candidates = all_cells & !skip_cells;
                             if candidates != 0 {
@@ -1680,6 +1684,17 @@ impl Generator {
                         let base_idx = s << 4;
                         let count = (fill_len - base_idx).min(16);
                         let sec_blocks = &mut sections[s].blocks;
+                        if count == 16
+                            && densities[base_idx..base_idx + 16].iter().all(|&d| d > 0.0)
+                        {
+                            if top == MIN_Y {
+                                top = MIN_Y + base_idx as i32 + 16;
+                            }
+                            for ly in 0..16 {
+                                sec_blocks[(ly << 8) | column] = default_block;
+                            }
+                            continue;
+                        }
                         for ly in (0..count).rev() {
                             let idx = base_idx | ly;
                             let y = MIN_Y + idx as i32;
@@ -1717,6 +1732,15 @@ impl Generator {
                 }
                 heights[column] = top;
             }
+        }
+        if fluid_updates.len() > 1 {
+            fluid_updates.sort_unstable_by_key(|&entry| {
+                (
+                    entry & 0xF,
+                    (entry >> 4) & 0xF,
+                    std::cmp::Reverse(entry >> 8),
+                )
+            });
         }
         (fluid_updates, heights)
     }
