@@ -747,23 +747,37 @@ pub enum Done {
 const IDLE: Duration = Duration::from_secs(10);
 
 #[cfg(not(target_arch = "wasm32"))]
-/// Per-pool timing and concurrency counters, updated once per job.
 #[derive(Default)]
-pub struct PoolMetrics {
-    pub terrain_ns: AtomicU64,
-    pub terrain_jobs: AtomicU64,
-    pub decorate_ns: AtomicU64,
-    pub decorate_jobs: AtomicU64,
-    pub idle_ns: AtomicU64,
-    pub lock_wait_ns: AtomicU64,
-    active_terrain: AtomicUsize,
-    pub max_active_terrain: AtomicUsize,
-    active_decorate: AtomicUsize,
-    pub max_active_decorate: AtomicUsize,
+#[repr(align(64))]
+struct Padded<T>(T);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<T> std::ops::Deref for Padded<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-/// Snapshot of [`PoolMetrics`] read after a run.
+/// Per-pool timing and concurrency counters, updated once per job.
+#[derive(Default)]
+struct PoolMetrics {
+    terrain_ns: Padded<AtomicU64>,
+    terrain_jobs: Padded<AtomicU64>,
+    decorate_ns: Padded<AtomicU64>,
+    decorate_jobs: Padded<AtomicU64>,
+    idle_ns: Padded<AtomicU64>,
+    lock_wait_ns: Padded<AtomicU64>,
+    active_terrain: Padded<AtomicUsize>,
+    max_active_terrain: Padded<AtomicUsize>,
+    active_decorate: Padded<AtomicUsize>,
+    max_active_decorate: Padded<AtomicUsize>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// Snapshot of the pool counters read after a run.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PoolSnapshot {
     pub terrain_ns: u64,
@@ -802,6 +816,30 @@ struct JobQueue {
     drained: Condvar,
     #[cfg(not(target_arch = "wasm32"))]
     metrics: PoolMetrics,
+}
+
+impl JobQueue {
+    // Do not read clocks or publish counters under the job mutex. On a
+    // contended acquisition this bounds the wait by including the short
+    // queue operation. Uncontended dispatch does not read a clock at all.
+    fn dispatch<T>(&self, f: impl FnOnce(&mut QueueState) -> T) -> T {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Ok(mut state) = self.pending.try_lock() {
+            return f(&mut state);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let start = Instant::now();
+        let result = f(&mut self.pending.lock().expect("worldgen job queue"));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let end = Instant::now();
+            timing::LOCK.add(start, end);
+            self.metrics
+                .lock_wait_ns
+                .fetch_add((end - start).as_nanos() as u64, AtomicOrdering::Relaxed);
+        }
+        result
+    }
 }
 
 struct QueueState {
@@ -884,7 +922,6 @@ struct PendingJobs {
 
 impl PendingJobs {
     fn push(&mut self, job: Job, distance: u32) {
-        timing::JOBS.enter();
         self.heap.push(Queued {
             distance,
             serial: self.serial,
@@ -895,7 +932,6 @@ impl PendingJobs {
 
     fn pop(&mut self) -> Option<Job> {
         let queued = self.heap.pop()?;
-        timing::JOBS.leave();
         Some(queued.job)
     }
 
@@ -913,7 +949,6 @@ impl PendingJobs {
                 kept[index].distance = distance;
                 index += 1;
             } else {
-                timing::JOBS.leave();
                 cancelled.push(kept.swap_remove(index).job);
             }
         }
@@ -941,24 +976,19 @@ impl WorkerGuard {
     }
 
     fn next(&mut self, scratch: &mut Option<Scratch>, timeout: Duration) -> Option<Job> {
-        let lock_start = Instant::now();
-        let mut state = self.queue.pending.lock().expect("worldgen job queue");
-        timing::LOCK.add(lock_start);
-        self.queue.metrics.lock_wait_ns.fetch_add(
-            lock_start.elapsed().as_nanos() as u64,
-            AtomicOrdering::Relaxed,
-        );
-        if let Some(job) = state.jobs.as_mut()?.pop() {
+        if let Some(job) = self
+            .queue
+            .dispatch(|state| state.jobs.as_mut().map(PendingJobs::pop))?
+        {
+            timing::JOBS.leave();
             return Some(job);
         }
         // Free large buffers outside the lock. The wait predicate also
         // catches jobs submitted while freeing them.
-        drop(state);
         *scratch = None;
-        let mut state =
-            timing::LOCK.measure(|| self.queue.pending.lock().expect("worldgen job queue"));
+        let start = Instant::now();
+        let mut state = self.queue.pending.lock().expect("worldgen job queue");
         state.workers.idle_workers += 1;
-        let wait_start = Instant::now();
         let (mut state, _) = self
             .queue
             .ready
@@ -967,17 +997,22 @@ impl WorkerGuard {
             })
             .expect("worldgen job queue");
         state.workers.idle_workers -= 1;
-        timing::IDLE.add(wait_start);
-        self.queue.metrics.idle_ns.fetch_add(
-            wait_start.elapsed().as_nanos() as u64,
-            AtomicOrdering::Relaxed,
-        );
-        let job = state.jobs.as_mut()?.pop();
-        if job.is_none() {
+        let job = state.jobs.as_mut().and_then(PendingJobs::pop);
+        if job.is_none() && state.jobs.is_some() {
             // Release the dispatch slot atomically with observing an empty
             // queue. Shutdown still waits for this thread to finish.
             state.workers.retiring += 1;
             self.retiring = true;
+        }
+        drop(state);
+        let end = Instant::now();
+        timing::IDLE.add(start, end);
+        self.queue
+            .metrics
+            .idle_ns
+            .fetch_add((end - start).as_nanos() as u64, AtomicOrdering::Relaxed);
+        if job.is_some() {
+            timing::JOBS.leave();
         }
         job
     }
@@ -1043,13 +1078,9 @@ impl Pool {
     pub(super) fn take(&self) -> Option<Job> {
         #[cfg(not(target_arch = "wasm32"))]
         debug_assert!(self.max_threads == 0);
-        self.jobs
-            .pending
-            .lock()
-            .expect("worldgen job queue")
-            .jobs
-            .as_mut()?
-            .pop()
+        let job = self.jobs.dispatch(|state| state.jobs.as_mut()?.pop())?;
+        timing::JOBS.leave();
+        Some(job)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1058,45 +1089,53 @@ impl Pool {
     }
 
     pub fn submit(&self, job: Job, distance: u32) {
-        let mut state =
-            timing::LOCK.measure(|| self.jobs.pending.lock().expect("worldgen job queue"));
-        let pending = state.jobs.as_mut().expect("the worldgen pool is open");
-        pending.push(job, distance);
+        timing::JOBS.enter();
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            let demand = pending.heap.len();
-            if state.workers.idle_workers > 0 {
-                self.jobs.ready.notify_one();
-            }
-            // Notified waiters still count as idle until they reacquire the
-            // mutex. Each can cover only one of the queued jobs.
-            if demand > state.workers.idle_workers
-                && state.workers.live_workers - state.workers.retiring < self.max_threads
+        let mut spawn = None;
+        self.jobs.dispatch(|state| {
+            let pending = state.jobs.as_mut().expect("the worldgen pool is open");
+            pending.push(job, distance);
+            #[cfg(not(target_arch = "wasm32"))]
             {
-                let id = state.workers.next_id;
-                state.workers.next_id += 1;
-                let guard = WorkerGuard::reserve(&self.jobs, &mut state);
-                drop(state);
-                let generator = self.generator.clone();
-                let done = self.done.clone();
-                std::thread::Builder::new()
-                    .name(format!("worldgen-{id}"))
-                    .spawn(move || work(&*generator, guard, &done))
-                    .expect("spawning a worldgen thread");
+                let demand = pending.heap.len();
+                if state.workers.idle_workers > 0 {
+                    self.jobs.ready.notify_one();
+                }
+                // Notified waiters still count as idle until they reacquire the
+                // mutex. Each can cover only one of the queued jobs.
+                if demand > state.workers.idle_workers
+                    && state.workers.live_workers - state.workers.retiring < self.max_threads
+                {
+                    let id = state.workers.next_id;
+                    state.workers.next_id += 1;
+                    spawn = Some((id, WorkerGuard::reserve(&self.jobs, state)));
+                }
             }
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((id, guard)) = spawn {
+            let generator = self.generator.clone();
+            let done = self.done.clone();
+            std::thread::Builder::new()
+                .name(format!("worldgen-{id}"))
+                .spawn(move || work(&*generator, guard, &done))
+                .expect("spawning a worldgen thread");
         }
     }
 
     /// Updates pending jobs under the same lock workers use to claim them.
     pub fn reprioritise(&self, priority: impl FnMut(&Job) -> Option<u32>) -> Vec<Job> {
-        self.jobs
-            .pending
-            .lock()
-            .expect("worldgen job queue")
-            .jobs
-            .as_mut()
-            .expect("the worldgen pool is open")
-            .reprioritise(priority)
+        let cancelled = self.jobs.dispatch(|state| {
+            state
+                .jobs
+                .as_mut()
+                .expect("the worldgen pool is open")
+                .reprioritise(priority)
+        });
+        for _ in &cancelled {
+            timing::JOBS.leave();
+        }
+        cancelled
     }
 }
 

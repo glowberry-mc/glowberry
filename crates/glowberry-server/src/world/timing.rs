@@ -27,6 +27,12 @@ fn mark() -> Option<Instant> {
     (START.get().is_some() && END.get().is_none()).then(Instant::now)
 }
 
+fn elapsed_ns(start: Instant, since: Instant, now: Instant, end: Option<Instant>) -> u64 {
+    let until = end.map_or(now, |end| end.min(now));
+    until.saturating_duration_since(start.max(since)).as_nanos() as u64
+}
+
+#[repr(align(64))]
 pub(super) struct Counter(AtomicU64);
 
 impl Counter {
@@ -38,16 +44,15 @@ impl Counter {
         let start = mark();
         let result = f();
         if let Some(start) = start {
-            self.add(start);
+            self.add(start, Instant::now());
         }
         result
     }
 
-    pub(super) fn add(&self, since: Instant) {
+    pub(super) fn add(&self, since: Instant, now: Instant) {
         if let Some(&start) = START.get() {
-            let end = END.get().copied().unwrap_or_else(Instant::now);
-            let ns = end.saturating_duration_since(start.max(since)).as_nanos();
-            self.0.fetch_add(ns as u64, Relaxed);
+            let ns = elapsed_ns(start, since, now, END.get().copied());
+            self.0.fetch_add(ns, Relaxed);
         }
     }
 
@@ -68,12 +73,15 @@ pub(super) static SERIALISE: Counter = Counter::new();
 pub(super) static COMPRESS: Counter = Counter::new();
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) static WRITE: Counter = Counter::new();
+pub(super) static READS: Counter = Counter::new();
+pub(super) static DEPENDENCY_READS: Counter = Counter::new();
 pub(super) static COORDINATION: Counter = Counter::new();
 pub(super) static JOBS: Queue = Queue::new();
 pub(super) static RESULTS: Queue = Queue::new();
 pub(super) static PROMOTION: Queue = Queue::new();
 pub(super) static SAVES: Queue = Queue::new();
 pub(super) static WRITES: Queue = Queue::new();
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) static LOCK: Counter = Counter::new();
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) static IDLE: Counter = Counter::new();
@@ -84,6 +92,7 @@ pub(super) static FLUSH: Counter = Counter::new();
 
 // Summing departure times minus arrival times gives total queue residence
 // without keeping a timestamp with each chunk. The queues drain at flush.
+#[repr(align(64))]
 pub(super) struct Queue {
     depth: AtomicU64,
     peak: AtomicU64,
@@ -101,21 +110,35 @@ impl Queue {
         }
     }
 
+    fn timestamp() -> Option<u64> {
+        let now = mark()?;
+        let start = *START.get()?;
+        Some(elapsed_ns(start, start, now, END.get().copied()))
+    }
+
     pub(super) fn enter(&self) {
-        if let Some(start) = START.get().filter(|_| END.get().is_none()) {
-            self.arrival_ns
-                .fetch_add(start.elapsed().as_nanos() as u64, Relaxed);
-            self.peak
-                .fetch_max(self.depth.fetch_add(1, Relaxed) + 1, Relaxed);
+        if let Some(at) = Self::timestamp() {
+            self.enter_at(at);
         }
     }
 
+    fn enter_at(&self, at: u64) {
+        self.arrival_ns.fetch_add(at, Relaxed);
+        self.peak
+            .fetch_max(self.depth.fetch_add(1, Relaxed) + 1, Relaxed);
+    }
+
     pub(super) fn leave(&self) {
-        if let Some(start) = START.get().filter(|_| END.get().is_none()) {
-            self.departure_ns
-                .fetch_add(start.elapsed().as_nanos() as u64, Relaxed);
-            self.depth.fetch_sub(1, Relaxed);
+        if let Some(at) = Self::timestamp() {
+            self.leave_at(at);
         }
+    }
+
+    fn leave_at(&self, at: u64) {
+        self.departure_ns.fetch_add(at, Relaxed);
+        let _ = self
+            .depth
+            .try_update(Relaxed, Relaxed, |n| n.checked_sub(1));
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -125,8 +148,16 @@ impl Queue {
             .unwrap()
             .duration_since(*START.get().unwrap())
             .as_nanos() as u64;
-        let tail = end * self.depth.load(Relaxed);
-        (self.departure_ns.load(Relaxed) + tail - self.arrival_ns.load(Relaxed)) as f64 / 1e6
+        self.wait_ns(end) as f64 / 1e6
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn wait_ns(&self, end: u64) -> u64 {
+        let tail = end.saturating_mul(self.depth.load(Relaxed));
+        self.departure_ns
+            .load(Relaxed)
+            .saturating_add(tail)
+            .saturating_sub(self.arrival_ns.load(Relaxed))
     }
 }
 
@@ -155,7 +186,8 @@ pub(super) fn report() -> serde_json::Value {
         "worker_idle_ms": IDLE.ms(),
         "main_wait_ms": WAIT.ms(),
         "flush_wait_ms": FLUSH.ms(),
-        "coordination_ms": COORDINATION.ms(),
+        "disk_reads_ms": READS.ms() + DEPENDENCY_READS.ms(),
+        "coordination_ms": (COORDINATION.ms() - DEPENDENCY_READS.ms()).max(0.0),
         "queue_wait_ms": JOBS.wait_ms(),
         "result_wait_ms": RESULTS.wait_ms(),
         "promotion_wait_ms": PROMOTION.wait_ms(),
@@ -163,4 +195,31 @@ pub(super) fn report() -> serde_json::Value {
         "write_wait_ms": WRITES.wait_ms(),
         "lock_wait_ms": LOCK.ms(),
     })
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn waits_are_clipped_to_the_timed_square() {
+        let at = Instant::now();
+        let ns = Duration::from_nanos;
+        let start = at + ns(10);
+        let end = Some(at + ns(50));
+        assert_eq!(elapsed_ns(start, at, at + ns(60), end), 40);
+        assert_eq!(elapsed_ns(start, at, at + ns(5), end), 0);
+        assert_eq!(elapsed_ns(start, at + ns(55), at + ns(60), end), 0);
+
+        let queue = Queue::new();
+        queue.enter_at(10);
+        queue.enter_at(15);
+        queue.leave_at(25);
+        assert_eq!(queue.peak.load(Relaxed), 2);
+        assert_eq!(queue.wait_ns(40), 40);
+        let late = Queue::new();
+        late.enter_at(41);
+        assert_eq!(late.wait_ns(40), 0);
+    }
 }

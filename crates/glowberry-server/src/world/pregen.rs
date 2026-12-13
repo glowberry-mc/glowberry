@@ -9,7 +9,7 @@ use std::{
 };
 
 use super::{
-    ChunkPos, Dimension, Loaded, World, bench, entity_storage::EntityWrite, pipeline::around,
+    ChunkPos, Dimension, Loaded, World, bench, entity_storage::EntityWrite, io, pipeline::around,
     storage, timing,
 };
 use crate::{
@@ -319,6 +319,14 @@ pub fn run_bench(
         }
     }
 
+    let workload = serde_json::json!({
+        "seed": seed, "warmup_blocks": warmup_blocks,
+        "centre_x": centre_x, "centre_z": centre_z,
+        "radius_blocks": radius_blocks, "structures": true,
+    });
+    if let Some(gate) = &gate {
+        gate.validate(&workload)?;
+    }
     let temp_dir = world_dir.unwrap_or_else(|| {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -372,6 +380,8 @@ pub fn run_bench(
         let peak_rss_bytes = bench::peak_rss_bytes().unwrap_or(rss_bytes);
         let saved = world.shutdown_checked();
         let (bytes_before, elapsed_ms, cpu_ms, written) = measurement?;
+        let stages = timing::report();
+        let peaks = timing::peaks();
         if !saved {
             return Err("pregeneration IO failed, see the server log".into());
         }
@@ -385,25 +395,29 @@ pub fn run_bench(
         let squares = warmup.into_iter().chain([timed]);
         let mut check = Ok(());
         let mut hashes = None;
-        if let Some(gate) = gate {
-            let result = fingerprint::verify(&temp_dir, seed, threads, squares)?;
-            check = gate.compare(&result);
-            hashes = Some(result);
+        if let Some(gate) = &gate {
+            match fingerprint::verify(&temp_dir, threads, squares) {
+                Ok(result) => {
+                    check = gate.compare(&workload, &result);
+                    hashes = Some(result);
+                }
+                Err(error) => check = Err(error),
+            }
         } else {
             for square in squares {
                 square.verify(&temp_dir, |_| Ok(()))?;
             }
         }
         let chunks_per_sec = chunks as f64 / (elapsed_ms / 1e3);
-        let stages = timing::report();
         if json {
             let out = serde_json::json!({
                 "commit": option_env!("GLOWBERRY_REVISION"),
                 "bytes_written": written,
                 "stages": stages,
-                "queue_peaks": timing::peaks(),
+                "queue_peaks": peaks,
                 "fingerprint": hashes,
-                "correct": hashes.as_ref().map(|_| check.is_ok()),
+                "correct": gate.as_ref().map(|_| check.is_ok()),
+                "verification_error": check.as_ref().err(),
                 "seed": seed,
                 "threads": threads,
                 "level_type": "minecraft:normal",
@@ -432,7 +446,7 @@ pub fn run_bench(
                 growth as f64 / (1024.0 * 1024.0),
             );
             println!("stages: {stages}");
-            println!("peak queues: {}", timing::peaks());
+            println!("peak queues: {peaks}");
             if let Some(hashes) = hashes {
                 println!("fingerprint: {hashes}");
             }
@@ -481,23 +495,35 @@ impl Square {
         let mut z = min_z;
         while z < max_z {
             let z_end = (z + STRIP_ROWS).min(max_z);
-            for cz in z..z_end {
-                for cx in min_x..max_x {
-                    world.chunk(ChunkPos { x: cx, z: cz });
-                }
-            }
+            let mut order = (z..z_end).flat_map(|z| (min_x..max_x).map(move |x| ChunkPos { x, z }));
+            world.loading.extend(order.clone());
+            world
+                .io
+                .send(io::Request::BenchStrip(order.clone().collect()));
+            // Workers still finish independently. Feed the usual lighting
+            // batches in row order so shapes see the same neighbours. No
+            // simulation runs here, so polling must not age scheduled ticks.
+            let mut ready = HashMap::new();
             while world.waiting_chunks() > 0 {
                 let before = world.arrived_chunks();
-                world.tick();
-                if world.chunks.failed() != 0 {
+                world.tick_with(world.time, |io| {
+                    let wanted = order.next()?;
+                    while !ready.contains_key(&wanted) {
+                        let loaded = io.wait_loaded()?;
+                        let pos = match &loaded {
+                            io::Loaded::Chunk { pos, .. } | io::Loaded::Failed(pos) => *pos,
+                            _ => unreachable!("only chunk requests during pregeneration"),
+                        };
+                        ready.insert(pos, loaded);
+                    }
+                    ready.remove(&wanted)
+                });
+                if world.chunks.failed() != 0 || world.arrived_chunks() == before {
                     return Err("could not load a pregeneration chunk".into());
                 }
                 for (pos, read) in world.entity_reads() {
                     let read = read.map_err(|()| format!("could not load entities at {pos:?}"))?;
                     save_entities(world, pos, read.entries, read.extra);
-                }
-                if world.waiting_chunks() > 0 && world.arrived_chunks() == before {
-                    timing::WAIT.measure(|| thread::sleep(Duration::from_millis(1)));
                 }
             }
             // Keep the last row of this strip loaded while the next strip lights
@@ -571,6 +597,34 @@ fn dir_size(path: &Path) -> std::io::Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_generation_matches_across_worker_counts() {
+        let squares = [Square::new(0, 0, 16), Square::new(1_000_000, 1_000_000, 16)];
+        let generate = |threads| {
+            let root =
+                std::env::temp_dir().join(format!("glowberry-pregen-{}", uuid::Uuid::new_v4()));
+            let config = Config {
+                level_type: LevelType::Normal,
+                seed: Some(114_862_964_781_274_189),
+                generate_structures: true,
+                worldgen_threads: threads,
+                world: root.clone(),
+                ..Config::default()
+            };
+            let mut world =
+                World::open_with_packs(&config, MobRegistry::vanilla(), &root.join("mods"))
+                    .unwrap();
+            for square in squares {
+                square.generate(&mut world).unwrap();
+            }
+            assert!(world.shutdown_checked());
+            let hashes = fingerprint::verify(&root, threads, squares.into_iter()).unwrap();
+            fs::remove_dir_all(root).unwrap();
+            hashes
+        };
+        assert_eq!(generate(1), generate(4));
+    }
 
     #[test]
     fn failed_region_write_survives_unload_and_flush() {

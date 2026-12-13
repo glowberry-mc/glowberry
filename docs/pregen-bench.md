@@ -1,8 +1,9 @@
 # Pregeneration benchmarks
 
-Run `cargo xtask datagen` once. The benchmark accepts Mojang's EULA for
-its temporary worlds. Each trial uses a fresh normal overworld with
-structures enabled.
+Run `cargo xtask datagen` once to build from source. The benchmark accepts
+Mojang's EULA for its temporary worlds. It runs `glowberry bake` in a
+separate process before the trials so the process peak RSS excludes baking.
+Each trial uses a fresh normal overworld with structures enabled.
 
 ```sh
 cargo xtask pregen-bench --preset far --json-out results.json
@@ -38,8 +39,10 @@ cargo xtask pregen-bench --preset far --binary target/baseline --runs 1 --record
 cargo xtask pregen-bench --preset far --check-reference target/far.json --json-out target/candidate.json
 ```
 
-`--binary` skips the server build. The commit in the results comes from
-the binary at build time. It identifies the base revision of a dirty tree.
+`--binary` skips the server build. Both baking and timing use generated
+data when available. If the data directory is missing or lacks
+`version.json`, the prebuilt binary uses its pinned jar and cache instead.
+The commit in the results comes from the binary at build time. It identifies the base revision of a dirty tree.
 A build without revision information reports null. Use clean builds when
 recording a reference. Recording creates a new file and refuses to replace
 an existing one. The first trial records it and any remaining trials
@@ -52,32 +55,47 @@ cargo xtask pregen-bench --threads 1,4,28 --runs 1 --warmup-blocks 128 --radius-
 
 ### What the fingerprint checks
 
-`--fingerprint` reports both sets of SHA-256 digests without a reference.
-All fingerprint work follows timing and the settled memory reading.
+`--fingerprint` reports SHA-256 digests without a reference. Recording
+also saves the commit, seed, warm-up radius, timed centre and radius, and
+structure setting. A check rejects a different workload before generating
+chunks. A single reference covers every worker count.
 
-* `saved` covers every requested full chunk read from the two squares.
-  It includes decoded block states and biomes, block entity NBT, the four
-  heightmaps and saved light layers. Section order, palette numbering,
-  block entity order, compound key order and chunk timestamps do not
-  affect the result. Partial chunks in the dependency margin are excluded.
-* Overlapping decoration jobs can run in either order. Shape updates can
-  also see different neighbours. The saved biomes must agree exactly.
-  The other saved digests help investigate differences, but a different
-  order alone can change them.
-* `ordered` covers the same coordinates using the
-  [fixed decoration order path](worlddiff.md#exact-decoration-order).
-  Independent tiles of up to 16 by 16 chunks each have a one-chunk
-  decoration margin and another chunk of terrain. Each tile decorates
-  and promotes in row order, encodes and decodes chunk NBT in memory,
-  and contributes its digests in coordinate order. Tiles can run in
-  parallel. This bounds memory and makes their results independent of
-  the worker count.
+Normally two decorations can run in either order if both are ready.
+Overlapping writes can then change blocks and everything derived from
+them. For all pregeneration benchmark runs, including ones without a
+fingerprint, the IO thread sees a whole eight-row strip before dispatching
+decoration. Among centres whose three by three areas overlap, the smaller
+pair of non-negative remainders `(z mod 3, x mod 3)` goes first. Centres
+with the same pair have disjoint areas. Independent jobs can still run
+in parallel. The game thread installs chunks in row order in its usual
+lighting batches, retaining the last row for the next strip. The simulation
+clock stays fixed so waiting for workers cannot age a tick. These choices
+affect benchmark throughput and memory. Normal server scheduling is unchanged.
 
-A check fails if any ordered digest changes or the saved biomes disagree
-with the replay. This catches changes to generation and chunk encoding.
-It cannot rule out a fault confined to concurrent decoration or promotion
-that only affects order-sensitive fields. Use the vanilla probes and
-[worlddiff](worlddiff.md) for parity work.
+After shutdown and the settled memory reading, readers split both squares
+into tiles for parallel IO. They read the actual block and entity region
+files from the timed run, including the warm-up. They fold the tile
+digests in coordinate order. No generation runs during verification.
+The check rejects a difference in **any** saved digest.
+
+* Every requested chunk must be full, at its expected coordinates, with
+  complete sections, `isLightOn` set and no leftover `noise_biomes` or
+  protochunk entities. The partial dependency margin is outside the sample.
+* The digests include decoded block states and biomes, the four heightmaps,
+  all block entity NBT, sky and block light layers and their presence,
+  complete structure starts including room flags, and structure references.
+  Block and fluid tick lists include order, priority and relative delay.
+* Save timestamps, palette numbering and padding, section and heightmap
+  order, compound key order, block entity order and the order of each
+  structure's reference array carry no world content. They are ignored or
+  sorted. No boundary chunks or differing blocks are masked.
+* Entity regions contribute a sorted multiset of entity ids and exact
+  positions per chunk. Each run generates fresh UUIDs and derives individual
+  traits from them, so this checks population and transfer, excluding
+  per-entity attributes. Missing or extra entities change the digest.
+
+Use the vanilla probes and [worlddiff](worlddiff.md) to check parity with
+vanilla. The benchmark checks for changes against the recorded build.
 
 ## Reading a run
 
@@ -106,19 +124,28 @@ from a sustained backlog.
 For example, if pending writes grow and compression approaches elapsed
 time, look at the IO thread's compression work. If promotion backs up,
 inspect lighting and the game thread. `coordination_ms` covers advancing
-and sweeping the generation pipeline. `main_wait_ms` counts sleeps awaiting
-chunks and `flush_wait_ms` counts the final wait for writes.
-`worker_idle_ms` counts time on the job condition variable.
-`lock_wait_ms` covers acquisition of the worldgen queue mutex. It excludes
-other locks, including structure caches. Stage timers run at job and batch
-boundaries and leave some work, such as population, unattributed.
+and sweeping the generation pipeline. `disk_reads_ms` separately counts
+region reads including misses, decompression and decoding for evicted
+partials, requested chunks, room progress and entities. Copies served from
+the write queue during a pipeline sweep stay in coordination.
+`main_wait_ms` counts waits for chunk replies and `flush_wait_ms` the
+final wait for writes. `worker_idle_ms` includes the condition-variable
+wait and acquiring and releasing its mutex.
+
+`lock_wait_ms` estimates contention on the worldgen job queue. Only
+dispatches that fail to acquire the mutex immediately count. The interval
+ends just after releasing the lock, so it includes the queue operation.
+Job queue residence runs from submission through removal, including mutex
+waits. Other locks, such as structure caches, need a separate profile.
+Stage timers include each touching structure start per decoration step,
+building and encoding each saved chunk and encoding each entity chunk.
+Some work, including population, remains unattributed.
 
 ## Profiling on Linux
 
 Use a separate run for profiling. A release build includes line tables.
 Run the binary directly so the recording covers one process and its
-threads. Omit the fingerprint to keep the second generation pass out of
-the profile.
+threads. Omit the fingerprint to keep hashing out of the profile.
 
 ```sh
 export GLOWBERRY_EULA=true GLOWBERRY_DATA_DIR="$PWD/data/generated"
