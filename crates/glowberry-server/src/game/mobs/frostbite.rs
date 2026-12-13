@@ -90,6 +90,7 @@ impl Game {
                 },
             );
             let swing = encode(&play::HandSwing {
+                stab_ticks: None,
                 entity_id: owner.0,
                 hand: glowberry_protocol::packets::block::Hand::Main,
             });

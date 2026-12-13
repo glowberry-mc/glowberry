@@ -69,6 +69,7 @@ use azalea::{ClientInformation, WalkDirection, core::position::ChunkPos, prelude
 mod brew;
 mod buckets;
 mod cauldrons;
+mod combat;
 mod creeper;
 mod enchant;
 mod end;
@@ -151,6 +152,8 @@ async fn main() -> AppExit {
             "--suffocate" => state.suffocate = true,
             "--signs" => state.signs = Some(Default::default()),
             "--redstone" => state.redstone = true,
+            "--combat" => state.combat = Some(combat::Role::Attacker),
+            "--combat-watch" => state.combat = Some(combat::Role::Defender),
             "--mob" => state.mob = true,
             "--breed" => state.breed = true,
             "--path" => state.path = true,
@@ -228,6 +231,7 @@ pub struct State {
     redstone: bool,
     signs: Option<signs::Wire>,
     mob: bool,
+    combat: Option<combat::Role>,
     breed: bool,
     path: bool,
     zombie: bool,
@@ -340,6 +344,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.enderman {
         return enderman::handle(bot, event).await;
+    }
+    if let Some(role) = state.combat {
+        return combat::handle(bot, event, role).await;
     }
     if let Some(role) = state.fish {
         return fish::handle(bot, event, role).await;

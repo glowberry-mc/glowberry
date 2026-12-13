@@ -1098,8 +1098,15 @@ impl Game {
         {
             return false;
         }
-        let player = &mut self.players[index];
-        if (amount <= 0.0 && kind != DamageKind::Thrown)
+        let player = &self.players[index];
+        let attacker = attack
+            .cause
+            .and_then(|(id, _)| self.players.iter().find(|p| p.entity_id == id));
+        if attacker.is_some_and(|p| !self.pvp_allowed(p, player)) {
+            return false;
+        }
+        if player.vitals.is_dead()
+            || (amount <= 0.0 && kind != DamageKind::Thrown)
             || player.credits_pending
             || !kind.bypasses_invulnerability()
                 && (player.game_mode.is_invulnerable()
@@ -1112,6 +1119,22 @@ impl Game {
         {
             return false;
         }
+        let facing = attacker.map(Player::forward);
+        let weapon = if kind == DamageKind::Arrow {
+            attack
+                .direct
+                .and_then(|id| self.entities.by_id(id))
+                .filter(|s| s.pool() == crate::entity::ARROWS)
+                .map(|s| self.entities.arrow(s).weapon.clone())
+        } else if attack.direct == attack.cause.map(|c| c.0) {
+            attacker.map(|p| p.inventory.main_hand().clone())
+        } else {
+            None
+        };
+        if self.blocked(index, kind, amount, attack) {
+            return false;
+        }
+        let player = &self.players[index];
         let resistance = player.effects.resistance(kind.registry_name());
         let previous_absorption = player.effects.absorption();
         let animate = player.vitals.invulnerable_ticks <= 10;
@@ -1120,6 +1143,13 @@ impl Game {
         let mut defence = [0.0; 2];
         let mut protection = 0.0;
         let context = EnchantContext {
+            target: Some("minecraft:player"),
+            attacker: facing.map(|_| "minecraft:player"),
+            direct: if kind == DamageKind::Arrow {
+                Some("minecraft:arrow")
+            } else {
+                facing.map(|_| "minecraft:player")
+            },
             damage: Some(kind.registry_name()),
             ..EnchantContext::default()
         };
@@ -1132,7 +1162,14 @@ impl Game {
                 return false;
             }
             if kind.uses_armour() {
-                let [points, toughness] = super::mobs::armour(stack, 12 - slot as i32);
+                // Equipment attributes change on the player tick. Durability
+                // and enchantments use the stack currently in the slot.
+                let equipped = if facing.is_some() {
+                    &player.sent_equipment[10 - slot]
+                } else {
+                    stack
+                };
+                let [points, toughness] = super::mobs::armour(equipped, 12 - slot as i32);
                 defence[0] += points;
                 defence[1] += toughness;
             }
@@ -1151,11 +1188,23 @@ impl Game {
         self.wake_player(index);
         let player = &mut self.players[index];
         let Some(taken) = player.vitals.hurt(kind, amount, |hit| {
-            let damage = vitals::after_armour(
-                if helmet_hit { hit * 0.75 } else { hit },
-                defence[0],
-                defence[1],
-            ) * (1.0 - protection.clamp(0.0, 20.0) / 25.0)
+            let hit = if helmet_hit { hit * 0.75 } else { hit };
+            let mut armour = vitals::armour_fraction(hit, defence[0], defence[1]);
+            if armour > 0.0
+                && let Some(weapon) = &weapon
+            {
+                armour = enchanting::modify(
+                    weapon,
+                    enchanting::MAIN,
+                    ValueKind::ArmourEffectiveness,
+                    armour,
+                    context,
+                    None,
+                );
+            }
+            let damage = hit
+                * (1.0 - armour.clamp(0.0, 1.0))
+                * (1.0 - protection.clamp(0.0, 20.0) / 25.0)
                 * resistance;
             if kind.bypasses_invulnerability() {
                 damage
@@ -1168,7 +1217,14 @@ impl Game {
         if attack.cause.is_some() || kind.is_explosion() || kind == DamageKind::BerryBush {
             player.add_exhaustion(0.1);
         }
+        if facing.is_some()
+            && let Some((id, _)) = attack.cause
+        {
+            player.combat.last_player = id;
+            player.combat.credit = 100;
+        }
         let mut motion = attack.push;
+        let scale = player.knockback_scale();
         if animate {
             let source_type = SyncedRegistry::get("minecraft:damage_type")
                 .and_then(|r| r.id_of(kind.registry_name()))
@@ -1180,8 +1236,9 @@ impl Game {
                 source_direct_id: attack.direct,
                 source_position: None,
             });
-            // A blast pushes with its own impulse, so only direct hits knock back here.
-            if !kind.is_explosion()
+            let player = &self.players[index];
+            self.players.iter().for_each(|p| p.send_bytes(body.clone()));
+            if !enchanting::damage_tag(kind.registry_name(), tags::damage_type::NO_KNOCKBACK)
                 && let Some((_, pos)) = attack.cause
             {
                 let [mut dx, mut dz] = attack
@@ -1191,27 +1248,38 @@ impl Game {
                     dx = (self.rng.next_f64() - self.rng.next_f64()) * 0.01;
                     dz = (self.rng.next_f64() - self.rng.next_f64()) * 0.01;
                 }
-                let scale = f64::from(0.4_f32) / dx.hypot(dz);
-                motion[0] += dx * scale;
-                motion[1] += if player.on_ground { 0.4 } else { 0.0 };
-                motion[2] += dz * scale;
-                player.send(&play::SetEntityMotion {
-                    entity_id: player.entity_id,
-                    velocity: motion,
-                });
-                motion = [0.0; 3];
+                let strength = f64::from(0.4_f32) * scale;
+                motion[0] += dx * strength / dx.hypot(dz);
+                motion[1] += if player.on_ground {
+                    strength.min(0.4)
+                } else {
+                    0.0
+                };
+                motion[2] += dz * strength / dx.hypot(dz);
                 player.send(&play::HurtAnimation {
                     entity_id: player.entity_id,
-                    yaw: (dz.atan2(dx).to_degrees() as f32 - player.yaw).rem_euclid(360.0),
+                    yaw: (-dz).atan2(-dx).to_degrees() as f32 - player.yaw,
                 });
             }
-            self.players.iter().for_each(|p| p.send_bytes(body.clone()));
+            if attack.cause.is_some() {
+                let sound = if player.vitals.is_dead() {
+                    "minecraft:entity.player.death"
+                } else {
+                    "minecraft:entity.player.hurt"
+                };
+                self.combat_sound_except(index, sound);
+            }
         }
-        if motion != [0.0; 3] {
-            self.players[index].send(&play::SetEntityMotion {
-                entity_id: self.players[index].entity_id,
-                velocity: motion,
-            });
+        if let Some([x, z]) = facing
+            && attack.melee_knockback > 0.0
+            && scale > 0.0
+        {
+            let extra = attack.melee_knockback * scale;
+            motion[0] = motion[0] * 0.5 + x * extra;
+            motion[2] = motion[2] * 0.5 + z * extra;
+            if self.players[index].on_ground {
+                motion[1] = (motion[1] * 0.5 + extra).min(0.4);
+            }
         }
         if taken > 0.0 && kind.uses_armour() {
             let wear = (taken / 4.0).max(1.0) as u16;
@@ -1222,12 +1290,22 @@ impl Game {
         if self.players[index].effects.absorption() != previous_absorption {
             self.sync_player_effect_data(index);
         }
-        self.players[index].sync_vitals();
-        if let Some((id, _)) = attack.cause {
+        if attack.cause.is_none() {
+            self.players[index].sync_vitals();
+        }
+        if let Some((id, _)) = attack.cause
+            && kind != DamageKind::Thorns
+        {
             self.player_thorns(index, id);
         }
         if self.players[index].vitals.is_dead() {
             self.die(index, attack.cause.map(|(id, _)| id));
+        }
+        if motion != [0.0; 3] {
+            self.players[index].send(&play::SetEntityMotion {
+                entity_id: self.players[index].entity_id,
+                velocity: motion,
+            });
         }
         if helmet_hit {
             self.wear_equipment(index, helmet_slot, ((amount / 4.0) as u16).max(1), 49);
@@ -1243,6 +1321,7 @@ impl Game {
 
     fn die(&mut self, index: usize, attacker: Option<i32>) {
         self.cut_line(index);
+        self.dismount(index);
         let index = if self.guest.is_some() {
             let conn = self.players[index].conn;
             self.guest_player_death(conn);
@@ -1264,8 +1343,12 @@ impl Game {
         let kind = player.vitals.last_damage.unwrap_or(DamageKind::OutOfWorld);
         let key = vitals::death_message_key(kind, player.vitals.last_fall_distance);
         let name = super::commands::display_name(player);
-        let attacker_player =
-            attacker.and_then(|id| self.players.iter().find(|p| p.entity_id == id));
+        let attacker_player = attacker
+            .or_else(|| {
+                (player.combat.credit > 0 && kind != DamageKind::GenericKill)
+                    .then_some(player.combat.last_player)
+            })
+            .and_then(|id| self.players.iter().find(|p| p.entity_id == id));
         let mob = attacker
             .and_then(|id| self.entities.by_id(id))
             .filter(|slot| slot.is_mob())
@@ -1288,21 +1371,37 @@ impl Game {
                         .into(),
                 ],
             )
+        } else if let Some(killer) = attacker_player {
+            let key = match kind {
+                DamageKind::Fall if player.vitals.last_fall_distance > 5.0 => "death.fell.assist",
+                DamageKind::Fall => "death.attack.fall.player",
+                DamageKind::OnFire => "death.attack.onFire.player",
+                DamageKind::Lava => "death.attack.lava.player",
+                DamageKind::OutOfWorld => "death.attack.outOfWorld.player",
+                DamageKind::Drown => "death.attack.drown.player",
+                DamageKind::Starve => "death.attack.starve.player",
+                DamageKind::Explosion => "death.attack.explosion.player",
+                DamageKind::InWall => "death.attack.inWall.player",
+                DamageKind::Wither => "death.attack.wither.player",
+                DamageKind::Magic => "death.attack.magic.player",
+                DamageKind::Freeze => "death.attack.freeze.player",
+                DamageKind::Stalagmite => "death.attack.stalagmite.player",
+                DamageKind::Lightning => "death.attack.lightningBolt.player",
+                DamageKind::BerryBush => "death.attack.sweetBerryBush.player",
+                _ => key,
+            };
+            Text::translate(
+                key,
+                [name.into(), super::commands::display_name(killer).into()],
+            )
         } else if kind == DamageKind::Arrow {
-            if let Some(attacker) = attacker_player {
-                Text::translate(
-                    key,
-                    [name.into(), super::commands::display_name(attacker).into()],
-                )
-            } else {
-                Text::translate(
-                    key,
-                    [
-                        name.into(),
-                        Text::translate("entity.minecraft.arrow", []).into(),
-                    ],
-                )
-            }
+            Text::translate(
+                key,
+                [
+                    name.into(),
+                    Text::translate("entity.minecraft.arrow", []).into(),
+                ],
+            )
         } else {
             Text::translate(key, [name.into()])
         };
@@ -1393,6 +1492,8 @@ impl Game {
             data_to_keep: 0,
         });
         player.vitals = Vitals::default();
+        player.combat.credit = 0;
+        player.combat.disabled = 0;
         player.wind_origin = None;
         player.wind_ready = 0;
         player.pearl_ready = 0;

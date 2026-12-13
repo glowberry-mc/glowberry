@@ -710,6 +710,7 @@ impl Game {
         self.broadcast_entity(
             id,
             encode(&play::HandSwing {
+                stab_ticks: None,
                 entity_id: id,
                 hand: Hand::Off,
             }),

@@ -242,6 +242,7 @@ impl Game {
     fn finish_item_exchange(&mut self, index: usize, hand: Hand) {
         let player = &self.players[index];
         let swing = encode(&HandSwing {
+            stab_ticks: None,
             entity_id: player.entity_id,
             hand,
         });

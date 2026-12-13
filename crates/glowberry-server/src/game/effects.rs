@@ -34,14 +34,14 @@ impl Living {
         }
     }
 
-    fn health(self, game: &Game) -> f32 {
+    pub(super) fn health(self, game: &Game) -> f32 {
         match self {
             Self::Player(index) => game.players[index].vitals.health,
             Self::Mob(slot) => game.entities.mob(slot).health,
         }
     }
 
-    fn entity_type(self, game: &Game) -> EntityTypeId {
+    pub(super) fn entity_type(self, game: &Game) -> EntityTypeId {
         match self {
             Self::Player(_) => EntityTypeId::from_name("minecraft:player").unwrap(),
             Self::Mob(slot) => game.entities.mob(slot).type_id,
@@ -217,9 +217,7 @@ impl Game {
             values: &[
                 (
                     play::ENTITY_SHARED_FLAGS,
-                    EntityData::Byte(
-                        u8::from(player.projectile_fire > 0) | player.effects.shared_flags(),
-                    ),
+                    EntityData::Byte(player.shared_flags()),
                 ),
                 (
                     play::PLAYER_ABSORPTION,

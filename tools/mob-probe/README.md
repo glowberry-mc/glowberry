@@ -434,3 +434,32 @@ For a lingering potion it records the owner, radius, waiting state and every
 dose until the cloud disappears. Clearing the pig's effects after each tick
 makes the reapplication delay visible. A final run ignites a poisoned
 creeper and measures its cloud and the dose received by a fresh pig.
+
+## Player combat
+
+Record combat on 26.4 with two survival players and a pig in a loaded
+chunk. The server runs locally without a network listener. Use a fresh
+directory and keep the recording outside the repository.
+
+```sh
+arena=$(mktemp -d)
+tools/mob-probe/run.sh "$arena" combat
+GLOWBERRY_COMBAT_TRACE="$arena/mobs.txt" cargo test -p glowberry-server --lib replay_vanilla_combat
+```
+
+Each `setup` line records the equipment, positions, fall, movement,
+charge, riders, shield timing, team and PvP rules. An action row handles
+one packet or starts item use. A `tick` row advances both players. This
+distinction lets two attacks arrive in the same tick. For a charge the
+probe fixes the hit boxes and varies movement independently, in blocks
+per second. Its contact clock advances with game time.
+
+The replay compares health, attack strength before and after each row,
+fall distance, item wear, immunity, sprinting, shield use and cooldown,
+passengers, pig velocity and each client's ordered combat packets. The
+clients see their own damage, hurt animation, motion, item slots, health
+and death, plus the sounds and particles sent to the arena. They do not
+subscribe to chunks, so tracker updates for other entities are outside
+this comparison. The arrow case applies the impact directly and checks
+the impulse against the recorded server velocity. The two networked bots
+exercise tracking in `tools/azbot/run-e2e.sh combat <server> <bot>`.

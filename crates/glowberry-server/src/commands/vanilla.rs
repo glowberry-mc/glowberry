@@ -5,7 +5,7 @@ use glowberry_protocol::packets::block::Sound;
 
 use super::*;
 
-const ENTITY: CommandArgument = CommandArgument::Entity {
+pub(super) const ENTITY: CommandArgument = CommandArgument::Entity {
     single: true,
     players_only: false,
 };
@@ -13,7 +13,7 @@ const ENTITIES: CommandArgument = CommandArgument::Entity {
     single: false,
     players_only: false,
 };
-const PLAYERS: CommandArgument = CommandArgument::Entity {
+pub(super) const PLAYERS: CommandArgument = CommandArgument::Entity {
     single: false,
     players_only: true,
 };
@@ -104,6 +104,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
         argument("dimension", CommandArgument::Dimension).then(literal("run").redirect(ROOT)),
     )));
     admin::register(commands);
+    combat::register(commands);
     world::register(commands);
     data::register(commands);
     summon::register(commands);
@@ -398,7 +399,7 @@ fn list_players(game: &Game, source: usize, format: impl Fn(&Player) -> Text) {
     );
 }
 
-fn select(
+pub(super) fn select(
     game: &Game,
     source: usize,
     context: &Context<'_>,

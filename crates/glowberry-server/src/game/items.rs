@@ -198,6 +198,11 @@ impl Game {
             }
         }
 
+        let passengers: smallvec::SmallVec<[_; 2]> = self
+            .players
+            .iter()
+            .filter_map(|player| Some((player.combat.mount?.get(), player.entity_id)))
+            .collect();
         for index in 0..self.entities.len() {
             let slot = self.entities.at(index);
             let (id, _, _) = self.entities.identity(slot);
@@ -244,7 +249,18 @@ impl Game {
                         EYES => super::eyes::pairing(entities.eye(slot))
                             .into_iter()
                             .collect(),
-                        _ => super::mobs::pairing(entities.mob(slot)),
+                        _ => {
+                            let mut packets = super::mobs::pairing(entities.mob(slot));
+                            if let Some(&(_, rider)) =
+                                passengers.iter().find(|(vehicle, _)| *vehicle == id)
+                            {
+                                packets.push(encode(&play::SetPassengers {
+                                    vehicle: id,
+                                    passengers: &[rider],
+                                }));
+                            }
+                            packets
+                        }
                     });
                     for packet in packets {
                         player.send_bytes(packet.clone());

@@ -27,6 +27,9 @@ pub enum DamageKind {
     OutOfWorld,
     Starve,
     MobAttack,
+    PlayerAttack,
+    Spear,
+    MaceSmash,
     Explosion,
     SourcedExplosion,
     BadRespawn,
@@ -67,6 +70,9 @@ impl DamageKind {
             DamageKind::OutOfWorld => "minecraft:out_of_world",
             DamageKind::Starve => "minecraft:starve",
             DamageKind::MobAttack => "minecraft:mob_attack",
+            Self::PlayerAttack => "minecraft:player_attack",
+            Self::Spear => "minecraft:spear",
+            Self::MaceSmash => "minecraft:mace_smash",
             DamageKind::BadRespawn => "minecraft:bad_respawn_point",
             DamageKind::Explosion => "minecraft:explosion",
             DamageKind::SourcedExplosion => "minecraft:player_explosion",
@@ -301,6 +307,7 @@ impl Vitals {
 }
 
 /// Armour points are less effective against harder blows.
+#[cfg(test)]
 pub fn after_armour(damage: f32, points: f32, toughness: f32) -> f32 {
     damage * (1.0 - armour_fraction(damage, points, toughness))
 }
@@ -329,6 +336,9 @@ pub fn death_message_key(kind: DamageKind, fall_distance: f64) -> &'static str {
         DamageKind::OutOfWorld => "death.attack.outOfWorld",
         DamageKind::Starve => "death.attack.starve",
         DamageKind::MobAttack => "death.attack.mob",
+        DamageKind::PlayerAttack => "death.attack.player",
+        DamageKind::Spear => "death.attack.spear",
+        DamageKind::MaceSmash => "death.attack.mace_smash",
         DamageKind::BadRespawn => "death.attack.badRespawnPoint.message",
         DamageKind::Explosion => "death.attack.explosion",
         DamageKind::SourcedExplosion => "death.attack.explosion.player",

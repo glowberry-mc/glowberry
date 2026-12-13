@@ -70,6 +70,7 @@ pub enum Serverbound {
     PickItemFromBlock(PickItemFromBlock),
     PickItemFromEntity(PickItemFromEntity),
     Attack(i32),
+    Punch,
     Interact {
         entity_id: i32,
         hand: Hand,
@@ -210,6 +211,7 @@ impl Serverbound {
             serverbound::PICK_ITEM_FROM_ENTITY => {
                 Self::PickItemFromEntity(PickItemFromEntity::read(&mut r)?)
             }
+            serverbound::PUNCH => Self::Punch,
             serverbound::ATTACK => Self::Attack(r.varint()?),
             serverbound::INTERACT => {
                 let entity_id = r.varint()?;

@@ -436,113 +436,6 @@ impl Game {
             .then_some(slot)
     }
 
-    pub(super) fn attack_mob(&mut self, index: usize, id: i32) {
-        if self.deflect_fireball(index, id) {
-            return;
-        }
-        // The server allows the vanilla interaction range plus a 3-block
-        // tolerance for the position the attacking client's already seen.
-        let Some(slot) = self.reachable_mob(index, id, 6.0) else {
-            return;
-        };
-        let player = &mut self.players[index];
-        player.update_attack_item(self.ticks);
-        let weapon = player.inventory.main_hand();
-        let base = weapon.item().melee();
-        if base.piercing {
-            return;
-        }
-        let damage = (melee_attribute(weapon, "minecraft:attack_damage", 1.0, base.damage, 2048.0)
-            + player.effects.attack_modifier())
-        .max(0.0);
-        let speed = melee_attribute(weapon, "minecraft:attack_speed", 4.0, base.speed, 1024.0)
-            * player.effects.attack_speed_multiplier();
-        let elapsed = player
-            .last_attack
-            .map_or(u64::MAX, |last| self.ticks.saturating_sub(last));
-        let charge = attack_charge(elapsed, speed);
-        let full = charge > 0.9;
-        let critical = full
-            && !player.on_ground
-            && !player.flying
-            && !player.sprinting
-            && player.effects.level("minecraft:blindness") == 0
-            && player.vitals.fall_distance > 0.0
-            && !physics::in_water(&self.world, player.position);
-        let context = EnchantContext::melee(self.entities.mob(slot).type_id.name());
-        let enchanted = enchanting::modify(
-            weapon,
-            enchanting::MAIN,
-            ValueKind::Damage,
-            damage,
-            context,
-            None,
-        ) - damage;
-        let damage = scaled_damage(damage, charge, critical) + enchanted * charge;
-        let looting = loot::enchantment_level(weapon, "minecraft:looting");
-        let flame = (enchanting::burn_seconds(weapon, context) * 20.0) as i16;
-        let knockback = f64::from(enchanting::modify(
-            weapon,
-            enchanting::MAIN,
-            ValueKind::Knockback,
-            0.0,
-            context,
-            None,
-        )) * 0.5
-            + if full && player.sprinting { 0.5 } else { 0.0 };
-        let weapon = weapon.clone();
-        let (attacker, pos, yaw) = (player.entity_id, player.position, player.yaw);
-        player.last_attack = Some(self.ticks);
-        if damage <= 0.0 {
-            return;
-        }
-
-        if self.damage_mob(
-            slot,
-            damage,
-            "minecraft:player_attack",
-            Some((attacker, pos)),
-            looting,
-            false,
-        ) {
-            if flame > 0 {
-                self.entities.mob_mut(slot).ignite(flame);
-            }
-            for effect in enchanting::inflicted(&weapon, context, &mut self.rng) {
-                self.add_effect(super::effects::Living::Mob(slot), effect);
-            }
-            if knockback > 0.0 {
-                let (sin, cos) = f64::from(yaw).to_radians().sin_cos();
-                self.entities
-                    .mob_mut(slot)
-                    .knockback([-sin, cos], knockback, &mut self.rng);
-            }
-            if critical {
-                self.broadcast_entity(
-                    id,
-                    encode(&play::Animate {
-                        entity_id: id,
-                        action: play::EntityAnimation::CriticalHit,
-                    }),
-                );
-            }
-            let sound = if critical {
-                "minecraft:entity.player.attack.crit"
-            } else if knockback > 0.0 {
-                "minecraft:entity.player.attack.knockback"
-            } else if full {
-                "minecraft:entity.player.attack.strong"
-            } else {
-                "minecraft:entity.player.attack.weak"
-            };
-            self.entity_sound_from(sound, pos, 1.0, 1.0, 7);
-            self.players[index].vitals.add_exhaustion(0.1);
-            self.damage_held_item(index, false, u16::from(base.durability));
-        } else {
-            self.entity_sound_from("minecraft:entity.player.attack.nodamage", pos, 1.0, 1.0, 7);
-        }
-    }
-
     pub(super) fn damage_mob(
         &mut self,
         slot: Slot,
@@ -592,7 +485,7 @@ impl Game {
             return false;
         }
         let arrow = source == "minecraft:arrow";
-        let melee = source == "minecraft:player_attack";
+        let melee = enchanting::damage_tag(source, tags::damage_type::IS_PLAYER_ATTACK);
         let thrown = matches!(source, "minecraft:thrown" | "minecraft:wind_charge");
         let attacker = attack
             .cause
@@ -760,6 +653,7 @@ impl Game {
         if hurt.animate
             && !potion
             && !explosion
+            && !enchanting::damage_tag(source, tags::damage_type::NO_KNOCKBACK)
             && let Some((_, at)) = attack.cause
         {
             let mut away = attack.direction.unwrap_or([pos[0] - at[0], pos[2] - at[2]]);
@@ -769,13 +663,10 @@ impl Game {
                     self.rng.between_f64(-1.0, 1.0),
                 ];
             }
-            let scale = if arrow {
-                1.0 - mob
+            let scale = 1.0
+                - mob
                     .attribute("minecraft:knockback_resistance", 0.0)
-                    .clamp(0.0, 1.0)
-            } else {
-                1.0
-            };
+                    .clamp(0.0, 1.0);
             if scale > 0.0 {
                 mob.knockback(away, f64::from(0.4_f32) * scale, &mut self.rng);
             }
@@ -886,6 +777,10 @@ impl Game {
             Hand::Off => player.inventory.off_hand(),
         };
         let mob = self.entities.mob_mut(slot);
+        if tool.is_empty() && !player.sneaking && !mob.equipment("saddle").is_empty() {
+            self.mount(index, slot);
+            return;
+        }
         if let Some(saddle) = strider::put_on_saddle(mob, tool) {
             let (pos, silent) = (mob.pos, mob.flags.silent());
             if player.game_mode != GameMode::Creative {
@@ -985,7 +880,7 @@ impl Game {
         let Some(sound) = SoundEventId::from_name(name) else {
             return;
         };
-        self.broadcast_entity_sound(pos, 16.0, |seed| {
+        self.broadcast_entity_sound(pos, 16.0, None, |seed| {
             encode(&Sound {
                 sound,
                 source,
@@ -1001,14 +896,14 @@ impl Game {
         &mut self,
         pos: [f64; 3],
         range: f64,
+        except: Option<usize>,
         encode_sound: impl Fn(i64) -> Bytes,
     ) {
         let mut packet = None;
-        for player in self
-            .players
-            .iter()
-            .filter(|p| distance_squared(pos, p.position) < range * range)
-        {
+        for (index, player) in self.players.iter().enumerate() {
+            if except == Some(index) || distance_squared(pos, player.position) >= range * range {
+                continue;
+            }
             let body = packet.get_or_insert_with(|| encode_sound(self.rng.next_u64() as i64));
             player.send_bytes(body.clone());
         }
@@ -1116,7 +1011,7 @@ impl Game {
 }
 
 impl Player {
-    fn update_attack_item(&mut self, tick: u64) {
+    pub(super) fn update_attack_item(&mut self, tick: u64) {
         let item = self.inventory.main_hand().item();
         if item != self.attack_item {
             self.last_attack = Some(tick);
@@ -1301,21 +1196,27 @@ pub(super) fn distance_to_box(point: [f64; 3], bounds: Aabb) -> f64 {
         .sum()
 }
 
-fn distance_squared(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub(super) fn distance_squared(a: [f64; 3], b: [f64; 3]) -> f64 {
     (0..3).map(|i| (a[i] - b[i]).powi(2)).sum()
 }
 
-fn attack_charge(ticks: u64, speed: f32) -> f32 {
+pub(super) fn attack_charge(ticks: u64, speed: f32) -> f32 {
     let delay = (20.0 / f64::from(speed)) as f32;
     ((ticks as f32 + 0.5) / delay).clamp(0.0, 1.0)
 }
 
-fn scaled_damage(damage: f32, charge: f32, critical: bool) -> f32 {
+pub(super) fn scaled_damage(damage: f32, charge: f32, critical: bool) -> f32 {
     damage * (0.2 + charge * charge * 0.8) * if critical { 1.5 } else { 1.0 }
 }
 
 /// The stack patch replaces the item's built-in attribute modifiers.
-fn melee_attribute(stack: &ItemStack, attribute: &str, base: f64, default: f64, max: f64) -> f32 {
+pub(super) fn melee_attribute(
+    stack: &ItemStack,
+    attribute: &str,
+    base: f64,
+    default: f64,
+    max: f64,
+) -> f32 {
     equipment_attribute(stack, attribute, &[0, 1, 3], base, default, max)
 }
 
@@ -1353,7 +1254,7 @@ pub(super) fn armour(stack: &ItemStack, group: i32) -> [f32; 2] {
     ]
 }
 
-fn equipment_attribute(
+pub(super) fn equipment_attribute(
     stack: &ItemStack,
     attribute: &str,
     groups: &[i32],

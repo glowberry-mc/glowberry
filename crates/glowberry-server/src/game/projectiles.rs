@@ -45,6 +45,7 @@ pub(super) struct HitSource {
     pub direct: Option<i32>,
     pub direction: Option<[f64; 2]>,
     pub push: [f64; 3],
+    pub melee_knockback: f64,
 }
 
 impl HitSource {
@@ -278,6 +279,9 @@ impl Game {
         let skip_owner =
             !arrow.left_owner && owner.is_some_and(|(_, _, bounds, _)| intersects(&area, &bounds));
         let owner_id = owner.map_or(0, |(id, ..)| id);
+        let shooter = owner
+            .filter(|(_, _, _, player)| *player)
+            .and_then(|(id, ..)| self.players.iter().find(|p| p.entity_id == id));
         let margin = f64::from((f32::from(arrow.flight_ticks.saturating_sub(1)) / 20.0).min(0.3));
         let mut hit = None;
         let mut consider = |target, id, position: [f64; 3], bounds: Aabb| {
@@ -325,6 +329,7 @@ impl Game {
             if !player.vitals.is_dead()
                 && player.game_mode != GameMode::Spectator
                 && !(skip_owner && player.entity_id == owner_id)
+                && shooter.is_none_or(|p| self.pvp_allowed(p, player))
             {
                 consider(
                     Target::Player(index),
@@ -427,6 +432,7 @@ impl Game {
             direct: Some(id),
             direction: Some([x, z]),
             push,
+            ..HitSource::default()
         };
         let damage = arrow.damage(context, &mut self.rng);
         let burning = arrow.fire > 0;

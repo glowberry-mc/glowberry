@@ -387,6 +387,7 @@ impl Game {
     }
 
     pub(super) fn remove_player(&mut self, index: usize, was_sleeping: bool) -> Player {
+        self.dismount(index);
         self.cut_line(index);
         let player = self.players.remove(index);
         self.world
@@ -466,12 +467,12 @@ impl Game {
             }
             other.send(&play::SetEquipment {
                 entity_id: player.entity_id,
-                slots: &player.hand_equipment(),
+                slots: &player.equipment(),
             });
             player.send(&other.add_entity(self.player_entity_type));
             player.send(&play::SetEquipment {
                 entity_id: other.entity_id,
-                slots: &other.hand_equipment(),
+                slots: &other.equipment(),
             });
             if let Some(data) = other.pairing_data() {
                 player.send_bytes(data);

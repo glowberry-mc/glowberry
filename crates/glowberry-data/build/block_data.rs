@@ -334,6 +334,9 @@ pub fn generate(
     }
     let mut tools = ToolTables::default();
     let mut melee = Vec::new();
+    let mut resistance = Vec::new();
+    let mut shields = Vec::new();
+    let mut spears = Vec::new();
     let mut armour = Vec::new();
     let mut villager_food = Vec::new();
     let mut fireproof = Vec::new();
@@ -355,6 +358,45 @@ pub fn generate(
         assert_eq!(items[&item.name]["protocol_id"], id);
         assert!(item.block == -1 || (0..data.blocks.len() as i32).contains(&item.block));
         let defaults = item_defaults(components_dir, &item.name, blocks, block_tags, &mut tools);
+        let parts = &defaults.components;
+        for modifier in parts["minecraft:attribute_modifiers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            if modifier["type"] == "minecraft:knockback_resistance" {
+                assert_eq!(modifier["operation"], "add_value");
+                resistance.push((id, modifier["amount"].as_f64().unwrap() as f32));
+            }
+        }
+        if let Some(block) = parts.get("minecraft:blocks_attacks") {
+            assert_eq!(block["bypassed_by"], "#minecraft:bypasses_shield");
+            let wear = &block["item_damage"];
+            shields.push(format!("({id}, Blocking {{ delay: {}, threshold: {:?}, base: {:?}, factor: {:?}, sound: {}, disabled_sound: {} }})",
+                (block["block_delay_seconds"].as_f64().unwrap() * 20.0).round() as u16,
+                wear["threshold"].as_f64().unwrap(), wear["base"].as_f64().unwrap(), wear["factor"].as_f64().unwrap(),
+                block["block_sound"], block["disabled_sound"]));
+        }
+        if let Some(jab) = parts.get("minecraft:piercing_weapon") {
+            let charge = &parts["minecraft:kinetic_weapon"];
+            let range = &parts["minecraft:attack_range"];
+            let condition = |key: &str, speed: &str| {
+                let gate = &charge[key];
+                format!(
+                    "({},{:?})",
+                    gate["max_duration_ticks"],
+                    gate[speed].as_f64().unwrap()
+                )
+            };
+            assert_eq!(range["min_reach"], range["min_creative_reach"]);
+            spears.push(format!("({id}, Spear {{ duration: {}, min: {:?}, max: {:?}, creative: {:?}, margin: {:?}, delay: {}, contact_cooldown: {}, damage: {}, knockback: {}, dismount: {}, multiplier: {:?}, jab_sound: {}, charge_sound: {}, hit_sound: {} }})",
+                parts["minecraft:attack_animation"]["duration"], range["min_reach"].as_f64().unwrap(), range["max_reach"].as_f64().unwrap(),
+                range["max_creative_reach"].as_f64().unwrap(), range["hitbox_margin"].as_f64().unwrap(),
+                charge["delay_ticks"], charge["contact_cooldown_ticks"].as_u64().unwrap_or(10),
+                condition("damage_conditions", "min_relative_speed"), condition("knockback_conditions", "min_speed"),
+                condition("dismount_conditions", "min_speed"), charge["damage_multiplier"].as_f64().unwrap() as f32,
+                jab["sound"], charge["sound"], jab["hit_sound"]));
+        }
         let mut row = Vec::new();
         for (key, value) in defaults.components {
             if matches!(key.as_str(), "minecraft:item_name" | "minecraft:item_model") {
@@ -381,7 +423,7 @@ pub fn generate(
         item_rows.push(*index);
         name_keys.push_str(&defaults.name_key);
         name_offsets.push(name_keys.len() as u32);
-        if defaults.melee != (1.0, 4.0, 0, false) {
+        if defaults.melee != (1.0, 4.0, 0, 0) {
             melee.push((id, defaults.melee));
         }
         if defaults.armour != (0.0, 0.0) {
@@ -434,9 +476,26 @@ pub fn generate(
     writeln!(out, "static FIREPROOF_ITEMS: &[u16] = &{fireproof:?};").unwrap();
     writeln!(out, "static ITEM_NAME_KEYS: &str = {name_keys:?};").unwrap();
     writeln!(out, "static ITEM_NAME_OFFSETS: &[u32] = &{name_offsets:?};").unwrap();
+    writeln!(
+        out,
+        "static ITEM_KNOCKBACK_RESISTANCE: &[(u16, f32)] = &{resistance:?};"
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "static BLOCKING: &[(u16, Blocking)] = &[{}];",
+        shields.join(",")
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "static SPEARS: &[(u16, Spear)] = &[{}];",
+        spears.join(",")
+    )
+    .unwrap();
     out.push_str("static ITEM_MELEE: &[(u16, MeleeData)] = &[\n");
-    for (id, (damage, speed, durability, piercing)) in melee {
-        writeln!(out, "({id}, MeleeData {{ damage: {damage:?}, speed: {speed:?}, durability: {durability}, piercing: {piercing} }}),").unwrap();
+    for (id, (damage, speed, durability, disable_ticks)) in melee {
+        writeln!(out, "({id}, MeleeData {{ damage: {damage:?}, speed: {speed:?}, durability: {durability}, disable_ticks: {disable_ticks} }}),").unwrap();
     }
     out.push_str("];\n");
     out.push_str("static ITEM_ARMOUR: &[(u16, [f32; 2])] = &[\n");
@@ -553,7 +612,7 @@ struct ItemDefaults {
     creative_breaking: bool,
     max_damage: u16,
     tool: u8,
-    melee: (f64, f64, u8, bool),
+    melee: (f64, f64, u8, u16),
     armour: (f32, f32),
     villager_food: Option<i32>,
     fireproof: bool,
@@ -692,7 +751,11 @@ fn item_defaults(
         damage,
         speed,
         durability,
-        components.get("minecraft:piercing_weapon").is_some(),
+        (components["minecraft:weapon"]["disable_blocking_for_seconds"]
+            .as_f64()
+            .unwrap_or(0.0)
+            * 20.0)
+            .round() as u16,
     );
     assert_eq!(components["minecraft:item_model"], name);
     ItemDefaults {

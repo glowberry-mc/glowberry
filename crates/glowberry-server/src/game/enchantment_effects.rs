@@ -101,7 +101,13 @@ impl Game {
                     self.damage_mob(enemy, damage, "minecraft:thorns", None, 0, false);
                 }
                 if let Some(player) = player {
-                    self.hurt(player, DamageKind::Thorns, damage);
+                    let defender = &self.players[index];
+                    self.hurt_from(
+                        player,
+                        DamageKind::Thorns,
+                        damage,
+                        Some((defender.entity_id, defender.position)),
+                    );
                 }
                 self.wear_equipment(index, slot, wear, event);
             }
