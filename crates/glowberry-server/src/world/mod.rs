@@ -1013,23 +1013,30 @@ impl World {
                         }
                         chunk.saved_hopper_cooldowns_at =
                             saved_cooldown.then(|| self.time.saturating_sub(1));
+                        let [has_hopper, has_daylight, has_portal] = chunk.has_any_blocks([
+                            block::HOPPER.block(),
+                            block::DAYLIGHT_DETECTOR.block(),
+                            block::NETHER_PORTAL.block(),
+                        ]);
                         // Older Glowberry worlds could save a hopper block
                         // placed by command without its inventory.
-                        let mut missing = smallvec::SmallVec::<[LocalPos; 4]>::new();
-                        chunk.block_positions(pos, block::HOPPER.block(), |at| {
-                            let local = LocalPos::from_block(at).expect("hopper inside world");
-                            if chunk.block_entity(local).is_none() {
-                                missing.push(local);
+                        if has_hopper {
+                            let mut missing = smallvec::SmallVec::<[LocalPos; 4]>::new();
+                            chunk.block_positions(pos, block::HOPPER.block(), |at| {
+                                let local = LocalPos::from_block(at).expect("hopper inside world");
+                                if chunk.block_entity(local).is_none() {
+                                    missing.push(local);
+                                }
+                            });
+                            for local in missing {
+                                let mut hopper = StorageBlockEntity::new(StorageKind::Hopper);
+                                hopper
+                                    .last_transfer_tick
+                                    .set((self.time as u16).wrapping_sub(2));
+                                hopper.activate_cooldown(self.time.saturating_sub(1));
+                                chunk.set_block_entity(local, BlockEntityData::Storage(hopper));
+                                self.inventory_tickers.push(local.world_pos(pos));
                             }
-                        });
-                        for local in missing {
-                            let mut hopper = StorageBlockEntity::new(StorageKind::Hopper);
-                            hopper
-                                .last_transfer_tick
-                                .set((self.time as u16).wrapping_sub(2));
-                            hopper.activate_cooldown(self.time.saturating_sub(1));
-                            chunk.set_block_entity(local, BlockEntityData::Storage(hopper));
-                            self.inventory_tickers.push(local.world_pos(pos));
                         }
                         self.spawner_tickers.extend(
                             chunk
@@ -1038,9 +1045,11 @@ impl World {
                                 .filter(|entry| is_spawner_entity(&entry.data))
                                 .map(|entry| entry.pos.world_pos(pos)),
                         );
-                        chunk.block_positions(pos, block::DAYLIGHT_DETECTOR.block(), |at| {
-                            self.daylight_detectors.push(at);
-                        });
+                        if has_daylight {
+                            chunk.block_positions(pos, block::DAYLIGHT_DETECTOR.block(), |at| {
+                                self.daylight_detectors.push(at);
+                            });
+                        }
                         self.moving_blocks.extend(
                             chunk
                                 .block_entities
@@ -1048,7 +1057,11 @@ impl World {
                                 .filter(|entry| matches!(entry.data, BlockEntityData::Moving(_)))
                                 .map(|entry| entry.pos.world_pos(pos)),
                         );
-                        self.portals.chunk_loaded(pos, &chunk);
+                        if has_portal {
+                            self.portals.chunk_loaded(pos, &chunk);
+                        } else {
+                            self.portals.chunk_loaded_without_portals(pos);
+                        }
                         self.chunks.insert(pos, chunk);
                         pos
                     }
