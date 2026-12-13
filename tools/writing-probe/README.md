@@ -14,6 +14,10 @@ cover a wall gaining a post on placement, unchanged and waxed edits, dye
 with and without command permission, selectors by name and UUID, siblings
 after resolved components and the colours of NBT values. With `interpret`
 enabled, strings stay literal and structured components resolve recursively.
+An invalid list, including a player's numeric position, produces empty text.
+In a valid list the remaining components follow the first component's
+existing siblings. A selector with trailing characters invalidates the
+whole sign face. Vanilla logs warnings for these malformed inputs.
 
 The `load` rows show the saved tags unpacked by a chunk before and after
 players join. The last column records whether unpacking marked the chunk
@@ -34,3 +38,19 @@ checks the resulting wire data and NBT after a save and reload. Compound
 keys can arrive in any order. Keep the recording and world outside the
 repository. The [redstone probe](../redstone-probe/README.md#lecterns)
 checks the order of changes inside each tick.
+
+## Glowberry resolution limits
+
+Glowberry limits the work that a single sign or book can demand in one
+tick. Both faces, all pages and their filtered variants share one allowance.
+There are 128 lookups, counting each selector search and each block or
+player read, even for plain NBT or a missing path. The size allowance is
+1 MiB. Each tag costs 96 bytes plus its strings, keys and array data.
+This counts the input, styled NBT tokens, interpreted values, selector
+results and every copy of a separator. Resolution stops at 64 component
+levels or 128 levels of nested NBT.
+
+If a limit is exceeded, Glowberry replaces the current line or page variant
+and all remaining entries with empty text. Completed entries are kept.
+These are local safeguards. The probe does not establish vanilla limits
+for expanding text.
