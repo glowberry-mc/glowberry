@@ -67,3 +67,5 @@ If you spot anything that looks copied from vanilla or another project, please o
 MIT. See [LICENSE](LICENSE).
 
 The banner is a render of a world Glowberry generated (seed 42), shown with Minecraft's block textures. It is not covered by the MIT licence: the textures belong to Mojang.
+
+Builds include tables generated from reports produced by Mojang's data generator: block states, registries, packet ids, tags, item and entity properties, and the overworld and Nether biome climate parameters. They're the numbers the client and vanilla worlds expect, and only vanilla's own code can produce the climate parameters. Everything else Glowberry uses from the game, such as worldgen data, loot, recipes and structure templates, is read from the server jar on your machine, downloaded from Mojang and never bundled.
