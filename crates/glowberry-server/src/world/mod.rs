@@ -32,6 +32,8 @@ pub(crate) mod fluid;
 mod fluid_test;
 mod generation;
 mod io;
+mod maps;
+pub(crate) use maps::Maps;
 #[cfg(test)]
 mod packet_test;
 pub mod palette;
@@ -187,8 +189,8 @@ pub struct TimeWeatherStep {
     pub thunder_level: Option<f32>,
 }
 
-/// What every dimension of a world shares: `level.dat`, the rules, the
-/// clocks and the weather. One game thread works in one dimension at a
+/// What every dimension of a world shares: `level.dat`, rules, maps,
+/// clocks and weather. One game thread works in one dimension at a
 /// time, so this travels with the dimension it is in (see
 /// [`World::hand_over`]) and the other dimensions go without.
 struct LevelState {
@@ -210,6 +212,7 @@ struct LevelState {
     sky_darken: u8,
     /// Player files read since the game thread last asked.
     players_read: Vec<PlayerRead>,
+    maps: Maps,
     /// The overworld's IO thread, which also keeps `level.dat` and the
     /// player files, so a save and the read after it stay in order.
     files: Sender<Request>,
@@ -391,13 +394,8 @@ pub struct World {
 }
 
 impl World {
-    /// All dimensions share the same saved maps. In-memory worlds have no directory.
-    pub(crate) fn map_world(&self) -> Option<&std::path::Path> {
-        #[cfg(not(target_arch = "wasm32"))]
-        if !self.dir.as_os_str().is_empty() {
-            return Some(&self.dir);
-        }
-        None
+    pub(crate) fn maps(&mut self) -> &mut Maps {
+        &mut self.state_mut().maps
     }
 
     /// Opens the world folder `config.world`, creating a world of
@@ -514,6 +512,11 @@ impl World {
             .flatten()
             .is_none_or(|settings| settings.generates_structures());
         let dimension = Dimension::Overworld;
+        let last_map = maps::last_id(dir).unwrap_or_else(|error| {
+            // Exhaust the id space to protect maps whose ids we could not read.
+            tracing::warn!(%error, "cannot read map ids, disabling map extension");
+            i32::MAX
+        });
         let io = Io::start(
             dir.to_owned(),
             dimension,
@@ -534,6 +537,7 @@ impl World {
             rain_level,
             thunder_level,
             players_read: Vec::new(),
+            maps: Maps::new(last_map, io.requests()),
             files: io.requests(),
             _lock: Some(lock),
             level,
@@ -585,6 +589,7 @@ impl World {
             rain_level: 0.0,
             thunder_level: 0.0,
             players_read: Vec::new(),
+            maps: Maps::new(-1, io.requests()),
             files: io.requests(),
             _lock: None,
             level,
@@ -1077,6 +1082,10 @@ impl World {
                     }
                     io::Loaded::Cancelled(pos) => {
                         self.loading.remove(&pos);
+                        continue;
+                    }
+                    io::Loaded::Map(id, header) => {
+                        self.maps().loaded(id, header);
                         continue;
                     }
                     io::Loaded::Player(read) => {

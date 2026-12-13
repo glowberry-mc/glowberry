@@ -29,9 +29,9 @@ use crate::{
         furnace::{self, Furnace, FurnaceKind},
     },
     crafting,
-    inventory::{Inventory, Known, MAIN, MenuSlots, MenuSync, move_into},
+    inventory::{Inventory, Known, MAIN, MenuSlots, MenuSync, TakeMode, move_into},
     recipe_book::{Grid, Placed},
-    world::{MenuBlock, World},
+    world::{Maps, MenuBlock, World},
 };
 
 const CRAFTING_RESULT: usize = 0;
@@ -57,7 +57,7 @@ pub use workstation::{StationKind, Used as WorkstationUse};
 /// Read/write access to container block entities, implemented by `World` and by
 /// in-memory maps in unit tests.
 pub trait BlockEntityStore {
-    fn map_world(&self) -> Option<&std::path::Path> {
+    fn maps(&mut self) -> Option<&mut Maps> {
         None
     }
 
@@ -78,8 +78,8 @@ pub trait BlockEntityStore {
 }
 
 impl BlockEntityStore for World {
-    fn map_world(&self) -> Option<&std::path::Path> {
-        self.map_world()
+    fn maps(&mut self) -> Option<&mut Maps> {
+        Some(self.maps())
     }
 
     fn metadata(&self, pos: BlockPos) -> Option<&glowberry_nbt::Compound> {
@@ -132,7 +132,8 @@ pub enum ContainerKind {
     },
     CraftingTable {
         pos: BlockPos,
-        result: ItemStack,
+        /// A pending map header leaves the result empty until the next sync.
+        result: Option<ItemStack>,
         grid: [ItemStack; 9],
     },
     Storage {
@@ -255,7 +256,7 @@ impl OpenContainer {
             carried: ItemStack::EMPTY,
             kind: ContainerKind::CraftingTable {
                 pos,
-                result: ItemStack::EMPTY,
+                result: Some(ItemStack::EMPTY),
                 grid: std::array::from_fn(|_| ItemStack::EMPTY),
             },
         };
@@ -396,7 +397,7 @@ impl OpenContainer {
             }
             ContainerKind::CraftingTable { result, grid, .. } => {
                 let view = CraftingReadView {
-                    result,
+                    result: result.as_ref().unwrap_or(&ItemStack::EMPTY),
                     grid,
                     inventory,
                 };
@@ -416,6 +417,16 @@ impl OpenContainer {
                 };
                 self.sync.send_all(&view, &self.carried, send);
             }
+        }
+    }
+
+    /// Recheck the current grid on a later tick, including in dimensions
+    /// other than the one whose IO worker read the map.
+    pub fn refresh_map(&mut self, inventory: &Inventory, store: &mut impl BlockEntityStore) {
+        if let ContainerKind::CraftingTable { result, grid, .. } = &mut self.kind
+            && result.is_none()
+        {
+            *result = crafting::maps::preview(store.maps(), grid, inventory.recipe_book());
         }
     }
 
@@ -471,7 +482,7 @@ impl OpenContainer {
             }
             ContainerKind::CraftingTable { result, grid, .. } => {
                 let view = CraftingReadView {
-                    result,
+                    result: result.as_ref().unwrap_or(&ItemStack::EMPTY),
                     grid,
                     inventory,
                 };
@@ -536,7 +547,7 @@ impl OpenContainer {
             }
             ContainerKind::CraftingTable { result, grid, .. } => {
                 let mut view = CraftingView {
-                    world: store.map_world(),
+                    maps: store.maps(),
                     result,
                     grid,
                     inventory,
@@ -603,7 +614,7 @@ impl OpenContainer {
                     }),
                     use_max,
                 );
-                *result = crafting::maps::preview(store.map_world(), grid, inventory.recipe_book());
+                *result = crafting::maps::preview(store.maps(), grid, inventory.recipe_book());
                 placed
             }
             ContainerKind::Furnace { block, kind, .. } => {
@@ -912,17 +923,23 @@ impl MenuSlots for CraftingReadView<'_> {
 }
 
 struct CraftingView<'a> {
-    world: Option<&'a std::path::Path>,
-    result: &'a mut ItemStack,
+    maps: Option<&'a mut Maps>,
+    result: &'a mut Option<ItemStack>,
     grid: &'a mut [ItemStack; 9],
     inventory: &'a mut Inventory,
 }
 
 impl MenuSlots for CraftingView<'_> {
-    fn finish_result(&self, stack: ItemStack, shift: bool) -> Option<ItemStack> {
-        crafting::maps::finish(self.world, stack, shift, || {
-            (CRAFTING_MAIN.start..CRAFTING_HOTBAR.end).any(|i| self.get(i).is_empty())
-        })
+    fn finish_result(&mut self, stack: ItemStack, mode: TakeMode) -> Option<ItemStack> {
+        let taken = crafting::maps::finish(self.maps.as_deref_mut(), stack, mode, || {
+            MAIN.chain(crate::inventory::HOTBAR)
+                .any(|slot| self.inventory.slot(slot).is_empty())
+        });
+        if taken.is_none() {
+            // The source may have left the cache while the menu was open.
+            self.on_slot_changed(CRAFTING_GRID.start);
+        }
+        taken
     }
 
     fn len(&self) -> usize {
@@ -931,7 +948,7 @@ impl MenuSlots for CraftingView<'_> {
 
     fn get(&self, slot: usize) -> &ItemStack {
         match slot {
-            CRAFTING_RESULT => self.result,
+            CRAFTING_RESULT => self.result.as_ref().unwrap_or(&ItemStack::EMPTY),
             s if CRAFTING_GRID.contains(&s) => &self.grid[s - CRAFTING_GRID.start],
             s => self
                 .inventory
@@ -941,7 +958,7 @@ impl MenuSlots for CraftingView<'_> {
 
     fn set(&mut self, slot: usize, stack: ItemStack) {
         match slot {
-            CRAFTING_RESULT => *self.result = stack,
+            CRAFTING_RESULT => *self.result = Some(stack),
             s if CRAFTING_GRID.contains(&s) => self.grid[s - CRAFTING_GRID.start] = stack,
             s => self
                 .inventory
@@ -1018,8 +1035,11 @@ impl MenuSlots for CraftingView<'_> {
 
     fn on_slot_changed(&mut self, slot: usize) {
         if CRAFTING_GRID.contains(&slot) {
-            *self.result =
-                crafting::maps::preview(self.world, self.grid, self.inventory.recipe_book());
+            *self.result = crafting::maps::preview(
+                self.maps.as_deref_mut(),
+                self.grid,
+                self.inventory.recipe_book(),
+            );
         }
     }
 
@@ -1031,7 +1051,11 @@ impl MenuSlots for CraftingView<'_> {
         for rem in remainders {
             self.inventory.add_or_throw(rem);
         }
-        *self.result = crafting::maps::preview(self.world, self.grid, self.inventory.recipe_book());
+        *self.result = crafting::maps::preview(
+            self.maps.as_deref_mut(),
+            self.grid,
+            self.inventory.recipe_book(),
+        );
     }
 }
 
@@ -1369,7 +1393,7 @@ mod tests {
         if let ContainerKind::CraftingTable { grid, result, .. } = &mut table.kind {
             grid[0] = stack("oak_planks", 3);
             grid[3] = stack("oak_planks", 2);
-            *result = crafting::evaluate_grid(3, 3, grid, inv.recipe_book());
+            *result = Some(crafting::evaluate_grid(3, 3, grid, inv.recipe_book()));
         }
         let click = make_click(1, table.sync.state_id, ContainerInput::QuickMove, 0, 0);
         assert!(table.click(&mut inv, &mut store, &click, &mut |_| {}).0);
@@ -1395,7 +1419,7 @@ mod tests {
         );
         if let ContainerKind::CraftingTable { grid, result, .. } = &mut table.kind {
             grid[0] = stack("oak_log", 2);
-            *result = crafting::evaluate_grid(3, 3, grid, inv.recipe_book());
+            *result = Some(crafting::evaluate_grid(3, 3, grid, inv.recipe_book()));
         }
         let swap = make_click(1, table.sync.state_id, ContainerInput::Swap, 0, 0);
         table.click(&mut inv, &mut store, &swap, &mut |_| {});
@@ -1410,7 +1434,7 @@ mod tests {
         assert_eq!(thrown[0].count(), 4);
         if let ContainerKind::CraftingTable { grid, result, .. } = &table.kind {
             assert!(grid[0].is_empty());
-            assert!(result.is_empty());
+            assert!(result.as_ref().unwrap().is_empty());
         }
     }
 

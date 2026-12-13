@@ -204,6 +204,13 @@ impl<S: AsMut<[Known]>> MenuSync<S> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TakeMode {
+    Single,
+    Merge,
+    QuickMove,
+}
+
 /// Slot operations for any container menu (player inventory, crafting table,
 /// chest, barrel). Implementing this lets every vanilla click mode run through
 /// one implementation.
@@ -275,7 +282,7 @@ pub trait MenuSlots {
 
     /// Finalise a preview once the result has somewhere to go. A failed
     /// map allocation must leave the paper and original map untouched.
-    fn finish_result(&self, stack: ItemStack, _shift: bool) -> Option<ItemStack> {
+    fn finish_result(&mut self, stack: ItemStack, _mode: TakeMode) -> Option<ItemStack> {
         Some(stack)
     }
 
@@ -393,20 +400,21 @@ fn pickup<M: MenuSlots + ?Sized>(
         if target.is_empty() {
             return;
         }
-        if carried.is_empty() {
-            let Some(target) = menu.finish_result(target, false) else {
-                return;
-            };
-            *carried = target;
-            menu.set(slot, ItemStack::EMPTY);
-            menu.on_take_result();
+        let mode = if carried.is_empty() {
+            TakeMode::Single
         } else if same_kind(&target, carried)
             && carried.count() + target.count() <= max_size(carried)
         {
-            *carried = with_count(carried, carried.count() + target.count());
-            menu.set(slot, ItemStack::EMPTY);
-            menu.on_take_result();
-        }
+            TakeMode::Merge
+        } else {
+            return;
+        };
+        let Some(target) = menu.finish_result(target, mode) else {
+            return;
+        };
+        *carried = with_count(&target, carried.count() + target.count());
+        menu.set(slot, ItemStack::EMPTY);
+        menu.on_take_result();
         return;
     }
 
@@ -464,7 +472,7 @@ fn quick_move<M: MenuSlots + ?Sized>(menu: &mut M, slot: usize) {
             if current.is_empty() || !same_kind(&current, &initial) {
                 break;
             }
-            let Some(mut moving) = menu.finish_result(current, true) else {
+            let Some(mut moving) = menu.finish_result(current, TakeMode::QuickMove) else {
                 break;
             };
             let before = moving.count();
@@ -499,7 +507,7 @@ fn swap<M: MenuSlots + ?Sized>(menu: &mut M, slot: Option<usize>, button: i8) {
     let mut target = menu.get(slot).clone();
     if menu.is_result(slot) {
         if held.is_empty() && !target.is_empty() {
-            let Some(target) = menu.finish_result(target, false) else {
+            let Some(target) = menu.finish_result(target, TakeMode::Single) else {
                 return;
             };
             menu.set_swap(button, target);
@@ -565,7 +573,7 @@ fn throw<M: MenuSlots + ?Sized>(
         return;
     }
     if menu.is_result(slot) {
-        let Some(target) = menu.finish_result(target, false) else {
+        let Some(target) = menu.finish_result(target, TakeMode::Single) else {
             return;
         };
         menu.set(slot, ItemStack::EMPTY);
