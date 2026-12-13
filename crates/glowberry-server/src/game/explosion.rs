@@ -13,7 +13,7 @@ use glowberry_protocol::{
     },
 };
 
-use super::{Game, mobs::hostile::mob_damage, ray::Ray};
+use super::{Game, mobs::hostile::mob_damage, projectiles::HitSource, ray::Ray};
 use crate::{
     block::{BlockWorld, Blocks, Effect, flags},
     block_entity::{BlockEntityData, StorageKind},
@@ -33,6 +33,7 @@ use crate::{
 pub(super) enum Interaction {
     Keep,
     Wind,
+    WindBurst(f32),
     RespawnBlock { water: bool },
     Mob,
     Tnt,
@@ -54,6 +55,13 @@ pub(super) struct Explosion {
 }
 
 impl Explosion {
+    fn is_wind(&self) -> bool {
+        matches!(
+            self.interaction,
+            Interaction::Wind | Interaction::WindBurst(_)
+        )
+    }
+
     pub(super) fn respawn_block(
         level: &dyn Blocks,
         pos: BlockPos,
@@ -121,9 +129,9 @@ impl Game {
         }
         let rules = self.world.game_rules();
         let griefing = rules.get_bool("minecraft:mob_griefing", true);
-        let wind = matches!(blast.interaction, Interaction::Wind);
+        let wind = blast.is_wind();
         let decay = match blast.interaction {
-            Interaction::Keep | Interaction::Wind => None,
+            Interaction::Keep | Interaction::Wind | Interaction::WindBurst(_) => None,
             Interaction::RespawnBlock { .. } => {
                 Some(rules.get_bool("minecraft:block_explosion_drop_decay", true))
             }
@@ -189,7 +197,7 @@ impl Game {
         if blast.power < 1.0e-5 {
             return;
         }
-        let wind = matches!(blast.interaction, Interaction::Wind);
+        let wind = blast.is_wind();
         let cause = blast.source.and_then(|source| source.cause_id);
         let kind = if matches!(blast.interaction, Interaction::RespawnBlock { .. }) {
             DamageKind::BadRespawn
@@ -329,16 +337,25 @@ impl Game {
             let can_be_pushed = player.game_mode != GameMode::Creative || !player.flying;
             let entity_id = player.entity_id;
             if wind {
-                if can_be_pushed && impact.impulse != [0.0; 3] {
+                if matches!(blast.interaction, Interaction::Wind)
+                    && can_be_pushed
+                    && impact.impulse != [0.0; 3]
+                {
                     self.players[index].wind_origin = Some(player.position[1]);
                     self.players[index].wind_grace = 40;
                 }
             } else {
-                self.hurt_from(
+                let [x, _, z] = player.position;
+                self.hurt_with_source(
                     index,
                     kind,
                     mob_damage(impact.damage, self.world.difficulty()),
-                    attacker,
+                    HitSource {
+                        cause: attacker,
+                        direct: blast.source.map(|s| s.entity_id),
+                        direction: Some([x - blast.centre[0], z - blast.centre[2]]),
+                        ..HitSource::default()
+                    },
                 );
             }
             if can_be_pushed {
@@ -465,8 +482,10 @@ impl Game {
     fn send_explosion(&self, blast: &Explosion, block_count: i32, destroys_blocks: bool) {
         let particles = StaticRegistry::get("minecraft:particle_type").unwrap();
         let particle = |name| particles.id_of(name).unwrap() as i32;
-        let wind = matches!(blast.interaction, Interaction::Wind);
-        let particle_id = particle(if wind {
+        let wind = blast.is_wind();
+        let particle_id = particle(if wind && blast.power >= 2.0 {
+            "minecraft:gust_emitter_large"
+        } else if wind {
             "minecraft:gust_emitter_small"
         } else if blast.power >= 2.0 && destroys_blocks {
             "minecraft:explosion_emitter"
@@ -606,7 +625,7 @@ impl Explosion {
                 world,
                 self.centre,
                 self.power,
-                matches!(self.interaction, Interaction::Wind),
+                self.is_wind(),
                 random,
                 reached,
             );
@@ -626,10 +645,10 @@ impl Explosion {
         resistance: f64,
     ) -> Impact {
         let impact = (1.0 - self.distance(pos)) * f64::from(exposure(world, bounds, self.centre));
-        let strength = if matches!(self.interaction, Interaction::Wind) {
-            f64::from(1.22_f32)
-        } else {
-            1.0
+        let strength = match self.interaction {
+            Interaction::Wind => f64::from(1.22_f32),
+            Interaction::WindBurst(multiplier) => f64::from(multiplier),
+            _ => 1.0,
         };
         let eye = [pos[0], pos[1] + eye_height, pos[2]];
         let direction = std::array::from_fn(|axis| eye[axis] - self.centre[axis]);

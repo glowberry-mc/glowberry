@@ -245,7 +245,6 @@ struct Game {
     player_entity_type: i32,
     chat_type: i32,
     commands: commands::Commands,
-    teams: Vec<combat::Team>,
     #[cfg(feature = "plugins")]
     plugins: Option<Box<plugins::Host>>,
     #[cfg(feature = "plugins")]
@@ -610,7 +609,6 @@ impl Game {
             shared,
             world,
             players: Vec::new(),
-            teams: Vec::new(),
             views_changed: false,
             after_break: Vec::new(),
             parked: Vec::new(),
@@ -1716,12 +1714,7 @@ impl Game {
             play::Serverbound::PickItemFromBlock(packet) => self.pick_block(index, packet),
             // Only players are entities so far, and nothing picks a player.
             play::Serverbound::PickItemFromEntity(_) => {}
-            play::Serverbound::PlayerInput(input) => {
-                player.sneaking = input.shift();
-                if player.sneaking && player.combat.mount.is_some() {
-                    self.dismount(index);
-                }
-            }
+            play::Serverbound::PlayerInput(input) => player.sneaking = input.shift(),
             play::Serverbound::PlayerAbilities { flying } => {
                 player.flying = flying && player.may_fly();
             }
@@ -1752,7 +1745,6 @@ impl Game {
         rotation: [f32; 2],
         relative: [bool; 5],
     ) {
-        self.dismount(index);
         if self.players[index].sleep.bed.is_some() {
             self.leave_bed(index);
             self.sleep_progress(true);
@@ -2081,9 +2073,7 @@ impl Game {
             return;
         }
         let (from, was_on_ground) = (player.position, player.on_ground);
-        if let Some(position) = movement.position
-            && player.combat.mount.is_none()
-        {
+        if let Some(position) = movement.position {
             if position.iter().any(|v| !v.is_finite() || v.abs() > 3.0e7) {
                 let conn = player.conn;
                 self.leave(conn, Some("Invalid move player packet received"));
@@ -2112,19 +2102,13 @@ impl Game {
             player.yaw = yaw;
             player.pitch = pitch.clamp(-90.0, 90.0);
         }
-        player.moved = true;
-        if player.combat.mount.is_some() {
-            return;
-        }
         player.on_ground = movement.on_ground;
+        player.moved = true;
         if !player.vitals.is_dead() && player.game_mode != GameMode::Spectator {
             self.moved(index, from, was_on_ground);
         }
-        self.update_view_center(index);
-    }
+        let player = &mut self.players[index];
 
-    fn update_view_center(&mut self, index: usize) {
-        let player = &self.players[index];
         let center = ChunkPos::containing(player.position[0], player.position[2]);
         if center != player.view.center {
             let view = View {

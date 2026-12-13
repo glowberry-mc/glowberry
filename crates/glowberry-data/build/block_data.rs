@@ -370,12 +370,7 @@ pub fn generate(
             }
         }
         if let Some(block) = parts.get("minecraft:blocks_attacks") {
-            assert_eq!(block["bypassed_by"], "#minecraft:bypasses_shield");
-            let wear = &block["item_damage"];
-            shields.push(format!("({id}, Blocking {{ delay: {}, threshold: {:?}, base: {:?}, factor: {:?}, sound: {}, disabled_sound: {} }})",
-                (block["block_delay_seconds"].as_f64().unwrap() * 20.0).round() as u16,
-                wear["threshold"].as_f64().unwrap(), wear["base"].as_f64().unwrap(), wear["factor"].as_f64().unwrap(),
-                block["block_sound"], block["disabled_sound"]));
+            shields.push(format!("({id}, {})", blocking(block)));
         }
         if let Some(jab) = parts.get("minecraft:piercing_weapon") {
             let charge = &parts["minecraft:kinetic_weapon"];
@@ -774,6 +769,54 @@ fn item_defaults(
             .as_i64()
             .map(|nutrition| i32::try_from(nutrition).expect("villager food nutrition")),
         fireproof: components["minecraft:damage_resistant"]["types"] == "#minecraft:is_fire",
+    }
+}
+
+fn blocking(block: &Value) -> String {
+    let wear = &block["item_damage"];
+    let reductions = match block.get("damage_reductions") {
+        None => {
+            vec!["DamageReduction { angle: 90.0, base: 0.0, factor: 1.0, types: None }".to_owned()]
+        }
+        Some(rules) => rules
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|rule| {
+                let types = rule.get("type").map_or_else(
+                    || "None".to_owned(),
+                    |value| format!("Some(&{:?})", damage_types(value)),
+                );
+                format!(
+                    "DamageReduction {{ angle: {:?}, base: {:?}, factor: {:?}, types: {types} }}",
+                    rule["horizontal_blocking_angle"].as_f64().unwrap_or(90.0),
+                    rule["base"].as_f64().unwrap(),
+                    rule["factor"].as_f64().unwrap()
+                )
+            })
+            .collect(),
+    };
+    format!(
+        "Blocking {{ delay: {}, disable_scale: {:?}, reductions: &[{}], bypass: &{:?},
+        threshold: {:?}, base: {:?}, factor: {:?}, sound: {:?}, disabled_sound: {:?} }}",
+        (block["block_delay_seconds"].as_f64().unwrap_or(0.0) * 20.0).round() as u16,
+        block["disable_cooldown_scale"].as_f64().unwrap_or(1.0),
+        reductions.join(","),
+        damage_types(&block["bypassed_by"]),
+        wear["threshold"].as_f64().unwrap_or(1.0),
+        wear["base"].as_f64().unwrap_or(0.0),
+        wear["factor"].as_f64().unwrap_or(1.0),
+        block["block_sound"].as_str(),
+        block["disabled_sound"].as_str()
+    )
+}
+
+fn damage_types(value: &Value) -> Vec<&str> {
+    match value {
+        Value::Null => Vec::new(),
+        Value::String(name) => vec![name],
+        Value::Array(names) => names.iter().map(|name| name.as_str().unwrap()).collect(),
+        _ => panic!("invalid damage types: {value}"),
     }
 }
 

@@ -14,8 +14,11 @@ import java.util.function.Supplier;
 
 import com.mojang.authlib.GameProfile;
 import net.minecraft.network.Connection;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.ClientboundAddEntityMotionPacket;
 import net.minecraft.network.protocol.game.ClientboundAnimatePacket;
+import net.minecraft.network.protocol.game.ClientboundExplodePacket;
 import net.minecraft.network.protocol.game.ClientboundBundlePacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundCooldownPacket;
@@ -42,6 +45,7 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.zombie.ZombifiedPiglin;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.BlocksAttacks;
 import net.minecraft.world.item.component.KineticWeapon;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
@@ -57,6 +61,7 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.FallingBlockEntity;
+import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.level.Level;
@@ -275,7 +280,11 @@ public final class MobProbe {
                 case ClientboundBundlePacket bundle -> bundle.subPackets().forEach(this::send);
                 case ClientboundSoundPacket p -> events.add(p.getSound().value().location().getPath());
                 case ClientboundSetEntityMotionPacket p -> events.add("motion:" + vector(p.movement()));
-                case ClientboundCooldownPacket p -> events.add("cooldown:" + p.duration());
+                case ClientboundAddEntityMotionPacket p -> events.add("push:" + p.impulse().x + "," + p.impulse().y + "," + p.impulse().z);
+                case ClientboundExplodePacket p -> events.add("blast:" + vector(p.center()) + ":" + p.radius() + ":" +
+                    BuiltInRegistries.PARTICLE_TYPE.getKey(p.explosionParticle().orElseThrow().getType()).getPath() +
+                    ":" + p.explosionSound().orElseThrow().value().location().getPath());
+                case ClientboundCooldownPacket p -> events.add("cooldown:" + p.cooldownGroup() + ":" + p.duration());
                 case ClientboundHurtAnimationPacket p -> events.add("hurt:" + p.yaw());
                 case ClientboundDamageEventPacket p -> events.add("damage:" + p.sourceType().value().msgId());
                 case ClientboundEntityEventPacket p -> events.add("event:" + p.getEventId());
@@ -329,6 +338,18 @@ public final class MobProbe {
         }
     }
 
+    // Include the stack patches so the replay uses the same names, enchantments
+    // and blocking rules as the server, even on items that normally cannot block.
+    static String stackBytes(ServerLevel world, ItemStack stack) {
+        var buffer = new RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(), world.registryAccess());
+        try {
+            ItemStack.OPTIONAL_STREAM_CODEC.encode(buffer, stack);
+            return io.netty.buffer.ByteBufUtil.hexDump(buffer);
+        } finally {
+            buffer.release();
+        }
+    }
+
     static void combat(ServerLevel world) throws Exception {
         var server = world.getServer();
         world.getGameRules().set(GameRules.NATURAL_HEALTH_REGENERATION, false, server);
@@ -341,23 +362,38 @@ public final class MobProbe {
         a.setNoGravity(true);
         b.setNoGravity(true);
         b.getAttribute(Attributes.MAX_HEALTH).setBaseValue(100);
+        server.setDifficulty(Difficulty.NORMAL, true);
+        var enchantments = world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
         var team = world.getScoreboard().addPlayerTeam("test");
         for (String name : List.of(
                 "sword", "moving", "sword9", "sword10", "sword11", "sword12", "weak", "repeat",
                 "sprint", "sprintWeak", "crit", "mob", "near", "far", "arrow", "arrowBlock", "arrowPvp",
                 "pvp", "friends", "team", "early", "front", "back", "side", "main", "broken", "axe",
                 "axeWeak", "fist", "armour", "armourSwap", "swap", "shieldAgain",
+                "customAxe", "customSide", "customPartial", "customQuarter", "customPartialAxe",
                 "jab", "jabPvp", "jabNear", "jabFar", "jabEdge", "jabClose", "jabWeak", "stabBlock", "spearMob",
                 "charge", "slow", "ride", "towards", "away", "glance", "fast", "rider", "barely", "lateral",
                 "chargeBlock", "chargePvp", "chargeLate", "charge14", "charge148", "charge149",
                 "charge238", "charge239", "chargeSlow", "chargeExact", "chargeHigh", "chargeMiddle",
-                "smash", "short", "mace5", "mace6", "heavy", "long", "air", "smashWeak", "smashBlock", "kill")) {
+                "smash", "short", "mace5", "mace6", "heavy", "long", "air", "smashWeak", "smashBlock",
+                "wind1", "wind2", "wind3", "windLow", "windShort", "windBlock", "tnt", "tntBack",
+                "zombie", "zombieAxe", "named", "namedFall", "kill")) {
+            if (b.isDeadOrDying()) {
+                server.getPlayerList().remove(b);
+                right = new CombatClient();
+                b = right.join(world, "Bob");
+                b.setNoGravity(true);
+                b.getAttribute(Attributes.MAX_HEALTH).setBaseValue(100);
+            }
+            boolean zombie = name.startsWith("zombie");
+            boolean tnt = name.startsWith("tnt");
+            boolean wind = name.startsWith("wind");
             boolean spear = name.equals("spearMob") || name.startsWith("jab") || name.equals("stabBlock");
             boolean kinetic = name.startsWith("charge") || List.of("slow", "ride", "towards", "away",
                 "glance", "fast", "rider", "barely", "lateral").contains(name);
-            boolean mace = name.startsWith("mace") || name.startsWith("smash") ||
+            boolean mace = wind || name.startsWith("mace") || name.startsWith("smash") ||
                 List.of("short", "heavy", "long", "air").contains(name);
-            boolean block = name.endsWith("Block") || List.of("early", "front", "back", "side", "main",
+            boolean block = name.startsWith("custom") || tnt || zombie || name.endsWith("Block") || List.of("early", "front", "back", "side", "main",
                 "broken", "axe", "fist", "swap", "axeWeak", "shieldAgain").contains(name);
             int recharge = name.matches("sword[0-9]+") ? Integer.parseInt(name.substring(5)) :
                 name.equals("weak") || name.endsWith("Weak") ? 0 : 80;
@@ -372,6 +408,7 @@ public final class MobProbe {
                 world.getScoreboard().removePlayerFromTeam("Bob", team);
             }
             double distance = switch (name) {
+                case "tnt", "tntBack" -> 11.5;
                 case "near" -> 6.29;
                 case "far" -> 6.31;
                 case "jabNear" -> 1.5;
@@ -380,19 +417,34 @@ public final class MobProbe {
                 case "jabClose" -> 2.0;
                 default -> spear || kinetic ? 3.0 : 2.0;
             };
+            boolean axe = name.startsWith("axe") || name.startsWith("custom") && name.endsWith("Axe");
             var item = spear || kinetic ? Items.IRON_SPEAR : mace ? Items.MACE :
-                name.startsWith("axe") ? Items.IRON_AXE : name.equals("fist") ? Items.AIR : Items.IRON_SWORD;
-            a.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(item));
+                axe ? Items.IRON_AXE : name.equals("fist") ? Items.AIR : Items.IRON_SWORD;
+            var weapon = new ItemStack(item);
+            if (wind) weapon.enchant(enchantments.getOrThrow(Enchantments.WIND_BURST),
+                name.equals("wind2") ? 2 : name.equals("wind3") ? 3 : 1);
+            if (name.startsWith("named")) weapon.set(DataComponents.CUSTOM_NAME, Component.literal("Excalibur"));
+            a.setItemSlot(EquipmentSlot.MAINHAND, weapon);
             b.getCooldowns().removeCooldown(Identifier.parse("shield"));
+            b.getCooldowns().removeCooldown(Identifier.parse("iron_sword"));
             b.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
             b.setItemSlot(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
             b.setItemSlot(EquipmentSlot.CHEST, ItemStack.EMPTY);
             var shield = new ItemStack(Items.SHIELD);
+            if (name.startsWith("custom")) {
+                var key = DataComponents.BLOCKS_ATTACKS;
+                var config = shield.get(key);
+                var reduction = new BlocksAttacks.DamageReduction(
+                    45, Optional.empty(), 0, name.startsWith("customPartial") ? 0.5f : name.equals("customQuarter") ? 0.25f : 1);
+                shield = new ItemStack(Items.IRON_SWORD);
+                shield.set(key, new BlocksAttacks(config.blockDelaySeconds(),
+                    0.5f, List.of(reduction), config.itemDamage(), config.bypassedBy(), config.blockSound(), config.disableSound()));
+            }
             if (name.equals("broken")) shield.setDamageValue(335);
             boolean main = name.equals("main");
             if (block) b.setItemSlot(main ? EquipmentSlot.MAINHAND : EquipmentSlot.OFFHAND, shield);
             if (name.equals("armour")) b.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
-            b.setHealth(name.equals("kill") ? 1 : mace || kinetic ? 100 : 20);
+            b.setHealth(name.equals("kill") || name.equals("named") ? 1 : mace || kinetic || tnt ? 100 : 20);
             a.setHealth(20);
             a.setOnGround(true);
             b.setOnGround(true);
@@ -406,7 +458,12 @@ public final class MobProbe {
                 b.setPos(8, 100, 4 + distance);
                 a.setYRot(0);
                 a.setXRot(0);
-                b.setYRot(name.equals("back") ? 0 : name.equals("side") ? 90 : 180);
+                b.setYRot(switch (name) {
+                    case "back", "tntBack" -> 0;
+                    case "side" -> 90;
+                    case "customSide" -> 120;
+                    default -> 180;
+                });
                 a.tick();
                 b.tick();
                 a.doTick();
@@ -418,16 +475,25 @@ public final class MobProbe {
             if (name.equals("swap")) b.setItemSlot(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
             if (name.startsWith("sprint")) a.setSprinting(true);
             if (name.equals("moving")) a.setKnownMovement(new Vec3(0, 0, 0.3));
-            var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 9, 100, 6);
+            Mob mob = zombie
+                ? placeMob(world, EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND), 8, 100, 5)
+                : placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 9, 100, tnt ? 4 : 6);
+            if (zombie) {
+                mob.setNoAi(true);
+                if (name.equals("zombieAxe")) mob.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_AXE));
+                mob.tick(); // Apply equipment attributes before the attack.
+                mob.setDeltaMovement(Vec3.ZERO);
+            }
             if (name.equals("mob")) b.setPos(8, 100, 12);
-            if (name.equals("spearMob")) pig.setPos(8, 101, 8);
-            pig.setOnGround(true);
+            if (name.equals("spearMob")) mob.setPos(8, 101, 8);
+            mob.setOnGround(true);
             a.setDeltaMovement(Vec3.ZERO);
             b.setDeltaMovement(Vec3.ZERO);
             a.fallDistance = switch (name) {
                 case "mace5" -> 5;
                 case "mace6" -> 6;
-                case "short" -> 1.5;
+                case "windLow" -> 1.49;
+                case "short", "windShort" -> 1.5;
                 case "crit" -> 1;
                 case "heavy" -> 8;
                 case "long" -> 13;
@@ -441,20 +507,20 @@ public final class MobProbe {
             left.drain();
             right.drain();
             if (name.equals("ride")) {
-                pig.setPos(8, 99, 4);
-                a.startRiding(pig, true, false);
-                pig.setDeltaMovement(0, 0, 0.6);
-                pig.setYRot(0);
-                pig.setYBodyRot(0);
+                mob.setPos(8, 99, 4);
+                a.startRiding(mob, true, false);
+                mob.setDeltaMovement(0, 0, 0.6);
+                mob.setYRot(0);
+                mob.setYBodyRot(0);
             }
             if (name.equals("rider")) {
-                pig.setPos(8, 99, 7);
-                b.startRiding(pig, true, false);
+                mob.setPos(8, 99, 7);
+                b.startRiding(mob, true, false);
             }
             dump.printf("setup %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s%n",
-                name, BuiltInRegistries.ITEM.getKey(item).getPath(), b.getZ(), b.getYRot(), b.getHealth(),
-                vector(pig.position()), a.fallDistance, vector(a.getKnownMovement()), a.isSprinting(),
-                b.onGround(), b.isUsingItem() ? b.getTicksUsingItem() : -1, main, shield.getDamageValue(),
+                name, stackBytes(world, weapon), b.getZ(), b.getYRot(), b.getHealth(),
+                vector(mob.position()), a.fallDistance, vector(a.getKnownMovement()), a.isSprinting(),
+                b.onGround(), b.isUsingItem() ? b.getTicksUsingItem() : -1, main, stackBytes(world, shield),
                 name.equals("armour"), name.equals("armourSwap"), name.equals("swap"),
                 world.getGameRules().get(GameRules.PVP), allies, team.isAllowFriendlyFire(), recharge, a.isPassenger(), b.isPassenger());
             if (kinetic) a.startUsingItem(InteractionHand.MAIN_HAND);
@@ -462,13 +528,27 @@ public final class MobProbe {
             // The numbered cases bring Bob into reach for the first time
             // on this tick. In chargeLate he stays in reach as Alice speeds up.
             int begin = name.matches("charge[0-9]+") ? Integer.parseInt(name.substring(6)) : 0;
-            int end = begin > 0 ? begin + 1 : kinetic ? 28 : repeat ? 13 : name.equals("broken") ? 3 : 1;
+            int end = name.equals("customAxe") ? 51 : begin > 0 ? begin + 1 : kinetic ? 28 : repeat ? 13 : name.equals("broken") ? 3 : 1;
             for (int tick = 0; tick <= end; ++tick) {
                 float charge = a.getAttackStrengthScale(0.5f);
                 String action = "start";
                 Vec3 forward = Vec3.ZERO;
                 Vec3 target = Vec3.ZERO;
-                if (name.startsWith("arrow") && tick == 0) {
+                if (zombie && tick == 0) {
+                    action = "zombie";
+                    mob.doHurtTarget(world, b);
+                } else if (tnt && tick == 0) {
+                    action = "tnt";
+                    var primed = new PrimedTnt(world, 8, 100, 12.5, null);
+                    primed.setDeltaMovement(Vec3.ZERO);
+                    primed.setFuse(1);
+                    world.addFreshEntity(primed);
+                    primed.tick();
+                } else if (name.equals("namedFall") && tick == 1) {
+                    action = "fall";
+                    b.fallDistance = 10;
+                    b.hurtServer(world, world.damageSources().fall(), 200);
+                } else if (name.startsWith("arrow") && tick == 0) {
                     action = "arrow";
                     var arrow = EntityTypes.ARROW.create(world, EntitySpawnReason.COMMAND);
                     arrow.setPos(8, 101, 5);
@@ -481,7 +561,7 @@ public final class MobProbe {
                         ServerboundPlayerActionPacket.Action.STAB, BlockPos.ZERO, net.minecraft.core.Direction.DOWN));
                 } else if (!kinetic && (tick == 0 || repeat && (tick == 1 || tick == 12))) {
                     action = name.equals("mob") ? "mob" : "hit";
-                    a.connection.handleAttack(new ServerboundAttackPacket((name.equals("mob") ? pig : b).getId()));
+                    a.connection.handleAttack(new ServerboundAttackPacket((name.equals("mob") ? mob : b).getId()));
                 } else if (tick > 0) {
                     action = "tick";
                     double speed = switch (name) {
@@ -520,18 +600,23 @@ public final class MobProbe {
                 }
                 dump.printf("%s %d %s %s %s %s %s %s %d %d %d %d %s %s %s %s %s %s %s %s %s %s %s %s %s %s%n",
                     name, tick, charge, a.getAttackStrengthScale(0.5f), a.getHealth(), b.getHealth(),
-                    pig.getHealth(), a.fallDistance, a.getMainHandItem().getDamageValue(),
+                    mob.getHealth(), a.fallDistance, a.getMainHandItem().getDamageValue(),
                     b.getItemBySlot(main ? EquipmentSlot.MAINHAND : EquipmentSlot.OFFHAND).getDamageValue(),
                     b.getItemBySlot(EquipmentSlot.CHEST).getDamageValue(), b.damageCooldownTime, b.isUsingItem(),
                     b.getCooldowns().isOnCooldown(shield), a.isSprinting(), vector(a.getDeltaMovement()),
-                    vector(b.getDeltaMovement()), vector(pig.getDeltaMovement()), left.drain(), right.drain(), a.isPassenger(), b.isPassenger(),
+                    vector(b.getDeltaMovement()), vector(mob.getDeltaMovement()), left.drain(), right.drain(), a.isPassenger(), b.isPassenger(),
                     action, vector(forward), vector(target), b.getZ());
+            }
+            if (wind || name.equals("smash")) {
+                a.setPos(8, name.equals("wind3") ? 94 : 100, 4);
+                a.causeFallDamage(12, 1, world.damageSources().fall());
+                dump.printf("landing %s %s%n", a.getY(), a.getHealth());
             }
             b.stopRiding();
             a.stopRiding();
             a.stopUsingItem();
             b.stopUsingItem();
-            pig.discard();
+            mob.discard();
         }
         server.getPlayerList().remove(a);
         server.getPlayerList().remove(b);

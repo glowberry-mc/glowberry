@@ -32,6 +32,8 @@ pub enum Amount {
     Constant(f32),
     Linear(f32, f32),
     Squared(f32),
+    /// Level numbers index the table directly. Entry zero is the fallback.
+    Lookup(&'static [Self]),
     Fraction(&'static Self, &'static Self),
     Clamped(&'static Self, f32, f32),
 }
@@ -43,6 +45,10 @@ impl Amount {
             Self::Constant(value) => value,
             Self::Linear(base, step) => base + (n - 1.0) * step,
             Self::Squared(added) => n * n + added,
+            Self::Lookup(values) => values
+                .get(usize::from(level))
+                .unwrap_or(&values[0])
+                .value(level),
             Self::Fraction(numerator, denominator) => {
                 numerator.value(level) / denominator.value(level)
             }
@@ -100,6 +106,11 @@ pub enum Action {
     Value(ValueKind, Operation, Amount),
     Attribute(&'static str, &'static str, u8, Amount),
     Ignite(Amount),
+    WindBurst {
+        min_fall: f32,
+        radius: Amount,
+        knockback: Amount,
+    },
     ProjectileIgnite(Amount),
     Inflict(&'static str, Amount, Amount, Amount),
     Retaliate(Amount, Amount, Amount),

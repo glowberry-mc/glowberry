@@ -7,11 +7,7 @@ use crate::{
 use glowberry_anvil::gamerules::{RuleValue, find_rule};
 use glowberry_data::{ItemId, SyncedRegistry, packets::play::clientbound as ids};
 use glowberry_nbt::Compound;
-use glowberry_protocol::{
-    Reader,
-    item::{Component, ComponentType},
-    packets::block::UseItem,
-};
+use glowberry_protocol::{Reader, item::StackCodec, packets::block::UseItem};
 use uuid::Uuid;
 
 fn item(name: &str) -> ItemStack {
@@ -28,6 +24,8 @@ fn arena() -> (TestWorld, Game, [OutboundReceiver; 2]) {
     load(&mut game, ChunkPos { x: 0, z: 0 });
     let left = join_probe(&mut game, [8., 100., 4.]);
     let right = join_probe(&mut game, [8., 100., 6.]);
+    game.world
+        .set_difficulty(glowberry_anvil::Difficulty::Normal);
     game.ticks = 100;
     for (p, name) in game.players.iter_mut().zip(["Alice", "Bob"]) {
         p.name = name.into();
@@ -65,7 +63,7 @@ fn axe_disables_both_hands_until_the_cooldown_expires() {
     game.ticks += 5;
     game.attack(0, game.players[1].entity_id);
     assert_eq!(game.players[1].vitals.health, 20.);
-    assert_eq!(game.players[1].combat.disabled, 100);
+    assert_eq!(game.players[1].combat.disabled.unwrap().1.get(), 100);
     for _ in 0..99 {
         game.tick_combat(1);
     }
@@ -77,21 +75,10 @@ fn axe_disables_both_hands_until_the_cooldown_expires() {
 }
 
 #[test]
-fn team_protection_also_covers_indirect_damage() {
+fn arrows_respect_pvp_and_only_pierce_a_raised_shield_with_piercing() {
     let (_dir, mut game, _clients) = arena();
-    let shooter = &game.players[0];
-    game.shared
-        .admin
-        .write()
-        .unwrap()
-        .op(shooter.uuid, shooter.name.clone());
-    for cmd in [
-        "team add red",
-        "team join red @a",
-        "team modify red friendlyFire false",
-    ] {
-        crate::game::commands::execute(&mut game, 0, cmd);
-    }
+    let pvp = find_rule("pvp").unwrap();
+    game.world.set_game_rule(pvp, RuleValue::Bool(false));
     let shoot = |game: &mut Game, pierce| {
         let mut arrow = crate::entity::arrow::Arrow::new(
             Uuid::new_v4().as_u128(),
@@ -108,7 +95,7 @@ fn team_protection_also_covers_indirect_damage() {
     };
     shoot(&mut game, 0);
     assert_eq!(game.players[1].vitals.health, 20.);
-    crate::game::commands::execute(&mut game, 0, "team leave Bob");
+    game.world.set_game_rule(pvp, RuleValue::Bool(true));
     game.players[1].inventory.set_slot(45, item("shield"));
     game.players[1].yaw = 180.;
     use_hand(&mut game, 1, Hand::Off);
@@ -120,32 +107,40 @@ fn team_protection_also_covers_indirect_damage() {
     assert_eq!(game.players[1].vitals.health, 14.);
 }
 
-#[test]
-fn charging_uses_the_displacement_of_the_riders_seat() {
-    let (_dir, mut game, _clients) = arena();
-    let pig = game
-        .summon(
-            "minecraft:pig",
-            [8., 99.4, 3.4],
-            Compound::new().with("NoAI", true),
-        )
-        .unwrap();
-    game.players[1].position[2] = 7.;
-    game.players[0].inventory.set_slot(36, item("iron_spear"));
-    assert!(game.mount(0, pig));
-    use_hand(&mut game, 0, Hand::Main);
-    // The stationary contact on tick 13 also starts the ten tick timer.
-    for tick in 1..=23 {
-        if matches!(tick, 14 | 23) {
-            game.entities.mob_mut(pig).pos[2] += 0.6;
-        }
-        game.ticks += 1;
-        game.tick_combat(0);
-        game.tick_player_use(0);
-        game.finish_combat_tick();
-        let expected = if tick < 23 { 20. } else { 8. };
-        assert_eq!(game.players[1].vitals.health, expected, "tick {tick}");
+fn stack(hex: &str) -> ItemStack {
+    let bytes = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect::<Vec<_>>();
+    let mut reader = Reader::new(&bytes);
+    let result = ItemStack::decode_optional(&mut reader, StackCodec::Trusted).unwrap();
+    assert_eq!(reader.remaining(), 0);
+    result
+}
+
+fn death(r: &mut Reader<'_>) -> String {
+    let tag = glowberry_nbt::read_network(
+        r.bytes(r.remaining()).unwrap(),
+        glowberry_nbt::Limits::network(),
+    )
+    .unwrap();
+    let text = tag.as_compound().unwrap();
+    let key = text.str("translate").unwrap();
+    let args = text.list("with").unwrap();
+    let name = |i: usize| args[i].as_compound().unwrap().str("text").unwrap();
+    let verb = match key {
+        "death.attack.player" | "death.attack.player.item" => "was_slain_by",
+        "death.fell.assist.item" => "was_doomed_to_fall_by",
+        _ => panic!("unexpected death key {key}"),
+    };
+    let mut message = format!("death:{}_{verb}_{}", name(0), name(1));
+    if key.ends_with(".item") {
+        let brackets = args[2].as_compound().unwrap();
+        assert_eq!(brackets.str("translate"), Some("chat.square_brackets"));
+        let label = brackets.list("with").unwrap()[0].as_compound().unwrap();
+        message.push_str(&format!("_using_[{}]", label.str("text").unwrap()));
     }
+    message
 }
 
 fn vector(value: &str) -> [f64; 3] {
@@ -191,15 +186,13 @@ fn packets(
                 let registry = SyncedRegistry::get("minecraft:damage_type").unwrap();
                 let name =
                     registry.entries[r.varint().unwrap() as usize].trim_start_matches("minecraft:");
-                assert_eq!(r.varint().unwrap(), attacker + 1);
-                assert_eq!(
-                    r.varint().unwrap(),
-                    if arrow_motion.is_some() {
-                        1000
-                    } else {
-                        attacker + 1
-                    }
-                );
+                let (cause, direct) = match name {
+                    "explosion" => (0, 1000),
+                    "arrow" => (attacker + 1, 1000),
+                    _ => (attacker + 1, attacker + 1),
+                };
+                assert_eq!(r.varint().unwrap(), cause);
+                assert_eq!(r.varint().unwrap(), direct);
                 format!(
                     "damage:{}",
                     if name == "player_attack" {
@@ -233,8 +226,11 @@ fn packets(
                 format!("event:{}", r.u8().unwrap())
             }
             ids::COOLDOWN => {
-                assert_eq!(r.string(128).unwrap(), "minecraft:shield");
-                format!("cooldown:{}", r.varint().unwrap())
+                format!(
+                    "cooldown:{}:{}",
+                    r.string(128).unwrap(),
+                    r.varint().unwrap()
+                )
             }
             ids::SET_ENTITY_MOTION if r.varint().unwrap() == own => {
                 // The raw arrow hit has no entity tracking pass. Its impulse
@@ -254,6 +250,34 @@ fn packets(
                 }
                 format!("motion:{v}")
             }
+            ids::ADD_ENTITY_MOTION => {
+                let impulse = expected
+                    .split('/')
+                    .find_map(|s| s.strip_prefix("push:"))
+                    .expect("unexpected impulse");
+                assert_eq!(
+                    body,
+                    encode(&play::AddEntityMotion {
+                        entity_id: own,
+                        impulse: vector(impulse)
+                    })
+                );
+                format!("push:{impulse}")
+            }
+            ids::EXPLODE => {
+                let [x, y, z] = std::array::from_fn(|_| r.f64().unwrap());
+                let power = r.f32().unwrap();
+                r.bytes(4).unwrap(); // The block count depends on the world random stream.
+                assert!(r.bool().unwrap());
+                let registry = StaticRegistry::get("minecraft:particle_type").unwrap();
+                let particle =
+                    registry.entries[r.varint().unwrap() as usize].trim_start_matches("minecraft:");
+                assert!(r.bool().unwrap());
+                let sound = SoundEventId((r.varint().unwrap() - 1) as u16)
+                    .name()
+                    .trim_start_matches("minecraft:");
+                format!("blast:{x:.5},{y:.5},{z:.5}:{power:?}:{particle}:{sound}")
+            }
             ids::CONTAINER_SET_SLOT => {
                 r.varint().unwrap();
                 r.varint().unwrap();
@@ -261,11 +285,8 @@ fn packets(
             }
             ids::SET_HEALTH => format!("hp:{:?}", r.f32().unwrap()),
             ids::PLAYER_COMBAT_KILL => {
-                assert!(body.windows(19).any(|w| w == b"death.attack.player"));
-                for name in [b"Bob".as_slice(), b"Alice"] {
-                    assert!(body.windows(name.len()).any(|w| w == name));
-                }
-                "death:Bob_was_slain_by_Alice".to_owned()
+                assert_eq!(r.varint().unwrap(), own);
+                death(&mut r)
             }
             _ => continue,
         };
@@ -294,20 +315,20 @@ fn replay_vanilla_combat() {
             z,
             yaw,
             hp,
-            pig,
+            mob_pos,
             fall,
             movement,
             sprint,
             ground,
             guard,
             main,
-            wear,
+            shield,
             chest,
             late,
             swap,
             pvp,
             team,
-            friendly,
+            _friendly,
             charge,
             riding,
             passenger,
@@ -315,31 +336,37 @@ fn replay_vanilla_combat() {
         else {
             panic!("invalid setup {setup:?}")
         };
+        // Keep the vanilla recordings for passengers (#20) and scoreboards (#90).
+        if team == "true" || riding == "true" || passenger == "true" {
+            continue;
+        }
         let (_dir, mut game, mut clients) = arena();
         game.world
             .set_game_rule(find_rule("pvp").unwrap(), RuleValue::Bool(pvp == "true"));
-        if team == "true" {
-            game.teams.push(Team {
-                name: "test".into(),
-                friendly_fire: friendly == "true",
-            });
-            for p in &mut game.players {
-                p.combat.team = Some(0);
-            }
+        let ty = if name.starts_with("zombie") {
+            "minecraft:zombie"
+        } else {
+            "minecraft:pig"
+        };
+        let mut nbt = Compound::new().with("NoAI", true);
+        if name == "zombieAxe" {
+            nbt.insert(
+                "equipment",
+                Compound::new().with(
+                    "mainhand",
+                    Compound::new()
+                        .with("id", "minecraft:iron_axe")
+                        .with("count", 1),
+                ),
+            );
         }
-        let pig = game
-            .summon(
-                "minecraft:pig",
-                vector(pig),
-                Compound::new().with("NoAI", true),
-            )
-            .unwrap();
-        let mob = game.entities.mob_mut(pig);
+        let slot_mob = game.summon(ty, vector(mob_pos), nbt).unwrap();
+        let mob = game.entities.mob_mut(slot_mob);
         mob.on_ground = true;
-        let pig_id = mob.id;
+        let mob_id = mob.id;
         let a = &mut game.players[0];
-        a.tracking.insert(pig_id);
-        a.inventory.set_slot(36, item(weapon));
+        a.tracking.insert(mob_id);
+        a.inventory.set_slot(36, stack(weapon));
         a.update_attack_item(game.ticks - charge.parse::<u64>().unwrap());
         a.sprinting = sprint == "true";
         a.vitals.fall_distance = fall.parse().unwrap();
@@ -355,11 +382,7 @@ fn replay_vanilla_combat() {
         }
         let defender = b.entity_id;
         if let Ok(ticks) = guard.parse::<u64>() {
-            let shield = item("shield").with_component(
-                ComponentType::from_name("minecraft:damage").unwrap(),
-                Some(Component::Integer(wear.parse().unwrap())),
-            );
-            b.inventory.set_slot(slot, shield);
+            b.inventory.set_slot(slot, stack(shield));
             use_hand(
                 &mut game,
                 1,
@@ -383,15 +406,22 @@ fn replay_vanilla_combat() {
         if swap == "true" {
             game.players[1].inventory.set_slot(slot, ItemStack::EMPTY);
         }
-        if riding == "true" {
-            assert!(game.mount(0, pig));
-            game.entities.mob_mut(pig).vel = [0., 0., 0.6];
-        }
-        if passenger == "true" {
-            assert!(game.mount(1, pig));
-        }
         for line in lines {
             let row = line.split_whitespace().collect::<Vec<_>>();
+            if let ["landing", y, hp] = row[..] {
+                let p = &mut game.players[0];
+                p.vitals.fall_distance = 0.;
+                p.on_ground = true;
+                p.position[1] = y.parse().unwrap();
+                let [x, y, z] = p.position;
+                game.moved(0, [x, y + 12., z], false);
+                assert_eq!(
+                    game.players[0].vitals.health,
+                    hp.parse::<f32>().unwrap(),
+                    "{name} landing"
+                );
+                continue;
+            }
             let [
                 scenario,
                 tick,
@@ -399,7 +429,7 @@ fn replay_vanilla_combat() {
                 after,
                 health_a,
                 health_b,
-                health_pig,
+                health_mob,
                 fall,
                 weapon,
                 shield,
@@ -413,8 +443,8 @@ fn replay_vanilla_combat() {
                 velocity,
                 left,
                 right,
-                mounted,
-                ridden,
+                _mounted,
+                _ridden,
                 action,
                 forward,
                 target,
@@ -435,8 +465,23 @@ fn replay_vanilla_combat() {
             let attacker = a.entity_id;
             match action {
                 "hit" => game.attack(0, defender),
-                "mob" => game.attack(0, pig_id),
+                "mob" => game.attack(0, mob_id),
                 "jab" => game.jab(0),
+                "zombie" => game.strike_living(slot_mob, Living::Player(1), 3.),
+                "tnt" => {
+                    let mut tnt = crate::entity::tnt::PrimedTnt::new(
+                        Uuid::new_v4().as_u128(),
+                        [8., 100., 12.5],
+                        1,
+                    );
+                    tnt.id = 999;
+                    let slot = game.entities.add_tnt(tnt);
+                    game.tick_tnt(slot);
+                }
+                "fall" => {
+                    game.players[1].vitals.last_fall_distance = 10.;
+                    game.hurt(1, DamageKind::Fall, 200.);
+                }
                 "arrow" => {
                     game.hurt_with_source(
                         1,
@@ -460,16 +505,11 @@ fn replay_vanilla_combat() {
                     game.players[1].position[2] = target_z.parse().unwrap();
                     for (i, speed) in [forward, target].into_iter().enumerate() {
                         game.tick_combat(i);
-                        // The probe fixes both players' feet at y 100 before
-                        // each contact, including a passenger on the pig.
-                        game.players[i].position[1] = 100.;
                         game.players[i].vitals.tick();
                         game.tick_player_use(i);
                         let p = &mut game.players[i];
                         p.known_movement = vector(speed).map(|v| v / 20.);
-                        if p.combat.mount.is_none() {
-                            p.on_ground = true;
-                        }
+                        p.on_ground = true;
                         slots(p);
                     }
                     game.finish_combat_tick();
@@ -478,11 +518,11 @@ fn replay_vanilla_combat() {
             }
             let a = &game.players[0];
             let b = &game.players[1];
-            let mob = game.entities.mob(pig);
+            let mob = game.entities.mob(slot_mob);
             close(a.charge(game.ticks), after);
             close(a.vitals.health, health_a);
             close(b.vitals.health, health_b);
-            close(mob.health, health_pig);
+            close(mob.health, health_mob);
             close(a.vitals.fall_distance as f32, fall);
             for (value, expected) in [
                 (damage(a.inventory.main_hand()), weapon),
@@ -494,10 +534,8 @@ fn replay_vanilla_combat() {
             }
             for (value, expected) in [
                 (b.draw.is_some(), using),
-                (b.combat.disabled > 0, disabled),
+                (b.combat.disabled.is_some(), disabled),
                 (a.sprinting, sprinting),
-                (a.combat.mount.is_some(), mounted),
-                (b.combat.mount.is_some(), ridden),
             ] {
                 assert_eq!(value, expected == "true", "{name} {tick}");
             }

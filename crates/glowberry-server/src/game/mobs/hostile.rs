@@ -412,7 +412,7 @@ impl Game {
     }
 
     /// A mob's blow with whatever it holds, at `base` damage bare-handed.
-    pub(super) fn strike_living(&mut self, slot: Slot, victim: Living, base: f32) {
+    pub(in crate::game) fn strike_living(&mut self, slot: Slot, victim: Living, base: f32) {
         let mob = self.entities.mob(slot);
         let weapon = mob.equipment("mainhand");
         let base = mob.attribute("minecraft:attack_damage", f64::from(base));

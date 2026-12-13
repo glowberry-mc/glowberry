@@ -19,10 +19,10 @@ pub mod villagers;
 
 pub use bake::{IMAGE, brewing, name_translation};
 pub use block_data::{
-    Aabb, BlockData, BlockEntityTypeId, BlockId, BlockStateData, Blocking, EntityTypeId,
-    EquipmentSlot, FireProperties, FluidId, FluidState, Instrument, ItemData, ItemId, MeleeData,
-    PistonResponse, ShapeId, SoundEventId, SoundGroup, SoundGroupId, Spear, ToolBlocks, ToolData,
-    ToolRule,
+    Aabb, BlockData, BlockEntityTypeId, BlockId, BlockStateData, Blocking, DamageReduction,
+    EntityTypeId, EquipmentSlot, FireProperties, FluidId, FluidState, Instrument, ItemData, ItemId,
+    MeleeData, PistonResponse, ShapeId, SoundEventId, SoundGroup, SoundGroupId, Spear, ToolBlocks,
+    ToolData, ToolRule,
 };
 pub use mining::{
     MiningModifiers, destroy_progress_per_tick, destroy_progress_with_attributes, mining_time_ticks,

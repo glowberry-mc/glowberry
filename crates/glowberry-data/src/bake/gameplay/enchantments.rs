@@ -69,6 +69,7 @@ impl AmountRecord {
     const SQUARED: u32 = 2;
     const FRACTION: u32 = 3;
     const CLAMPED: u32 = 4;
+    const LOOKUP: u32 = 5;
 }
 
 #[repr(C)]
@@ -126,6 +127,7 @@ impl EffectRecord {
     const FROST: u8 = 7;
     const BINDING: u8 = 8;
     const VANISHING: u8 = 9;
+    const WIND_BURST: u8 = 10;
 }
 
 pub(crate) struct Definitions {
@@ -230,6 +232,7 @@ impl Decoder<'_> {
             AmountRecord::CONSTANT => Amount::Constant(a),
             AmountRecord::LINEAR => Amount::Linear(a, b),
             AmountRecord::SQUARED => Amount::Squared(a),
+            AmountRecord::LOOKUP => Amount::Lookup(self.amounts(raw.children)),
             AmountRecord::FRACTION => {
                 let amounts = self.amounts(raw.children);
                 Amount::Fraction(&amounts[0], &amounts[1])
@@ -304,6 +307,11 @@ impl Decoder<'_> {
             EffectRecord::RETALIATE => Action::Retaliate(amounts[0], amounts[1], amounts[2]),
             EffectRecord::DAMAGE_IMMUNITY => Action::DamageImmunity,
             EffectRecord::FROST => Action::Frost(amounts[0]),
+            EffectRecord::WIND_BURST => Action::WindBurst {
+                min_fall: amounts[0].value(1),
+                radius: amounts[1],
+                knockback: amounts[2],
+            },
             EffectRecord::BINDING => Action::Binding,
             EffectRecord::VANISHING => Action::Vanishing,
             _ => unreachable!("invalid baked enchantment effect"),
@@ -500,6 +508,15 @@ impl Baker<'_> {
                 raw.kind = AmountRecord::LINEAR;
                 raw.values = [number("base")?, number("per_level_above_first")?];
             }
+            "minecraft:lookup" => {
+                raw.kind = AmountRecord::LOOKUP;
+                let values = file.array(&json["values"], "level values")?;
+                let mut children = vec![self.amount(&json["fallback"])?];
+                for value in values {
+                    children.push(self.amount(value)?);
+                }
+                raw.children = self.out.slice_shared(&children);
+            }
             "minecraft:levels_squared" => {
                 raw.kind = AmountRecord::SQUARED;
                 raw.values[0] = number("added")?;
@@ -662,6 +679,29 @@ impl Baker<'_> {
                     };
                     (EffectRecord::ATTRIBUTE, vec![&entry["amount"]])
                 }
+                ("minecraft:post_attack", "minecraft:explode")
+                    if entry["enchanted"] == "attacker"
+                        && entry["affected"] == "attacker"
+                        && effect["block_interaction"] == "trigger"
+                        && effect["immune_blocks"]
+                            == "#minecraft:blocks_wind_charge_explosions"
+                        && effect["sound"] == "minecraft:entity.wind_charge.wind_burst" =>
+                {
+                    let requirement = &entry["requirements"];
+                    let predicate = &requirement["predicate"];
+                    let min = &predicate["minecraft:movement"]["fall_distance"]["min"];
+                    if requirement["type"] != "minecraft:entity_properties"
+                        || requirement["entity"] != "direct_attacker"
+                        || predicate["minecraft:flags"]["is_flying"] != false
+                        || !min.is_number()
+                    {
+                        return Ok(None);
+                    }
+                    (
+                        EffectRecord::WIND_BURST,
+                        vec![min, &effect["radius"], &effect["knockback_multiplier"]],
+                    )
+                }
                 ("minecraft:post_attack", "minecraft:ignite") if hits_victim => {
                     (EffectRecord::IGNITE, vec![&effect["duration"]])
                 }
@@ -719,7 +759,7 @@ impl Baker<'_> {
             .map(|amount| self.amount(amount))
             .collect::<Result<Vec<_>, _>>()?;
         raw.amounts = self.out.slice_shared(&amounts);
-        if raw.kind != EffectRecord::FROST {
+        if !matches!(raw.kind, EffectRecord::FROST | EffectRecord::WIND_BURST) {
             raw.predicate = self.predicate(&entry["requirements"])?;
         }
         Ok(Some(raw))

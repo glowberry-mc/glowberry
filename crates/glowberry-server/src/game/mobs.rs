@@ -777,10 +777,6 @@ impl Game {
             Hand::Off => player.inventory.off_hand(),
         };
         let mob = self.entities.mob_mut(slot);
-        if tool.is_empty() && !player.sneaking && !mob.equipment("saddle").is_empty() {
-            self.mount(index, slot);
-            return;
-        }
         if let Some(saddle) = strider::put_on_saddle(mob, tool) {
             let (pos, silent) = (mob.pos, mob.flags.silent());
             if player.game_mode != GameMode::Creative {
