@@ -505,7 +505,8 @@ impl Square {
         }
     }
 
-    /// Generate in strips. Retain the last row for the next lighting pass.
+    /// Generate in a bounded row window, retaining the latest completed row
+    /// until the next row finishes so lighting settles across every shared edge.
     fn generate(self, world: &mut World, schedule: Schedule) -> Result<(), String> {
         const STRIP_ROWS: i32 = 8;
         let Self {
@@ -514,26 +515,60 @@ impl Square {
             max_x,
             max_z,
         } = self;
-        let mut z = min_z;
-        while z < max_z {
-            let z_end = (z + STRIP_ROWS).min(max_z);
-            match schedule {
-                Schedule::Live => {
-                    for row in z..z_end {
-                        for x in min_x..max_x {
-                            world.chunk(ChunkPos { x, z: row });
-                        }
+        match schedule {
+            Schedule::Live => {
+                // Keep a continuous sliding window of up to `STRIP_ROWS` active
+                // rows so workers stay fed instead of draining to zero at every
+                // strip boundary. Memory stays bounded to the same window size.
+                let mut next_z = min_z;
+                let mut done_z = min_z;
+                let mut unloaded_z = min_z;
+                let request_row = |world: &mut World, row: i32| {
+                    for x in min_x..max_x {
+                        world.chunk(ChunkPos { x, z: row });
                     }
-                    while world.waiting_chunks() > 0 {
-                        let before = world.arrived_chunks();
-                        world.tick();
-                        Self::save_arrivals(world)?;
-                        if world.waiting_chunks() > 0 && world.arrived_chunks() == before {
-                            timing::WAIT.measure(|| thread::sleep(Duration::from_millis(1)));
-                        }
+                };
+                while next_z < max_z && next_z - unloaded_z < STRIP_ROWS {
+                    request_row(world, next_z);
+                    next_z += 1;
+                }
+                while next_z < max_z || world.waiting_chunks() > 0 {
+                    let before = world.arrived_chunks();
+                    let mut first = world.io.next_loaded();
+                    if first.is_none() && world.waiting_chunks() > 0 {
+                        first = timing::WAIT.measure(|| world.io.wait_loaded());
+                    }
+                    world.tick_with(world.time + 1, |io| {
+                        first.take().or_else(|| io.next_loaded())
+                    });
+                    Self::save_arrivals(world)?;
+                    if world.waiting_chunks() > 0 && world.arrived_chunks() == before {
+                        return Err("chunk IO stopped during pregeneration".into());
+                    }
+                    while done_z < next_z
+                        && (min_x..max_x)
+                            .all(|x| !world.loading.contains(&ChunkPos { x, z: done_z }))
+                    {
+                        done_z += 1;
+                    }
+                    // Keep row `done_z - 1` loaded until row `done_z` is also
+                    // promoted so lighting across every shared north/south face
+                    // settles before unloading.
+                    if done_z >= unloaded_z + 2 {
+                        let keep_from = done_z - 1;
+                        world.unload_unless(|pos| pos.z >= keep_from);
+                        unloaded_z = keep_from;
+                    }
+                    while next_z < max_z && next_z - unloaded_z < STRIP_ROWS {
+                        request_row(world, next_z);
+                        next_z += 1;
                     }
                 }
-                Schedule::Ordered => {
+            }
+            Schedule::Ordered => {
+                let mut z = min_z;
+                while z < max_z {
+                    let z_end = (z + STRIP_ROWS).min(max_z);
                     // Bound the reorder buffer even when an early dependency
                     // finishes last. The whole strip shares one live world.
                     const WIDTH: i32 = 8;
@@ -543,13 +578,13 @@ impl Square {
                             (z..z_end).flat_map(|z| (x..end).map(move |x| ChunkPos { x, z }));
                         Self::ordered_batch(world, batch)?;
                     }
+                    // Keep the last row of this strip loaded while the next strip lights
+                    // across the shared border, and unload everything north of it to save.
+                    let keep_from = z_end - 1;
+                    world.unload_unless(|pos| pos.z >= keep_from);
+                    z = z_end;
                 }
             }
-            // Keep the last row of this strip loaded while the next strip lights
-            // across the shared border, and unload everything north of it to save.
-            let keep_from = z_end - 1;
-            world.unload_unless(|pos| pos.z >= keep_from);
-            z = z_end;
         }
         world.unload_unless(|_| false);
         timing::FLUSH

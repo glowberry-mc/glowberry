@@ -119,14 +119,21 @@ fn needed(wanted: &HashSet<ChunkPos>, pos: ChunkPos, margin: i32) -> bool {
     around(pos, margin).any(|target| wanted.contains(&target))
 }
 
-fn priority(views: &[View], pos: ChunkPos, margin: i32) -> u32 {
+fn priority(views: &[View], ordered: bool, pos: ChunkPos, margin: i32) -> u32 {
     // Dependencies inherit the priority of the closest target they can unblock.
-    // Pregeneration has no player distances, so ties follow submission order.
+    // Viewless pregeneration prioritises smaller `z` rows first so sliding-window
+    // rows finish in north-to-south order without straggler stalls.
     views
         .iter()
         .filter_map(|view| view.distance(pos, margin as u32))
         .min()
-        .unwrap_or(0)
+        .unwrap_or_else(|| {
+            if ordered {
+                0
+            } else {
+                (pos.z.saturating_sub(margin) as u32) ^ 0x8000_0000
+            }
+        })
 }
 
 impl Pipeline {
@@ -170,7 +177,7 @@ impl Pipeline {
         for job in self.pool.reprioritise(|job| {
             let (pos, margin) = job.target();
             self.needed(pos, margin)
-                .then(|| priority(&self.views, pos, margin))
+                .then(|| priority(&self.views, self.ordered, pos, margin))
         }) {
             self.jobs -= 1;
             match job {
@@ -256,10 +263,11 @@ impl Pipeline {
 
     fn check_centres_around(&mut self, pos: ChunkPos, radius: i32) {
         let views = &self.views;
+        let ordered = self.ordered;
         self.check_centres.extend(
             around(pos, radius)
                 .rev()
-                .map(|centre| (priority(views, centre, 1), centre)),
+                .map(|centre| (priority(views, ordered, centre, 1), centre)),
         );
     }
 
@@ -536,8 +544,10 @@ impl Pipeline {
     fn queue_terrain(&mut self, pos: ChunkPos, saved: Option<Box<Chunk>>) -> bool {
         self.queued.insert(pos);
         self.jobs += 1;
-        self.pool
-            .submit(Job::Terrain(pos, saved), priority(&self.views, pos, 2));
+        self.pool.submit(
+            Job::Terrain(pos, saved),
+            priority(&self.views, self.ordered, pos, 2),
+        );
         false
     }
 }

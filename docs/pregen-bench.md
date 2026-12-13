@@ -62,9 +62,10 @@ also saves the commit, seed, warm-up radius, timed centre and radius, and
 structure setting. A check rejects a different workload before generating
 chunks. A single reference covers every worker count.
 
-The measured world always uses the live scheduler. The benchmark requests
-eight rows at a time, polls the usual world tick and installs chunks as
-they arrive. Neighbouring decorations can finish in either order. Their
+The measured world always uses the live scheduler. The benchmark keeps
+a sliding window of up to eight active rows in flight, polls the usual
+world tick and installs chunks as they arrive, unloading finished rows
+once the row south of them has also settled light. Neighbouring decorations can finish in either order. Their
 writes can overlap, changing blocks, light, heights, block entities,
 animal placement and scheduled ticks. Even two runs at the same worker
 count can differ.
