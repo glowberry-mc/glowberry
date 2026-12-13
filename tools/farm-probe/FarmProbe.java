@@ -93,6 +93,7 @@ public final class FarmProbe {
             soil(world, trace, player);
             compost(world, trace, player);
             crops(world, trace);
+            lift(world, trace, player);
         }
         server.close();
     }
@@ -155,6 +156,22 @@ public final class FarmProbe {
         }
     }
 
+    static void lift(ServerLevel world, PrintWriter out, ServerPlayer player) throws Exception {
+        world.getGameRules().set(GameRules.MOB_GRIEFING, true, world.getServer());
+        var wet = state("farmland[moisture=7]");
+        reset(world, P, wet);
+        reset(world, P.above(), Blocks.AIR.defaultBlockState());
+        reset(world, P.above(2), Blocks.AIR.defaultBlockState());
+        var pig = EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND);
+        pig.setPos(8.5, 80.9375, 8.5);
+        if (!world.addFreshEntity(pig)) throw new IllegalStateException("Could not add pig");
+        double before = pig.getY();
+        player.setPos(8.1, before, 8.5);
+        world.addNewPlayer(player);
+        wet.getBlock().fallOn(world, wet, P, pig, 1.5);
+        out.printf("lift %s %s %s %d%n", before, pig.getY(), player.getY(), Block.getId(world.getBlockState(P)));
+    }
+
     static void compost(ServerLevel world, PrintWriter out, ServerPlayer player) throws Exception {
         for (var item : java.util.List.of(Items.WHEAT_SEEDS, Items.CACTUS, Items.WHEAT, Items.BREAD,
                 Items.CAKE, Items.STONE)) {
@@ -190,18 +207,37 @@ public final class FarmProbe {
 
     static void loot(ServerLevel world, PrintWriter out, BlockState plant) {
         var drops = new TreeMap<String, Integer>();
+        var harvest = new TreeMap<String, Integer>();
         for (int i = 0; i < N; i++) {
+            harvest.clear();
             for (var stack : Block.getDrops(plant, world, P, null, null, ItemStack.EMPTY)) {
-                drops.merge(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString(), stack.getCount(), Integer::sum);
+                harvest.merge(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString(), stack.getCount(), Integer::sum);
             }
+            harvest.forEach((item, count) -> drops.merge(item + "," + count, 1, Integer::sum));
         }
         out.printf("loot %d %d", Block.getId(plant), N);
         drops.forEach((key, count) -> out.print(" " + key + "=" + count));
         out.println();
     }
 
+    static void settleLight(ServerLevel world, int expected) throws InterruptedException {
+        for (int i = 0; i < 100; i++) {
+            world.tick(() -> true);
+            world.getChunkSource().getLightEngine().tryScheduleUpdate();
+            for (int task = 0; task < 64 && world.getChunkSource().pollTask(); task++) {}
+            Thread.sleep(5);
+            if (world.getMaxLocalRawBrightness(P, 0) == expected) return;
+        }
+        throw new IllegalStateException("Expected light " + expected + " at " + P
+            + ", got " + world.getMaxLocalRawBrightness(P, 0));
+    }
+
     static void crops(ServerLevel world, PrintWriter out) throws Exception {
         var air = Blocks.AIR.defaultBlockState();
+        // The composter shaded the plot. Wait for the light worker before sampling.
+        reset(world, P, air);
+        reset(world, P.above(), air);
+        settleLight(world, 15);
         for (String crop : new String[]{"wheat", "carrots", "potatoes", "beetroots", "torchflower_crop", "pitcher_crop"}) {
             int last = switch (crop) {
                 case "beetroots" -> 3;
@@ -215,7 +251,7 @@ public final class FarmProbe {
                 plot(world, out, plant, top, 7, "field", false);
                 if (!top.isAir()) plot(world, out, plant, top, 7, "field", true);
                 if (crop.equals("pitcher_crop") && age <= 2) {
-                    plot(world, out, plant, Blocks.STONE.defaultBlockState(), 7, "field", false);
+                    plot(world, out, plant, Blocks.GLASS.defaultBlockState(), 7, "field", false);
                 }
                 loot(world, out, plant);
                 if (!top.isAir()) loot(world, out, top);
@@ -223,7 +259,7 @@ public final class FarmProbe {
         }
         plot(world, out, state("torchflower"), air, 7, "field", false);
         loot(world, out, state("torchflower"));
-        for (String layout : new String[]{"single", "field", "row", "corner", "diagonal", "mixed"}) {
+        for (String layout : new String[]{"single", "soil_pair", "field", "row", "corner", "diagonal", "mixed"}) {
             for (int moisture : new int[]{0, 1, 7}) {
                 plot(world, out, state("wheat"), air, moisture, layout, false);
             }
@@ -236,15 +272,9 @@ public final class FarmProbe {
         }
         for (int light : new int[]{7, 8, 9}) {
             world.setBlockAndUpdate(P.east(2), state("light[level=" + (light + 2) + "]"));
-            for (int i = 0; i < 100 && world.getMaxLocalRawBrightness(P, 0) != light; i++) {
-                world.tick(() -> true);
-                world.getChunkSource().getLightEngine().tryScheduleUpdate();
-                for (int task = 0; task < 64 && world.getChunkSource().pollTask(); task++) {}
-                Thread.sleep(5);
-            }
-            if (world.getMaxLocalRawBrightness(P, 0) != light) throw new IllegalStateException("Light did not settle: " + world.getMaxLocalRawBrightness(P, 0));
-            plot(world, out, state("wheat"), air, 7, "field", false);
-            plot(world, out, state("pitcher_crop"), air, 7, "field", false);
+            settleLight(world, light);
+            plot(world, out, state("wheat"), air, 7, "room", false);
+            plot(world, out, state("pitcher_crop"), air, 7, "room", false);
         }
     }
 
@@ -254,7 +284,12 @@ public final class FarmProbe {
         for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
                 var cell = P.offset(dx, 0, dz);
-                reset(world, cell.below(), layout.equals("single") && !cell.equals(P) ? Blocks.DIRT.defaultBlockState() : soil);
+                boolean tilled = switch (layout) {
+                    case "single" -> cell.equals(P);
+                    case "soil_pair" -> cell.equals(P) || (dx == 1 && dz == 1);
+                    default -> true;
+                };
+                reset(world, cell.below(), tilled ? soil : Blocks.DIRT.defaultBlockState());
                 boolean adjacent = switch (layout) {
                     case "row" -> dz == 0;
                     case "corner" -> dz == 0 || dx == 0;
@@ -266,8 +301,10 @@ public final class FarmProbe {
         }
         BlockPos at = upper ? P.above() : P;
         for (String mode : new String[]{"tick", "meal"}) {
+            // Enough rolls to separate even a 1/13 chance from 1/14 on dry soil.
+            int trials = moisture == 0 && mode.equals("tick") ? 64 * N : N;
             Map<String, Integer> histogram = new TreeMap<>();
-            for (int i = 0; i < N; i++) {
+            for (int i = 0; i < trials; i++) {
                 reset(world, P, plant);
                 reset(world, P.above(), top);
                 var crop = world.getBlockState(at);
@@ -282,8 +319,10 @@ public final class FarmProbe {
                 var key = Block.getId(world.getBlockState(P)) + "," + Block.getId(world.getBlockState(P.above())) + "," + cost;
                 histogram.merge(key, 1, Integer::sum);
             }
+            int light = world.getMaxLocalRawBrightness(P, 0);
+            if (!layout.equals("room") && light != 15) throw new IllegalStateException("Outdoor light changed to " + light);
             out.printf("%s %d %d %d %s %b %d %b %d", mode, Block.getId(plant), Block.getId(top), moisture,
-                layout, upper, world.getMaxLocalRawBrightness(P, 0), plant.canSurvive(world, P), N);
+                layout, upper, light, plant.canSurvive(world, P), trials);
             histogram.forEach((key, n) -> out.print(" " + key + "=" + n));
             out.println();
         }

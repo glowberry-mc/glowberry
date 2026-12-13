@@ -234,6 +234,8 @@ pub enum Effect {
     Drops { pos: BlockPos, state: BlockState },
     /// An interaction produced a loose item without breaking the block.
     DropItem { pos: BlockPos, stack: ItemStack },
+    /// A rising surface pushes entities out of the space it filled.
+    LiftEntities { area: Aabb },
     /// A player right-clicked a block that opens a container screen.
     OpenMenu { entity_id: i32, pos: BlockPos },
     ChangeHeldItem {

@@ -45,9 +45,15 @@ fn growth_interval(level: &BlockWorld<'_>, pos: BlockPos, crop: BlockState) -> u
 }
 
 fn can_grow(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
+    if state.block() == block::TORCHFLOWER_CROP.block() {
+        return true;
+    }
+    let age = state.get(AGE).unwrap();
+    if age >= state.block().max_value(AGE).unwrap() {
+        return false;
+    }
     if state.block() == block::PITCHER_CROP.block() {
-        let age = state.get(AGE).unwrap();
-        if age >= 4 || upper(state) || level.brightness(pos) < 8 {
+        if upper(state) || level.brightness(pos) < 8 {
             return false;
         }
         let above = relative(pos, Direction::Up);
@@ -55,19 +61,18 @@ fn can_grow(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
         return age < 2
             || (above.y <= level.max_y() && (top.data().is_air() || top.block() == state.block()));
     }
-    state.block() == block::TORCHFLOWER_CROP.block()
-        || state.with(AGE, state.get(AGE).unwrap() + 1).is_some()
+    true
 }
 
 fn advance(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, gain: u8) {
     if gain == 0 {
         return;
     }
-    let age = state.get(AGE).unwrap() + gain;
+    let age = state.get(AGE).unwrap().saturating_add(gain);
     let next = if state.block() == block::TORCHFLOWER_CROP.block() && age == 2 {
         block::TORCHFLOWER
     } else {
-        set(state, AGE, age.min(7))
+        set(state, AGE, age.min(state.block().max_value(AGE).unwrap()))
     };
     level.set_block(pos, next, flags::SEND);
     if state.block() == block::PITCHER_CROP.block() && age >= 3 {
