@@ -126,14 +126,18 @@ fn heightmap_mask(state: BlockState) -> u8 {
 }
 
 /// Whether the state contributes to each of [`HEIGHTMAPS`].
-fn heightmap_matches(state: BlockState) -> [bool; 4] {
-    let data = state.data();
+#[inline]
+fn heightmap_flags(data: &glowberry_data::BlockStateData) -> [bool; 4] {
     [
         data.is_world_surface(),
         data.is_ocean_floor(),
         data.is_motion_blocking(),
         data.is_motion_blocking_no_leaves(),
     ]
+}
+
+fn heightmap_matches(state: BlockState) -> [bool; 4] {
+    heightmap_flags(state.data())
 }
 
 /// For each column, one above the highest matching block, counted from
@@ -487,7 +491,11 @@ impl Chunk {
         section.random_blocks = section.random_blocks + u16::from(new_data.takes_random_ticks())
             - u16::from(old_data.takes_random_ticks());
         self.dirty = true;
-        self.update_heightmaps(x, y, z, new_data);
+        let old_flags = heightmap_flags(old_data);
+        let new_flags = heightmap_flags(new_data);
+        if old_flags != new_flags {
+            self.update_heightmaps(x, y, z, old_flags, new_flags);
+        }
         old
     }
 
@@ -497,20 +505,18 @@ impl Chunk {
         x: usize,
         y: i32,
         z: usize,
-        data: &glowberry_data::BlockStateData,
+        old_matches: [bool; 4],
+        matches: [bool; 4],
     ) {
-        let matches = [
-            data.is_world_surface(),
-            data.is_ocean_floor(),
-            data.is_motion_blocking(),
-            data.is_motion_blocking_no_leaves(),
-        ];
         let min_y = self.min_y();
         let height = (y + 1 - min_y) as u16;
         let col = z * 16 + x;
         let word = col / HEIGHTS_PER_WORD;
         let shift = (col % HEIGHTS_PER_WORD) as u32 * HEIGHT_BITS;
         for kind in 0..4 {
+            if old_matches[kind] == matches[kind] {
+                continue;
+            }
             let current = self.heightmaps[kind].get_at(word, shift);
             if matches[kind] {
                 if height > current {
