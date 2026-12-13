@@ -7,7 +7,11 @@ use glowberry_data::{
 };
 use glowberry_protocol::packets::block::BlockPos;
 
-use super::{Behaviour, BlockWorld, flags, plants::schedule_water, relative, set};
+use super::{
+    Behaviour, BlockWorld, flags,
+    plants::{schedule_water, survives},
+    relative, set,
+};
 use crate::block::NEIGHBOUR_ORDER;
 
 fn drying(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> Option<BlockState> {
@@ -78,7 +82,9 @@ pub(super) static BLOCK: Behaviour = Behaviour {
 pub(super) const PLANT: Behaviour = Behaviour {
     on_write: |level, pos, state, _| check(level, pos, state),
     schedule_neighbour_ticks: |level, change| {
-        check(level, change.pos, change.state);
+        if survives(level, change.pos, change.state) {
+            check(level, change.pos, change.state);
+        }
         schedule_water(level, change);
     },
     scheduled_tick: die,
