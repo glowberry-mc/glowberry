@@ -65,7 +65,20 @@ stem plots, every cane and cactus age, bamboo crowns and the height limit,
 kelp in flowing and still water, and cave vines with and without berries.
 The shaded plots distinguish light at the stem from light above a bush or
 bamboo. New stems have 65,536 loot rolls to cover the rare three-seed drop.
-New kelp and cave vine tips get 262,144 random ticks each.
+Nether wart, flowering cacti, kelp and cave vine tips get at least 262,144
+random ticks per plot. This separates a 1 in 10 chance from 1 in 9 and
+1 in 11. New cave vines get 2,097,152 ticks because only a growing tip
+rolls for berries. The mixed and crowded stem plots, bamboo at heights
+11 to 15 and ripe bush harvests also use 262,144 trials each.
+
+Each `landing` line gives the subject, initial soil and cover states,
+starting vertical speed, final height, damage source, health lost and
+final soil state. A survival player sends movement packets and a pig
+falls under gravity from y 90 towards a bush at y 80 or an air control.
+Both lose 7 health on bare ground and none in the bush. From rest they
+enter the bush before landing and leave the farmland intact. Starting
+at 1.6 blocks per tick downwards, the last move crosses the bush and
+is long enough on its own to trample farmland.
 
 The `contact` lines give the block state, requested and actual horizontal
 movement of a pig, health lost and the three components of its next move.

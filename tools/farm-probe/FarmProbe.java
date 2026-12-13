@@ -14,6 +14,8 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.ServerboundClientTickEndPacket;
+import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
@@ -22,8 +24,11 @@ import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.packs.repository.ServerPacksSource;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -33,6 +38,7 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.phys.AABB;
@@ -43,6 +49,8 @@ import net.minecraft.world.phys.Vec3;
 public final class FarmProbe {
     static final BlockPos P = new BlockPos(8, 80, 8);
     static final int N = 8192;
+    // Separate 1 in 10 from both 1 in 9 and 1 in 11 at five standard errors.
+    static final int LARGE_SAMPLE = 32 * N;
     static final InteractionHand HAND = InteractionHand.MAIN_HAND;
 
     public static void main(String[] args) {
@@ -83,15 +91,10 @@ public final class FarmProbe {
         }
         try (var trace = new PrintWriter(output.toFile())) {
             world.getRandom().setSeed(43);
-            var player = new ServerPlayer(server, world, new GameProfile(new UUID(0, 43), "Farmer"),
-                ClientInformation.createDefault());
-            player.connection = new ServerGamePacketListenerImpl(server, new Connection(PacketFlow.SERVERBOUND),
-                player, CommonListenerCookie.createInitial(player.getGameProfile(), false)) {
-                @Override public void send(net.minecraft.network.protocol.Packet<?> packet) {}
-            };
-            player.setGameMode(GameType.SURVIVAL);
+            var player = farmer(world);
             player.setPos(6.5, 80, 8.5);
             if (growth) {
+                landings(world, trace);
                 contacts(world, trace);
                 plants(world, trace, player);
                 trace.println("end");
@@ -103,6 +106,19 @@ public final class FarmProbe {
             }
         }
         server.close();
+    }
+
+    static ServerPlayer farmer(ServerLevel world) {
+        var server = world.getServer();
+        var player = new ServerPlayer(server, world, new GameProfile(UUID.randomUUID(), "Farmer"),
+            ClientInformation.createDefault());
+        player.connection = new ServerGamePacketListenerImpl(server, new Connection(PacketFlow.SERVERBOUND),
+            player, CommonListenerCookie.createInitial(player.getGameProfile(), false)) {
+            @Override public void send(net.minecraft.network.protocol.Packet<?> packet) {}
+            @Override public boolean hasClientLoaded() { return true; }
+        };
+        player.setGameMode(GameType.SURVIVAL);
+        return player;
     }
 
     static BlockState state(String text) throws Exception {
@@ -212,9 +228,14 @@ public final class FarmProbe {
         out.printf(" %d %d%n", Block.getId(world.getBlockState(P)), count);
     }
 
+    static boolean ripeBush(BlockState plant) {
+        return plant.is(Blocks.SWEET_BERRY_BUSH) && plant.getValue(BlockStateProperties.AGE_3) >= 2;
+    }
+
     static void loot(ServerLevel world, PrintWriter out, BlockState plant) {
         // Three seeds from a new stem is a rare bin.
         int trials = plant.is(Blocks.PUMPKIN_STEM) || plant.is(Blocks.MELON_STEM) ? 8 * N : N;
+        if (ripeBush(plant)) trials = LARGE_SAMPLE;
         var drops = new TreeMap<String, Integer>();
         var harvest = new TreeMap<String, Integer>();
         for (int i = 0; i < trials; i++) {
@@ -338,6 +359,56 @@ public final class FarmProbe {
         }
     }
 
+    static void landings(ServerLevel world, PrintWriter out) throws Exception {
+        world.getGameRules().set(GameRules.MOB_GRIEFING, true, world.getServer());
+        for (var soil : new BlockState[]{state("dirt"), state("farmland[moisture=7]")}) {
+            for (var cover : new BlockState[]{state("air"), state("sweet_berry_bush[age=3]")}) {
+                // From rest the penultimate move enters the bush. At the higher
+                // speed the final move crosses it and can itself trample the soil.
+                for (double speed : new double[]{0, -1.6}) {
+                    var pig = EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND);
+                    // NoAI would also stop gravity.
+                    pig.getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(0);
+                    fall(world, out, pig, soil, cover, speed);
+                    fall(world, out, farmer(world), soil, cover, speed);
+                }
+            }
+        }
+    }
+
+    static void fall(ServerLevel world, PrintWriter out, LivingEntity subject, BlockState soil, BlockState cover, double speed) {
+        reset(world, P.below(), soil);
+        reset(world, P, cover);
+        subject.setPos(8.5, 90, 8.5);
+        subject.setOldPosAndRot();
+        subject.setInvulnerableTime(0);
+        if (subject instanceof ServerPlayer player) {
+            world.addNewPlayer(player);
+            double floor = soil.is(Blocks.DIRT) ? 80 : 79.9375;
+            double dy = speed;
+            for (int i = 0; i < 40 && !player.onGround(); i++) {
+                player.tick();
+                player.connection.tick();
+                double y = Math.max(floor, player.getY() + dy);
+                player.connection.handleMovePlayer(new ServerboundMovePlayerPacket.Pos(8.5, y, 8.5, y == floor, false));
+                player.connection.handleClientTickEnd(ServerboundClientTickEndPacket.INSTANCE);
+                dy = (dy - 0.08) * 0.98;
+            }
+        } else {
+            subject.setDeltaMovement(0, speed, 0);
+            if (!world.addFreshEntity(subject)) throw new IllegalStateException("Could not add pig");
+            for (int i = 0; i < 40 && !subject.onGround(); i++) world.tickNonPassenger(subject);
+        }
+        if (!subject.onGround()) throw new IllegalStateException("No landing");
+        var source = subject.getLastDamageSource();
+        out.printf("landing %s %d %d %s %s %s %s %d%n", subject instanceof ServerPlayer ? "player" : "pig",
+            Block.getId(soil), Block.getId(cover), speed, subject.getY(),
+            source == null ? "none" : source.typeHolder().unwrapKey().orElseThrow().identifier(),
+            subject.getMaxHealth() - subject.getHealth(), Block.getId(world.getBlockState(P.below())));
+        if (subject instanceof ServerPlayer player) world.removePlayerImmediately(player, Entity.RemovalReason.DISCARDED);
+        else subject.discard();
+    }
+
     static void contacts(ServerLevel world, PrintWriter out) throws Exception {
         var touch = net.minecraft.world.entity.Entity.class.getDeclaredMethod("applyEffectsFromBlocks");
         touch.setAccessible(true);
@@ -370,7 +441,16 @@ public final class FarmProbe {
                        Map<BlockPos, BlockState> cells, boolean harvest, int n) {
         var plant = cells.get(P);
         for (String action : harvest ? new String[]{"tick", "meal", "pick"} : new String[]{"tick", "meal"}) {
-            int trials = harvest && !action.equals("tick") ? Math.min(n, 1024) : n;
+            int trials = n;
+            if (action.equals("tick")) {
+                if (plant.is(Blocks.NETHER_WART) || plant.is(Blocks.CAVE_VINES) || plant.is(Blocks.KELP)
+                        || (plant.is(Blocks.CACTUS) && plant.getValue(BlockStateProperties.AGE_15) == 8)) {
+                    trials = Math.max(n, LARGE_SAMPLE);
+                }
+            } else if (harvest) {
+                // Picking a vine is deterministic. A bush can give two different stack sizes.
+                trials = ripeBush(plant) ? LARGE_SAMPLE : Math.min(n, N);
+            }
             var counts = new TreeMap<String, Integer>();
             int light = world.getMaxLocalRawBrightness(P, 0);
             int above = world.getMaxLocalRawBrightness(P.above(), 0);
@@ -446,10 +526,10 @@ public final class FarmProbe {
             mixed.put(P.north().below(), state("stone"));
             mixed.put(P.south(), state("short_grass"));
             mixed.put(P.west().below(), state("grass_block"));
-            sample(world, out, player, mixed, false, 4 * N);
+            sample(world, out, player, mixed, false, LARGE_SAMPLE);
             var crowded = field(fruit, 4, "farmland");
             crowded.put(P.south().east(), crowded.get(P));
-            sample(world, out, player, crowded, false, 4 * N);
+            sample(world, out, player, crowded, false, LARGE_SAMPLE);
             var attached = column("attached_" + fruit + "_stem[facing=north]", "farmland");
             attached.put(P.north(), state(fruit));
             sample(world, out, player, attached, false, 256);
@@ -479,11 +559,12 @@ public final class FarmProbe {
         for (int age = 0; age <= 25; age++) {
             for (boolean berries : new boolean[]{false, true}) {
                 var vine = column("cave_vines[age=" + age + ",berries=" + berries + "]", "air", "stone");
-                sample(world, out, player, vine, true, age == 0 ? 32 * N : N);
+                // Only about one tick in ten reaches the roll for berries on the new tip.
+                sample(world, out, player, vine, true, age == 0 ? 256 * N : N);
                 loot(world, out, vine.get(P));
             }
             var kelp = column("kelp[age=" + age + "]", "stone", "water");
-            sample(world, out, player, kelp, false, age == 0 ? 32 * N : N);
+            sample(world, out, player, kelp, false, age == 0 ? LARGE_SAMPLE : N);
             loot(world, out, kelp.get(P));
         }
         for (boolean berries : new boolean[]{false, true}) {
@@ -524,7 +605,7 @@ public final class FarmProbe {
                 height == 2 ? "bamboo" : "bamboo[age=1,leaves=small]", "air", "air");
             for (int i = 2; i < height; i++) cells.put(P.below(i), state("bamboo[age=1]"));
             cells.put(P.below(height), state("dirt"));
-            sample(world, out, player, cells, false, N);
+            sample(world, out, player, cells, false, height >= 11 && height < 16 ? LARGE_SAMPLE : N);
         }
         sample(world, out, player, column("bamboo", "dirt", "bamboo[leaves=small]", "air", "air"), false, N);
         sample(world, out, player, column("bamboo", "dirt", "bamboo[stage=1]", "air", "air"), false, N);

@@ -893,7 +893,14 @@ impl Game {
 
         let slow_falling = player.effects.level("minecraft:slow_falling") > 0 && delta[1] <= 0.0;
         let levitating = player.effects.level("minecraft:levitation") > 0;
-        if player.flying || in_water || slow_falling || levitating {
+        // A bush cancels the distance before this move, even if the packet
+        // also reports a landing. The move itself still counts.
+        if player.flying
+            || in_water
+            || slow_falling
+            || levitating
+            || (player.vitals.fall_distance > 0.0 && self.world.in_berry_bush(player.hitbox()))
+        {
             player.vitals.fall_distance = 0.0;
         }
         let landed = player.vitals.fall(

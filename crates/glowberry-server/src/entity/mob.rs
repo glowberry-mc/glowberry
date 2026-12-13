@@ -1190,6 +1190,11 @@ impl Mob {
             self.sync.dirty = true;
         }
         if self.on_ground {
+            // Entering a bush and landing can be the same move. Only that
+            // move still counts towards damage and trampling.
+            if self.fall > 0.0 && terrain.in_berry_bush(self.bbox()) {
+                self.fall = 0.0;
+            }
             let distance = self.fall + (-moved.delta[1]).max(0.0);
             result.landed_from = distance;
             if distance > 0.0
