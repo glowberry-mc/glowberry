@@ -94,7 +94,7 @@ impl TemplateId {
         }
     }
 
-    pub(crate) fn connectors(self) -> impl Iterator<Item = crate::pieces::jigsaw::Connector> {
+    pub(crate) fn connectors(self) -> &'static [crate::pieces::jigsaw::Connector] {
         bake::connectors(usize::from(self.0))
     }
 }
