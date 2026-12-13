@@ -937,11 +937,8 @@ unsafe fn fill_squeezed_cells_avx2(
 /// Remembers the values of functions that depend only on the column, so a
 /// pass over many blocks works each out once per column rather than once
 /// per block. Vanilla's data marks the costly ones with `cache`, and every
-/// such value here is one of those or cheaper. Each node keeps one value
-/// for each of 16 columns. The slot comes from the block's position in steps
-/// of 4 within a chunk, so a chunk's 16 biome columns get one each, and from
-/// which chunk it is in, so the four corners of a chunk do too. Passes that
-/// finish a column before moving on hit every time.
+/// such value here is one of those or cheaper. Each eligible node remembers 64 columns,
+/// indexed by the low three bits of each quart coordinate.
 pub struct Memo {
     /// Per node, where its slots start, or `NONE` if it isn't remembered.
     first: Box<[u32]>,
@@ -2881,12 +2878,18 @@ pub(crate) mod tests {
         if !std::arch::is_x86_feature_detected!("avx2") {
             return;
         }
-        let layers: Vec<f32> = [
+        let mut layers: Vec<f32> = [
             -100.0, -1.5, -1.0, -0.5, -0.0, 0.0, 0.25, 0.5, 1.0, 1.5, 100.0, -1.0e-30, 1.0e-30,
             -0.9999999, 0.9999999, 0.1234567, -0.8765432,
         ]
         .into_iter()
         .collect();
+        use crate::random::{Rng, Xoroshiro};
+        let mut rng = Xoroshiro::from_seed(-72);
+        for edge in [-1.0_f32, -0.0, 0.0, 1.0] {
+            layers.extend([edge.next_down(), edge, edge.next_up()]);
+        }
+        layers.extend((0..4096).map(|_| 4.0 * rng.next_float() - 2.0));
         let n_cells = layers.len() - 1;
         let mut scalar = vec![0.0f32; n_cells * 8];
         for c in 0..n_cells {

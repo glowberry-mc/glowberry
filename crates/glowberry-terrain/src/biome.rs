@@ -715,7 +715,7 @@ mod tests {
         }
         let mut biomes = [0u16; 216];
         for (i, b) in biomes.iter_mut().enumerate() {
-            *b = (i % 7) as u16;
+            *b = i as u16;
         }
         let shared = [false; 125];
         // Case 1: zero jitters trigger exact distance ties at 0.5 midpoints.
@@ -731,12 +731,22 @@ mod tests {
         assert_eq!(simd, scalar, "exact tie mismatch");
 
         // Case 2: real hashed jitters across multiple seeds.
-        for seed in [0i64, 42, -987_654_321, 114_862_964_781_274_189] {
+        use crate::random::{Rng, Xoroshiro};
+        let mut rng = Xoroshiro::from_seed(-42);
+        for _ in 0..64 {
+            let seed = rng.next_long();
             let zseed = zoom_seed(seed);
-            let mut jitters = [[0.0f64; 3]; 216];
-            for (i, j) in jitters.iter_mut().enumerate() {
-                *j = jitter(zseed, [(i % 6) as i32, (i / 36) as i32, (i / 6 % 6) as i32]);
-            }
+            let origin: [i32; 3] = std::array::from_fn(|_| rng.next_int_below(1_000_000) - 500_000);
+            let jitters = std::array::from_fn(|i| {
+                jitter(
+                    zseed,
+                    [
+                        origin[0] + (i % 6) as i32,
+                        origin[1] + (i / 36) as i32,
+                        origin[2] + (i / 6 % 6) as i32,
+                    ],
+                )
+            });
             zoom_section_aligned_scalar(&biomes, &shared, &jitters, &mut scalar);
             #[allow(unsafe_code)]
             unsafe {
