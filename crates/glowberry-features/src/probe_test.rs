@@ -877,6 +877,61 @@ fn ice_spikes_stand_on_pillars() {
     assert_eq!(random.next_i64(), FeatureRandom::new(1).next_i64());
 }
 
+#[test]
+fn ore_columns_match_individual_writes_and_air_exposure_draws() {
+    for name in ["minecraft:ore_granite", "minecraft:ore_diamond_large"] {
+        let Feature::Ore(ore) = configured_feature(name) else {
+            unreachable!()
+        };
+        for seed in 0..96 {
+            let at = [-17, [-64, -1, 0, 15, 16, 319][seed as usize % 6], 15];
+            let mut fast = Layered::new("stone*65,air,stone*318", "minecraft:plains");
+            let mut slow = Layered::new("stone*65,air,stone*318", "minecraft:plains");
+            let mut a = FeatureRandom::new(seed);
+            let mut b = FeatureRandom::new(seed);
+            assert_eq!(
+                ore.place::<true>(&mut fast, &mut a, at),
+                ore.place::<false>(&mut slow, &mut b, at)
+            );
+            assert_eq!(fast.changed, slow.changed, "{name}, seed {seed}");
+            assert_eq!(a.next_i64(), b.next_i64());
+        }
+    }
+}
+
+#[test]
+fn geode_pruning_preserves_the_shell_and_following_draws() {
+    let registries = WORLDGEN.registries();
+    let mut config = registries.features["minecraft:amethyst_geode"].clone();
+    // A fixed centre and spread put a point seven blocks away on the
+    // outer shell when 1 / sqrt(50) * 3 equals the layer threshold.
+    for seed in 0..20 {
+        if seed >= 10 {
+            config["outer_wall_distance"] = 5.into();
+            config["distribution_points"] = 3.into();
+            config["point_offset"] = 1.into();
+            config["noise_multiplier"] = 0.0.into();
+            let edge = 50.0_f64 / 9.0 - 3.0 / 5.0;
+            config["layers"]["outer_layer"] =
+                (edge + if seed % 2 == 0 { 0.001 } else { -0.001 }).into();
+        }
+        let Feature::Geode(geode) = Feature::parse(&config, &registries) else {
+            unreachable!()
+        };
+        let mut a = FeatureRandom::new(seed);
+        let mut b = FeatureRandom::new(seed);
+        let mut fast = Layered::new("stone*384", "minecraft:plains");
+        let mut slow = Layered::new("stone*384", "minecraft:plains");
+        let at = [seed as i32 * 137 - 1500, 16, -17];
+        assert!(geode.place::<true>(&mut fast, &mut a, at));
+        assert!(geode.place::<false>(&mut slow, &mut b, at));
+        assert_eq!(fast.changed, slow.changed, "seed {seed}");
+        assert_eq!(fast.fluid_ticks, slow.fluid_ticks);
+        assert_eq!(fast.post_processing, slow.post_processing);
+        assert_eq!(a.next_i64(), b.next_i64());
+    }
+}
+
 /// The probe's geodes beside one column of air, four blocks tall. Seed 5
 /// has one distribution point in the air and is placed; seed 7 has two,
 /// which is over the feature's threshold, and vanilla writes nothing.

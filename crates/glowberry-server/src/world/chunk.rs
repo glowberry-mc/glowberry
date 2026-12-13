@@ -171,12 +171,32 @@ impl Heightmap {
         let slot = &mut self.0[word];
         *slot = (*slot & !(((1 << HEIGHT_BITS) - 1) << shift)) | (u64::from(height) << shift);
     }
+
+    pub(super) fn max_height(&self) -> u16 {
+        let mask = (1u64 << HEIGHT_BITS) - 1;
+        let mut max = 0u16;
+        for (wi, &word) in self.0.iter().enumerate() {
+            let count = if wi + 1 == HEIGHTMAP_WORDS {
+                256 - wi * HEIGHTS_PER_WORD
+            } else {
+                HEIGHTS_PER_WORD
+            };
+            let mut w = word;
+            for _ in 0..count {
+                max = max.max((w & mask) as u16);
+                w >>= HEIGHT_BITS;
+            }
+        }
+        max
+    }
 }
 
 #[derive(Clone)]
 pub(super) struct GenerationData {
     /// The surface and ocean floor heightmaps as terrain left them.
     pub heightmaps: [Heightmap; 2],
+    /// Maximum stored value across `heightmaps[1]` (`OCEAN_FLOOR_WG`).
+    pub max_ocean_floor: u16,
     pub post_processing: Vec<LocalPos>,
     /// Each section's biome per 4 by 4 by 4 cell, in YZX order, for a save
     /// before the chunk is finished: vanilla zooms a neighbour's edge from
@@ -251,6 +271,7 @@ impl Chunk {
             section.non_air > 0 || section.blocks.any_state(|s| heightmap_mask(s) != 0)
         };
         let scan_to = sections.iter().rposition(matters).map_or(0, |top| top + 1);
+        let mut max_ocean_floor = 0u16;
         for z in 0..16 {
             for x in 0..16 {
                 let mut found = 0u8;
@@ -266,6 +287,9 @@ impl Chunk {
                             let mask = heightmap_mask(*state) & !found;
                             if mask != 0 {
                                 let h = base_y + 16;
+                                if mask & 0b0010 != 0 {
+                                    max_ocean_floor = max_ocean_floor.max(h);
+                                }
                                 for (kind, map) in heightmaps.iter_mut().enumerate() {
                                     if mask & (1 << kind) != 0 {
                                         map.set(x, z, h);
@@ -287,6 +311,9 @@ impl Chunk {
                                 let mask = heightmap_mask(BlockState(raw)) & !found;
                                 if mask != 0 {
                                     let h = base_y + ly as u16 + 1;
+                                    if mask & 0b0010 != 0 {
+                                        max_ocean_floor = max_ocean_floor.max(h);
+                                    }
                                     for (kind, map) in heightmaps.iter_mut().enumerate() {
                                         if mask & (1 << kind) != 0 {
                                             map.set(x, z, h);
@@ -306,6 +333,7 @@ impl Chunk {
         let [surface, floor, ..] = &heightmaps;
         let generation = Some(Box::new(GenerationData {
             heightmaps: [surface.clone(), floor.clone()],
+            max_ocean_floor,
             post_processing: Vec::new(),
             noise_biomes: Some(generated.sections.iter().map(|s| s.biomes).collect()),
         }));
@@ -543,11 +571,244 @@ impl Chunk {
     /// decoration to read.
     pub fn freeze_worldgen_heightmaps(&mut self) {
         let [surface, floor, ..] = &self.heightmaps;
+        let max_ocean_floor = floor.max_height();
         self.generation = Some(Box::new(GenerationData {
             heightmaps: [surface.clone(), floor.clone()],
+            max_ocean_floor,
             post_processing: Vec::new(),
             noise_biomes: None,
         }));
+    }
+
+    /// Whether any column in `x0..x1` by `z0..z1` (chunk-local) has
+    /// `OCEAN_FLOOR_WG >= min_y`.
+    #[inline]
+    pub fn any_worldgen_ocean_floor_at_least(
+        &self,
+        x0: usize,
+        x1: usize,
+        z0: usize,
+        z1: usize,
+        min_y: i32,
+    ) -> bool {
+        let chunk_min_y = self.min_y();
+        if min_y <= chunk_min_y {
+            return true;
+        }
+        let threshold = (min_y - chunk_min_y) as u16;
+        let map = match &self.generation {
+            Some(proto) => {
+                if threshold > proto.max_ocean_floor {
+                    return false;
+                }
+                &proto.heightmaps[1]
+            }
+            None => &self.heightmaps[1],
+        };
+        for z in z0..z1 {
+            for x in x0..x1 {
+                if map.get(x, z) >= threshold {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Reads the block states in column `(x, z)` at `base_y + bit` for each
+    /// set bit in `mask` into `out[bit]`.
+    pub fn read_column(
+        &self,
+        x: usize,
+        z: usize,
+        base_y: i32,
+        mask: u16,
+        out: &mut [BlockState; 16],
+    ) {
+        let min_y = self.min_y();
+        let max_y = self.max_y();
+        if mask == 0 {
+            return;
+        }
+        let mut valid_mask = mask;
+        let mut valid_base = base_y;
+        let mut bit_shift = 0usize;
+        if valid_base < min_y {
+            let skip = (min_y - valid_base) as usize;
+            if skip >= 16 {
+                let mut m = mask;
+                while m != 0 {
+                    let k = m.trailing_zeros() as usize;
+                    m &= m - 1;
+                    out[k] = BlockState::AIR;
+                }
+                return;
+            }
+            let mut low_m = mask & ((1u16 << skip) - 1);
+            while low_m != 0 {
+                let k = low_m.trailing_zeros() as usize;
+                low_m &= low_m - 1;
+                out[k] = BlockState::AIR;
+            }
+            valid_mask >>= skip;
+            valid_base = min_y;
+            bit_shift = skip;
+        }
+        if valid_base >= max_y {
+            let mut m = valid_mask;
+            while m != 0 {
+                let k = m.trailing_zeros() as usize;
+                m &= m - 1;
+                out[bit_shift + k] = BlockState::AIR;
+            }
+            return;
+        }
+        let max_bits = (max_y - valid_base) as usize;
+        if max_bits < 16 {
+            let mut hi_m = valid_mask >> max_bits;
+            while hi_m != 0 {
+                let k = hi_m.trailing_zeros() as usize;
+                hi_m &= hi_m - 1;
+                out[bit_shift + max_bits + k] = BlockState::AIR;
+            }
+            valid_mask &= (1u16 << max_bits) - 1;
+        }
+        if valid_mask == 0 {
+            return;
+        }
+        let col_xz = (z << 4) | x;
+        let rel0 = (valid_base - min_y) as usize;
+        let sec0 = rel0 >> 4;
+        let in_sec0 = rel0 & 15;
+        let sec0_mask = valid_mask << in_sec0;
+        if sec0_mask != 0 {
+            self.sections[sec0]
+                .blocks
+                .read_column_bits(col_xz, sec0_mask, |ly, state| {
+                    out[bit_shift + ly - in_sec0] = state;
+                });
+        }
+        if in_sec0 != 0 {
+            let split = 16 - in_sec0;
+            let sec1_mask = valid_mask >> split;
+            if sec1_mask != 0 {
+                self.sections[sec0 + 1]
+                    .blocks
+                    .read_column_bits(col_xz, sec1_mask, |ly, state| {
+                        out[bit_shift + split + ly] = state;
+                    });
+            }
+        }
+    }
+
+    /// Replaces matching blocks in column `(x, z)` at `base_y + bit` for each
+    /// set bit in `mask`, calling `on_block_change(y, old, new)` whenever a
+    /// block's `BlockId` changes. Returns `(matched_any, changed_any)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn replace_column(
+        &mut self,
+        x: usize,
+        z: usize,
+        base_y: i32,
+        mask: u16,
+        height_independent: bool,
+        mut pick: impl FnMut(BlockState, i32) -> Option<BlockState>,
+        mut on_block_change: impl FnMut(&mut Self, i32, BlockState, BlockState),
+    ) -> (bool, bool) {
+        let min_y = self.min_y();
+        let max_y = self.max_y();
+        let mut valid_mask = mask;
+        let mut valid_base = base_y;
+        if valid_base < min_y {
+            let skip = (min_y - valid_base) as usize;
+            if skip >= 16 {
+                return (false, false);
+            }
+            valid_mask >>= skip;
+            valid_base = min_y;
+        }
+        if valid_base >= max_y {
+            return (false, false);
+        }
+        let max_bits = (max_y - valid_base) as usize;
+        if max_bits < 16 {
+            valid_mask &= (1u16 << max_bits) - 1;
+        }
+        if valid_mask == 0 {
+            return (false, false);
+        }
+        let col_xz = (z << 4) | x;
+        let rel0 = (valid_base - min_y) as usize;
+        let sec0 = rel0 >> 4;
+        let in_sec0 = rel0 & 15;
+        let sec0_mask = valid_mask << in_sec0;
+        let sec1_mask = if in_sec0 != 0 {
+            valid_mask >> (16 - in_sec0)
+        } else {
+            0
+        };
+
+        let mut matched = false;
+        let mut changed = false;
+        let mut height_updates = [(0i32, [false; 4], [false; 4]); 16];
+        let mut height_update_len = 0usize;
+        let mut id_changes = [(0i32, BlockState::AIR, BlockState::AIR); 16];
+        let mut id_change_len = 0usize;
+
+        for (sec_idx, sec_mask) in [(sec0, sec0_mask), (sec0 + 1, sec1_mask)] {
+            if sec_mask == 0 {
+                continue;
+            }
+            let sec_base_y = min_y + (sec_idx as i32) * 16;
+            let section = &mut self.sections[sec_idx];
+            let mut non_air = section.non_air;
+            let mut fluids = section.fluids;
+            let mut random_blocks = section.random_blocks;
+            let sec_matched = section.blocks.replace_column_bits(
+                col_xz,
+                sec_base_y,
+                sec_mask,
+                height_independent,
+                &mut pick,
+                |ly, old, new| {
+                    changed = true;
+                    let old_data = old.data();
+                    let new_data = new.data();
+                    let old_solid = !old_data.is_air();
+                    let new_solid = !new_data.is_air();
+                    non_air = non_air + u16::from(new_solid) - u16::from(old_solid);
+                    fluids = fluids + u16::from(new_solid && !new_data.fluid.is_empty())
+                        - u16::from(old_solid && !old_data.fluid.is_empty());
+                    random_blocks = random_blocks + u16::from(new_data.takes_random_ticks())
+                        - u16::from(old_data.takes_random_ticks());
+                    let wy = sec_base_y + ly as i32;
+                    let old_flags = heightmap_flags(old_data);
+                    let new_flags = heightmap_flags(new_data);
+                    if old_flags != new_flags {
+                        height_updates[height_update_len] = (wy, old_flags, new_flags);
+                        height_update_len += 1;
+                    }
+                    if old.block() != new.block() {
+                        id_changes[id_change_len] = (wy, old, new);
+                        id_change_len += 1;
+                    }
+                },
+            );
+            section.non_air = non_air;
+            section.fluids = fluids;
+            section.random_blocks = random_blocks;
+            matched |= sec_matched;
+        }
+        if changed {
+            self.dirty = true;
+            for &(wy, old_flags, new_flags) in &height_updates[..height_update_len] {
+                self.update_heightmaps(x, wy, z, old_flags, new_flags);
+            }
+            for &(wy, old, new) in &id_changes[..id_change_len] {
+                on_block_change(self, wy, old, new);
+            }
+        }
+        (matched, changed)
     }
 
     /// As [`Self::height`] for the surface (0) or ocean floor (1), from the
@@ -856,6 +1117,115 @@ mod tests {
     use glowberry_data::block;
 
     use super::*;
+
+    #[test]
+    fn column_writes_match_single_blocks_across_section_and_palette_boundaries() {
+        use glowberry_terrain::random::{Rng, Xoroshiro};
+
+        let mut rng = Xoroshiro::from_seed(42);
+        for palette_size in [1, 16, 256] {
+            for base in [MIN_Y - 9, MIN_Y, -7, 15, 311, 320] {
+                let mut start = Chunk::empty();
+                // Leave the target column clear. The first replacement grows
+                // a full local palette to five bits or to global state ids.
+                let bottom = base.clamp(MIN_Y, 319) & !15;
+                for i in 1..palette_size {
+                    start.set_block(i & 15, bottom, i >> 4, BlockState(i as u16));
+                }
+                let chest_y = base + 12;
+                if (MIN_Y..320).contains(&chest_y) && chest_y >= bottom + 16 {
+                    start.set_block(0, chest_y, 0, block::CHEST);
+                    let pos = LocalPos::from_block(BlockPos::new(0, chest_y, 0)).unwrap();
+                    start.set_block_entity(pos, BlockEntityData::Unmodelled(Box::default()));
+                }
+                start.freeze_worldgen_heightmaps();
+                start.dirty = false;
+                for case in 0..12 {
+                    let mask = match case {
+                        0 => u16::MAX,
+                        1 => 0,
+                        _ => rng.next_int() as u16,
+                    };
+                    let mut expected = start.clone();
+                    let mut actual = start.clone();
+                    let mut reads = [block::STONE; 16];
+                    actual.read_column(0, 0, base, mask, &mut reads);
+                    let mut matched = false;
+                    let mut changed = false;
+                    let mut slow_rng = Xoroshiro::from_seed(case);
+                    let mut fast_rng = Xoroshiro::from_seed(case);
+                    let pick = |rng: &mut Xoroshiro, old, y: i32| {
+                        if case == 0 {
+                            return Some(block::GRASS_BLOCK);
+                        }
+                        match (rng.next_int_below(6) + y).rem_euclid(6) {
+                            0 => None,
+                            1 => Some(old),
+                            2 => Some(block::WATER),
+                            3 => Some(block::OAK_LEAVES),
+                            4 => Some(block::AIR),
+                            _ => Some(block::GRASS_BLOCK),
+                        }
+                    };
+                    for (bit, read) in reads.into_iter().enumerate() {
+                        let y = base + bit as i32;
+                        if mask & (1 << bit) == 0 {
+                            assert_eq!(read, block::STONE);
+                        } else if !(MIN_Y..320).contains(&y) {
+                            assert_eq!(read, block::AIR);
+                        } else {
+                            let old = expected.block(0, y, 0);
+                            assert_eq!(read, old);
+                            if let Some(next) = pick(&mut slow_rng, old, y) {
+                                matched = true;
+                                changed |= expected.set_block(0, y, 0, next) != next;
+                                if old.block() != next.block() {
+                                    expected.remove_block_entity(
+                                        LocalPos::from_block(BlockPos::new(0, y, 0)).unwrap(),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    let result = actual.replace_column(
+                        0,
+                        0,
+                        base,
+                        mask,
+                        case == 0,
+                        |old, y| pick(&mut fast_rng, old, y),
+                        |chunk, y, _, _| {
+                            chunk.remove_block_entity(
+                                LocalPos::from_block(BlockPos::new(0, y, 0)).unwrap(),
+                            );
+                        },
+                    );
+                    assert_eq!(result, (matched, changed));
+                    assert_eq!(fast_rng.next_long(), slow_rng.next_long());
+                    assert_eq!(actual.dirty, expected.dirty);
+                    assert_eq!(actual.block_entities.len(), expected.block_entities.len());
+                    expected.prime_heightmaps([true; 4]);
+                    assert_eq!(actual.heightmaps, expected.heightmaps);
+                    for (a, b) in actual.sections.iter().zip(&expected.sections) {
+                        let counts = |s: &Section| (s.non_air, s.fluids, s.random_blocks);
+                        assert_eq!(counts(a), counts(b));
+                        let disk = b.blocks.to_disk();
+                        a.blocks.for_disk(|palette, words| {
+                            assert_eq!(palette, disk.palette);
+                            assert_eq!(words, disk.data.as_deref());
+                        });
+                    }
+                    let floor = expected.worldgen_height(1, 0, 0);
+                    for y in [floor - 1, floor, floor + 1] {
+                        assert_eq!(
+                            actual.any_worldgen_ocean_floor_at_least(0, 1, 0, 1, y),
+                            floor >= y
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn heightmap_packing_matches_vanilla_width() {
