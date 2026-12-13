@@ -160,13 +160,18 @@ darkening, the `spread_vines` rule and the starting cells. After `|` each
 change gives its seed and relative cell. Each seed gets one random tick
 on the original plot. The replay checks every resulting state for grass,
 mycelium, nylium and ordinary vines. The plots vary the height and cover
-of the dirt, time of day, block light, supports and nearby vines.
+of the dirt, time of day, block light, supports and nearby vines. The
+covered dirt includes a snow layer, powder snow and a full snow block.
 
 For cave, twisting and weeping vines the replay compares counts of whole
-columns, including the new tip's age and berries. The `shrub` plots record
-bone meal use and growth in each horizontal direction with zero, two or
-four sides blocked. These counts allow five standard errors for the
-difference between two samples of 8,192 trials.
+columns, including the new tip's age and berries. Each tip gets 262,144
+ticks with `spread_vines` off and another 262,144 with it on. This separates
+1 in 10 from 1 in 9 or 1 in 11 at five standard errors.
+
+Each `shrub` line gives the plant, soil and new plant state ids, number of
+blocked sides, trial count, doses used and counts of new plants to the
+north, east, south and west. Bushes grow more bushes. Tall dry grass grows
+short dry grass. Each layout gets 8,192 trials with the same tolerance.
 
 The `biome` line applies to the following `grow` plots. They use the tree
 format above with an extra field after the layout for bone meal acceptance
@@ -174,6 +179,13 @@ and any dropped items. In a `surface` plot the ground is level with the
 clicked block. The replay compares every changed block, including the
 flowers picked for each biome, and the pending ticks on grass plots. In
 a pale garden, newly placed closed eyeblossoms get a tick.
+
+The wall plots check pale moss carpet against a ledge, a two-block wall
+and a corner with one or both sides already grown. Glow lichen can turn
+an inside corner, wrap around an edge, join another face or grow into
+still water. Other plots put dry grass at the edge of sand and shelf
+mushrooms of both ages on logs. Observer and lamp ticks distinguish shape
+changes from neighbour notifications.
 
 A `tilt` line gives the tick when power arrives (negative for no power)
 and whether a projectile hit the leaf. The remaining entries give the

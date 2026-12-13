@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 use glowberry_data::{
     BlockState, block,
-    property::{DOUBLE_BLOCK_HALF, Direction, FLOWER_AMOUNT, LAYERS, SNOWY, TallHalf},
+    property::{DOUBLE_BLOCK_HALF, Direction, FLOWER_AMOUNT, SNOWY, TallHalf},
 };
 use glowberry_features::{
     Worldgen,
@@ -15,8 +15,8 @@ use glowberry_features::{
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 
 use super::{
-    Behaviour, BlockWorld, HORIZONTAL, UseResult, columns, dripleaf, flags, meal_used, plot::Plot,
-    relative, set, survives,
+    Behaviour, BlockWorld, HORIZONTAL, UseResult, columns, dripleaf, faces, flags, has, meal_used,
+    plot::Plot, relative, set, survives,
 };
 use crate::block::Effect;
 
@@ -60,11 +60,7 @@ pub(super) fn spread(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockStat
             if level.block(at) == block::DIRT {
                 let top = level.block(relative(at, Direction::Up));
                 if exposed(top) && !top.data().fluid.is_water() {
-                    level.set_block(
-                        at,
-                        set(state, SNOWY, top.get(LAYERS) == Some(1)),
-                        flags::DEFAULT,
-                    );
+                    level.set_block(at, set(state, SNOWY, tag!(SNOW, top)), flags::DEFAULT);
                 }
             }
         }
@@ -82,6 +78,16 @@ pub(in crate::block::vanilla) fn fertilise(
     }
     let seed = level.world_mut()?.rng.next_u64() as i64;
     apply(level, pos, state, seed).then(|| meal_used(level, pos))
+}
+
+pub(super) fn shuffled<const N: usize>(
+    mut sides: [Direction; N],
+    random: &mut FeatureRandom,
+) -> [Direction; N] {
+    for i in (1..N).rev() {
+        sides.swap(i, random.below(i as i32 + 1) as usize);
+    }
+    sides
 }
 
 pub(super) fn apply(
@@ -157,6 +163,12 @@ pub(super) fn apply(
         | "minecraft:weeping_vines_plant" => {
             return columns::grow_vine(level, pos, state, &mut random);
         }
+        "minecraft:glow_lichen" => return faces::grow_lichen(level, pos, state, &mut random),
+        "minecraft:pale_moss_carpet" => return super::grow_carpet(level, pos, state),
+        "minecraft:shelf_mushroom" => return super::grow_one(level, pos, state),
+        "minecraft:short_dry_grass" => {
+            return level.set_block(pos, block::TALL_DRY_GRASS, flags::DEFAULT);
+        }
         "minecraft:short_grass" | "minecraft:fern" => {
             let tall = if state == block::FERN {
                 block::LARGE_FERN
@@ -176,16 +188,20 @@ pub(super) fn apply(
                 flags::SEND,
             );
         }
-        "minecraft:bush" | "minecraft:firefly_bush" | "minecraft:red_shrub" => {
-            let mut places = HORIZONTAL;
-            for i in (1..4).rev() {
-                places.swap(i, random.below(i as i32 + 1) as usize);
-            }
-            return places.into_iter().any(|side| {
+        "minecraft:bush"
+        | "minecraft:firefly_bush"
+        | "minecraft:red_shrub"
+        | "minecraft:tall_dry_grass" => {
+            let plant = if state == block::TALL_DRY_GRASS {
+                block::SHORT_DRY_GRASS
+            } else {
+                state
+            };
+            return shuffled(HORIZONTAL, &mut random).into_iter().any(|side| {
                 let at = relative(pos, side);
                 level.block(at).data().is_air()
-                    && survives(level, at, state)
-                    && level.set_block(at, state, flags::DEFAULT)
+                    && survives(level, at, plant)
+                    && level.set_block(at, plant, flags::DEFAULT)
             });
         }
         "minecraft:pink_petals" | "minecraft:wildflowers" => {
@@ -274,6 +290,7 @@ impl Plants {
             let here = plot.block(x, y, z);
             if here == block::SHORT_GRASS
                 && random.next_f32() < 0.1
+                && y < plot.bounds().max_y
                 && plot.block(x, y + 1, z).data().is_air()
             {
                 plot.set_block(x, y, z, block::TALL_GRASS);

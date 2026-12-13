@@ -2,6 +2,27 @@ use super::*;
 use crate::rng::Rng;
 
 #[test]
+fn grass_needs_room_for_both_halves_at_the_build_limit() {
+    let rules = Rules::vanilla();
+    for headroom in [0, 1] {
+        let mut field = Field::new(block::GRASS_BLOCK);
+        field.floor = field.max_y() - headroom - 1;
+        let at = BlockPos::new(P.x, field.floor, P.z);
+        for side in HORIZONTAL {
+            field.set_block(relative(offset(at, 0, 1, 0), side), block::SHORT_GRASS);
+        }
+        let mut changes = Changes::default();
+        let mut level = BlockWorld::new(&mut field, &rules, &mut changes);
+        assert!(surface::apply(&mut level, at, block::GRASS_BLOCK, 0));
+        let tall = field
+            .cells
+            .values()
+            .any(|&state| state == block::TALL_GRASS);
+        assert_eq!(tall, headroom == 1);
+    }
+}
+
+#[test]
 fn matches_vanilla_spread_trace() {
     let Some(path) = std::env::var_os("GLOWBERRY_SPREAD_TRACE") else {
         return;
@@ -170,8 +191,12 @@ fn trial(rules: &Rules, f: &[&str], rng: &mut Rng) {
         plant,
         block::WEEPING_VINES | block::TWISTING_VINES | block::CAVE_VINES
     );
+    if column {
+        assert!(n >= 262_144, "record a fresh spread trace for vine growth");
+    }
+    let mut expected = base.clone();
     for seed in 0..n {
-        let mut expected = base.clone();
+        expected.cells.clone_from(&base.cells);
         while outcomes
             .peek()
             .is_some_and(|cell| cell[0].parse::<u32>().unwrap() == seed)
@@ -202,15 +227,20 @@ fn trial(rules: &Rules, f: &[&str], rng: &mut Rng) {
     }
     assert!(outcomes.next().is_none());
     for (states, [theirs, ours]) in columns {
+        println!(
+            "{} {states:?} in {n} ticks: {theirs} -> {ours}",
+            plant.block().name()
+        );
         compare(n, theirs, ours, &format!("{states:?}"));
     }
 }
 
 fn shrubs(rules: &Rules, f: &[&str], rng: &mut Rng) {
-    let mut field = Field::new(block::DIRT);
+    let mut field = Field::new(state(f[2]));
     let plant = state(f[1]);
-    let walls = f[2].parse().unwrap();
-    let n = f[3].parse().unwrap();
+    let child = state(f[3]);
+    let walls = f[4].parse().unwrap();
+    let n = f[5].parse().unwrap();
     let sides = [
         Direction::North,
         Direction::East,
@@ -231,14 +261,14 @@ fn shrubs(rules: &Rules, f: &[&str], rng: &mut Rng) {
             used += 1;
         }
         for (i, at) in sides.into_iter().enumerate() {
-            if field.block(at) == plant {
+            if field.block(at) == child {
                 counts[i] += 1;
                 field.set_block(at, block::AIR);
             }
         }
     }
-    compare(n, f[4].parse().unwrap(), used, f[1]);
+    compare(n, f[6].parse().unwrap(), used, f[1]);
     for (i, count) in counts.into_iter().enumerate() {
-        compare(n, f[5 + i].parse().unwrap(), count, f[1]);
+        compare(n, f[7 + i].parse().unwrap(), count, f[1]);
     }
 }

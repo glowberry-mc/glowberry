@@ -78,6 +78,11 @@ pub(super) static WALL_ATTACHMENT: Behaviour = Behaviour {
     ..LIVE
 };
 
+static SHELF_MUSHROOM: Behaviour = Behaviour {
+    use_item: super::plants::feed_plant,
+    ..WALL_ATTACHMENT
+};
+
 fn tripwire_face(state: BlockState, face: Direction, neighbour: BlockState) -> BlockState {
     let connects = neighbour.block() == block::TRIPWIRE.block()
         || neighbour.block() == block::TRIPWIRE_HOOK.block()
@@ -790,7 +795,8 @@ static POTENT_SULFUR: Behaviour = Behaviour {
 pub(super) fn family(name: &str) -> Option<&'static Behaviour> {
     Some(match name {
         "cake" => &CAKE,
-        "tripwire_hook" | "shelf_mushroom" => &WALL_ATTACHMENT,
+        "tripwire_hook" => &WALL_ATTACHMENT,
+        "shelf_mushroom" => &SHELF_MUSHROOM,
         "tripwire" => &TRIPWIRE,
         "redstone_wire" => &WIRE,
         "pointed_dripstone" => &POINTED_DRIPSTONE,

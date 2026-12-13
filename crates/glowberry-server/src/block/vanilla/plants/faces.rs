@@ -2,13 +2,14 @@
 
 use glowberry_data::{
     BlockId, BlockState, block,
-    property::{Direction, TIP},
+    property::{Direction, TIP, WATERLOGGED},
 };
-use glowberry_protocol::packets::block::BlockPos;
+use glowberry_features::random::FeatureRandom;
+use glowberry_protocol::packets::block::{BlockPos, DIRECTIONS_3D};
 
 use super::{
     Behaviour, BlockWorld, LIVE, Placing, below, break_unsupported, crowded, face_name, flags,
-    schedule_unsupported, schedule_water, set, unless, waterlog,
+    schedule_unsupported, schedule_water, set, surface::shuffled, unless, waterlog,
 };
 use crate::block::{DirectionExt, NEIGHBOUR_ORDER, Support, relative};
 
@@ -89,8 +90,7 @@ pub(super) fn spread(
     seed: i64,
     allowed: bool,
 ) {
-    use glowberry_protocol::packets::block::DIRECTIONS_3D;
-    let mut random = glowberry_features::random::FeatureRandom::new(seed);
+    let mut random = FeatureRandom::new(seed);
     if !allowed || random.below(4) != 0 {
         return;
     }
@@ -228,6 +228,52 @@ static MULTIFACE: Behaviour = Behaviour {
     ..LIVE
 };
 
+pub(super) fn grow_lichen(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    lichen: BlockState,
+    random: &mut FeatureRandom,
+) -> bool {
+    for face in shuffled(DIRECTIONS_3D, random) {
+        if !has_face(lichen, face) {
+            continue;
+        }
+        for side in shuffled(DIRECTIONS_3D, random) {
+            if face.axis() == side.axis() || has_face(lichen, side) {
+                continue;
+            }
+            // Turn an inside corner, continue along the same surface or
+            // wrap around the exposed edge of the supporting block.
+            let next = relative(pos, side);
+            for (at, towards) in [
+                (pos, side),
+                (next, face),
+                (relative(next, face), side.opposite()),
+            ] {
+                let old = level.block(at);
+                let patch = if old.block() == lichen.block() {
+                    old
+                } else if old == block::WATER {
+                    set(block::GLOW_LICHEN, WATERLOGGED, true)
+                } else if old.data().is_air() && old != block::VOID_AIR {
+                    block::GLOW_LICHEN
+                } else {
+                    continue;
+                };
+                if !has_face(patch, towards) && wall_attaches(level, at, towards) {
+                    return level.set_block(at, attach(patch, towards), flags::SEND);
+                }
+            }
+        }
+    }
+    false
+}
+
+static GLOW_LICHEN: Behaviour = Behaviour {
+    use_item: super::feed_plant,
+    ..MULTIFACE
+};
+
 static HANGING_MOSS: Behaviour = Behaviour {
     use_item: super::feed_plant,
     supported: |level, pos, state| {
@@ -249,7 +295,8 @@ static HANGING_MOSS: Behaviour = Behaviour {
 pub(super) fn family(name: &str) -> Option<&'static Behaviour> {
     Some(match name {
         "vine" => &VINE,
-        "glow_lichen" | "sculk_vein" | "resin_clump" => &MULTIFACE,
+        "glow_lichen" => &GLOW_LICHEN,
+        "sculk_vein" | "resin_clump" => &MULTIFACE,
         "pale_hanging_moss" => &HANGING_MOSS,
         _ => return None,
     })

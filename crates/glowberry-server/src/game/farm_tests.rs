@@ -221,6 +221,51 @@ fn drying_and_covered_soil_lift_loose_entities_across_sections() {
 }
 
 #[test]
+fn bone_meal_clicks_stop_when_surface_plants_run_out_of_space() {
+    use crate::block::{HORIZONTAL, relative};
+
+    let (_dir, mut game) = farm();
+    let meal = ItemStack::new(ItemId::from_name("bone_meal").unwrap(), 1, None);
+    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let at = |x, y| BlockPos::new(P.x + x, P.y + y, P.z);
+    level.set_block(at(0, -1), block::DIRT, flags::DEFAULT);
+    level.set_block(at(1, 0), block::OAK_LOG, flags::DEFAULT);
+    level.set_block(at(1, 1), block::OAK_LOG, flags::DEFAULT);
+    let carpet = block::PALE_MOSS_CARPET.with_str("east", "low").unwrap();
+    level.set_block(P, carpet, flags::DEFAULT);
+    assert_eq!(click(&mut level, P, &meal), UseResult::Consumed);
+    assert_eq!(level.block(P).get_str("east"), Some("tall"));
+    assert_ne!(click(&mut level, P, &meal), UseResult::Consumed);
+    level.clear_block(TOP);
+
+    let shelf = block::SHELF_MUSHROOM.with(FACING, Direction::West).unwrap();
+    level.set_block(P, shelf, flags::DEFAULT);
+    assert_eq!(click(&mut level, P, &meal), UseResult::Consumed);
+    assert_eq!(level.block(P), shelf.with(AGE, 1).unwrap());
+    assert_ne!(click(&mut level, P, &meal), UseResult::Consumed);
+
+    level.set_block(at(-1, -1), block::SAND, flags::DEFAULT);
+    level.set_block(P, block::SHORT_DRY_GRASS, flags::DEFAULT);
+    assert_eq!(click(&mut level, P, &meal), UseResult::Consumed);
+    assert_eq!(level.block(P), block::TALL_DRY_GRASS);
+    assert_eq!(click(&mut level, P, &meal), UseResult::Consumed);
+    assert_eq!(level.block(at(-1, 0)), block::SHORT_DRY_GRASS);
+    assert_ne!(click(&mut level, P, &meal), UseResult::Consumed);
+
+    // Each click can add one face until all six inside faces are covered.
+    for side in HORIZONTAL {
+        level.set_block(relative(P, side), block::STONE, flags::DEFAULT);
+    }
+    level.set_block(TOP, block::STONE, flags::DEFAULT);
+    let lichen = block::GLOW_LICHEN.with_str("down", "true").unwrap();
+    level.set_block(P, lichen, flags::DEFAULT);
+    for _ in 0..5 {
+        assert_eq!(click(&mut level, P, &meal), UseResult::Consumed);
+    }
+    assert_ne!(click(&mut level, P, &meal), UseResult::Consumed);
+}
+
+#[test]
 fn bone_meal_respects_the_age_range_of_a_registered_crop() {
     let (_dir, mut game) = farm();
     let mut rules = crate::block::Rules::vanilla();
