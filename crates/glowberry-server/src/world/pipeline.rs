@@ -163,6 +163,8 @@ impl Pipeline {
                 Job::Decorate(centre, region) => {
                     self.return_region(centre, *region, None);
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                Job::EncodeSave(..) => unreachable!("save jobs are never cancelled"),
             }
         }
         self.sweep_now = true;
@@ -180,6 +182,16 @@ impl Pipeline {
     #[cfg(feature = "embedded")]
     pub(super) fn take_job(&self) -> Option<Job> {
         self.pool.take()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn max_threads(&self) -> usize {
+        self.pool.max_threads()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn submit_save(&self, job: super::generation::SaveJob) {
+        self.pool.submit_save(job);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

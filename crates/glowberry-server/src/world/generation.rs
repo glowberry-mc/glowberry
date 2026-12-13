@@ -717,6 +717,25 @@ impl Terrain {
     }
 }
 
+/// A chunk save waiting to be serialised and compressed on a worker thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct SaveJob {
+    pub pos: ChunkPos,
+    pub generation: u64,
+    pub chunk: Arc<Chunk>,
+    pub time: i64,
+    pub stage: Option<super::pipeline::Stage>,
+    pub compression: glowberry_anvil::Compression,
+}
+
+/// Compressed chunk bytes ready for the IO thread to write to its region file.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct EncodedSave {
+    pub pos: ChunkPos,
+    pub generation: u64,
+    pub result: Result<Vec<u8>, String>,
+}
+
 /// A job for the worldgen pool.
 pub enum Job {
     Terrain(ChunkPos, Option<Box<Chunk>>),
@@ -724,6 +743,9 @@ pub enum Job {
     /// (finished on disk before its neighbours were) reads as air and
     /// ignores writes.
     Decorate(ChunkPos, Box<[Option<Box<Chunk>>; 9]>),
+    /// Serialise and compress a chunk for the IO thread to write.
+    #[cfg(not(target_arch = "wasm32"))]
+    EncodeSave(SaveJob),
 }
 
 pub struct Decoration {
@@ -874,7 +896,13 @@ impl Job {
         match self {
             Self::Terrain(pos, _) => (*pos, 2),
             Self::Decorate(pos, _) => (*pos, 1),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::EncodeSave(save) => (save.pos, 0),
         }
+    }
+
+    fn is_worldgen(&self) -> bool {
+        matches!(self, Self::Terrain(..) | Self::Decorate(..))
     }
 }
 
@@ -885,12 +913,15 @@ struct Queued {
 }
 
 impl Queued {
-    fn key(&self) -> Reverse<(u32, bool, u64)> {
-        Reverse((
-            self.distance,
-            matches!(self.job, Job::Terrain(..)),
-            self.serial,
-        ))
+    fn key(&self) -> Reverse<(u32, u8, u64)> {
+        let stage = match &self.job {
+            #[cfg(not(target_arch = "wasm32"))]
+            Job::EncodeSave(..) => 0,
+            Job::Decorate(..) => 1,
+            Job::Terrain(..) => 2,
+        };
+        let distance = if stage == 0 { 0 } else { self.distance };
+        Reverse((distance, stage, self.serial))
     }
 }
 
@@ -945,7 +976,9 @@ impl PendingJobs {
         let mut cancelled = Vec::new();
         let mut index = 0;
         while index < kept.len() {
-            if let Some(distance) = priority(&kept[index].job) {
+            if !kept[index].job.is_worldgen() {
+                index += 1;
+            } else if let Some(distance) = priority(&kept[index].job) {
                 kept[index].distance = distance;
                 index += 1;
             } else {
@@ -975,17 +1008,25 @@ impl WorkerGuard {
         }
     }
 
-    fn next(&mut self, scratch: &mut Option<Scratch>, timeout: Duration) -> Option<Job> {
+    fn next(
+        &mut self,
+        scratch: &mut Option<Scratch>,
+        save_scratch: &mut Option<SaveScratch>,
+        timeout: Duration,
+    ) -> Option<Job> {
         if let Some(job) = self
             .queue
             .dispatch(|state| state.jobs.as_mut().map(PendingJobs::pop))?
         {
-            timing::JOBS.leave();
+            if job.is_worldgen() {
+                timing::JOBS.leave();
+            }
             return Some(job);
         }
         // Free large buffers outside the lock. The wait predicate also
         // catches jobs submitted while freeing them.
         *scratch = None;
+        *save_scratch = None;
         let start = Instant::now();
         let mut state = self.queue.pending.lock().expect("worldgen job queue");
         state.workers.idle_workers += 1;
@@ -1011,7 +1052,7 @@ impl WorkerGuard {
             .metrics
             .idle_ns
             .fetch_add((end - start).as_nanos() as u64, AtomicOrdering::Relaxed);
-        if job.is_some() {
+        if job.as_ref().is_some_and(Job::is_worldgen) {
             timing::JOBS.leave();
         }
         job
@@ -1088,8 +1129,15 @@ impl Pool {
         self.jobs.metrics.snapshot()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn max_threads(&self) -> usize {
+        self.max_threads
+    }
+
     pub fn submit(&self, job: Job, distance: u32) {
-        timing::JOBS.enter();
+        if job.is_worldgen() {
+            timing::JOBS.enter();
+        }
         #[cfg(not(target_arch = "wasm32"))]
         let mut spawn = None;
         self.jobs.dispatch(|state| {
@@ -1123,6 +1171,11 @@ impl Pool {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn submit_save(&self, job: SaveJob) {
+        self.submit(Job::EncodeSave(job), 0);
+    }
+
     /// Updates pending jobs under the same lock workers use to claim them.
     pub fn reprioritise(&self, priority: impl FnMut(&Job) -> Option<u32>) -> Vec<Job> {
         let cancelled = self.jobs.dispatch(|state| {
@@ -1154,9 +1207,50 @@ impl Drop for Pool {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+struct SaveScratch {
+    buf: Vec<u8>,
+    compressor: glowberry_anvil::Compressor,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl SaveScratch {
+    fn for_scheme(slot: &mut Option<Self>, scheme: glowberry_anvil::Compression) -> &mut Self {
+        if slot
+            .as_ref()
+            .is_none_or(|s| s.compressor.scheme() != scheme)
+        {
+            *slot = Some(Self {
+                buf: Vec::with_capacity(32 * 1024),
+                compressor: glowberry_anvil::Compressor::new(scheme),
+            });
+        }
+        slot.as_mut().unwrap()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn work(generator: &dyn Staged, mut worker: WorkerGuard, done: &Sender<Request>) {
     let mut scratch = None;
-    while let Some(job) = worker.next(&mut scratch, IDLE) {
+    let mut save_scratch = None;
+    while let Some(job) = worker.next(&mut scratch, &mut save_scratch, IDLE) {
+        if let Job::EncodeSave(save) = job {
+            let ss = SaveScratch::for_scheme(&mut save_scratch, save.compression);
+            let encoded = timing::SERIALISE.measure(|| {
+                storage::save_bytes(save.pos, &save.chunk, save.stage, save.time, &mut ss.buf)
+            });
+            let result = encoded
+                .map_err(|e| e.to_string())
+                .map(|()| timing::COMPRESS.measure(|| ss.compressor.compress(&ss.buf)));
+            let msg = EncodedSave {
+                pos: save.pos,
+                generation: save.generation,
+                result,
+            };
+            if done.send(Request::EncodedSave(msg)).is_err() {
+                return;
+            }
+            continue;
+        }
         let metrics = &worker.queue.metrics;
         let (active, peak, elapsed, count) = match &job {
             Job::Terrain(..) => (
@@ -1171,6 +1265,7 @@ fn work(generator: &dyn Staged, mut worker: WorkerGuard, done: &Sender<Request>)
                 &metrics.decorate_ns,
                 &metrics.decorate_jobs,
             ),
+            Job::EncodeSave(..) => unreachable!("handled above"),
         };
         peak.fetch_max(
             active.fetch_add(1, AtomicOrdering::Relaxed) + 1,
@@ -1192,6 +1287,7 @@ fn work(generator: &dyn Staged, mut worker: WorkerGuard, done: &Sender<Request>)
         }
     }
     drop(scratch);
+    drop(save_scratch);
     crate::memory::trim();
 }
 
@@ -1221,6 +1317,8 @@ impl Job {
                     decoration,
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            Job::EncodeSave(..) => unreachable!("save jobs run directly on workers"),
         }
     }
 }
@@ -1601,7 +1699,12 @@ mod tests {
         let pool = Pool::start(Arc::new(End::new()), 1, done);
         let mut worker = WorkerGuard::reserve(&pool.jobs, &mut pool.jobs.pending.lock().unwrap());
         let mut scratch = Some(Scratch::default());
-        assert!(worker.next(&mut scratch, Duration::ZERO).is_none());
+        let mut save_scratch = None;
+        assert!(
+            worker
+                .next(&mut scratch, &mut save_scratch, Duration::ZERO)
+                .is_none()
+        );
         assert!(scratch.is_none());
         let pos = ChunkPos { x: 1, z: 2 };
         pool.submit(Job::Terrain(pos, None), 0);

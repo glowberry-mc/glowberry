@@ -4,13 +4,12 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use super::{
-    io::{RegionStorage, write_region},
-    timing,
-};
-#[cfg(not(target_arch = "wasm32"))]
-use glowberry_anvil::Compression;
+#[cfg(target_arch = "wasm32")]
+use super::io::write_region;
+use super::{io::RegionStorage, timing};
 use glowberry_anvil::EntityChunk;
+#[cfg(not(target_arch = "wasm32"))]
+use glowberry_anvil::{Compression, Compressor};
 use glowberry_data::{VERSION_NAME, WORLD_VERSION, spawns::Counts};
 use glowberry_nbt::Compound;
 use tracing::error;
@@ -35,6 +34,8 @@ pub struct EntityWrite {
 
 pub struct EntityStorage {
     regions: RegionStorage,
+    #[cfg(not(target_arch = "wasm32"))]
+    compressor: Compressor,
     mobs: Arc<MobRegistry>,
 }
 
@@ -42,15 +43,22 @@ impl EntityStorage {
     /// Entity regions under a dimension's folder.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn new(dimension: &Path, mobs: Arc<MobRegistry>) -> Self {
+        let compression = Compression::default();
         Self {
-            regions: RegionStorage::new(dimension.join("entities"), Compression::default(), 4),
+            regions: RegionStorage::new(dimension.join("entities"), compression, 4),
+            compressor: Compressor::new(compression),
             mobs,
         }
     }
 
     #[cfg(feature = "embedded")]
     pub(super) fn in_memory(regions: RegionStorage, mobs: Arc<MobRegistry>) -> Self {
-        Self { regions, mobs }
+        Self {
+            regions,
+            #[cfg(not(target_arch = "wasm32"))]
+            compressor: Compressor::new(Compression::default()),
+            mobs,
+        }
     }
 
     fn read_chunk(&mut self, pos: ChunkPos) -> Result<Option<EntityChunk>, String> {
@@ -125,7 +133,12 @@ impl EntityStorage {
             let bytes = timing::SERIALISE
                 .measure(|| chunk.to_bytes())
                 .map_err(|e| e.to_string())?;
-            write_region(&mut self.regions, pos, &bytes).map_err(|e| e.to_string())
+            #[cfg(target_arch = "wasm32")]
+            let res = write_region(&mut self.regions, pos, &bytes);
+            #[cfg(not(target_arch = "wasm32"))]
+            let res =
+                super::io::write_region_with(&mut self.regions, &mut self.compressor, pos, &bytes);
+            res.map_err(|e| e.to_string())
         }
     }
 }
