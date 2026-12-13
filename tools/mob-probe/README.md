@@ -407,3 +407,21 @@ GLOWBERRY_THROW_TRACE="$work" cargo test -p glowberry-server impacts_match_vanil
 
 The [spawn probe](../spawn-probe/README.md#pearls-and-special-spawns) uses
 the same fixture to count chicks, endermites and experience.
+
+## Potions
+
+```sh
+work="$(mktemp -d)"
+tools/mob-probe/run.sh "$work" potions
+GLOWBERRY_POTION_TRACE="$work/mobs.txt" cargo test -p glowberry-server potions_match_vanilla
+```
+
+The probe tries every ingredient accepted by the stand menu with every
+base potion in all three kinds of bottle. The replay compares the resulting
+292 recipes, then colour, effects and scaled durations for the potion
+registry. It hits pigs with tipped arrows at three duration scales and
+splashes a blend of swiftness, poison and instant damage at eight distances.
+For a lingering potion it records the owner, radius, waiting state and every
+dose until the cloud disappears. Clearing the pig's effects after each tick
+makes the reapplication delay visible. A final run ignites a poisoned
+creeper and measures its cloud and the dose received by a fresh pig.

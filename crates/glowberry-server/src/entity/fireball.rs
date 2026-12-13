@@ -134,10 +134,10 @@ impl Fireball {
                 return;
             }
             if !self.no_gravity {
-                self.velocity[1] -= if kind == Thrown::Bottle {
-                    0.07
-                } else {
-                    THROW_FLIGHT.gravity
+                self.velocity[1] -= match kind {
+                    Thrown::Bottle => 0.07,
+                    Thrown::Splash | Thrown::Lingering => 0.05,
+                    _ => THROW_FLIGHT.gravity,
                 };
             }
             THROW_FLIGHT.apply_drag(&mut self.velocity, wet);

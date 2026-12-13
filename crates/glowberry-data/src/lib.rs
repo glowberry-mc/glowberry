@@ -17,7 +17,7 @@ pub mod spawns;
 mod tests;
 pub mod villagers;
 
-pub use bake::{IMAGE, name_translation};
+pub use bake::{IMAGE, brewing, name_translation};
 pub use block_data::{
     Aabb, BlockData, BlockEntityTypeId, BlockId, BlockStateData, EntityTypeId, EquipmentSlot,
     FireProperties, FluidId, FluidState, Instrument, ItemData, ItemId, MeleeData, PistonResponse,

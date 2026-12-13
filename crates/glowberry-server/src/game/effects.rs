@@ -13,14 +13,14 @@ use crate::{
     world::World,
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::game) enum Living {
     Player(usize),
     Mob(Slot),
 }
 
 impl Living {
-    fn id(self, game: &Game) -> i32 {
+    pub(super) fn id(self, game: &Game) -> i32 {
         match self {
             Self::Player(index) => game.players[index].entity_id,
             Self::Mob(slot) => game.entities.mob(slot).id,
@@ -248,37 +248,7 @@ impl Game {
             .filter_map(|effect| effect.action(age, undead))
             .collect();
         for action in actions {
-            match (target, action) {
-                (Living::Player(index), Action::Heal(amount)) => {
-                    self.players[index].vitals.heal(amount)
-                }
-                (Living::Mob(slot), Action::Heal(amount)) => {
-                    let mob = self.entities.mob_mut(slot);
-                    if mob.health > 0.0 {
-                        let cap = mob
-                            .attribute("minecraft:max_health", f64::from(mob.ty.max_health))
-                            as f32;
-                        mob.health = (mob.health + amount).min(cap);
-                        mob.sync.dirty = true;
-                    }
-                }
-                (Living::Player(index), Action::Exhaust(amount)) => {
-                    self.players[index].add_exhaustion(amount)
-                }
-                (Living::Player(index), Action::Saturate(amount)) => {
-                    let vitals = &mut self.players[index].vitals;
-                    vitals.eat(amount, 2.0 * amount as f32);
-                }
-                (_, Action::Hurt(kind, amount)) => self.effect_damage(target, kind, amount),
-                (_, Action::Poison) if target.health(self) > 1.0 => {
-                    self.effect_damage(target, DamageKind::Magic, 1.0)
-                }
-                (_, Action::Freeze) if target.freezes(self) => {
-                    let ticks = self.frozen_ticks(target);
-                    self.set_frozen_ticks(target, ticks.saturating_add(1).min(FULLY_FROZEN));
-                }
-                _ => {}
-            }
+            self.apply_action(target, action, Default::default());
         }
         let entity_id = target.id(self);
         let changes = target.effects(self).tick(entity_id);
@@ -287,6 +257,91 @@ impl Game {
                 self.status_packet(target, change);
             }
             self.effect_metadata_changed(target);
+        }
+    }
+
+    pub(super) fn apply_potion(
+        &mut self,
+        target: Living,
+        effect: Effect,
+        strength: f32,
+        source: super::projectiles::HitSource,
+    ) {
+        if !effect.instant() {
+            self.add_effect(target, effect);
+            return;
+        }
+        let undead =
+            tags::entity_type::INVERTED_HEALING_AND_HARM.contains(target.entity_type(self).0);
+        let Some(action) = effect.action(0, undead) else {
+            return;
+        };
+        let scaled = match action {
+            Action::Heal(amount) => Action::Heal((amount * strength).round()),
+            Action::Hurt(kind, amount) => Action::Hurt(kind, (amount * strength).round()),
+            other => other,
+        };
+        self.apply_action(target, scaled, source);
+    }
+
+    pub(super) fn magic_damage(
+        &mut self,
+        target: Living,
+        amount: f32,
+        source: super::projectiles::HitSource,
+    ) {
+        let kind = DamageKind::IndirectMagic;
+        match target {
+            Living::Player(i) => {
+                self.hurt_with_source(i, kind, amount, source);
+            }
+            Living::Mob(s) => {
+                self.damage_mob_from(s, amount, kind.registry_name(), source, 0, false);
+            }
+        }
+    }
+
+    fn apply_action(
+        &mut self,
+        target: Living,
+        action: Action,
+        source: super::projectiles::HitSource,
+    ) {
+        match (target, action) {
+            (Living::Player(index), Action::Heal(amount)) => {
+                self.players[index].vitals.heal(amount)
+            }
+            (Living::Mob(slot), Action::Heal(amount)) => {
+                let mob = self.entities.mob_mut(slot);
+                if mob.health > 0.0 {
+                    let cap =
+                        mob.attribute("minecraft:max_health", f64::from(mob.ty.max_health)) as f32;
+                    mob.health = (mob.health + amount).min(cap);
+                    mob.sync.dirty = true;
+                }
+            }
+            (Living::Player(index), Action::Exhaust(amount)) => {
+                self.players[index].add_exhaustion(amount)
+            }
+            (Living::Player(index), Action::Saturate(amount)) => {
+                let vitals = &mut self.players[index].vitals;
+                vitals.eat(amount, 2.0 * amount as f32);
+            }
+            (_, Action::Hurt(kind, amount)) => {
+                if source.direct.is_some() {
+                    self.magic_damage(target, amount, source);
+                } else {
+                    self.effect_damage(target, kind, amount);
+                }
+            }
+            (_, Action::Poison) if target.health(self) > 1.0 => {
+                self.effect_damage(target, DamageKind::Magic, 1.0)
+            }
+            (_, Action::Freeze) if target.freezes(self) => {
+                let ticks = self.frozen_ticks(target);
+                self.set_frozen_ticks(target, ticks.saturating_add(1).min(FULLY_FROZEN));
+            }
+            _ => {}
         }
     }
 

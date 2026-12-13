@@ -71,6 +71,11 @@ impl Game {
                                 self.entities.add_fireball(entity);
                                 state.saved_live = true;
                             }
+                            StoredEntity::Cloud(mut entity) => {
+                                entity.id = id;
+                                self.entities.add_cloud(entity);
+                                state.saved_live = true;
+                            }
                             StoredEntity::Eye(mut entity) => {
                                 entity.id = id;
                                 self.entities.add_eye(entity);

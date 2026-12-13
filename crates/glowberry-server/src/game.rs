@@ -90,6 +90,7 @@ mod pearls;
 #[cfg(feature = "plugins")]
 mod plugins;
 mod portals;
+mod potions;
 mod projectiles;
 mod random_ticks;
 mod ray;

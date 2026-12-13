@@ -1,0 +1,269 @@
+//! Potion impacts and lingering clouds share the same living targets and attribution.
+use bytes::Bytes;
+use glowberry_data::{
+    Aabb, EntityTypeId, block,
+    property::{Direction, LIT},
+    tags,
+};
+use glowberry_nbt::Compound;
+use glowberry_protocol::{
+    encode,
+    packets::play::{self, EntityData, GameMode},
+};
+use smallvec::SmallVec;
+
+use super::{Game, effects::Living, fireballs::Impact, projectiles::HitSource};
+use crate::{
+    block::{BlockWorld, flags, relative},
+    effects::Effect,
+    entity::{
+        Slot,
+        cloud::{self, Cloud},
+        intersects,
+        mob::block_at,
+        projectile::Thrown,
+    },
+    potion,
+};
+
+/// A splash measures the gap between the projectile and victim boxes.
+fn strength(bounds: Aabb, target: Aabb) -> f32 {
+    let distance = (0..3)
+        .map(|i| {
+            (bounds.min[i] - target.max[i])
+                .max(target.min[i] - bounds.max[i])
+                .max(0.0)
+                .powi(2)
+        })
+        .sum::<f64>()
+        .sqrt();
+    (1.0 - distance / 4.0).max(0.0) as f32
+}
+
+fn splash_effect(mut effect: Effect, scale: f32, strength: f32) -> Option<Effect> {
+    if !effect.instant() && effect.duration != -1 {
+        effect.duration = (effect.duration as f32 * scale * strength).round() as i32;
+        if effect.duration <= 20 {
+            return None;
+        }
+    }
+    Some(effect)
+}
+
+impl Game {
+    fn potion_targets(&self, bounds: Aabb) -> SmallVec<[(Living, [f64; 3], Aabb); 4]> {
+        let mut targets = SmallVec::new();
+        for (i, player) in self.players.iter().enumerate() {
+            if player.game_mode != GameMode::Spectator
+                && !player.vitals.is_dead()
+                && intersects(&bounds, &player.hitbox())
+            {
+                targets.push((Living::Player(i), player.position, player.hitbox()));
+            }
+        }
+        self.entities.visit_sections(&bounds, |slot| {
+            if slot.is_mob() {
+                let mob = self.entities.mob(slot);
+                if mob.health > 0.0 && mob.death_ticks < 20 && intersects(&bounds, &mob.bbox()) {
+                    targets.push((Living::Mob(slot), mob.pos, mob.bbox()));
+                }
+            }
+        });
+        targets
+    }
+
+    pub(super) fn shatter_potion(&mut self, slot: Slot, kind: Thrown, impact: Impact) {
+        let ball = self.entities.fireball_mut(slot);
+        ball.removed = true;
+        let (pos, owner, id, bounds, stack) = (
+            ball.pos,
+            ball.owner,
+            ball.id,
+            ball.hitbox(),
+            ball.stack(kind),
+        );
+        let source = HitSource {
+            direct: Some(id),
+            cause: self.fireball_shooter(owner),
+            ..Default::default()
+        };
+        let dose = potion::effects(&stack);
+        let water = potion::is_water(&stack) && dose.is_empty();
+        let colour = potion::colour(&stack).unwrap_or(0x385dc6) | (0xff << 24);
+        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        if water && let Impact::Block(at, face) = impact {
+            let origin = relative(at, face);
+            for pos in [
+                origin,
+                at,
+                relative(origin, Direction::West),
+                relative(origin, Direction::East),
+                relative(origin, Direction::South),
+                relative(origin, Direction::North),
+            ] {
+                let state = level.block(pos);
+                let id = state.block().0;
+                if tags::block::FIRE.contains(id) {
+                    level.set_block(pos, block::AIR, flags::DEFAULT);
+                } else if state.get(LIT) == Some(true)
+                    && (tags::block::CANDLES.contains(id)
+                        || tags::block::CANDLE_CAKES.contains(id)
+                        || tags::block::CAMPFIRES.contains(id))
+                {
+                    level.set_block(pos, state.with(LIT, false).unwrap(), flags::DEFAULT);
+                    level.play_sound(None, pos, "minecraft:block.fire.extinguish", 1.0, 1.0);
+                }
+            }
+        }
+        let (splash, sound) = if dose.iter().any(Effect::instant) {
+            (2007, 1054)
+        } else {
+            (2002, 1053)
+        };
+        level.level_event(None, splash, block_at(pos), colour);
+        level.level_event(None, sound, block_at(pos), 0);
+        let effects = level.effects;
+        self.apply_effects(effects);
+        if !water && dose.is_empty() {
+            return;
+        }
+        if !water && kind == Thrown::Lingering {
+            self.spawn_cloud(Cloud::new(crate::host::uuid().as_u128(), pos, owner, stack));
+            return;
+        }
+        let area = Aabb {
+            min: std::array::from_fn(|i| bounds.min[i] - [4.0, 2.0, 4.0][i]),
+            max: std::array::from_fn(|i| bounds.max[i] + [4.0, 2.0, 4.0][i]),
+        };
+        let scale = potion::scale(&stack);
+        for (target, _, hitbox) in self.potion_targets(area) {
+            let power = if matches!(impact, Impact::Direct(hit) if hit == target) {
+                1.0
+            } else {
+                strength(bounds, hitbox)
+            };
+            if power <= 0.0 {
+                continue;
+            }
+            if water {
+                match target {
+                    Living::Player(i) => self.players[i].projectile_fire = 0,
+                    Living::Mob(s) => {
+                        let mob = self.entities.mob_mut(s);
+                        if mob.fire > 0 {
+                            mob.fire = 0;
+                            mob.sync.dirty = true;
+                        }
+                        if mob.ty.hooks.water_sensitive {
+                            self.magic_damage(target, 1.0, source);
+                        }
+                    }
+                }
+            } else {
+                for effect in dose
+                    .iter()
+                    .cloned()
+                    .filter_map(|e| splash_effect(e, scale, power))
+                {
+                    self.apply_potion(target, effect, power, source);
+                }
+            }
+        }
+    }
+
+    fn spawn_cloud(&mut self, mut cloud: Cloud) {
+        cloud.id = self.next_entity_id;
+        self.next_entity_id += 1;
+        self.entities.add_cloud(cloud);
+    }
+
+    pub(super) fn creeper_cloud(&mut self, slot: Slot) {
+        let mob = self.entities.mob(slot);
+        if mob.effects.iter().next().is_none() {
+            return;
+        }
+        let mut saved = Compound::new();
+        mob.effects.save(&mut saved);
+        let Some(active) = saved.remove("active_effects") else {
+            return;
+        };
+        let Some(stack) =
+            potion::cloud_contents(Compound::new().with("custom_effects", active), 0.25)
+        else {
+            return;
+        };
+        let mut cloud = Cloud::new(crate::host::uuid().as_u128(), mob.pos, 0, stack);
+        cloud.radius = 2.5;
+        cloud.duration = 300;
+        cloud.shrink = -cloud.radius / cloud.duration as f32;
+        self.spawn_cloud(cloud);
+    }
+
+    pub(super) fn tick_cloud(&mut self, slot: Slot) {
+        let cloud = self.entities.cloud_mut(slot);
+        if !cloud.advance() {
+            return;
+        }
+        let dose = potion::scaled(&cloud.contents);
+        if dose.is_empty() {
+            return;
+        }
+        let (owner, id, bounds) = (cloud.owner, cloud.id, cloud.bounds());
+        let source = HitSource {
+            direct: Some(id),
+            cause: self.fireball_shooter(owner),
+            ..Default::default()
+        };
+        for (target, pos, _) in self.potion_targets(bounds) {
+            let recipient = target.id(self);
+            if self.entities.cloud_mut(slot).dose(recipient, pos) {
+                for effect in &dose {
+                    self.apply_potion(target, effect.clone(), 0.5, source);
+                }
+            }
+        }
+    }
+
+    pub(super) fn sync_cloud(&self, slot: Slot, viewers: bool) {
+        let cloud = self.entities.cloud(slot);
+        if viewers && !cloud.removed && (!cloud.waiting() || cloud.age == 1) {
+            self.broadcast_entity(
+                cloud.id,
+                encode(&play::SetEntityData {
+                    entity_id: cloud.id,
+                    values: &[
+                        (play::CLOUD_RADIUS, EntityData::Float(cloud.radius)),
+                        (play::CLOUD_WAITING, EntityData::Bool(cloud.waiting())),
+                    ],
+                }),
+            );
+        }
+    }
+}
+
+pub(super) fn pairing(cloud: &Cloud) -> [Bytes; 2] {
+    let add = encode(&play::AddEntity {
+        entity_id: cloud.id,
+        uuid: uuid::Uuid::from_u128(cloud.uuid),
+        kind: i32::from(EntityTypeId::from_name(cloud::NAME).unwrap().0),
+        position: cloud.pos,
+        yaw: 0.0,
+        pitch: 0.0,
+        head_yaw: 0.0,
+        data: 0,
+        velocity: [0.0; 3],
+    });
+    let colour = potion::colour(&cloud.contents).unwrap_or(0x385dc6) as u32 | 0xff00_0000;
+    let data = encode(&play::SetEntityData {
+        entity_id: cloud.id,
+        values: &[
+            (play::CLOUD_RADIUS, EntityData::Float(cloud.radius)),
+            (play::CLOUD_WAITING, EntityData::Bool(cloud.waiting())),
+            (play::CLOUD_PARTICLE, EntityData::EffectParticle(colour)),
+        ],
+    });
+    [add, data]
+}
+
+#[cfg(test)]
+mod tests;

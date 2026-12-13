@@ -84,7 +84,7 @@ pub fn classify(rest: &str) -> Kind<'_> {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Report {
-    /// Crafting and workstation recipes in the same layout as the server jar.
+    /// Crafting, brewing and workstation recipes in the same layout as the server jar.
     pub recipes: BTreeMap<String, Vec<u8>>,
     /// Files that stop the world opening, counted by kind.
     pub refused: BTreeMap<String, usize>,
@@ -116,7 +116,8 @@ impl Report {
                         && (glowberry_data::recipes::CraftingKind::lookup(kind).is_some()
                             || matches!(
                                 kind,
-                                "minecraft:stonecutting"
+                                "minecraft:brewing"
+                                    | "minecraft:stonecutting"
                                     | "minecraft:smithing_transform"
                                     | "minecraft:smithing_trim"
                             ))

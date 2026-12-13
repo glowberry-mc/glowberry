@@ -28,6 +28,9 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.zombie.ZombifiedPiglin;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.alchemy.PotionContents;
+import net.minecraft.world.item.alchemy.Potions;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.util.profiling.Profiler;
 import net.minecraft.util.profiling.ProfilerFiller;
@@ -162,6 +165,7 @@ public final class MobProbe {
                     case "strider" -> strider(server.getLevel(Level.NETHER));
                     case "path" -> pathRecompute(server.overworld());
                     case "impacts", "throw-spawns" -> impacts(server.overworld(), args[0].equals("throw-spawns"));
+                    case "potions" -> potions(server.overworld());
                     case "frostbite" -> frostbite(server.overworld());
                     case "winter-data" -> winterData(server.overworld());
                     case "winter-review" -> winterReview(server.overworld());
@@ -1793,7 +1797,7 @@ public final class MobProbe {
         }
     }
 
-    static void impacts(ServerLevel world, boolean spawns) throws Exception {
+    static void prepareImpacts(ServerLevel world) throws Exception {
         var server = world.getServer();
         server.setDifficulty(Difficulty.NORMAL, true);
         world.setChunkForced(0, 0, true);
@@ -1812,6 +1816,11 @@ public final class MobProbe {
             world.tick(() -> true);
             if (System.nanoTime() >= deadline) throw new IllegalStateException("Fixture chunk never started ticking");
         }
+    }
+
+    static void impacts(ServerLevel world, boolean spawns) throws Exception {
+        prepareImpacts(world);
+        var server = world.getServer();
         var profile = new GameProfile(UUID.randomUUID(), "Throw");
         var player = new ServerPlayer(server, world, profile, ClientInformation.createDefault());
         var connection = new Connection(PacketFlow.SERVERBOUND) {
@@ -1928,6 +1937,109 @@ public final class MobProbe {
         player.gameMode.useItem(player, world, stack, InteractionHand.MAIN_HAND);
         while (player.getCooldowns().isOnCooldown(stack)) player.getCooldowns().tick();
         return world.getEntities(player, player.getBoundingBox().inflate(2)).getFirst();
+    }
+
+    static String effects(Iterable<MobEffectInstance> effects) {
+        var names = new ArrayList<String>();
+        for (var effect : effects) {
+            names.add(effect.getEffect().unwrapKey().orElseThrow().identifier().getPath()
+                + ":" + effect.getDuration() + ":" + effect.getAmplifier());
+        }
+        names.sort(String::compareTo);
+        return String.join(",", names);
+    }
+
+    static void recipes(ServerLevel world) {
+        var player = new ServerPlayer(world.getServer(), world, new GameProfile(UUID.randomUUID(), "Brewer"),
+            ClientInformation.createDefault());
+        var stand = new net.minecraft.world.inventory.BrewingStandMenu(1, player.getInventory());
+        var recipes = world.getServer().getRecipeManager();
+        for (var item : BuiltInRegistries.ITEM) {
+            var reagent = new ItemStack(item);
+            if (!stand.getSlot(3).mayPlace(reagent)) continue;
+            for (var bottle : List.of(Items.POTION, Items.SPLASH_POTION, Items.LINGERING_POTION)) {
+                for (var id : BuiltInRegistries.POTION.keySet()) {
+                    var potion = PotionContents.createItemStack(bottle, BuiltInRegistries.POTION.get(id).orElseThrow());
+                    var input = new net.minecraft.world.item.crafting.BrewingInput(potion, reagent);
+                    var recipe = recipes.getRecipeFor(net.minecraft.world.item.crafting.RecipeType.BREWING, input, world);
+                    if (recipe.isEmpty()) continue;
+                    var result = recipe.get().value().assemble(input);
+                    var contents = result.get(DataComponents.POTION_CONTENTS).potion().orElseThrow();
+                    dump.printf("brew %s %s %s %s %s%n", item, bottle, id, result.getItem(),
+                        contents.unwrapKey().orElseThrow().identifier());
+                }
+            }
+        }
+    }
+
+    static void potions(ServerLevel world) throws Exception {
+        recipes(world);
+        prepareImpacts(world);
+        var target = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8, 80, 8);
+        var custom = new PotionContents(Potions.SWIFTNESS).withEffectAdded(
+            new MobEffectInstance(MobEffects.POISON, 333, 1));
+        for (var id : BuiltInRegistries.POTION.keySet()) {
+            var contents = new PotionContents(BuiltInRegistries.POTION.get(id).orElseThrow());
+            dump.printf("base %s %d %s%n", id, contents.getColor(), effects(contents.getAllEffects()));
+            var scaled = new ArrayList<MobEffectInstance>();
+            contents.forEachEffect(scaled::add, 0.125f);
+            dump.printf("scale %s %s%n", id, effects(scaled));
+        }
+        for (var scale : List.of(0.125f, 0.25f, 0.75f)) {
+            var stack = new ItemStack(Items.TIPPED_ARROW);
+            stack.set(DataComponents.POTION_CONTENTS, custom);
+            stack.set(DataComponents.POTION_DURATION_SCALE, scale);
+            var arrow = new net.minecraft.world.entity.projectile.arrow.Arrow(world, 7, 80.4, 8, stack, null);
+            arrow.setDeltaMovement(1, 0, 0);
+            target.discard();
+            target = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8, 80, 8);
+            target.setHealth(10);
+            arrow.tick();
+            dump.printf("arrow %s %s%n", scale, effects(target.getActiveEffects()));
+            target.removeAllEffects();
+            arrow.discard();
+        }
+        var hit = new net.minecraft.world.phys.EntityHitResult(target);
+        var owner = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 1, 80, 8);
+        for (var distance : List.of(0.0, 1.0, 2.0, 3.75, 4.0, 4.5, 4.575, 5.0)) {
+            var near = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8 + distance, 80, 8);
+            var splash = new ItemStack(Items.SPLASH_POTION);
+            splash.set(DataComponents.POTION_CONTENTS, custom.withEffectAdded(new MobEffectInstance(MobEffects.INSTANT_DAMAGE, 1)));
+            splash.set(DataComponents.POTION_DURATION_SCALE, 0.75f);
+            var bottle = new net.minecraft.world.entity.projectile.throwableitemprojectile.ThrownSplashPotion(world, owner, splash);
+            bottle.setPos(8, 80, 8);
+            bottle.onHitAsPotion(world, splash, hit);
+            dump.printf("splash %s %s %s %s%n", distance, near.getHealth(), near.getLastHurtByMob() == owner,
+                effects(near.getActiveEffects()));
+            near.discard();
+            target.removeAllEffects();
+        }
+        var lingering = new ItemStack(Items.LINGERING_POTION);
+        lingering.set(DataComponents.POTION_CONTENTS, custom);
+        var bottle = new net.minecraft.world.entity.projectile.throwableitemprojectile.ThrownLingeringPotion(world, owner, lingering);
+        bottle.setPos(8, 80, 8);
+        bottle.onHitAsPotion(world, lingering, hit);
+        var area = target.getBoundingBox().inflate(4);
+        var cloud = world.getEntitiesOfClass(net.minecraft.world.entity.AreaEffectCloud.class, area).getFirst();
+        for (int tick = 0; tick <= 120; tick++) {
+            if (tick > 0) world.tickNonPassenger(cloud);
+            dump.printf("cloud %d %s %s %s %s %s%n", tick, cloud.getRadius(), cloud.isWaiting(),
+                cloud.isRemoved(), cloud.getOwner() == owner, effects(target.getActiveEffects()));
+            target.removeAllEffects();
+            if (cloud.isRemoved()) break;
+        }
+        cloud.discard();
+        target.discard();
+        var creeper = placeMob(world, EntityTypes.CREEPER.create(world, EntitySpawnReason.COMMAND), 8, 80, 8);
+        creeper.addEffect(new MobEffectInstance(MobEffects.POISON, 600, 1));
+        creeper.ignite();
+        for (int i = 0; i < 40 && !creeper.isRemoved(); i++) world.tickNonPassenger(creeper);
+        var smoke = world.getEntitiesOfClass(net.minecraft.world.entity.AreaEffectCloud.class, area).getFirst();
+        dump.printf("creeper %s %s %s %s %s %s%n", smoke.getRadius(), smoke.getWaitTime(),
+            smoke.getDuration(), smoke.getRadiusOnUse(), smoke.getRadiusPerTick(), smoke.getOwner() == creeper);
+        var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8, 80, 8);
+        for (int i = 0; i < 11; i++) world.tickNonPassenger(smoke);
+        dump.printf("smoke %s%n", effects(pig.getActiveEffects()));
     }
 
     static void frostbite(ServerLevel world) throws Exception {

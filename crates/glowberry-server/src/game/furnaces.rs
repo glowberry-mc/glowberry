@@ -5,7 +5,7 @@ use super::{Game, Player};
 use crate::{
     block::{BlockWorld, flags, is_daylight_detector, measure_daylight},
     block_entity::{
-        BlockEntity, BlockEntityData,
+        BlockEntity, BlockEntityData, StorageItems, brewing,
         furnace::{Furnace, FurnaceKind},
     },
     container::OpenContainer,
@@ -68,6 +68,7 @@ impl Game {
                     self.spawn_block_drop(pos, change.remainder);
                     self.notify_container_changes();
                 }
+                Some(InventoryTick::Brewing) => self.tick_stand(pos),
                 Some(InventoryTick::Hopper(hopper)) => self.tick_hopper(pos, hopper),
                 Some(InventoryTick::Idle) => {}
                 None => self.world.skip_inventory_ticker(index),
@@ -79,6 +80,51 @@ impl Game {
         }
         self.tick_spawners();
         self.notify_container_changes();
+    }
+
+    fn tick_stand(&mut self, pos: BlockPos) {
+        let Some(stand) = self
+            .world
+            .block_entity(pos)
+            .and_then(BlockEntity::as_storage)
+        else {
+            return;
+        };
+        let StorageItems::Stand { slots, progress } = &*stand.items else {
+            return;
+        };
+        let state = self.world.block(pos);
+        let bottles = brewing::bottle_state(state, slots);
+        let change = if progress.active(slots) {
+            let storage = self
+                .world
+                .block_entity_mut(pos)
+                .unwrap()
+                .as_storage_mut()
+                .unwrap();
+            let StorageItems::Stand { slots, progress } = &mut *storage.items else {
+                unreachable!()
+            };
+            progress.tick(slots)
+        } else {
+            brewing::Tick::default()
+        };
+        if change.finished || bottles != state {
+            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            if change.finished {
+                level.level_event(None, 1035, pos, 0);
+            }
+            if bottles != state {
+                level.set_block(pos, bottles, flags::SEND);
+            }
+            let effects = level.effects;
+            self.apply_effects(effects);
+            self.spawn_block_drop(pos, change.drop);
+        }
+        if change.changed {
+            self.world.container_changes.push(pos);
+            self.notify_container_changes();
+        }
     }
 
     /// Daylight detectors read the sky once a second, all on the same tick.

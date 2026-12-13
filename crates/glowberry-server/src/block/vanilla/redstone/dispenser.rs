@@ -90,8 +90,10 @@ fn fire(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
     let name = one.item().name();
     let kind = Thrown::from_item(one.item());
     let shoot = !dropper
-        && (matches!(name, "minecraft:arrow" | "minecraft:fire_charge")
-            || kind.is_some_and(|t| t != Thrown::Pearl));
+        && (matches!(
+            name,
+            "minecraft:arrow" | "minecraft:tipped_arrow" | "minecraft:fire_charge"
+        ) || kind.is_some_and(|t| t != Thrown::Pearl));
     let launch = if shoot {
         let (sound, volume, pitch) = if name == "minecraft:fire_charge" {
             ("minecraft:item.firecharge.use", 1.0, 1.0)

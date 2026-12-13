@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::Game;
 use crate::{
     entity::{
-        ARROWS, BOBBERS, EYES, Entities, FALLING_BLOCKS, FIREBALLS, ICE_BALLS, ITEMS,
+        ARROWS, BOBBERS, CLOUDS, EYES, Entities, FALLING_BLOCKS, FIREBALLS, ICE_BALLS, ITEMS,
         LARGE_FIREBALLS, ORBS, Slot, TNT, WIND_CHARGES,
         item::{DroppedItem, SyncState, THROWN_DELAY},
         mob::Mob,
@@ -235,6 +235,9 @@ impl Game {
                                 .into_iter()
                                 .collect()
                         }
+                        CLOUDS => super::potions::pairing(entities.cloud(slot))
+                            .into_iter()
+                            .collect(),
                         BOBBERS => super::fishing::pairing(entities.bobber(slot))
                             .into_iter()
                             .collect(),
@@ -261,6 +264,7 @@ impl Game {
                 FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
                     self.sync_fireball(slot, has_viewers)
                 }
+                CLOUDS => self.sync_cloud(slot, has_viewers),
                 BOBBERS => self.sync_bobber(slot, has_viewers),
                 EYES => self.sync_eye(slot, has_viewers),
                 _ => self.sync_mob(slot, has_viewers),
@@ -344,6 +348,12 @@ fn visible(entities: &Entities, slot: Slot, player: &super::Player) -> bool {
         TNT => super::tnt::visible(entities.tnt(slot), player, range),
         FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
             super::fireballs::visible(entities.fireball(slot), player, range)
+        }
+        CLOUDS => {
+            let cloud = entities.cloud(slot);
+            !cloud.removed
+                && (cloud.pos[0] - player.position[0]).abs() <= range.min(160.0)
+                && (cloud.pos[2] - player.position[2]).abs() <= range.min(160.0)
         }
         BOBBERS => super::fishing::visible(entities.bobber(slot), player, range),
         EYES => super::eyes::visible(entities.eye(slot), player, range),

@@ -223,6 +223,7 @@ struct LevelState {
 
 pub enum InventoryTick {
     Furnace(FurnaceTick),
+    Brewing,
     Hopper(HopperTick),
     Idle,
 }
@@ -327,7 +328,7 @@ pub struct World {
     #[cfg(not(target_arch = "wasm32"))]
     dir: PathBuf,
     chunks: Chunks,
-    /// Furnaces and hoppers tick together in the order they joined the level.
+    /// Furnaces, brewing stands and hoppers tick together in the order they joined the level.
     inventory_tickers: Vec<BlockPos>,
     ticking_inventories: bool,
     inventories_pending: bool,
@@ -1834,6 +1835,9 @@ impl World {
                         .tick_furnace(local)
                         .map(InventoryTick::Furnace)
                 };
+            }
+            BlockEntityData::Storage(stand) if stand.kind == StorageKind::BrewingStand => {
+                return Some(InventoryTick::Brewing);
             }
             BlockEntityData::Storage(hopper) if hopper.kind == StorageKind::Hopper => hopper,
             _ => return None,

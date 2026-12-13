@@ -9,7 +9,6 @@ use glowberry_protocol::{
         play::{Sound, SoundSource},
     },
 };
-use smallvec::SmallVec;
 
 use super::{Game, effects::Living, play::GameMode};
 use crate::effects::{Effect, EffectId};
@@ -34,6 +33,7 @@ pub(super) fn meal(stack: &ItemStack) -> Option<Meal> {
             }
             _ => return None,
         },
+        None if default.is_none() => (0, 0.0, true),
         None => {
             let food = default?;
             (food.nutrition, food.saturation, food.always)
@@ -162,6 +162,9 @@ impl Game {
             }
             _ => {}
         }
+        for effect in crate::potion::scaled(stack) {
+            self.apply_potion(target, effect, 1.0, Default::default());
+        }
         self.throw_from_inventory(index);
     }
 
@@ -204,32 +207,4 @@ impl Game {
             _ => {}
         }
     }
-}
-
-pub(super) fn arrow_effects(stack: &ItemStack) -> SmallVec<[Effect; 2]> {
-    let mut output = SmallVec::new();
-    let Some(Some(Component::Other(V::Record(values)))) =
-        component(stack, "minecraft:potion_contents")
-    else {
-        return output;
-    };
-    let [V::Optional(potion), _, V::List(custom), _] = values.as_ref() else {
-        return output;
-    };
-    if let Some(V::VarInt(id)) = potion.as_deref()
-        && let Some(registry) = StaticRegistry::get("minecraft:potion")
-    {
-        let slowness = match registry.entries.get(*id as usize).copied() {
-            Some("minecraft:slowness") => Some((225, 0)),
-            Some("minecraft:long_slowness") => Some((600, 0)),
-            Some("minecraft:strong_slowness") => Some((50, 3)),
-            _ => None,
-        };
-        if let Some((duration, amplifier)) = slowness {
-            let effect = EffectId::named("minecraft:slowness").expect("slowness effect");
-            output.push(Effect::new(effect, duration, amplifier, true));
-        }
-    }
-    output.extend(custom.iter().filter_map(Effect::from_component));
-    output
 }

@@ -489,7 +489,7 @@ impl Game {
                 Target::Player(index) => super::effects::Living::Player(index),
                 Target::Mob(slot) => super::effects::Living::Mob(slot),
             };
-            for effect in super::food::arrow_effects(&ammunition) {
+            for effect in crate::potion::scaled(&ammunition) {
                 self.add_effect(living, effect);
             }
         }

@@ -113,6 +113,27 @@ pub fn use_item_on(
     if let Some(result) = (level.behaviour(state).use_item)(level, hit.pos, state, item) {
         return result;
     }
+    if item.item().name() == "minecraft:potion"
+        && hit.face != Direction::Down
+        && glowberry_data::tags::block::CONVERTIBLE_TO_MUD.contains(state.block().0)
+        && crate::potion::is_water(item)
+    {
+        level.set_block(hit.pos, glowberry_data::block::MUD, super::flags::DEFAULT);
+        level.play_sound(None, hit.pos, "minecraft:item.bottle.empty", 1.0, 1.0);
+        level.effects.push(super::Effect::ChangeHeldItem {
+            entity_id: actor.entity_id,
+            hand,
+            change: super::HeldItemChange::Exchange {
+                result: ItemStack::new(
+                    glowberry_data::ItemId::from_name("minecraft:glass_bottle").unwrap(),
+                    1,
+                    None,
+                ),
+                duplicate_in_creative: true,
+            },
+        });
+        return UseResult::Done;
+    }
     if let Some(result) = super::vanilla::use_tool(level, actor, item, hit, state) {
         return result;
     }

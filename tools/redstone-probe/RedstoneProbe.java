@@ -151,6 +151,9 @@ public final class RedstoneProbe {
         for (int x = -RADIUS; x <= RADIUS; x++) {
             for (int z = -RADIUS; z <= RADIUS; z++) world.setChunkForced(x, z, true);
         }
+        var circuits = layouts(Path.of(args[1]));
+        boolean brewing = circuits.stream().anyMatch(layout -> layout.name().startsWith("brew_"));
+        if (brewing) world.setChunkForced(75, 0, true);
         var runTasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
         runTasks.setAccessible(true);
         var pollTask = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
@@ -160,7 +163,7 @@ public final class RedstoneProbe {
         var tickCount = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
         tickCount.setAccessible(true);
         long deadline = System.nanoTime() + 60_000_000_000L;
-        while (!ready(world)) {
+        while (!ready(world) || brewing && !world.isPositionTickingWithEntitiesLoaded(net.minecraft.world.level.ChunkPos.pack(75, 0))) {
             runTasks.invoke(server);
             tickCount.setInt(server, tickCount.getInt(server) + 1);
             for (int task = 0; task < 256 && (boolean) pollTask.invoke(server); task++) {}
@@ -181,7 +184,7 @@ public final class RedstoneProbe {
         for (Player viewer : viewers) viewer.setYRot(0);
         String inspect = System.getenv("GLOWBERRY_PROBE_TICK_ORDER");
         try (var trace = Files.newBufferedWriter(Path.of(args[2]))) {
-            for (Layout layout : layouts(Path.of(args[1]))) {
+            for (Layout layout : circuits) {
                 Recorder.layout = layout;
                 int[] bounds = layout.bounds();
                 int width = bounds[2] - bounds[0] + 1;
@@ -225,6 +228,9 @@ public final class RedstoneProbe {
                     trace.write(states.toString());
                     trace.newLine();
                     Recorder.out = trace;
+                    if (layout.name().startsWith("brew_")) {
+                        brewing(world, viewers[0], new BlockPos(bounds[0] + 3, layout.y(), 4), tick);
+                    }
                     moving(world, layout);
                     entities(world, layout);
                     Recorder.out = null;
@@ -287,9 +293,50 @@ public final class RedstoneProbe {
                 var desk = (LecternBlockEntity) world.getBlockEntity(action.min());
                 desk.createMenu(1, player.getInventory(), player).clickMenuButton(player, Integer.parseInt(action.text()));
             }
+            case "reload" -> {
+                var pos = action.min();
+                var saved = world.getBlockEntity(pos).saveWithFullMetadata(world.registryAccess());
+                world.removeBlockEntity(pos);
+                world.setBlockEntity(net.minecraft.world.level.block.entity.BlockEntity.loadStatic(
+                    pos, world.getBlockState(pos), saved, world.registryAccess()));
+            }
             case "cmd" -> server.getCommands().performPrefixedCommand(
                 server.createCommandSourceStack().withSuppressedOutput(), action.text());
             default -> throw new IllegalArgumentException(action.kind());
+        }
+    }
+
+    static void brewing(ServerLevel world, Player viewer, BlockPos pos, int tick) {
+        var stand = world.getBlockEntity(pos);
+        var saved = stand.saveWithoutMetadata(world.registryAccess());
+        var row = new StringBuilder("b");
+        for (var key : List.of("BrewTime", "total_brew_time", "Fuel", "total_fuel")) {
+            row.append(" ").append(saved.getIntOr(key, -1));
+        }
+        var inventory = (net.minecraft.world.Container) stand;
+        for (int i = 0; i < inventory.getContainerSize(); ++i) {
+            var stack = inventory.getItem(i);
+            if (stack.isEmpty()) continue;
+            row.append(" ").append(i).append("=").append(stack.getItem()).append("*").append(stack.getCount());
+            var contents = stack.get(DataComponents.POTION_CONTENTS);
+            if (contents != null && contents.potion().isPresent()) {
+                row.append("/").append(contents.potion().get().unwrapKey().orElseThrow().identifier());
+            }
+        }
+        Recorder.line(row.toString());
+        if (tick == 2) {
+            var menu = ((net.minecraft.world.MenuProvider) stand).createMenu(1, viewer.getInventory(), viewer);
+            for (var item : List.of(Items.DIRT, Items.STONE, Items.GLASS_BOTTLE, Items.SUGAR, Items.BLAZE_POWDER)) {
+                for (int slot = 0; slot < 5; slot++) {
+                    Recorder.line("slot " + item + " " + slot + " " + menu.getSlot(slot).mayPlace(new ItemStack(item)));
+                }
+            }
+            menu.addSlotListener(new net.minecraft.world.inventory.ContainerListener() {
+                public void slotChanged(net.minecraft.world.inventory.AbstractContainerMenu m, int i, ItemStack stack) {}
+                public void dataChanged(net.minecraft.world.inventory.AbstractContainerMenu m, int i, int value) {
+                    Recorder.line("property " + i + " " + value);
+                }
+            });
         }
     }
 
@@ -377,9 +424,9 @@ public final class RedstoneProbe {
             var when = fields[0].split("%");
             int tick = Integer.parseInt(when[0]);
             int period = when.length == 2 ? Integer.parseInt(when[1]) : 0;
-            if (fields[1].equals("use")) {
+            if (fields[1].equals("use") || fields[1].equals("reload")) {
                 var pos = position(fields, 2, layout.y());
-                layout.actions().add(new Action(tick, period, "use", pos, pos, null, null));
+                layout.actions().add(new Action(tick, period, fields[1], pos, pos, null, null));
             } else if (List.of("book", "button", "open", "close").contains(fields[1])) {
                 var pos = position(fields, 2, layout.y());
                 layout.actions().add(new Action(tick, period, fields[1], pos, pos, null, fields[5]));

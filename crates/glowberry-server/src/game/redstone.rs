@@ -195,7 +195,7 @@ impl super::Game {
                 let kind = Thrown::from_item(ammunition.item());
                 let (speed, spread) = match kind {
                     Some(Thrown::Wind) => (1.0, 6.666_666_5),
-                    Some(Thrown::Bottle) => (1.375, 3.0),
+                    Some(Thrown::Bottle | Thrown::Splash | Thrown::Lingering) => (1.375, 3.0),
                     _ => (1.1, 6.0),
                 };
                 if let Some(kind) = kind {

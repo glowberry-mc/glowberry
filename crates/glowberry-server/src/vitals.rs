@@ -52,6 +52,7 @@ pub enum DamageKind {
     Drown,
     InWall,
     Magic,
+    IndirectMagic,
     Wither,
     Thorns,
     /// `/kill`.
@@ -89,6 +90,7 @@ impl DamageKind {
             DamageKind::Drown => "minecraft:drown",
             DamageKind::InWall => "minecraft:in_wall",
             DamageKind::Magic => "minecraft:magic",
+            DamageKind::IndirectMagic => "minecraft:indirect_magic",
             DamageKind::Wither => "minecraft:wither",
             DamageKind::Thorns => "minecraft:thorns",
             DamageKind::GenericKill => "minecraft:generic_kill",
@@ -350,6 +352,7 @@ pub fn death_message_key(kind: DamageKind, fall_distance: f64) -> &'static str {
         DamageKind::Drown => "death.attack.drown",
         DamageKind::InWall => "death.attack.inWall",
         DamageKind::Magic => "death.attack.magic",
+        DamageKind::IndirectMagic => "death.attack.indirectMagic",
         DamageKind::Wither => "death.attack.wither",
         DamageKind::Thorns => "death.attack.thorns",
     }

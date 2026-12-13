@@ -1303,6 +1303,9 @@ pub const ENTITY_TICKS_FROZEN: u8 = 7;
 /// Entity data slot for dropped item stacks on `minecraft:item`.
 pub const ITEM_ENTITY_ITEM: u8 = 8;
 pub const EYE_OF_ENDER_ITEM: u8 = 8;
+pub const CLOUD_RADIUS: u8 = 8;
+pub const CLOUD_WAITING: u8 = 9;
+pub const CLOUD_PARTICLE: u8 = 10;
 pub const THROWN_ITEM: u8 = 8;
 /// Zero for a free hook, otherwise the hooked entity's network id plus one.
 pub const BOBBER_TARGET: u8 = 8;
@@ -1363,6 +1366,7 @@ pub enum EntityData<'a> {
     /// A block state id, as an enderman carries one.
     OptionalBlockState(Option<u32>),
     OptionalUnsignedInt(Option<u32>),
+    EffectParticle(u32),
     EffectParticles(&'a [(i32, Option<u32>)]),
     Pose(EntityPose),
     MainHand(MainHand),
@@ -1451,6 +1455,16 @@ impl Clientbound for SetEntityData<'_> {
                 EntityData::OptionalUnsignedInt(v) => {
                     out.put_varint(19);
                     out.put_varint(v.map_or(0, |n| n as i32 + 1));
+                }
+                EntityData::EffectParticle(colour) => {
+                    out.put_varint(16);
+                    out.put_varint(
+                        glowberry_data::StaticRegistry::get("minecraft:particle_type")
+                            .unwrap()
+                            .id_of("minecraft:entity_effect")
+                            .unwrap() as i32,
+                    );
+                    out.put_u32(colour);
                 }
                 EntityData::EffectParticles(particles) => {
                     out.put_varint(17);

@@ -58,6 +58,7 @@ enum Kind<'a> {
     /// Set, but shaped by the neighbours first, as a builder's block is.
     Place([i32; 3], [i32; 3], BlockState),
     Use([i32; 3]),
+    Reload([i32; 3]),
     Viewer([i32; 3], bool),
     Book([i32; 3], usize),
     Button([i32; 3], i32),
@@ -155,6 +156,7 @@ fn parse(layouts: &str) -> Vec<Layout<'_>> {
             "open" | "close" => {
                 Kind::Viewer([number(2), number(3), number(4)], fields[1] == "open")
             }
+            "reload" => Kind::Reload([number(2), number(3), number(4)]),
             "use" => Kind::Use([number(2), number(3), number(4)]),
             "book" => Kind::Book(
                 [number(2), number(3), number(4)],
@@ -257,10 +259,23 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
         Kind::Button([x, y, z], button) => {
             crate::block::lectern::button(&mut level, BlockPos::new(x, layout.y + y, z), button);
         }
+        Kind::Reload([x, y, z]) => {
+            let pos = BlockPos::new(x, layout.y + y, z);
+            let world = level.world_mut().unwrap();
+            let nbt = world
+                .block_entity(pos)
+                .unwrap()
+                .data
+                .save_nbt(pos, world.game_time());
+            world.set_block_entity(pos, BlockEntityData::from_nbt(Box::new(nbt)));
+        }
         Kind::Items([x, y, z], slot, item, count) => {
             let pos = BlockPos::new(x, layout.y + y, z);
-            let stack = ItemId::from_name(&format!("minecraft:{item}"))
-                .map_or(ItemStack::EMPTY, |item| ItemStack::new(item, count, None));
+            let stack = if item == "air" {
+                ItemStack::EMPTY
+            } else {
+                crate::game::commands::probe_item(item).with_count(count)
+            };
             let name = level.block(pos).block().name();
             let world = level.world_mut().unwrap();
             if let Some(kind) = FurnaceKind::from_id(name) {
@@ -371,6 +386,44 @@ fn drain_trace(out: &mut String, prefix: &str, layout: &Layout<'_>, game: &mut G
     }
 }
 
+fn stand_trace(out: &mut String, prefix: &str, game: &Game, pos: BlockPos, tick: i32) {
+    use crate::{block_entity::brewing, container::BlockEntityStore};
+    let entry = game.world.block_entity(pos).unwrap();
+    let saved = entry.data.save_nbt(pos, game.world.game_time());
+    write!(out, "{prefix}b").unwrap();
+    for key in ["BrewTime", "total_brew_time", "Fuel", "total_fuel"] {
+        write!(out, " {}", saved.int(key).unwrap()).unwrap();
+    }
+    for (i, stack) in entry.as_storage().unwrap().items.iter().enumerate() {
+        if stack.is_empty() {
+            continue;
+        }
+        write!(out, " {i}={}*{}", stack.item().name(), stack.count()).unwrap();
+        if let Some(potion) = crate::potion::name(stack) {
+            write!(out, "/{potion}").unwrap();
+        }
+    }
+    out.push('\n');
+    if tick == 2 {
+        for item in ["dirt", "stone", "glass_bottle", "sugar", "blaze_powder"] {
+            let stack = ItemStack::new(ItemId::from_name(item).unwrap(), 1, None);
+            for slot in 0..5 {
+                writeln!(
+                    out,
+                    "{prefix}slot minecraft:{item} {slot} {}",
+                    brewing::accepts(slot, &stack)
+                )
+                .unwrap();
+            }
+        }
+        for (i, value) in game.world.brewing(pos).unwrap().into_iter().enumerate() {
+            if value != 0 {
+                writeln!(out, "{prefix}property {i} {value}").unwrap();
+            }
+        }
+    }
+}
+
 fn run(layouts: &[Layout<'_>]) -> String {
     let dir =
         TestWorld(std::env::temp_dir().join(format!("glowberry-redstone-{}", Uuid::new_v4())));
@@ -378,6 +431,13 @@ fn run(layouts: &[Layout<'_>]) -> String {
     for x in -RADIUS..=RADIUS {
         for z in -RADIUS..=RADIUS {
             load(&mut game, ChunkPos { x, z });
+        }
+    }
+    if layouts.iter().any(|l| l.name.starts_with("brew_")) {
+        for x in 74..=76 {
+            for z in -1..=1 {
+                load(&mut game, ChunkPos { x, z });
+            }
         }
     }
     game.rng = Rng::seeded(42);
@@ -410,6 +470,10 @@ fn run(layouts: &[Layout<'_>]) -> String {
             game.world.trace = None;
             let snapshot = layout.snapshot(&mut previous, |pos| game.world.block(pos).id().into());
             writeln!(out, "{prefix}={snapshot}").unwrap();
+            if layout.name.starts_with("brew_") {
+                let pos = BlockPos::new(layout.bounds[0] + 3, layout.y, 4);
+                stand_trace(&mut out, &prefix, &game, pos, tick);
+            }
             for line in game.moving_for_trace(&layout.bounds, layout.y, layout.bottom..=layout.top)
             {
                 writeln!(out, "{prefix}{line}").unwrap();
@@ -488,6 +552,7 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
         // Keep container effects in order relative to block writes and events.
         let kind = if (case.starts_with("lectern_") && matches!(kind, "s" | "l" | "p"))
             || ((case.starts_with("shulker_")
+                || case.starts_with("brew_")
                 || matches!(case, "trapped_viewers" | "crafter_slots"))
                 && matches!(kind, "s" | "l" | "e" | "p"))
         {

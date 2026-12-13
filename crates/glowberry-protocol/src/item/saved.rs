@@ -116,6 +116,21 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
         "max_stack_size" | "max_damage" | "repair_cost" | "damage" => {
             Component::Integer(tag.as_int()?)
         }
+        "brewing_fuel" => {
+            use ComponentValue as V;
+            let fuel = tag.as_compound()?;
+            let uses = match fuel.get("uses")? {
+                Tag::Int(n) => [V::Bool(true), V::Int(*n)],
+                tag => [V::Bool(false), V::String(tag.as_str()?.into())],
+            };
+            let speed = match fuel.get("speed_multiplier")? {
+                Tag::Float(n) => [V::Bool(true), V::Float(n.to_bits())],
+                tag => [V::Bool(false), V::String(tag.as_str()?.into())],
+            };
+            Component::Other(V::Record(
+                [V::Record(uses.into()), V::Record(speed.into())].into(),
+            ))
+        }
         "compostable" => {
             use ComponentValue::{Bool, Int, Record, String};
             let layers = tag.as_compound()?.get("layers")?;

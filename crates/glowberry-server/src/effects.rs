@@ -56,6 +56,54 @@ impl Effect {
         }
     }
 
+    pub fn colour(&self) -> Option<i32> {
+        if self.flags & PARTICLES == 0 {
+            return None;
+        }
+        Some(match self.id.name() {
+            "minecraft:freezing" => 0x9eeeee,
+            "minecraft:absorption" => 0x2552a5,
+            "minecraft:bad_omen" => 0x0b6138,
+            "minecraft:blindness" => 0x1f1f23,
+            "minecraft:breath_of_the_nautilus" => 0x00ffee,
+            "minecraft:conduit_power" => 0x1dc2d1,
+            "minecraft:darkness" => 0x292721,
+            "minecraft:dolphins_grace" => 0x88a3be,
+            "minecraft:fire_resistance" => 0xff9900,
+            "minecraft:glowing" => 0x94a061,
+            "minecraft:haste" => 0xd9c043,
+            "minecraft:health_boost" => 0xf87d23,
+            "minecraft:hero_of_the_village" => 0x44ff44,
+            "minecraft:hunger" => 0x587653,
+            "minecraft:infested" => 0x8c9b8c,
+            "minecraft:instant_damage" => 0xa9656a,
+            "minecraft:instant_health" => 0xf82423,
+            "minecraft:invisibility" => 0xf6f6f6,
+            "minecraft:jump_boost" => 0xfdff84,
+            "minecraft:levitation" => 0xceffff,
+            "minecraft:luck" => 0x59c106,
+            "minecraft:mining_fatigue" => 0x4a4217,
+            "minecraft:nausea" => 0x551d4a,
+            "minecraft:night_vision" => 0xc2ff66,
+            "minecraft:oozing" => 0x99ffa3,
+            "minecraft:poison" => 0x87a363,
+            "minecraft:regeneration" => 0xcd5cab,
+            "minecraft:resistance" => 0x9146f0,
+            "minecraft:saturation" => 0xf82423,
+            "minecraft:slow_falling" => 0xf3cfb9,
+            "minecraft:slowness" => 0x8bafe0,
+            "minecraft:speed" => 0x33ebff,
+            "minecraft:strength" => 0xffc700,
+            "minecraft:unluck" => 0xc0a44d,
+            "minecraft:water_breathing" => 0x98dac0,
+            "minecraft:weakness" => 0x484d48,
+            "minecraft:weaving" => 0x78695a,
+            "minecraft:wind_charged" => 0xbdc9ff,
+            "minecraft:wither" => 0x736156,
+            _ => return None,
+        })
+    }
+
     pub fn packet(&self, entity_id: i32, blend: bool) -> UpdateMobEffect {
         UpdateMobEffect {
             entity_id,
@@ -112,7 +160,7 @@ impl Effect {
         }
     }
 
-    fn from_nbt(id: EffectId, nbt: &Compound) -> Self {
+    pub(crate) fn from_nbt(id: EffectId, nbt: &Compound) -> Self {
         let particles = nbt.bool("show_particles").unwrap_or(true);
         let icon = nbt.bool("show_icon").unwrap_or(particles);
         Self {
@@ -316,45 +364,7 @@ impl Effects {
                     | "minecraft:trial_omen") => {
                         return Some((registry.id_of(name)? as i32, None));
                     }
-                    "minecraft:absorption" => 0x2552a5,
-                    "minecraft:bad_omen" => 0x0b6138,
-                    "minecraft:blindness" => 0x1f1f23,
-                    "minecraft:breath_of_the_nautilus" => 0x00ffee,
-                    "minecraft:conduit_power" => 0x1dc2d1,
-                    "minecraft:darkness" => 0x292721,
-                    "minecraft:dolphins_grace" => 0x88a3be,
-                    "minecraft:fire_resistance" => 0xff9900,
-                    "minecraft:glowing" => 0x94a061,
-                    "minecraft:haste" => 0xd9c043,
-                    "minecraft:health_boost" => 0xf87d23,
-                    "minecraft:hero_of_the_village" => 0x44ff44,
-                    "minecraft:hunger" => 0x587653,
-                    "minecraft:infested" => 0x8c9b8c,
-                    "minecraft:instant_damage" => 0xa9656a,
-                    "minecraft:instant_health" => 0xf82423,
-                    "minecraft:invisibility" => 0xf6f6f6,
-                    "minecraft:jump_boost" => 0xfdff84,
-                    "minecraft:levitation" => 0xceffff,
-                    "minecraft:luck" => 0x59c106,
-                    "minecraft:mining_fatigue" => 0x4a4217,
-                    "minecraft:nausea" => 0x551d4a,
-                    "minecraft:night_vision" => 0xc2ff66,
-                    "minecraft:oozing" => 0x99ffa3,
-                    "minecraft:poison" => 0x87a363,
-                    "minecraft:regeneration" => 0xcd5cab,
-                    "minecraft:resistance" => 0x9146f0,
-                    "minecraft:saturation" => 0xf82423,
-                    "minecraft:slow_falling" => 0xf3cfb9,
-                    "minecraft:slowness" => 0x8bafe0,
-                    "minecraft:speed" => 0x33ebff,
-                    "minecraft:strength" => 0xffc700,
-                    "minecraft:unluck" => 0xc0a44d,
-                    "minecraft:water_breathing" => 0x98dac0,
-                    "minecraft:weakness" => 0x484d48,
-                    "minecraft:weaving" => 0x78695a,
-                    "minecraft:wind_charged" => 0xbdc9ff,
-                    "minecraft:wither" => 0x736156,
-                    _ => return None,
+                    _ => effect.colour()? as u32,
                 };
                 let alpha = if effect.flags & AMBIENT == 0 { 255 } else { 38 };
                 Some((entity_effect, Some((alpha << 24) | colour)))
