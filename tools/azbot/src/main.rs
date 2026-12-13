@@ -15,6 +15,7 @@
 //! With `--farm` it tills and waters a plot, grows wheat and composts seeds.
 //! With `--trees` it grows an oak, a 2x2 spruce and a huge crimson fungus.
 //! With `--spread` it grows grass and falls through a tilting dripleaf.
+//! With `--storm` it checks lightning, snow, ice and dimension weather.
 //! With `--fire` it checks spreading fire, rain, eternal fire and lava ignition.
 //! With `--natural` it checks seagrass, dry coral, budding amethyst and dripstone.
 //! With `--growth` it grows a pumpkin and picks sweet and glow berries.
@@ -89,6 +90,7 @@ mod slime;
 mod spawning;
 mod spider;
 mod storage;
+mod storm;
 mod strider;
 mod suffocate;
 mod throw;
@@ -149,6 +151,7 @@ async fn main() -> AppExit {
             "--breed" => state.breed = true,
             "--path" => state.path = true,
             "--zombie" => state.zombie = true,
+            "--storm" => state.storm = true,
             "--creeper" => state.creeper = true,
             "--skeleton" => state.skeleton = true,
             "--workstations" => state.workstations = Some(Default::default()),
@@ -221,6 +224,7 @@ pub struct State {
     breed: bool,
     path: bool,
     zombie: bool,
+    storm: bool,
     creeper: bool,
     skeleton: bool,
     workstations: Option<workstations::Stairs>,
@@ -308,6 +312,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.path {
         return path(bot, event).await;
+    }
+    if state.storm {
+        return storm::handle(bot, event).await;
     }
     if state.creeper {
         return creeper::handle(bot, event).await;

@@ -792,13 +792,23 @@ impl World {
         true
     }
 
-    /// Whether it is raining in this dimension. Only the overworld has weather.
+    /// The target weather. The visible levels take time to reach it.
     pub fn is_raining(&self) -> bool {
         self.dimension == Dimension::Overworld && self.state().weather.raining
     }
 
+    #[cfg(test)]
     pub fn is_thundering(&self) -> bool {
         self.dimension == Dimension::Overworld && self.state().weather.thundering
+    }
+
+    /// Rain reaches the ground when the client starts drawing it.
+    pub fn rain_falling(&self) -> bool {
+        self.rain_level() > 0.2
+    }
+
+    pub fn storm_active(&self) -> bool {
+        self.rain_level() * self.thunder_level() > 0.9
     }
 
     pub fn packs(&self) -> &crate::packs::Packs {
@@ -827,21 +837,14 @@ impl World {
         rain_time: i32,
         raining: bool,
         thundering: bool,
-    ) -> TimeWeatherStep {
+    ) {
         let weather = &mut self.state_mut().weather;
-        let was_raining = weather.raining;
         weather.clear_weather_time = clear_time;
         weather.rain_time = rain_time;
         weather.thunder_time = rain_time;
         weather.raining = raining;
         weather.thundering = thundering;
         self.save_file(LevelFile::Weather(self.state().weather.clone()));
-        TimeWeatherStep {
-            sync_time: false,
-            raining_changed: (was_raining != raining).then_some(raining),
-            rain_level: None,
-            thunder_level: None,
-        }
     }
 
     /// Advances the overworld day/night clock and weather cycle by one tick.
@@ -854,7 +857,6 @@ impl World {
         }
 
         let weather = &mut state.weather;
-        let was_raining = weather.raining;
         if state.game_rules.advance_weather() {
             if weather.clear_weather_time > 0 {
                 weather.clear_weather_time -= 1;
@@ -898,7 +900,8 @@ impl World {
 
         TimeWeatherStep {
             sync_time: time % 20 == 0,
-            raining_changed: (was_raining != weather.raining).then_some(weather.raining),
+            raining_changed: ((prev_rain > 0.2) != (state.rain_level > 0.2))
+                .then_some(state.rain_level > 0.2),
             rain_level: (state.rain_level != prev_rain).then_some(state.rain_level),
             thunder_level: (state.thunder_level != prev_thunder).then_some(state.thunder_level),
         }
@@ -1371,12 +1374,19 @@ impl World {
     /// The precipitation at the surface, based on the biome above the block
     /// and its temperature at the block being rained or snowed on.
     pub fn precipitation_at_surface(&self, pos: BlockPos) -> Option<crate::block::Precipitation> {
+        self.precipitation_in(pos, self.biome([pos.x, pos.y + 1, pos.z]))
+    }
+
+    pub fn precipitation_at(&self, pos: BlockPos) -> Option<crate::block::Precipitation> {
+        self.precipitation_in(pos, self.biome([pos.x, pos.y, pos.z]))
+    }
+
+    fn precipitation_in(&self, pos: BlockPos, biome: u16) -> Option<crate::block::Precipitation> {
         use crate::block::Precipitation;
         use glowberry_terrain::Temperature;
         static FLAT_TEMPERATURE: std::sync::LazyLock<Temperature> =
             std::sync::LazyLock::new(Temperature::new);
         let at = [pos.x, pos.y, pos.z];
-        let biome = self.biome([pos.x, pos.y + 1, pos.z]);
         let climate = glowberry_data::BiomeClimate::get(biome)?;
         if !climate.precipitation {
             return None;
@@ -1394,7 +1404,7 @@ impl World {
     }
 
     pub fn rains_at(&self, pos: BlockPos) -> bool {
-        self.is_raining()
+        self.rain_falling()
             && self.sees_sky(pos)
             && self
                 .chunks
@@ -1443,6 +1453,10 @@ impl World {
 
     /// Regional difficulty's equipment and loot-pickup factor.
     pub(crate) fn spawn_equipment_factor(&self, pos: ChunkPos) -> f32 {
+        ((self.regional_difficulty(pos) - 2.0) * 0.5).clamp(0.0, 1.0)
+    }
+
+    pub(crate) fn regional_difficulty(&self, pos: ChunkPos) -> f32 {
         let difficulty = self.difficulty();
         let days = self.day_time();
         let age_bonus = ((days as f32 - 72_000.0) / 1_440_000.0).clamp(0.0, 1.0) * 0.25;
@@ -1459,8 +1473,7 @@ impl World {
         } else {
             local
         };
-        let regional = f32::from(difficulty as u8) * (0.75 + age_bonus + local);
-        ((regional - 2.0) * 0.5).clamp(0.0, 1.0)
+        f32::from(difficulty as u8) * (0.75 + age_bonus + local)
     }
 
     pub fn local_brightness(&self, pos: BlockPos, sky_darken: u8) -> u8 {
@@ -2213,6 +2226,9 @@ mod tests {
             let pos = BlockPos::new(8, 80, 8);
             let soil = block::FARMLAND.with(MOISTURE, 1).unwrap();
             world.set_weather(0, 1200, true, false);
+            for _ in 0..20 {
+                world.step_time_and_weather();
+            }
             world.set_block(pos, soil);
             world.light.chunk_loaded(0, 0);
             world.tick();

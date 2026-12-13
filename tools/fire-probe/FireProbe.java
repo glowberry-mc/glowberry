@@ -364,6 +364,279 @@ public final class FireProbe {
         server.saveEverything(true, true, true);
     }
 
+    static void surface(String biome, boolean rain, int limit) throws Exception {
+        plot("surface", Difficulty.NORMAL, rain, biome, 0);
+        world.getGameRules().set(GameRules.MAX_SNOW_ACCUMULATION_HEIGHT, limit, world.getServer());
+        out.println("limit " + limit);
+        for (int x = -5; x <= 5; x++) put(P.east(x).below(), Blocks.GRASS_BLOCK);
+        put(P.west(5), Blocks.SHORT_GRASS);
+        put(P.west(4), Blocks.DANDELION);
+        put(P.west(3), Blocks.FERN);
+        put(P.west(2).below(), Blocks.WATER);
+        put(P.west().below(), Blocks.WATER.defaultBlockState().setValue(BlockStateProperties.LEVEL, 1));
+        put(P.east().above(2), Blocks.GLASS);
+        put(P.east(2).below(), Blocks.ICE);
+        put(P.east(3), Blocks.SNOW);
+        put(P.east(5).below(), Blocks.WATER);
+        put(P.east(5).south(), Blocks.GLOWSTONE);
+        put(P.north(3).below(), Blocks.WATER);
+        for (var d : Direction.Plane.HORIZONTAL) put(P.north(3).below().relative(d), Blocks.WATER);
+        settleSky();
+        out.println("columns");
+        recording = true;
+        for (tick = 1; tick <= 10; tick++) {
+            world.getRandom().setSeed(42 + tick);
+            for (int x = -5; x <= 5; x++) world.tickPrecipitation(P.east(x));
+            world.tickPrecipitation(P.north(3));
+        }
+        recording = false;
+        put(P, Blocks.ICE);
+        put(P.west(5), Blocks.SNOW);
+        put(P.south(), Blocks.GLOWSTONE);
+        put(P.west(5).south(), Blocks.GLOWSTONE);
+        settleSky();
+        out.println("melt");
+        recording = true;
+        for (var pos : List.of(P, P.west(5))) world.getBlockState(pos).randomTick(world, pos, world.getRandom());
+        recording = false;
+    }
+
+    static Block named(String id) {
+        return BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.withDefaultNamespace(id));
+    }
+
+    static void targets() throws Exception {
+        plot("targets", Difficulty.HARD, true, "plains", 0);
+        var select = ServerLevel.class.getDeclaredMethod("findLightningTargetAround", BlockPos.class);
+        select.setAccessible(true);
+        for (int x = -4; x <= 4; x++) put(P.east(x).below(), Blocks.STONE);
+        for (int pass = 0; pass < 4; pass++) {
+            if (pass == 1) {
+                for (int x : new int[]{-2, 2}) {
+                    var cow = EntityTypes.COW.create(world, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+                    cow.setPos(Vec3.atBottomCenterOf(P.east(x)));
+                    world.addFreshEntity(cow);
+                    out.println("cow " + at(cow.blockPosition()));
+                }
+            }
+            if (pass == 2) {
+                put(P.east(4), named("lightning_rod"));
+                put(P.west(3), named("waxed_lightning_rod"));
+            }
+            if (pass == 3) put(P.west(3).above(2), Blocks.STONE);
+            var poll = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
+            poll.setAccessible(true);
+            for (int tasks = 0; tasks < 256 && (boolean) poll.invoke(world.getServer()); tasks++) {}
+            settleSky();
+            for (int x = -4; x <= 4; x++) {
+                int seed = 42 + x * 100003;
+                world.getRandom().setSeed(seed);
+                var hit = (BlockPos) select.invoke(world, P.east(x));
+                out.println("target " + seed + " " + x + " " + at(hit));
+            }
+        }
+        clearMobs();
+    }
+
+    static void clearMobs() {
+        world.getEntitiesOfClass(net.minecraft.world.entity.Mob.class, new AABB(P).inflate(30)).forEach(Entity::discard);
+    }
+
+    static void bolt(boolean visual, Difficulty difficulty) throws Exception {
+        plot("strike", difficulty, false, "plains", -1);
+        put(P.below(2), Blocks.STONE);
+        put(P.below(3), Blocks.REDSTONE_LAMP);
+        put(P.below(), named("lightning_rod"));
+        put(P.east().below(), Blocks.REDSTONE_LAMP);
+        for (var type : List.of(EntityTypes.CREEPER, EntityTypes.PIG, EntityTypes.VILLAGER, EntityTypes.MOOSHROOM, EntityTypes.COW)) {
+            var mob = type.create(world, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+            if (mob == null && difficulty == Difficulty.PEACEFUL) continue;
+            mob.setPos(Vec3.atBottomCenterOf(P));
+            world.addFreshEntity(mob);
+        }
+        var bolt = new LightningBolt(EntityTypes.LIGHTNING_BOLT, world);
+        bolt.setVisualOnly(visual);
+        bolt.setPos(Vec3.atBottomCenterOf(P));
+        bolt.getRandom().setSeed(3);
+        out.println("strike " + visual);
+        recording = true;
+        for (tick = 0; tick < 2; tick++) {
+            bolt.tick();
+            for (var mob : world.getEntitiesOfClass(net.minecraft.world.entity.Mob.class, new AABB(P).inflate(4))) {
+                String detail = mob instanceof net.minecraft.world.entity.monster.Creeper c ? "" + c.isPowered()
+                    : mob instanceof net.minecraft.world.entity.animal.cow.MushroomCow m ? m.getVariant().getSerializedName() : "-";
+                out.println(tick + " mob " + BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).getPath()
+                    + " " + mob.getHealth() + " " + detail + " " + mob.getRemainingFireTicks());
+            }
+            out.println(tick + " hits " + bolt.getHitEntities().count() + " " + bolt.getBlocksSetOnFire());
+        }
+        recording = false;
+        advance(14, false);
+        clearMobs();
+    }
+
+    // Reset every snowy cell after a chunk pass. The changed-cell count
+    // includes collisions between samples and excludes all unrelated ticks.
+    static void sampling() throws Exception {
+        plot("sampling", Difficulty.NORMAL, true, "snowy_plains", 0);
+        var server = world.getServer();
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+            "fillbiome 0 172 0 15 195 15 minecraft:snowy_plains");
+        var chunk = world.getChunk(0, 0);
+        var floor = BlockPos.betweenClosed(0, 179, 0, 15, 179, 15);
+        for (var pos : floor) world.setBlock(pos, Blocks.STONE.defaultBlockState(), Block.UPDATE_KNOWN_SHAPE);
+        settleSky();
+        int trials = 2048;
+        for (int speed : new int[]{0, 3, 48, 96}) {
+            world.getRandom().setSeed(42);
+            int snow = 0;
+            for (int i = 0; i < trials; i++) {
+                world.tickChunk(chunk, speed);
+                for (var pos : floor) {
+                    if (!world.getBlockState(pos.above()).is(Blocks.SNOW)) continue;
+                    snow++;
+                    world.setBlock(pos.above(), Blocks.AIR.defaultBlockState(), Block.UPDATE_KNOWN_SHAPE);
+                }
+            }
+            out.println("sample " + trials + " " + speed + " " + snow);
+        }
+    }
+
+    static void traps() throws Exception {
+        plot("traps", Difficulty.HARD, true, "plains", 0);
+        var server = world.getServer();
+        var chunk = world.getChunk(0, 0);
+        world.setThunderLevel(1);
+        world.getGameRules().set(GameRules.SPAWN_MOBS, true, server);
+        for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++)
+            world.setBlock(new BlockPos(x, 179, z), Blocks.STONE.defaultBlockState(), Block.UPDATE_KNOWN_SHAPE);
+        settleSky();
+        var area = new AABB(P).inflate(40);
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+            "fillbiome 0 172 0 15 195 15 minecraft:plains");
+        world.getRandom().setSeed(42);
+        int samples = 120000000;
+        for (int n = 0; n < samples; n++) world.tickThunder(chunk);
+        var strikes = world.getEntitiesOfClass(LightningBolt.class, area);
+        var horses = world.getEntitiesOfClass(net.minecraft.world.entity.animal.equine.SkeletonHorse.class, area);
+        out.println("trials " + samples + " " + strikes.size() + " " + horses.size()
+            + " " + world.getCurrentDifficultyAt(P).getEffectiveDifficulty());
+        strikes.forEach(Entity::discard);
+        clearMobs();
+        var horse = new net.minecraft.world.entity.animal.equine.SkeletonHorse(EntityTypes.SKELETON_HORSE, world);
+        horse.setPos(Vec3.atBottomCenterOf(P));
+        horse.setTrap(true);
+        world.addFreshEntity(horse);
+        var visitor = player();
+        visitor.setPos(Vec3.atBottomCenterOf(P.west(12)));
+        for (int t = 0; t < 20; t++) {
+            if (t == 10) visitor.setPos(Vec3.atBottomCenterOf(P.west(8)));
+            horse.tick();
+            out.println("trap " + t + " " + horse.isTrap() + " "
+                + world.getEntitiesOfClass(net.minecraft.world.entity.animal.equine.SkeletonHorse.class, area).size()
+                + " " + world.getEntitiesOfClass(net.minecraft.world.entity.monster.skeleton.Skeleton.class, area).stream()
+                    .filter(Entity::isPassenger).count()
+                + " " + world.getEntitiesOfClass(LightningBolt.class, area).size());
+        }
+        world.removePlayerImmediately(visitor, Entity.RemovalReason.DISCARDED);
+        clearMobs();
+    }
+
+    static boolean earned(ServerPlayer player, String id) {
+        var key = net.minecraft.resources.Identifier.withDefaultNamespace("adventure/" + id);
+        var entry = world.getServer().getAdvancements().get(key);
+        return player.getAdvancements().getOrStartProgress(entry).isDone();
+    }
+
+    static void criteria(ServerPlayer player) throws Exception {
+        plot("criteria", Difficulty.NORMAL, false, "plains", 0);
+        var server = world.getServer();
+        player.setPos(Vec3.atBottomCenterOf(P.west(12)));
+        for (boolean direct : new boolean[]{false, true}) {
+            var villager = EntityTypes.VILLAGER.create(world, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+            villager.setPos(Vec3.atBottomCenterOf(direct ? P : P.east(6)));
+            world.addFreshEntity(villager);
+            var bolt = new LightningBolt(EntityTypes.LIGHTNING_BOLT, world);
+            bolt.setPos(Vec3.atBottomCenterOf(P));
+            if (direct) bolt.setCause(player);
+            for (int i = 0; !bolt.isRemoved() && i < 100; i++) bolt.tick();
+            out.println("earned " + direct + " " + earned(player, "lightning_rod_with_villager_no_fire")
+                + " " + earned(player, "very_very_frightening"));
+            clearMobs();
+        }
+        put(P.below(), named("lightning_rod"));
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+            "summon lightning_bolt 17 180 8 {visual:1b}");
+        for (var bolt : world.getEntitiesOfClass(LightningBolt.class, new AABB(P).inflate(6))) {
+            bolt.tick();
+            out.println("summoned " + at(bolt.blockPosition()) + " " + world.getBlockState(P.below()).getValue(BlockStateProperties.POWERED));
+            bolt.discard();
+        }
+    }
+
+    static void packets() throws Exception {
+        out.println("plot weather overworld 2 false plains 0");
+        var server = world.getServer();
+        var recorder = new Connection(PacketFlow.SERVERBOUND) {
+            @Override public <T extends net.minecraft.network.PacketListener> void setupInboundProtocol(
+                net.minecraft.network.ProtocolInfo<T> protocol, T listener) {}
+            @Override public void send(net.minecraft.network.protocol.Packet<?> packet,
+                    io.netty.channel.ChannelFutureListener listener, boolean flush) {
+                if (!(packet instanceof net.minecraft.network.protocol.game.ClientboundGameEventPacket event)) return;
+                var type = event.getEvent();
+                String name = type == event.START_RAINING ? "start" : type == event.STOP_RAINING ? "stop"
+                    : type == event.RAIN_LEVEL_CHANGE ? "rain" : type == event.THUNDER_LEVEL_CHANGE ? "thunder" : null;
+                if (name != null) out.println(tick + " " + name + " " + Float.floatToIntBits(event.getParam()));
+            }
+        };
+        var profile = new GameProfile(new UUID(0, 80), "Storm");
+        var player = new ServerPlayer(server, world, profile, ClientInformation.createDefault());
+        world.setRainLevel(0);
+        world.setThunderLevel(0);
+        var weather = world.getWeatherData();
+        weather.setClearWeatherTime(0);
+        weather.setRaining(false);
+        weather.setThundering(false);
+        out.println("packets");
+        server.getPlayerList().placeNewPlayer(recorder, player, CommonListenerCookie.createInitial(profile, false));
+        player.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
+        var cycle = ServerLevel.class.getDeclaredMethod("advanceWeatherCycle");
+        cycle.setAccessible(true);
+        for (tick = 1; tick <= 240; tick++) {
+            if (tick == 1 || tick == 135) {
+                weather.setRaining(tick == 1);
+                weather.setThundering(tick == 1);
+                weather.setThunderTime(6000);
+                weather.setRainTime(6000);
+            }
+            if (tick == 60 || tick == 70 || tick == 111 || tick == 120) {
+                String dimension = tick == 60 ? "the_nether" : tick == 111 ? "the_end" : "overworld";
+                server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                    "execute in minecraft:" + dimension + " run teleport Storm 12 180 8");
+                player.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
+                out.println(tick + " enter " + player.level().dimension().identifier().getPath());
+            }
+            cycle.invoke(world);
+        }
+        criteria(player);
+        player.setPos(Vec3.atBottomCenterOf(P.west(40)));
+    }
+
+    static void storms(GameTestServer server) throws Exception {
+        ready(server.overworld());
+        for (int limit : new int[]{0, 1, 4, 8}) surface("snowy_plains", true, limit);
+        surface("snowy_plains", false, 4);
+        surface("plains", true, 4);
+        surface("taiga", true, 4);
+        targets();
+        bolt(false, Difficulty.NORMAL);
+        bolt(true, Difficulty.NORMAL);
+        bolt(false, Difficulty.PEACEFUL);
+        packets();
+        sampling();
+        traps();
+    }
+
     public static void main(String[] args) {
         try {
             SharedConstants.tryDetectVersion();
@@ -378,6 +651,7 @@ public final class FireProbe {
             try (var stream = Files.newBufferedWriter(Path.of("fire.txt"), StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
                 out = new PrintWriter(stream);
                 if (args[0].equals("plots")) plots(server);
+                else if (args[0].equals("storm")) storms(server);
                 else {
                     ready(server.overworld());
                     if (!world.getBlockState(P).is(Blocks.FIRE)) throw new IllegalStateException("Fire not restored");

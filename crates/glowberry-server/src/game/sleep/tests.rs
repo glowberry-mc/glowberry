@@ -940,6 +940,9 @@ fn dying_far_from_home_resends_the_level_and_other_players() {
     let (_dir, mut game, mut packets) = plot();
     let mut other = join(&mut game);
     game.world.set_weather(0, 1200, true, false);
+    for _ in 0..20 {
+        game.world.step_time_and_weather();
+    }
     for dimension in [Dimension::Overworld, Dimension::Nether] {
         if dimension == Dimension::Nether {
             game.change_dimension(0, dimension, HERE, [0.0; 2], false);

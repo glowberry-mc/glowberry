@@ -66,8 +66,7 @@ fn summon(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), C
         _ => Default::default(),
     };
     let name = if kind == LIGHTNING {
-        let [x, y, z] = pos.map(|v| v.floor() as i32);
-        game.strike(glowberry_protocol::packets::block::BlockPos::new(x, y, z));
+        game.strike(pos, nbt.bool("visual").unwrap_or(false), None);
         Text::translate("entity.minecraft.lightning_bolt", [])
     } else {
         let slot = game.summon(kind, pos, nbt).map_err(|error| {

@@ -239,7 +239,12 @@ impl Game {
         true
     }
 
-    pub(super) fn convert_mob(&mut self, slot: Slot, kind: &str, nausea: bool) -> ([f64; 3], bool) {
+    pub(in crate::game) fn convert_mob(
+        &mut self,
+        slot: Slot,
+        kind: &str,
+        nausea: bool,
+    ) -> ([f64; 3], bool) {
         let registry = self.world.mob_registry();
         let ty = registry
             .get(EntityTypeId::from_name(kind).unwrap())
@@ -301,6 +306,14 @@ impl Game {
         } else if mob.type_id.name() == frostbite::NAME && frostbite::picks_up_loot(mob) {
             std::sync::Arc::make_mut(replacement.extra.get_or_insert_with(Default::default))
                 .insert("CanPickUpLoot", true);
+        }
+        if matches!(mob.type_id.name(), "minecraft:pig" | "minecraft:villager") {
+            replacement.no_ai = mob.no_ai;
+            std::sync::Arc::make_mut(replacement.extra.get_or_insert_with(Default::default))
+                .insert("PersistenceRequired", true);
+        }
+        if mob.type_id.name() == "minecraft:pig" && kind == ZOMBIFIED {
+            crate::entity::mob::nether::equip_zombified(&mut replacement);
         }
         let (source, silent) = (mob.pos, mob.flags.silent());
         mob.health = 0.0;

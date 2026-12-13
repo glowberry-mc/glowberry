@@ -897,6 +897,69 @@ impl Clientbound for AddEntity {
     }
 }
 
+/// Announces a completed single-criterion advancement. The server has
+/// no advancement tree yet, so this entry can stand on its own.
+pub struct CompletedAdvancement {
+    pub id: &'static str,
+    pub criterion: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
+    pub icon: glowberry_data::ItemId,
+    pub timestamp_ms: u64,
+}
+
+impl Clientbound for CompletedAdvancement {
+    const ID: i32 = clientbound::UPDATE_ADVANCEMENTS;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_bool(false); // retain previous progress
+        out.put_varint(1);
+        out.put_string(self.id);
+        out.put_bool(false); // no parent
+        out.put_bool(true); // display
+        Text::translate(self.title, []).to_nbt().write_network(out);
+        Text::translate(self.description, [])
+            .to_nbt()
+            .write_network(out);
+        out.put_varint(i32::from(self.icon.0));
+        out.put_varint(1);
+        out.put_varint(0); // no component overrides
+        out.put_varint(0);
+        out.put_varint(0); // task
+        out.put_u32(2); // show toast
+        out.put_varint(1);
+        out.put_varint(1);
+        out.put_string(self.criterion);
+        out.put_bool(true); // sends telemetry
+        out.put_f32(0.0);
+        out.put_f32(0.0);
+        out.put_varint(0); // removals
+        out.put_varint(1);
+        out.put_string(self.id);
+        out.put_varint(1);
+        out.put_string(self.criterion);
+        out.put_bool(true);
+        out.put_u64(self.timestamp_ms);
+        out.put_bool(true);
+    }
+}
+
+pub struct SetPassengers<'a> {
+    pub vehicle: i32,
+    pub passengers: &'a [i32],
+}
+
+impl Clientbound for SetPassengers<'_> {
+    const ID: i32 = clientbound::SET_PASSENGERS;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.vehicle);
+        out.put_varint(self.passengers.len() as i32);
+        for &id in self.passengers {
+            out.put_varint(id);
+        }
+    }
+}
+
 pub struct RemoveEntities<'a>(pub &'a [i32]);
 
 impl Clientbound for RemoveEntities<'_> {

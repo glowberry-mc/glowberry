@@ -1,0 +1,425 @@
+//! Replay the storm plots from tools/fire-probe, including writes and
+//! scheduled ticks in the order in which vanilla observed them.
+use std::fmt::Write;
+
+use glowberry_anvil::{RuleValue, gamerules::find_rule};
+use glowberry_data::{BlockState, block, property::POWERED};
+use glowberry_nbt::Compound;
+use glowberry_protocol::{Clientbound, Reader};
+
+use super::*;
+use crate::{
+    entity::saved::StoredEntity,
+    game::{
+        entity_chunks::tests::join_probe,
+        fire_tests::{drain, plot, step},
+    },
+    net::OutboundReceiver,
+    world::Dimension,
+};
+
+const P: BlockPos = BlockPos::new(15, 180, 8);
+const CHUNK: ChunkPos = ChunkPos { x: 0, z: 0 };
+
+fn surface(game: &mut Game, out: &mut String) {
+    game.world.tick();
+    game.world.trace = Some(Vec::new());
+    for t in 1..=10 {
+        for x in 10..=20 {
+            game.precipitate_column(ChunkPos { x: x >> 4, z: 0 }, (x & 15) as usize, 8);
+        }
+        game.precipitate_column(CHUNK, 15, 5);
+        drain(game, t, out);
+    }
+    game.world.trace = None;
+}
+
+fn strike(game: &mut Game, visual: bool, out: &mut String) {
+    for name in ["creeper", "pig", "villager", "mooshroom", "cow"] {
+        if name == "creeper" && game.world.difficulty() == Difficulty::Peaceful {
+            continue;
+        }
+        game.summon(&format!("minecraft:{name}"), foot(P), Compound::new())
+            .unwrap();
+    }
+    game.world.tick();
+    game.world.trace = Some(Vec::new());
+    game.strike(foot(P), visual, None);
+    game.bolts[0].random = Legacy::new(3);
+    for tick in 0..=1 {
+        game.tick_lightning();
+        drain(game, tick, out);
+        let mut hits = 0;
+        for index in 0..game.entities.len() {
+            let slot = game.entities.at(index);
+            if !slot.is_mob() || game.entities.mob(slot).health <= 0.0 {
+                continue;
+            }
+            let nbt = game.entities.snapshot(slot).unwrap().into_nbt().unwrap();
+            let mob = game.entities.mob(slot);
+            let name = mob.type_id.name().trim_start_matches("minecraft:");
+            let detail = match name {
+                "creeper" => nbt.bool("powered").unwrap().to_string(),
+                "mooshroom" => nbt.str("Type").unwrap().to_owned(),
+                _ => "-".to_owned(),
+            };
+            writeln!(
+                out,
+                "{tick} mob {name} {:?} {detail} {}",
+                mob.health, mob.fire
+            )
+            .unwrap();
+            if game.bolts[0].hit.contains(&mob.id) {
+                hits += 1;
+            }
+        }
+        writeln!(out, "{tick} hits {hits} {}", game.bolts[0].fires).unwrap();
+    }
+    game.bolts.clear();
+}
+
+fn collect_weather(rx: &mut OutboundReceiver, tick: i32, out: &mut String) {
+    while let Ok(body) = rx.try_recv() {
+        let mut reader = Reader::new(&body);
+        if reader.varint().unwrap() != play::GameEvent::ID {
+            continue;
+        }
+        let kind = match reader.u8().unwrap() {
+            1 => "start",
+            2 => "stop",
+            7 => "rain",
+            8 => "thunder",
+            _ => continue,
+        };
+        writeln!(out, "{tick} {kind} {}", reader.f32().unwrap().to_bits()).unwrap();
+    }
+}
+
+fn weather(game: &mut Game, out: &mut String) {
+    let mut rx = join_probe(game, foot(P));
+    let mut current = Dimension::Overworld;
+    for t in 1..=240 {
+        if t == 1 || t == 135 {
+            game.world.set_weather(0, 6000, t == 1, t == 1);
+        }
+        if matches!(t, 60 | 70 | 111 | 120) {
+            let (dest, name) = match t {
+                60 => (Dimension::Nether, "the_nether"),
+                111 => (Dimension::End, "the_end"),
+                _ => (Dimension::Overworld, "overworld"),
+            };
+            game.enter(current);
+            game.change_dimension(0, dest, foot(P), None, false);
+            collect_weather(&mut rx, t, out);
+            writeln!(out, "{t} enter {name}").unwrap();
+            current = dest;
+            game.enter(Dimension::Overworld);
+        }
+        let step = game.world.step_time_and_weather();
+        game.apply_time_weather(step);
+        collect_weather(&mut rx, t, out);
+    }
+}
+
+fn trials(game: &mut Game, fields: &[&str]) {
+    for x in 0..16 {
+        for z in 0..16 {
+            game.world.set_block(BlockPos::new(x, 179, z), block::STONE);
+        }
+    }
+    game.world.tick();
+    game.rng = crate::rng::Rng::seeded(42);
+    let runs = fields[1].parse::<usize>().unwrap();
+    // The two engines use different random streams. Compare the two
+    // counts within five standard deviations of their difference.
+    let compare = |event: &str, actual: usize, recorded: &str| {
+        let expected = recorded.parse::<f64>().unwrap();
+        eprintln!("{event} over {runs} trials, Glowberry {actual}, vanilla {recorded}");
+        assert_eq!(actual == 0, expected == 0., "{event}");
+        assert!(
+            (actual as f64 - expected).abs() <= 5. * (2. * expected).sqrt(),
+            "{actual} vs {expected}"
+        );
+    };
+    if fields[0] == "sample" {
+        let speed = fields[2].parse().unwrap();
+        let mut snow = 0;
+        for _ in 0..runs {
+            game.random_tick_chunk(CHUNK, speed);
+            for x in 0..16 {
+                for z in 0..16 {
+                    let pos = BlockPos::new(x, 180, z);
+                    if game.world.block(pos).block() == block::SNOW.block() {
+                        snow += 1;
+                        game.world.set_block(pos, block::AIR);
+                    }
+                }
+            }
+        }
+        compare("snow-covered cells", snow, fields[3]);
+    } else {
+        assert_eq!(
+            game.world.regional_difficulty(CHUNK),
+            fields[4].parse::<f32>().unwrap()
+        );
+        for _ in 0..runs {
+            game.tick_storm(CHUNK);
+        }
+        compare("strikes", game.bolts.len(), fields[2]);
+        compare("trap horses", game.entities.len(), fields[3]);
+        assert_eq!(
+            game.bolts.iter().filter(|b| b.visual).count(),
+            game.entities.len()
+        );
+        game.bolts.clear();
+        game.entities.remove_where(|_, _| true);
+        join_probe(game, [3.5, 180., 8.5]);
+        game.spawn_trap(foot(P));
+    }
+}
+
+fn replay(input: &str) {
+    let mut lines = input.lines();
+    let header = lines.next().unwrap();
+    let fields = header.split_whitespace().collect::<Vec<_>>();
+    let (_dir, mut game) = plot(Dimension::Overworld, fields[4], -1);
+    game.world.set_difficulty(
+        [
+            Difficulty::Peaceful,
+            Difficulty::Easy,
+            Difficulty::Normal,
+            Difficulty::Hard,
+        ][fields[2].parse::<usize>().unwrap()],
+    );
+    game.world.set_game_rule(
+        find_rule("fire_spread_radius_around_player").unwrap(),
+        RuleValue::Int(fields[5].parse().unwrap()),
+    );
+    game.world
+        .set_weather(0, 6000, fields[3] == "true", fields[0] == "traps");
+    for _ in 0..101 {
+        game.world.step_time_and_weather();
+    }
+    let mut actual = String::new();
+    let mut expected = String::new();
+    for line in lines {
+        let f = line.split_whitespace().collect::<Vec<_>>();
+        let number = |index: usize| f[index].parse::<i32>().unwrap();
+        let pos = || BlockPos::new(number(1), number(2), number(3));
+        match f[0] {
+            "put" => {
+                game.world
+                    .set_block(pos(), BlockState(f[4].parse().unwrap()));
+            }
+            "limit" => {
+                game.world.set_game_rule(
+                    find_rule("max_snow_accumulation_height").unwrap(),
+                    RuleValue::Int(number(1)),
+                );
+            }
+            "columns" => surface(&mut game, &mut actual),
+            "melt" => {
+                game.world.tick();
+                game.world.trace = Some(Vec::new());
+                for at in [P, BlockPos::new(10, 180, 8)] {
+                    step(&mut game, 11, Some(at));
+                    drain(&mut game, 11, &mut actual);
+                }
+            }
+            "cow" => {
+                game.summon("minecraft:cow", foot(pos()), Compound::new())
+                    .unwrap();
+            }
+            "target" => {
+                game.world.tick();
+                game.world.block_random = Legacy::new(f[1].parse().unwrap());
+                let x = 15 + number(2);
+                let y = game
+                    .world
+                    .loaded(ChunkPos { x: x >> 4, z: 0 })
+                    .unwrap()
+                    .height(2, (x & 15) as usize, 8);
+                assert_eq!(
+                    game.lightning_target(BlockPos::new(x, y, 8)),
+                    BlockPos::new(number(3), number(4), number(5)),
+                    "{line}"
+                );
+            }
+            "strike" => strike(&mut game, f[1] == "true", &mut actual),
+            "run" => {
+                for t in 1..=i64::from(number(1)) {
+                    step(&mut game, t, None);
+                    drain(&mut game, t, &mut actual);
+                }
+            }
+            "packets" => weather(&mut game, &mut actual),
+            "earned" => {
+                let direct = f[1] == "true";
+                if !direct {
+                    join_probe(&mut game, [3.5, 180., 8.5]);
+                }
+                let site = if direct { P } else { BlockPos::new(21, 180, 8) };
+                game.summon("minecraft:villager", foot(site), Compound::new())
+                    .unwrap();
+                game.strike(foot(P), false, direct.then_some(game.players[0].entity_id));
+                while !game.bolts.is_empty() {
+                    game.tick_lightning();
+                }
+                let progress = &game.players[0].storm_progress;
+                assert_eq!(
+                    (progress.surge, progress.channelled),
+                    (f[2] == "true", f[3] == "true")
+                );
+                game.entities.remove_where(|_, _| true);
+            }
+            "summoned" => {
+                game.strike([17., 180., 8.], true, None);
+                game.tick_lightning();
+                assert_eq!(block_at(game.bolts[0].position), pos());
+                assert_eq!(
+                    game.world.block(BlockPos::new(15, 179, 8)).get(POWERED),
+                    Some(f[4] == "true")
+                );
+            }
+            "trials" | "sample" => trials(&mut game, &f),
+            "trap" => {
+                let slot = game.entities.at(0);
+                if number(1) == 10 {
+                    game.players[0].position[0] = 7.5;
+                }
+                game.tick_trap(slot);
+                assert_eq!(game.entities.mob(slot).state[0] != 0, f[2] == "true");
+                let count = |name: &str| {
+                    game.entities
+                        .mob_slots()
+                        .filter(|&s| {
+                            let mob = game.entities.mob(s);
+                            mob.type_id.name() == name
+                                && (name == storm::HORSE || mob.data::<storm::Riding>().is_some())
+                        })
+                        .count() as i32
+                };
+                assert_eq!(
+                    [
+                        count(storm::HORSE),
+                        count("minecraft:skeleton"),
+                        game.bolts.len() as i32
+                    ],
+                    [number(3), number(4), number(5)]
+                );
+            }
+            _ if f[0].parse::<i32>().is_ok() => writeln!(expected, "{line}").unwrap(),
+            _ => panic!("unknown trace line {line}"),
+        }
+    }
+    assert_eq!(actual, expected, "{header}");
+    game.shutdown();
+}
+
+#[test]
+fn matches_vanilla_storm_trace() {
+    let Some(path) = std::env::var_os("GLOWBERRY_STORM_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    assert!(trace.starts_with("plot surface ") && trace.contains("trap 19 "));
+    for input in trace.split("plot ").skip(1) {
+        replay(input);
+    }
+}
+
+#[test]
+fn trap_riders_survive_a_save_and_reload_once_each() {
+    let (_dir, mut game) = plot(Dimension::Overworld, "plains", 0);
+    game.world.set_difficulty(Difficulty::Normal);
+    game.spawn_trap(foot(P));
+    game.tick_trap(game.entities.at(0));
+    let records: Vec<_> = (0..game.entities.len())
+        .filter_map(|i| game.entities.snapshot(game.entities.at(i)))
+        .map(|saved| saved.into_nbt().unwrap())
+        .collect();
+    assert_eq!(records.len(), 4);
+    game.entities.remove_where(|_, _| true);
+    for record in records {
+        assert_eq!(record.list("Passengers").unwrap().len(), 1);
+        let StoredEntity::Mob(mut horse) =
+            StoredEntity::read_counting(record, game.world.mob_registry(), &mut Default::default())
+                .unwrap()
+        else {
+            panic!("unexpected passenger tree")
+        };
+        horse.id = game.next_entity_id;
+        game.next_entity_id += 1;
+        game.add_loaded_mob(horse);
+    }
+    assert_eq!(game.entities.len(), 8);
+    for slot in game.entities.mob_slots() {
+        let mob = game.entities.mob(slot);
+        if let Some(rider) = mob.data::<storm::MountedBy>() {
+            let skeleton = game.entities.mob(game.entities.by_id(rider.0).unwrap());
+            assert_eq!(skeleton.data::<storm::Riding>().unwrap().0, mob.id);
+        } else {
+            assert!(mob.data::<storm::Riding>().is_some());
+        }
+    }
+    game.shutdown();
+}
+
+#[test]
+fn only_a_real_strike_hurts_survival_players() {
+    let (_dir, mut game) = plot(Dimension::Overworld, "plains", 0);
+    game.players[0].position = foot(P);
+    game.players[0].spawn_protection = 0;
+    for (mode, visual, health) in [
+        (GameMode::Survival, true, 20.),
+        (GameMode::Spectator, false, 20.),
+        (GameMode::Survival, false, 15.),
+    ] {
+        game.players[0].game_mode = mode;
+        game.strike(foot(P), visual, None);
+        game.tick_lightning();
+        assert_eq!(game.players[0].vitals.health, health);
+        game.bolts.clear();
+    }
+    game.shutdown();
+}
+
+#[test]
+fn a_roof_switches_the_target_from_the_rod_to_an_exposed_cow() {
+    let (_dir, mut game) = plot(Dimension::Overworld, "plains", -1);
+    let rod = BlockPos::new(17, 180, 8);
+    let cow = BlockPos::new(13, 180, 8);
+    game.world.set_block(rod, block::WAXED_LIGHTNING_ROD);
+    game.summon("minecraft:cow", foot(cow), Compound::new())
+        .unwrap();
+    game.world.tick();
+    assert_eq!(game.lightning_target(P), relative(rod, Direction::Up));
+    game.world
+        .set_block(BlockPos::new(17, 182, 8), block::STONE);
+    game.world.tick();
+    assert_eq!(game.lightning_target(P), cow);
+    game.world
+        .set_block(BlockPos::new(13, 182, 8), block::STONE);
+    game.world.tick();
+    assert_eq!(game.lightning_target(P), P);
+    game.shutdown();
+}
+
+#[test]
+fn taiga_has_rain_on_the_flat_surface_and_snow_higher_up() {
+    let (_dir, mut game) = plot(Dimension::Overworld, "taiga", -1);
+    game.world
+        .set_block(BlockPos::new(12, -61, 8), block::STONE);
+    game.world
+        .set_block(BlockPos::new(15, 179, 8), block::STONE);
+    game.world.tick();
+    game.world.set_weather(0, 6000, true, false);
+    for _ in 0..20 {
+        game.world.step_time_and_weather();
+    }
+    game.precipitate_column(CHUNK, 12, 8);
+    game.precipitate_column(CHUNK, 15, 8);
+    assert_eq!(game.world.block(BlockPos::new(12, -60, 8)), block::AIR);
+    assert_eq!(game.world.block(P), block::SNOW);
+    game.shutdown();
+}

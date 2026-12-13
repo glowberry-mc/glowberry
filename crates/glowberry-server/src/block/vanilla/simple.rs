@@ -269,6 +269,14 @@ pub(crate) fn snow_rests_on(below: BlockState) -> bool {
 /// Snow layers stack when placed into each other and melt away (to air,
 /// in creative) without something to rest on.
 pub static SNOW_LAYER: Behaviour = Behaviour {
+    random_tick: |level, pos, _, _| {
+        if level
+            .world()
+            .is_some_and(|world| world.block_light(pos) > 11)
+        {
+            level.clear_block(pos);
+        }
+    },
     placement: |context, block| {
         let existing = context.block(context.pos());
         Some(match existing.get(LAYERS) {

@@ -28,7 +28,7 @@ use crate::{
 
 const P: BlockPos = BlockPos::new(15, 180, 8);
 
-fn plot(dim: Dimension, biome: &str, radius: i32) -> (TestWorld, Game) {
+pub(super) fn plot(dim: Dimension, biome: &str, radius: i32) -> (TestWorld, Game) {
     let dir =
         TestWorld(std::env::temp_dir().join(format!("glowberry-fire-{}", uuid::Uuid::new_v4())));
     let mut game = open_game(&dir.0);
@@ -85,7 +85,7 @@ fn light(game: &mut Game, pos: BlockPos) {
     game.apply_effects(effects);
 }
 
-fn step(game: &mut Game, tick: i64, lava: Option<BlockPos>) {
+pub(super) fn step(game: &mut Game, tick: i64, random_tick: Option<BlockPos>) {
     game.world.tick();
     game.world.block_random = Legacy::new(42 + tick * 100003);
     game.world.begin_block_ticks();
@@ -96,7 +96,7 @@ fn step(game: &mut Game, tick: i64, lava: Option<BlockPos>) {
     let mut level =
         BlockWorld::new(&mut game.world, &game.rules, &mut game.changes).with_entities(&view);
     assert!(level.run_block_ticks().is_none());
-    if let Some(pos) = lava {
+    if let Some(pos) = random_tick {
         let state = level.block(pos);
         assert!(state.data().takes_random_ticks());
         (level.behaviour(state).random_tick)(&mut level, pos, state, &mut game.rng);
@@ -112,7 +112,7 @@ fn step(game: &mut Game, tick: i64, lava: Option<BlockPos>) {
     }
 }
 
-fn drain(game: &mut Game, tick: i64, out: &mut String) {
+pub(super) fn drain(game: &mut Game, tick: i64, out: &mut String) {
     for change in game.world.trace.as_mut().unwrap().drain(..) {
         match change {
             Traced::Set(BlockPos { x, y, z }, state) => {
@@ -202,6 +202,9 @@ fn replay(input: &str) -> (String, String) {
     ][header[2].parse::<usize>().unwrap()];
     game.world.set_difficulty(difficulty);
     game.world.set_weather(0, 6000, header[3] == "true", false);
+    for _ in 0..20 {
+        game.world.step_time_and_weather();
+    }
     let mut expected = String::new();
     let mut actual = String::new();
     for line in lines {
@@ -241,7 +244,7 @@ fn replay(input: &str) -> (String, String) {
                 match fields[0] {
                     "light" => light(&mut game, pos()),
                     "bolt" => {
-                        game.strike(P);
+                        game.strike([15.5, 180.0, 8.5], false, None);
                         game.bolts[0].random = Legacy::new(fields[1].parse().unwrap());
                         game.tick_lightning();
                     }

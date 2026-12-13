@@ -435,8 +435,20 @@ impl Entities {
                 (!eye.expired()).then(|| StoredEntity::Eye(eye.clone()))
             }
             _ => {
-                let mob = self.mob_mut(slot);
-                (mob.health > 0.0).then(|| StoredEntity::Mob(mob.save_snapshot()))
+                use mob::vanilla::storm;
+                let mob = self.mob(slot);
+                if mob.health <= 0.0 || mob.data::<storm::Riding>().is_some() {
+                    return None;
+                }
+                let rider = mob.data::<storm::MountedBy>().and_then(|p| self.by_id(p.0));
+                let mut saved = self.mob_mut(slot).save_snapshot();
+                if let Some(slot) = rider
+                    && self.mob(slot).health > 0.0
+                {
+                    let passenger = self.mob_mut(slot).save_snapshot();
+                    saved.data = Some(Box::new(storm::Passenger(Some(passenger))));
+                }
+                Some(StoredEntity::Mob(saved))
             }
         }
     }

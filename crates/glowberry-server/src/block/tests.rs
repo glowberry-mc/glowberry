@@ -141,7 +141,7 @@ const FAMILY_EXAMPLES: &[(&str, usize, Option<&Behaviour>)] = &[
     ("observer", 0, Some(&redstone::OBSERVER)),
     ("black_shulker_box", 0, Some(&SHULKER_BOX)),
     ("end_rod", 0, Some(&CLICKED_FACE)),
-    ("lightning_rod", 1, Some(&CLICKED_FACE)),
+    ("lightning_rod", 1, Some(&redstone::ROD)),
 ];
 
 /// Check both directions: each block belongs to the expected family, and

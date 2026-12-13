@@ -1,59 +1,188 @@
-//! Fire started by lightning. A strike can set several blocks alight, with
-//! each later flash trying the centre again.
+//! Storms choose an exposed column, then a rod or a living target.
+//! A summoned bolt instead lands at the coordinates the command supplied.
 
 use glowberry_anvil::Difficulty;
-use glowberry_data::EntityTypeId;
+use glowberry_data::{Aabb, EntityTypeId, property::Direction, tags};
 use glowberry_protocol::{
     encode,
-    packets::{block::BlockPos, play},
+    packets::{
+        block::BlockPos,
+        play::{self, GameMode},
+    },
 };
 use glowberry_terrain::random::{Legacy, Rng};
+use smallvec::SmallVec;
 
 use super::{Game, redstone::Present};
 use crate::{
-    block::{BlockWorld, burning_at, flags},
+    block::{BlockWorld, Precipitation, burning_at, flags, relative, strike_rod},
+    entity::{
+        ITEMS, ORBS, Slot, intersects,
+        mob::{
+            block_at, nether,
+            vanilla::{creeper, storm},
+        },
+    },
+    vitals::DamageKind,
     world::chunk::ChunkPos,
 };
+
+mod criteria;
+#[cfg(test)]
+mod tests;
+mod traps;
+pub(super) use criteria::Earned;
 
 pub(super) const NAME: &str = "minecraft:lightning_bolt";
 
 pub(super) struct Bolt {
     id: i32,
-    pos: BlockPos,
+    position: [f64; 3],
     flashes: i32,
     wait: i32,
+    visual: bool,
+    cause: Option<i32>,
+    fires: u8,
+    hit: SmallVec<[i32; 4]>,
     pub(super) random: Legacy,
 }
 
+fn foot(pos: BlockPos) -> [f64; 3] {
+    [
+        f64::from(pos.x) + 0.5,
+        f64::from(pos.y),
+        f64::from(pos.z) + 0.5,
+    ]
+}
+
 impl Game {
-    pub(super) fn strike(&mut self, pos: BlockPos) {
+    pub(super) fn tick_storm(&mut self, chunk: ChunkPos) {
+        if self.rng.below(100_000) != 0 {
+            return;
+        }
+        let offset = self.rng.below(256) as usize;
+        let (x, z) = (offset & 15, offset >> 4);
+        let height = self.world.loaded(chunk).unwrap().height(2, x, z);
+        let column = BlockPos::new(chunk.x * 16 + x as i32, height, chunk.z * 16 + z as i32);
+        let target = self.lightning_target(column);
+        if !self.world.rains_at(target)
+            || self.world.precipitation_at(target) != Some(Precipitation::Rain)
+        {
+            return;
+        }
+        let below = self.world.block(relative(target, Direction::Down));
+        let trap = !tags::block::LIGHTNING_RODS.contains(below.block().0)
+            && self
+                .world
+                .game_rules()
+                .get_bool("minecraft:spawn_mobs", true)
+            && self.rng.next_f32()
+                < self.world.regional_difficulty(ChunkPos::of_block(target)) * 0.01;
+        let pos = foot(target);
+        if trap {
+            self.spawn_trap(pos);
+        }
+        self.strike(pos, trap, None);
+    }
+
+    fn lightning_target(&mut self, column: BlockPos) -> BlockPos {
+        if let Some(rod) = self.nearest_rod(column) {
+            return relative(rod, Direction::Up);
+        }
+        let [x, y, z] = [column.x, column.y, column.z].map(f64::from);
+        let area = Aabb {
+            min: [x - 3., y - 3., z - 3.],
+            max: [x + 3., f64::from(self.world.max_y()) + 3., z + 3.],
+        };
+        let mut candidates = SmallVec::<[BlockPos; 8]>::new();
+        let mut consider = |pos, bounds| {
+            if intersects(&area, &bounds) && self.world.sees_sky(block_at(pos)) {
+                candidates.push(block_at(pos));
+            }
+        };
+        self.entities.visit_sections(&area, |slot| {
+            if slot.is_mob()
+                && let Some(bounds) = self.entities.bounds(slot)
+            {
+                consider(self.entities.mob(slot).pos, bounds);
+            }
+        });
+        for player in &self.players {
+            if player.game_mode != GameMode::Spectator && !player.vitals.is_dead() {
+                consider(player.position, player.hitbox());
+            }
+        }
+        if candidates.is_empty() {
+            column
+        } else {
+            candidates[self
+                .world
+                .block_random
+                .next_int_below(candidates.len() as i32) as usize]
+        }
+    }
+
+    /// Rods are rare and strikes rarer still. Search section palettes on
+    /// demand, so a loaded dimension needs no index of its own.
+    fn nearest_rod(&self, centre: BlockPos) -> Option<BlockPos> {
+        const RADIUS: i32 = 128;
+        let mut nearest = None;
+        let mut best = RADIUS * RADIUS + 1;
+        for cx in (centre.x - RADIUS) >> 4..=(centre.x + RADIUS) >> 4 {
+            for cz in (centre.z - RADIUS) >> 4..=(centre.z + RADIUS) >> 4 {
+                let Some(chunk) = self.world.loaded(ChunkPos { x: cx, z: cz }) else {
+                    continue;
+                };
+                chunk.find_blocks(
+                    centre.y - RADIUS..=centre.y + RADIUS,
+                    |state| tags::block::LIGHTNING_RODS.contains(state.block().0),
+                    |x, y, z| {
+                        if chunk.height(1, x, z) != y + 1 {
+                            return;
+                        }
+                        let x = cx * 16 + x as i32;
+                        let z = cz * 16 + z as i32;
+                        let d =
+                            (centre.x - x).pow(2) + (centre.y - y).pow(2) + (centre.z - z).pow(2);
+                        if d < best {
+                            best = d;
+                            nearest = Some(BlockPos::new(x, y, z));
+                        }
+                    },
+                );
+            }
+        }
+        nearest
+    }
+
+    pub(super) fn strike(&mut self, position: [f64; 3], visual: bool, cause: Option<i32>) {
         let mut random = Legacy::new(self.rng.next_u64() as i64);
         let flashes = 1 + random.next_int_below(3);
         let id = self.next_entity_id;
         self.next_entity_id += 1;
         self.bolts.push(Bolt {
             id,
-            pos,
+            position,
             flashes,
             wait: 2,
             random,
+            visual,
+            cause,
+            fires: 0,
+            hit: SmallVec::new(),
         });
         let packet = encode(&play::AddEntity {
             entity_id: id,
             uuid: crate::host::uuid(),
             kind: i32::from(EntityTypeId::from_name(NAME).unwrap().0),
-            position: [
-                f64::from(pos.x) + 0.5,
-                f64::from(pos.y),
-                f64::from(pos.z) + 0.5,
-            ],
+            position,
             pitch: 0.0,
             yaw: 0.0,
             head_yaw: 0.0,
             data: 0,
             velocity: [0.0; 3],
         });
-        let chunk = ChunkPos::of_block(pos);
+        let chunk = ChunkPos::of_block(block_at(position));
         for player in &self.players {
             if player.chunks.sent.contains(&chunk) {
                 player.send_bytes(packet.clone());
@@ -64,32 +193,164 @@ impl Game {
     pub(super) fn tick_lightning(&mut self) {
         let mut bolts = std::mem::take(&mut self.bolts);
         bolts.retain_mut(|bolt| {
-            if bolt.wait == 2
-                && matches!(
-                    self.world.difficulty(),
-                    Difficulty::Normal | Difficulty::Hard
-                )
-            {
-                self.flash(bolt.pos, Some(&mut bolt.random));
+            let pos = block_at(bolt.position);
+            if bolt.wait == 2 {
+                if !bolt.visual
+                    && matches!(
+                        self.world.difficulty(),
+                        Difficulty::Normal | Difficulty::Hard
+                    )
+                {
+                    bolt.fires += self.flash(pos, Some(&mut bolt.random));
+                }
+                let [x, y, z] = bolt.position;
+                let base = block_at([x, y - 1.0e-6, z]);
+                let state = self.world.block(base);
+                if tags::block::LIGHTNING_RODS.contains(state.block().0) {
+                    let mut level =
+                        BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                    strike_rod(&mut level, base, state);
+                    let effects = level.effects;
+                    self.apply_effects(effects);
+                }
             }
             bolt.wait -= 1;
             if bolt.wait < 0 {
                 if bolt.flashes == 0 {
+                    self.lightning_criteria(bolt);
                     self.broadcast_in(self.dimension(), &play::RemoveEntities(&[bolt.id]));
                     return false;
                 }
                 if -bolt.wait > bolt.random.next_int_below(10) {
                     bolt.wait = 1;
                     bolt.flashes -= 1;
-                    self.flash(bolt.pos, None);
+                    if !bolt.visual {
+                        bolt.fires += self.flash(pos, None);
+                    }
                 }
+            }
+            if !bolt.visual && bolt.wait >= 0 {
+                self.lightning_damage(bolt);
             }
             true
         });
-        self.bolts = bolts;
+        if !bolts.is_empty() {
+            self.bolts = bolts;
+        }
     }
 
-    fn flash(&mut self, pos: BlockPos, scatter: Option<&mut Legacy>) {
+    fn lightning_damage(&mut self, bolt: &mut Bolt) {
+        let [x, y, z] = bolt.position;
+        let area = Aabb {
+            min: [x - 3., y - 3., z - 3.],
+            max: [x + 3., y + 9., z + 3.],
+        };
+        // Take the list before any conversions. A replacement can be hit
+        // on the next tick of the flash, never in place of its predecessor.
+        let mut victims = SmallVec::<[Slot; 8]>::new();
+        self.entities.visit_sections(&area, |slot| {
+            if self
+                .entities
+                .bounds(slot)
+                .is_some_and(|bounds| intersects(&bounds, &area))
+            {
+                victims.push(slot);
+            }
+        });
+        for slot in victims {
+            let id = self.entities.identity(slot).0;
+            let first = !bolt.hit.contains(&id);
+            if first {
+                bolt.hit.push(id);
+            }
+            match slot.pool() {
+                ITEMS => {
+                    let item = self.entities.item_mut(slot);
+                    if !super::cauldrons::item_resists(&item.stack, NAME)
+                        && item.saved.hurt(5.0) == Some(true)
+                    {
+                        item.removed = true;
+                    }
+                }
+                ORBS => {
+                    let orb = self.entities.orb_mut(slot);
+                    if orb.saved.hurt(5.0) == Some(true) {
+                        orb.count = 0;
+                    }
+                }
+                _ if slot.is_mob() => {
+                    if first
+                        && let Some(cause) = bolt.cause
+                        && self.entities.mob(slot).villager().is_some()
+                    {
+                        self.channelled_villager(cause);
+                    }
+                    self.strike_mob(slot, first);
+                }
+                _ => {}
+            }
+        }
+        for i in 0..self.players.len() {
+            let player = &self.players[i];
+            if player.game_mode == GameMode::Spectator
+                || player.vitals.is_dead()
+                || !intersects(&area, &player.hitbox())
+            {
+                continue;
+            }
+            if !bolt.hit.contains(&player.entity_id) {
+                bolt.hit.push(player.entity_id);
+            }
+            if !player.game_mode.is_invulnerable() {
+                let ticks = player.projectile_fire.saturating_add(1);
+                self.set_player_alight(i, ticks);
+                self.hurt(i, DamageKind::Lightning, 5.0);
+            }
+        }
+    }
+
+    fn strike_mob(&mut self, slot: Slot, first: bool) {
+        let peaceful = self.world.difficulty() == Difficulty::Peaceful;
+        let mob = self.entities.mob_mut(slot);
+        match mob.type_id.name() {
+            "minecraft:creeper" => creeper::charge(mob),
+            "minecraft:pig" if !peaceful => {
+                self.convert_mob(slot, nether::ZOMBIFIED, false);
+                return;
+            }
+            "minecraft:villager" if !peaceful => {
+                self.convert_mob(slot, storm::WITCH, false);
+                return;
+            }
+            storm::MOOSHROOM => {
+                if first {
+                    mob.variant ^= 1;
+                    mob.sync.dirty = true;
+                    let pos = mob.pos;
+                    if !mob.flags.silent() {
+                        self.entity_sound("minecraft:entity.mooshroom.convert", pos, 2.0, 1.0);
+                    }
+                }
+                return;
+            }
+            _ => {}
+        }
+        mob.fire = mob.fire.saturating_add(1);
+        if mob.fire == 0 {
+            mob.ignite(160);
+        }
+        mob.sync.dirty = true;
+        self.damage_mob(
+            slot,
+            5.0,
+            DamageKind::Lightning.registry_name(),
+            None,
+            0,
+            false,
+        );
+    }
+
+    fn flash(&mut self, pos: BlockPos, scatter: Option<&mut Legacy>) -> u8 {
         let view = Present {
             entities: &self.entities,
             players: &self.players,
@@ -97,15 +358,16 @@ impl Game {
         let mut level =
             BlockWorld::new(&mut self.world, &self.rules, &mut self.changes).with_entities(&view);
         if !level.can_spread_fire(pos) {
-            return;
+            return 0;
         }
+        let mut fires = 0;
         let mut light = |at| {
             let target = level.block(at);
             if target != glowberry_data::block::VOID_AIR
                 && target.data().is_air()
                 && let Some(state) = burning_at(&level, at)
             {
-                level.set_block(at, state, flags::DEFAULT);
+                fires += u8::from(level.set_block(at, state, flags::DEFAULT));
             }
         };
         light(pos);
@@ -121,5 +383,6 @@ impl Game {
         }
         let effects = level.effects;
         self.apply_effects(effects);
+        fires
     }
 }

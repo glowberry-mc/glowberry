@@ -416,17 +416,8 @@ impl Game {
         player
     }
 
-    /// What a player is told of a dimension as they arrive in it.
-    pub(super) fn send_level_info(&self, player: &Player) {
-        self.send_time(player);
-        let spawn = self.world.spawn();
-        player.send(&play::SetDefaultSpawnPosition {
-            dimension: Dimension::Overworld.id(),
-            pos: BlockPos::new(spawn.pos[0], spawn.pos[1], spawn.pos[2]),
-            yaw: spawn.yaw,
-            pitch: spawn.pitch,
-        });
-        if self.world.is_raining() {
+    pub(super) fn send_weather(&self, player: &Player) {
+        if self.world.rain_falling() {
             player.send(&play::GameEvent {
                 kind: play::GameEventKind::StartRaining,
                 param: 0.0,
@@ -437,9 +428,22 @@ impl Game {
             });
             player.send(&play::GameEvent {
                 kind: play::GameEventKind::ThunderLevelChange,
-                param: self.world.thunder_level(),
+                param: self.world.thunder_level() * self.world.rain_level(),
             });
         }
+    }
+
+    /// What a player is told of a dimension as they arrive in it.
+    pub(super) fn send_level_info(&self, player: &Player) {
+        self.send_time(player);
+        let spawn = self.world.spawn();
+        player.send(&play::SetDefaultSpawnPosition {
+            dimension: Dimension::Overworld.id(),
+            pos: BlockPos::new(spawn.pos[0], spawn.pos[1], spawn.pos[2]),
+            yaw: spawn.yaw,
+            pitch: spawn.pitch,
+        });
+        self.send_weather(player);
         player.send(&play::GameEvent {
             kind: play::GameEventKind::LevelChunksLoadStart,
             param: 0.0,

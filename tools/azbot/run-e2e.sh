@@ -21,7 +21,7 @@ level=flat
 structures=true
 args=("--$mode")
 case "$mode" in
-    sleep|throw|fish) ;;
+    sleep|throw|fish|storm) ;;
     walk-flat) args=() ;;
     walk-seed-42) level=normal; args=() ;;
     nether) level=normal; structures=false ;;
@@ -112,6 +112,25 @@ JSON
         fi
         pid=
     }
+    if [[ $mode == storm ]]; then
+        # Keep the spawn chunk in plains for lightning. Generate the
+        # adjacent snow plot with the same layers in snowy plains.
+        GLOWBERRY_WORLD="$work/world" GLOWBERRY_LEVEL_TYPE=flat GLOWBERRY_SEED=42 \
+            "$server" pregen 0 0 0 0 > pregen.log 2>&1
+        python3 - <<'PYTHON'
+import gzip
+from pathlib import Path
+
+settings = Path("world/data/minecraft/world_gen_settings.dat")
+data = gzip.decompress(settings.read_bytes())
+def string(value):
+    return len(value).to_bytes(2, "big") + value
+
+old = string(b"minecraft:plains")
+assert data.count(old) == 1
+settings.write_bytes(gzip.compress(data.replace(old, string(b"minecraft:snowy_plains"))))
+PYTHON
+    fi
     run_visit "${args[@]}"
     if [[ $mode == storage && $status == 0 ]]; then
         mv server.log first-server.log

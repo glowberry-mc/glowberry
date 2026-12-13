@@ -45,6 +45,7 @@ pub enum DamageKind {
     OnFire,
     Lava,
     BerryBush,
+    Lightning,
     Fireball,
     /// A fireball whose shooter is gone.
     UnattributedFireball,
@@ -81,6 +82,7 @@ impl DamageKind {
             DamageKind::HotFloor => "minecraft:hot_floor",
             DamageKind::OnFire => "minecraft:on_fire",
             DamageKind::Lava => "minecraft:lava",
+            DamageKind::Lightning => "minecraft:lightning_bolt",
             DamageKind::BerryBush => "minecraft:sweet_berry_bush",
             DamageKind::Fireball => "minecraft:fireball",
             DamageKind::UnattributedFireball => "minecraft:unattributed_fireball",
@@ -342,6 +344,7 @@ pub fn death_message_key(kind: DamageKind, fall_distance: f64) -> &'static str {
         DamageKind::OnFire | DamageKind::UnattributedFireball => "death.attack.onFire",
         DamageKind::Fireball => "death.attack.fireball",
         DamageKind::Lava => "death.attack.lava",
+        DamageKind::Lightning => "death.attack.lightningBolt",
         DamageKind::BerryBush => "death.attack.sweetBerryBush",
         DamageKind::GenericKill => "death.attack.genericKill",
         DamageKind::Drown => "death.attack.drown",
