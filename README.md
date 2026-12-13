@@ -13,7 +13,7 @@ Glowberry is early. [Try it in your browser](https://glowberry.dev/demo) or read
 
 ## Quick start
 
-Run a release binary from the directory where you want the server files (Linux needs glibc 2.36 or newer):
+On Linux with glibc 2.36 or newer, use the portable [glowberry-linux-x86-64 package](docs/running.md#linux-packages). Extract the archive and run the server from the directory where you want its files.
 
 ```sh
 GLOWBERRY_EULA=true ./glowberry

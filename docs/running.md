@@ -23,7 +23,16 @@ cargo build --release -p glowberry-server
 
 This builds `target/release/glowberry`. In a checkout, `cargo run --release -p glowberry-server` uses `data/generated` by default. When running the binary directly, set `GLOWBERRY_DATA_DIR="$PWD/data/generated"` to use that directory.
 
-The Release build workflow checks Linux x86_64 builds of `glowberry` and its sibling plugin compiler `glowberry-plugc`. It runs manually and for `v*` tags using a fixed Rust version. It generates vanilla data for the build and keeps both binaries on the runner. The server uses that generated data for built-in tables such as protocol ids, block states, item properties and biome parameter lists.
+The default x86_64 build works on baseline CPUs. No CPU override is needed for datagen or the server.
+
+## Linux packages
+
+The Release build workflow runs on package configuration changes, manual dispatches and `v*` tags. Download an artefact from the workflow run and extract its tar archive to keep both executables together with their permissions intact.
+
+* Choose **glowberry-linux-x86-64** by default. The workflow runs the packaged server and plugin compiler on an emulated Nehalem CPU without AVX2.
+* Choose **glowberry-linux-x86-64-v3** only on machines that support the complete x86-64-v3 level. This includes the v2 features, AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE and OS support for saving AVX registers. On glibc systems, check that the dynamic loader lists `x86-64-v3` as supported when you run `/lib64/ld-linux-x86-64.so.2 --help`.
+
+Both packages include `glowberry` and `glowberry-plugc`. The CPU selection applies to both tools and their target dependencies for that release build only.
 
 ## Why the data step
 
