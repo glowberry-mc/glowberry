@@ -134,7 +134,7 @@ static STAND: ContainerRules = ContainerRules {
         (slot >= 3 || current.is_empty()) && super::brewing::accepts(slot, incoming)
     },
     limit: |slot| if slot < 3 { 1 } else { 99 },
-    can_pull: |_, slot, stack| slot != 3 || stack.item().name() == "minecraft:glass_bottle",
+    can_pull: |_, slot, stack| slot != 3 || stack.item() == glowberry_data::GLASS_BOTTLE,
     ..STORAGE
 };
 static SHULKER: ContainerRules = ContainerRules {

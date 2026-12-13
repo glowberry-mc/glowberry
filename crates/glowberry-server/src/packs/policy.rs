@@ -39,6 +39,11 @@ pub fn verdict(kind: Kind<'_>, namespace: &str, baked: bool) -> Verdict {
     }
 }
 
+/// Warn about a skipped brewing recipe even when it adds a new id.
+pub fn unsupported_recipe(doc: &serde_json::Value) -> bool {
+    doc["type"] == "minecraft:brewing" && !glowberry_data::brewing::supported(doc)
+}
+
 /// Vanilla searches for substrings and checks namespaces and paths
 /// separately. Allow only filters we can prove leave generation alone.
 pub fn refused_filters(filters: &[Filter]) -> usize {

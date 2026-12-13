@@ -1013,3 +1013,10 @@ case brew_fuel 144 144 -1 1 1200 0 1215 8
 0 items 1203 0 4 3 nether_wart 1
 0 items 1203 0 4 4 stick[brewing_fuel={uses:1,speed_multiplier:3.0f}] 2
 6 reload 1203 0 4
+
+case brew_last_tick 160 402 -1 1 1200 0 1215 8
+0 1203 0 4 brewing_stand
+0 items 1203 0 4 0 potion[potion_contents={potion:"minecraft:water"}] 1
+0 items 1203 0 4 3 nether_wart 1
+0 items 1203 0 4 4 blaze_powder 1
+401 items 1203 0 4 3 sugar 1

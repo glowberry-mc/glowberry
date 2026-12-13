@@ -682,3 +682,108 @@ fn crafting_and_workstation_recipes_follow_pack_and_overlay_order() {
     assert_eq!(disabled.read(path).unwrap(), base.as_bytes());
     assert_ne!(enabled.id(), disabled.id());
 }
+
+#[test]
+fn potions_match_vanilla_pack() {
+    use crate::{block_entity::brewing::Progress, potion};
+    use glowberry_bake::{DirSource, LayeredSource};
+    use glowberry_data::{ItemId, StaticRegistry};
+    use glowberry_protocol::item::ItemStack;
+
+    // Each process opens one data image. Give this pack its own, leaving
+    // the other tests on the stock recipes.
+    const CHILD: &str = "GLOWBERRY_TEST_BREWING_PACK";
+    if std::env::var_os(CHILD).is_none() {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(std::thread::current().name().unwrap())
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        return;
+    }
+
+    let server = Server::new("brewing");
+    let recipe = |reagent| {
+        serde_json::json!({
+            "type": "minecraft:brewing",
+            "reagent": {"item": reagent},
+            "input": {"item": ["minecraft:potion", "minecraft:splash_potion"],
+                      "potion_contents": {"potions": ["minecraft:water", "minecraft:awkward"]}},
+            "output": {"id": "minecraft:potion", "components": {
+                "minecraft:potion_contents": {"potion":"minecraft:mundane"},
+                "minecraft:custom_name": "Fizz",
+                "minecraft:potion_duration_scale": 0.5
+            }}
+        })
+        .to_string()
+    };
+    server.pack(
+        "mods/brewing",
+        &[
+            (
+                "data/test/recipe/list.json",
+                &recipe(serde_json::json!(["minecraft:stick", "minecraft:paper"])),
+            ),
+            (
+                "data/test/recipe/tag.json",
+                &recipe(serde_json::json!("#minecraft:planks")),
+            ),
+        ],
+    );
+    let overlay = open(&server.0.join("mods"), &server.0.join("world"), None)
+        .unwrap()
+        .recipes
+        .unwrap();
+    let generated = std::env::var_os("GLOWBERRY_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/generated"));
+    let base = DirSource::new(&generated).unwrap();
+    glowberry_bake::open_memory(&[glowberry_data::IMAGE], &LayeredSource { base, overlay })
+        .unwrap();
+
+    let id = |name| ItemId::from_name(name).unwrap();
+    let potions = StaticRegistry::get("minecraft:potion").unwrap();
+    let trace =
+        std::env::var_os("GLOWBERRY_POTION_TRACE").map(|path| fs::read_to_string(path).unwrap());
+    let mut expected = trace
+        .as_deref()
+        .unwrap_or("pack minecraft:paper Fizz 0.5\npack minecraft:oak_planks Fizz 0.5")
+        .lines()
+        .filter_map(|line| line.strip_prefix("pack "));
+    for _ in 0..2 {
+        let mut row = expected.next().unwrap().split_whitespace();
+        let reagent = row.next().unwrap();
+        let name = row.next().unwrap();
+        let scale = row.next().unwrap().parse::<f32>().unwrap();
+        let mut stand = Progress::default();
+        let mut slots = [
+            potion::water_bottle(),
+            potion::bottle(
+                id("splash_potion"),
+                potions.id_of("minecraft:awkward").unwrap() as u16,
+            ),
+            ItemStack::EMPTY,
+            ItemStack::new(id(reagent), 1, None),
+            ItemStack::new(id("blaze_powder"), 1, None),
+        ];
+        for _ in 0..=400 {
+            stand.tick(&mut slots);
+        }
+        for stack in &slots[..2] {
+            assert_eq!(stack.item(), id("potion"));
+            assert_eq!(potion::name(stack), Some("minecraft:mundane"));
+            let saved = stack.to_nbt(|_| panic!()).unwrap();
+            assert_eq!(
+                saved
+                    .compound("components")
+                    .unwrap()
+                    .str("minecraft:custom_name"),
+                Some(name)
+            );
+            assert_eq!(potion::scale(stack), scale);
+        }
+    }
+    assert!(expected.next().is_none());
+}

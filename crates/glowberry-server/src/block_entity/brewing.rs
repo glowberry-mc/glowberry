@@ -80,6 +80,8 @@ impl Progress {
             change.changed = true;
         }
         let ingredient = slots[REAGENT].item();
+        // The last tick uses whatever reagent is in the stand at that point.
+        let interrupted = self.left > 1 && self.ingredient != ingredient;
         if self.left == 0 {
             if self.fuel > 0 && can_brew(slots) {
                 self.ingredient = ingredient;
@@ -87,14 +89,14 @@ impl Progress {
                 self.total = (400.0 / self.speed).ceil().max(1.0) as i32;
                 self.left = self.total;
             }
-        } else if self.ingredient != ingredient || !can_brew(slots) {
+        } else if interrupted || !can_brew(slots) {
             self.left = 0;
         } else {
             self.left -= 1;
             if self.left == 0 {
                 for bottle in &mut slots[..REAGENT] {
-                    if let Some((item, potion)) = result(bottle, ingredient) {
-                        *bottle = crate::potion::bottle(item, potion);
+                    if let Some(product) = result(bottle, ingredient) {
+                        *bottle = assemble(product);
                     }
                 }
                 let remaining = slots[REAGENT].count() - 1;
@@ -122,7 +124,18 @@ pub struct Tick {
     pub drop: ItemStack,
 }
 
-fn result(bottle: &ItemStack, reagent: ItemId) -> Option<(ItemId, u16)> {
+fn assemble(product: brewing::Product) -> ItemStack {
+    match product {
+        brewing::Product::Bottle(item, potion) => crate::potion::bottle(item, potion),
+        brewing::Product::Stack(bytes) => {
+            let tag = glowberry_nbt::read_network(bytes, glowberry_nbt::Limits::unlimited())
+                .expect("baked brewing stack");
+            ItemStack::from_nbt(tag.as_compound().unwrap()).expect("valid brewing result")
+        }
+    }
+}
+
+fn result(bottle: &ItemStack, reagent: ItemId) -> Option<brewing::Product> {
     brewing::brew(reagent, bottle.item(), crate::potion::base(bottle)?)
 }
 

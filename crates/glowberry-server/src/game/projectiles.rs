@@ -212,7 +212,7 @@ impl Game {
             arrow.life = arrow.life.saturating_add(1);
             arrow.flight_ticks = arrow.flight_ticks.saturating_add(1);
             arrow.removed = arrow.life >= 1200;
-            if arrow.colour >= 0 {
+            if arrow.colour != -1 {
                 arrow.potion_ticks += 1;
                 if arrow.potion_ticks == 600 {
                     let id = arrow.id;

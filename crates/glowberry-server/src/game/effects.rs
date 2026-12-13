@@ -264,7 +264,7 @@ impl Game {
         &mut self,
         target: Living,
         effect: Effect,
-        strength: f32,
+        strength: f64,
         source: super::projectiles::HitSource,
     ) {
         if !effect.instant() {
@@ -277,8 +277,10 @@ impl Game {
             return;
         };
         let scaled = match action {
-            Action::Heal(amount) => Action::Heal((amount * strength).round()),
-            Action::Hurt(kind, amount) => Action::Hurt(kind, (amount * strength).round()),
+            Action::Heal(amount) => Action::Heal((f64::from(amount) * strength).round() as f32),
+            Action::Hurt(kind, amount) => {
+                Action::Hurt(kind, (f64::from(amount) * strength).round() as f32)
+            }
             other => other,
         };
         self.apply_action(target, scaled, source);

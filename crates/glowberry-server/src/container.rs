@@ -1264,10 +1264,16 @@ impl<S: BlockEntityStore> MenuSlots for StorageView<'_, S> {
             move_into(self, &mut moving, n..n + PLAYER_SLOTS, true);
         } else if self.kind == StorageKind::BrewingStand {
             // Blaze powder fits both slots. Fill fuel before offering it as a reagent.
-            if !(move_into(self, &mut moving, 4..5, false)
-                || move_into(self, &mut moving, 3..4, false)
-                || move_into(self, &mut moving, 0..3, false))
-            {
+            let mut accepted = false;
+            for range in [4..5, 3..4, 0..3] {
+                if self.accepts(range.start, &moving) {
+                    accepted = true;
+                    if move_into(self, &mut moving, range, false) {
+                        break;
+                    }
+                }
+            }
+            if !accepted {
                 let range = if slot < n + 27 {
                     n + 27..n + PLAYER_SLOTS
                 } else {
@@ -1338,6 +1344,59 @@ mod tests {
             changed_slots: BTreeMap::new(),
             carried_item: hash(&ItemStack::EMPTY),
         }
+    }
+
+    #[test]
+    fn potions_match_vanilla_shift_clicks() {
+        let Some(path) = std::env::var_os("GLOWBERRY_POTION_TRACE") else {
+            return;
+        };
+        let trace = std::fs::read_to_string(path).unwrap();
+        let mut checked = 0;
+        for line in trace.lines().filter(|line| line.starts_with("shift ")) {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let [_, item, bottles, sugar, fuel, destination] = fields[..] else {
+                panic!("{line}")
+            };
+            let pos = BlockPos::new(8, 80, 8);
+            let mut store = TestStore::default();
+            let mut stand = StorageBlockEntity::new(StorageKind::BrewingStand);
+            if bottles == "true" {
+                stand.items[..3].fill(crate::potion::water_bottle());
+            }
+            if sugar == "true" {
+                stand.items[3] = stack("sugar", 1);
+            }
+            if fuel == "true" {
+                stand.items[4] = stack("blaze_powder", 64);
+            }
+            store.0.insert(pos, stand);
+            let moving = if item == "minecraft:potion" {
+                let potions = glowberry_data::StaticRegistry::get("minecraft:potion").unwrap();
+                crate::potion::bottle(
+                    ItemId::from_name(item).unwrap(),
+                    potions.id_of("minecraft:awkward").unwrap() as u16,
+                )
+            } else {
+                stack(item, 5)
+            };
+            let mut inventory = Inventory::new();
+            inventory.set_slot(9, moving.clone());
+            let mut view = StorageView {
+                primary: pos,
+                kind: StorageKind::BrewingStand,
+                secondary: None,
+                store: &mut store,
+                inventory: &mut inventory,
+            };
+            view.quick_move_slot(5);
+            let slots: Vec<_> = (0..view.len())
+                .filter(|&slot| crate::inventory::same_stack(view.get(slot), &moving))
+                .collect();
+            assert_eq!(slots, [destination.parse::<usize>().unwrap()], "{line}");
+            checked += 1;
+        }
+        assert_eq!(checked, 6);
     }
 
     #[test]

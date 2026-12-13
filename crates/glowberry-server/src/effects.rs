@@ -352,9 +352,6 @@ impl Effects {
     pub fn particles(&self) -> SmallVec<[(i32, Option<u32>); 4]> {
         let registry =
             StaticRegistry::get("minecraft:particle_type").expect("vanilla particle registry");
-        let entity_effect = registry
-            .id_of("minecraft:entity_effect")
-            .expect("effect particle") as i32;
         self.iter()
             .filter(|effect| effect.flags & PARTICLES != 0)
             .filter_map(|effect| {
@@ -367,7 +364,10 @@ impl Effects {
                     _ => effect.colour()? as u32,
                 };
                 let alpha = if effect.flags & AMBIENT == 0 { 255 } else { 38 };
-                Some((entity_effect, Some((alpha << 24) | colour)))
+                Some((
+                    glowberry_data::EFFECT_PARTICLE,
+                    Some((alpha << 24) | colour),
+                ))
             })
             .collect()
     }

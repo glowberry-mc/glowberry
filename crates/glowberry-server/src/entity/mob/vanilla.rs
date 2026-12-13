@@ -68,7 +68,8 @@ pub(crate) mod zombie;
 static PIG: MobType = MobType {
     translation: "entity.minecraft.pig",
     max_health: 10.0,
-    width: 0.9,
+    // The float width matters when a splash duration lands on half a tick.
+    width: 0.9_f32 as f64,
     height: 0.9,
     eye_height: 0.765,
     speed: 0.25,

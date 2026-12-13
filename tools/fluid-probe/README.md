@@ -49,7 +49,8 @@ block ticks from a lake's carved space.
 The same run writes `bottles.txt`. The player tries to fill a glass bottle
 above water, flowing water, lava, a waterlogged slab, seagrass and solid
 blocks, then uses a water bottle on every face. The replay checks the ray
-hit, resulting block and whether the bottle was used.
+hit, resulting block and whether the bottle was used. The last row checks
+an Adventure player filling a glass bottle from a water source.
 
 ```sh
 work="$(mktemp -d)"

@@ -85,6 +85,15 @@ impl StaticRegistry {
     }
 }
 
+/// Built-in effects in application order as (effect id, ticks, amplifier).
+pub fn potion_effects(potion: u16) -> &'static [(u8, u16, u8)] {
+    let i = usize::from(potion);
+    let Some(&[start, end]) = POTION_OFFSETS.get(i..=i + 1) else {
+        return &[];
+    };
+    &POTION_EFFECTS[usize::from(start)..usize::from(end)]
+}
+
 /// A data-driven registry the client receives during configuration.
 #[derive(Debug)]
 pub struct SyncedRegistry {

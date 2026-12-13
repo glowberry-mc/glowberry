@@ -84,11 +84,13 @@ GLOWBERRY_REDSTONE_LAYOUTS="$work/anchor.txt" GLOWBERRY_REDSTONE_TRACE="$work/va
 
 ## Brewing stands
 
-The four `brew_` layouts are part of the full replay above. They record standard and custom fuel
+The five `brew_` layouts are part of the full replay above. They record standard and custom fuel
 use, replacing or removing ingredients, reloading a stand mid-brew, bottles
 in all three slots and the order of hopper and comparator changes. The lower
 hopper takes the lingering potion and then the glass bottle left by dragon
-breath. To record just these layouts, use the commands below.
+breath. Changing the ingredient cancels an unfinished batch, but a swap
+with one tick left finishes the batch with the new ingredient. To record
+just these layouts, use the commands below.
 
 ```sh
 work="$(mktemp -d)"

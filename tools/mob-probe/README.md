@@ -418,9 +418,18 @@ GLOWBERRY_POTION_TRACE="$work/mobs.txt" cargo test -p glowberry-server potions_m
 
 The probe tries every ingredient accepted by the stand menu with every
 base potion in all three kinds of bottle. The replay compares the resulting
-292 recipes, then colour, effects and scaled durations for the potion
-registry. It hits pigs with tipped arrows at three duration scales and
-splashes a blend of swiftness, poison and instant damage at eight distances.
+292 recipes, shift-click destinations and the output components of pack
+recipes using lists and tags. It checks each potion's colour, effects and
+scaled durations, including the colour sent for tipped arrows and the tick
+when a grounded arrow loses its effects.
+
+Water splashes cover burning pigs and blazes either side of the four-block
+limit. Adding Speed to the water checks duration rounding at the same
+positions. The probe also hits pigs with tipped arrows at three duration
+scales and splashes a blend of swiftness, poison and instant damage at eight
+distances. Keep `clouds.nbt` beside `mobs.txt` for the replay. It contains
+empty, timed and custom-particle clouds saved by vanilla.
+
 For a lingering potion it records the owner, radius, waiting state and every
 dose until the cloud disappears. Clearing the pig's effects after each tick
 makes the reapplication delay visible. A final run ignites a poisoned

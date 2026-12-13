@@ -8,6 +8,8 @@ use std::collections::HashMap;
 use glowberry_bake::Error;
 use serde_json::Value;
 
+use crate::{ItemId, TagKey};
+
 /// Ids from the static registries the encoding refers to.
 pub struct Ids<'a> {
     pub items: HashMap<&'a str, u32>,
@@ -17,8 +19,6 @@ pub struct Ids<'a> {
     pub component: HashMap<&'a str, u32>,
     /// Synced registry: the network id is the index in sorted order.
     pub trim_pattern: &'a HashMap<String, u32>,
-    /// Reads a resource by kind (`recipe`, `tags/item`) and namespaced id.
-    pub read: &'a dyn Fn(&str, &str) -> Value,
 }
 
 pub fn ns(name: &str) -> String {
@@ -206,38 +206,18 @@ impl Ids<'_> {
             self.recipe_display[format!("minecraft:{name}").as_str()],
         );
     }
+}
 
-    /// An item tag's entries in the order its file lists them, as vanilla
-    /// holds them.
-    fn tag_items(&self, tag: &str, out: &mut Vec<String>) {
-        for value in (self.read)("tags/item", &ns(tag))["values"]
-            .as_array()
-            .unwrap()
-        {
-            let id = value
-                .as_str()
-                .unwrap_or_else(|| value["id"].as_str().unwrap());
-            match id.strip_prefix('#') {
-                Some(nested) => self.tag_items(nested, out),
-                None if !out.iter().any(|e| e == id) => out.push(id.to_owned()),
-                None => {}
-            }
+/// Expand a recipe selection in display order, including nested item tags.
+pub(super) fn ingredient_items(ingredient: &Value) -> Option<Vec<ItemId>> {
+    let item = |value: &Value| ItemId::from_name(value.as_str()?);
+    match ingredient {
+        Value::String(name) if name.starts_with('#') => {
+            let tag = TagKey::lookup("minecraft:item", &ns(&name[1..]))?;
+            Some(tag.ids().iter().copied().map(ItemId).collect())
         }
-    }
-
-    fn ingredient_items(&self, ingredient: &Value) -> Vec<String> {
-        match ingredient {
-            Value::String(s) => match s.strip_prefix('#') {
-                Some(tag) => {
-                    let mut items = Vec::new();
-                    self.tag_items(&ns(tag), &mut items);
-                    items
-                }
-                None => vec![ns(s)],
-            },
-            Value::Array(list) => list.iter().map(|e| ns(e.as_str().unwrap())).collect(),
-            other => panic!("unexpected ingredient {other}"),
-        }
+        Value::Array(list) => list.iter().map(item).collect(),
+        value => Some(vec![item(value)?]),
     }
 }
 
@@ -363,11 +343,11 @@ pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Result<Option<Recipe>,
                         .ok_or_else(invalid)?,
                     None => {
                         // The result keeps the input's item: one stack per input item.
-                        let inputs = ids.ingredient_items(input);
+                        let inputs = ingredient_items(input).ok_or_else(invalid)?;
                         ids.slot_type(&mut out, "composite");
                         varint(&mut out, inputs.len() as u32);
                         for item in &inputs {
-                            ids.stack_display(&mut out, item, count, components)
+                            ids.stack_display(&mut out, item.name(), count, components)
                                 .ok_or_else(invalid)?;
                         }
                     }

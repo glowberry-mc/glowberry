@@ -1458,12 +1458,7 @@ impl Clientbound for SetEntityData<'_> {
                 }
                 EntityData::EffectParticle(colour) => {
                     out.put_varint(16);
-                    out.put_varint(
-                        glowberry_data::StaticRegistry::get("minecraft:particle_type")
-                            .unwrap()
-                            .id_of("minecraft:entity_effect")
-                            .unwrap() as i32,
-                    );
+                    out.put_varint(glowberry_data::EFFECT_PARTICLE);
                     out.put_u32(colour);
                 }
                 EntityData::EffectParticles(particles) => {
