@@ -2067,8 +2067,6 @@ pub(crate) mod tests {
             return;
         }
         let mut rng = Xoroshiro::from_seed(0x5eed_cafe_1234_5678);
-        let a = Gradient::new(&mut rng);
-        let b = Gradient::new(&mut rng);
 
         // Deterministic coordinate generator mixing small, negative, large,
         // wrap-threshold and cell-boundary values.
@@ -2102,6 +2100,8 @@ pub(crate) mod tests {
         };
 
         for i in 0..4_000 {
+            let a = Gradient::new(&mut rng);
+            let b = Gradient::new(&mut rng);
             let (xa, ya, za) = (
                 wrap(next_coord(&mut rng, i)),
                 wrap(next_coord(&mut rng, i + 1)),
@@ -2150,7 +2150,20 @@ pub(crate) mod tests {
             );
 
             // 8y vertical batch paths (plain and smeared), both mixed and uniform-cell.
-            let ys = if i % 3 == 0 {
+            let ys = if i % 4 == 0 {
+                let edge = (rng.next_int_below(1024) - 512) as f64 - a.offset[1];
+                let next = edge + 1.0;
+                [
+                    edge.next_down(),
+                    edge,
+                    edge.next_up(),
+                    next.next_down(),
+                    next,
+                    next.next_up(),
+                    -0.0,
+                    0.0,
+                ]
+            } else if i % 3 == 0 {
                 let base = (rng.next_int_below(200) - 100) as f64;
                 std::array::from_fn(|k| wrap(base + k as f64 * 0.05))
             } else {
@@ -2200,7 +2213,24 @@ pub(crate) mod tests {
             let stacked = PairedGradientNoise::new_sequential(&mut leg, p);
             for noise in [&paired, &stacked] {
                 for i in 0..500 {
-                    let (xs, zs) = if i % 2 == 0 {
+                    let (xs, zs) = if i % 5 == 0 {
+                        // Straddle both the batch cut-off and the half-period
+                        // where wrapping changes the sampled cell.
+                        let frequency = noise.octaves.last().unwrap().frequency;
+                        let edge = [8_388_608.0, 16_777_216.0][i % 2] / frequency;
+                        let a = edge / STRETCH;
+                        let xs = [
+                            a.next_down(),
+                            a,
+                            a.next_up(),
+                            edge.next_down(),
+                            edge,
+                            edge.next_up(),
+                            -edge,
+                            -a,
+                        ];
+                        (xs, xs.map(|x| -x))
+                    } else if i % 2 == 0 {
                         // Consecutive x (mostly uniform cell).
                         let bx = (rng.next_int_below(2_000_000) - 1_000_000) as f64;
                         let bz = (rng.next_int_below(2_000_000) - 1_000_000) as f64;

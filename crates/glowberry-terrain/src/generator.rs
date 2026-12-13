@@ -2761,6 +2761,144 @@ mod tests {
     }
 
     #[test]
+    fn density_plan_matches_the_complete_graph_around_structures() {
+        use crate::{Adjustment, StructureDensity};
+
+        let definitions = Worldgen::load();
+        let mut rng = Xoroshiro::from_seed(-17);
+        let mut scratch = Scratch::default();
+        for seed in [42, -12345, rng.next_long()] {
+            let fast = Generator::with_worldgen(seed, &definitions);
+            assert!(fast.router.final_plan.is_some());
+            let mut general = Generator::with_worldgen(seed, &definitions);
+            general.router.final_plan = None;
+            for y in [
+                MIN_Y,
+                -1,
+                63,
+                80,
+                MIN_Y + HEIGHT - 1,
+                rng.next_int_below(HEIGHT) + MIN_Y,
+            ] {
+                let cx = rng.next_int_below(100_000) - 50_000;
+                let cz = rng.next_int_below(100_000) - 50_000;
+                let mut density = StructureDensity::default();
+                for adjustment in [
+                    Adjustment::Thin,
+                    Adjustment::Box,
+                    Adjustment::Bury,
+                    Adjustment::Encapsulate,
+                ] {
+                    let x = cx * 16 + rng.next_int_below(24) - 8;
+                    let z = cz * 16 + rng.next_int_below(24) - 8;
+                    density.add_piece([x, y, z], [x + 6, y + 9, z + 5], y + 1, adjustment);
+                }
+                density.add_junction([cx * 16 + 8, y, cz * 16 + 8]);
+                let generate = |g: &Generator, scratch: &mut Scratch| {
+                    g.generate_carved_with_density(scratch, cx, cz, Some(&density), |_, _| {})
+                };
+                let expected = generate(&general, &mut Scratch::default());
+                let actual = generate(&fast, &mut scratch);
+                assert!(
+                    actual == expected,
+                    "seed {seed}, chunk ({cx}, {cz}), floor {y}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn deep_surface_matches_full_rules_at_the_floor_depth_limit() {
+        let generator = Generator::new(42);
+        let mut scratch = Scratch::default();
+        let lattice = Scratch::density_for(
+            &mut scratch.density,
+            &generator.graph,
+            &generator.lattice_plan,
+            -1,
+            0,
+        );
+        let mut biomes = ChunkBiomes::new(&generator, -1, 0, lattice.memo());
+        let mut set = BiomeSet::default();
+        for &id in &generator.biome_ids {
+            set.insert(id);
+        }
+        let above = generator.material.specialise(&set, Some(true)).unwrap();
+        let bound = above.floor_depth_bound().unwrap();
+        let deep = above.specialise_deep();
+        let mut world = Surface::new(
+            &generator,
+            &mut biomes,
+            &set,
+            None,
+            [-1, 0],
+            lattice,
+            lattice.memo(),
+        );
+        let mut rng = Xoroshiro::from_seed(12345);
+        #[derive(Clone)]
+        struct Stone([State; HEIGHT as usize]);
+        impl ColumnBlocks for Stone {
+            fn get(&self, y: i32) -> State {
+                self.0[(y - MIN_Y) as usize]
+            }
+            fn set(&mut self, y: i32, state: State) {
+                self.0[(y - MIN_Y) as usize] = state;
+            }
+        }
+        let blocks = RuleBlocks {
+            default_block: generator.blocks.default_block,
+            fluids: [generator.blocks.default_fluid, generator.blocks.lava],
+        };
+        let limit = deep.as_ref().and_then(Rule::max_y_exclusive);
+        for _ in 0..256 {
+            let x = rng.next_int_below(16) - 16;
+            let z = rng.next_int_below(16);
+            world.start_column(x, z);
+            let info = Column {
+                x,
+                z,
+                surface_depth: rng.next_int_below(12) - 3,
+                secondary: rng.next_double() * 2.0 - 1.0,
+                min_surface: MIN_Y,
+                steep: rng.next_bool(),
+            };
+            let threshold = bound.threshold(&info);
+            let top = rng.next_int_below(200) + 40;
+            // Move the underside of a stone shelf through the limit, so the
+            // last floor check and first deep check can each see a ceiling.
+            for depth in [threshold - 1, threshold, threshold + 1, threshold + 16] {
+                let mut expected = Stone([blocks.default_block; HEIGHT as usize]);
+                expected.set(top - depth - 1, 0);
+                let mut actual = expected.clone();
+                run_rules_split(
+                    Some(&above),
+                    None,
+                    None,
+                    Some(&[]),
+                    &mut world,
+                    &mut expected,
+                    &info,
+                    MIN_Y..top,
+                    &blocks,
+                );
+                run_rules_split(
+                    Some(&above),
+                    Some((bound, deep.as_ref(), limit)),
+                    None,
+                    Some(&[]),
+                    &mut world,
+                    &mut actual,
+                    &info,
+                    MIN_Y..top,
+                    &blocks,
+                );
+                assert_eq!(actual.0, expected.0, "column {x}, {z}, depth {depth}");
+            }
+        }
+    }
+
+    #[test]
     fn overworld_activates_sky_plan_and_batch_noise_matches_scalar() {
         let generator = Generator::new(42);
         let plan = generator

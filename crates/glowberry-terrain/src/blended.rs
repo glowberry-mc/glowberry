@@ -552,8 +552,11 @@ mod tests {
         #[cfg(target_arch = "x86_64")]
         let has_avx2 = std::arch::is_x86_feature_detected!("avx2");
 
+        // Individual permutations can span a narrow range. Check the spread
+        // over all permutations of each configuration.
+        let mut maxima = [0.0f32; 3];
         for (cfg_idx, &(xz_scale, y_scale, xz_factor, y_factor, smear)) in
-            configs.iter().enumerate()
+            configs.iter().cycle().take(12).enumerate()
         {
             let blended = Blended::new(
                 &mut rng,
@@ -565,7 +568,7 @@ mod tests {
                     smear_scale_multiplier: smear,
                 },
             );
-            let mut max_abs = 0.0f32;
+            let max_abs = &mut maxima[cfg_idx % configs.len()];
             for i in 0..1_000 {
                 let (x, z) = match i % 5 {
                     0 => (
@@ -593,7 +596,7 @@ mod tests {
                 let ys = std::array::from_fn(|k| base_y + k as i32 * 8);
                 let scalars = ys.map(|y| blended.sample_scalar(x, y, z));
                 for &v in &scalars {
-                    max_abs = max_abs.max(v.abs());
+                    *max_abs = max_abs.max(v.abs());
                     assert!(
                         v.abs() < 1.51,
                         "Blended value {v} exceeded 1.51 bound (cfg {cfg_idx}, x={x}, z={z})"
@@ -617,6 +620,8 @@ mod tests {
                     }
                 }
             }
+        }
+        for max_abs in maxima {
             assert!(max_abs > 0.5, "expected non-trivial Blended range");
         }
     }
