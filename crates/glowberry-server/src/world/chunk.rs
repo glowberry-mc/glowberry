@@ -562,6 +562,35 @@ impl Chunk {
             .get(section_index(x, local_y & 15, z))
     }
 
+    /// Checks every section palette once for any of `blocks`, returning whether
+    /// each block appears anywhere in the chunk.
+    pub(super) fn has_any_blocks<const N: usize>(
+        &self,
+        blocks: [glowberry_data::BlockId; N],
+    ) -> [bool; N] {
+        let mut found = [false; N];
+        for held in &self.sections {
+            held.blocks.any_state(|state| {
+                let id = state.block();
+                let mut all = true;
+                for i in 0..N {
+                    if !found[i] {
+                        if id == blocks[i] {
+                            found[i] = true;
+                        } else {
+                            all = false;
+                        }
+                    }
+                }
+                all
+            });
+            if found.iter().all(|&f| f) {
+                break;
+            }
+        }
+        found
+    }
+
     /// Only sections whose palette lists the block are searched.
     pub(super) fn block_positions(
         &self,

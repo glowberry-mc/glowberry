@@ -105,15 +105,69 @@ fn pack(mut values: impl ExactSizeIterator<Item = u16>, bits: u8) -> Box<[u64]> 
     words
 }
 
-/// Packs a slice at `bits` each, specialising the common 4-bit and 5-bit widths
-/// used by generated sections.
-fn pack_slice(values: &[u16], bits: u8) -> Box<[u64]> {
+/// Packs a slice at `bits` each into `out`, returning how many `u64` words were
+/// written. Specialises the 1..=6 bit widths used by biomes and generated block
+/// sections.
+fn pack_slice_into(values: &[u16], bits: u8, out: &mut [u64]) -> usize {
+    let per_word = 64 / usize::from(bits);
+    let len = values.len().div_ceil(per_word);
+    let words = &mut out[..len];
     match bits {
+        1 => {
+            let (chunks, remainder) = values.as_chunks::<64>();
+            for (word, chunk) in words.iter_mut().zip(chunks) {
+                let mut w = 0u64;
+                for (i, &v) in chunk.iter().enumerate() {
+                    w |= u64::from(v) << i;
+                }
+                *word = w;
+            }
+            if !remainder.is_empty() {
+                let mut w = 0u64;
+                for (i, &v) in remainder.iter().enumerate() {
+                    w |= u64::from(v) << i;
+                }
+                words[chunks.len()] = w;
+            }
+        }
+        2 => {
+            let (chunks, remainder) = values.as_chunks::<32>();
+            for (word, chunk) in words.iter_mut().zip(chunks) {
+                let mut w = 0u64;
+                for (i, &v) in chunk.iter().enumerate() {
+                    w |= u64::from(v) << (i * 2);
+                }
+                *word = w;
+            }
+            if !remainder.is_empty() {
+                let mut w = 0u64;
+                for (i, &v) in remainder.iter().enumerate() {
+                    w |= u64::from(v) << (i * 2);
+                }
+                words[chunks.len()] = w;
+            }
+        }
+        3 => {
+            let (chunks, remainder) = values.as_chunks::<21>();
+            for (word, chunk) in words.iter_mut().zip(chunks) {
+                let mut w = 0u64;
+                for (i, &v) in chunk.iter().enumerate() {
+                    w |= u64::from(v) << (i * 3);
+                }
+                *word = w;
+            }
+            if !remainder.is_empty() {
+                let mut w = 0u64;
+                for (i, &v) in remainder.iter().enumerate() {
+                    w |= u64::from(v) << (i * 3);
+                }
+                words[chunks.len()] = w;
+            }
+        }
         4 => {
-            let mut words = Vec::with_capacity(values.len().div_ceil(16));
             let (chunks, remainder) = values.as_chunks::<16>();
-            for chunk in chunks {
-                let w = u64::from(chunk[0])
+            for (word, chunk) in words.iter_mut().zip(chunks) {
+                *word = u64::from(chunk[0])
                     | (u64::from(chunk[1]) << 4)
                     | (u64::from(chunk[2]) << 8)
                     | (u64::from(chunk[3]) << 12)
@@ -129,22 +183,19 @@ fn pack_slice(values: &[u16], bits: u8) -> Box<[u64]> {
                     | (u64::from(chunk[13]) << 52)
                     | (u64::from(chunk[14]) << 56)
                     | (u64::from(chunk[15]) << 60);
-                words.push(w);
             }
             if !remainder.is_empty() {
                 let mut w = 0u64;
                 for (i, &v) in remainder.iter().enumerate() {
                     w |= u64::from(v) << (i * 4);
                 }
-                words.push(w);
+                words[chunks.len()] = w;
             }
-            words.into_boxed_slice()
         }
         5 => {
-            let mut words = Vec::with_capacity(values.len().div_ceil(12));
             let (chunks, remainder) = values.as_chunks::<12>();
-            for chunk in chunks {
-                let w = u64::from(chunk[0])
+            for (word, chunk) in words.iter_mut().zip(chunks) {
+                *word = u64::from(chunk[0])
                     | (u64::from(chunk[1]) << 5)
                     | (u64::from(chunk[2]) << 10)
                     | (u64::from(chunk[3]) << 15)
@@ -156,19 +207,58 @@ fn pack_slice(values: &[u16], bits: u8) -> Box<[u64]> {
                     | (u64::from(chunk[9]) << 45)
                     | (u64::from(chunk[10]) << 50)
                     | (u64::from(chunk[11]) << 55);
-                words.push(w);
             }
             if !remainder.is_empty() {
                 let mut w = 0u64;
                 for (i, &v) in remainder.iter().enumerate() {
                     w |= u64::from(v) << (i * 5);
                 }
-                words.push(w);
+                words[chunks.len()] = w;
             }
-            words.into_boxed_slice()
         }
-        _ => pack(values.iter().copied(), bits),
+        6 => {
+            let (chunks, remainder) = values.as_chunks::<10>();
+            for (word, chunk) in words.iter_mut().zip(chunks) {
+                *word = u64::from(chunk[0])
+                    | (u64::from(chunk[1]) << 6)
+                    | (u64::from(chunk[2]) << 12)
+                    | (u64::from(chunk[3]) << 18)
+                    | (u64::from(chunk[4]) << 24)
+                    | (u64::from(chunk[5]) << 30)
+                    | (u64::from(chunk[6]) << 36)
+                    | (u64::from(chunk[7]) << 42)
+                    | (u64::from(chunk[8]) << 48)
+                    | (u64::from(chunk[9]) << 54);
+            }
+            if !remainder.is_empty() {
+                let mut w = 0u64;
+                for (i, &v) in remainder.iter().enumerate() {
+                    w |= u64::from(v) << (i * 6);
+                }
+                words[chunks.len()] = w;
+            }
+        }
+        _ => {
+            let shifts = (0..per_word * usize::from(bits)).step_by(usize::from(bits));
+            let mut iter = values.iter().copied();
+            for word in words.iter_mut() {
+                let mut w = 0u64;
+                for (shift, value) in shifts.clone().zip(&mut iter) {
+                    w |= u64::from(value) << shift;
+                }
+                *word = w;
+            }
+        }
     }
+    len
+}
+
+/// Packs a slice at `bits` each into an owned boxed slice.
+fn pack_slice(values: &[u16], bits: u8) -> Box<[u64]> {
+    let per_word = 64 / usize::from(bits);
+    let mut words = vec![0u64; values.len().div_ceil(per_word)].into_boxed_slice();
+    pack_slice_into(values, bits, &mut words);
+    words
 }
 
 fn unpack(words: &[u64], bits: u8, index: usize) -> usize {
@@ -286,16 +376,22 @@ impl<T: Entry> Packed<T> {
         self.palette.is_empty()
     }
 
-    #[inline]
+    #[inline(always)]
     fn slot(&self, index: usize) -> (usize, u32) {
+        if self.bits == 4 {
+            return (index >> 4, ((index & 15) << 2) as u32);
+        }
         let (per_word, reciprocal) = SLOTS[usize::from(self.bits)];
         let word = (index as u64 * reciprocal) >> 24;
         let within = index as u32 - word as u32 * per_word;
         (word as usize, within * u32::from(self.bits))
     }
 
-    #[inline]
+    #[inline(always)]
     fn raw(&self, index: usize) -> u64 {
+        if self.bits == 4 {
+            return (self.words[index >> 4] >> ((index & 15) << 2)) & 0xF;
+        }
         let (word, shift) = self.slot(index);
         (self.words[word] >> shift) & ((1 << self.bits) - 1)
     }
@@ -511,7 +607,14 @@ impl<T: Entry> Container<T> {
         if entries[1..].iter().all(|&entry| entry == entries[0]) {
             return Self::Uniform(entries[0]);
         }
-        let (palette, indices) = compact(entries.iter().copied());
+        let mut palette = Vec::new();
+        let mut indices = [0u16; ENTRIES];
+        for (slot, index) in indices
+            .iter_mut()
+            .zip(compact_indices(entries.iter().copied(), &mut palette))
+        {
+            *slot = index;
+        }
         let bits = bits_for::<T>(palette.len());
         let packed = if palette.len() > 1 << MAX_LOCAL_BITS {
             Packed {
@@ -525,7 +628,7 @@ impl<T: Entry> Container<T> {
                 bits,
                 compacted: true,
                 palette,
-                words: pack(indices.into_iter(), bits),
+                words: pack_slice(&indices, bits),
             }
         };
         Self::Packed(Box::new(packed))
@@ -640,9 +743,14 @@ impl<T: Entry> Container<T> {
         }
         let mut palette = smallvec::SmallVec::<[T; 32]>::new();
         let mut remap = [u16::MAX; 1 << MAX_LOCAL_BITS];
-        for index in packed.indices() {
-            if remap[index] != u16::MAX {
-                continue;
+        let mut indices = [0u16; ENTRIES];
+        let mut in_order = true;
+        let mut early_unchanged = false;
+        let orig_len = packed.palette.len();
+        let mut map_index = |index: usize| -> (u16, bool) {
+            let mapped = remap[index];
+            if mapped != u16::MAX {
+                return (mapped, false);
             }
             let entry = packed.palette[index];
             let compacted = palette
@@ -651,11 +759,67 @@ impl<T: Entry> Container<T> {
                 .unwrap_or_else(|| {
                     palette.push(entry);
                     palette.len() - 1
-                });
-            remap[index] = compacted as u16;
-            if palette.len() == packed.palette.len() {
-                break;
+                }) as u16;
+            remap[index] = compacted;
+            if usize::from(compacted) != index {
+                in_order = false;
             }
+            let done = in_order
+                && palette.len() == orig_len
+                && disk_bits(orig_len, T::MIN_BITS) == packed.bits;
+            (compacted, done)
+        };
+        if packed.bits == 4 {
+            'outer4: for (w_idx, &word) in packed.words.iter().enumerate() {
+                let base = w_idx * 16;
+                let mut w = word;
+                for i in 0..16 {
+                    let (mapped, done) = map_index((w & 0xF) as usize);
+                    if done {
+                        early_unchanged = true;
+                        break 'outer4;
+                    }
+                    indices[base + i] = mapped;
+                    w >>= 4;
+                }
+            }
+        } else if packed.bits == 5 {
+            'outer5: for (w_idx, &word) in packed.words.iter().enumerate() {
+                let base = w_idx * 12;
+                let end = (base + 12).min(ENTRIES);
+                let mut w = word;
+                for slot in &mut indices[base..end] {
+                    let (mapped, done) = map_index((w & 0x1F) as usize);
+                    if done {
+                        early_unchanged = true;
+                        break 'outer5;
+                    }
+                    *slot = mapped;
+                    w >>= 5;
+                }
+            }
+        } else {
+            let bits = usize::from(packed.bits);
+            let mask = (1u64 << bits) - 1;
+            let per_word = 64 / bits;
+            let mut pos = 0usize;
+            'outer: for &word in &packed.words {
+                let mut w = word;
+                let end = (pos + per_word).min(ENTRIES);
+                while pos < end {
+                    let (mapped, done) = map_index((w & mask) as usize);
+                    if done {
+                        early_unchanged = true;
+                        break 'outer;
+                    }
+                    indices[pos] = mapped;
+                    w >>= bits;
+                    pos += 1;
+                }
+            }
+        }
+        if early_unchanged {
+            return f(&palette, Some(&packed.words));
         }
         let bits = disk_bits(palette.len(), T::MIN_BITS);
         if bits == 0 {
@@ -663,12 +827,10 @@ impl<T: Entry> Container<T> {
         } else if bits == packed.bits && palette.as_slice() == packed.palette.as_slice() {
             f(&palette, Some(&packed.words))
         } else {
-            let mut indices = [0u16; ENTRIES];
-            for (slot, index) in indices.iter_mut().zip(packed.indices()) {
-                *slot = remap[index];
-            }
-            let repacked = pack_slice(&indices, bits);
-            f(&palette, Some(&repacked))
+            // Local palettes have at most 256 entries (<= 8 bits, <= 512 words).
+            let mut words = [0u64; 512];
+            let len = pack_slice_into(&indices, bits, &mut words);
+            f(&palette, Some(&words[..len]))
         }
     }
 
