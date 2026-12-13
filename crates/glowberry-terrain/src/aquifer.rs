@@ -217,7 +217,9 @@ impl<'a> AquiferSampler<'a> {
         let mut slab = MIN_Y..MIN_Y;
         let mut origin = 0;
         let mut uniform = None;
-        let mut slab_cells: Option<[(i32, i32, Fluid); 12]> = None;
+        let mut slab_cells: Option<SlabCells> = None;
+        #[cfg(target_arch = "x86_64")]
+        let avx2 = std::arch::is_x86_feature_detected!("avx2");
         move |y, density| {
             if let Some(substance) = self.without_centres(y, density) {
                 return (substance, false);
@@ -235,6 +237,10 @@ impl<'a> AquiferSampler<'a> {
                 Some(fluid) if !self.meets_lava_floor(y, fluid.at(y)) => (fluid.at(y), false),
                 _ => {
                     let cells = *slab_cells.get_or_insert_with(|| self.gather_slab(origin, x, z));
+                    #[cfg(target_arch = "x86_64")]
+                    if avx2 {
+                        return self.between_slab_centres_avx2([x, y, z], density, &cells);
+                    }
                     self.between_slab_centres([x, y, z], density, &cells)
                 }
             }
@@ -352,17 +358,17 @@ impl<'a> AquiferSampler<'a> {
     /// Collects the twelve neighbouring centres' horizontal squared distance, y
     /// and fluid for a fixed `(x, z)` column slab. `uniform` has already
     /// populated every centre and fluid in the slab.
-    fn gather_slab(&self, origin: usize, x: i32, z: i32) -> [(i32, i32, Fluid); 12] {
+    fn gather_slab(&self, origin: usize, x: i32, z: i32) -> SlabCells {
         let stride_z = self.size[0];
         let stride_y = stride_z * self.size[1];
-        let mut out = [(
-            0,
-            0,
-            Fluid {
+        let mut out = SlabCells {
+            horiz: [0; 16],
+            cy: [0; 16],
+            fluid: [Fluid {
                 level: 0,
                 lava: false,
-            },
-        ); 12];
+            }; 12],
+        };
         let mut k = 0;
         for dx in 0..2 {
             for dy in 0..3 {
@@ -371,11 +377,9 @@ impl<'a> AquiferSampler<'a> {
                     let ([cx, cy, cz], fluid) = self.cells[index].expect("uniform found centre");
                     let ddx = cx - x;
                     let ddz = cz - z;
-                    out[k] = (
-                        ddx * ddx + ddz * ddz,
-                        cy,
-                        fluid.expect("uniform found fluid"),
-                    );
+                    out.horiz[k] = ddx * ddx + ddz * ddz;
+                    out.cy[k] = cy;
+                    out.fluid[k] = fluid.expect("uniform found fluid");
                     k += 1;
                 }
             }
@@ -387,7 +391,7 @@ impl<'a> AquiferSampler<'a> {
         &self,
         p: [i32; 3],
         density: f32,
-        cells: &[(i32, i32, Fluid); 12],
+        cells: &SlabCells,
     ) -> (Substance, bool) {
         let y = p[1];
         // Pack `(distance, 15 - i)` into a unique u64 key so a later cell in
@@ -397,9 +401,9 @@ impl<'a> AquiferSampler<'a> {
         let mut keys = [0u64; 12];
         let mut k0 = u64::MAX;
         let mut k1 = u64::MAX;
-        for (i, &(horiz, cy, _)) in cells.iter().enumerate() {
-            let dy = cy - y;
-            let distance = (horiz + dy * dy) as u64;
+        for i in 0..12 {
+            let dy = cells.cy[i] - y;
+            let distance = (cells.horiz[i] + dy * dy) as u64;
             let key = (distance << 4) | (15 - i as u64);
             keys[i] = key;
             if key < k0 {
@@ -409,15 +413,61 @@ impl<'a> AquiferSampler<'a> {
                 k1 = key;
             }
         }
+        self.resolve_slab_centres(p, density, cells, k0, k1, || {
+            let mut k2 = u64::MAX;
+            let mut k3 = u64::MAX;
+            for &key in &keys {
+                if key > k1 {
+                    if key < k2 {
+                        k3 = k2;
+                        k2 = key;
+                    } else if key < k3 {
+                        k3 = key;
+                    }
+                }
+            }
+            (k2, k3)
+        })
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    fn between_slab_centres_avx2(
+        &self,
+        p: [i32; 3],
+        density: f32,
+        cells: &SlabCells,
+    ) -> (Substance, bool) {
+        // SAFETY: caller verified `is_x86_feature_detected!("avx2")`.
+        #[allow(unsafe_code)]
+        let (k0, k1, v0, v1) = unsafe { slab_nearest_two_avx2(p[1], &cells.horiz, &cells.cy) };
+        self.resolve_slab_centres(p, density, cells, k0 as u64, k1 as u64, || {
+            // SAFETY: caller verified `is_x86_feature_detected!("avx2")`.
+            #[allow(unsafe_code)]
+            let (k2, k3) = unsafe { slab_next_two_avx2(k1, v0, v1) };
+            (k2 as u64, k3 as u64)
+        })
+    }
+
+    #[inline(always)]
+    fn resolve_slab_centres(
+        &self,
+        p: [i32; 3],
+        density: f32,
+        cells: &SlabCells,
+        k0: u64,
+        k1: u64,
+        next_two: impl FnOnce() -> (u64, u64),
+    ) -> (Substance, bool) {
+        let y = p[1];
         let d1 = (k0 >> 4) as i32;
         let c1 = (15 - (k0 & 15)) as usize;
         let d2 = (k1 >> 4) as i32;
         let c2 = (15 - (k1 & 15)) as usize;
-        let first = cells[c1].2;
+        let first = cells.fluid[c1];
         let substance = first.at(y);
         const UPDATE_DISTANCE: i32 = 44;
         if d2 - d1 >= 25 {
-            let update = d2 - d1 <= UPDATE_DISTANCE && first != cells[c2].2;
+            let update = d2 - d1 <= UPDATE_DISTANCE && first != cells.fluid[c2];
             return (substance, update);
         }
         let similar12 = similarity(d1, d2);
@@ -426,7 +476,7 @@ impl<'a> AquiferSampler<'a> {
         }
         let mut barrier = None;
         let density = f64::from(density);
-        let second = cells[c2].2;
+        let second = cells.fluid[c2];
         let mut walled = |a: Fluid, b: Fluid, weight: f64| {
             let pressure = self.pressure(p, &mut barrier, a, b);
             density + weight * pressure > 0.0
@@ -434,23 +484,12 @@ impl<'a> AquiferSampler<'a> {
         if walled(first, second, similar12) {
             return (Substance::Solid, false);
         }
-        let mut k2 = u64::MAX;
-        let mut k3 = u64::MAX;
-        for &key in &keys {
-            if key > k1 {
-                if key < k2 {
-                    k3 = k2;
-                    k2 = key;
-                } else if key < k3 {
-                    k3 = key;
-                }
-            }
-        }
+        let (k2, k3) = next_two();
         let d3 = (k2 >> 4) as i32;
         let c3 = (15 - (k2 & 15)) as usize;
         let d4 = (k3 >> 4) as i32;
         let c4 = (15 - (k3 & 15)) as usize;
-        let third = cells[c3].2;
+        let third = cells.fluid[c3];
         let similar13 = similarity(d1, d3);
         if similar13 > 0.0 && walled(first, third, similar12 * similar13) {
             return (Substance::Solid, false);
@@ -461,7 +500,7 @@ impl<'a> AquiferSampler<'a> {
         }
         let update = first != second
             || (d3 - d2 <= UPDATE_DISTANCE && second != third)
-            || (d4 - d1 <= UPDATE_DISTANCE && first != cells[c4].2);
+            || (d4 - d1 <= UPDATE_DISTANCE && first != cells.fluid[c4]);
         (substance, update)
     }
 
@@ -723,6 +762,100 @@ impl<'a> AquiferSampler<'a> {
     }
 }
 
+/// The twelve neighbouring aquifer centres for one vertical slab of a column,
+/// padded to sixteen lanes for 8-wide SIMD distance scans.
+#[derive(Clone, Copy)]
+struct SlabCells {
+    horiz: [i32; 16],
+    cy: [i32; 16],
+    fluid: [Fluid; 12],
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+#[allow(unsafe_code)]
+unsafe fn hmin_epi32(v: std::arch::x86_64::__m256i) -> i32 {
+    use std::arch::x86_64::*;
+    let lo = _mm256_castsi256_si128(v);
+    let hi = _mm256_extracti128_si256::<1>(v);
+    let m4 = _mm_min_epi32(lo, hi);
+    let m2 = _mm_min_epi32(m4, _mm_shuffle_epi32::<0x4E>(m4));
+    let m1 = _mm_min_epi32(m2, _mm_shuffle_epi32::<0xB1>(m2));
+    _mm_cvtsi128_si32(m1)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+#[allow(unsafe_code)]
+unsafe fn slab_nearest_two_avx2(
+    y: i32,
+    horiz: &[i32; 16],
+    cy: &[i32; 16],
+) -> (
+    i32,
+    i32,
+    std::arch::x86_64::__m256i,
+    std::arch::x86_64::__m256i,
+) {
+    use std::arch::x86_64::*;
+
+    let yv = _mm256_set1_epi32(y);
+    let max_v = _mm256_set1_epi32(i32::MAX);
+    // SAFETY: `horiz` and `cy` each hold 16 `i32` values (two 256-bit vectors).
+    let h0 = unsafe { _mm256_loadu_si256(horiz.as_ptr().cast()) };
+    let cy0 = unsafe { _mm256_loadu_si256(cy.as_ptr().cast()) };
+    let dy0 = _mm256_sub_epi32(cy0, yv);
+    let d0 = _mm256_add_epi32(h0, _mm256_mullo_epi32(dy0, dy0));
+    let v0 = _mm256_or_si256(
+        _mm256_slli_epi32::<4>(d0),
+        _mm256_setr_epi32(15, 14, 13, 12, 11, 10, 9, 8),
+    );
+
+    let h1 = unsafe { _mm256_loadu_si256(horiz.as_ptr().add(8).cast()) };
+    let cy1 = unsafe { _mm256_loadu_si256(cy.as_ptr().add(8).cast()) };
+    let dy1 = _mm256_sub_epi32(cy1, yv);
+    let d1 = _mm256_add_epi32(h1, _mm256_mullo_epi32(dy1, dy1));
+    let v1_raw = _mm256_or_si256(
+        _mm256_slli_epi32::<4>(d1),
+        _mm256_setr_epi32(7, 6, 5, 4, 0, 0, 0, 0),
+    );
+    let v1 = _mm256_blend_epi32::<0xF0>(v1_raw, max_v);
+
+    // SAFETY: AVX2 is enabled by this function's target_feature.
+    let k0 = unsafe { hmin_epi32(_mm256_min_epi32(v0, v1)) };
+    let eq0 = _mm256_set1_epi32(k0);
+    let v0 = _mm256_or_si256(v0, _mm256_and_si256(_mm256_cmpeq_epi32(v0, eq0), max_v));
+    let v1 = _mm256_or_si256(v1, _mm256_and_si256(_mm256_cmpeq_epi32(v1, eq0), max_v));
+    let k1 = unsafe { hmin_epi32(_mm256_min_epi32(v0, v1)) };
+    (k0, k1, v0, v1)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+#[allow(unsafe_code)]
+unsafe fn slab_next_two_avx2(
+    k1: i32,
+    v0: std::arch::x86_64::__m256i,
+    v1: std::arch::x86_64::__m256i,
+) -> (i32, i32) {
+    use std::arch::x86_64::*;
+
+    let max_v = _mm256_set1_epi32(i32::MAX);
+    let eq1 = _mm256_set1_epi32(k1);
+    let v0 = _mm256_or_si256(v0, _mm256_and_si256(_mm256_cmpeq_epi32(v0, eq1), max_v));
+    let v1 = _mm256_or_si256(v1, _mm256_and_si256(_mm256_cmpeq_epi32(v1, eq1), max_v));
+    // SAFETY: AVX2 is enabled by this function's target_feature.
+    let k2 = unsafe { hmin_epi32(_mm256_min_epi32(v0, v1)) };
+    let eq2 = _mm256_set1_epi32(k2);
+    let v0 = _mm256_or_si256(v0, _mm256_and_si256(_mm256_cmpeq_epi32(v0, eq2), max_v));
+    let v1 = _mm256_or_si256(v1, _mm256_and_si256(_mm256_cmpeq_epi32(v1, eq2), max_v));
+    let k3 = unsafe { hmin_epi32(_mm256_min_epi32(v0, v1)) };
+    (k2, k3)
+}
+
 /// How close to equidistant two squared distances are: 1 when equal, 0 or
 /// below once they differ by 25 or more.
 fn similarity(nearer: i32, further: i32) -> f64 {
@@ -736,6 +869,50 @@ fn lerp(t: f64, a: f64, b: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn avx2_slab_nearest_matches_scalar() {
+        if !std::arch::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        let mut rng = crate::random::Xoroshiro::from_seed(0x51ab_c311);
+        for case in 0..2000 {
+            let mut horiz = [0i32; 16];
+            let mut cy = [0i32; 16];
+            let y = rng.next_int_below(384) - 64;
+            for i in 0..12 {
+                // Deliberately include exact distance ties in half the cases.
+                if case % 2 == 0 {
+                    horiz[i] = rng.next_int_below(16);
+                    cy[i] = y + rng.next_int_below(5) - 2;
+                } else {
+                    let dx = rng.next_int_below(32) - 16;
+                    let dz = rng.next_int_below(32) - 16;
+                    horiz[i] = dx * dx + dz * dz;
+                    cy[i] = y + rng.next_int_below(36) - 18;
+                }
+            }
+            let mut scalar: Vec<u64> = (0..12)
+                .map(|i| {
+                    let dy = cy[i] - y;
+                    (((horiz[i] + dy * dy) as u64) << 4) | (15 - i as u64)
+                })
+                .collect();
+            scalar.sort_unstable();
+            // SAFETY: `is_x86_feature_detected!("avx2")` was checked above.
+            #[allow(unsafe_code)]
+            let (k0, k1, k2, k3) = unsafe {
+                let (k0, k1, v0, v1) = slab_nearest_two_avx2(y, &horiz, &cy);
+                let (k2, k3) = slab_next_two_avx2(k1, v0, v1);
+                (k0 as u64, k1 as u64, k2 as u64, k3 as u64)
+            };
+            assert_eq!(
+                [k0, k1, k2, k3],
+                [scalar[0], scalar[1], scalar[2], scalar[3]]
+            );
+        }
+    }
 
     #[test]
     fn fluid_picker_matches_vanilla() {
