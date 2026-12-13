@@ -195,3 +195,42 @@ whether the tick was scheduled, the original state and the resulting
 state and sounds. The `chain` plots compare the positions and order of
 nearby eyeblossom ticks and the range of delays at each distance over
 256 seeds. A potted flower provides the control.
+
+## Aquatic plants, chorus, amethyst and dripstone
+
+Use a fresh directory for each probe. Both natural replays skip when
+`GLOWBERRY_NATURAL_TRACE` is unset.
+
+```sh
+work="$(mktemp -d)"
+tools/farm-probe/run.sh "$work" natural
+GLOWBERRY_NATURAL_TRACE="$work/natural.txt" cargo test -p glowberry-server matches_vanilla_natural_trace
+tools/fluid-probe/run.sh "$work/fluids"
+GLOWBERRY_FLUID_TRACE="$work/fluids/vanilla.txt" cargo test -p glowberry-server matches_vanilla_fluid_traces
+```
+
+The `trial` lines use the spread format. Each amethyst or dripstone
+layout gets 8,192 seeds. The replay checks misses as well as every
+changed state, including direction, waterlogging, thickness and merged
+tips. Each chorus layout gets 128 seeds. The plots include a dark room
+and shoots in the End with different heights, ages, supports and obstacles.
+Each `chorus` line gives a seed and every cell of a whole plant grown
+by ticking successive flowers in breadth-first order.
+
+Each `pool` line records one survival click in a 15 by 15 pool two blocks
+deep. The fields give the level seed for that click, floor, centre and
+upper block state ids, clicked face and whether the bone meal was used.
+Any extra cells before `|` shape the stepped reef. The cells after it
+give every change. The preceding `biome` line applies to the whole pool.
+The replay checks the full plot after each click, including both halves
+of tall seagrass, wall fan orientation and pickle counts.
+
+A `pickle` line gives the initial fluid, click number, resulting state
+and emitted light. The replay uses the real placement and light updates.
+A `coral` line gives the coral and neighbouring state ids, whether writing
+the block queued a tick, the shortest and longest delay after a neighbour
+update, the result of running the tick and the original state at that
+position. The dry plants and fans start wet and lose their water to
+a bucket. Zero delays mean no tick was queued. The replay samples the
+delay range with the game clock and keeps fluid ticks paused. The
+separate fluid trace follows water after supports are removed.

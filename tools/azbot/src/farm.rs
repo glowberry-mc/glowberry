@@ -18,6 +18,7 @@ pub(super) enum Mode {
     Growth,
     Trees,
     Spread,
+    Natural,
 }
 
 pub(super) async fn handle(bot: Client, event: Event, mode: Mode) -> eyre::Result<()> {
@@ -28,6 +29,7 @@ pub(super) async fn handle(bot: Client, event: Event, mode: Mode) -> eyre::Resul
                 Mode::Growth => grow(&bot).await,
                 Mode::Trees => trees(&bot).await,
                 Mode::Spread => spread(&bot).await,
+                Mode::Natural => natural(&bot).await,
             };
             if let Err(error) = result {
                 eprintln!("[{}] {mode:?} test failed: {error}", bot.username());
@@ -516,5 +518,92 @@ async fn spread(bot: &Client) -> eyre::Result<()> {
     })
     .await?;
     println!("[{}] fell through the leaf to y -60", bot.username());
+    Ok(())
+}
+
+async fn natural(bot: &Client) -> eyre::Result<()> {
+    wait_for_spawn(bot).await?;
+    let world = bot.world()?;
+    let kind = |p| world.read().get_block_state(p).map(BlockKind::from);
+    let pool = BlockPos::new(42, -61, 40);
+    let coral = BlockPos::new(38, -60, 40);
+    bot.write_command_packet("tp @s 40.5 -60 40.5");
+    wait_for(bot, "Plot did not load", || {
+        Ok(bot.position()?.x >= 40.0 && kind(pool).is_some())
+    })
+    .await?;
+    for command in [
+        "gamerule random_tick_speed 0",
+        "setblock 42 -62 40 sand",
+        "setblock 42 -61 40 water",
+        "give @s bone_meal",
+        "give @s brain_coral_block",
+    ] {
+        bot.write_command_packet(command);
+    }
+    select(bot, "minecraft:bone_meal").await?;
+    click(bot, BlockPos::new(42, -62, 40), Direction::Up, 1);
+    wait_for(bot, "No seagrass grew on submerged sand", || {
+        Ok(kind(pool) == Some(BlockKind::Seagrass) && count_item(bot, "minecraft:bone_meal")? == 0)
+    })
+    .await?;
+    println!("[{}] bone meal grew seagrass on sand", bot.username());
+
+    select(bot, "minecraft:brain_coral_block").await?;
+    click(bot, BlockPos::new(38, -61, 40), Direction::Up, 2);
+    wait_for(bot, "Live coral did not appear", || {
+        Ok(kind(coral) == Some(BlockKind::BrainCoralBlock))
+    })
+    .await?;
+    // The longest dry spell before death exceeds one wait_for window.
+    bot.wait_ticks(40).await;
+    wait_for(bot, "Coral survived out of water", || {
+        Ok(kind(coral) == Some(BlockKind::DeadBrainCoralBlock))
+    })
+    .await?;
+    println!("[{}] dry brain coral died", bot.username());
+
+    // Several sources keep the wait short even with the low chance per tip.
+    for command in [
+        "fill 43 -55 40 52 -54 49 dripstone_block",
+        "fill 44 -54 41 51 -54 48 water",
+        "fill 44 -56 41 51 -56 48 pointed_dripstone[vertical_direction=down]",
+        "fill 36 -58 42 39 -58 45 budding_amethyst",
+    ] {
+        bot.write_command_packet(command);
+    }
+    wait_for(bot, "Growth plots did not load", || {
+        Ok(
+            kind(BlockPos::new(51, -56, 48)) == Some(BlockKind::PointedDripstone)
+                && kind(BlockPos::new(39, -58, 42)) == Some(BlockKind::BuddingAmethyst),
+        )
+    })
+    .await?;
+    bot.write_command_packet("gamerule random_tick_speed 2048");
+    wait_for(bot, "No amethyst bud appeared", || {
+        Ok((36..=39).any(|x| {
+            (42..=45).any(|z| {
+                matches!(
+                    kind(BlockPos::new(x, -57, z)),
+                    Some(
+                        BlockKind::SmallAmethystBud
+                            | BlockKind::MediumAmethystBud
+                            | BlockKind::LargeAmethystBud
+                            | BlockKind::AmethystCluster
+                    )
+                )
+            })
+        }))
+    })
+    .await?;
+    println!("[{}] amethyst bud appeared", bot.username());
+    wait_for(bot, "No stalactite grew under the water", || {
+        Ok((44..=51).any(|x| {
+            (41..=48).any(|z| kind(BlockPos::new(x, -57, z)) == Some(BlockKind::PointedDripstone))
+        }))
+    })
+    .await?;
+    bot.write_command_packet("gamerule random_tick_speed 0");
+    println!("[{}] pointed dripstone grew downwards", bot.username());
     Ok(())
 }

@@ -21,6 +21,14 @@ pub(super) const LIVE: Behaviour = Behaviour {
     ..Behaviour::DEFAULT
 };
 
+// Order used by the random horizontal direction draws.
+const COMPASS: [Direction; 4] = [
+    Direction::North,
+    Direction::East,
+    Direction::South,
+    Direction::West,
+];
+
 fn offset(pos: BlockPos, x: i32, y: i32, z: i32) -> BlockPos {
     BlockPos::new(pos.x + x, pos.y + y, pos.z + z)
 }
@@ -92,8 +100,11 @@ macro_rules! tag {
     };
 }
 
+mod aquatic;
+pub(super) use aquatic::underwater;
 mod berries;
 mod blossom;
+mod chorus;
 mod columns;
 mod crops;
 mod dripleaf;
@@ -422,6 +433,7 @@ fn seagrass_base(level: &BlockWorld<'_>, pos: BlockPos) -> bool {
 }
 
 static SEAGRASS: Behaviour = Behaviour {
+    use_item: aquatic::fertilise,
     placement: |context, block| {
         let pos = context.pos();
         (context.level.is_water(pos) && context.block(pos).data().fluid.amount() == 8)
@@ -453,6 +465,7 @@ static TALL_SEAGRASS: Behaviour = Behaviour {
 };
 
 static SEA_PICKLE: Behaviour = Behaviour {
+    use_item: aquatic::fertilise,
     placement: |context, block| {
         let current = context.block(context.pos());
         if current.block() == block {
@@ -611,88 +624,6 @@ static BIG_DRIPLEAF_STEM: Behaviour = Behaviour {
     ..LIVE
 };
 
-static CHORUS_FLOWER: Behaviour = Behaviour {
-    supported: |level, pos, _| {
-        let base = below(level, pos);
-        if base.block() == block::CHORUS_PLANT.block() || tag!(SUPPORTS_CHORUS_FLOWER, base) {
-            return true;
-        }
-        if !base.data().is_air() {
-            return false;
-        }
-        let mut branches = 0;
-        for face in HORIZONTAL {
-            let side = level.block(relative(pos, face));
-            if side.block() == block::CHORUS_PLANT.block() {
-                branches += 1;
-            } else if !side.data().is_air() {
-                return false;
-            }
-        }
-        branches == 1
-    },
-    schedule_neighbour_ticks: |level, change| {
-        if change.direction != Direction::Up {
-            schedule_unsupported(level, change);
-        }
-    },
-    scheduled_tick: break_unsupported,
-    ..LIVE
-};
-
-fn chorus_base(base: BlockState) -> bool {
-    base.block() == block::CHORUS_PLANT.block() || tag!(SUPPORTS_CHORUS_PLANT, base)
-}
-
-fn chorus_face(state: BlockState, face: Direction, neighbour: BlockState) -> BlockState {
-    let connected = matches!(
-        neighbour.block().name(),
-        "minecraft:chorus_plant" | "minecraft:chorus_flower"
-    ) || face == Direction::Down && chorus_base(neighbour);
-    state
-        .with_str(face_name(face), if connected { "true" } else { "false" })
-        .unwrap()
-}
-
-static CHORUS_PLANT: Behaviour = Behaviour {
-    placement: |context, block| {
-        Some(
-            NEIGHBOUR_ORDER
-                .into_iter()
-                .fold(block.default_state(), |state, face| {
-                    chorus_face(state, face, context.block(relative(context.pos(), face)))
-                }),
-        )
-    },
-    supported: |level, pos, state| {
-        let base = below(level, pos);
-        let obstructed =
-            !base.data().is_air() && !level.block(relative(pos, Direction::Up)).data().is_air();
-        for face in HORIZONTAL {
-            let side = relative(pos, face);
-            if level.block(side).block() == state.block() {
-                if obstructed {
-                    return false;
-                }
-                if chorus_base(below(level, side)) {
-                    return true;
-                }
-            }
-        }
-        chorus_base(base)
-    },
-    reshape: |level, change| {
-        if survives(level, change.pos, change.state) {
-            chorus_face(change.state, change.direction, change.neighbour)
-        } else {
-            change.state
-        }
-    },
-    schedule_neighbour_ticks: schedule_unsupported,
-    scheduled_tick: break_unsupported,
-    ..LIVE
-};
-
 fn moss_sides(level: &BlockWorld<'_>, pos: BlockPos, mut state: BlockState) -> BlockState {
     let base = state.get(BOTTOM) == Some(true);
     let below = below(level, pos);
@@ -817,8 +748,8 @@ pub(super) fn family(name: &str) -> Option<&'static Behaviour> {
         "small_dripleaf" => &SMALL_DRIPLEAF,
         "big_dripleaf" => &BIG_DRIPLEAF,
         "big_dripleaf_stem" => &BIG_DRIPLEAF_STEM,
-        "chorus_plant" => &CHORUS_PLANT,
-        "chorus_flower" => &CHORUS_FLOWER,
+        "chorus_plant" => &chorus::PLANT,
+        "chorus_flower" => &chorus::FLOWER,
         "pale_moss_carpet" => &PALE_MOSS_CARPET,
         _ => return None,
     })

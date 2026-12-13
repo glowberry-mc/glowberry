@@ -172,6 +172,12 @@ pub fn bottom_face(boxes: &[Aabb]) -> Vec<Rect> {
 
 /// Whether the shape is exactly the unit cube, no more and no less.
 pub fn is_full_block(boxes: &[Aabb]) -> bool {
+    // Underwater bone meal checks every step of each walk through the pool.
+    match boxes {
+        [] => return false,
+        [one] => return one.min == [0.0; 3] && one.max == [1.0; 3],
+        _ => {}
+    }
     if boxes
         .iter()
         .any(|b| (0..3).any(|i| b.min[i] < 0.0 || b.max[i] > 1.0))

@@ -1,6 +1,7 @@
 import com.mojang.authlib.GameProfile;
 import java.io.PrintWriter;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -37,6 +38,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.BucketPickup;
 import net.minecraft.world.level.block.BonemealSource;
 import net.minecraft.world.level.block.BonemealableBlock;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
@@ -97,7 +99,10 @@ public final class FarmProbe {
             world.getRandom().setSeed(43);
             var player = farmer(world);
             player.setPos(6.5, 80, 8.5);
-            if (mode.equals("spread")) {
+            if (mode.equals("natural")) {
+                natural(world, trace, player);
+                trace.println("end");
+            } else if (mode.equals("spread")) {
                 surface(world, trace, player);
                 trace.println("end");
             } else if (mode.equals("trees")) {
@@ -1074,7 +1079,9 @@ public final class FarmProbe {
         cells.forEach((p, block) -> cell(out, p, block));
         out.print(" |");
         var air = Blocks.AIR.defaultBlockState();
-        var area = BlockPos.betweenClosed(P.offset(-1,-3,-1), P.offset(1,1,1));
+        var area = plant.is(Blocks.POINTED_DRIPSTONE)
+            ? BlockPos.betweenClosed(P.below(20), P)
+            : BlockPos.betweenClosed(P.offset(-1,-3,-1), P.offset(1,1,1));
         for (int seed = 0; seed < n; seed++) {
             if (plant.isRandomlyTicking()) plant.randomTick(world, P, new WorldgenRandom(new XoroshiroRandomSource(seed)));
             for (var p : area) {
@@ -1337,5 +1344,243 @@ public final class FarmProbe {
             out.println("biome " + world.getBiome(P).unwrapKey().orElseThrow().identifier());
             for (int seed = 0; seed < 8; seed++) shape(world, out, "grass_block", "grass_block", "surface", seed);
         }
+    }
+
+    static void natural(ServerLevel world, PrintWriter out, ServerPlayer player) throws Exception {
+        var air = state("air");
+        var stone = state("stone");
+        var water = state("water");
+        reset(world, P.below(), stone);
+        for (var fluid : new BlockState[]{air, water, state("water[level=2]"), state("water[level=8]")}) {
+            reset(world, P, fluid);
+            for (int n = 1; n <= 4; n++) {
+                var item = new ItemStack(Items.SEA_PICKLE);
+                player.setItemInHand(HAND, item);
+                player.gameMode.useItemOn(player, world, item, HAND, hit(n == 1 ? P.below() : P));
+                var pickle = world.getBlockState(P);
+                out.printf("pickle %d %d %d %d%n", Block.getId(fluid), n, Block.getId(pickle), pickle.getLightEmission());
+            }
+        }
+        reset(world, P, air);
+        reset(world, P.below(), air);
+
+        // Keep the dark control inside the forced chunk, with space to branch.
+        var room = BlockPos.betweenClosed(P.offset(-3,-4,-3), P.offset(3,4,3));
+        for (var p : room) {
+            if (Math.abs(p.getX() - P.getX()) == 3 || Math.abs(p.getY() - P.getY()) == 4
+                    || Math.abs(p.getZ() - P.getZ()) == 3) reset(world, p, stone);
+        }
+        settleLight(world, 0);
+        trials(world, out, Map.of(P, state("chorus_flower"), P.below(), state("end_stone")), 128);
+        for (var p : room) reset(world, p, air);
+        settleLight(world, 15);
+        for (String name : new String[]{"tube_coral", "fire_coral_fan", "horn_coral_wall_fan[facing=east]", "brain_coral_block"}) {
+            var dry = state(name);
+            if (dry.hasProperty(BlockStateProperties.WATERLOGGED))
+                dry = dry.setValue(BlockStateProperties.WATERLOGGED, false);
+            for (var near : new BlockState[]{air, water, state("water[level=4]"), state("seagrass")})
+                coral(world, out, player, dry, near);
+            if (dry.hasProperty(BlockStateProperties.WATERLOGGED)) coral(world, out, player, state(name), air);
+        }
+        for (String biome : new String[]{"plains", "warm_ocean"}) {
+            var server = world.getServer();
+            server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), "fillbiome -8 72 -8 23 87 23 " + biome);
+            out.println("biome " + world.getBiome(P).unwrapKey().orElseThrow().identifier());
+            for (int seed = 0; seed < 8; seed++) {
+                pool(world, out, player, seed, "sand", "water", "water", Direction.UP);
+                pool(world, out, player, seed, "sand", "water", "water", Direction.EAST);
+                pool(world, out, player, seed, "tube_coral_block", "sea_pickle", "water", Direction.UP);
+            }
+        }
+        for (int seed = 0; seed < 16; seed++)
+            pool(world, out, player, seed, "bubble_coral_block", "sea_pickle", "water", Direction.UP);
+        for (String above : new String[]{"air", "water", "water[level=2]", "stone"})
+            pool(world, out, player, 42, "sand", "seagrass", above, Direction.UP);
+        pool(world, out, player, 42, "sand", "sea_pickle", "water", Direction.UP);
+        pool(world, out, player, 42, "fire_coral_block", "sea_pickle[waterlogged=false]", "air", Direction.UP);
+        pool(world, out, player, 42, "horn_coral_block", "sea_pickle[pickles=4]", "water", Direction.UP);
+        pool(world, out, player, 42, "dead_brain_coral_block", "sea_pickle", "water", Direction.UP);
+        pool(world, out, player, 42, "magma_block", "water", "water", Direction.UP);
+        pool(world, out, player, 42, "oak_slab", "water", "water", Direction.UP);
+        for (String depth : new String[]{"water[level=3]", "water[level=8]"})
+            pool(world, out, player, 42, "sand", depth, "water", Direction.UP);
+        pool(world, out, player, 42, "end_stone", "chorus_flower", "air", Direction.UP);
+        out.flush();
+
+        for (String name : new String[]{"air", "water", "water[level=1]", "water[level=8]", "stone",
+                "small_amethyst_bud", "medium_amethyst_bud[waterlogged=true]", "large_amethyst_bud", "amethyst_cluster"}) {
+            var cells = new LinkedHashMap<BlockPos, BlockState>();
+            cells.put(P, state("budding_amethyst"));
+            var target = state(name);
+            for (var face : Direction.values()) {
+                var next = target.hasProperty(BlockStateProperties.FACING)
+                    ? target.setValue(BlockStateProperties.FACING, face == Direction.WEST ? Direction.UP : face) : target;
+                cells.put(P.relative(face), next);
+            }
+            trials(world, out, cells, N);
+        }
+        for (String source : new String[]{"water", "water[level=1]", "lava", "oak_slab[waterlogged=true]", "air"})
+            spikes(world, out, source, "dripstone_block", "air", 1, 4);
+        spikes(world, out, "water", "stone", "air", 1, 4);
+        for (String gap : new String[]{"water", "pointed_dripstone", "pointed_dripstone[waterlogged=true]", "short_grass", "stone"})
+            spikes(world, out, "water", "dripstone_block", gap, 1, 1);
+        var down = state("pointed_dripstone[vertical_direction=down]");
+        for (String floor : new String[]{"pointed_dripstone", "pointed_dripstone[waterlogged=true]", "water",
+                "oak_slab[type=top]", "oak_slab[type=top,waterlogged=true]", "stone", "short_grass"}) {
+            trials(world, out, Map.of(P.above(2), water, P.above(), state("dripstone_block"), P, down,
+                P.below(3), state(floor), P.below(4), stone), N);
+        }
+        trials(world, out, Map.of(P.above(2), water, P.above(), state("dripstone_block"),
+            P, down.setValue(BlockStateProperties.WATERLOGGED, true), P.below(3), stone), N);
+        for (int length : new int[]{2, 6, 7, 8, 9})
+            spikes(world, out, "water", "dripstone_block", "air", length, 2);
+        for (int gap : new int[]{1, 9, 10, 11, 12})
+            spikes(world, out, "water", "dripstone_block", "air", 1, gap);
+        out.flush();
+
+        var end = world.getServer().getLevel(net.minecraft.world.level.Level.END);
+        end.getChunk(0, 0);
+        for (int seed = 0; seed < 16; seed++) chorus(end, out, seed);
+        for (int length = 0; length <= 6; length++) {
+            for (int age : new int[]{0, 3, 4, 5}) {
+                var cells = new LinkedHashMap<BlockPos, BlockState>();
+                cells.put(P, state("chorus_flower[age=" + age + "]"));
+                for (int i = 1; i <= length; i++) cells.put(P.below(i), state("chorus_plant[up=true,down=true]"));
+                cells.put(P.below(length + 1), state("end_stone"));
+                trials(end, out, cells, 128);
+                cells.remove(P.below(length + 1));
+                trials(end, out, cells, 128);
+            }
+        }
+        for (var obstacle : new BlockPos[]{P.above(), P.above(2), P.above().east(), P.east(), P.below()}) {
+            var cells = new LinkedHashMap<BlockPos, BlockState>();
+            cells.put(P, state("chorus_flower"));
+            cells.put(P.below(), state("end_stone"));
+            cells.put(obstacle, stone);
+            trials(end, out, cells, 128);
+        }
+    }
+
+    // Give each new flower one tick in breadth-first order. A blocked
+    // flower that stays in place cannot advance on an unchanged plot.
+    static void chorus(ServerLevel world, PrintWriter out, int seed) throws Exception {
+        reset(world, P.below(), state("end_stone"));
+        reset(world, P, state("chorus_flower"));
+        var queue = new ArrayDeque<BlockPos>();
+        queue.add(P);
+        int tick = 0;
+        while (!queue.isEmpty()) {
+            var pos = queue.remove();
+            var flower = world.getBlockState(pos);
+            if (!flower.is(Blocks.CHORUS_FLOWER) || !flower.isRandomlyTicking()) continue;
+            var random = new WorldgenRandom(new XoroshiroRandomSource(seed + 16L * tick++));
+            flower.randomTick(world, pos, random);
+            if (!world.getBlockState(pos).is(Blocks.CHORUS_PLANT)) continue;
+            for (var face : Direction.values()) {
+                var next = pos.relative(face);
+                if (world.getBlockState(next).is(Blocks.CHORUS_FLOWER)) queue.add(next);
+            }
+        }
+        out.print("chorus " + seed);
+        var air = state("air");
+        for (var p : BlockPos.betweenClosed(P.offset(-5,0,-5), P.offset(5,32,5))) {
+            var block = world.getBlockState(p);
+            if (block.isAir()) continue;
+            cell(out, p, block);
+            reset(world, p, air);
+        }
+        out.println();
+        reset(world, P.below(), air);
+    }
+
+    static void spikes(ServerLevel world, PrintWriter out, String source, String base,
+                       String first, int length, int gap) throws Exception {
+        var cells = new LinkedHashMap<BlockPos, BlockState>();
+        cells.put(P.above(2), state(source));
+        cells.put(P.above(), state(base));
+        for (int i = 0; i < length; i++) {
+            String thickness = i == length - 1 ? "tip" : i == length - 2 ? "frustum" : i == 0 ? "base" : "middle";
+            cells.put(P.below(i), state("pointed_dripstone[vertical_direction=down,thickness=" + thickness + "]"));
+        }
+        cells.put(P.below(length), state(first));
+        cells.put(P.below(length + gap), state("stone"));
+        trials(world, out, cells, N);
+    }
+
+    static void coral(ServerLevel world, PrintWriter out, ServerPlayer player, BlockState coral, BlockState near) throws Exception {
+        var air = state("air");
+        var ticks = (net.minecraft.world.ticks.LevelChunkTicks<?>) world.getChunk(0, 0).getBlockTicks();
+        var area = net.minecraft.world.level.levelgen.structure.BoundingBox.fromCorners(P, P);
+        reset(world, P.below(), state("stone"));
+        reset(world, P.west(), state("stone"));
+        reset(world, P.south().below(), state("stone"));
+        reset(world, P.south(), near);
+        var delays = new java.util.LongSummaryStatistics();
+        boolean placed = false;
+        boolean drain = coral.hasProperty(BlockStateProperties.WATERLOGGED)
+            && !coral.getValue(BlockStateProperties.WATERLOGGED);
+        var initial = drain ? coral.setValue(BlockStateProperties.WATERLOGGED, true) : air;
+        var stone = state("stone");
+        for (int seed = 0; seed < 256; seed++) {
+            reset(world, P, initial);
+            world.getBlockTicks().clearArea(area);
+            world.getRandom().setSeed(seed);
+            if (drain) {
+                ((BucketPickup)initial.getBlock()).pickupBlock(player, world, P, initial);
+                if (world.getBlockState(P) != coral) throw new IllegalStateException("Bucket did not drain " + coral);
+            } else {
+                world.setBlock(P, coral, Block.UPDATE_ALL);
+            }
+            placed = world.getBlockTicks().hasScheduledTick(P, coral.getBlock());
+            world.setBlock(P.east(), seed % 2 == 0 ? stone : air, Block.UPDATE_ALL);
+            ticks.getAll().filter(t -> t.pos().equals(P)).forEach(t ->
+                delays.accept(t.triggerTick() - world.getGameTime()));
+        }
+        coral.tick(world, P, world.getRandom());
+        out.printf("coral %d %d %b %d %d %d %d%n", Block.getId(coral), Block.getId(near), placed,
+            delays.getCount() == 0 ? 0 : delays.getMin(), delays.getCount() == 0 ? 0 : delays.getMax(),
+            Block.getId(world.getBlockState(P)), Block.getId(initial));
+        world.getBlockTicks().clearArea(area);
+        for (var p : new BlockPos[]{P, P.east(), P.west(), P.below(), P.south(), P.south().below()}) reset(world, p, air);
+    }
+
+    static void pool(ServerLevel world, PrintWriter out, ServerPlayer player, int seed, String ground,
+                     String centre, String above, Direction face) throws Exception {
+        var base = state(ground);
+        var water = state("water");
+        var cells = new LinkedHashMap<BlockPos, BlockState>();
+        for (var p : BlockPos.betweenClosed(P.offset(-7,0,-7), P.offset(7,0,7))) {
+            cells.put(p.below(), base);
+            cells.put(p.immutable(), water);
+            cells.put(p.above(), water);
+        }
+        var steps = new LinkedHashMap<BlockPos, BlockState>();
+        if (ground.equals("bubble_coral_block")) {
+            for (int z = -2; z <= 2; z++) {
+                steps.put(P.west().north(z), base);
+                steps.put(P.east().north(z).below(), water);
+                steps.put(P.east().north(z).below(2), base);
+            }
+            cells.putAll(steps);
+        }
+        cells.put(P, state(centre));
+        cells.put(P.above(), state(above));
+        var click = centre.startsWith("water") ? P.relative(face.getOpposite()) : P;
+        if (face != Direction.UP) cells.put(click, base);
+        cells.forEach((p, block) -> reset(world, p, block));
+        var held = new ItemStack(Items.BONE_MEAL);
+        player.setItemInHand(HAND, held);
+        world.getRandom().setSeed(seed);
+        player.gameMode.useItemOn(player, world, held, HAND, new BlockHitResult(Vec3.atCenterOf(click), face, click, false));
+        out.printf("pool %d %d %d %d %s %b", seed, Block.getId(base), Block.getId(state(centre)),
+            Block.getId(state(above)), face, held.isEmpty());
+        steps.forEach((p, block) -> cell(out, p, block));
+        out.print(" |");
+        cells.forEach((p, block) -> {
+            var after = world.getBlockState(p);
+            if (after != block) cell(out, p, after);
+            reset(world, p, Blocks.AIR.defaultBlockState());
+        });
+        out.println();
     }
 }

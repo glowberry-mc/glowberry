@@ -234,6 +234,7 @@ pub static CANDLE: Behaviour = Behaviour {
 /// Amethyst buds and clusters grow out of the face clicked, from a sturdy
 /// face.
 pub static AMETHYST: Behaviour = Behaviour {
+    schedule_neighbour_ticks: super::plants::schedule_water,
     placement: |context, block| {
         Some(waterlog(
             context,

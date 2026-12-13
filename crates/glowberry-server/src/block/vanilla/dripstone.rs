@@ -1,19 +1,22 @@
-//! A drip is sampled at the top block of a stalactite and lands in a scheduled cauldron tick.
+//! A stalactite gets independent rolls for dripping and growing at its top block.
 
 use glowberry_data::{
     BlockState, block,
-    property::{THICKNESS, Thickness, VERTICAL_DIRECTION, VerticalDirection, WATERLOGGED},
+    property::{
+        Direction, THICKNESS, Thickness, VERTICAL_DIRECTION, VerticalDirection, WATERLOGGED,
+    },
     tags,
 };
+use glowberry_features::random::FeatureRandom;
 use glowberry_protocol::packets::block::BlockPos;
 
-use super::{cauldron, has};
-use crate::{
-    block::{BlockWorld, flags},
-    rng::Rng,
-};
+use super::{cauldron, has, set};
+use crate::block::{BlockWorld, Support, flags};
 
 const REACH: i32 = 10;
+// A growth roll per tick at the root. At the default tick speed this
+// gives one attempt per five in-game days on average.
+const GROWTH_CHANCE: f32 = 4096.0 / (3.0 * 5.0 * 24_000.0);
 
 fn down(state: BlockState) -> bool {
     state.get(VERTICAL_DIRECTION) == Some(VerticalDirection::Down)
@@ -82,14 +85,8 @@ fn clear_path(state: BlockState) -> bool {
         })
 }
 
-pub(super) fn sample_drip(
-    level: &mut BlockWorld<'_>,
-    pos: BlockPos,
-    state: BlockState,
-    rng: &mut Rng,
-) {
-    let chance = rng.next_f32();
-    if chance >= 0.17578125 || !down(state) {
+fn sample_drip(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, chance: f32) {
+    if chance >= 0.17578125 {
         return;
     }
     let support = offset(pos, 1);
@@ -148,4 +145,72 @@ pub fn drip_above(level: &BlockWorld<'_>, cauldron: BlockPos) -> Option<bool> {
         }
     }
     None
+}
+
+pub(super) fn tick(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, seed: i64) {
+    if !down(state) {
+        return;
+    }
+    let mut random = FeatureRandom::new(seed);
+    sample_drip(level, pos, state, random.next_f32());
+    if random.next_f32() >= GROWTH_CHANCE
+        || level.block(offset(pos, 1)) != block::DRIPSTONE_BLOCK
+        || !level.is_water_source(offset(pos, 2))
+    {
+        return;
+    }
+    let Some(end) = find_tip(level, pos, state) else {
+        return;
+    };
+    if pos.y - end.y >= 7 || level.is_water(end) {
+        return;
+    }
+    let next = offset(end, -1);
+    let gap = level.block(next);
+    if gap == block::POINTED_DRIPSTONE {
+        // A single shape update joins the other half of the seam.
+        level.set_block(
+            next,
+            set(gap, THICKNESS, Thickness::TipMerge),
+            flags::DEFAULT,
+        );
+    } else if gap.data().is_air() {
+        if random.next_bool() {
+            level.set_block(
+                next,
+                set(
+                    block::POINTED_DRIPSTONE,
+                    VERTICAL_DIRECTION,
+                    VerticalDirection::Down,
+                ),
+                flags::DEFAULT,
+            );
+        } else {
+            grow_floor(level, end);
+        }
+    }
+}
+
+fn grow_floor(level: &mut BlockWorld<'_>, end: BlockPos) {
+    for depth in 1..=REACH {
+        let at = offset(end, -depth);
+        let here = level.block(at);
+        if !here.data().fluid.is_empty() {
+            return;
+        }
+        let floor = level.block(offset(at, -1));
+        if here.data().is_air()
+            && floor.data().fluid.is_empty()
+            && (floor == block::POINTED_DRIPSTONE
+                || level
+                    .rules
+                    .face_supports(floor, Direction::Up, Support::Full))
+        {
+            level.set_block(at, block::POINTED_DRIPSTONE, flags::DEFAULT);
+            return;
+        }
+        if !clear_path(here) {
+            return;
+        }
+    }
 }

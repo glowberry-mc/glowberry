@@ -153,7 +153,7 @@ pub static CORAL_WALL_FAN: Behaviour = Behaviour {
     },
     supported: WALL_TORCH.supported,
     reshape: WALL_TORCH.reshape,
-    ..Behaviour::DEFAULT
+    ..super::coral::PLANT
 };
 
 /// Coral and coral fans: on a sturdy top face, in water or out.
@@ -166,7 +166,7 @@ pub static CORAL: Behaviour = Behaviour {
             .face_supports(below, Direction::Up, Support::Full)
     },
     reshape: |level, update| drop_if_unsupported(level, &update, Direction::Down),
-    ..Behaviour::DEFAULT
+    ..super::coral::PLANT
 };
 
 /// Buttons, levers and grindstones: the first

@@ -153,12 +153,7 @@ pub(super) fn spread(
     };
     // A descending curtain can inherit faces from the vine above. Each
     // climbing face needs support at the new height.
-    for face in [
-        Direction::North,
-        Direction::East,
-        Direction::South,
-        Direction::West,
-    ] {
+    for face in super::COMPASS {
         if random.next_bool() != climb
             && has_face(vine, face)
             && (!climb || wall_attaches(level, at, face))

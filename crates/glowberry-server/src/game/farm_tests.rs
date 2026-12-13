@@ -31,6 +31,7 @@ use crate::{
 };
 
 mod growth;
+mod natural;
 
 const P: BlockPos = BlockPos::new(8, 80, 8);
 const TOP: BlockPos = BlockPos::new(8, 81, 8);
@@ -57,11 +58,11 @@ fn edit(game: &mut Game, pos: BlockPos, state: BlockState) {
     game.apply_effects(effects);
 }
 
-fn tick_soil(game: &mut Game) {
+fn tick_plot(game: &mut Game, pos: BlockPos) {
     let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
-    let state = level.block(P);
+    let state = level.block(pos);
     if state.data().takes_random_ticks() {
-        (level.behaviour(state).random_tick)(&mut level, P, state, &mut game.rng);
+        (level.behaviour(state).random_tick)(&mut level, pos, state, &mut game.rng);
     }
     let effects = level.effects;
     game.apply_effects(effects);
@@ -76,12 +77,12 @@ fn spread_vines_only_stops_wall_vines() {
     edit(&mut game, BlockPos::new(P.x, P.y, P.z - 1), block::STONE);
     edit(&mut game, P, block::VINE.with_str("north", "true").unwrap());
     for _ in 0..512 {
-        tick_soil(&mut game);
+        tick_plot(&mut game, P);
     }
     assert_eq!(game.world.block(below), block::AIR);
     game.world.set_game_rule(rule, RuleValue::Bool(true));
     for _ in 0..512 {
-        tick_soil(&mut game);
+        tick_plot(&mut game, P);
     }
     assert_eq!(game.world.block(below).block(), block::VINE.block());
 
@@ -89,7 +90,7 @@ fn spread_vines_only_stops_wall_vines() {
     edit(&mut game, below, block::NETHERRACK);
     edit(&mut game, P, block::TWISTING_VINES);
     for _ in 0..128 {
-        tick_soil(&mut game);
+        tick_plot(&mut game, P);
     }
     assert_eq!(game.world.block(TOP).block(), block::TWISTING_VINES.block());
 }
@@ -214,7 +215,7 @@ fn drying_and_covered_soil_lift_loose_entities_across_sections() {
     edit(&mut game, P, block::FARMLAND);
     game.add_experience_orb(FEET, 1);
     game.add_experience_orb([9.25, FEET[1], 8.5], 1);
-    tick_soil(&mut game);
+    tick_plot(&mut game, P);
     assert_eq!(game.world.block(P), block::DIRT);
     assert_eq!(game.entities.orb(game.entities.at(1)).pos[1], 81.0);
     assert_eq!(game.entities.orb(game.entities.at(2)).pos[1], FEET[1]);
@@ -342,7 +343,7 @@ fn a_lit_sapling_grows_at_midnight_and_conducts_power_through_the_trunk() {
     assert_eq!(game.world.brightness(TOP), 15);
     assert_eq!(game.world.ambient_brightness(TOP), 4);
     for _ in 0..128 {
-        tick_soil(&mut game);
+        tick_plot(&mut game, P);
     }
     assert_eq!(game.world.block(P), block::OAK_SAPLING);
     assert_eq!(game.world.block(lamp).get(LIT), Some(false));
@@ -351,7 +352,7 @@ fn a_lit_sapling_grows_at_midnight_and_conducts_power_through_the_trunk() {
     game.world.tick();
     assert_eq!(game.world.ambient_brightness(TOP), 9);
     for _ in 0..128 {
-        tick_soil(&mut game);
+        tick_plot(&mut game, P);
     }
     assert_eq!(game.world.block(P), block::OAK_LOG);
     assert_eq!(game.world.block(lamp).get(LIT), Some(true));
@@ -777,7 +778,7 @@ fn matches_vanilla_farm_trace() {
                 game.run_scheduled_ticks();
                 for (i, id) in f[3..].iter().enumerate() {
                     if i != 0 {
-                        tick_soil(&mut game);
+                        tick_plot(&mut game, P);
                     }
                     assert_eq!(game.world.block(P), state(id), "{case} tick {i}");
                 }
@@ -788,7 +789,7 @@ fn matches_vanilla_farm_trace() {
                 let at = BlockPos::new(P.x + offset(1), P.y + offset(2), P.z + offset(3));
                 edit(&mut game, P, block::FARMLAND);
                 game.world.set_block(at, state(f[4]));
-                tick_soil(&mut game);
+                tick_plot(&mut game, P);
                 assert_eq!(game.world.block(P), state(f[5]), "{case}");
                 game.world.set_block(at, block::AIR);
             }

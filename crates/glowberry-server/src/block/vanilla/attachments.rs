@@ -353,7 +353,9 @@ static SPIKE: Behaviour = Behaviour {
 };
 
 static POINTED_DRIPSTONE: Behaviour = Behaviour {
-    random_tick: super::dripstone::sample_drip,
+    random_tick: |level, pos, state, rng| {
+        super::dripstone::tick(level, pos, state, rng.next_u64() as i64)
+    },
     ..SPIKE
 };
 
