@@ -48,7 +48,7 @@ pub use attached::*;
 pub(super) use attachments::PORTAL;
 pub use connecting::*;
 #[cfg(test)]
-pub(super) use plants::FLOWER_BED;
+pub(super) use plants::{BUSH, FLOWER_BED};
 pub use portal::NETHER_PORTAL;
 pub use rails::RAIL;
 pub use simple::*;
@@ -412,7 +412,6 @@ fn is_small_plant(name: &str) -> bool {
             | "bush"
             | "firefly_bush"
             | "red_shrub"
-            | "sweet_berry_bush"
     ) || name.ends_with("_sapling") && name != "mangrove_propagule"
 }
 

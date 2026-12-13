@@ -1,6 +1,7 @@
 import com.mojang.authlib.GameProfile;
 import java.io.PrintWriter;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
@@ -46,7 +47,7 @@ public final class FarmProbe {
 
     public static void main(String[] args) {
         try {
-            run(Path.of(args[0]));
+            run(Path.of(args[0]), args.length > 1 && args[1].equals("growth"));
         } catch (Exception failure) {
             failure.printStackTrace();
             System.exit(1);
@@ -54,7 +55,7 @@ public final class FarmProbe {
         System.exit(0);
     }
 
-    static void run(Path output) throws Exception {
+    static void run(Path output, boolean growth) throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
         var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("farm");
@@ -90,10 +91,16 @@ public final class FarmProbe {
             };
             player.setGameMode(GameType.SURVIVAL);
             player.setPos(6.5, 80, 8.5);
-            soil(world, trace, player);
-            compost(world, trace, player);
-            crops(world, trace);
-            lift(world, trace, player);
+            if (growth) {
+                contacts(world, trace);
+                plants(world, trace, player);
+                trace.println("end");
+            } else {
+                soil(world, trace, player);
+                compost(world, trace, player);
+                crops(world, trace);
+                lift(world, trace, player);
+            }
         }
         server.close();
     }
@@ -206,16 +213,19 @@ public final class FarmProbe {
     }
 
     static void loot(ServerLevel world, PrintWriter out, BlockState plant) {
+        // Three seeds from a new stem is a rare bin.
+        int trials = plant.is(Blocks.PUMPKIN_STEM) || plant.is(Blocks.MELON_STEM) ? 8 * N : N;
         var drops = new TreeMap<String, Integer>();
         var harvest = new TreeMap<String, Integer>();
-        for (int i = 0; i < N; i++) {
+        for (int i = 0; i < trials; i++) {
             harvest.clear();
             for (var stack : Block.getDrops(plant, world, P, null, null, ItemStack.EMPTY)) {
+                if (stack.isEmpty()) continue;
                 harvest.merge(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString(), stack.getCount(), Integer::sum);
             }
             harvest.forEach((item, count) -> drops.merge(item + "," + count, 1, Integer::sum));
         }
-        out.printf("loot %d %d", Block.getId(plant), N);
+        out.printf("loot %d %d", Block.getId(plant), trials);
         drops.forEach((key, count) -> out.print(" " + key + "=" + count));
         out.println();
     }
@@ -326,5 +336,232 @@ public final class FarmProbe {
             histogram.forEach((key, n) -> out.print(" " + key + "=" + n));
             out.println();
         }
+    }
+
+    static void contacts(ServerLevel world, PrintWriter out) throws Exception {
+        var touch = net.minecraft.world.entity.Entity.class.getDeclaredMethod("applyEffectsFromBlocks");
+        touch.setAccessible(true);
+        reset(world, P.below(), state("dirt"));
+        for (String name : new String[]{"air", "sweet_berry_bush", "sweet_berry_bush[age=1]",
+                "sweet_berry_bush[age=2]", "sweet_berry_bush[age=3]"}) {
+            var bush = state(name);
+            reset(world, P, bush);
+            for (double speed : new double[]{0.0, 0.001, 0.0029, 0.0031, 0.2}) {
+                var pig = EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND);
+                pig.setNoAi(true);
+                pig.setNoGravity(true);
+                pig.setPos(8.5, 80, 8.5);
+                pig.setOldPosAndRot();
+                pig.move(net.minecraft.world.entity.MoverType.SELF, new Vec3(speed, 0.0, 0.0));
+                touch.invoke(pig);
+                var first = pig.position();
+                double damage = pig.getMaxHealth() - pig.getHealth();
+                pig.move(net.minecraft.world.entity.MoverType.SELF, new Vec3(0.2, 0.1, 0.2));
+                var second = pig.position().subtract(first);
+                out.printf("contact %d %s %s %s %s %s %s%n", Block.getId(bush), speed, first.x - 8.5,
+                    damage, second.x, second.y, second.z);
+            }
+        }
+    }
+
+    // The cells listed here are both the fixture and the observation window.
+    // Record changes by cell index, so a sixteen-block stalk still fits on one line.
+    static void sample(ServerLevel world, PrintWriter out, ServerPlayer player,
+                       Map<BlockPos, BlockState> cells, boolean harvest, int n) {
+        var plant = cells.get(P);
+        for (String action : harvest ? new String[]{"tick", "meal", "pick"} : new String[]{"tick", "meal"}) {
+            int trials = harvest && !action.equals("tick") ? Math.min(n, 1024) : n;
+            var counts = new TreeMap<String, Integer>();
+            int light = world.getMaxLocalRawBrightness(P, 0);
+            int above = world.getMaxLocalRawBrightness(P.above(), 0);
+            for (int i = 0; i < trials; i++) {
+                cells.forEach((pos, block) -> reset(world, pos, block));
+                if ((plant.is(Blocks.PUMPKIN_STEM) || plant.is(Blocks.MELON_STEM))
+                        && world.getMaxLocalRawBrightness(P, 0) != light) {
+                    throw new IllegalStateException("Stem light changed while sampling");
+                }
+                int cost = 0;
+                if (action.equals("tick")) {
+                    if (plant.isRandomlyTicking()) plant.randomTick(world, P, world.getRandom());
+                } else {
+                    var held = action.equals("meal") ? new ItemStack(Items.BONE_MEAL) : ItemStack.EMPTY;
+                    player.setItemInHand(HAND, held);
+                    player.gameMode.useItemOn(player, world, held, HAND, hit(P));
+                    if (action.equals("meal")) cost = 1 - held.getCount();
+                }
+                var key = new StringBuilder().append(cost);
+                int index = 0;
+                for (var cell : cells.entrySet()) {
+                    var after = world.getBlockState(cell.getKey());
+                    if (after != cell.getValue()) key.append(',').append(index).append(':').append(Block.getId(after));
+                    index++;
+                }
+                if (harvest && !action.equals("tick")) {
+                    for (var entity : world.getEntitiesOfClass(ItemEntity.class, new AABB(P).inflate(2))) {
+                        var drop = entity.getItem();
+                        key.append(',').append(BuiltInRegistries.ITEM.getKey(drop.getItem())).append(':').append(drop.getCount());
+                        entity.discard();
+                    }
+                }
+                counts.merge(key.toString(), 1, Integer::sum);
+            }
+            out.printf("%s %d %d %d %d", action, trials, light, above, plant.getLightEmission());
+            cells.forEach((pos, block) -> out.printf(" %d,%d,%d,%d", pos.getX() - P.getX(), pos.getY() - P.getY(),
+                pos.getZ() - P.getZ(), Block.getId(block)));
+            out.print(" |");
+            counts.forEach((key, count) -> out.printf(" %s=%d", key, count));
+            out.println();
+            out.flush();
+        }
+        cells.keySet().forEach(pos -> reset(world, pos, Blocks.AIR.defaultBlockState()));
+    }
+
+    static Map<BlockPos, BlockState> column(String plant, String base, String... above) throws Exception {
+        var cells = new LinkedHashMap<BlockPos, BlockState>();
+        cells.put(P, state(plant));
+        cells.put(P.below(), state(base));
+        for (int i = 0; i < above.length; i++) cells.put(P.above(i + 1), state(above[i]));
+        return cells;
+    }
+
+    static void plants(ServerLevel world, PrintWriter out, ServerPlayer player) throws Exception {
+        reset(world, P, state("air"));
+        reset(world, P.below(), state("air"));
+        settleLight(world, 15);
+        for (String kind : new String[]{"cocoa", "nether_wart", "sweet_berry_bush"}) {
+            for (int age = 0; age <= (kind.equals("cocoa") ? 2 : 3); age++) {
+                var cells = column(kind + "[age=" + age + "]", kind.equals("nether_wart") ? "soul_sand" : "dirt");
+                if (kind.equals("cocoa")) cells.put(P.north(), state("jungle_log"));
+                sample(world, out, player, cells, kind.equals("sweet_berry_bush"), N);
+                loot(world, out, cells.get(P));
+            }
+        }
+        for (String fruit : new String[]{"pumpkin", "melon"}) {
+            for (int age = 0; age <= 7; age++) {
+                var cells = field(fruit, age, "farmland[moisture=7]");
+                sample(world, out, player, cells, false, N);
+                loot(world, out, cells.get(P));
+            }
+            var mixed = field(fruit, 7, "dirt");
+            mixed.put(P.north().below(), state("stone"));
+            mixed.put(P.south(), state("short_grass"));
+            mixed.put(P.west().below(), state("grass_block"));
+            sample(world, out, player, mixed, false, 4 * N);
+            var crowded = field(fruit, 4, "farmland");
+            crowded.put(P.south().east(), crowded.get(P));
+            sample(world, out, player, crowded, false, 4 * N);
+            var attached = column("attached_" + fruit + "_stem[facing=north]", "farmland");
+            attached.put(P.north(), state(fruit));
+            sample(world, out, player, attached, false, 256);
+            loot(world, out, attached.get(P));
+            loot(world, out, state(fruit));
+        }
+        for (String kind : new String[]{"cactus", "sugar_cane"}) {
+            for (int height = 1; height <= 3; height++) {
+                for (int age = 0; age <= 15; age++) {
+                    var cells = column(kind + "[age=" + age + "]", "sand", "air", "air");
+                    for (int i = 1; i < height; i++) cells.put(P.below(i), state(kind));
+                    cells.put(P.below(height), state("sand"));
+                    if (kind.equals("sugar_cane")) cells.put(P.below(height).east(), state("water"));
+                    sample(world, out, player, cells, false, age == 15 || age == 8 ? N : 256);
+                    if (height == 1) loot(world, out, cells.get(P));
+                }
+            }
+            sample(world, out, player, column(kind + "[age=15]", "sand", "stone"), false, 256);
+        }
+        sample(world, out, player, column("cactus[age=8]", "sand", "air", "stone"), false, N);
+        var tall = column("cactus[age=8]", "cactus", "air");
+        tall.put(P.below(2), state("cactus"));
+        tall.put(P.below(3), state("cactus"));
+        tall.put(P.below(4), state("sand"));
+        sample(world, out, player, tall, false, N);
+        sample(world, out, player, column("cave_vines", "stone", "stone"), true, N);
+        for (int age = 0; age <= 25; age++) {
+            for (boolean berries : new boolean[]{false, true}) {
+                var vine = column("cave_vines[age=" + age + ",berries=" + berries + "]", "air", "stone");
+                sample(world, out, player, vine, true, age == 0 ? 32 * N : N);
+                loot(world, out, vine.get(P));
+            }
+            var kelp = column("kelp[age=" + age + "]", "stone", "water");
+            sample(world, out, player, kelp, false, age == 0 ? 32 * N : N);
+            loot(world, out, kelp.get(P));
+        }
+        for (boolean berries : new boolean[]{false, true}) {
+            var vine = column("cave_vines_plant[berries=" + berries + "]", "cave_vines", "stone");
+            sample(world, out, player, vine, true, 512);
+            loot(world, out, vine.get(P));
+        }
+        for (String target : new String[]{"air", "water[level=3]", "water[level=8]", "oak_slab[waterlogged=true]"}) {
+            sample(world, out, player, column("kelp", "stone", target), false, N);
+        }
+        for (int age : new int[]{5, 25}) {
+            sample(world, out, player, column("kelp_plant", "stone", "kelp[age=" + age + "]", "water"), false, N);
+        }
+        loot(world, out, state("kelp_plant"));
+        settleLight(world, 15);
+        sample(world, out, player, column("bamboo_sapling", "dirt", "air"), false, N);
+        loot(world, out, state("bamboo_sapling"));
+        for (String kind : new String[]{"bamboo_sapling", "bamboo"}) {
+            sample(world, out, player, column(kind, "dirt", "stone"), false, 256);
+        }
+        for (String leaves : new String[]{"none", "small", "large"}) {
+            for (int age : new int[]{0, 1}) {
+                for (int stage : new int[]{0, 1}) {
+                    String stalk = "bamboo[leaves=" + leaves + ",age=" + age + ",stage=" + stage + "]";
+                    sample(world, out, player, column(stalk, "dirt", "air", "air"), false, N);
+                    loot(world, out, state(stalk));
+                }
+            }
+        }
+        for (int height = 3; height <= 5; height++) {
+            var cells = column("bamboo[leaves=small]", "bamboo[leaves=small]", "air", "air");
+            for (int i = 2; i < height; i++) cells.put(P.below(i), state("bamboo"));
+            cells.put(P.below(height), state("dirt"));
+            sample(world, out, player, cells, false, N);
+        }
+        for (int height : new int[]{2, 3, 4, 10, 11, 12, 13, 14, 15, 16}) {
+            var cells = column(height == 2 ? "bamboo[leaves=small]" : "bamboo[age=1,leaves=large]",
+                height == 2 ? "bamboo" : "bamboo[age=1,leaves=small]", "air", "air");
+            for (int i = 2; i < height; i++) cells.put(P.below(i), state("bamboo[age=1]"));
+            cells.put(P.below(height), state("dirt"));
+            sample(world, out, player, cells, false, N);
+        }
+        sample(world, out, player, column("bamboo", "dirt", "bamboo[leaves=small]", "air", "air"), false, N);
+        sample(world, out, player, column("bamboo", "dirt", "bamboo[stage=1]", "air", "air"), false, N);
+        sample(world, out, player, column("bamboo", "dirt", "bamboo", "stone"), false, N);
+        for (var at : BlockPos.betweenClosed(P.offset(-3,-2,-3), P.offset(3,3,3))) {
+            int dx = at.getX() - P.getX(), dy = at.getY() - P.getY(), dz = at.getZ() - P.getZ();
+            boolean wall = Math.abs(dx) == 3 || dy == -2 || dy == 3 || Math.abs(dz) == 3;
+            world.setBlockAndUpdate(at, wall ? Blocks.STONE.defaultBlockState() : Blocks.AIR.defaultBlockState());
+        }
+        for (int light : new int[]{0, 7, 8, 9, 10}) {
+            world.setBlockAndUpdate(P.east(2), state("light[level=" + (light + 2) + "]"));
+            settleLight(world, light);
+            sample(world, out, player, column("sweet_berry_bush", "dirt"), true, N);
+            sample(world, out, player, column("bamboo", "dirt", "air", "air"), false, N);
+            sample(world, out, player, column("bamboo_sapling", "dirt", "air", "air"), false, N);
+            var cocoa = column("cocoa", "dirt");
+            cocoa.put(P.north(), state("jungle_log"));
+            sample(world, out, player, cocoa, false, N);
+            sample(world, out, player, column("nether_wart", "soul_sand"), false, N);
+        }
+        // A pumpkin can shade the stem from a side light between trials.
+        // Illuminate these plots from above, clear of every fruit position.
+        world.setBlockAndUpdate(P.east(2), Blocks.AIR.defaultBlockState());
+        for (int light : new int[]{0, 7, 8, 9, 10}) {
+            world.setBlockAndUpdate(P.above(2), state("light[level=" + (light + 2) + "]"));
+            settleLight(world, light);
+            sample(world, out, player, field("pumpkin", 6, "farmland[moisture=7]"), false, N);
+        }
+    }
+
+    static Map<BlockPos, BlockState> field(String fruit, int age, String soil) throws Exception {
+        var cells = column(fruit + "_stem[age=" + age + "]", "farmland[moisture=7]");
+        for (var at : BlockPos.betweenClosed(P.offset(-1,0,-1), P.offset(1,0,1))) {
+            if (at.equals(P)) continue;
+            cells.put(at.immutable(), state("air"));
+            cells.put(at.below(), state(soil));
+        }
+        return cells;
     }
 }

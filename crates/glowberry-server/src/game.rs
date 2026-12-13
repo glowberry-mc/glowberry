@@ -2320,7 +2320,7 @@ impl Game {
             self.tick_vitals(i);
             self.tick_player_use(i);
             self.tick_player_projectiles(i);
-            self.tick_player_cauldron(i);
+            self.tick_player_contact(i);
             self.tick_player_brittle_ice(i);
             self.tick_player_bubbles(i);
             self.tick_portal(i);

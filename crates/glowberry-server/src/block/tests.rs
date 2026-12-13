@@ -132,7 +132,7 @@ const FAMILY_EXAMPLES: &[(&str, usize, Option<&Behaviour>)] = &[
     ("allium", 0, Some(&VEGETATION)),
     ("pink_petals", 0, Some(&FLOWER_BED)),
     ("firefly_bush", 0, Some(&VEGETATION)),
-    ("sweet_berry_bush", 0, Some(&VEGETATION)),
+    ("sweet_berry_bush", 0, Some(&BUSH)),
     ("acacia_sapling", 0, Some(&VEGETATION)),
     ("fern", 0, Some(&VEGETATION)),
     ("bush", 0, Some(&VEGETATION)),

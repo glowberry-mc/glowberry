@@ -85,6 +85,7 @@ pub struct InsideEffect {
 
 #[derive(Clone, Copy)]
 pub enum InsideAction {
+    BerryBush { prickly: bool },
     Extinguish(fn(&mut BlockWorld<'_>, BlockPos)),
     Lava,
 }

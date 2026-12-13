@@ -1,4 +1,4 @@
-//! Plant support checks and the state changes that follow a lost attachment.
+//! Plant growth, harvesting and support checks.
 
 use glowberry_data::{
     BlockId, BlockState, FluidId, Property, block,
@@ -8,11 +8,11 @@ use glowberry_data::{
     },
     tags,
 };
-use glowberry_protocol::packets::block::BlockPos;
+use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 
 use super::{Behaviour, BlockWorld, Placing, has, set, unless, waterlog};
 use crate::block::{
-    DirectionExt, HORIZONTAL, NEIGHBOUR_ORDER, NeighbourChange, Support, flags, relative,
+    DirectionExt, HORIZONTAL, NEIGHBOUR_ORDER, NeighbourChange, Support, UseResult, flags, relative,
 };
 
 // Generation already has its own post-processing rules for these plants.
@@ -70,9 +70,13 @@ macro_rules! tag {
     };
 }
 
+mod berries;
 mod columns;
 mod crops;
 mod faces;
+
+#[cfg(test)]
+pub(in crate::block) use berries::BUSH;
 
 macro_rules! plants_on {
     ($($family:ident: $tag:ident),+ $(,)?) => {
@@ -91,9 +95,6 @@ plants_on! {
     CRIMSON_ROOTS: SUPPORTS_CRIMSON_ROOTS,
     WARPED_ROOTS: SUPPORTS_WARPED_ROOTS,
     NETHER_SPROUTS: SUPPORTS_NETHER_SPROUTS,
-    NETHER_WART: SUPPORTS_NETHER_WART,
-    MELON_STEM: SUPPORTS_MELON_STEM,
-    PUMPKIN_STEM: SUPPORTS_PUMPKIN_STEM,
 }
 
 pub(super) fn face_name(face: Direction) -> &'static str {
@@ -117,10 +118,20 @@ static CROP: Behaviour = Behaviour {
     ..LIVE
 };
 
+static STEM: Behaviour = Behaviour {
+    random_tick: crops::stem_tick,
+    use_item: crops::fertilise,
+    supported: ATTACHED_STEM.supported,
+    reshape: reshape_unsupported,
+    ..LIVE
+};
+
 static ATTACHED_STEM: Behaviour = Behaviour {
     supported: |level, pos, state| {
         let base = below(level, pos);
-        if state.block() == block::ATTACHED_MELON_STEM.block() {
+        if state.block() == block::ATTACHED_MELON_STEM.block()
+            || state.block() == block::MELON_STEM.block()
+        {
             tag!(SUPPORTS_MELON_STEM, base)
         } else {
             tag!(SUPPORTS_PUMPKIN_STEM, base)
@@ -200,7 +211,48 @@ static MUSHROOM: Behaviour = Behaviour {
     ..Behaviour::DEFAULT
 };
 
+static NETHER_WART: Behaviour = Behaviour {
+    random_tick: |level, pos, state, rng| {
+        if rng.below(10) == 0 {
+            grow_one(level, pos, state);
+        }
+    },
+    supported: |level, pos, _| tag!(SUPPORTS_NETHER_WART, below(level, pos)),
+    reshape: reshape_unsupported,
+    ..LIVE
+};
+
+fn grow_one(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
+    state
+        .get(AGE)
+        .and_then(|age| state.with(AGE, age + 1))
+        .is_some_and(|next| level.set_block(pos, next, flags::SEND))
+}
+
+fn fertilise_one(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    state: BlockState,
+    item: &ItemStack,
+) -> Option<UseResult> {
+    if item.item().name() != "minecraft:bone_meal" || !grow_one(level, pos, state) {
+        return None;
+    }
+    Some(meal_used(level, pos))
+}
+
+fn meal_used(level: &mut BlockWorld<'_>, pos: BlockPos) -> UseResult {
+    level.level_event(None, 1505, pos, 0);
+    UseResult::Consumed
+}
+
 static COCOA: Behaviour = Behaviour {
+    random_tick: |level, pos, state, rng| {
+        if rng.below(5) == 0 {
+            grow_one(level, pos, state);
+        }
+    },
+    use_item: fertilise_one,
     placement: |context, block| {
         context
             .look_order()
@@ -648,8 +700,8 @@ pub(super) fn family(name: &str) -> Option<&'static Behaviour> {
     }
     Some(match name {
         "wheat" | "carrots" | "potatoes" | "beetroots" | "torchflower_crop" => &CROP,
-        "melon_stem" => &MELON_STEM,
-        "pumpkin_stem" => &PUMPKIN_STEM,
+        "melon_stem" | "pumpkin_stem" => &STEM,
+        "sweet_berry_bush" => &berries::BUSH,
         "attached_melon_stem" | "attached_pumpkin_stem" => &ATTACHED_STEM,
         "pitcher_crop" => &PITCHER_CROP,
         "red_mushroom" | "brown_mushroom" => &MUSHROOM,

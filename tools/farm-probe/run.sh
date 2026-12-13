@@ -2,4 +2,9 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(realpath -m "$1")"
-exec "$here/../run-java.sh" "$here/FarmProbe.java" "$work" "$work/farm.txt"
+mode=${2:-farm}
+case "$mode" in
+    farm|growth) ;;
+    *) echo "Usage: $0 <directory> [farm|growth]" >&2; exit 2 ;;
+esac
+exec "$here/../run-java.sh" "$here/FarmProbe.java" "$work" "$work/$mode.txt" "$mode"
