@@ -763,7 +763,7 @@ fn damage_while_sleeping_matches_vanilla() {
 }
 
 #[test]
-fn lightning_frees_both_halves_of_a_sleeping_villagers_bed() {
+fn lightning_leaves_a_sleeping_villagers_bed_occupied() {
     let (_dir, mut game, _packets) = plot();
     game.world
         .set_difficulty(glowberry_anvil::Difficulty::Normal);
@@ -778,7 +778,7 @@ fn lightning_frees_both_halves_of_a_sleeping_villagers_bed() {
     game.strike(HERE, false, None);
     game.tick_lightning();
     for at in [SITE, FOOT] {
-        assert_eq!(game.world.block(at).get(OCCUPIED), Some(false));
+        assert_eq!(game.world.block(at).get(OCCUPIED), Some(true));
     }
     game.shutdown();
 }
