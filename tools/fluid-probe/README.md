@@ -36,6 +36,10 @@ They also cover the scheduled creation, extension, reversal and collapse
 of bubble columns, how waterlogged blocks stop them, and how a column
 supplies flowing water when a side opens.
 
-All 16 layouts matched, covering 820 sampled frames. The decoration probe
+The natural waterlogging layout removes the supports of amethyst buds,
+pointed dripstone, sea pickles, fans and both heights of seagrass.
+It checks the water left behind and subsequent flow into the gaps.
+
+All 18 layouts matched, covering 877 sampled frames. The decoration probe
 also recorded a delay-zero fluid tick from a spring and delay-zero cave-air
 block ticks from a lake's carved space.

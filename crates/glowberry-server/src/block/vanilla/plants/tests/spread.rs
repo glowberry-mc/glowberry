@@ -1,5 +1,8 @@
 use super::*;
-use crate::rng::Rng;
+use crate::{
+    block::vanilla::{amethyst, dripstone},
+    rng::Rng,
+};
 
 #[test]
 fn grass_needs_room_for_both_halves_at_the_build_limit() {
@@ -173,7 +176,7 @@ fn chain(rules: &Rules, f: &[&str], rng: &mut Rng, ranges: &mut HashMap<i32, (Ra
     assert_eq!(expected.next(), None);
 }
 
-fn trial(rules: &Rules, f: &[&str], rng: &mut Rng) {
+pub(super) fn trial(rules: &Rules, f: &[&str], rng: &mut Rng) {
     let split = f.iter().position(|&s| s == "|").unwrap();
     let mut field = Field::new(block::AIR);
     field.load(&f[5..split]);
@@ -211,6 +214,13 @@ fn trial(rules: &Rules, f: &[&str], rng: &mut Rng) {
             }
             _ if plant.block() == block::VINE.block() => {
                 faces::spread(&mut level, P, plant, seed.into(), f[4] == "true")
+            }
+            block::BUDDING_AMETHYST => amethyst::grow(&mut level, P, seed.into()),
+            _ if plant.block() == block::POINTED_DRIPSTONE.block() => {
+                dripstone::tick(&mut level, P, plant, seed.into())
+            }
+            _ if plant.block() == block::CHORUS_FLOWER.block() => {
+                chorus::grow(&mut level, P, plant, seed.into())
             }
             _ => (level.behaviour(plant).random_tick)(&mut level, P, plant, rng),
         }

@@ -4,12 +4,14 @@
 //! so [`family`] recognises each family by name and properties, and a test
 //! checks the result against the vanilla block probe.
 
+mod amethyst;
 mod attached;
 mod attachments;
 mod cauldron;
 pub use cauldron::{CAULDRON, CauldronExchange};
 mod composter;
 mod connecting;
+mod coral;
 mod dripstone;
 mod end_portal;
 mod fire;
@@ -144,6 +146,9 @@ pub(super) fn use_tool(
     hit: BlockHit,
     state: BlockState,
 ) -> Option<UseResult> {
+    if item.item().name() == "minecraft:bone_meal" {
+        return plants::underwater(level, hit, state);
+    }
     if hit.face != Direction::Down
         && tags::item::HOES.contains(item.item().0)
         && tags::block::TURNS_INTO_FARMLAND.contains(state.block().0)
@@ -212,6 +217,7 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
         "wither_rose" => &WITHER_ROSE,
         "candle" => &CANDLE,
         _ if ends("_candle") => &CANDLE,
+        "budding_amethyst" => &amethyst::BUDDING,
         "amethyst_cluster" => &AMETHYST,
         _ if ends("_amethyst_bud") => &AMETHYST,
         "podzol" => &SNOWY,
@@ -223,6 +229,7 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
         "end_rod" => &CLICKED_FACE,
         _ if ends("lightning_rod") => &CLICKED_FACE,
         _ if ends("_wall_torch") || name == "wall_torch" => &WALL_TORCH,
+        _ if ends("_coral_block") && !name.starts_with("dead_") => &coral::BLOCK,
         _ if ends("_coral_wall_fan") => &CORAL_WALL_FAN,
         _ if ends("_coral_fan") || ends("_coral") && state.get(WATERLOGGED).is_some() => &CORAL,
         _ if ends("_stairs") => &STAIRS,

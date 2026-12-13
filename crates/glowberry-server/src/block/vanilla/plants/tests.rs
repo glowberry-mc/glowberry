@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use super::*;
 use crate::block::{Blocks, Changes, Effect, Rules};
 
+mod natural;
 mod spread;
 
 pub(super) const P: BlockPos = BlockPos::new(8, 80, 8);
