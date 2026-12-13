@@ -901,11 +901,12 @@ impl Layout {
             shuffle(&mut rotations, random);
             for rotation in rotations {
                 let links = candidate.shuffled(&mut self.children, rotation, random);
-                let local = candidate.bounds([0; 3], rotation);
+                let mut local = None;
                 for &link in links {
                     if !join.accepts(link) {
                         continue;
                     }
+                    let local = *local.get_or_insert_with(|| candidate.bounds([0; 3], rotation));
                     let (origin, ground, into_child, into_parent) = join.position(candidate, link);
                     let mut bounds = local.moved(origin);
                     if extra > 0 {
@@ -1020,6 +1021,7 @@ pub(super) fn begin(
     [x, _, z]: [i32; 3],
     seed: i64,
     settings: Settings,
+    biomes: Option<TagKey>,
     allows: impl FnOnce([i32; 3]) -> bool,
 ) -> Option<Begun> {
     let [lowest, highest] = settings.heights;
@@ -1046,6 +1048,11 @@ pub(super) fn begin(
     let unadjusted = first.bounds(origin, rotation);
     let [middle_x, _, middle_z] =
         std::array::from_fn(|axis| (unadjusted.min[axis] + unadjusted.max[axis]) / 2);
+    if let Some(tag) = biomes
+        && !terrain.column_may_have_biome(middle_x >> 2, middle_z >> 2, tag)
+    {
+        return None;
+    }
     let surface = if settings.project {
         terrain.height(Heightmap::WorldSurfaceWg, middle_x, middle_z)
     } else {

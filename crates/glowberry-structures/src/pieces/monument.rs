@@ -19,16 +19,12 @@ pub(super) fn begin(
     let z = z + 8;
     let sea = terrain.sea_level();
     let allowed = tags::worldgen_biome::REQUIRED_OCEAN_MONUMENT_SURROUNDING;
-    let mut last = None;
-    for qz in (z - 29) >> 2..=(z + 29) >> 2 {
-        for qy in (sea - 29) >> 2..=(sea + 29) >> 2 {
-            for qx in (x - 29) >> 2..=(x + 29) >> 2 {
-                let id = terrain.biome_with_previous([qx, qy, qz], &mut last);
-                if !allowed.contains(id) {
-                    return None;
-                }
-            }
-        }
+    if !terrain.all_biomes_in_box(
+        [(x - 29) >> 2, (sea - 29) >> 2, (z - 29) >> 2],
+        [(x + 29) >> 2, (sea + 29) >> 2, (z + 29) >> 2],
+        allowed,
+    ) {
+        return None;
     }
     let facing = Facing::DRAWN[random.below(4) as usize];
     let bounds = Bounds::spanning([x - 37, 39, z - 37], [x + 20, 61, z + 20]);

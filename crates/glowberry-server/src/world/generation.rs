@@ -337,12 +337,31 @@ impl glowberry_structures::Terrain for Estimated<'_> {
         })
     }
 
-    fn biome(&self, [x, y, z]: [i32; 3]) -> u16 {
-        self.generator.biome_at_quart(x, y, z)
+    fn biome(&self, cell: [i32; 3]) -> u16 {
+        self.with_buf(|scratch| self.generator.biome_at_quart_with(scratch, cell, &mut None))
     }
 
     fn biome_with_previous(&self, cell: [i32; 3], last: &mut Option<u16>) -> u16 {
-        self.generator.biome_at_quart_with_previous(cell, last)
+        self.with_buf(|scratch| self.generator.biome_at_quart_with(scratch, cell, last))
+    }
+
+    fn column_may_have_biome(&self, qx: i32, qz: i32, allowed: glowberry_data::TagKey) -> bool {
+        self.with_buf(|scratch| {
+            self.generator
+                .column_may_have_biome(scratch, qx, qz, |id| allowed.contains(id))
+        })
+    }
+
+    fn all_biomes_in_box(
+        &self,
+        min: [i32; 3],
+        max: [i32; 3],
+        allowed: glowberry_data::TagKey,
+    ) -> bool {
+        self.with_buf(|scratch| {
+            self.generator
+                .all_biomes_in_quart_box(scratch, min, max, |id| allowed.contains(id))
+        })
     }
 
     fn sea_level(&self) -> i32 {
