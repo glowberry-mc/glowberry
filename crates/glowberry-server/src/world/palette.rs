@@ -742,15 +742,43 @@ impl<T: Entry> Container<T> {
 
     /// Packs a whole section, palette in first-appearance order.
     pub fn from_entries(entries: &[T; ENTRIES]) -> Self {
-        if entries[1..].iter().all(|&entry| entry == entries[0]) {
-            return Self::Uniform(entries[0]);
+        let first = entries[0];
+        if entries[1..].iter().all(|&entry| entry == first) {
+            return Self::Uniform(first);
         }
         let mut palette = Vec::with_capacity(16);
         let mut indices = [0u16; ENTRIES];
-        for (slot, index) in indices
-            .iter_mut()
-            .zip(compact_indices(entries.iter().copied(), &mut palette))
-        {
+        let mut lut = [u16::MAX; 256];
+        let mut last = (first, 0u16);
+        palette.push(first);
+        let first_id = usize::from(first.id());
+        if first_id < lut.len() {
+            lut[first_id] = 0;
+        }
+        for (slot, &entry) in indices.iter_mut().zip(entries.iter()) {
+            if entry == last.0 {
+                *slot = last.1;
+                continue;
+            }
+            let id = usize::from(entry.id());
+            let index = if id < lut.len() {
+                let existing = lut[id];
+                if existing != u16::MAX {
+                    existing
+                } else {
+                    let next = palette.len() as u16;
+                    palette.push(entry);
+                    lut[id] = next;
+                    next
+                }
+            } else if let Some(pos) = palette.iter().position(|&p| p == entry) {
+                pos as u16
+            } else {
+                let next = palette.len() as u16;
+                palette.push(entry);
+                next
+            };
+            last = (entry, index);
             *slot = index;
         }
         let bits = bits_for::<T>(palette.len());

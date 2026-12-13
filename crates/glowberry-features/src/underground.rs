@@ -7,11 +7,12 @@
 use std::sync::OnceLock;
 
 use glowberry_data::{
-    BlockState,
+    BlockState, Property,
     block::{
         AIR, CAVE_AIR, CHEST, COBBLESTONE, MOSSY_COBBLESTONE, SCULK, SCULK_CATALYST, SCULK_SENSOR,
         SCULK_SHRIEKER, SCULK_VEIN, SPAWNER, WATER,
     },
+    property::{DOWN, FENCE_EAST, FENCE_NORTH, FENCE_SOUTH, FENCE_WEST, UP, WATERLOGGED},
     tags,
 };
 use glowberry_nbt::{Compound, Tag};
@@ -310,23 +311,31 @@ fn can_host_vein(state: BlockState) -> bool {
     state.data().is_air() || state == WATER || state.block() == SCULK_VEIN.block()
 }
 
+#[inline]
+const fn face_prop(face: Direction) -> Property<bool> {
+    match face {
+        Direction::Down => DOWN,
+        Direction::Up => UP,
+        Direction::North => FENCE_NORTH,
+        Direction::South => FENCE_SOUTH,
+        Direction::West => FENCE_WEST,
+        Direction::East => FENCE_EAST,
+    }
+}
+
 fn sculk_vein_with_face(existing: BlockState, face: Direction) -> Option<BlockState> {
+    let prop = face_prop(face);
     if existing.block() == SCULK_VEIN.block() {
-        if existing.get_str(face.name()) == Some("true") {
+        if existing.get(prop) == Some(true) {
             return None;
         }
-        existing.with_str(face.name(), "true")
+        existing.with(prop, true)
     } else if existing.data().is_replaceable()
         && (existing.data().fluid.is_empty() || existing.data().fluid == WATER.data().fluid)
     {
-        let waterlogged = if existing.data().fluid == WATER.data().fluid {
-            "true"
-        } else {
-            "false"
-        };
         SCULK_VEIN
-            .with_str(face.name(), "true")?
-            .with_str("waterlogged", waterlogged)
+            .with(prop, true)?
+            .with(WATERLOGGED, existing.data().fluid == WATER.data().fluid)
     } else {
         None
     }
@@ -521,7 +530,7 @@ fn vein_mask(state: BlockState) -> u8 {
     }
     let mut mask = 0;
     for dir in Direction::ALL {
-        if state.get_str(dir.name()) == Some("true") {
+        if state.get(face_prop(dir)) == Some(true) {
             mask |= face_bit(dir);
         }
     }
@@ -686,13 +695,14 @@ fn scrub_vein_on_sculk(level: &mut impl FeatureWorld, pos: [i32; 3], cur: BlockS
     let mut updated = cur;
     let mut any_left = false;
     for dir in Direction::ALL {
-        if cur.get_str(dir.name()) != Some("true") {
+        let prop = face_prop(dir);
+        if cur.get(prop) != Some(true) {
             continue;
         }
         let nb = add(pos, dir.offset());
         if level.block(nb[0], nb[1], nb[2]).block() == SCULK.block() {
             updated = updated
-                .with_str(dir.name(), "false")
+                .with(prop, false)
                 .expect("sculk_vein has direction property");
         } else {
             any_left = true;
@@ -701,7 +711,7 @@ fn scrub_vein_on_sculk(level: &mut impl FeatureWorld, pos: [i32; 3], cur: BlockS
     if any_left {
         level.set_block(pos[0], pos[1], pos[2], updated);
     } else {
-        let replacement = if cur.get_str("waterlogged") == Some("true") {
+        let replacement = if cur.get(WATERLOGGED) == Some(true) {
             WATER
         } else {
             AIR
@@ -713,7 +723,7 @@ fn scrub_vein_on_sculk(level: &mut impl FeatureWorld, pos: [i32; 3], cur: BlockS
 fn vein_touches_replaceable(level: &impl FeatureWorld, pos: [i32; 3], state: BlockState) -> bool {
     let replaceable = replaceable_live_sculk();
     for dir in Direction::ALL {
-        if state.get_str(dir.name()) != Some("true") {
+        if state.get(face_prop(dir)) != Some(true) {
             continue;
         }
         let nb = add(pos, dir.offset());
@@ -844,7 +854,7 @@ fn discharge_vein(
         let mut dirs = Direction::ALL;
         shuffle(&mut dirs, random);
         for dir in dirs {
-            if vein_state.get_str(dir.name()) != Some("true") {
+            if vein_state.get(face_prop(dir)) != Some(true) {
                 continue;
             }
             let target = add(pos, dir.offset());
