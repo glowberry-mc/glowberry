@@ -17,7 +17,10 @@ use sha2::{Digest, Sha256};
 use super::{Dimension, Square, bench, storage};
 use crate::world::chunk::{HEIGHTMAP_WORDS, HEIGHTMAPS, MIN_Y, SECTIONS};
 
-const INVARIANTS: [&str; 3] = ["biomes", "starts", "references"];
+// Decoration settles some starts (an ocean ruin's height, a pyramid's
+// roll), and whichever touching chunk decorates first wins, so the
+// measured world only checks what scheduling can't change.
+const INVARIANTS: [&str; 2] = ["biomes", "references"];
 
 pub(super) enum Gate {
     Report,
@@ -362,8 +365,9 @@ impl Hashes {
     }
 }
 
-/// Keep structure and passenger data intact. Only populated animals
-/// receive a follow bonus and individual traits seeded from a fresh UUID.
+/// Keep structure and passenger data intact. Only animals populated during
+/// generation get a follow bonus and traits seeded from a fresh UUID.
+/// Template animals are persistent and carry fixed traits, so they count.
 fn normalise_entity(entity: &mut Compound) -> Result<(), String> {
     let id = entity.str("id").ok_or("missing entity id")?;
     if !matches!(
@@ -372,8 +376,12 @@ fn normalise_entity(entity: &mut Compound) -> Result<(), String> {
     ) {
         return Err(format!("invalid entity position for {id}"));
     }
+    let populated = matches!(
+        id,
+        "minecraft:pig" | "minecraft:cow" | "minecraft:sheep" | "minecraft:chicken"
+    ) && entity.bool("PersistenceRequired") != Some(true);
     entity.remove("UUID");
-    if remove_spawn_bonus(entity) {
+    if populated && remove_spawn_bonus(entity) {
         entity.remove("Age");
         entity.remove("sound_variant");
         match entity.str("id") {
@@ -443,7 +451,7 @@ mod tests {
     fn mismatches_include_fields_only_in_the_reference() {
         let hashes = json!({"biomes":"a", "starts":"b", "references":"c"});
         let reference = Gate::Check(json!({
-            "saved": {"biomes":"a", "starts":"b", "unexpected":null},
+            "saved": {"biomes":"a", "unexpected":null},
             "ordered": hashes,
         }));
         let (_, check) = reference.compare(&Value::Null, Ok(hashes.clone()), Ok(hashes));
@@ -583,7 +591,7 @@ mod tests {
             );
             assert_eq!(
                 error.contains("saved:"),
-                matches!(name, "biomes" | "starts" | "references"),
+                INVARIANTS.contains(&name),
                 "{error}"
             );
         };

@@ -74,20 +74,22 @@ the reported time, CPU, stage counters, queue peaks, bytes and RSS.
 
 1. **Measured world (`saved`).** After shutdown and the settled memory
    reading, check the actual block and entity regions for both squares.
-   Compare the decoded biomes, complete structure starts including room
-   flags, and sorted structure reference arrays. The other seven digests
-   can vary with scheduling and are excluded from this comparison.
+   Compare the decoded biomes and sorted structure reference arrays. The
+   other eight digests can vary with scheduling and are excluded from this
+   comparison. Starts are among them: decoration settles some starts, such
+   as an ocean ruin's height or a desert pyramid's roll, from whichever
+   touching chunk decorates first.
 2. **Fresh verification world (`ordered`).** Generate both squares again
    with the same seed and worker count, then read back both sets of
-   regions. Compare all ten digests. Alongside the three above, these
-   cover block states, block entity NBT, the four heightmaps, both light
+   regions. Compare all ten digests. Alongside the two above, these
+   cover complete structure starts including room flags, block states, block entity NBT, the four heightmaps, both light
    layers and their presence, entities, block ticks and fluid ticks.
    Tick order, priority and relative delay all count.
 
 Both checks require every requested chunk to be full, at the expected
 coordinates, with complete sections, `isLightOn` set and no leftover
 `noise_biomes` or protochunk entities. Both read the full sample including
-its edges, excluding only the partial dependency margin. The three shared
+its edges, excluding only the partial dependency margin. The two shared
 digests must also agree between worlds. `verification_error` identifies
 which pass failed. A change confined to order-dependent output on the
 live path can escape detection if the ordered path is unaffected.
@@ -106,11 +108,12 @@ numbering and padding, section and heightmap order, compound key order,
 block entity order and reference array order do not affect the result.
 Each chunk's entities form a sorted multiset of complete NBT records,
 including passenger trees in riding order, equipment, loot and memories.
-Fresh UUIDs are excluded recursively. On animals populated during
-generation, the UUID also seeds `Age`, `sound_variant`, sheep `Color`,
+Fresh UUIDs are excluded recursively. On pigs, cows, sheep and chickens
+populated during generation (not persistent, unlike template animals),
+the UUID also seeds `Age`, `sound_variant`, sheep `Color`,
 chicken `EggLayTime` and the amount of the random follow range bonus.
 Only those traits are excluded. The attribute base, modifier identity
-and operation still count, as do the traits of structure mobs.
+and operation still count, as do the traits of structure mobs and template animals.
 
 Use the vanilla probes and [worlddiff](worlddiff.md) to check parity with
 vanilla. The benchmark checks for changes against the recorded build.
