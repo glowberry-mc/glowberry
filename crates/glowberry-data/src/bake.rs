@@ -11,6 +11,7 @@ pub(crate) mod loot;
 mod nbt;
 pub(crate) mod recipe_book;
 pub(crate) mod recipes;
+pub(crate) mod workstations;
 
 use std::sync::OnceLock;
 

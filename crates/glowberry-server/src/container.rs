@@ -148,7 +148,7 @@ impl OpenContainer {
             kind: ContainerKind::Workstation(Box::new(Workstation::new(pos, kind))),
         };
         screen.send_all(inventory, world, send);
-        screen.update_enchanting(seed, |pos| world.block(pos), true, send);
+        screen.update_workstation(seed, |pos| world.block(pos), true, send);
         screen
     }
 

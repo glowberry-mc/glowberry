@@ -217,9 +217,10 @@ pub fn register(rules: &mut Rules, block: BlockId, name: &str) {
         "lectern" | "jukebox" => when_filled,
         "crafting_table" | "chest" | "trapped_chest" | "barrel" | "furnace" | "blast_furnace"
         | "smoker" | "enchanting_table" | "anvil" | "chipped_anvil" | "damaged_anvil"
-        | "grindstone" | "dispenser" | "dropper" | "hopper" => open_menu,
-        "crafter" | "ender_chest" | "shulker_box" | "brewing_stand" | "stonecutter" | "loom"
-        | "cartography_table" | "smithing_table" | "beacon" | "bell" | "cake" => take_click,
+        | "grindstone" | "stonecutter" | "loom" | "smithing_table" | "dispenser" | "dropper"
+        | "hopper" => open_menu,
+        "crafter" | "ender_chest" | "shulker_box" | "brewing_stand" | "cartography_table"
+        | "beacon" | "bell" | "cake" => take_click,
         _ if ends("_bed") => use_respawn_block,
         _ if ends("copper_chest") || ends("_shulker_box") || ends("candle_cake") => take_click,
         // Signs open their editor.

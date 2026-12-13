@@ -84,6 +84,8 @@ pub fn classify(rest: &str) -> Kind<'_> {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Report {
+    /// Workstation recipes in the same layout as the server jar.
+    pub recipes: BTreeMap<String, Vec<u8>>,
     /// Files that stop the world opening, counted by kind.
     pub refused: BTreeMap<String, usize>,
     /// Files that replace or edit a vanilla resource Glowberry can't apply.
@@ -97,15 +99,33 @@ pub struct Report {
 }
 
 impl Report {
-    /// Reads a pack's file names and sorts them. Nothing is parsed.
+    /// Read just enough of each recipe to decide whether the baker can use it.
     pub fn scan(pack: &Found) -> io::Result<Self> {
         let mut report = Self::default();
+        let mut archive = None;
         for path in files(pack)? {
             let Some((namespace, rest)) = path.split_once('/') else {
                 continue;
             };
             let kind = classify(rest);
             let label = match kind {
+                Kind::Element("recipe") => {
+                    let bytes = recipe(pack, &path, &mut archive)?;
+                    if let Ok(doc) = serde_json::from_slice::<serde_json::Value>(&bytes)
+                        && matches!(
+                            doc["type"].as_str(),
+                            Some(
+                                "minecraft:stonecutting"
+                                    | "minecraft:smithing_transform"
+                                    | "minecraft:smithing_trim"
+                            )
+                        )
+                    {
+                        report.recipes.insert(format!("data/{path}"), bytes);
+                        continue;
+                    }
+                    "recipe".to_owned()
+                }
                 Kind::Element(kind) => kind.to_owned(),
                 Kind::Tags(kind) => format!("tags/{kind}"),
                 Kind::Legacy(kind) => {
@@ -171,6 +191,36 @@ impl Report {
         }
         Ok(())
     }
+}
+
+/// Later active overlays take precedence over the pack root.
+fn recipe(
+    pack: &Found,
+    path: &str,
+    archive: &mut Option<Archive<fs::File>>,
+) -> io::Result<Vec<u8>> {
+    const LIMIT: u64 = 1 << 20;
+    if pack.zip && archive.is_none() {
+        *archive = Some(Archive::open(fs::File::open(&pack.path)?)?);
+    }
+    let roots = pack
+        .meta
+        .overlays
+        .iter()
+        .rev()
+        .map(|s| format!("{s}/"))
+        .chain(std::iter::once(String::new()));
+    for root in roots {
+        let name = format!("{root}data/{path}");
+        let bytes = match archive {
+            Some(zip) => zip.read(&name, LIMIT)?,
+            None => super::read_file(&pack.path.join(name), LIMIT)?,
+        };
+        if let Some(bytes) = bytes {
+            return Ok(bytes);
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::NotFound, path.to_owned()))
 }
 
 fn counts(kinds: &BTreeMap<String, usize>) -> String {

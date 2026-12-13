@@ -1,7 +1,6 @@
 //! Data packs: finding them, settling which are on, and saying what Glowberry
-//! does with what they hold. Nothing in a pack is loaded yet, so this is the
-//! honest report: a pack is never ignored silently, and one that would
-//! damage the world stops it opening.
+//! does with what they hold. Workstation recipes feed the data image. Other
+//! resources are reported, and unsafe changes stop the world opening.
 //!
 //! Packs come from `mods/` beside the server, for every world, and from the
 //! world's `datapacks/`, as vanilla's do. `docs/extensibility.md` has the
@@ -101,16 +100,19 @@ pub(crate) fn check_features(world: &Path, level: &LevelData) -> Result<(), Stri
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub struct Opened {
+    pub packs: Packs,
+    pub lists: Option<Lists>,
+    pub recipes: Option<glowberry_bake::MemorySource>,
+}
+
 /// Finds the packs for a world, settles which are on and reports what each
 /// holds that Glowberry doesn't apply. `level` is `None` for a world about to
 /// be created. Returns the packs and, when the world has any of its own, the
 /// lists to save. An error means the world can't be opened as it is.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn open(
-    mods: &Path,
-    world: &Path,
-    level: Option<&LevelData>,
-) -> Result<(Packs, Option<Lists>), String> {
+pub fn open(mods: &Path, world: &Path, level: Option<&LevelData>) -> Result<Opened, String> {
     if let Some(level) = level {
         check_features(world, level)?;
     }
@@ -119,7 +121,11 @@ pub fn open(
     let explicitly_enabled = saved.as_ref().map_or(&[][..], |(on, _)| on.as_slice());
     let local = discover(&world.join(WORLD_DIR), "file", true, explicitly_enabled)?;
     if saved.is_none() && global.is_empty() && local.is_empty() {
-        return Ok((Packs::default(), None));
+        return Ok(Opened {
+            packs: Packs::default(),
+            lists: None,
+            recipes: None,
+        });
     }
 
     let wants_features = |pack: &Found| {
@@ -141,11 +147,16 @@ pub fn open(
     let Selection { on, off, lists } = select(saved, local, wants_features)?;
     enabled.extend(on);
 
+    let mut recipes = std::collections::BTreeMap::new();
     let mut refusals = Vec::new();
     for pack in &enabled {
         let outcome = Report::scan(pack)
             .map_err(|e| format!("data pack {} can't be read: {e}", pack.id))
-            .and_then(|report| report.log(pack));
+            .and_then(|report| {
+                report.log(pack)?;
+                recipes.extend(report.recipes);
+                Ok(())
+            });
         refusals.extend(outcome.err());
     }
     if !refusals.is_empty() {
@@ -167,7 +178,11 @@ pub fn open(
         .collect();
     packs.extend(enabled.map(listed(Origin::World, true)));
     packs.extend(off.into_iter().map(listed(Origin::World, false)));
-    Ok((Packs(packs), lists))
+    Ok(Opened {
+        packs: Packs(packs),
+        lists,
+        recipes: (!recipes.is_empty()).then(|| glowberry_bake::MemorySource::new(recipes)),
+    })
 }
 
 /// The packs in one folder, by file name. A folder that doesn't exist has
@@ -307,8 +322,12 @@ fn read_meta(path: &Path, zip: bool) -> io::Result<Option<Vec<u8>>> {
     if zip {
         return Archive::open(fs::File::open(path)?)?.read("pack.mcmeta", MAX_META);
     }
-    let path = path.join("pack.mcmeta");
-    let Some(kind) = file_type(&path)? else {
+    read_file(&path.join("pack.mcmeta"), MAX_META)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_file(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
+    let Some(kind) = file_type(path)? else {
         return Ok(None);
     };
     if kind.is_symlink() {
@@ -319,12 +338,12 @@ fn read_meta(path: &Path, zip: bool) -> io::Result<Option<Vec<u8>>> {
     }
     let mut bytes = Vec::new();
     fs::File::open(path)?
-        .take(MAX_META + 1)
+        .take(limit + 1)
         .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_META {
+    if bytes.len() as u64 > limit {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "its pack.mcmeta is too large",
+            format!("{} is too large", path.display()),
         ));
     }
     Ok(Some(bytes))

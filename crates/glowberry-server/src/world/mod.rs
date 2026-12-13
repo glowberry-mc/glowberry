@@ -307,6 +307,17 @@ impl World {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn open_with_packs(config: &Config, mobs: MobRegistry, mods: &Path) -> Result<Self, String> {
+        Self::open_with_content(config, mobs, mods, |_| Ok(()))
+    }
+
+    /// Select packs under the world lock, before the first content lookup.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn open_with_content(
+        config: &Config,
+        mobs: MobRegistry,
+        mods: &Path,
+        open: impl FnOnce(Option<glowberry_bake::MemorySource>) -> Result<(), String>,
+    ) -> Result<Self, String> {
         let mobs = Arc::new(mobs);
         let dir = &config.world;
         fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
@@ -326,7 +337,12 @@ impl World {
         }
         // Before a new world is created or any chunk is made: a pack that
         // changes world generation has to stop this here.
-        let (packs, pack_lists) = crate::packs::open(mods, dir, saved.as_ref())?;
+        let crate::packs::Opened {
+            packs,
+            lists: pack_lists,
+            recipes,
+        } = crate::packs::open(mods, dir, saved.as_ref())?;
+        open(recipes)?;
         let (mut level, terrain, seed) = match saved {
             Some(mut level) => {
                 level.set_difficulty(config.difficulty);

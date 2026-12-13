@@ -1,5 +1,8 @@
+mod loom;
+mod smithing;
+
 use bytes::Bytes;
-use glowberry_data::BlockState;
+use glowberry_data::{BlockState, recipes};
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 
 use super::{OpenContainer, enchanting, player_slot_from, repair, sync_properties};
@@ -14,6 +17,9 @@ pub enum StationKind {
     Enchanting,
     Anvil,
     Grindstone,
+    Stonecutter,
+    Smithing,
+    Loom,
 }
 
 impl StationKind {
@@ -24,6 +30,9 @@ impl StationKind {
                 Self::Anvil
             }
             "minecraft:grindstone" => Self::Grindstone,
+            "minecraft:stonecutter" => Self::Stonecutter,
+            "minecraft:smithing_table" => Self::Smithing,
+            "minecraft:loom" => Self::Loom,
             _ => return None,
         })
     }
@@ -33,23 +42,36 @@ impl StationKind {
             Self::Enchanting => ("minecraft:enchantment", "container.enchant"),
             Self::Anvil => ("minecraft:anvil", "container.repair"),
             Self::Grindstone => ("minecraft:grindstone", "container.grindstone_title"),
+            Self::Stonecutter => ("minecraft:stonecutter", "container.stonecutter"),
+            Self::Smithing => ("minecraft:smithing", "container.upgrade"),
+            Self::Loom => ("minecraft:loom", "container.loom"),
+        }
+    }
+
+    fn inputs(self) -> usize {
+        match self {
+            Self::Stonecutter => 1,
+            Self::Enchanting | Self::Anvil | Self::Grindstone => 2,
+            Self::Smithing | Self::Loom => 3,
         }
     }
 
     pub fn player_start(self) -> usize {
-        if self == Self::Enchanting { 2 } else { 3 }
+        self.inputs() + usize::from(self != Self::Enchanting)
     }
 }
 
 pub enum Used {
     Anvil { price: i32, pos: BlockPos },
     Grindstone { experience: i32, pos: BlockPos },
+    Sound { sound: &'static str, pos: BlockPos },
 }
 
 pub struct Workstation {
     pub pos: BlockPos,
     pub kind: StationKind,
-    pub inputs: [ItemStack; 2],
+    pub inputs: [ItemStack; 3],
+    selection: i16,
     result: repair::AnvilResult,
     rename: Option<String>,
     pub available_levels: i32,
@@ -62,7 +84,8 @@ impl Workstation {
         Self {
             pos,
             kind,
-            inputs: [ItemStack::EMPTY; 2],
+            inputs: [ItemStack::EMPTY; 3],
+            selection: -1,
             result: repair::AnvilResult::default(),
             rename: None,
             available_levels: 0,
@@ -73,8 +96,8 @@ impl Workstation {
 
     fn get<'a>(&'a self, slot: usize, inventory: &'a Inventory) -> &'a ItemStack {
         match slot {
-            0 | 1 => &self.inputs[slot],
-            2 if self.kind != StationKind::Enchanting => &self.result.stack,
+            _ if slot < self.kind.inputs() => &self.inputs[slot],
+            _ if slot < self.kind.player_start() => &self.result.stack,
             _ => inventory.slot(player_slot_from(slot, self.kind.player_start())),
         }
     }
@@ -87,19 +110,62 @@ impl Workstation {
     }
 
     fn recompute(&mut self, creative: bool) {
-        let [first, second] = &self.inputs;
+        let [first, second, _] = &self.inputs;
         match self.kind {
             StationKind::Anvil => {
                 self.result = repair::anvil(first, second, self.rename.as_deref(), creative)
             }
             StationKind::Grindstone => self.result.stack = repair::grind(first, second),
+            StationKind::Smithing => {
+                self.result.stack = smithing::smith(&self.inputs).unwrap_or_default()
+            }
+            StationKind::Stonecutter | StationKind::Loom => {
+                if !self.select(self.selection) {
+                    self.selection = -1;
+                    self.result.stack = ItemStack::EMPTY;
+                }
+            }
             StationKind::Enchanting => {}
         }
+    }
+
+    fn craft(&mut self, cost: usize, sound: &'static str) {
+        for input in &mut self.inputs[..cost] {
+            take(input, 1);
+        }
+        self.used = Some(Used::Sound {
+            sound,
+            pos: self.pos,
+        });
+        self.recompute(false);
+    }
+
+    fn select(&mut self, mut row: i16) -> bool {
+        let output = match self.kind {
+            StationKind::Stonecutter if row >= 0 && !self.inputs[0].is_empty() => {
+                recipes::stonecutting(self.inputs[0].item())
+                    .nth(row as usize)
+                    .map(|(item, count)| ItemStack::new(item, count, None))
+            }
+            StationKind::Loom => loom::weave(&self.inputs, &mut row),
+            _ => None,
+        };
+        let Some(output) = output else { return false };
+        self.selection = row;
+        self.result.stack = output;
+        true
     }
 }
 
 impl OpenContainer {
-    pub fn update_enchanting(
+    pub fn select_result(&mut self, button: i32) -> bool {
+        let super::ContainerKind::Workstation(station) = &mut self.kind else {
+            return false;
+        };
+        (0..=i32::from(i16::MAX)).contains(&button) && station.select(button as i16)
+    }
+
+    pub fn update_workstation(
         &mut self,
         seed: i32,
         block_at: impl Fn(BlockPos) -> BlockState,
@@ -109,14 +175,18 @@ impl OpenContainer {
         let super::ContainerKind::Workstation(station) = &mut self.kind else {
             return;
         };
-        if station.kind == StationKind::Anvil {
-            let price = station.result.price as i16;
+        let property = match station.kind {
+            StationKind::Anvil => Some(station.result.price as i16),
+            StationKind::Loom | StationKind::Stonecutter => Some(station.selection),
+            _ => None,
+        };
+        if let Some(value) = property {
             sync_properties(
                 self.sync.container_id,
                 (&mut station.properties[..1])
                     .try_into()
-                    .expect("anvil property"),
-                [price],
+                    .expect("workstation property"),
+                [value],
                 full,
                 send,
             );
@@ -179,7 +249,7 @@ impl OpenContainer {
         if station.kind != StationKind::Enchanting {
             return None;
         }
-        let [item, lapis] = &mut station.inputs;
+        let [item, lapis, _] = &mut station.inputs;
         let offer = *enchanting::offers(*seed, enchanting::shelves(station.pos, block_at), item)
             .get(row)?;
         let payment = row as i32 + 1;
@@ -242,13 +312,21 @@ impl MenuSlots for View<'_> {
     }
     fn set(&mut self, slot: usize, stack: ItemStack) {
         match slot {
-            0 | 1 => {
+            _ if slot < self.station.kind.inputs() => {
                 if slot == 0 && !crate::inventory::same_kind(&self.station.inputs[0], &stack) {
                     self.station.rename = None;
                 }
+                if (self.station.kind == StationKind::Stonecutter
+                    && self.station.inputs[0].item() != stack.item())
+                    || (self.station.kind == StationKind::Loom
+                        && slot == 2
+                        && !crate::inventory::same_kind(&self.station.inputs[2], &stack))
+                {
+                    self.station.selection = -1;
+                }
                 self.station.inputs[slot] = stack;
             }
-            2 if self.station.kind != StationKind::Enchanting => self.station.result.stack = stack,
+            _ if self.is_result(slot) => self.station.result.stack = stack,
             _ => self.inventory.set_slot(
                 player_slot_from(slot, self.station.kind.player_start()),
                 stack,
@@ -257,7 +335,7 @@ impl MenuSlots for View<'_> {
     }
 
     fn is_result(&self, slot: usize) -> bool {
-        slot == 2 && self.station.kind != StationKind::Enchanting
+        slot == self.station.kind.inputs() && self.station.kind != StationKind::Enchanting
     }
 
     fn can_take(&self, slot: usize) -> bool {
@@ -268,19 +346,22 @@ impl MenuSlots for View<'_> {
     }
 
     fn accepts(&self, slot: usize, stack: &ItemStack) -> bool {
+        if slot >= self.station.kind.inputs() {
+            return !self.is_result(slot);
+        }
         match self.station.kind {
             StationKind::Enchanting => slot != 1 || lapis(stack),
-            StationKind::Anvil => !self.is_result(slot),
+            StationKind::Anvil | StationKind::Stonecutter => true,
+            StationKind::Smithing => recipes::smithing_accepts(slot, stack.item()),
+            StationKind::Loom => loom::accepts(slot, stack),
             StationKind::Grindstone => {
-                !self.is_result(slot)
-                    && (slot >= 3
-                        || !crate::enchantments::list(stack, repair::book(stack)).is_empty()
-                        || stack
-                            .integer_component(
-                                "minecraft:max_damage",
-                                stack.item().max_damage().map(i32::from),
-                            )
-                            .is_some())
+                !crate::enchantments::list(stack, repair::book(stack)).is_empty()
+                    || stack
+                        .integer_component(
+                            "minecraft:max_damage",
+                            stack.item().max_damage().map(i32::from),
+                        )
+                        .is_some()
             }
         }
     }
@@ -316,7 +397,7 @@ impl MenuSlots for View<'_> {
         let mut moving = self.get(slot).clone();
         let player_start = self.station.kind.player_start();
         let end = player_start + 36;
-        let (range, reverse) = if slot < 2 {
+        let (range, reverse) = if slot < player_start {
             (
                 player_start..end,
                 self.station.kind == StationKind::Enchanting,
@@ -325,7 +406,12 @@ impl MenuSlots for View<'_> {
             match self.station.kind {
                 StationKind::Enchanting if lapis(&moving) => (1..2, true),
                 StationKind::Enchanting => (0..1, false),
-                _ => (0..2, false),
+                StationKind::Stonecutter
+                    if recipes::stonecutting(moving.item()).next().is_none() =>
+                {
+                    (0..0, false)
+                }
+                _ => (0..self.station.kind.inputs(), false),
             }
         };
         let mut moved = move_into(self, &mut moving, range, reverse);
@@ -345,13 +431,14 @@ impl MenuSlots for View<'_> {
     }
 
     fn on_slot_changed(&mut self, slot: usize) {
-        if slot < 2 {
+        if slot < self.station.kind.inputs() {
             self.station.recompute(self.inventory.creative());
         }
     }
 
     fn result_quick_move_target(&self) -> Option<std::ops::Range<usize>> {
-        (self.station.kind != StationKind::Enchanting).then_some(3..39)
+        let start = self.station.kind.player_start();
+        (self.station.kind != StationKind::Enchanting).then_some(start..start + 36)
     }
 
     fn on_take_result(&mut self) {
@@ -381,6 +468,11 @@ impl MenuSlots for View<'_> {
                     pos: station.pos,
                 }
             }
+            StationKind::Stonecutter => {
+                return station.craft(1, "minecraft:ui.stonecutter.take_result");
+            }
+            StationKind::Loom => return station.craft(2, "minecraft:ui.loom.take_result"),
+            StationKind::Smithing => return station.craft(3, "minecraft:block.smithing_table.use"),
             StationKind::Enchanting => return,
         });
         station.inputs[0] = ItemStack::EMPTY;
@@ -388,3 +480,6 @@ impl MenuSlots for View<'_> {
         station.result = repair::AnvilResult::default();
     }
 }
+
+#[cfg(test)]
+mod tests;

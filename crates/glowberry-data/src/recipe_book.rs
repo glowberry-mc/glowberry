@@ -17,7 +17,7 @@ use crate::{
 
 pub use crate::bake::recipe_book::{BookDisplay, BookMenu};
 
-fn book() -> View<BookRoot> {
+pub(crate) fn book() -> View<BookRoot> {
     static BOOK: OnceLock<View<BookRoot>> = OnceLock::new();
     *BOOK.get_or_init(|| {
         let root = content();

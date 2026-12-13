@@ -258,3 +258,62 @@ pub fn cooking_fuel_time(id: &str, fast: bool) -> Option<i32> {
 pub fn cooking_speed(fast: bool) -> f32 {
     cooking().speeds[usize::from(fast)]
 }
+
+/// Encoded property sets and stonecutter displays for the joining client.
+pub fn workstation_update() -> &'static [u8] {
+    let book = crate::recipe_book::book();
+    book.slice(book.stations.update)
+}
+
+pub fn stonecutting(item: ItemId) -> impl Iterator<Item = (ItemId, i32)> {
+    let book = crate::recipe_book::book();
+    let records = book.slice(book.recipes);
+    book.slice(book.stations.cuts)
+        .iter()
+        .filter_map(move |cut| {
+            let pattern = records[usize::from(cut.recipe)].pattern;
+            book.slice(pattern)[0]
+                .decode(book.image())
+                .matches(Some(item))
+                .then_some((ItemId(cut.id), i32::from(cut.count)))
+        })
+}
+
+pub enum SmithingResult {
+    Transform(ItemId, i32),
+    Trim(u16),
+}
+
+fn smithing() -> impl Iterator<Item = ([Ingredient; 3], SmithingResult)> {
+    let book = crate::recipe_book::book();
+    let records = book.slice(book.recipes);
+    book.slice(book.stations.smithing)
+        .iter()
+        .map(move |output| {
+            let pattern = book.slice(records[usize::from(output.recipe)].pattern);
+            let inputs = std::array::from_fn(|i| pattern[i].decode(book.image()));
+            let result = match output.count {
+                0 => SmithingResult::Trim(output.id),
+                count => SmithingResult::Transform(ItemId(output.id), i32::from(count)),
+            };
+            (inputs, result)
+        })
+}
+
+pub fn smithing_accepts(slot: usize, item: ItemId) -> bool {
+    smithing().any(|(inputs, _)| {
+        inputs
+            .get(slot)
+            .is_some_and(|input| input.matches(Some(item)))
+    })
+}
+
+pub fn find_smithing_recipe(items: [Option<ItemId>; 3]) -> Option<SmithingResult> {
+    smithing().find_map(|(inputs, result)| {
+        inputs
+            .into_iter()
+            .zip(items)
+            .all(|(ingredient, item)| ingredient.matches(item))
+            .then_some(result)
+    })
+}

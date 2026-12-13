@@ -1,4 +1,4 @@
-//! Item ids and their default fuel and compost providers come from the component report.
+//! Item ids and their default providers come from the component report.
 //! The providers' values are resolved separately from the jar at run time.
 
 use std::{collections::BTreeMap, fmt::Write as _, fs, path::Path};
@@ -9,11 +9,24 @@ pub fn generate(out: &Path, components: &Path, registries: &Value) {
     println!("cargo:rerun-if-changed={}", components.display());
     let mut providers: BTreeMap<String, Vec<u16>> = BTreeMap::new();
     let mut compost: BTreeMap<String, Vec<u16>> = BTreeMap::new();
+    let mut station = BTreeMap::<&str, BTreeMap<u16, String>>::new();
     let items = registries["minecraft:item"]["entries"].as_object().unwrap();
     for (name, entry) in items {
         let path = name.strip_prefix("minecraft:").unwrap();
         let report = super::read_json(&components.join(format!("{path}.json")));
         let id = u16::try_from(entry["protocol_id"].as_u64().unwrap()).unwrap();
+        for (method, key) in [
+            ("dye", "minecraft:dye"),
+            ("trim_material", "minecraft:provides_trim_material"),
+            ("banner_patterns", "minecraft:provides_banner_patterns"),
+        ] {
+            if let Some(value) = report["components"][key].as_str() {
+                station
+                    .entry(method)
+                    .or_default()
+                    .insert(id, value.to_owned());
+            }
+        }
         if let Some(component) = report["components"].get("minecraft:compostable") {
             let layers = component["layers"]
                 .as_str()
@@ -41,5 +54,18 @@ pub fn generate(out: &Path, components: &Path, registries: &Value) {
         }
         generated.push_str("];\n");
     }
+    generated.push_str("impl ItemId {\n");
+    for (method, values) in station {
+        writeln!(
+            generated,
+            "pub fn {method}(self) -> Option<&'static str> {{ match self.0 {{"
+        )
+        .unwrap();
+        for (id, value) in values {
+            writeln!(generated, "{id} => Some({value:?}),").unwrap();
+        }
+        generated.push_str("_ => None, } }\n");
+    }
+    generated.push_str("}\n");
     fs::write(out.join("cooking_components.rs"), generated).unwrap();
 }

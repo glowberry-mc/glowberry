@@ -37,6 +37,7 @@ impl Server {
 
     fn open(&self, level: Option<&LevelData>) -> Result<(Packs, Option<Lists>), String> {
         open(&self.0.join("mods"), &self.0.join("world"), level)
+            .map(|opened| (opened.packs, opened.lists))
     }
 
     fn config(&self) -> Config {
@@ -615,4 +616,55 @@ fn zips_overlays_and_broken_packs() {
             .iter()
             .any(|id| id == "file/wants-experiment")
     );
+}
+
+#[test]
+fn workstation_recipes_follow_pack_and_overlay_order() {
+    use glowberry_bake::Source;
+
+    let server = Server::new("workstations");
+    let path = "data/test/recipe/cut.json";
+    let base = r#"{"type":"minecraft:stonecutting","ingredient":"stone","result":{"id":"gravel"}}"#;
+    let upper = r#"{"type":"minecraft:stonecutting","ingredient":"stone","result":{"id":"sand"}}"#;
+    server.pack("mods/base", &[(path, base)]);
+    let (version, _) = DATA_PACK_VERSION;
+    let overlays = format!(
+        r#", "overlays": {{"entries":[{{"directory":"active","min_format":{version},"max_format":{version}}}]}}"#
+    );
+    zip::write_zip(
+        &server.0.join("world/datapacks/more.zip"),
+        &[
+            ("pack.mcmeta", &meta(&overlays)),
+            (path, base),
+            ("active/data/test/recipe/cut.json", upper),
+            (
+                "data/test/recipe/upgrade.json",
+                r#"{"type":"minecraft:smithing_transform","base":"stone","result":{"id":"sand"}}"#,
+            ),
+            (
+                "data/test/recipe/trim.json",
+                r#"{"type":"minecraft:smithing_trim","template":"paper","base":"iron_boots","addition":"diamond","pattern":"coast"}"#,
+            ),
+            (
+                "data/test/recipe/cook.json",
+                r#"{"type":"minecraft:smelting"}"#,
+            ),
+        ],
+    );
+    let selected = |level| {
+        open(&server.0.join("mods"), &server.0.join("world"), level)
+            .unwrap()
+            .recipes
+            .unwrap()
+    };
+    let enabled = selected(None);
+    assert_eq!(enabled.read(path).unwrap(), upper.as_bytes());
+    assert_eq!(
+        enabled.list("data/test/recipe").unwrap(),
+        ["cut.json", "trim.json", "upgrade.json"]
+    );
+    let saved = level(&["vanilla"], &["file/more.zip"]);
+    let disabled = selected(Some(&saved));
+    assert_eq!(disabled.read(path).unwrap(), base.as_bytes());
+    assert_ne!(enabled.id(), disabled.id());
 }

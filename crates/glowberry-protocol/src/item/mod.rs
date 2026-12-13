@@ -27,6 +27,13 @@ pub use component::{
 };
 pub use hashed::{HashedPatchMap, HashedStack, UnsupportedComponentHash};
 
+pub fn dye_id(colour: &str) -> Option<i32> {
+    persistent::DYE_COLOURS
+        .iter()
+        .position(|&name| name == colour)
+        .map(|id| id as i32)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StackCodec {
     /// The usual clientbound format, with inline component payloads.

@@ -265,6 +265,7 @@ impl Game {
                 self.enter(dimension);
                 for index in 0..self.players.len() {
                     self.wake_without_progress(index);
+                    self.return_menu_items(index);
                 }
                 self.save_players();
                 self.shutdown_entities();

@@ -32,6 +32,7 @@ pub(crate) struct BookRoot {
     pub other: Span<Str>,
     pub displays: Span<BookDisplay>,
     pub unlocks: Unlocks,
+    pub stations: super::workstations::Stations,
 }
 
 #[repr(C)]
@@ -117,10 +118,12 @@ pub(super) fn bake(
     };
 
     let mut learned = Vec::new();
+    let mut stations = super::workstations::Builder::default();
     let mut other = Vec::new();
     let mut records = Vec::new();
     let mut first_display = 0u16;
     for (id, doc) in files {
+        stations.add(&ids, learned.len(), id, doc)?;
         let Some(recipe) = book::learnable(&ids, id, doc) else {
             other.push(out.str(id));
             continue;
@@ -172,6 +175,7 @@ pub(super) fn bake(
 
     Ok(BookRoot {
         recipes: out.slice(&records),
+        stations: stations.finish(out),
         other: out.slice(&other),
         displays: out.slice(&displays),
         unlocks: unlock_triggers(source, out, &learned, &ids)?,
