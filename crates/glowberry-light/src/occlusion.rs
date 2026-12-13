@@ -155,13 +155,20 @@ fn to_sixteenth(coord: f64) -> Option<usize> {
 
 /// The geometry that participates in face coverage. Attenuation is handled
 /// separately, so a full block like stone can still have no geometry here.
-#[inline]
+#[inline(always)]
 fn blocking_geometry(state: &BlockStateData) -> Option<ShapeId> {
     if state.has_occlusion() && state.uses_light_face_shape() {
         Some(state.occlusion)
     } else {
         None
     }
+}
+
+/// Whether `state` has face geometry that can occlude light across a boundary.
+#[inline(always)]
+pub(crate) fn has_geometry(state: BlockState) -> bool {
+    let data = state.data();
+    data.has_occlusion() && data.uses_light_face_shape()
 }
 
 /// True when putting `new` where `old` was can't change any light: both give

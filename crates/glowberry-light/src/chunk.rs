@@ -10,6 +10,17 @@ const TOP_BITS: u32 = 9;
 const TOPS_PER_WORD: usize = 64 / TOP_BITS as usize;
 const TOP_WORDS: usize = 256usize.div_ceil(TOPS_PER_WORD);
 
+/// Lighting lifecycle of a chunk column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LitState {
+    /// Needs lighting from scratch when loaded.
+    Unlit,
+    /// Interior lit in isolation on a worker; seams and `isLightOn` settle on the game thread.
+    Prelit,
+    /// Fully lit (`isLightOn = 1`).
+    Lit,
+}
+
 /// Light for one chunk column. Every section has a layer for each channel;
 /// `stored` says which of them vanilla would keep, and only those are saved
 /// and sent.
@@ -33,7 +44,7 @@ pub struct ChunkLight {
     pub(crate) changed: [u64; 2],
     /// Layers written during the current drain, for compaction afterwards.
     pub(crate) touched: [u64; 2],
-    lit: bool,
+    lit: LitState,
     settled_faces: u8,
     unsaved: bool,
     /// Part of the current drain's work area.
@@ -57,7 +68,7 @@ impl ChunkLight {
             written: [0; 2],
             changed: [0; 2],
             touched: [0; 2],
-            lit: false,
+            lit: LitState::Unlit,
             settled_faces: 0,
             unsaved: false,
             in_area: false,
@@ -78,7 +89,7 @@ impl ChunkLight {
         if !lit {
             return light;
         }
-        light.lit = true;
+        light.lit = LitState::Lit;
         for (channel, arrays) in [(Channel::Sky, sky), (Channel::Block, block)] {
             for (index, array) in arrays.into_iter().enumerate() {
                 let layer = &mut light.layers[channel as usize][index];
@@ -105,12 +116,26 @@ impl ChunkLight {
 
     /// Whether the light is complete, stored as `isLightOn` in chunk NBT.
     pub fn is_lit(&self) -> bool {
-        self.lit
+        self.lit == LitState::Lit
+    }
+
+    pub(crate) fn is_prelit(&self) -> bool {
+        self.lit == LitState::Prelit
+    }
+
+    /// Whether the chunk already holds computed light levels (either pre-lit or fully lit).
+    pub(crate) fn has_levels(&self) -> bool {
+        self.lit != LitState::Unlit
+    }
+
+    pub(crate) fn set_prelit(&mut self) {
+        self.lit = LitState::Prelit;
+        self.unsaved = true;
     }
 
     pub(crate) fn set_lit(&mut self) {
-        if !self.lit {
-            self.lit = true;
+        if self.lit != LitState::Lit {
+            self.lit = LitState::Lit;
             self.unsaved = true;
         }
     }
@@ -168,7 +193,7 @@ impl ChunkLight {
 
     /// The layer to save for a light section, if vanilla would save one.
     pub fn saved_layer(&self, channel: Channel, index: usize) -> Option<&SectionLight> {
-        (self.written[channel as usize] >> index & 1 != 0)
+        (!self.is_prelit() && self.written[channel as usize] >> index & 1 != 0)
             .then(|| &self.layers[channel as usize][index])
     }
 
@@ -234,6 +259,62 @@ impl ChunkLight {
         }
     }
 
+    /// Fills open sky (level 15) for every voxel with `y >= tops[column]` in a
+    /// transition section of a fresh chunk, avoiding per-voxel enum dispatch.
+    pub(crate) fn fill_sky_partial(&mut self, index: usize, bottom: i32, tops: &[i32; 256]) {
+        let mut nibbles = Box::new([0u8; 2048]);
+        for ly in 0..16 {
+            let y = bottom + ly as i32;
+            let row = &mut nibbles[ly * 128..(ly + 1) * 128];
+            for (byte_idx, slot) in row.iter_mut().enumerate() {
+                let col = byte_idx * 2;
+                let lo = if y >= tops[col] { 0x0F } else { 0 };
+                let hi = if y >= tops[col + 1] { 0xF0 } else { 0 };
+                *slot = lo | hi;
+            }
+        }
+        self.layers[Channel::Sky as usize][index] = SectionLight::Nibbles(nibbles);
+        self.touched[Channel::Sky as usize] |= 1 << index;
+        self.unsaved = true;
+        self.written[Channel::Sky as usize] |= 1 << index;
+    }
+
+    /// Collapses touched uniform layers without thinning to `Sparse`, used at
+    /// the end of worker pre-lighting before seam settling runs.
+    pub(crate) fn collapse_touched(&mut self) {
+        let touched = std::mem::take(&mut self.touched);
+        for channel in Channel::BOTH {
+            for index in bits(touched[channel as usize]) {
+                self.layers[channel as usize][index].collapse();
+            }
+        }
+        // Leave `touched` marking any remaining `Nibbles` so the main-thread
+        // drain compacts and thins them once seams settle.
+        for channel in Channel::BOTH {
+            let mut remaining = 0u64;
+            for (index, layer) in self.layers[channel as usize].iter().enumerate() {
+                if matches!(layer, SectionLight::Nibbles(_)) {
+                    remaining |= 1 << index;
+                }
+            }
+            self.touched[channel as usize] = remaining;
+        }
+    }
+
+    /// Clears `written` for layers that settled back to all-zero on a fresh
+    /// chunk that had block edits before its first drain completed.
+    pub(crate) fn clear_empty_written(&mut self) {
+        for channel in Channel::BOTH {
+            let mut mask = self.written[channel as usize];
+            for index in bits(mask) {
+                if self.layers[channel as usize][index].is_zero() {
+                    mask &= !(1 << index);
+                }
+            }
+            self.written[channel as usize] = mask;
+        }
+    }
+
     /// Turns an implied sky layer, and any implied ones above it, into real levels.
     pub(crate) fn make_concrete(&mut self, index: usize) {
         let sky = &mut self.layers[Channel::Sky as usize];
@@ -277,34 +358,38 @@ impl ChunkLight {
     /// where that is smaller.
     pub(crate) fn compact(&mut self) {
         let touched = std::mem::take(&mut self.touched);
+        if touched == [0; 2] {
+            return;
+        }
         for channel in Channel::BOTH {
             for index in bits(touched[channel as usize]) {
                 self.layers[channel as usize][index].collapse();
             }
         }
-        let sky = &self.layers[Channel::Sky as usize];
-        let mut nibbles = [0; 2048];
-        for index in (0..sky.len()).rev() {
-            if self.stored >> index & 1 != 0 {
-                continue;
-            }
-            let layer = &self.layers[Channel::Sky as usize][index];
-            if !matches!(layer, SectionLight::Nibbles(_) | SectionLight::Sparse(_)) {
-                continue;
-            }
-            layer.write_nibbles(&mut nibbles);
-            // Every row matches the bottom row of what is above.
-            let rows = nibbles.as_chunks::<128>().0;
-            let rows_equal = rows.iter().all(|row| row == &rows[0]);
-            let implied = rows_equal
-                && (0..256).all(|column| {
-                    let level = (nibbles[column >> 1] >> ((column & 1) * 4)) & 0xF;
-                    level == self.get(Channel::Sky, index + 1, column)
-                });
-            if implied {
-                self.layers[Channel::Sky as usize][index] = SectionLight::Implied;
-                // The layer now inherits light and has no array to save.
-                self.written[Channel::Sky as usize] &= !(1 << index);
+        if touched[Channel::Sky as usize] != 0 {
+            let sky_len = self.layers[Channel::Sky as usize].len();
+            let mut scratch = None;
+            for index in (0..sky_len).rev() {
+                if self.stored >> index & 1 != 0 {
+                    continue;
+                }
+                let implied = match &self.layers[Channel::Sky as usize][index] {
+                    SectionLight::Nibbles(nibbles) => self.rows_match_above(index, nibbles),
+                    layer @ SectionLight::Sparse(_) => {
+                        let buf = match &mut scratch {
+                            Some(buf) => buf,
+                            None => scratch.insert([0u8; 2048]),
+                        };
+                        layer.write_nibbles(buf);
+                        self.rows_match_above(index, buf)
+                    }
+                    SectionLight::Uniform(_) | SectionLight::Implied => false,
+                };
+                if implied {
+                    self.layers[Channel::Sky as usize][index] = SectionLight::Implied;
+                    // The layer now inherits light and has no array to save.
+                    self.written[Channel::Sky as usize] &= !(1 << index);
+                }
             }
         }
         for channel in Channel::BOTH {
@@ -312,6 +397,17 @@ impl ChunkLight {
                 self.layers[channel as usize][index].thin();
             }
         }
+    }
+
+    fn rows_match_above(&self, index: usize, nibbles: &[u8; 2048]) -> bool {
+        let rows = nibbles.as_chunks::<128>().0;
+        if !rows[1..].iter().all(|row| row == &rows[0]) {
+            return false;
+        }
+        (0..256).all(|column| {
+            let level = (nibbles[column >> 1] >> ((column & 1) * 4)) & 0xF;
+            level == self.get(Channel::Sky, index + 1, column)
+        })
     }
 
     pub(crate) fn top(&self, x: usize, z: usize) -> i32 {

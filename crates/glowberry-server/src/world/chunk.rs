@@ -750,6 +750,19 @@ impl LitChunk for Chunk {
             .any_state(|state| state.data().light_emission > 0)
     }
 
+    fn uniform_block(&self, section: usize) -> Option<BlockState> {
+        match self.sections[section].blocks {
+            Blocks::Uniform(state) => Some(state),
+            Blocks::Packed(_) => None,
+        }
+    }
+
+    fn for_each_emitter(&self, section: usize, _bottom: i32, visit: impl FnMut(usize, u8)) {
+        self.sections[section]
+            .blocks
+            .for_each_nonzero(|state| state.data().light_emission, visit);
+    }
+
     fn light(&self) -> &ChunkLight {
         &self.light
     }
