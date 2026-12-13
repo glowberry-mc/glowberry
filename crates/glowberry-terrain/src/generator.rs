@@ -659,6 +659,28 @@ impl Generator {
         self.biomes
     }
 
+    /// Pre-evaluates the 6 by 6 biome ring's 2D climate noises in 8-wide AVX2
+    /// batches into `memo`, skipping quart columns already warm from adjacent chunks.
+    pub(crate) fn prefill_biome_ring(&self, origin_qx: i32, origin_qz: i32, memo: &Memo) {
+        let mut coords = [(0i32, 0i32); 36];
+        let mut i = 0;
+        for dz in 0..6 {
+            let z = (origin_qz + dz) * 4;
+            for dx in 0..6 {
+                coords[i] = ((origin_qx + dx) * 4, z);
+                i += 1;
+            }
+        }
+        let roots = [
+            self.router.climate[0],
+            self.router.climate[1],
+            self.router.climate[2],
+            self.router.climate[3],
+            self.router.climate[5],
+        ];
+        self.graph.prefill_2d_noises(&roots, &coords, memo);
+    }
+
     /// Pre-evaluates the 2D climate parameters and depth-band biome solver for
     /// one `(qx, qz)` quart column.
     pub(crate) fn column_climate(
@@ -1298,8 +1320,24 @@ impl Generator {
             );
             for lz in 0..16 {
                 let tz = lz as f32 * 0.0625;
+                let z = chunk_z * 16 + lz as i32;
+                let z_f = f64::from(z);
+                let base_x = chunk_x * 16;
+                let xs_lo = std::array::from_fn(|k| f64::from(base_x + k as i32));
+                let xs_hi = std::array::from_fn(|k| f64::from(base_x + 8 + k as i32));
+                let zs = [z_f; 8];
+                let surf_lo = noises[self.surface_noise as usize].sample_xz_8(xs_lo, zs);
+                let surf_hi = noises[self.surface_noise as usize].sample_xz_8(xs_hi, zs);
+                let (sec_lo, sec_hi) = if needs_secondary {
+                    (
+                        noises[self.secondary_noise as usize].sample_xz_8(xs_lo, zs),
+                        noises[self.secondary_noise as usize].sample_xz_8(xs_hi, zs),
+                    )
+                } else {
+                    ([0.0; 8], [0.0; 8])
+                };
                 for lx in 0..16 {
-                    let (x, z) = (chunk_x * 16 + lx as i32, chunk_z * 16 + lz as i32);
+                    let x = base_x + lx as i32;
                     let index = lz * 16 + lx;
                     let mut column = SectionColumn::new(sections, lx, lz, default_block);
                     world.start_column(x, z);
@@ -1328,7 +1366,16 @@ impl Generator {
                             memo,
                         ),
                     };
-                    let info = self.column_info_with(x, z, steep, preliminary, needs_secondary);
+                    let surface_sample = if lx < 8 { surf_lo[lx] } else { surf_hi[lx - 8] };
+                    let secondary_sample = if lx < 8 { sec_lo[lx] } else { sec_hi[lx - 8] };
+                    let info = self.column_info_from_samples(
+                        x,
+                        z,
+                        steep,
+                        preliminary,
+                        surface_sample,
+                        secondary_sample,
+                    );
                     let range = MIN_Y..height.min(MIN_Y + HEIGHT);
                     run_rules_split(
                         above_rule.as_ref(),
@@ -1379,21 +1426,33 @@ impl Generator {
         needs_secondary: bool,
     ) -> Column {
         let noise = |id: u32| &self.graph.noises[id as usize];
-        // A depth between -1 and 0 is zero, which still allows badlands bands.
-        let surface_depth =
-            (f64::from(noise(self.surface_noise).sample(f64::from(x), 0.0, f64::from(z))) * 2.75
-                + 3.0
-                + self.random.at(x, 0, z).next_double() * 0.25) as i32;
-        let secondary = if needs_secondary {
-            f64::from(noise(self.secondary_noise).sample(f64::from(x), 0.0, f64::from(z)))
+        let surface_sample = noise(self.surface_noise).sample(f64::from(x), 0.0, f64::from(z));
+        let secondary_sample = if needs_secondary {
+            noise(self.secondary_noise).sample(f64::from(x), 0.0, f64::from(z))
         } else {
             0.0
         };
+        self.column_info_from_samples(x, z, steep, preliminary, surface_sample, secondary_sample)
+    }
+
+    fn column_info_from_samples(
+        &self,
+        x: i32,
+        z: i32,
+        steep: bool,
+        preliminary: f32,
+        surface_sample: f32,
+        secondary_sample: f32,
+    ) -> Column {
+        // A depth between -1 and 0 is zero, which still allows badlands bands.
+        let surface_depth = (f64::from(surface_sample) * 2.75
+            + 3.0
+            + self.random.at(x, 0, z).next_double() * 0.25) as i32;
         Column {
             x,
             z,
             surface_depth,
-            secondary,
+            secondary: f64::from(secondary_sample),
             min_surface: preliminary.floor() as i32 + surface_depth - 8,
             steep,
         }
