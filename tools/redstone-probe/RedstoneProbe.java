@@ -169,14 +169,16 @@ public final class RedstoneProbe {
             if (System.nanoTime() >= deadline) throw new IllegalStateException("Forced chunks did not become ready");
             Thread.sleep(1);
         }
-        var player = new Player(world, new GameProfile(UUID.randomUUID(), "probe")) {
+        class Viewer extends Player {
+            Viewer(String name) { super(world, new GameProfile(UUID.randomUUID(), name)); }
             @Override
             public GameType gameMode() {
                 return GameType.CREATIVE;
             }
-        };
+        }
+        Player[] viewers = { new Viewer("first"), new Viewer("second") };
         // Match the replay builder. The initial yaw of a new player can vary.
-        player.setYRot(0);
+        for (Player viewer : viewers) viewer.setYRot(0);
         String inspect = System.getenv("GLOWBERRY_PROBE_TICK_ORDER");
         try (var trace = Files.newBufferedWriter(Path.of(args[2]))) {
             for (Layout layout : layouts(Path.of(args[1]))) {
@@ -195,7 +197,7 @@ public final class RedstoneProbe {
                     // A timing covers the actions too: wire settles inside the change that powers it.
                     long start = System.nanoTime();
                     for (Action action : layout.actions()) {
-                        if (action.due(tick)) apply(server, world, player, layout, action);
+                        if (action.due(tick)) apply(server, world, viewers, layout, action);
                     }
                     if (tick != 0) {
                         world.tick(() -> true);
@@ -248,8 +250,9 @@ public final class RedstoneProbe {
         return true;
     }
 
-    static void apply(net.minecraft.server.MinecraftServer server, ServerLevel world, Player player,
+    static void apply(net.minecraft.server.MinecraftServer server, ServerLevel world, Player[] viewers,
                       Layout layout, Action action) {
+        Player player = viewers[0];
         switch (action.kind()) {
             case "set" -> {
                 for (BlockPos pos : BlockPos.betweenClosed(action.min(), action.max())) {
@@ -266,6 +269,12 @@ public final class RedstoneProbe {
                 var pos = action.min();
                 var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
                 world.getBlockState(pos).useWithoutItem(world, player, hit);
+            }
+            case "open", "close" -> {
+                var chest = (net.minecraft.world.Container) world.getBlockEntity(action.min());
+                var viewer = viewers[Integer.parseInt(action.text())];
+                if (action.kind().equals("open")) chest.startOpen(viewer);
+                else chest.stopOpen(viewer);
             }
             case "book" -> {
                 var pos = action.min();
@@ -305,6 +314,19 @@ public final class RedstoneProbe {
         }
     }
 
+    static String contents(ItemStack stack) {
+        var inventory = stack.get(DataComponents.CONTAINER);
+        if (inventory == null) return "";
+        var result = new StringBuilder();
+        var items = inventory.itemCopies().toList();
+        for (int i = 0; i < items.size(); i++) {
+            var item = items.get(i);
+            if (!item.isEmpty()) result.append(" ").append(i).append(":")
+                .append(BuiltInRegistries.ITEM.getKey(item.getItem()).getPath()).append("x").append(item.getCount());
+        }
+        return result.toString();
+    }
+
     static void entities(ServerLevel world, Layout layout) {
         var lines = new ArrayList<String>();
         for (Entity entity : world.getAllEntities()) {
@@ -312,7 +334,7 @@ public final class RedstoneProbe {
             String extra = switch (entity) {
                 case PrimedTnt tnt -> " fuse=" + tnt.getFuse();
                 case ItemEntity item -> " " + BuiltInRegistries.ITEM.getKey(item.getItem().getItem()).getPath()
-                    + "x" + item.getItem().getCount();
+                    + "x" + item.getItem().getCount() + contents(item.getItem());
                 case FallingBlockEntity falling -> " state=" + Block.getId(falling.getBlockState());
                 default -> "";
             };
@@ -358,7 +380,7 @@ public final class RedstoneProbe {
             if (fields[1].equals("use")) {
                 var pos = position(fields, 2, layout.y());
                 layout.actions().add(new Action(tick, period, "use", pos, pos, null, null));
-            } else if (fields[1].equals("book") || fields[1].equals("button")) {
+            } else if (List.of("book", "button", "open", "close").contains(fields[1])) {
                 var pos = position(fields, 2, layout.y());
                 layout.actions().add(new Action(tick, period, fields[1], pos, pos, null, fields[5]));
             } else if (fields[1].equals("items")) {

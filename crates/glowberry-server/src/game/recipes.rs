@@ -45,7 +45,7 @@ impl Game {
         }
         if let Some(container) = &player.open_container {
             let world = &self.world;
-            if !container.still_valid(player.position, |pos| world.block(pos)) {
+            if !container.still_valid(player.position, world) {
                 return;
             }
         }

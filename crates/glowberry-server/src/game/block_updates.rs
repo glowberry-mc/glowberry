@@ -204,14 +204,14 @@ impl Sim {
         for entry in self.game.world.trace.as_mut().unwrap().drain(..) {
             match entry {
                 Traced::Set(pos, state) => self.changes.push((tick, pos, state)),
-                #[cfg(test)]
-                Traced::Event(_) => {}
                 Traced::Executed(event) => self.events.push(Event {
                     tick,
                     pos: event.pos,
                     kind: event.kind,
                     data: event.data,
                 }),
+                #[cfg(test)]
+                _ => {}
             }
         }
         self.game.changes.chunks.clear();

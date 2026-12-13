@@ -233,6 +233,9 @@ impl Game {
         if previous == mode {
             return false;
         }
+        if previous == GameMode::Spectator || mode == GameMode::Spectator {
+            self.close_open_container(index, true);
+        }
         let was_sleeping = mode == GameMode::Spectator && self.wake_without_progress(index);
         let player = &mut self.players[index];
         player.previous_game_mode = Some(player.game_mode);
@@ -720,8 +723,13 @@ impl Game {
         let mut rest = smallvec::SmallVec::<[block::Effect; 4]>::new();
         for effect in effects {
             #[cfg(test)]
-            if let Some(trace) = &mut self.effect_trace {
-                super::redstone::trace_effect(trace, &effect);
+            if let Some(trace) = &mut self.world.trace {
+                use crate::world::Traced;
+                match &effect {
+                    block::Effect::Event { event, .. } => trace.push(Traced::Level(*event)),
+                    block::Effect::Sound { sound, .. } => trace.push(Traced::Sound(*sound)),
+                    _ => {}
+                }
             }
             match effect {
                 block::Effect::ScheduleTick { pos, block, delay } => {
@@ -1338,8 +1346,10 @@ impl Game {
             info
         });
         player.digging.active = false;
-        if let Some(Some((kind, primary, secondary))) = closed_storage {
-            self.remove_container_viewer(kind, primary, secondary);
+        if player.game_mode != GameMode::Spectator
+            && let Some(Some((kind, primary, secondary))) = closed_storage
+        {
+            self.change_viewers(kind, primary, secondary, false);
         }
         let body = encode(&play::EntityEvent {
             entity_id,

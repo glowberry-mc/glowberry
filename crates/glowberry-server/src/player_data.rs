@@ -15,6 +15,7 @@ use glowberry_protocol::{item::ItemStack, nbt::Compound, packets::play::GameMode
 use tracing::warn;
 
 use crate::{
+    block_entity::STORAGE_SLOTS,
     experience::Experience,
     inventory::{Inventory, OFF_HAND},
     vitals::Vitals,
@@ -118,6 +119,23 @@ pub fn restore(data: &PlayerData, name: &str) -> Restored {
     }
 }
 
+/// Leave a never-opened inventory in its original NBT, including unknown items.
+pub fn open_ender(inventory: &mut Inventory, data: Option<&PlayerData>) {
+    inventory.ender.get_or_insert_with(|| {
+        let mut slots = Box::new(std::array::from_fn(|_| ItemStack::EMPTY));
+        if let Some(data) = data {
+            for (slot, item) in data.ender_items() {
+                if let Some(target) = slots.get_mut(usize::from(slot))
+                    && let Ok(stack) = ItemStack::from_nbt(item)
+                {
+                    *target = stack;
+                }
+            }
+        }
+        slots
+    });
+}
+
 /// The player's current state, to write into their file.
 pub struct Current<'a> {
     pub dimension: Dimension,
@@ -167,8 +185,7 @@ pub fn store(data: &mut PlayerData, current: Current<'_>, name: &str) {
     data.set_selected_slot(current.inventory.selected() as i32);
     data.set_recipe_book(&current.inventory.recipe_book().save());
 
-    let save = |slot: usize, previous: Option<&Compound>| {
-        let stack = current.inventory.slot(slot);
+    let save = |slot: usize, stack: &ItemStack, previous: Option<&Compound>| {
         if stack.is_empty() {
             return previous
                 .filter(|nbt| ItemStack::from_nbt(nbt).is_err())
@@ -183,6 +200,18 @@ pub fn store(data: &mut PlayerData, current: Current<'_>, name: &str) {
             );
         })
     };
+    if let Some(slots) = &current.inventory.ender {
+        let items: Vec<_> = (0..STORAGE_SLOTS)
+            .filter_map(|slot| {
+                let before = data
+                    .ender_items()
+                    .find(|(s, _)| usize::from(*s) == slot)
+                    .map(|(_, item)| item);
+                Some((slot as u8, save(slot, &slots[slot], before)?))
+            })
+            .collect();
+        data.set_ender_items(items);
+    }
     let previous: Vec<(u8, _)> = data
         .inventory()
         .map(|(slot, nbt)| (slot, nbt.clone()))
@@ -194,7 +223,7 @@ pub fn store(data: &mut PlayerData, current: Current<'_>, name: &str) {
                 .iter()
                 .find(|(s, _)| *s == saved)
                 .map(|(_, nbt)| nbt);
-            let mut nbt = save(slot, before)?;
+            let mut nbt = save(slot, current.inventory.slot(slot), before)?;
             nbt.remove("Slot");
             Some((saved, nbt))
         })
@@ -208,7 +237,7 @@ pub fn store(data: &mut PlayerData, current: Current<'_>, name: &str) {
         .iter()
         .filter_map(|&(key, slot)| {
             let before = previous.iter().find(|(k, _)| k == key).map(|(_, nbt)| nbt);
-            Some((key, save(slot, before)?))
+            Some((key, save(slot, current.inventory.slot(slot), before)?))
         })
         .collect();
     equipment.extend(

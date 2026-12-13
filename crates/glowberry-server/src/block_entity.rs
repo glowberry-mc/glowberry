@@ -79,6 +79,10 @@ pub enum StorageKind {
     Dropper,
     Hopper,
     ShulkerBox,
+    BrewingStand,
+    Crafter,
+    /// Menu only. Its slots live on the player, never in a chunk.
+    EnderChest,
 }
 
 impl StorageKind {
@@ -91,15 +95,22 @@ impl StorageKind {
             Self::Dropper => "minecraft:dropper",
             Self::Hopper => "minecraft:hopper",
             Self::ShulkerBox => "minecraft:shulker_box",
+            Self::BrewingStand => "minecraft:brewing_stand",
+            Self::Crafter => "minecraft:crafter",
+            Self::EnderChest => "minecraft:ender_chest",
         }
     }
 
     /// How many of the 27 stored slots the container uses.
     pub fn slots(self) -> usize {
         match self {
-            Self::Chest | Self::TrappedChest | Self::Barrel | Self::ShulkerBox => STORAGE_SLOTS,
-            Self::Dispenser | Self::Dropper => 9,
-            Self::Hopper => 5,
+            Self::Chest
+            | Self::TrappedChest
+            | Self::Barrel
+            | Self::ShulkerBox
+            | Self::EnderChest => STORAGE_SLOTS,
+            Self::Dispenser | Self::Dropper | Self::Crafter => 9,
+            Self::Hopper | Self::BrewingStand => 5,
         }
     }
 
@@ -116,12 +127,36 @@ impl StorageKind {
             "minecraft:dropper" | "dropper" => Some(Self::Dropper),
             "minecraft:hopper" | "hopper" => Some(Self::Hopper),
             "minecraft:shulker_box" | "shulker_box" => Some(Self::ShulkerBox),
+            "minecraft:brewing_stand" | "brewing_stand" => Some(Self::BrewingStand),
+            "minecraft:crafter" | "crafter" => Some(Self::Crafter),
             _ => None,
         }
     }
 
     pub fn for_block(block: BlockId) -> Option<Self> {
         Self::from_id(block.data().block_entity_type()?.name())
+    }
+
+    pub fn menu_for(block: BlockId) -> Option<Self> {
+        if block == glowberry_data::block::ENDER_CHEST.block() {
+            Some(Self::EnderChest)
+        } else {
+            Self::for_block(block)
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Chest | Self::TrappedChest => "container.chest",
+            Self::EnderChest => "container.enderchest",
+            Self::ShulkerBox => "container.shulkerBox",
+            Self::Barrel => "container.barrel",
+            Self::Dispenser => "container.dispenser",
+            Self::Dropper => "container.dropper",
+            Self::Hopper => "container.hopper",
+            Self::BrewingStand => "container.brewing",
+            Self::Crafter => "container.crafter",
+        }
     }
 
     pub fn network_type_id(self) -> Option<i32> {
@@ -276,14 +311,6 @@ impl StorageBlockEntity {
     }
 
     pub fn pack_shulker(&self, mut stack: ItemStack) -> ItemStack {
-        if let Some(last) = self.items.iter().rposition(|item| !item.is_empty()) {
-            let slots = self.items[..=last]
-                .iter()
-                .map(|item| (!item.is_empty()).then(|| item.clone()))
-                .collect();
-            stack =
-                with_shulker_component(stack, "minecraft:container", Component::Container(slots));
-        }
         if let Some(extra) = &self.extra {
             if let Some(name) = extra.get("CustomName") {
                 stack = with_shulker_component(
@@ -311,32 +338,27 @@ impl StorageBlockEntity {
                 );
             }
         }
+        if let Some(last) = self.items.iter().rposition(|item| !item.is_empty()) {
+            let slots = self.items[..=last]
+                .iter()
+                .map(|item| (!item.is_empty()).then(|| item.clone()))
+                .collect();
+            stack =
+                with_shulker_component(stack, "minecraft:container", Component::Container(slots));
+        }
         stack
     }
 
-    pub fn unpack_shulker(&mut self, stack: &ItemStack) {
-        let Some(patch) = stack.patch() else {
-            return;
-        };
-        let component = |name| {
-            patch
-                .get(ComponentType::from_name(name).expect("shulker component"))
-                .flatten()
-        };
+    pub fn unpack_item(&mut self, stack: &ItemStack) {
+        let component = |name| crate::enchantments::component(stack, name).flatten();
         if let Some(Component::Container(slots)) = component("minecraft:container") {
-            for (target, slot) in self.items.iter_mut().zip(slots.iter()) {
+            for (target, slot) in self.items[..self.kind.slots()].iter_mut().zip(slots) {
                 *target = slot.clone().unwrap_or_default();
             }
         }
-        if let Some(Component::Text(name)) = component("minecraft:custom_name") {
-            self.extra
-                .get_or_insert_with(Default::default)
-                .insert("CustomName", name.clone());
-        }
-        if let Some(Component::Other(ComponentValue::Nbt(lock))) = component("minecraft:lock") {
-            self.extra
-                .get_or_insert_with(Default::default)
-                .insert("lock", lock.clone());
+        let metadata = container_metadata(stack);
+        if !metadata.is_empty() {
+            self.extra = Some(Box::new(metadata));
         }
         if let Some(Component::Other(ComponentValue::Nbt(Tag::Compound(loot)))) =
             component("minecraft:container_loot")
@@ -368,6 +390,20 @@ impl StorageBlockEntity {
         }
         out
     }
+}
+
+pub fn container_metadata(stack: &ItemStack) -> Compound {
+    use crate::enchantments::component;
+    let mut metadata = Compound::new();
+    if let Some(Some(Component::Text(name))) = component(stack, "minecraft:custom_name") {
+        metadata.insert("CustomName", name.clone());
+    }
+    if let Some(Some(Component::Other(ComponentValue::Nbt(lock)))) =
+        component(stack, "minecraft:lock")
+    {
+        metadata.insert("lock", lock.clone());
+    }
+    metadata
 }
 
 fn with_shulker_component(stack: ItemStack, name: &str, value: Component) -> ItemStack {
@@ -486,6 +522,21 @@ pub struct BlockEntity {
 }
 
 impl BlockEntity {
+    pub fn metadata(&self) -> Option<&Compound> {
+        match &self.data {
+            BlockEntityData::Storage(storage) => storage.extra.as_deref(),
+            BlockEntityData::Furnace(furnace) => Some(&furnace.extra),
+            BlockEntityData::Unmodelled(nbt) => Some(nbt),
+            _ => None,
+        }
+    }
+
+    pub fn custom_name(&self) -> Option<glowberry_protocol::Text> {
+        Some(glowberry_protocol::Text::from_nbt(
+            self.metadata()?.get("CustomName")?.clone(),
+        ))
+    }
+
     pub fn lectern(&self) -> Option<&Lectern> {
         match &self.data {
             BlockEntityData::Lectern(desk) => Some(desk),
@@ -626,6 +677,9 @@ impl BlockEntityData {
         match self {
             Self::Storage(storage) => {
                 let mut nbt = base(storage.kind.id());
+                if storage.kind == StorageKind::ShulkerBox {
+                    nbt.insert("components", Compound::new());
+                }
                 save_items(&mut nbt, storage.items.as_slice());
                 if storage.kind == StorageKind::Hopper {
                     nbt.insert("TransferCooldown", storage.cooldown_at(time));
@@ -809,7 +863,7 @@ mod tests {
             .unwrap();
         let loaded = ItemStack::from_nbt(&saved).unwrap();
         let mut replaced = StorageBlockEntity::new(StorageKind::ShulkerBox);
-        replaced.unpack_shulker(&loaded);
+        replaced.unpack_item(&loaded);
 
         assert_eq!(replaced.extra.as_deref(), Some(&extra));
         assert_eq!(replaced.items[4].item(), stone);

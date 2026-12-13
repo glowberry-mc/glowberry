@@ -1,0 +1,14 @@
+diff --git a/azalea-registry/src/item/components/mod.rs b/azalea-registry/src/item/components/mod.rs
+index a07d2c8..7f83f6f 100644
+--- a/azalea-registry/src/item/components/mod.rs
++++ b/azalea-registry/src/item/components/mod.rs
+@@ -820,3 +820,3 @@ pub struct Container {
+     // #[codec(limit(256))]
+-    pub items: Vec<ItemStack>,
++    pub items: Vec<Option<ItemStackTemplate>>,
+ }
+@@ -847,3 +847,3 @@ pub struct Bees {
+ pub struct Lock {
+-    pub key: String,
++    pub key: NbtCompound,
+ }

@@ -212,6 +212,7 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
         "repeater" | "comparator" => &DIODE,
         "rail" | "powered_rail" | "detector_rail" | "activator_rail" => &RAIL,
         "chest" | "trapped_chest" => &CHEST,
+        "ender_chest" => &ENDER_CHEST,
         _ if ends("copper_chest") => &CHEST,
         "bell" => &BELL,
         "azalea" | "flowering_azalea" => &AZALEA,
@@ -254,7 +255,7 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
         _ if ends("_button") => &BUTTON,
         _ if ends("_carpet") => &CARPET,
         _ if ends("lantern") => &LANTERN,
-        _ if ends("_shulker_box") || name == "shulker_box" => &CLICKED_FACE,
+        _ if ends("_shulker_box") || name == "shulker_box" => &SHULKER_BOX,
         _ if ends("_bed") && state.get(PART).is_some() => &BED,
         _ if state.get(DOUBLE_BLOCK_HALF).is_some()
             && matches!(

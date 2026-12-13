@@ -129,6 +129,23 @@ impl ItemId {
         &ITEM_DATA[usize::from(self.0)]
     }
 
+    /// Decodes just the requested default for an item predicate. The two
+    /// item-specific names already have their own tables.
+    pub fn default_component(self, key: &str) -> Option<serde_json::Value> {
+        match key {
+            "minecraft:item_model" => Some(self.name().into()),
+            "minecraft:item_name" => Some(serde_json::json!({"translate": self.translation_key()})),
+            _ => {
+                let row = ITEM_COMPONENT_SETS[usize::from(self.0)];
+                COMPONENT_SETS[usize::from(row)].iter().find_map(|&index| {
+                    let (name, value) = COMPONENT_VALUES[usize::from(index)];
+                    (key == name)
+                        .then(|| serde_json::from_str(value).expect("generated item component"))
+                })
+            }
+        }
+    }
+
     /// The stack limit with the item's default components.
     pub fn max_stack_size(self) -> u8 {
         self.data().max_stack_size

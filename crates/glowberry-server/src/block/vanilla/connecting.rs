@@ -378,6 +378,8 @@ fn other_half(chest: BlockState) -> Option<Direction> {
 /// the same way. Sneaking pairs only with the chest clicked, taking its
 /// facing.
 pub static CHEST: Behaviour = Behaviour {
+    scheduled_tick: recheck_lid,
+    block_event: |_, _, _, kind, _| kind == 1,
     placement: |context, block| {
         let pos = context.pos();
         let chest = block.default_state();
@@ -433,4 +435,28 @@ pub static CHEST: Behaviour = Behaviour {
         }
     },
     ..Behaviour::DEFAULT
+};
+
+/// While open, repeat the lid event for clients that just came into range.
+fn recheck_lid(level: &mut BlockWorld<'_>, pos: BlockPos, _: BlockState) {
+    let count = level
+        .world()
+        .and_then(|world| world.viewers.get(&pos))
+        .copied()
+        .unwrap_or_default();
+    level.queue_block_event(pos, 1, count.min(255) as u8);
+    if count > 0 {
+        level.schedule_tick(pos, 5);
+    }
+}
+
+pub static ENDER_CHEST: Behaviour = Behaviour {
+    scheduled_tick: recheck_lid,
+    block_event: CHEST.block_event,
+    ..super::HORIZONTAL_AWAY
+};
+
+pub static SHULKER_BOX: Behaviour = Behaviour {
+    block_event: CHEST.block_event,
+    ..super::CLICKED_FACE
 };

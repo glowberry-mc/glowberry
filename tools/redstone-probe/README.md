@@ -46,6 +46,27 @@ GLOWBERRY_REDSTONE_LAYOUTS="$work/layouts.txt" GLOWBERRY_REDSTONE_TRACE="$work/v
   cargo test -p glowberry-server matches_vanilla_redstone_traces
 ```
 
+## Containers
+
+`shulker_piston` breaks a filled blue box directly and another through a
+pushed block. The item trace includes the occupied slots in a dropped box.
+`shulker_hoppers` and `shulker_dropper` check ordinary items and rejected
+nested boxes with comparators. `trapped_viewers` opens a chest twice,
+changes the contents and closes each viewer separately. `shulker_viewers`
+also checks the position of an ingot pushed by the opening lid each tick.
+For these layouts the replay compares block writes, block event requests
+level events and sounds together in order within each tick.
+
+To record and replay just these layouts, run the following from the repository root.
+
+```sh
+work="$(mktemp -d)"
+awk '/^case / {keep=$2 ~ /^(shulker_|trapped_viewers)/} keep' tools/redstone-probe/layouts.txt > "$work/layouts.txt"
+tools/redstone-probe/run.sh "$work" "$work/layouts.txt"
+GLOWBERRY_REDSTONE_LAYOUTS="$work/layouts.txt" GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
+  cargo test -p glowberry-server matches_vanilla_redstone_traces
+```
+
 ## Respawn anchors
 
 The `anchor_charges` layout takes an anchor from zero charges to four and
@@ -88,6 +109,7 @@ that numbered tick runs, and a tick written `n%p` repeats every `p` ticks.
 | `tick place x y z [x2 y2 z2] state` | Shapes each block to its neighbours first, as wire needs. |
 | `tick use x y z` | Right clicks the block, empty handed. |
 | `tick summon entity x y z [nbt]` | Summons an entity. |
+| `tick open x y z viewer`, `tick close x y z viewer` | Adds or removes viewer 0 or 1 at a container. |
 | `tick items x y z slot item count` | Fills one slot of a container. |
 | `tick kill` | Removes every entity. |
 | `tick time ticks` | Sets the time of day. |

@@ -29,3 +29,7 @@ again.
   lines in the serverbound edit packet.
 - `0010-decode-cooldown-groups.patch` reads the namespaced cooldown group
   sent when throwing a pearl or wind charge.
+- `0011-read-container-components.patch` reads packed slots as optional stack
+  templates and the lock as an NBT item predicate.
+- `0012-wait-for-container-content.patch` stops a player inventory update
+  from completing a pending request to open a container.

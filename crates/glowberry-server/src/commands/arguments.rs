@@ -1122,7 +1122,7 @@ pub(super) fn parse_component(reader: &mut Cursor<'_>) -> Result<Text, CommandEr
     Ok(Text::from_nbt(json_to_nbt(&value)))
 }
 
-fn json_to_nbt(value: &serde_json::Value) -> Tag {
+pub(crate) fn json_to_nbt(value: &serde_json::Value) -> Tag {
     match value {
         serde_json::Value::Null => Tag::string(""),
         serde_json::Value::Bool(b) => Tag::Byte(i8::from(*b)),

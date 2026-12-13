@@ -12,7 +12,7 @@ mod summon;
 mod vanilla;
 mod world;
 mod writing;
-pub(super) use arguments::Origin;
+pub(super) use arguments::{Origin, json_to_nbt};
 pub(super) use writing::resolve_book;
 
 use std::borrow::Cow;
@@ -38,6 +38,12 @@ pub(super) use vanilla::valid_teleport_position;
 
 use arguments::{BlockPredicate, Coordinates, Cursor, SELECTORS, Selector};
 use names::entity_display_name;
+
+pub(super) fn saved_compound(snbt: &str) -> Option<glowberry_nbt::Compound> {
+    let mut reader = Cursor::new(snbt, 0);
+    let value = arguments::parse_compound(&mut reader).ok()?;
+    reader.rest().trim().is_empty().then_some(value)
+}
 
 #[cfg(test)]
 pub(super) fn probe_tag(snbt: &str) -> glowberry_nbt::Compound {

@@ -1,0 +1,11 @@
+diff --git a/azalea/src/container.rs b/azalea/src/container.rs
+index 1774cad..9c29a5a 100644
+--- a/azalea/src/container.rs
++++ b/azalea/src/container.rs
+@@ -341,3 +341,5 @@ pub fn handle_menu_opened_event(
+     for event in events.read() {
+-        if let ClientboundGamePacket::ContainerSetContent { .. } = event.packet.as_ref() {
++        if let ClientboundGamePacket::ContainerSetContent(content) = event.packet.as_ref()
++            && content.container_id != 0
++        {
+             commands

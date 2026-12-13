@@ -970,6 +970,8 @@ impl MenuSlots for PlayerSlots {
 
 pub struct Inventory {
     inner: PlayerSlots,
+    /// The saved list stays in the player file until the first open.
+    pub(crate) ender: Option<Box<[ItemStack; crate::block_entity::STORAGE_SLOTS]>>,
     /// The stack on the cursor in container 0.
     carried: ItemStack,
     sync: MenuSync<[Known; SLOT_COUNT]>,
@@ -978,6 +980,7 @@ pub struct Inventory {
 impl Inventory {
     pub fn new() -> Self {
         Self {
+            ender: None,
             inner: PlayerSlots {
                 slots: std::array::from_fn(|_| ItemStack::EMPTY),
                 selected: 0,

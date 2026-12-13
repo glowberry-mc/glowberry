@@ -15,10 +15,7 @@ use std::{
 use bytes::Bytes;
 use glowberry_anvil::PlayerData;
 use glowberry_data::WORLD_VERSION;
-use glowberry_data::{
-    Aabb, BlockState, SoundEventId, StaticRegistry, SyncedRegistry,
-    property::{Direction, OPEN},
-};
+use glowberry_data::{Aabb, BlockState, StaticRegistry, SyncedRegistry, property::Direction};
 use glowberry_protocol::{
     Clientbound, Text, encode,
     item::ItemStack,
@@ -39,11 +36,8 @@ use uuid::Uuid;
 use crate::{
     Shared,
     block::{self, Actor, BlockWorld, Changes, Effect, Rules, UseResult, flags},
-    block_entity::{BlockEntityData, StorageBlockEntity, StorageKind, furnace::FurnaceKind},
-    container::{
-        ContainerKind, OpenContainer, StationKind, WorkstationUse, container_sound_pos,
-        is_chest_blocked_by, resolve_chest_pair,
-    },
+    block_entity::BlockEntityData,
+    container::{ContainerKind, OpenContainer, StationKind, WorkstationUse},
     entity::Entities,
     experience::Experience,
     host::Instant,
@@ -102,6 +96,7 @@ mod sleep;
 mod spawners;
 mod spawning;
 mod stats;
+mod storage;
 mod survival;
 mod tnt;
 mod villagers;
@@ -267,12 +262,6 @@ struct Game {
     item_entity_type: i32,
     orb_entity_type: i32,
     entity_chunks: HashMap<ChunkPos, entity_chunks::EntityChunkState>,
-    /// Number of players currently viewing each open chest or barrel.
-    open_counts: HashMap<BlockPos, u32>,
-    /// Level events and sounds in the order blocks caused them, while a
-    /// test wants them.
-    #[cfg(test)]
-    effect_trace: Option<Vec<String>>,
 }
 
 struct Player {
@@ -646,9 +635,6 @@ impl Game {
             item_entity_type,
             orb_entity_type,
             entity_chunks: HashMap::new(),
-            open_counts: HashMap::new(),
-            #[cfg(test)]
-            effect_trace: None,
         }
     }
 
@@ -1070,7 +1056,7 @@ impl Game {
         if container.id() != id
             || player.vitals.is_dead()
             || player.game_mode == GameMode::Spectator
-            || !container.still_valid(player.position, |pos| self.world.block(pos))
+            || !container.still_valid(player.position, &self.world)
         {
             return;
         }
@@ -1119,7 +1105,7 @@ impl Game {
         };
         if player.vitals.is_dead()
             || player.game_mode == GameMode::Spectator
-            || !container.still_valid(player.position, |pos| self.world.block(pos))
+            || !container.still_valid(player.position, &self.world)
             || !container.rename(name, player.inventory.creative())
         {
             return;
@@ -1226,6 +1212,9 @@ impl Game {
             return;
         }
         if let Some(kind) = StationKind::at(name) {
+            if kind == StationKind::Beacon && !self.unlocked(index, pos, "container.beacon") {
+                return;
+            }
             self.close_open_container(index, false);
             let player = &mut self.players[index];
             player.next_container_id = player.next_container_id % 100 + 1;
@@ -1260,60 +1249,7 @@ impl Game {
             return;
         }
 
-        if let Some(kind) = FurnaceKind::from_id(name) {
-            self.open_furnace(index, pos, kind);
-            return;
-        }
-        let Some(kind) = StorageKind::from_id(name) else {
-            return;
-        };
-        let (primary, secondary) = if !kind.is_chest() {
-            (pos, None)
-        } else {
-            let (primary, secondary) = resolve_chest_pair(pos, |p| self.world.block(p));
-            let above = |p: BlockPos| self.world.block(BlockPos::new(p.x, p.y + 1, p.z));
-            if is_chest_blocked_by(above(primary))
-                || secondary.is_some_and(|sec| is_chest_blocked_by(above(sec)))
-            {
-                return;
-            }
-            (primary, secondary)
-        };
-
-        // Each half has its own loot table and seed.
-        for p in std::iter::once(primary).chain(secondary) {
-            if self.world.block_entity(p).is_some() {
-                let luck = self.players[index].effects.luck();
-                self.world.roll_container_loot(p, luck);
-            } else {
-                self.world
-                    .set_block_entity(p, BlockEntityData::Storage(StorageBlockEntity::new(kind)));
-            }
-        }
-
-        self.close_open_container(index, false);
-        let player = &mut self.players[index];
-        player.next_container_id = player.next_container_id % 100 + 1;
-        let id = player.next_container_id;
-        let Player {
-            inventory,
-            open_container,
-            out,
-            ..
-        } = player;
-        *open_container = Some(OpenContainer::open_storage(
-            id,
-            kind,
-            primary,
-            secondary,
-            inventory,
-            &self.world,
-            &mut Player::sink(out),
-        ));
-        self.add_container_viewer(kind, primary, secondary);
-        if kind.is_chest() || name == "minecraft:barrel" {
-            self.anger_piglins_near_player(index, true);
-        }
+        self.open_storage(index, pos, state);
     }
 
     /// Closes player `index`'s open container, returning its cursor and grid
@@ -1340,112 +1276,11 @@ impl Game {
                 info
             })
         };
-        if let Some(Some((kind, primary, secondary))) = storage_info {
-            self.remove_container_viewer(kind, primary, secondary);
+        if self.players[index].game_mode != GameMode::Spectator
+            && let Some(Some((kind, primary, secondary))) = storage_info
+        {
+            self.change_viewers(kind, primary, secondary, false);
         }
-    }
-
-    fn add_container_viewer(
-        &mut self,
-        kind: StorageKind,
-        primary: BlockPos,
-        secondary: Option<BlockPos>,
-    ) {
-        let mut opened = false;
-        for p in std::iter::once(primary).chain(secondary) {
-            let count = self.open_counts.entry(p).or_insert(0);
-            if *count == 0 {
-                opened = true;
-            }
-            *count += 1;
-            let count = *count;
-            if kind == StorageKind::Barrel {
-                let state = self.world.block(p);
-                if let Some(next) = state.with(OPEN, true) {
-                    let mut level =
-                        BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-                    level.set_block(p, next, flags::DEFAULT);
-                }
-            } else if kind.is_chest() {
-                self.send_block_event(p, 1, count.min(255) as u8);
-                self.trapped_chest_viewers(kind, p, count);
-            }
-        }
-        if opened && kind.slots() == crate::block_entity::STORAGE_SLOTS {
-            let sound_name = if kind == StorageKind::Barrel {
-                "minecraft:block.barrel.open"
-            } else {
-                "minecraft:block.chest.open"
-            };
-            let pos = container_sound_pos(kind, primary, secondary, self.world.block(primary));
-            self.play_container_sound(sound_name, pos);
-        }
-    }
-
-    pub(super) fn remove_container_viewer(
-        &mut self,
-        kind: StorageKind,
-        primary: BlockPos,
-        secondary: Option<BlockPos>,
-    ) {
-        let mut closed = false;
-        for p in std::iter::once(primary).chain(secondary) {
-            let next = match self.open_counts.get_mut(&p) {
-                Some(count) if *count > 1 => {
-                    *count -= 1;
-                    *count
-                }
-                Some(_) => {
-                    self.open_counts.remove(&p);
-                    closed = true;
-                    0
-                }
-                None => continue,
-            };
-            if kind == StorageKind::Barrel {
-                if next == 0 {
-                    let state = self.world.block(p);
-                    if state.block().name() == "minecraft:barrel"
-                        && let Some(updated) = state.with(OPEN, false)
-                    {
-                        let mut level =
-                            BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-                        level.set_block(p, updated, flags::DEFAULT);
-                    }
-                }
-            } else if kind.is_chest() {
-                self.send_block_event(p, 1, next.min(255) as u8);
-                self.trapped_chest_viewers(kind, p, next);
-            }
-        }
-        if closed && kind.slots() == crate::block_entity::STORAGE_SLOTS {
-            let sound_name = if kind == StorageKind::Barrel {
-                "minecraft:block.barrel.close"
-            } else {
-                "minecraft:block.chest.close"
-            };
-            let pos = container_sound_pos(kind, primary, secondary, self.world.block(primary));
-            self.play_container_sound(sound_name, pos);
-        }
-    }
-
-    /// A trapped chest gives off a signal as strong as the number of players
-    /// looking in it.
-    fn trapped_chest_viewers(&mut self, kind: StorageKind, pos: BlockPos, viewers: u32) {
-        if kind != StorageKind::TrappedChest {
-            return;
-        }
-        if viewers == 0 {
-            self.world.chest_viewers.remove(&pos);
-        } else {
-            self.world.chest_viewers.insert(pos, viewers.min(15) as u8);
-        }
-        let block = self.world.block(pos).block();
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-        level.notify_neighbours(pos, block);
-        level.notify_neighbours(block::relative(pos, Direction::Down), block);
-        let effects = level.effects;
-        self.apply_effects(effects);
     }
 
     fn send_block_event(&self, pos: BlockPos, action: u8, param: u8) {
@@ -1460,30 +1295,6 @@ impl Game {
         for player in &self.players {
             let dist_sq: f64 = (0..3).map(|i| (at[i] - player.position[i]).powi(2)).sum();
             if dist_sq < 64.0 * 64.0 {
-                player.send_bytes(body.clone());
-            }
-        }
-    }
-
-    fn play_container_sound(&mut self, name: &str, position: [f64; 3]) {
-        let Some(sound) = SoundEventId::from_name(name) else {
-            return;
-        };
-        let pitch = 0.9 + self.rng.next_f32() * 0.1;
-        let seed = self.rng.next_u64() as i64;
-        let body = encode(&Sound {
-            sound,
-            source: Sound::BLOCKS,
-            position,
-            volume: 0.5,
-            pitch,
-            seed,
-        });
-        for player in &self.players {
-            let dist_sq: f64 = (0..3)
-                .map(|i| (position[i] - player.position[i]).powi(2))
-                .sum();
-            if dist_sq < 16.0 * 16.0 {
                 player.send_bytes(body.clone());
             }
         }
@@ -1807,11 +1618,12 @@ impl Game {
                         station.available_levels = player.experience.level;
                     }
                     let eligible = match container.kind {
-                        ContainerKind::Workstation(_) => {
+                        ContainerKind::Workstation(_)
+                        | ContainerKind::Storage { .. }
+                        | ContainerKind::Furnace { .. } => {
                             !player.vitals.is_dead()
                                 && player.game_mode != GameMode::Spectator
-                                && container
-                                    .still_valid(player.position, |pos| self.world.block(pos))
+                                && container.still_valid(player.position, &self.world)
                         }
                         ContainerKind::Merchant(_) => trader_ok,
                         _ => true,
@@ -2059,7 +1871,17 @@ impl Game {
             // Vanilla says this too, oddly, when it ignores the click.
             messages.push(too_high());
         }
-        let can_use = messages.is_empty() && player.game_mode != GameMode::Spectator;
+        if messages.is_empty() && player.game_mode == GameMode::Spectator {
+            let block = self.world.block(pos).block();
+            if crate::block_entity::StorageKind::for_block(block).is_some()
+                || crate::block_entity::furnace::FurnaceKind::from_id(block.name()).is_some()
+                || block.name() == "minecraft:beacon"
+            {
+                self.open_menu(index, pos);
+            }
+            return;
+        }
+        let can_use = messages.is_empty();
         let (index, handled) = if can_use && self.guest.is_some() {
             let conn = player.conn;
             let handled = self.guest_use_block(index, pos, hit.face, packet.hand);
@@ -2088,7 +1910,7 @@ impl Game {
         };
         let powder_bucket = item.item().name() == "minecraft:powder_snow_bucket";
         let mut placed = None;
-        let mut shulker = None;
+        let mut placed_stack = None;
         let mut consumed = false;
         let mut pass = false;
         let mut wore_tool = false;
@@ -2098,10 +1920,8 @@ impl Game {
             let result = block::use_item_on(&mut level, &actor, item, packet.hand, hit, &obstacles);
             if let UseResult::Placed(at) = result {
                 placed = Some(at);
-                if item.item().placed_block().and_then(StorageKind::for_block)
-                    == Some(StorageKind::ShulkerBox)
-                {
-                    shulker = Some(item.clone());
+                if item.patch().is_some() {
+                    placed_stack = Some(item.clone());
                 }
                 if powder_bucket {
                     level.play_sound(
@@ -2146,29 +1966,14 @@ impl Game {
                 .inventory
                 .consume(packet.hand == Hand::Off, 1);
         }
-        if placed.is_some() {
+        if let Some(at) = placed {
             let off_hand = packet.hand == Hand::Off;
             if powder_bucket {
                 self.finish_bucket(index, packet.hand, buckets::empty_bucket());
             } else {
                 self.players[index].inventory.consume(off_hand, 1);
             }
-            // Initialise storage block entities immediately on placement so
-            // they are saved and sent in chunk packets even while empty.
-            for at in [pos, block::relative(pos, hit.face)] {
-                if let Some(kind) = StorageKind::for_block(self.world.block(at).block())
-                    && self.world.block_entity(at).is_none()
-                {
-                    let mut storage = StorageBlockEntity::new(kind);
-                    if kind == StorageKind::ShulkerBox
-                        && let Some(stack) = &shulker
-                    {
-                        storage.unpack_shulker(stack);
-                    }
-                    self.world
-                        .set_block_entity(at, BlockEntityData::Storage(storage));
-                }
-            }
+            self.place_container(at, placed_stack.as_ref());
         }
         self.apply_effects(effects_out);
         if let Some(pos) = placed
@@ -2479,7 +2284,7 @@ impl Game {
             let valid = self.trader_in_reach(i)
                 && self.players[i].open_container.as_ref().is_none_or(|c| {
                     let world = &self.world;
-                    c.still_valid(self.players[i].position, |pos| world.block(pos))
+                    c.still_valid(self.players[i].position, world)
                 });
             if !valid {
                 self.close_open_container(i, true);
@@ -2739,11 +2544,29 @@ fn is_placement_attempt(item: &ItemStack) -> bool {
 
 #[cfg(test)]
 mod tests {
+    mod storage;
     mod workstations;
     mod writing;
     use super::*;
     use crate::net::{OutboundReceiver, play_channel};
     use entity_chunks::tests::{TestWorld, open_game};
+
+    fn join_reader(game: &mut Game, conn: ConnId, name: &str) -> OutboundReceiver {
+        let (out, reader) = play_channel();
+        game.join(
+            Joining {
+                conn,
+                ip: std::net::Ipv4Addr::LOCALHOST.into(),
+                uuid: Uuid::from_u128(conn.into()),
+                name: name.into(),
+                properties: Vec::new(),
+                client: ClientInformation::default(),
+                out,
+            },
+            Ok(None),
+        );
+        reader
+    }
 
     fn joined_game() -> (TestWorld, Game, OutboundReceiver) {
         let dir = TestWorld(
