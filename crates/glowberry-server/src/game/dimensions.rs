@@ -402,6 +402,7 @@ impl Game {
         let was_sleeping = self.players[index].sleep.bed.is_some();
         self.leave_bed(index);
         self.close_open_container(index, false);
+        self.throw_from_inventory(index);
         self.cancel_bow(index);
         let player = self.remove_player(index, was_sleeping);
         // Those left behind see the player go.

@@ -54,14 +54,15 @@ pushed block. The item trace includes the occupied slots in a dropped box.
 nested boxes with comparators. `trapped_viewers` opens a chest twice,
 changes the contents and closes each viewer separately. `shulker_viewers`
 also checks the position of an ingot pushed by the opening lid each tick.
-For these layouts the replay compares block writes, block event requests
+`crafter_slots` checks the signal for full and partial stacks in different slots.
+For these layouts the replay compares block writes, block event requests,
 level events and sounds together in order within each tick.
 
 To record and replay just these layouts, run the following from the repository root.
 
 ```sh
 work="$(mktemp -d)"
-awk '/^case / {keep=$2 ~ /^(shulker_|trapped_viewers)/} keep' tools/redstone-probe/layouts.txt > "$work/layouts.txt"
+awk '/^case / {keep=$2 ~ /^(shulker_|trapped_viewers|crafter_slots)/} keep' tools/redstone-probe/layouts.txt > "$work/layouts.txt"
 tools/redstone-probe/run.sh "$work" "$work/layouts.txt"
 GLOWBERRY_REDSTONE_LAYOUTS="$work/layouts.txt" GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
   cargo test -p glowberry-server matches_vanilla_redstone_traces

@@ -14,7 +14,8 @@ tries named containers with an empty hand and then two sticks. The replay
 compares screen ids, menu types and titles, the locked overlay and the
 refusal sound packet apart from its random seed. It also checks clearance
 with stone, glass, a top slab and air above each kind of lid. A spectator
-then tries the locked blocks without a key.
+then tries locked containers, obstructed lids and containers with unrolled
+loot. The replay checks the refusal overlay and the next menu id.
 
 For the lock itself, the probe saves predicates and stacks through vanilla's
 codecs and records the match result. Examples cover all 15 component

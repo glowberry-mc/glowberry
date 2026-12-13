@@ -80,13 +80,14 @@ fn selection(value: &Tag, test: impl Fn(&str) -> bool) -> bool {
 }
 
 fn member(registry: &str, expected: &Tag, actual: &str) -> bool {
+    let actual = qualified(actual);
     selection(expected, |id| {
         let Some(name) = id.strip_prefix('#') else {
-            return qualified(id) == qualified(actual);
+            return qualified(id) == actual;
         };
         let index = StaticRegistry::get(registry)
-            .and_then(|r| r.id_of(actual))
-            .or_else(|| SyncedRegistry::get(registry).and_then(|r| r.id_of(actual)));
+            .and_then(|r| r.id_of(&actual))
+            .or_else(|| SyncedRegistry::get(registry).and_then(|r| r.id_of(&actual)));
         index.is_some_and(|index| {
             TagKey::lookup(registry, &qualified(name)).is_some_and(|tag| tag.contains(index))
         })

@@ -31,7 +31,7 @@ use crate::{
     crafting,
     inventory::{Inventory, Known, MAIN, MenuSlots, MenuSync, move_into},
     recipe_book::{Grid, Placed},
-    world::World,
+    world::{MenuBlock, World},
 };
 
 const CRAFTING_RESULT: usize = 0;
@@ -118,7 +118,7 @@ pub enum ContainerKind {
     Workstation(Box<Workstation>),
     Merchant(Box<Merchant>),
     Furnace {
-        pos: BlockPos,
+        block: MenuBlock,
         kind: FurnaceKind,
         properties: [i16; 4],
     },
@@ -131,9 +131,9 @@ pub enum ContainerKind {
         kind: StorageKind,
         /// The sole block for a single chest or barrel, or the `RIGHT` half
         /// (slots 0..27) of a double chest.
-        primary: BlockPos,
+        primary: MenuBlock,
         /// The `LEFT` half (slots 27..54) of a double chest, if paired.
-        secondary: Option<BlockPos>,
+        secondary: Option<MenuBlock>,
     },
 }
 
@@ -198,7 +198,7 @@ impl OpenContainer {
 
     pub fn open_furnace(
         container_id: i32,
-        pos: BlockPos,
+        block: MenuBlock,
         furnace: &Furnace,
         inventory: &Inventory,
         store: &impl BlockEntityStore,
@@ -216,7 +216,7 @@ impl OpenContainer {
             ),
             carried: ItemStack::EMPTY,
             kind: ContainerKind::Furnace {
-                pos,
+                block,
                 kind: furnace.kind,
                 properties: [0; 4],
             },
@@ -258,8 +258,8 @@ impl OpenContainer {
     pub fn open_storage(
         container_id: i32,
         kind: StorageKind,
-        primary: BlockPos,
-        secondary: Option<BlockPos>,
+        primary: MenuBlock,
+        secondary: Option<MenuBlock>,
         inventory: &Inventory,
         store: &impl BlockEntityStore,
         send: &mut impl FnMut(Bytes),
@@ -274,7 +274,7 @@ impl OpenContainer {
         let title = std::iter::once(primary)
             .chain(secondary)
             .filter(|_| kind != StorageKind::EnderChest)
-            .find_map(|pos| store.metadata(pos)?.get("CustomName"))
+            .find_map(|block| store.metadata(block.pos)?.get("CustomName"))
             .map(|name| Text::from_nbt(name.clone()))
             .unwrap_or_else(|| {
                 Text::translate(
@@ -310,14 +310,27 @@ impl OpenContainer {
         self.sync.container_id
     }
 
-    /// The positions whose lids this menu holds open.
-    pub fn storage_info(&self) -> Option<(StorageKind, BlockPos, Option<BlockPos>)> {
+    /// Release only the original inventories. A surviving half closes as a
+    /// single chest, even if someone has already opened the replacement.
+    pub fn release(&self, world: &mut World) -> Option<(StorageKind, BlockPos, Option<BlockPos>)> {
+        let open = &mut world.open_inventories;
         match self.kind {
+            ContainerKind::Furnace { block, .. } => {
+                open.close(block);
+                None
+            }
             ContainerKind::Storage {
                 kind,
                 primary,
                 secondary,
-            } => Some((kind, primary, secondary)),
+            } => {
+                let first = open.close(primary);
+                let second = secondary.and_then(|block| open.close(block));
+                match first {
+                    Some(pos) => Some((kind, pos, second)),
+                    None => Some((kind, second?, None)),
+                }
+            }
             _ => None,
         }
     }
@@ -353,17 +366,17 @@ impl OpenContainer {
                 self.sync.send_all(&view, &self.carried, send);
             }
             ContainerKind::Furnace {
-                pos, properties, ..
+                block, properties, ..
             } => {
                 let view = StorageReadView {
-                    primary: *pos,
+                    primary: block.pos,
                     secondary: None,
                     store,
                     inventory,
                     kind: None,
                 };
                 self.sync.send_all(&view, &self.carried, send);
-                if let Some(furnace) = store.furnace(*pos) {
+                if let Some(furnace) = store.furnace(block.pos) {
                     sync_properties(
                         self.sync.container_id,
                         properties,
@@ -387,8 +400,8 @@ impl OpenContainer {
                 secondary,
             } => {
                 let view = StorageReadView {
-                    primary: *primary,
-                    secondary: *secondary,
+                    primary: primary.pos,
+                    secondary: secondary.map(|block| block.pos),
                     store,
                     inventory,
                     kind: Some(*kind),
@@ -428,17 +441,17 @@ impl OpenContainer {
                 self.sync.send_changes(&view, &self.carried, send);
             }
             ContainerKind::Furnace {
-                pos, properties, ..
+                block, properties, ..
             } => {
                 let view = StorageReadView {
-                    primary: *pos,
+                    primary: block.pos,
                     secondary: None,
                     store,
                     inventory,
                     kind: None,
                 };
                 self.sync.send_changes(&view, &self.carried, send);
-                if let Some(furnace) = store.furnace(*pos) {
+                if let Some(furnace) = store.furnace(block.pos) {
                     sync_properties(
                         self.sync.container_id,
                         properties,
@@ -462,8 +475,8 @@ impl OpenContainer {
                 secondary,
             } => {
                 let view = StorageReadView {
-                    primary: *primary,
-                    secondary: *secondary,
+                    primary: primary.pos,
+                    secondary: secondary.map(|block| block.pos),
                     store,
                     inventory,
                     kind: Some(*kind),
@@ -500,9 +513,9 @@ impl OpenContainer {
                     None,
                 )
             }
-            ContainerKind::Furnace { pos, kind, .. } => {
+            ContainerKind::Furnace { block, kind, .. } => {
                 let Some(furnace) = store
-                    .furnace_mut(*pos)
+                    .furnace_mut(block.pos)
                     .filter(|furnace| furnace.kind == *kind)
                 else {
                     return (false, None);
@@ -511,7 +524,7 @@ impl OpenContainer {
                 let mut view = FurnaceView { furnace, inventory };
                 let handled = self.sync.click(&mut view, &mut self.carried, click, send);
                 let taken = view.furnace.items[furnace::OUTPUT].count() < before;
-                (handled, taken.then_some(*pos))
+                (handled, taken.then_some(block.pos))
             }
             ContainerKind::CraftingTable { result, grid, .. } => {
                 let mut view = CraftingView {
@@ -530,9 +543,9 @@ impl OpenContainer {
                 secondary,
             } => {
                 let mut view = StorageView {
-                    primary: *primary,
+                    primary: primary.pos,
                     kind: *kind,
-                    secondary: *secondary,
+                    secondary: secondary.map(|block| block.pos),
                     store,
                     inventory,
                 };
@@ -584,9 +597,9 @@ impl OpenContainer {
                 *result = crafting::evaluate_grid(3, 3, grid, inventory.recipe_book());
                 placed
             }
-            ContainerKind::Furnace { pos, kind, .. } => {
+            ContainerKind::Furnace { block, kind, .. } => {
                 let Some(furnace) = store
-                    .furnace_mut(*pos)
+                    .furnace_mut(block.pos)
                     .filter(|furnace| furnace.kind == *kind)
                 else {
                     return Placed::Nothing;
@@ -695,8 +708,10 @@ impl OpenContainer {
                     && StationKind::at(world.block(station.pos).block().name())
                         == Some(station.kind)
             }
-            ContainerKind::Furnace { pos, kind, .. } => {
-                world.block(*pos).block().name() == kind.id() && within_reach(player_pos, *pos)
+            ContainerKind::Furnace { block, kind, .. } => {
+                world.open_inventories.contains(*block)
+                    && world.block(block.pos).block().name() == kind.id()
+                    && within_reach(player_pos, block.pos)
             }
             ContainerKind::CraftingTable { pos, .. } => {
                 world.block(*pos).block().name() == "minecraft:crafting_table"
@@ -709,8 +724,10 @@ impl OpenContainer {
             } => {
                 // A replacement can have the same menu type with no inventory.
                 // Never accept a click if its destination slots have gone.
-                let valid = |pos, state: BlockState| {
-                    StorageKind::menu_for(state.block()) == Some(*kind)
+                let valid = |block: MenuBlock, state: BlockState| {
+                    let pos = block.pos;
+                    world.open_inventories.contains(block)
+                        && StorageKind::menu_for(state.block()) == Some(*kind)
                         && within_reach(player_pos, pos)
                         && (*kind == StorageKind::EnderChest
                             || world
@@ -718,12 +735,12 @@ impl OpenContainer {
                                 .and_then(|entity| entity.as_storage())
                                 .is_some_and(|storage| storage.kind == *kind))
                 };
-                let first = world.block(*primary);
+                let first = world.block(primary.pos);
                 if !valid(*primary, first) {
                     return false;
                 }
                 if let Some(sec) = secondary {
-                    let second = world.block(*sec);
+                    let second = world.block(sec.pos);
                     valid(*sec, second)
                         && first.get(CHEST_TYPE) == Some(ChestHalf::Right)
                         && second.get(CHEST_TYPE) == Some(ChestHalf::Left)
@@ -1265,10 +1282,14 @@ mod tests {
         let pos = BlockPos::new(2, 64, 1);
         let mut inventory = Inventory::new();
         let mut packets = Vec::new();
-        let mut menu =
-            OpenContainer::open_furnace(7, pos, &store.0, &inventory, &store, &mut |packet| {
-                packets.push(packet)
-            });
+        let mut menu = OpenContainer::open_furnace(
+            7,
+            crate::world::OpenInventories::default().open(pos),
+            &store.0,
+            &inventory,
+            &store,
+            &mut |packet| packets.push(packet),
+        );
         let data = packets
             .iter()
             .filter(|packet| packet[0] == clientbound::CONTAINER_SET_DATA as u8)
@@ -1387,10 +1408,11 @@ mod tests {
         alice_inv.set_slot(HOTBAR.start, stack("diamond", 10));
         let mut bob_inv = Inventory::new();
 
+        let mut open = crate::world::OpenInventories::default();
         let mut alice = OpenContainer::open_storage(
             1,
             StorageKind::Chest,
-            pos,
+            open.open(pos),
             None,
             &alice_inv,
             &store,
@@ -1399,7 +1421,7 @@ mod tests {
         let mut bob = OpenContainer::open_storage(
             2,
             StorageKind::Chest,
-            pos,
+            open.open(pos),
             None,
             &bob_inv,
             &store,

@@ -201,17 +201,133 @@ fn a_double_chest_checks_both_lids_and_both_keys_before_sharing_slots() {
         .set_slot(HOTBAR.start, stack("oak_planks", 2));
     game.open_menu(1, POS);
     assert!(game.players[1].open_container.is_none());
-    assert_eq!(game.world.viewers[&left], 1);
+    assert_eq!(game.world.open_inventories.viewers(left), 1);
     game.players[1].inventory.set_slot(HOTBAR.start, key);
     game.open_menu(1, left);
-    assert_eq!(game.world.viewers[&POS], 2);
+    assert_eq!(game.world.open_inventories.viewers(POS), 2);
     click(&mut game, 0, 81, ContainerInput::QuickMove);
     click(&mut game, 1, 0, ContainerInput::QuickMove);
     assert_eq!(game.players[1].inventory.main_hand().count(), 4);
     game.handle(Event::Leave { conn: 2 });
-    assert_eq!(game.world.viewers[&POS], 1);
+    assert_eq!(game.world.open_inventories.viewers(POS), 1);
     game.close_open_container(0, false);
-    assert!(game.world.viewers.is_empty());
+    assert!(game.world.open_inventories.is_empty());
+}
+
+#[test]
+fn a_lock_matches_enchantment_tags_in_unqualified_saved_data() {
+    let lock = glowberry_nbt::Tag::compound(commands::probe_tag(
+        r##"{predicates:{"minecraft:stored_enchantments":[{enchantments:"#minecraft:curse"}]}}"##,
+    ));
+    let book = ItemStack::from_nbt(&commands::probe_tag(
+        r#"{id:"minecraft:enchanted_book",components:{"minecraft:stored_enchantments":{binding_curse:1}}}"#,
+    )).unwrap();
+    assert!(crate::game::storage::lock::matches(&lock, &book));
+}
+
+#[test]
+fn a_replacement_inventory_rejects_old_clicks_and_keeps_its_own_viewers() {
+    let (_dir, mut game, _packets) = plot();
+    let _other = second_player(&mut game);
+    game.players[1]
+        .inventory
+        .set_slot(HOTBAR.start, stack("stick", 1));
+    for state in [
+        block::SHULKER_BOX,
+        block::CHEST,
+        block::FURNACE,
+        block::ENDER_CHEST,
+    ] {
+        game.world.set_block(POS, state);
+        game.open_menu(0, POS);
+        game.world.set_block(POS, block::AIR);
+        game.world.set_block(POS, state);
+        let tag =
+            commands::probe_tag(r#"{components:{"minecraft:lock":{items:"minecraft:stick"}}}"#)
+                .with("id", state.block().as_item().name());
+        game.place_container(POS, Some(&ItemStack::from_nbt(&tag).unwrap()));
+        game.open_menu(1, POS);
+        game.players[0]
+            .inventory
+            .set_slot(HOTBAR.start, stack("stone", 1));
+        click(&mut game, 0, 0, ContainerInput::Swap);
+        assert_eq!(
+            game.players[0].inventory.main_hand().item().name(),
+            "minecraft:stone"
+        );
+        game.tick_dimension();
+        assert!(game.players[0].open_container.is_none());
+        assert!(game.players[1].open_container.is_some());
+        if state != block::FURNACE {
+            assert_eq!(game.world.open_inventories.viewers(POS), 1);
+        }
+        game.close_open_container(1, false);
+        assert!(game.world.open_inventories.is_empty());
+    }
+}
+
+#[test]
+fn breaking_either_half_closes_the_surviving_copper_chest_at_its_centre() {
+    use crate::world::Traced;
+
+    let (_dir, mut game, _packets) = plot();
+    let left = relative(POS, Direction::West);
+    let chest = block::COPPER_CHEST.with(FACING, Direction::North).unwrap();
+    for (broken, remaining) in [(POS, left), (left, POS)] {
+        game.world
+            .set_block(POS, chest.with_str("type", "right").unwrap());
+        game.world
+            .set_block(left, chest.with_str("type", "left").unwrap());
+        game.open_menu(0, POS);
+        assert!(game.destroy_block(0, broken));
+        game.world.trace = Some(Vec::new());
+        game.tick_dimension();
+        assert!(game.players[0].open_container.is_none());
+        assert!(game.world.open_inventories.is_empty());
+        let trace = game.world.trace.take().unwrap();
+        let sounds: Vec<_> = trace
+            .iter()
+            .filter_map(|event| match event {
+                Traced::Sound(sound) => Some((sound.sound.name(), sound.position)),
+                _ => None,
+            })
+            .collect();
+        let centre = [f64::from(remaining.x) + 0.5, 140.5, 4.5];
+        assert_eq!(sounds, [("minecraft:block.copper_chest.close", centre)]);
+    }
+}
+
+#[test]
+fn crafter_signal_counts_disabled_slots_and_each_stack_once() {
+    let (_dir, mut game, _packets) = plot();
+    let tag = commands::probe_tag(
+        r#"{id:"minecraft:crafter",Items:[{Slot:1b,id:"minecraft:stone",count:64},{Slot:5b,id:"minecraft:stone",count:1}],disabled_slots:[I;0,2,6]}"#,
+    );
+    game.world.set_block(POS, block::CRAFTER);
+    game.world
+        .set_block_entity(POS, BlockEntityData::from_nbt(Box::new(tag)));
+    let level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    assert_eq!(
+        (level.behaviour(block::CRAFTER).comparator_output)(&level, POS, block::CRAFTER),
+        5
+    );
+}
+
+#[test]
+fn a_full_inventory_drops_the_cursor_before_leaving_the_dimension() {
+    let (_dir, mut game, _packets) = plot();
+    game.world.set_block(POS, block::ENDER_CHEST);
+    game.open_menu(0, POS);
+    let player = &mut game.players[0];
+    for slot in crate::inventory::MAIN.chain(HOTBAR) {
+        player.inventory.set_slot(slot, stack("stone", 64));
+    }
+    player.open_container.as_mut().unwrap().carried = stack("emerald", 3);
+    game.change_dimension(0, Dimension::Nether, [4.5, 120.0, 6.5], None, false);
+    assert!(game.players[0].inventory.take_thrown().is_empty());
+    game.enter(Dimension::Overworld);
+    let drop = only_drop(&game);
+    assert_eq!((drop.item().name(), drop.count()), ("minecraft:emerald", 3));
 }
 
 #[test]
@@ -252,6 +368,26 @@ fn breaking_and_replacing_a_box_keeps_its_name_key_and_slot() {
     game.place_container(POS, None);
     assert!(game.destroy_block(0, POS));
     assert_eq!(game.entities.len(), 0);
+}
+
+#[test]
+fn a_lid_does_not_request_teleport_acknowledgements_for_pinned_or_dead_players() {
+    let (_dir, mut game, _packets) = plot();
+    game.world.set_block(POS, block::SHULKER_BOX);
+    game.world.set_block(BlockPos::new(4, 143, 4), block::STONE);
+    game.open_menu(0, POS);
+    let pinned = 143.0 - f64::from(1.8_f32);
+    game.players[0].position = [4.5, pinned, 4.5];
+    for _ in 0..5 {
+        game.tick_shulker_lids();
+    }
+    assert_eq!(game.players[0].position[1], pinned);
+    assert_eq!(game.players[0].awaiting_teleport, None);
+    game.world.set_block(BlockPos::new(4, 143, 4), block::AIR);
+    game.players[0].vitals.health = 0.0;
+    game.tick_shulker_lids();
+    assert!((game.players[0].position[1] - 141.31).abs() < 1e-6);
+    assert_eq!(game.players[0].awaiting_teleport, None);
 }
 
 #[test]
@@ -311,21 +447,41 @@ fn storage_matches_vanilla() {
                 let expected = commands::probe_tag(&format!("{{EnderItems:{items}}}"));
                 assert_eq!(data.get("EnderItems"), expected.get("EnderItems"));
             }
-            [action @ ("block" | "spectate"), name] => {
+            ["block", name] | ["spectate", name, _] => {
+                let test = fields.get(2).copied();
                 let state = BlockId::from_name(name).unwrap().default_state();
-                game.world.set_block(pos, state);
-                let mut tag = commands::probe_tag(
-                    r#"{components:{"minecraft:custom_name":"Vault","minecraft:lock":{count:{min:2},items:"minecraft:stick"}}}"#,
+                game.world.set_block(pos, block::AIR);
+                game.world.set_block(
+                    relative(pos, Direction::Up),
+                    if test == Some("blocked") {
+                        block::STONE
+                    } else {
+                        block::AIR
+                    },
                 );
-                tag.insert("id", state.block().as_item().name());
-                game.place_container(pos, Some(&ItemStack::from_nbt(&tag).unwrap()));
+                game.world.set_block(pos, state);
+                if test == Some("loot") {
+                    let loot = glowberry_nbt::Compound::new()
+                        .with(
+                            "id",
+                            state.block().data().block_entity_type().unwrap().name(),
+                        )
+                        .with("LootTable", "minecraft:chests/simple_dungeon");
+                    game.world
+                        .set_block_entity(pos, BlockEntityData::from_nbt(Box::new(loot)));
+                } else {
+                    let tag = commands::probe_tag(
+                        r#"{components:{"minecraft:custom_name":"Vault","minecraft:lock":{count:{min:2},items:"minecraft:stick"}}}"#,
+                    ).with("id", state.block().as_item().name());
+                    game.place_container(pos, Some(&ItemStack::from_nbt(&tag).unwrap()));
+                }
                 if let Some(entity) = game.world.block_entity(pos) {
                     let saved = entity.data.save_nbt(pos, 0);
                     assert_eq!(saved.int("y"), Some(pos.y));
                     game.world
                         .set_block_entity(pos, BlockEntityData::from_nbt(Box::new(saved)));
                 }
-                if action == "spectate" {
+                if test.is_some() {
                     game.set_game_mode(0, GameMode::Spectator);
                     game.players[0]
                         .inventory
@@ -346,7 +502,11 @@ fn storage_matches_vanilla() {
                         },
                     );
                     opened = game.players[0].open_container.is_some();
-                    assert!(game.world.viewers.is_empty());
+                    assert_eq!(game.world.open_inventories.viewers(pos), 0);
+                    if test == Some("loot") {
+                        let entity = game.world.block_entity(pos).unwrap();
+                        assert!(entity.metadata().unwrap().contains("LootTable"));
+                    }
                 }
             }
             ["try", count] => {

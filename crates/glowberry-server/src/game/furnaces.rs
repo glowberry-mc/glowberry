@@ -24,18 +24,20 @@ impl Game {
                 .set_block_entity(pos, BlockEntityData::Furnace(Box::new(Furnace::new(kind))));
         }
         self.close_open_container(index, false);
+        let block = self.world.open_inventories.open(pos);
         let Some(furnace) = self
             .world
             .block_entity(pos)
             .and_then(BlockEntity::as_furnace)
         else {
+            self.world.open_inventories.close(block);
             return;
         };
         let player = &mut self.players[index];
         player.next_container_id = player.next_container_id % 100 + 1;
         player.open_container = Some(OpenContainer::open_furnace(
             player.next_container_id,
-            pos,
+            block,
             furnace,
             &player.inventory,
             &self.world,

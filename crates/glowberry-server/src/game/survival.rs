@@ -1337,7 +1337,7 @@ impl Game {
             player.inventory.take_all()
         };
         let closed_storage = player.open_container.take().map(|container| {
-            let info = container.storage_info();
+            let info = container.release(&mut self.world);
             if keep_inventory {
                 container.close(&mut player.inventory, false, &mut Player::sink(&player.out));
             } else {
