@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::loot::{farm_stack, sheep_wool};
-use glowberry_data::recipes::find_crafting_recipe;
 use glowberry_data::{TagKey, tags};
 
 pub(super) fn register(registry: &mut MobRegistry) {
@@ -382,8 +381,14 @@ fn inherit_wool(child: &mut Mob, first: &Mob, second: &Mob, rng: &mut Rng) {
         "minecraft:black_dye",
     ];
     let colours = [first.state[0] & COLOUR, second.state[0] & COLOUR];
-    let ingredients = colours.map(|colour| ItemId::from_name(DYES[usize::from(colour)]));
-    let mixed = find_crafting_recipe(2, 1, &ingredients)
+    let ingredients = colours.map(|colour| {
+        glowberry_protocol::item::ItemStack::new(
+            ItemId::from_name(DYES[usize::from(colour)]).unwrap(),
+            1,
+            None,
+        )
+    });
+    let mixed = crate::crafting::grid_recipe(2, 1, &ingredients)
         .and_then(|recipe| DYES.iter().position(|&dye| dye == recipe.result.name()));
     child.state[0] = mixed.map_or_else(|| colours[rng.below(2) as usize], |colour| colour as u8);
 }

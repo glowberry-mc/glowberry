@@ -391,6 +391,15 @@ pub struct World {
 }
 
 impl World {
+    /// All dimensions share the same saved maps. In-memory worlds have no directory.
+    pub(crate) fn map_world(&self) -> Option<&std::path::Path> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.dir.as_os_str().is_empty() {
+            return Some(&self.dir);
+        }
+        None
+    }
+
     /// Opens the world folder `config.world`, creating a world of
     /// `config.level_type` if there is none there.
     #[cfg(not(target_arch = "wasm32"))]

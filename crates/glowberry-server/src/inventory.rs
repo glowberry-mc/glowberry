@@ -273,6 +273,12 @@ pub trait MenuSlots {
     /// Consumes ingredients from the grid and updates the result slot.
     fn on_take_result(&mut self) {}
 
+    /// Finalise a preview once the result has somewhere to go. A failed
+    /// map allocation must leave the paper and original map untouched.
+    fn finish_result(&self, stack: ItemStack, _shift: bool) -> Option<ItemStack> {
+        Some(stack)
+    }
+
     /// Called after a non-result slot changes, so crafting grids can update
     /// their result slot.
     fn on_slot_changed(&mut self, _slot: usize) {}
@@ -388,6 +394,9 @@ fn pickup<M: MenuSlots + ?Sized>(
             return;
         }
         if carried.is_empty() {
+            let Some(target) = menu.finish_result(target, false) else {
+                return;
+            };
             *carried = target;
             menu.set(slot, ItemStack::EMPTY);
             menu.on_take_result();
@@ -455,7 +464,9 @@ fn quick_move<M: MenuSlots + ?Sized>(menu: &mut M, slot: usize) {
             if current.is_empty() || !same_kind(&current, &initial) {
                 break;
             }
-            let mut moving = current;
+            let Some(mut moving) = menu.finish_result(current, true) else {
+                break;
+            };
             let before = moving.count();
             move_into(menu, &mut moving, target.clone(), true);
             if moving.count() == before {
@@ -488,6 +499,9 @@ fn swap<M: MenuSlots + ?Sized>(menu: &mut M, slot: Option<usize>, button: i8) {
     let mut target = menu.get(slot).clone();
     if menu.is_result(slot) {
         if held.is_empty() && !target.is_empty() {
+            let Some(target) = menu.finish_result(target, false) else {
+                return;
+            };
             menu.set_swap(button, target);
             menu.set(slot, ItemStack::EMPTY);
             menu.on_take_result();
@@ -551,6 +565,9 @@ fn throw<M: MenuSlots + ?Sized>(
         return;
     }
     if menu.is_result(slot) {
+        let Some(target) = menu.finish_result(target, false) else {
+            return;
+        };
         menu.set(slot, ItemStack::EMPTY);
         menu.on_take_result();
         menu.throw(target);
@@ -923,9 +940,10 @@ impl MenuSlots for PlayerSlots {
     }
 
     fn on_take_result(&mut self) {
-        crate::crafting::award_grid(2, 2, &self.slots[CRAFTING], &mut self.book);
         let mut remainders = Vec::new();
-        crate::crafting::consume_grid(&mut self.slots[CRAFTING], &mut |rem| remainders.push(rem));
+        crate::crafting::consume_grid(&mut self.slots[CRAFTING], &mut self.book, &mut |rem| {
+            remainders.push(rem)
+        });
         for rem in remainders {
             self.add_or_throw(rem);
         }
@@ -1290,6 +1308,9 @@ impl Inventory {
         self.inner.add_or_throw(stack);
     }
 }
+
+#[cfg(test)]
+mod crafting_probe;
 
 #[cfg(test)]
 mod tests {

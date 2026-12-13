@@ -14,7 +14,6 @@ pub struct Ids<'a> {
     pub recipe_display: HashMap<&'a str, u32>,
     pub category: HashMap<&'a str, u32>,
     pub component: HashMap<&'a str, u32>,
-    pub mob_effect: HashMap<&'a str, u32>,
     /// Synced registry: the network id is the index in sorted order.
     pub trim_pattern: &'a HashMap<String, u32>,
     /// Reads a resource by kind (`recipe`, `tags/item`) and namespaced id.
@@ -44,6 +43,47 @@ pub fn varint(out: &mut Vec<u8>, value: u32) {
 pub(super) fn string(out: &mut Vec<u8>, value: &str) {
     varint(out, value.len() as u32);
     out.extend_from_slice(value.as_bytes());
+}
+
+/// The book display and crafting result share the same encoded patch.
+pub(super) fn patch(out: &mut Vec<u8>, components: &Value) -> Option<()> {
+    let Some(entries) = components.as_object() else {
+        out.extend([0, 0]);
+        return components.is_null().then_some(());
+    };
+    let types = crate::StaticRegistry::get("minecraft:data_component_type")?;
+    varint(out, entries.len() as u32);
+    varint(out, 0);
+    for (name, value) in entries {
+        varint(out, types.id_of(&ns(name))?);
+        match name.strip_prefix("minecraft:").unwrap_or(name) {
+            "suspicious_stew_effects" => {
+                let effects = value.as_array()?;
+                let ids = crate::StaticRegistry::get("minecraft:mob_effect")?;
+                varint(out, effects.len() as u32);
+                for effect in effects {
+                    varint(out, ids.id_of(&ns(effect["id"].as_str()?))?);
+                    varint(out, effect["duration"].as_u64().unwrap_or(160) as u32);
+                }
+            }
+            "damage" | "max_damage" | "repair_cost" | "map_id" => {
+                varint(out, u32::try_from(value.as_u64()?).ok()?);
+            }
+            "dyed_color" => out.extend(i32::try_from(value.as_i64()?).ok()?.to_be_bytes()),
+            "custom_name" | "item_name" if !value.is_null() => super::nbt::write_root(value, out),
+            "enchantments" => {
+                let levels = value.as_object()?;
+                let ids = crate::SyncedRegistry::get("minecraft:enchantment")?;
+                varint(out, levels.len() as u32);
+                for (key, level) in levels {
+                    varint(out, ids.id_of(&ns(key))?);
+                    varint(out, u8::try_from(level.as_u64()?).ok()?.into());
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(())
 }
 
 impl Ids<'_> {
@@ -104,7 +144,7 @@ impl Ids<'_> {
         self.slot_type(out, "item_stack");
         varint(out, self.item(item));
         varint(out, count);
-        self.patch(out, components);
+        patch(out, components).expect("supported recipe result components");
     }
 
     pub(super) fn result_display(&self, out: &mut Vec<u8>, result: &Value) {
@@ -116,32 +156,6 @@ impl Ids<'_> {
             ),
         };
         self.stack_display(out, item, count, &result["components"]);
-    }
-
-    /// A component patch with added components only. Recipes only set
-    /// suspicious stew effects, so that is all this writes.
-    fn patch(&self, out: &mut Vec<u8>, components: &Value) {
-        let Some(components) = components.as_object() else {
-            varint(out, 0);
-            varint(out, 0);
-            return;
-        };
-        varint(out, components.len() as u32);
-        varint(out, 0);
-        for (name, value) in components {
-            varint(out, self.component[name.as_str()]);
-            match name.as_str() {
-                "minecraft:suspicious_stew_effects" => {
-                    let effects = value.as_array().unwrap();
-                    varint(out, effects.len() as u32);
-                    for effect in effects {
-                        varint(out, self.mob_effect[effect["id"].as_str().unwrap()]);
-                        varint(out, effect["duration"].as_u64().unwrap_or(160) as u32);
-                    }
-                }
-                other => panic!("recipe result component {other} isn't encoded yet"),
-            }
-        }
     }
 
     fn display_type(&self, out: &mut Vec<u8>, name: &str) {
@@ -238,7 +252,7 @@ pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Option<Recipe> {
     };
     match kind {
         "minecraft:crafting_shaped" => {
-            let (width, height, cells) = shaped_pattern(doc);
+            let (width, height, cells) = shaped_pattern(doc)?;
             let mut out = Vec::new();
             ids.display_type(&mut out, "crafting_shaped");
             varint(&mut out, width);
@@ -272,14 +286,7 @@ pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Option<Recipe> {
         "minecraft:crafting_transmute" => {
             let input = &doc["input"];
             let material = &doc["material"];
-            let (min, max) = match &doc["material_count"] {
-                Value::Null => (1, 1),
-                Value::Number(n) => (n.as_u64().unwrap(), n.as_u64().unwrap()),
-                bounds => (
-                    bounds["min"].as_u64().unwrap_or(1),
-                    bounds["max"].as_u64().unwrap_or(8),
-                ),
-            };
+            let (min, max) = super::recipes::materials(doc)?;
             let add_count = doc["add_material_count_to_result"]
                 .as_bool()
                 .unwrap_or(false);
@@ -294,7 +301,7 @@ pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Option<Recipe> {
             };
             for materials in min..=max {
                 let count = (if add_count {
-                    materials + result_count
+                    u64::from(materials) + result_count
                 } else {
                     result_count
                 }) as u32;
@@ -459,37 +466,36 @@ pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Option<Recipe> {
 }
 
 /// A shaped recipe's pattern trimmed to its smallest box, row by row.
-pub(super) fn shaped_pattern(doc: &Value) -> (u32, u32, Vec<Option<Value>>) {
+pub(super) fn shaped_pattern(doc: &Value) -> Option<(u32, u32, Vec<Option<Value>>)> {
     let rows: Vec<Vec<char>> = doc["pattern"]
-        .as_array()
-        .unwrap()
+        .as_array()?
         .iter()
-        .map(|row| row.as_str().unwrap().chars().collect())
-        .collect();
+        .map(|row| Some(row.as_str()?.chars().collect()))
+        .collect::<Option<_>>()?;
     let filled = |r: usize, c: usize| rows[r].get(c).is_some_and(|&ch| ch != ' ');
     let width = rows.iter().map(Vec::len).max().unwrap_or(0);
     let used_rows: Vec<usize> = (0..rows.len())
         .filter(|&r| (0..width).any(|c| filled(r, c)))
         .collect();
     let Some(&r0) = used_rows.first() else {
-        return (0, 0, Vec::new());
+        return Some((0, 0, Vec::new()));
     };
     let r1 = *used_rows.last().unwrap();
     let used_cols: Vec<usize> = (0..width)
         .filter(|&c| (0..rows.len()).any(|r| filled(r, c)))
         .collect();
     let (c0, c1) = (used_cols[0], *used_cols.last().unwrap());
-    let key = doc["key"].as_object().unwrap();
+    let key = doc["key"].as_object()?;
     let mut cells = Vec::new();
     for row in &rows[r0..=r1] {
         for c in c0..=c1 {
             cells.push(match row.get(c) {
                 Some(' ') | None => None,
-                Some(ch) => Some(key[&ch.to_string()].clone()),
+                Some(ch) => Some(key.get(&ch.to_string())?.clone()),
             });
         }
     }
-    ((c1 - c0 + 1) as u32, (r1 - r0 + 1) as u32, cells)
+    Some(((c1 - c0 + 1) as u32, (r1 - r0 + 1) as u32, cells))
 }
 
 /// Where one display's bytes went in the encoded book.

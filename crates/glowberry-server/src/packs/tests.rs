@@ -619,7 +619,7 @@ fn zips_overlays_and_broken_packs() {
 }
 
 #[test]
-fn workstation_recipes_follow_pack_and_overlay_order() {
+fn crafting_and_workstation_recipes_follow_pack_and_overlay_order() {
     use glowberry_bake::Source;
 
     let server = Server::new("workstations");
@@ -646,6 +646,14 @@ fn workstation_recipes_follow_pack_and_overlay_order() {
                 r#"{"type":"minecraft:smithing_trim","template":"paper","base":"iron_boots","addition":"diamond","pattern":"coast"}"#,
             ),
             (
+                "data/test/recipe/dye.json",
+                r##"{"type":"minecraft:crafting_dye","target":"paper","dye":"#minecraft:dyes","result":{"id":"paper"}}"##,
+            ),
+            (
+                "data/test/recipe/rocket.json",
+                r#"{"type":"minecraft:crafting_special_firework_rocket","shell":"book","fuel":"coal","star":"firework_star","result":{"id":"firework_rocket"}}"#,
+            ),
+            (
                 "data/test/recipe/cook.json",
                 r#"{"type":"minecraft:smelting"}"#,
             ),
@@ -661,7 +669,13 @@ fn workstation_recipes_follow_pack_and_overlay_order() {
     assert_eq!(enabled.read(path).unwrap(), upper.as_bytes());
     assert_eq!(
         enabled.list("data/test/recipe").unwrap(),
-        ["cut.json", "trim.json", "upgrade.json"]
+        [
+            "cut.json",
+            "dye.json",
+            "rocket.json",
+            "trim.json",
+            "upgrade.json"
+        ]
     );
     let saved = level(&["vanilla"], &["file/more.zip"]);
     let disabled = selected(Some(&saved));

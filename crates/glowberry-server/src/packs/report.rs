@@ -84,7 +84,7 @@ pub fn classify(rest: &str) -> Kind<'_> {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Report {
-    /// Workstation recipes in the same layout as the server jar.
+    /// Crafting and workstation recipes in the same layout as the server jar.
     pub recipes: BTreeMap<String, Vec<u8>>,
     /// Files that stop the world opening, counted by kind.
     pub refused: BTreeMap<String, usize>,
@@ -112,14 +112,14 @@ impl Report {
                 Kind::Element("recipe") => {
                     let bytes = recipe(pack, &path, &mut archive)?;
                     if let Ok(doc) = serde_json::from_slice::<serde_json::Value>(&bytes)
-                        && matches!(
-                            doc["type"].as_str(),
-                            Some(
+                        && let Some(kind) = doc["type"].as_str()
+                        && (glowberry_data::recipes::CraftingKind::lookup(kind).is_some()
+                            || matches!(
+                                kind,
                                 "minecraft:stonecutting"
                                     | "minecraft:smithing_transform"
                                     | "minecraft:smithing_trim"
-                            )
-                        )
+                            ))
                     {
                         report.recipes.insert(format!("data/{path}"), bytes);
                         continue;

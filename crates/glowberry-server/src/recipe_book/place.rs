@@ -9,11 +9,7 @@
 //! leaves the choice between valid matchings to hash order; this prefers
 //! kinds in inventory order (hotbar first), which is deterministic.
 
-use glowberry_data::{
-    ItemId,
-    recipe_book::BookRecipe,
-    recipes::{Ingredient, crafting_recipe},
-};
+use glowberry_data::{ItemId, recipe_book::BookRecipe, recipes::Ingredient};
 use glowberry_protocol::item::ItemStack;
 
 use crate::inventory::{max_size, same_kind, usable_for_crafting, with_count};
@@ -292,12 +288,8 @@ fn holds(recipe: &BookRecipe, grid: &Grid<'_>) -> bool {
                 .next()
                 .is_some_and(|i| i.matches(Some(input.item())));
     }
-    let items: Vec<Option<ItemId>> = grid
-        .cells
-        .iter()
-        .map(|s| (!s.is_empty()).then(|| s.item()))
-        .collect();
-    crafting_recipe(recipe.id()).is_some_and(|r| r.matches(grid.width, grid.height, &items))
+    crate::crafting::grid_recipe(grid.width, grid.height, grid.cells)
+        .is_some_and(|r| r.id() == recipe.id())
 }
 
 /// Places `recipe` in the grid, as clicking it in the book does. Creative

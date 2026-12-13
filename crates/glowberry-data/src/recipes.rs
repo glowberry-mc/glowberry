@@ -12,7 +12,9 @@ use crate::{
     },
 };
 
-pub use crate::bake::recipes::{CookingKind, CookingRecipe, CraftingRecipe, compost_chance};
+pub use crate::bake::recipes::{
+    CookingKind, CookingRecipe, CraftingKind, CraftingRecipe, compost_chance,
+};
 
 pub(crate) fn crafting() -> View<CraftingRoot> {
     static CRAFTING: OnceLock<View<CraftingRoot>> = OnceLock::new();
@@ -100,30 +102,21 @@ impl<'a> GridBox<'a> {
 
     fn matches(&self, image: &'static Image, recipe: &CraftingRecipe) -> bool {
         let items = &self.items[..self.count];
-        match recipe.kind {
-            CraftingRecipe::SHAPED => {
-                if usize::from(recipe.width) != self.bw || usize::from(recipe.height) != self.bh {
+        match recipe.kind() {
+            CraftingKind::Shaped => {
+                if usize::from(recipe.width) != self.bw || recipe.pattern.len() != self.bw * self.bh
+                {
                     return false;
                 }
                 let pattern = image.slice(recipe.pattern);
                 self.match_shaped(image, pattern, false)
                     || (self.bw > 1 && self.match_shaped(image, pattern, true))
             }
-            CraftingRecipe::SHAPELESS => {
+            CraftingKind::Shapeless => {
                 recipe.pattern.len() == items.len()
                     && match_shapeless(image, items, image.slice(recipe.pattern), 0, 0)
             }
-            CraftingRecipe::TRANSMUTE => {
-                let [a, b] = items else {
-                    return false;
-                };
-                let pattern = image.slice(recipe.pattern);
-                let input = pattern[0].decode(image);
-                let material = pattern[1].decode(image);
-                (input.matches(Some(*a)) && material.matches(Some(*b)))
-                    || (input.matches(Some(*b)) && material.matches(Some(*a)))
-            }
-            _ => false,
+            _ => true,
         }
     }
 
@@ -146,20 +139,23 @@ impl<'a> GridBox<'a> {
     }
 }
 
-/// Returns the first crafting recipe that matches a `width x height`
-/// row-major grid of optional items.
-pub fn find_crafting_recipe(
+/// Filters fixed layouts here and leaves component-dependent rules to the
+/// caller. All candidates are in recipe id order, including mod recipes.
+pub fn crafting_candidates(
     width: usize,
     height: usize,
     grid: &[Option<ItemId>],
-) -> Option<&'static CraftingRecipe> {
-    let grid = GridBox::new(width, height, grid)?;
-    let root = crafting();
-    let recipes = root.slice(root.recipes);
-    root.slice(root.by_slots[grid.count - 1])
-        .iter()
-        .map(|&index| &recipes[usize::from(index)])
-        .find(|recipe| grid.matches(root.image(), recipe))
+) -> impl Iterator<Item = &'static CraftingRecipe> + '_ {
+    GridBox::new(width, height, grid)
+        .into_iter()
+        .flat_map(|grid| {
+            let root = crafting();
+            let recipes = root.slice(root.recipes);
+            root.slice(root.by_slots[grid.count - 1])
+                .iter()
+                .map(move |&index| &recipes[usize::from(index)])
+                .filter(move |recipe| grid.matches(root.image(), recipe))
+        })
 }
 
 impl CraftingRecipe {
@@ -167,28 +163,26 @@ impl CraftingRecipe {
         crafting().str(self.id)
     }
 
-    /// The ingredient whose components a transmute copies to the result.
-    pub fn transmute_input(&self) -> Option<Ingredient> {
-        if self.kind != Self::TRANSMUTE {
-            return None;
-        }
+    pub fn kind(&self) -> CraftingKind {
+        bytemuck::Contiguous::from_integer(self.kind).expect("baked crafting serializer")
+    }
+
+    pub fn ingredients<const N: usize>(&self) -> [Ingredient; N] {
         let root = crafting();
-        Some(root.slice(self.pattern)[0].decode(root.image()))
+        let pattern = root.slice(self.pattern);
+        debug_assert_eq!(pattern.len(), N);
+        std::array::from_fn(|i| pattern[i].decode(root.image()))
     }
 
-    /// Whether this recipe matches a `width x height` row-major grid.
-    pub fn matches(&self, width: usize, height: usize, grid: &[Option<ItemId>]) -> bool {
-        GridBox::new(width, height, grid).is_some_and(|grid| grid.matches(crafting().image(), self))
+    pub fn result_patch(&self) -> Option<&'static [u8]> {
+        let index = self.patch.checked_sub(1)?;
+        let root = crafting();
+        Some(root.slice(root.slice(root.patches)[usize::from(index)]))
     }
-}
 
-pub fn crafting_recipe(id: &str) -> Option<&'static CraftingRecipe> {
-    let root = crafting();
-    let recipes = root.slice(root.recipes);
-    let index = recipes
-        .binary_search_by(|recipe| root.str(recipe.id).cmp(id))
-        .ok()?;
-    Some(&recipes[index])
+    pub fn adds_material_count(&self) -> bool {
+        self.add_material_count != 0
+    }
 }
 
 /// Exact bipartite match for up to 9 shapeless ingredients using a bitmask of

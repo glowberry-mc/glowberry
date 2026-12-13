@@ -1,23 +1,36 @@
 //! Crafting grid evaluation and ingredient consumption for both the 2x2
 //! player grid and the 3x3 crafting table.
 
+mod fireworks;
+pub mod maps;
+
 use glowberry_data::{
     ItemId,
-    recipes::{CraftingRecipe, find_crafting_recipe},
+    recipes::{CraftingKind, CraftingRecipe, crafting_candidates},
+    tags,
 };
-use glowberry_protocol::item::{Component, ComponentType, ItemStack};
+use glowberry_protocol::{
+    Reader,
+    item::{
+        Component, ComponentPatch, ComponentType, ComponentValue as V, Enchantment, ItemStack,
+        StackCodec, dye_id,
+    },
+};
 
 use crate::{
+    dyes, enchantments,
     inventory::{max_size, same_kind, take, with_count},
     recipe_book::RecipeBook,
 };
 
-/// The recipe a `width x height` row-major grid makes, if any.
-pub fn grid_recipe(
-    width: usize,
-    height: usize,
-    grid: &[ItemStack],
-) -> Option<&'static CraftingRecipe> {
+struct Craft {
+    recipe: &'static CraftingRecipe,
+    result: ItemStack,
+    /// A book or patterned banner remains in its original cell.
+    keep: Option<usize>,
+}
+
+fn find(width: usize, height: usize, grid: &[ItemStack]) -> Option<Craft> {
     debug_assert_eq!(grid.len(), width * height);
     let mut items = [None; 9];
     for (dst, stack) in items.iter_mut().zip(grid) {
@@ -25,103 +38,269 @@ pub fn grid_recipe(
             *dst = Some(stack.item());
         }
     }
-    find_crafting_recipe(width, height, &items[..width * height])
+    crafting_candidates(width, height, &items[..grid.len()])
+        .find_map(|recipe| assemble(recipe, grid))
 }
 
-/// Computes the crafting result for a `width x height` row-major grid.
-/// Returns `ItemStack::EMPTY` when nothing matches, or when the
-/// `limited_crafting` rule hides a recipe the player's book lacks.
+pub fn grid_recipe(
+    width: usize,
+    height: usize,
+    grid: &[ItemStack],
+) -> Option<&'static CraftingRecipe> {
+    find(width, height, grid).map(|craft| craft.recipe)
+}
+
 pub fn evaluate_grid(
     width: usize,
     height: usize,
     grid: &[ItemStack],
     book: &RecipeBook,
 ) -> ItemStack {
-    if let Some(recipe) = grid_recipe(width, height, grid) {
-        if book.hides(recipe.id()) {
-            return ItemStack::EMPTY;
-        }
-        let patch = recipe.transmute_input().and_then(|input| {
-            grid.iter()
-                .find(|s| !s.is_empty() && input.matches(Some(s.item())))
-                .and_then(|s| s.patch().cloned())
-        });
-        return ItemStack::new(recipe.result, i32::from(recipe.count), patch);
-    }
-    if let Some((source, count)) = cloning_inputs(grid) {
-        return crate::books::copy(&grid[source], count).unwrap_or_default();
-    }
-    repair_item(grid)
+    find(width, height, grid)
+        .filter(|craft| !book.hides(craft.recipe.id()))
+        .map_or(ItemStack::EMPTY, |craft| craft.result)
 }
 
-fn cloning_inputs(grid: &[ItemStack]) -> Option<(usize, i32)> {
-    let mut source = None;
-    let mut blanks = 0;
-    for (i, stack) in grid.iter().enumerate().filter(|(_, s)| !s.is_empty()) {
-        if glowberry_data::tags::item::BOOK_CLONING_TARGET.contains(stack.item().0) {
-            blanks += 1;
-        } else if source.is_none() && stack.item().name() == "minecraft:written_book" {
-            source = Some(i);
+fn value<'a>(stack: &'a ItemStack, key: &str) -> Option<&'a V> {
+    match enchantments::component(stack, key)?? {
+        Component::Other(v) => Some(v),
+        _ => None,
+    }
+}
+
+fn set(stack: &ItemStack, name: &str, value: V) -> ItemStack {
+    stack.with_component(
+        ComponentType::from_name(name).unwrap(),
+        Some(Component::Other(value)),
+    )
+}
+
+fn layers(banner: &ItemStack) -> &[V] {
+    match value(banner, "minecraft:banner_patterns") {
+        Some(V::List(layers)) => layers,
+        _ => &[],
+    }
+}
+
+fn assemble(recipe: &'static CraftingRecipe, grid: &[ItemStack]) -> Option<Craft> {
+    use CraftingKind::*;
+    let occupied = || grid.iter().enumerate().filter(|(_, s)| !s.is_empty());
+    let base = |source: &ItemStack| {
+        let item = if recipe.result.0 == 0 {
+            source.item()
         } else {
-            return None;
-        }
-    }
-    (blanks > 0).then_some((source?, blanks))
-}
-
-/// Teaches the player the recipe the grid makes, as taking its result does.
-pub fn award_grid(width: usize, height: usize, grid: &[ItemStack], book: &mut RecipeBook) {
-    if let Some(recipe) = grid_recipe(width, height, grid)
-        .and_then(|r| glowberry_data::recipe_book::book_recipe(r.id()))
-    {
-        book.award(recipe);
-    }
-}
-
-/// Vanilla's `minecraft:crafting_special_repairitem`: two damageable items of
-/// the same kind combine their remaining durability plus a 5% bonus, stripping
-/// enchantments (curses are not kept yet).
-fn repair_item(grid: &[ItemStack]) -> ItemStack {
-    let mut found: [Option<&ItemStack>; 2] = [None, None];
-    let mut count = 0usize;
-    for stack in grid {
-        if stack.is_empty() {
-            continue;
-        }
-        if count >= 2 {
-            return ItemStack::EMPTY;
-        }
-        found[count] = Some(stack);
-        count += 1;
-    }
-    let [Some(a), Some(b)] = found else {
-        return ItemStack::EMPTY;
+            recipe.result
+        };
+        ItemStack::new(item, recipe.count.into(), source.patch().cloned())
     };
+    let plain = || base(&ItemStack::EMPTY);
+    let mut keep = None;
+    let mut result = match recipe.kind() {
+        Shaped | Shapeless => plain(),
+        Repair => {
+            let mut items = occupied();
+            repair(items.next()?.1, items.next()?.1)?
+        }
+        Pot => {
+            if grid.len() != 9 {
+                return None;
+            }
+            let sides = [1, 3, 5, 7].map(|i| &grid[i]);
+            for (stack, ingredient) in sides.into_iter().zip(recipe.ingredients::<4>()) {
+                if !ingredient.matches(Some(stack.item())) {
+                    return None;
+                }
+            }
+            let pot = plain();
+            if sides
+                .iter()
+                .all(|s| s.item().name() == "minecraft:brick" && s.patch().is_none())
+            {
+                pot
+            } else {
+                let faces = sides.map(|s| V::Optional(Some(Box::new(V::Stack(s.with_count(1))))));
+                set(&pot, "minecraft:pot_decorations", V::Record(faces.into()))
+            }
+        }
+        Imbue | Extend => {
+            let [centre, edge] = recipe.ingredients();
+            for (i, stack) in occupied() {
+                if !(if i == 4 { centre } else { edge }).matches(Some(stack.item())) {
+                    return None;
+                }
+            }
+            let source = &grid[4];
+            if recipe.kind() == Extend {
+                value(source, "minecraft:map_id")?;
+                set(&base(source), "minecraft:map_post_processing", V::VarInt(1))
+            } else {
+                let potion = "minecraft:potion_contents";
+                match enchantments::component(source, potion) {
+                    Some(contents) => ItemStack::new(
+                        recipe.result,
+                        recipe.count.into(),
+                        ComponentPatch::from_changes([(
+                            ComponentType::from_name(potion)?,
+                            contents.cloned(),
+                        )])
+                        .ok()?,
+                    ),
+                    None => plain(),
+                }
+            }
+        }
+        Banner => {
+            let [banner] = recipe.ingredients();
+            let mut original = None;
+            for (i, stack) in occupied() {
+                if !banner.matches(Some(stack.item())) || layers(stack).len() > 6 {
+                    return None;
+                }
+                if !layers(stack).is_empty() {
+                    if original.is_some() {
+                        return None;
+                    }
+                    original = Some(stack);
+                    keep = Some(i);
+                }
+            }
+            base(original?)
+        }
+        Star => fireworks::star(recipe, grid, plain())?,
+        Rocket => fireworks::rocket(recipe, grid, plain())?,
+        kind @ (Transmute | Dye | Book | Fade | Shield) => {
+            let [target, ingredient] = recipe.ingredients();
+            let (index, source) =
+                occupied().find(|(_, stack)| target.matches(Some(stack.item())))?;
+            let mut others = occupied().filter(|(i, _)| *i != index).map(|(_, s)| s);
+            if !others.clone().all(|s| ingredient.matches(Some(s.item()))) {
+                return None;
+            }
+            let result = base(source);
+            match kind {
+                Transmute => {
+                    let count = result.count()
+                        + if recipe.adds_material_count() {
+                            others.count() as i32
+                        } else {
+                            0
+                        };
+                    if result.item() == source.item()
+                        && count == 1
+                        && recipe.result_patch().is_none()
+                    {
+                        return None;
+                    }
+                    result.with_count(count)
+                }
+                Book => {
+                    keep = Some(index);
+                    crate::books::copy(&result, others.count() as i32)?
+                }
+                Shield => {
+                    if !layers(source).is_empty() {
+                        return None;
+                    }
+                    let banner = others.next()?;
+                    let colour = dye_id(
+                        banner
+                            .item()
+                            .name()
+                            .split_once(':')?
+                            .1
+                            .strip_suffix("_banner")?,
+                    )?;
+                    let mut shield = set(&result, "minecraft:base_color", V::VarInt(colour));
+                    if !layers(banner).is_empty() {
+                        shield = set(
+                            &shield,
+                            "minecraft:banner_patterns",
+                            V::List(layers(banner).into()),
+                        );
+                    }
+                    shield
+                }
+                Dye => {
+                    let mut colours = [0; 9];
+                    let mut count = 0;
+                    if let Some(V::Int(rgb)) = value(source, "minecraft:dyed_color") {
+                        colours[0] = *rgb as u32;
+                        count += 1;
+                    }
+                    for dye in others {
+                        colours[count] = dyes::DYES[dyes::colour(dye)?];
+                        count += 1;
+                    }
+                    set(
+                        &result,
+                        "minecraft:dyed_color",
+                        V::Int(dyes::mix(&colours[..count])),
+                    )
+                }
+                Fade => fireworks::fade(result, others)?,
+                _ => unreachable!(),
+            }
+        }
+    };
+    if let Some(bytes) = recipe.result_patch()
+        && let Some(patch) =
+            ComponentPatch::decode(&mut Reader::new(bytes), StackCodec::Trusted).ok()?
+    {
+        for (key, component) in patch.added() {
+            result = result.with_component(*key, Some(component.clone()));
+        }
+    }
+    Some(Craft {
+        recipe,
+        result,
+        keep,
+    })
+}
+
+/// Combine remaining uses, taking the higher durability limit and the
+/// strongest level of each curse. Everything else starts from the prototype.
+fn repair(a: &ItemStack, b: &ItemStack) -> Option<ItemStack> {
     if a.item() != b.item() || a.count() != 1 || b.count() != 1 {
-        return ItemStack::EMPTY;
+        return None;
     }
-    let Some(max_damage) = a.item().max_damage() else {
-        return ItemStack::EMPTY;
+    let prototype = a.item().max_damage().map(i32::from);
+    let durability = |s: &ItemStack| {
+        let limit = s.integer_component("minecraft:max_damage", prototype)?;
+        let damage = s.integer_component("minecraft:damage", prototype.map(|_| 0))?;
+        Some((limit, i64::from(limit) - i64::from(damage)))
     };
-    let max_damage = i32::from(max_damage);
-    let dmg_a = a
-        .integer_component("minecraft:damage", Some(0))
-        .unwrap_or(0);
-    let dmg_b = b
-        .integer_component("minecraft:damage", Some(0))
-        .unwrap_or(0);
-    let rem_a = (max_damage - dmg_a).max(0);
-    let rem_b = (max_damage - dmg_b).max(0);
-    let repaired = (rem_a + rem_b + max_damage * 5 / 100).min(max_damage);
-    let new_damage = (max_damage - repaired).max(0);
-    let result = ItemStack::new(a.item(), 1, None);
-    if new_damage > 0
-        && let Some(kind) = ComponentType::from_name("minecraft:damage")
-    {
-        result.with_component(kind, Some(Component::Integer(new_damage)))
-    } else {
-        result
+    let (first, left) = durability(a)?;
+    let (second, right) = durability(b)?;
+    let limit = first.max(second);
+    let damage = (i64::from(limit) - left - right - i64::from(limit) / 20)
+        .clamp(0, i64::from(i32::MAX)) as i32;
+    let mut result = ItemStack::new(a.item(), 1, None);
+    for (key, n, default) in [
+        ("minecraft:max_damage", limit, prototype),
+        ("minecraft:damage", damage, prototype.map(|_| 0)),
+    ] {
+        if Some(n) != default {
+            result =
+                result.with_component(ComponentType::from_name(key)?, Some(Component::Integer(n)));
+        }
     }
+    let mut curses: Vec<Enchantment> = Vec::new();
+    for entry in enchantments::list(a, false)
+        .iter()
+        .chain(enchantments::list(b, false))
+    {
+        if tags::enchantment::CURSE.contains(entry.id as u32) {
+            if let Some(existing) = curses.iter_mut().find(|e| e.id == entry.id) {
+                existing.level = existing.level.max(entry.level);
+            } else {
+                curses.push(*entry);
+            }
+        }
+    }
+    if !curses.is_empty() {
+        result = enchantments::with_list(&result, false, &curses);
+    }
+    Some(result)
 }
 
 /// Returns the container item left behind when `item` is consumed in crafting
@@ -140,10 +319,20 @@ pub fn crafting_remainder(item: ItemId) -> Option<ItemId> {
 /// Consumes one item from every non-empty slot in `grid` after a craft,
 /// placing crafting remainders back into the slot when possible or passing
 /// them to `add_or_throw` (into the player's inventory, or dropped).
-pub fn consume_grid(grid: &mut [ItemStack], add_or_throw: &mut impl FnMut(ItemStack)) {
-    let original = cloning_inputs(grid).map(|(index, _)| index);
+pub fn consume_grid(
+    grid: &mut [ItemStack],
+    book: &mut RecipeBook,
+    add_or_throw: &mut impl FnMut(ItemStack),
+) {
+    let side = if grid.len() == 4 { 2 } else { 3 };
+    let Some(craft) = find(side, side, grid) else {
+        return;
+    };
+    if let Some(index) = glowberry_data::recipe_book::book_recipe(craft.recipe.id()) {
+        book.award(index);
+    }
     for (i, slot) in grid.iter_mut().enumerate() {
-        if slot.is_empty() || original == Some(i) {
+        if slot.is_empty() || craft.keep == Some(i) {
             continue;
         }
         let remainder = crafting_remainder(slot.item()).map(|id| ItemStack::new(id, 1, None));
@@ -309,6 +498,44 @@ mod tests {
     }
 
     #[test]
+    fn map_cloning_counts_occupied_cells_and_keeps_the_id() {
+        let mut grid = grid_2x2(["map", "filled_map", "", "map"]);
+        grid[0] = grid[0].with_count(4);
+        grid[1] = set(&grid[1], "minecraft:map_id", V::VarInt(81));
+        let mut book = RecipeBook::default();
+        book.limited = true;
+        assert!(evaluate_grid(2, 2, &grid, &book).is_empty());
+        book.award(glowberry_data::recipe_book::book_recipe("minecraft:map_cloning").unwrap());
+        let result = evaluate_grid(2, 2, &grid, &book);
+        assert!(same_kind(&result, &grid[1]));
+        assert_eq!(result.count(), 3);
+        consume_grid(&mut grid, &mut book, &mut |_| unreachable!());
+        assert_eq!(grid[0].count(), 3);
+        assert!(grid[1..].iter().all(ItemStack::is_empty));
+    }
+
+    #[test]
+    fn a_pot_needs_four_sides_around_an_empty_centre() {
+        let book = RecipeBook::default();
+        let mut grid = grid_3x3([
+            "",
+            "brick",
+            "",
+            "brick",
+            "",
+            "brick",
+            "",
+            "angler_pottery_sherd",
+            "",
+        ]);
+        let pot = evaluate_grid(3, 3, &grid, &book);
+        assert_eq!(pot.item().name(), "minecraft:decorated_pot");
+        assert!(value(&pot, "minecraft:pot_decorations").is_some());
+        grid.swap(4, 7);
+        assert!(evaluate_grid(3, 3, &grid, &book).is_empty());
+    }
+
+    #[test]
     fn cake_leaves_empty_buckets_in_the_grid() {
         let mut grid = grid_3x3([
             "milk_bucket",
@@ -326,7 +553,9 @@ mod tests {
         assert_eq!(res.count(), 1);
 
         let mut overflow = Vec::new();
-        consume_grid(&mut grid, &mut |s| overflow.push(s));
+        consume_grid(&mut grid, &mut RecipeBook::default(), &mut |s| {
+            overflow.push(s)
+        });
         assert!(overflow.is_empty());
         for slot in &grid[0..3] {
             assert_eq!(slot.item().name(), "minecraft:bucket");
