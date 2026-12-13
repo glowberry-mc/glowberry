@@ -1713,6 +1713,160 @@ impl Graph {
         self.eval_volume(id, p, memo)
     }
 
+    /// Pre-evaluates 2D shifted climate noises (`ShiftA`, `ShiftB`, and
+    /// `y_scale == 0` `Node::Noise`) across `coords` in 8-wide AVX2 batches,
+    /// populating `memo` directly for any uncached `(x, z)` columns.
+    pub(crate) fn prefill_2d_noises(&self, roots: &[NodeId], coords: &[(i32, i32)], memo: &Memo) {
+        if coords.is_empty() {
+            return;
+        }
+        // Collect unique 2D noise roots (stripping `Cache` wrappers) and any
+        // `ShiftA` / `ShiftB` nodes they depend on.
+        let mut shifts = [0 as NodeId; 8];
+        let mut shift_len = 0usize;
+        let mut noises = [(0 as NodeId, 0 as NodeId); 8];
+        let mut noise_len = 0usize;
+        for &root in roots {
+            let mut id = root;
+            while let Node::Cache(inner) = self.nodes[id as usize] {
+                id = inner;
+            }
+            if let Node::Noise { y_scale, shift, .. } = self.nodes[id as usize]
+                && y_scale == 0.0
+                && memo.slot(root, [0, 0, 0]).is_some()
+            {
+                if let Some([sx, sz]) = shift {
+                    for s in [sx, sz] {
+                        if memo.slot(s, [0, 0, 0]).is_some()
+                            && !shifts[..shift_len].contains(&s)
+                            && shift_len < shifts.len()
+                        {
+                            shifts[shift_len] = s;
+                            shift_len += 1;
+                        }
+                    }
+                }
+                if noise_len < noises.len() && !noises[..noise_len].iter().any(|&(r, _)| r == root)
+                {
+                    noises[noise_len] = (root, id);
+                    noise_len += 1;
+                }
+            }
+        }
+
+        let mut miss = [(0i32, 0i32); 36];
+        for &s in &shifts[..shift_len] {
+            let mut inner = s;
+            while let Node::Cache(next) = self.nodes[inner as usize] {
+                inner = next;
+            }
+            let (is_a, noise_idx) = match self.nodes[inner as usize] {
+                Node::ShiftA(n) => (true, n as usize),
+                Node::ShiftB(n) => (false, n as usize),
+                _ => continue,
+            };
+            let mut n = 0usize;
+            for &(x, z) in coords {
+                let Some(slot) = memo.slot(s, [x, 0, z]) else {
+                    continue;
+                };
+                let (cx, cz, _) = slot.get();
+                if (cx != x || cz != z) && n < miss.len() {
+                    miss[n] = (x, z);
+                    n += 1;
+                }
+            }
+            let noise = &self.noises[noise_idx];
+            let mut i = 0;
+            while i < n {
+                let take = (n - i).min(8);
+                let mut a = [0.0f64; 8];
+                let mut b = [0.0f64; 8];
+                for k in 0..8 {
+                    let (x, z) = miss[i + k.min(take - 1)];
+                    if is_a {
+                        a[k] = f64::from(x) * 0.25;
+                        b[k] = f64::from(z) * 0.25;
+                    } else {
+                        a[k] = f64::from(z) * 0.25;
+                        b[k] = f64::from(x) * 0.25;
+                    }
+                }
+                let vals = if is_a {
+                    noise.sample_xz_8(a, b)
+                } else {
+                    noise.sample_xy_8(a, b)
+                };
+                for (k, &(x, z)) in miss[i..i + take].iter().enumerate() {
+                    let v = vals[k] * 4.0;
+                    if let Some(slot) = memo.slot(s, [x, 0, z]) {
+                        slot.set((x, z, v));
+                    }
+                    if inner != s
+                        && let Some(slot) = memo.slot(inner, [x, 0, z])
+                    {
+                        slot.set((x, z, v));
+                    }
+                }
+                i += take;
+            }
+        }
+
+        for &(root, id) in &noises[..noise_len] {
+            let Node::Noise {
+                noise: noise_idx,
+                xz_scale,
+                shift,
+                ..
+            } = self.nodes[id as usize]
+            else {
+                continue;
+            };
+            let mut n = 0usize;
+            for &(x, z) in coords {
+                let Some(slot) = memo.slot(root, [x, 0, z]) else {
+                    continue;
+                };
+                let (cx, cz, _) = slot.get();
+                if (cx != x || cz != z) && n < miss.len() {
+                    miss[n] = (x, z);
+                    n += 1;
+                }
+            }
+            let noise = &self.noises[noise_idx as usize];
+            let mut i = 0;
+            while i < n {
+                let take = (n - i).min(8);
+                let mut xs = [0.0f64; 8];
+                let mut zs = [0.0f64; 8];
+                for k in 0..8 {
+                    let (x, z) = miss[i + k.min(take - 1)];
+                    let mut nx = f64::from(x) * xz_scale;
+                    let mut nz = f64::from(z) * xz_scale;
+                    if let Some([sx, sz]) = shift {
+                        nx += f64::from(self.eval(sx, [x, 0, z], Mode::Point, Some(memo)));
+                        nz += f64::from(self.eval(sz, [x, 0, z], Mode::Point, Some(memo)));
+                    }
+                    xs[k] = nx;
+                    zs[k] = nz;
+                }
+                let vals = noise.sample_xz_8(xs, zs);
+                for (k, &(x, z)) in miss[i..i + take].iter().enumerate() {
+                    let v = vals[k];
+                    if let Some(slot) = memo.slot(root, [x, 0, z]) {
+                        slot.set((x, z, v));
+                    }
+                    if id != root
+                        && let Some(slot) = memo.slot(id, [x, 0, z])
+                    {
+                        slot.set((x, z, v));
+                    }
+                }
+                i += take;
+            }
+        }
+    }
+
     /// Evaluates `id` at eight vertical heights for a fixed `(x, z)` in
     /// `Mode::Volume`, batching 3D Perlin and blended noises across all eight
     /// lanes and evaluating 2D subgraphs once per column.
