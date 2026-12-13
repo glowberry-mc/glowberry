@@ -286,6 +286,15 @@ impl ColumnClimate {
         let (_, entry, tied) = self.best_for_depth(depth);
         (entry, tied)
     }
+
+    /// Whether any depth band in this column could ever select a biome
+    /// accepted by `f` (when called with no tie-breaking `last` entry).
+    #[inline]
+    pub fn any_possible_biome(&self, mut f: impl FnMut(usize) -> bool) -> bool {
+        self.bands[..usize::from(self.count)]
+            .iter()
+            .any(|b| b.d5 != i64::MAX && f(BiomeSearch::biome_of(b.entry)))
+    }
 }
 
 /// The centres from dimension `d` onwards, wrapping, for sorting.
