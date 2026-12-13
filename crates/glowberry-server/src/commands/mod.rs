@@ -12,7 +12,8 @@ mod summon;
 mod vanilla;
 mod world;
 mod writing;
-pub(super) use writing::{resolve_block, resolve_text};
+pub(super) use arguments::Origin;
+pub(super) use writing::resolve_text;
 
 use std::borrow::Cow;
 

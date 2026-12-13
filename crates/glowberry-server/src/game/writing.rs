@@ -183,22 +183,30 @@ impl Game {
         if !can_edit(player, pos) || self.spawn_protects(index, pos) {
             return;
         }
-        let Some(entity) = self.world.block_entity_mut(pos) else {
-            return;
-        };
-        let BlockEntityData::Sign(sign) = &mut entity.data else {
+        let Some(sign) = self.world.block_entity(pos).and_then(|be| be.sign()) else {
             return;
         };
         if sign.waxed {
             return;
         }
-        let face = &mut sign.faces[usize::from(front)];
+        let side = usize::from(front);
+        let face = &sign.faces[side];
         let old = messages(face, player.client.text_filtering);
         let updated: Vec<Tag> = old
             .iter()
             .zip(lines)
             .map(|(old, line)| styled_line(old, line))
             .collect();
+        if !face.contains("filtered_messages") && old == updated {
+            return;
+        }
+        let Some(entity) = self.world.block_entity_mut(pos) else {
+            return;
+        };
+        let BlockEntityData::Sign(sign) = &mut entity.data else {
+            return;
+        };
+        let face = &mut sign.faces[side];
         face.insert("messages", updated);
         // Both versions now contain the same player-supplied, unfiltered text.
         face.remove("filtered_messages");
@@ -247,6 +255,13 @@ impl Game {
             .sign_editors
             .get(&pos)
             .is_some_and(|&(id, _)| id != player.entity_id);
+        let actions: Vec<_> = lines
+            .iter()
+            .filter_map(command)
+            .map(str::to_owned)
+            .collect();
+        let allowed = sign.allows_commands();
+        let conn = player.conn;
         let held = player.inventory.slot(bows::hand_slot(player, hand));
         if !busy
             && !sign.waxed
@@ -277,29 +292,21 @@ impl Game {
                 let effects = level.effects;
                 self.apply_effects(effects);
                 self.send_sign(pos);
+                if allowed {
+                    self.run_sign_commands(conn, pos, actions);
+                }
                 return;
             }
         }
-        let actions: Vec<_> = lines
-            .iter()
-            .filter_map(command)
-            .map(str::to_owned)
-            .collect();
         if !actions.is_empty() {
-            if !sign.allows_commands() {
+            if !allowed {
                 player.send(&play::SystemChat {
                     text: &Text::translate("sign.click_actions_disabled", []).color("red"),
                     overlay: true,
                 });
                 return;
             }
-            let conn = player.conn;
-            for action in actions {
-                let Some(index) = self.players.iter().position(|p| p.conn == conn) else {
-                    break;
-                };
-                commands::sign_command(self, index, pos, &action);
-            }
+            self.run_sign_commands(conn, pos, actions);
         } else if sign.waxed {
             let sound = if sign.id() == "minecraft:hanging_sign" {
                 "minecraft:block.hanging_sign.waxed_interact_fail"
@@ -312,6 +319,15 @@ impl Game {
             self.apply_effects(effects);
         } else if !busy && lines.iter().all(|line| literal(line).is_some()) {
             self.open_sign(index, pos, front);
+        }
+    }
+
+    fn run_sign_commands(&mut self, conn: ConnId, pos: BlockPos, actions: Vec<String>) {
+        for action in actions {
+            let Some(index) = self.players.iter().position(|p| p.conn == conn) else {
+                break;
+            };
+            commands::sign_command(self, index, pos, &action);
         }
     }
 
@@ -340,15 +356,21 @@ impl Game {
     }
 
     pub(super) fn open_book(&mut self, index: usize, slot: usize, hand: Hand) {
-        let player = &mut self.players[index];
+        let player = &self.players[index];
         if player.game_mode == GameMode::Spectator
             || player.vitals.is_dead()
             || player.awaiting_teleport.is_some()
         {
             return;
         }
-        // The handheld reader resolves without an operator command source.
-        if let Some(book) = books::resolve(player.inventory.slot(slot), |_| {}) {
+        let allowed = self.commands.permission(&self.shared, player.uuid) >= 2;
+        let book = books::resolve(player.inventory.slot(slot), |tag| {
+            if allowed {
+                commands::resolve_text(self, commands::Origin::Player(player), tag);
+            }
+        });
+        let player = &mut self.players[index];
+        if let Some(book) = book {
             player.inventory.set_slot(slot, book);
             player
                 .inventory
@@ -363,8 +385,10 @@ impl Game {
         if !tags::item::LECTERN_BOOKS.contains(held.item().0) {
             return;
         }
-        let book = books::resolve(held, |tag| commands::resolve_text(self, pos, tag))
-            .unwrap_or_else(|| held.clone());
+        let book = books::resolve(held, |tag| {
+            commands::resolve_text(self, commands::Origin::Block(pos), tag)
+        })
+        .unwrap_or_else(|| held.clone());
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
         if block::lectern::insert(&mut level, pos, book.with_count(1)) {
             self.players[index].inventory.consume(hand == Hand::Off, 1);

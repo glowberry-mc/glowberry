@@ -72,8 +72,8 @@ pub enum UseResult {
     Refused,
     /// The block reacted, as doors and levers do.
     Done,
-    /// A block was placed, so a survival player's stack shrinks.
-    Placed,
+    /// Keep the actual target. Placing a block can also reshape its support.
+    Placed(BlockPos),
     /// Using a tool costs one point of durability.
     WoreTool,
     /// A survival player used up one of the held items.
@@ -206,7 +206,7 @@ impl BlockWorld<'_> {
         if state != chosen && !(self.rules.behaviour(state).supported)(self, pos, state) {
             return None;
         }
-        (place_chosen(self, item, placement, pos, state) == UseResult::Placed).then_some(())
+        (place_chosen(self, item, placement, pos, state) == UseResult::Placed(pos)).then_some(())
     }
 }
 
@@ -237,7 +237,7 @@ fn place_chosen(
         let placed = apply_block_state_component(level, pos, item, placed);
         (level.rules.behaviour(placed).after_place)(level, pos, placed);
     }
-    UseResult::Placed
+    UseResult::Placed(pos)
 }
 
 /// Where the block goes and in what state, or `None` if it can't go anywhere.

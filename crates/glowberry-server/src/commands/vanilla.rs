@@ -233,7 +233,9 @@ fn kill(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
     // Take the whole selection before any of the deaths can add drops.
     let sender = game.players[source].conn;
     let targets = match context.get("targets") {
-        Some(Argument::Entity(selector, _)) => selector.select_entities(game, source),
+        Some(Argument::Entity(selector, _)) => {
+            selector.select_entities(game, Origin::Player(&game.players[source]))
+        }
         _ => vec![Target::Player(sender)],
     };
     let count = targets.len();

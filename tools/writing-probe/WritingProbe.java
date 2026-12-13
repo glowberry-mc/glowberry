@@ -3,9 +3,11 @@ import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
 import java.io.PrintWriter;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -26,6 +28,9 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.packs.repository.ServerPacksSource;
+import net.minecraft.server.permissions.LevelBasedPermissionSet;
+import net.minecraft.server.players.NameAndId;
+import net.minecraft.server.players.ServerOpListEntry;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.inventory.LecternMenu;
 import net.minecraft.world.item.ItemStack;
@@ -133,12 +138,49 @@ public final class WritingProbe {
         out.println("limit\t" + field + "\t" + n + "\t" + accepted);
     }
 
+    // Stage saved tags in a real chunk and let the world unpack them on access.
+    private void loadText(String stage) throws Exception {
+        var chunk = world.getChunkAt(pos);
+        var sign = "{id:'minecraft:sign',x:0,y:140,z:0,allow_op_features:1b,front_text:{messages:[{selector:'@p'},'','','']}}";
+        var desk = "{id:'minecraft:lectern',x:0,y:140,z:0,Book:{id:'minecraft:written_book',components:{" +
+            "'minecraft:written_book_content':{title:{raw:'Names'},author:'A',pages:[{raw:{selector:'@p'}}]}}}}";
+        for (String tag : List.of(sign, desk)) {
+            world.setBlockAndUpdate(pos, tag.equals(sign) ? Blocks.OAK_SIGN.defaultBlockState()
+                : Blocks.LECTERN.defaultBlockState().setValue(LecternBlock.HAS_BOOK, true));
+            chunk.removeBlockEntity(pos);
+            chunk.setBlockEntityNbt(net.minecraft.nbt.TagParser.parseCompoundFully(tag));
+            chunk.tryMarkSaved();
+            var block = world.getBlockEntity(pos);
+            boolean dirty = chunk.isUnsaved();
+            world.tick(() -> true);
+            var loaded = block.saveWithoutMetadata(world.registryAccess());
+            out.println("load\t" + stage + "\t" + tag + "\t" + loaded + "\t" + dirty);
+            world.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+        }
+    }
+
+    private void text(String group, String lines) {
+        String components = "{allow_op_features:1b,front_text:{messages:[" + lines + "]}}";
+        world.getServer().getCommands().performPrefixedCommand(world.getServer().createCommandSourceStack(),
+            "setblock 0 140 0 oak_sign" + components);
+        out.println(group + "\t" + components + "\t" + world.getBlockEntity(pos).saveWithoutMetadata(world.registryAccess()));
+    }
+
+    private void customData(boolean interpret, String... keys) {
+        text("custom", Arrays.stream(keys)
+            .map(key -> "{nbt:'SelectedItem.components.\"minecraft:custom_data\"." + key +
+                "',entity:'@p',interpret:" + interpret + "}")
+            .collect(Collectors.joining(",")));
+    }
+
     private void run() throws Exception {
+        world.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+        loadText("empty");
         var player = reader("Author");
         var other = reader("Reader");
+        loadText("online");
         player.setPos(0.5, 140, 2.5);
         other.setPos(0.5, 140, 3.5);
-        world.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
         world.setBlockAndUpdate(pos, Blocks.OAK_SIGN.defaultBlockState());
         var sign = (SignBlockEntity) world.getBlockEntity(pos);
         for (var slot : SignTextSlot.values()) {
@@ -153,6 +195,11 @@ public final class WritingProbe {
             out.println("sign\t" + sign.saveWithoutMetadata(world.registryAccess()));
             out.println("view\t" + sign.getUpdateTag(world.registryAccess()));
         }
+        var unchanged = new ServerboundSignUpdatePacket(pos, List.of("FRONT", "two", "", "four"), SignTextSlot.FRONT);
+        sign.setAllowedPlayerEditor(player.getUUID());
+        player.connection.handleSignUpdate(unchanged);
+        drain();
+        out.println("noop\t" + sign.saveWithoutMetadata(world.registryAccess()));
         var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.SOUTH, pos, false);
         player.setPos(0.5, 140, -1.5);
         for (var item : List.of("red_dye", "glow_ink_sac", "ink_sac", "honeycomb")) {
@@ -162,6 +209,24 @@ public final class WritingProbe {
             out.println("treat\t" + item + "\t" + held.getCount() + "\t" + sign.saveWithoutMetadata(world.registryAccess()));
         }
         player.setPos(0.5, 140, 2.5);
+        sign.setAllowedPlayerEditor(player.getUUID());
+        player.connection.handleSignUpdate(new ServerboundSignUpdatePacket(pos, List.of("changed", "", "", ""), SignTextSlot.FRONT));
+        drain();
+        out.println("noop\t" + sign.saveWithoutMetadata(world.registryAccess()));
+
+        world.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+        var support = pos.below();
+        for (int offset : new int[] {0, 1, -1}) {
+            world.setBlockAndUpdate(support.offset(offset, 0, 0), Blocks.COBBLESTONE_WALL.defaultBlockState());
+        }
+        var before = world.getBlockState(support);
+        player.setYRot(0);
+        var board = new ItemStack(Items.OAK_SIGN);
+        player.setItemInHand(InteractionHand.MAIN_HAND, board);
+        player.gameMode.useItemOn(player, world, board, InteractionHand.MAIN_HAND,
+            new BlockHitResult(Vec3.atBottomCenterOf(pos), Direction.UP, support, false));
+        out.println("wall\t" + before + "\t" + world.getBlockState(support) + "\t" + world.getBlockState(pos));
+        world.setBlockAndUpdate(support, Blocks.STONE.defaultBlockState());
         player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.WRITABLE_BOOK));
         for (boolean signed : new boolean[] {false, true}) {
             var edit = new ServerboundEditBookPacket(0, List.of("one", "two", "three"),
@@ -177,17 +242,26 @@ public final class WritingProbe {
         stack.use(world, player, InteractionHand.MAIN_HAND);
         item("opened", stack);
         var custom = ItemStack.CODEC.parse(world.registryAccess().createSerializationContext(NbtOps.INSTANCE),
-            net.minecraft.nbt.TagParser.parseCompoundFully("{id:'minecraft:written_book',components:{'minecraft:written_book_content':{title:{raw:'Names'},author:'A',pages:[{raw:{selector:'@s'}},{raw:{selector:'@p'}},{raw:{text:'hi',extra:[{selector:'@s'}]}}]}}}")).getOrThrow();
-        var opBook = custom.copy();
+            net.minecraft.nbt.TagParser.parseCompoundFully("{id:'minecraft:written_book',components:{" +
+            "'minecraft:written_book_content':{title:{raw:'Names'},author:'A',pages:[" +
+            "{raw:{selector:'@s'}},{raw:{selector:'@p'}},{raw:{text:'hi',extra:[{selector:'@s'}]}}," +
+            "{raw:{nbt:'SelectedItem.id',entity:'@s'}},{raw:{score:{name:'@s',objective:'missing'}}}," +
+            "{raw:{selector:'@a',extra:['!']}},{raw:{nbt:'Pos[0]',entity:'@p',extra:['!']}}]}}}")).getOrThrow();
         var second = custom.copy();
         player.setItemInHand(InteractionHand.MAIN_HAND, custom);
         item("before", custom);
         custom.use(world, player, InteractionHand.MAIN_HAND);
         item("after", custom);
-        world.getServer().getPlayerList().op(new net.minecraft.server.players.NameAndId(other.getGameProfile()));
-        other.setItemInHand(InteractionHand.MAIN_HAND, opBook);
-        opBook.use(world, other, InteractionHand.MAIN_HAND);
-        item("op", opBook);
+        // The game test server's default operator has level zero.
+        for (var permissions : List.of(LevelBasedPermissionSet.MODERATOR,
+                LevelBasedPermissionSet.GAMEMASTER, LevelBasedPermissionSet.OWNER)) {
+            world.getServer().getPlayerList().getOps().add(
+                new ServerOpListEntry(new NameAndId(other.getGameProfile()), permissions, false));
+            var opBook = second.copy();
+            other.setItemInHand(InteractionHand.MAIN_HAND, opBook);
+            opBook.use(world, other, InteractionHand.MAIN_HAND);
+            item("op" + permissions.level().id(), opBook);
+        }
         player.setItemInHand(InteractionHand.MAIN_HAND, stack);
         world.setBlockAndUpdate(pos, Blocks.LECTERN.defaultBlockState());
         LecternBlock.tryPlaceBook(player, world, pos, world.getBlockState(pos), second);
@@ -227,12 +301,28 @@ public final class WritingProbe {
         out.println("resolved\t" + world.getBlockEntity(pos).saveWithoutMetadata(world.registryAccess()));
         out.println("visible\t" + world.getBlockEntity(pos).getUpdateTag(world.registryAccess()));
         world.setBlockAndUpdate(pos.offset(4, 0, 0), Blocks.CHEST.defaultBlockState());
-        String components = "{allow_op_features:1b,front_text:{messages:[" +
-            "{nbt:'id',block:'~4 ~ ~'},{nbt:'x',block:'4 140 0'}," +
-            "{nbt:'SelectedItem.id',entity:'@p'},{nbt:'other',storage:'minecraft:none'}]}}";
-        world.getServer().getCommands().performPrefixedCommand(world.getServer().createCommandSourceStack(),
-            "setblock 0 140 0 oak_sign" + components);
-        out.println("nbt\t" + components + "\t" + world.getBlockEntity(pos).saveWithoutMetadata(world.registryAccess()));
+        text("nbt", "{nbt:'id',block:'~4 ~ ~'},{nbt:'x',block:'4 140 0'}," +
+            "{nbt:'SelectedItem.id',entity:'@p'},{nbt:'other',storage:'minecraft:none'}");
+        text("nbt", "{selector:'Author'},{selector:'00000000-0000-0000-0000-000000000002'}," +
+            "{selector:'@a',extra:['!']},{nbt:'id',block:'~4 ~ ~',extra:['!']}");
+        text("nbt", "{nbt:'Pos[0]',entity:'@p'},{nbt:'Pos[1]',entity:'@p'}," +
+            "{nbt:'Pos',entity:'@p'},{nbt:'SelectedItem.id',entity:'@p',interpret:true}");
+        text("nbt", "{nbt:'SelectedItem.components.\"minecraft:written_book_content\".pages[0].raw',entity:'@p',interpret:true}," +
+            "{nbt:'SelectedItem.components.\"minecraft:written_book_content\".pages[0].raw',entity:'@p'}," +
+            "{nbt:'SelectedItem.components.\"minecraft:written_book_content\".resolved',entity:'@p'}," +
+            "{nbt:'SelectedItem.components.\"minecraft:written_book_content\".title',entity:'@p'}");
+        text("nbt", "{nbt:'Pos[2]',entity:'@a',extra:['.']},{selector:'@a',separator:' and ',extra:['!']}," +
+            "{nbt:'Pos[2]',entity:'Reader'},{nbt:'Pos[2]',entity:'00000000-0000-0000-0000-000000000001'}");
+        var sample = ItemStack.CODEC.parse(world.registryAccess().createSerializationContext(NbtOps.INSTANCE),
+            net.minecraft.nbt.TagParser.parseCompoundFully("{id:'minecraft:stone',components:{'minecraft:custom_data':{" +
+                "literal:'{selector:\"@p\"}',name:{selector:'@p'},numbers:[1b,2s,3L,4.5f]," +
+                "bytes:[B;1b,2b],ints:[I;1,2],longs:[L;1L,2L],pair:{z:2,a:1}," +
+                "nested:['hi',{selector:'@p'},'!'],json:'{\"selector\":\"@p\"}'}}}")).getOrThrow();
+        item("sample", sample);
+        player.setItemInHand(InteractionHand.MAIN_HAND, sample);
+        customData(true, "literal", "name", "json", "nested");
+        customData(false, "numbers", "bytes", "ints", "longs");
+        customData(false, "pair", "name", "literal", "nested");
         for (int value : new int[] {0, 4, 8, 12}) {
             world.getServer().getCommands().performPrefixedCommand(world.getServer().createCommandSourceStack(),
                 "setblock 0 140 0 oak_sign[rotation=" + value + "]");
@@ -250,6 +340,14 @@ public final class WritingProbe {
                 var state = world.getBlockState(pos);
                 player.setPos(0.5, 140, 2.5);
                 sign = (SignBlockEntity) world.getBlockEntity(pos);
+                if (!wax) {
+                    var dye = new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.parse("red_dye")));
+                    player.setItemInHand(InteractionHand.MAIN_HAND, dye);
+                    player.gameMode.useItemOn(player, world, dye, InteractionHand.MAIN_HAND, hit);
+                    out.println("dye\t" + enabled + "\t" + dye.getCount() + "\t" + world.getBlockState(pos.offset(4,0,0))
+                        + "\t" + sign.saveWithoutMetadata(world.registryAccess()));
+                    world.setBlockAndUpdate(pos.offset(4,0,0), Blocks.AIR.defaultBlockState());
+                }
                 state.useWithoutItem(world, player, hit);
                 out.println("command\t" + enabled + "\t" + wax + "\t" + world.getBlockState(pos.offset(4,0,0)));
             }
