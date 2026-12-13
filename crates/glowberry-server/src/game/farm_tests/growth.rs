@@ -2,6 +2,9 @@
 
 use std::fmt::Write;
 
+use glowberry_data::{SyncedRegistry, packets::play::clientbound};
+use glowberry_protocol::{codec::Reader, packets::play::MovePlayer};
+
 use super::*;
 
 #[test]
@@ -16,6 +19,16 @@ fn matches_vanilla_growth_trace() {
     for case in lines {
         let f: Vec<_> = case.split_whitespace().collect();
         match f[0] {
+            "landing" => assert_eq!(
+                landing(f[1], state(f[2]), state(f[3]), f[4].parse().unwrap()),
+                (
+                    f[5].parse().unwrap(),
+                    f[6],
+                    f[7].parse().unwrap(),
+                    state(f[8])
+                ),
+                "{case}"
+            ),
             "contact" => contact(&mut game, &f, case),
             "tick" | "meal" | "pick" => sample(&mut game, &f, case),
             "loot" => loot(&mut game, &f, case),
@@ -104,7 +117,7 @@ fn contact(game: &mut Game, f: &[&str], case: &str) {
     let mob = game.entities.mob_mut(slot);
     let health = mob.health;
     // The probe moves the pig directly, including distances below the
-    // threshold at which the movement integrator zeros a small velocity.
+    // threshold at which the movement integrator zeroes a small velocity.
     mob.pos[0] += number(2);
     assert!((mob.pos[0] - start[0] - number(3)).abs() < 1e-8);
     game.tick_mob_contact(slot, start);
@@ -121,6 +134,106 @@ fn contact(game: &mut Game, f: &[&str], case: &str) {
         );
     }
     game.entities.remove_where(|_, at| at == slot);
+}
+
+fn landing(
+    kind: &str,
+    soil: BlockState,
+    cover: BlockState,
+    speed: f64,
+) -> (f64, &'static str, f32, BlockState) {
+    let (_dir, mut game) = farm();
+    let ground = BlockPos::new(8, 79, 8);
+    game.world.set_block(ground, soil);
+    game.world.set_block(P, cover);
+    let start = [8.5, 90.0, 8.5];
+    join_probe(&mut game, start);
+    let (out, mut packets) = crate::net::play_channel();
+    game.players[0].out = out;
+    let (id, height, damage) = match kind {
+        "player" => {
+            let player = &mut game.players[0];
+            player.game_mode = GameMode::Survival;
+            player.spawn_protection = 0;
+            player.awaiting_teleport = None;
+            player.last_tick_position = start;
+            let health = player.vitals.health;
+            let floor = if soil == block::DIRT { 80.0 } else { 79.9375 };
+            let mut dy = speed;
+            for _ in 0..40 {
+                let y = (game.players[0].position[1] + dy).max(floor);
+                game.move_player(
+                    0,
+                    MovePlayer {
+                        position: Some([8.5, y, 8.5]),
+                        rotation: None,
+                        on_ground: y == floor,
+                    },
+                );
+                game.tick_player_use(0);
+                game.tick_player_contact(0);
+                if game.players[0].on_ground {
+                    break;
+                }
+                dy = (dy - 0.08) * 0.98;
+            }
+            let player = &game.players[0];
+            assert!(player.on_ground);
+            (
+                player.entity_id,
+                player.position[1],
+                health - player.vitals.health,
+            )
+        }
+        "pig" => {
+            let slot = game
+                .summon("minecraft:pig", start, Compound::new().with("NoAI", true))
+                .unwrap();
+            let mob = game.entities.mob_mut(slot);
+            game.players[0].tracking.insert(mob.id);
+            let health = mob.health;
+            mob.vel[1] = speed;
+            for _ in 0..40 {
+                game.tick_entities();
+                if game.entities.mob(slot).on_ground {
+                    break;
+                }
+            }
+            let mob = game.entities.mob(slot);
+            assert!(mob.on_ground);
+            (mob.id, mob.pos[1], health - mob.health)
+        }
+        _ => panic!("unknown subject {kind}"),
+    };
+    let types = SyncedRegistry::get("minecraft:damage_type").unwrap();
+    let mut source = None;
+    while let Ok(body) = packets.try_recv() {
+        let mut packet = Reader::new(&body);
+        if packet.varint().unwrap() == clientbound::DAMAGE_EVENT && packet.varint().unwrap() == id {
+            let name = types.entries[packet.varint().unwrap() as usize];
+            assert!(source.replace(name).is_none());
+        }
+    }
+    (
+        height,
+        source.unwrap_or("none"),
+        damage,
+        game.world.block(ground),
+    )
+}
+
+#[test]
+fn a_bush_breaks_the_fall_but_the_last_move_can_still_trample_farmland() {
+    let bush = block::SWEET_BERRY_BUSH.with(AGE, 3).unwrap();
+    for kind in ["player", "pig"] {
+        for (speed, y, soil) in [(0.0, 79.9375, block::FARMLAND), (-1.6, 80.0, block::DIRT)] {
+            assert_eq!(
+                landing(kind, block::FARMLAND, bush, speed),
+                (y, "none", 0.0, soil),
+                "{kind} at {speed}"
+            );
+        }
+    }
 }
 
 #[test]

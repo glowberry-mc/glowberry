@@ -141,6 +141,10 @@ impl ChangeLog {
 pub trait Terrain {
     fn block(&self, pos: BlockPos) -> BlockState;
 
+    fn in_berry_bush(&self, _bounds: Aabb) -> bool {
+        false
+    }
+
     fn is_loaded(&self, _pos: ChunkPos) -> bool {
         true
     }
@@ -177,6 +181,10 @@ pub trait Terrain {
 impl Terrain for crate::world::World {
     fn block(&self, pos: BlockPos) -> BlockState {
         crate::world::World::block(self, pos)
+    }
+
+    fn in_berry_bush(&self, bounds: Aabb) -> bool {
+        crate::world::World::in_berry_bush(self, bounds)
     }
 
     fn is_loaded(&self, pos: ChunkPos) -> bool {

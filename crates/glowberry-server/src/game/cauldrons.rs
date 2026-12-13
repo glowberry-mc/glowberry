@@ -18,7 +18,7 @@ use crate::{
     enchantments::damage_tag,
     entity::{Slot, mob::block_at, physics},
     vitals::DamageKind,
-    world::chunk::ChunkPos,
+    world::{World, chunk::ChunkPos},
 };
 use smallvec::SmallVec;
 
@@ -42,7 +42,11 @@ impl BlockContact {
     }
 }
 
-impl Game {
+impl World {
+    pub(crate) fn in_berry_bush(&self, bounds: Aabb) -> bool {
+        self.block_contact(bounds, false).bush
+    }
+
     fn block_contact(&self, bounds: Aabb, burning: bool) -> BlockContact {
         let mut contact = BlockContact::default();
         self.scan_block_contact(bounds, burning, &mut contact, |shape| {
@@ -67,9 +71,9 @@ impl Game {
             for z in min[2]..=max[2] {
                 for x in min[0]..=max[0] {
                     let pos = BlockPos::new(x, y, z);
-                    let state = self.world.block(pos);
+                    let state = self.block(pos);
                     let Some(effect) = self
-                        .rules
+                        .block_rules
                         .behaviour(state)
                         .interior_effect
                         .and_then(|effect| effect(state))
@@ -137,7 +141,9 @@ impl Game {
         }
         contact
     }
+}
 
+impl Game {
     fn use_cauldron_water(&mut self, contact: BlockContact, player: Option<usize>) {
         for (at, lower) in contact.water {
             if player.is_some_and(|index| self.spawn_protects(index, at)) {
@@ -173,7 +179,7 @@ impl Game {
         }
         let burning = player.projectile_fire > 0;
         let pos = player.position;
-        let contact = self.block_contact(player.hitbox(), burning);
+        let contact = self.world.block_contact(player.hitbox(), burning);
         let invulnerable = player.game_mode.is_invulnerable();
         // The client already slowed its movement before reporting its position.
         if contact.bush {
@@ -205,7 +211,7 @@ impl Game {
         }
         let (pos, silent) = (mob.pos, mob.flags.silent());
         let category = if mob.ty.hostile.is_some() { 5 } else { 6 };
-        let contact = self.block_contact(mob.bbox(), mob.fire > 0);
+        let contact = self.world.block_contact(mob.bbox(), mob.fire > 0);
         let fire_immune = mob.ty.hooks.fire_immune;
         if contact.bush {
             self.entities.mob_mut(slot).touch_bush();
@@ -248,9 +254,9 @@ impl Game {
         let burning = arrow.fire > 0;
         let pos = arrow.pos;
         let contact = if burning {
-            self.swept_block_contact(arrow.hitbox(), before, pos)
+            self.world.swept_block_contact(arrow.hitbox(), before, pos)
         } else {
-            self.block_contact(arrow.hitbox(), false)
+            self.world.block_contact(arrow.hitbox(), false)
         };
         let fire = if !contact.water.is_empty() {
             self.use_cauldron_water(contact, None);
@@ -327,7 +333,7 @@ impl Game {
         fireproof: impl FnOnce(&Self) -> bool,
     ) -> (i16, Option<(&'static str, f32)>) {
         let burning = fire > 0;
-        let contact = self.block_contact(bounds, burning);
+        let contact = self.world.block_contact(bounds, burning);
         if !contact.water.is_empty() {
             self.use_cauldron_water(contact, None);
             self.cauldron_extinguish_sound(pos, 6);
