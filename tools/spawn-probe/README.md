@@ -161,7 +161,9 @@ nests in generated birches and records a worker leaving a south-facing
 nest. It repeats the exit with glass in front, at night and in rain.
 It also records the effects of harvesting over lit campfires at six depths
 with three kinds of cover, using dispensers and breaking both kinds of
-hive with and without Silk Touch.
+hive with and without Silk Touch. For bottle dispensers it checks slot
+order and stacking with one, fifteen or sixteen honey bottles already in
+the dispenser.
 
 ```sh
 work="$(mktemp -d)"

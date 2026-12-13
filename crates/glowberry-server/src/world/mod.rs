@@ -228,6 +228,7 @@ pub enum InventoryTick {
     Campfire([glowberry_protocol::item::ItemStack; 4]),
     Brewing,
     Hopper(HopperTick),
+    Hive,
     Idle,
 }
 
@@ -331,7 +332,7 @@ pub struct World {
     #[cfg(not(target_arch = "wasm32"))]
     dir: PathBuf,
     chunks: Chunks,
-    /// Furnaces, brewing stands and hoppers tick together in the order they joined the level.
+    /// Furnaces, brewing stands, hoppers and occupied hives share insertion order.
     inventory_tickers: Vec<BlockPos>,
     ticking_inventories: bool,
     inventories_pending: bool,
@@ -1021,9 +1022,9 @@ impl World {
                             ticks.activate(self.time);
                             self.ticking.insert(pos);
                         }
-                        let mut saved_cooldown = false;
+                        let mut running_clock = false;
                         for entry in &mut chunk.block_entities {
-                            if entry.data.ticks_inventory() {
+                            if entry.data.ticks_in_order() {
                                 self.inventory_tickers.push(entry.pos.world_pos(pos));
                             }
                             if let Some(storage) = entry.as_storage_mut()
@@ -1032,12 +1033,15 @@ impl World {
                                 storage
                                     .last_transfer_tick
                                     .set((self.time as u16).wrapping_sub(2));
-                                saved_cooldown |=
+                                running_clock |=
                                     storage.activate_cooldown(self.time.saturating_sub(1));
+                            } else if let BlockEntityData::Hive(hive) = &mut entry.data {
+                                hive.activate(self.hive_clock());
+                                running_clock |= !hive.occupants().is_empty();
                             }
                         }
-                        chunk.saved_hopper_cooldowns_at =
-                            saved_cooldown.then(|| self.time.saturating_sub(1));
+                        chunk.saved_block_clocks_at =
+                            running_clock.then(|| self.time.saturating_sub(1));
                         let [has_hopper, has_daylight, has_portal] = chunk.has_any_blocks([
                             block::HOPPER.block(),
                             block::DAYLIGHT_DETECTOR.block(),
@@ -1630,10 +1634,11 @@ impl World {
                 }
                 if removed
                     .as_ref()
-                    .is_some_and(BlockEntityData::ticks_inventory)
+                    .is_some_and(BlockEntityData::ticks_in_order)
                     || (old.block().data().block_entity_type().is_some()
                         && (old.block() == block::HOPPER.block()
                             || glowberry_data::tags::block::CAMPFIRES.contains(old.block().0)
+                            || glowberry_data::tags::block::BEEHIVES.contains(old.block().0)
                             || FurnaceKind::from_id(old.block().name()).is_some()))
                 {
                     self.remove_inventory_ticker(pos);
@@ -1725,8 +1730,11 @@ impl World {
         let Some(local) = crate::block_entity::LocalPos::from_block(pos) else {
             return;
         };
+        if let BlockEntityData::Hive(hive) = &mut data {
+            hive.activate(self.hive_clock());
+        }
         if let Some(chunk) = self.chunks.get_mut(&ChunkPos::of_block(pos)) {
-            if data.ticks_inventory() && !self.inventory_tickers.contains(&pos) {
+            if data.ticks_in_order() && !self.inventory_tickers.contains(&pos) {
                 self.inventory_tickers.push(pos);
             }
             if let BlockEntityData::Storage(storage) = &mut data
@@ -1778,26 +1786,18 @@ impl World {
         let at = ChunkPos::of_block(pos);
         self.chunks.get(&at)?.block_entity(local)?;
         self.sign_editors.remove(&pos);
-        self.chunks.get_mut(&at)?.remove_block_entity(local)
+        let mut data = self.chunks.get_mut(&at)?.remove_block_entity(local)?;
+        if let BlockEntityData::Hive(hive) = &mut data {
+            hive.freeze(self.hive_clock());
+        }
+        Some(data)
     }
 
-    /// Read existing block entities in place. No index or mutable borrow for
-    /// empty hives, even while a save is copying the world.
-    pub(crate) fn occupied_hives(&self) -> impl Iterator<Item = BlockPos> + '_ {
-        self.chunks.keys().flat_map(|at| {
-            self.chunks.get(&at).into_iter().flat_map(move |chunk| {
-                chunk.block_entities.iter().filter_map(move |entry| {
-                    let BlockEntityData::Unmodelled(data) = &entry.data else {
-                        return None;
-                    };
-                    if data.str("id") != Some("minecraft:beehive") || data.list("bees")?.is_empty()
-                    {
-                        return None;
-                    }
-                    Some(entry.pos.world_pos(at))
-                })
-            })
-        })
+    /// Entry and eviction before the block entity phase use the previous
+    /// tick's clock. A bee entering this tick counts it as its first.
+    pub(crate) fn hive_clock(&self) -> i64 {
+        self.time
+            .saturating_sub(i64::from(self.inventories_pending))
     }
 
     /// The loaded monster spawners, dropping any that were broken or whose
@@ -1909,6 +1909,13 @@ impl World {
             }
             BlockEntityData::Storage(stand) if stand.kind == StorageKind::BrewingStand => {
                 return Some(InventoryTick::Brewing);
+            }
+            BlockEntityData::Hive(hive) => {
+                return Some(if hive.ready_at()? <= self.hive_clock() {
+                    InventoryTick::Hive
+                } else {
+                    InventoryTick::Idle
+                });
             }
             BlockEntityData::Storage(hopper) if hopper.kind == StorageKind::Hopper => hopper,
             _ => return None,

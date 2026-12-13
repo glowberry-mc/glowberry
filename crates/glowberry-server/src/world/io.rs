@@ -1552,13 +1552,13 @@ fn read(
         if let Some(ticks) = &mut chunk.ticks {
             ticks.freeze_at(entry.time);
         }
-        for storage in chunk
-            .block_entities
-            .iter_mut()
-            .filter_map(|entry| entry.as_storage_mut())
-        {
-            if storage.kind == crate::block_entity::StorageKind::Hopper {
+        for block in &mut chunk.block_entities {
+            if let Some(storage) = block.as_storage_mut()
+                && storage.kind == crate::block_entity::StorageKind::Hopper
+            {
                 storage.freeze_cooldown(entry.time);
+            } else if let crate::block_entity::BlockEntityData::Hive(hive) = &mut block.data {
+                hive.freeze(entry.time);
             }
         }
         // The queued write hasn't landed on disk yet, so keep full chunks

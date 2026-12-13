@@ -5,7 +5,7 @@ use super::*;
 use crate::block::DirectionExt;
 use crate::{
     block::{BlockWorld, flags, relative},
-    block_entity::BlockEntityData,
+    block_entity::{BlockEntityData, Hive},
 };
 use glowberry_data::property::{Direction, FACING, HONEY_LEVEL};
 use glowberry_nbt::{Compound, Tag};
@@ -21,11 +21,10 @@ pub(in crate::game) fn hive_data(pos: BlockPos) -> Compound {
 }
 
 pub(super) fn occupants(world: &World, pos: BlockPos) -> &[Tag] {
-    world
-        .block_entity(pos)
-        .and_then(|be| be.metadata())
-        .and_then(|data| data.list("bees"))
-        .unwrap_or_default()
+    match world.block_entity(pos).map(|be| &be.data) {
+        Some(BlockEntityData::Hive(hive)) => hive.occupants(),
+        _ => &[],
+    }
 }
 
 fn flight_blocked(world: &World, pos: BlockPos, hive: BlockState) -> bool {
@@ -43,12 +42,6 @@ enum Exit {
     Normal,
     Harvest(usize),
     Smoked,
-}
-
-fn ready(tag: &Tag) -> bool {
-    tag.as_compound().is_some_and(|entry| {
-        entry.int("ticks_in_hive").unwrap_or(0) > entry.int("min_ticks_in_hive").unwrap_or(600)
-    })
 }
 
 impl Game {
@@ -92,16 +85,17 @@ impl Game {
             .with("entity_data", entity)
             .with("min_ticks_in_hive", if nectar { 2400 } else { 600 })
             .with("ticks_in_hive", 0);
-        if self.world.block_entity(pos).is_none() {
-            self.world
-                .set_block_entity(pos, BlockEntityData::Unmodelled(Box::new(hive_data(pos))));
-        }
-        let Some(be) = self.world.block_entity_mut(pos) else {
-            return false;
+        // Taking the hive settles the other occupants at the same clock
+        // as the newcomer. Reinstalling it also schedules a first arrival.
+        let mut hive = match self.world.remove_block_entity(pos) {
+            Some(BlockEntityData::Hive(hive)) => hive,
+            None => Box::new(Hive::new(hive_data(pos))),
+            Some(other) => {
+                self.world.set_block_entity(pos, other);
+                return false;
+            }
         };
-        let BlockEntityData::Unmodelled(data) = &mut be.data else {
-            return false;
-        };
+        let data = &mut hive.data;
         let mut list = match data.remove("bees") {
             Some(Tag::List(items)) => items.into_vec(),
             _ => Vec::new(),
@@ -113,6 +107,8 @@ impl Game {
         {
             data.insert("flower_pos", bee::coordinates(flower));
         }
+        self.world
+            .set_block_entity(pos, BlockEntityData::Hive(hive));
         mob.death_ticks = 20;
         self.hive_sound(pos, "minecraft:block.beehive.enter");
         true
@@ -125,63 +121,38 @@ impl Game {
         self.apply_effects(effects);
     }
 
-    pub(in crate::game) fn tick_hives(&mut self) {
-        let stay = shelter(&self.world);
-        let mut positions: SmallVec<[_; 8]> = self.world.occupied_hives().collect();
-        positions.sort_unstable_by_key(|pos| pos.packed());
-        for pos in positions {
-            let hive = self.world.block(pos);
-            if !is_hive(hive) {
-                continue;
-            }
-            // Test every clock before advancing any of them. Neighbours in
-            // the list can be exactly one tick apart.
-            if !stay
-                && occupants(&self.world, pos).iter().any(ready)
-                && !flight_blocked(&self.world, pos, hive)
-            {
-                self.release_bees(pos, Exit::Normal);
-            }
-            let Some(be) = self.world.block_entity_mut(pos) else {
-                continue;
-            };
-            let BlockEntityData::Unmodelled(data) = &mut be.data else {
-                continue;
-            };
-            if let Some(Tag::List(bees)) = data.get_mut("bees") {
-                for entry in bees.iter_mut().filter_map(Tag::as_compound_mut) {
-                    if let Some(Tag::Int(elapsed)) = entry.get_mut("ticks_in_hive") {
-                        *elapsed = elapsed.saturating_add(1);
-                    } else {
-                        entry.insert("ticks_in_hive", 1);
-                    }
-                }
-            }
+    pub(in crate::game) fn tick_hive(&mut self, pos: BlockPos) {
+        let hive = self.world.block(pos);
+        if is_hive(hive) && !shelter(&self.world) && !flight_blocked(&self.world, pos, hive) {
+            self.release_bees(pos, Exit::Normal);
         }
     }
 
     fn release_bees(&mut self, pos: BlockPos, exit: Exit) {
         let hive = self.world.block(pos);
+        let now = self.world.hive_clock();
         let Some(be) = self.world.block_entity_mut(pos) else {
             return;
         };
-        let BlockEntityData::Unmodelled(data) = &mut be.data else {
+        let BlockEntityData::Hive(residents) = &mut be.data else {
             return;
         };
-        let flower = data.get("flower_pos").and_then(bee::position);
-        let Some(Tag::List(list)) = data.get_mut("bees") else {
+        residents.freeze(now);
+        let flower = residents.data.get("flower_pos").and_then(bee::position);
+        let Some(Tag::List(list)) = residents.data.get_mut("bees") else {
             return;
         };
         let mut pending = std::mem::take(list).into_vec();
         pending.retain(|tag| {
-            (matches!(exit, Exit::Normal) && !ready(tag))
+            (matches!(exit, Exit::Normal) && Hive::remaining(tag).is_none_or(|delay| delay > 0))
                 || !self.release_bee(pos, hive, flower, tag, &exit)
         });
         if let Some(be) = self.world.block_entity_mut(pos)
-            && let BlockEntityData::Unmodelled(data) = &mut be.data
-            && let Some(Tag::List(list)) = data.get_mut("bees")
+            && let BlockEntityData::Hive(residents) = &mut be.data
+            && let Some(Tag::List(list)) = residents.data.get_mut("bees")
         {
             *list = pending.into_boxed_slice();
+            residents.activate(now);
         }
     }
 

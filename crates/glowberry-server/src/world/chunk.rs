@@ -223,8 +223,8 @@ pub struct Chunk {
     /// The save under way has yet to copy this chunk, which is still as the
     /// save's tick left it (see `chunks.rs`).
     pub(super) awaits_save: bool,
-    /// The last save needs another write if it stored a running hopper cooldown.
-    pub(super) saved_hopper_cooldowns_at: Option<i64>,
+    /// The last save needs another write if it stored a running hopper or hive clock.
+    pub(super) saved_block_clocks_at: Option<i64>,
 }
 
 impl Chunk {
@@ -253,7 +253,7 @@ impl Chunk {
             generation: None,
             dirty: false,
             awaits_save: false,
-            saved_hopper_cooldowns_at: None,
+            saved_block_clocks_at: None,
         }
     }
 
@@ -348,7 +348,7 @@ impl Chunk {
             generation,
             dirty: true,
             awaits_save: false,
-            saved_hopper_cooldowns_at: None,
+            saved_block_clocks_at: None,
         }
     }
 
@@ -379,7 +379,7 @@ impl Chunk {
             + self.ticks.as_ref().map_or(0, |ticks| ticks.heap_bytes())
     }
 
-    /// Whether blocks, light, pending tick delays or running hopper cooldowns
+    /// Whether blocks, light, pending tick delays or running block entity clocks
     /// changed since the last save.
     pub fn is_unsaved(&self, time: i64) -> bool {
         self.dirty
@@ -388,10 +388,10 @@ impl Chunk {
                 .ticks
                 .as_deref()
                 .is_some_and(|ticks| ticks.has_elapsed(time))
-            || self.hopper_cooldowns_changed(time)
+            || self.block_clocks_changed(time)
     }
 
-    /// Whether blocks, light, pending tick delays or running hopper cooldowns
+    /// Whether blocks, light, pending tick delays or running block entity clocks
     /// changed since the last save, clearing them against `time`.
     pub fn needs_saving(&mut self, time: i64) -> bool {
         let light = self.light.take_unsaved();
@@ -400,24 +400,28 @@ impl Chunk {
             .as_deref_mut()
             .is_some_and(|ticks| ticks.take_elapsed(time));
         let changed =
-            std::mem::take(&mut self.dirty) | light | ticks | self.hopper_cooldowns_changed(time);
+            std::mem::take(&mut self.dirty) | light | ticks | self.block_clocks_changed(time);
         if changed {
             // A deadline stays fixed as the clock advances. Only chunks whose
-            // last write included a running cooldown need saving again for it.
-            self.saved_hopper_cooldowns_at = self
+            // last write included a running clock need saving again for it.
+            self.saved_block_clocks_at = self
                 .block_entities
                 .iter()
-                .filter_map(BlockEntity::as_storage)
-                .any(|store| {
-                    store.kind == block_entity::StorageKind::Hopper && store.cooldown_running(time)
+                .any(|entry| match &entry.data {
+                    BlockEntityData::Storage(store) => {
+                        store.kind == block_entity::StorageKind::Hopper
+                            && store.cooldown_running(time)
+                    }
+                    BlockEntityData::Hive(hive) => !hive.occupants().is_empty(),
+                    _ => false,
                 })
                 .then_some(time);
         }
         changed
     }
 
-    fn hopper_cooldowns_changed(&self, time: i64) -> bool {
-        self.saved_hopper_cooldowns_at
+    fn block_clocks_changed(&self, time: i64) -> bool {
+        self.saved_block_clocks_at
             .is_some_and(|saved| saved != time)
     }
 

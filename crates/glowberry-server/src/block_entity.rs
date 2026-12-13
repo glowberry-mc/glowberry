@@ -24,6 +24,8 @@ use crate::world::chunk::{ChunkPos, HEIGHT, MIN_Y};
 pub mod brewing;
 pub mod campfire;
 pub mod furnace;
+mod hive;
+pub use hive::Hive;
 pub mod writing;
 pub use writing::{Lectern, Sign};
 pub mod transfer;
@@ -499,6 +501,7 @@ pub enum BlockEntityData {
     Storage(StorageBlockEntity),
     Furnace(Box<Furnace>),
     Campfire(Box<campfire::Campfire>),
+    Hive(Box<Hive>),
     /// A comparator's output level, which vanilla keeps beside the block.
     Comparator(u8),
     Moving(MovingBlock),
@@ -510,7 +513,7 @@ pub enum BlockEntityData {
 }
 
 impl BlockEntityData {
-    pub fn ticks_inventory(&self) -> bool {
+    pub fn ticks_in_order(&self) -> bool {
         matches!(
             self,
             Self::Furnace(_)
@@ -519,7 +522,7 @@ impl BlockEntityData {
                     kind: StorageKind::Hopper | StorageKind::BrewingStand,
                     ..
                 })
-        )
+        ) || matches!(self, Self::Hive(hive) if !hive.occupants().is_empty())
     }
 
     pub fn from_nbt(nbt: Box<Compound>) -> Self {
@@ -532,6 +535,8 @@ impl BlockEntityData {
             Self::Sign(Box::new(Sign::load(*nbt)))
         } else if id == campfire::ID {
             Self::Campfire(Box::new(campfire::Campfire::load(*nbt)))
+        } else if id == "minecraft:beehive" {
+            Self::Hive(Box::new(Hive::new(*nbt)))
         } else if id == "minecraft:lectern" {
             Self::Lectern(Box::new(Lectern::load(*nbt)))
         } else if id == COMPARATOR_ID {
@@ -557,6 +562,7 @@ impl BlockEntity {
         match &self.data {
             BlockEntityData::Storage(storage) => storage.extra.as_deref(),
             BlockEntityData::Furnace(furnace) => Some(&furnace.extra),
+            BlockEntityData::Hive(hive) => Some(&hive.data),
             BlockEntityData::Unmodelled(nbt) => Some(nbt),
             _ => None,
         }
@@ -751,6 +757,7 @@ impl BlockEntityData {
             Self::Sign(sign) => sign.save(base(sign.id())),
             Self::Lectern(desk) => desk.save(base("minecraft:lectern")),
             Self::EndPortal => base("minecraft:end_portal"),
+            Self::Hive(hive) => hive.snapshot(time),
             Self::Unmodelled(nbt) => (**nbt).clone(),
         }
     }
@@ -795,6 +802,9 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
                 .map(|id| id as i32),
             BlockEntityData::Lectern(_) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of("minecraft:lectern"))
+                .map(|id| id as i32),
+            BlockEntityData::Hive(_) => StaticRegistry::get("minecraft:block_entity_type")
+                .and_then(|r| r.id_of("minecraft:beehive"))
                 .map(|id| id as i32),
             BlockEntityData::EndPortal => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of("minecraft:end_portal"))

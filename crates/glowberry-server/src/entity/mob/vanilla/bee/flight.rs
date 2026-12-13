@@ -1,0 +1,94 @@
+//! A bee fits in one air cell. Diagonals need both adjoining
+//! cells clear so a turn cannot cut through the frame of an opening.
+
+use super::{Mob, Rng, Terrain, block_at, home};
+use crate::block::{DirectionExt, relative};
+use crate::entity::mob::navigation::{Destinations, Edges, Navigation, View};
+use glowberry_data::{block, tags};
+use glowberry_protocol::packets::block::{BlockPos, DIRECTIONS_3D};
+use smallvec::smallvec;
+
+pub(super) struct Air;
+
+fn open(view: &View<'_>, at: BlockPos) -> bool {
+    if !view.loaded(at) {
+        return false;
+    }
+    let state = view.terrain.block(at);
+    state != block::VOID_AIR
+        && state.data().collision.boxes().is_empty()
+        && state.data().fluid.is_empty()
+        && !tags::block::FIRE.contains(state.block().0)
+}
+
+impl Navigation for Air {
+    fn can_plan(&self, _: &dyn Terrain, _: &Mob) -> bool {
+        true
+    }
+
+    fn start(&self, view: &mut View<'_>, mob: &Mob) -> Option<BlockPos> {
+        let origin = block_at(mob.pos);
+        view.loaded(origin).then_some(origin)
+    }
+
+    fn project(&self, view: &mut View<'_>, target: BlockPos) -> Option<BlockPos> {
+        open(view, target).then_some(target)
+    }
+
+    fn edges(&self, view: &mut View<'_>, _: &Mob, from: BlockPos) -> Edges {
+        let mut edges = Edges::new();
+        let mut free = [false; 6];
+        for (index, face) in DIRECTIONS_3D.into_iter().enumerate() {
+            let side = relative(from, face);
+            if !open(view, side) {
+                continue;
+            }
+            free[index] = true;
+            edges.push((side, 0.0));
+            for (&other, &clear) in DIRECTIONS_3D.iter().zip(&free[..index]) {
+                if clear && face.opposite() != other {
+                    let corner = relative(side, other);
+                    if open(view, corner) {
+                        edges.push((corner, 0.0));
+                    }
+                }
+            }
+        }
+        edges
+    }
+
+    fn waypoint(&self, _: &dyn Terrain, mob: &Mob, node: BlockPos) -> [f64; 3] {
+        let mut point = [node.x, node.y, node.z].map(|v| f64::from(v) + 0.5);
+        point[1] -= mob.dimensions()[1] * 0.5;
+        point
+    }
+
+    fn sample(&self, view: &mut View<'_>, mob: &Mob, rng: &mut Rng, _: bool) -> Destinations {
+        let start = block_at(mob.pos);
+        let mut centre = start;
+        if let Some(hive) = home(mob) {
+            // Bias distant excursions back towards the nest before losing
+            // it from memory. Look below the canopy when searching for flowers.
+            centre.x = start.x.clamp(hive.x - 8, hive.x + 8);
+            centre.z = start.z.clamp(hive.z - 8, hive.z + 8);
+            centre.y = start.y.clamp(hive.y - 8, hive.y);
+        }
+        // Stay close until the first flower search.
+        let radius = if mob.ticks < 60 { 2 } else { 6 };
+        for _ in 0..10 {
+            let at = BlockPos::new(
+                centre.x + rng.between(-radius, radius) as i32,
+                centre.y + rng.between(-3, 2) as i32,
+                centre.z + rng.between(-radius, radius) as i32,
+            );
+            if open(view, at) {
+                return smallvec![at];
+            }
+        }
+        Destinations::new()
+    }
+
+    fn step_height(&self) -> f64 {
+        0.0
+    }
+}

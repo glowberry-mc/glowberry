@@ -215,22 +215,13 @@ fn harvest(
         };
         let honey = row.result.clone();
         let sound = row.sound;
+        let rules = level.rules;
         let world = level.world_mut().unwrap();
+        let dispenser = Container::at(world, rules, pos).expect("dispenser inventory");
         take(world, pos, slot);
-        let storage = world
-            .block_entity_mut(pos)
-            .unwrap()
-            .as_storage_mut()
-            .unwrap();
-        let slots = storage.kind.slots();
-        let empty = if stack.count() == 1 {
-            Some(slot)
-        } else {
-            storage.items[..slots].iter().position(ItemStack::is_empty)
-        };
-        if let Some(index) = empty {
-            storage.items[index] = honey;
-        } else {
+        if stack.count() == 1 {
+            dispenser.set(world, slot, honey);
+        } else if dispenser.insert(world, facing, &honey, None) == 0 {
             level.effects.push(Effect::Dispense {
                 pos,
                 facing,

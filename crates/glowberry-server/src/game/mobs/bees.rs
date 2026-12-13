@@ -6,7 +6,7 @@ mod hive;
 mod tests;
 pub(in crate::game) use hive::hive_data;
 
-use super::{Game, Mob, Slot, StoredEntity, Target, distance_squared, hostile, nether};
+use super::{Game, Mob, Pursuit, Slot, StoredEntity, Target, distance_squared, hostile, nether};
 use crate::{
     block::{self, BlockWorld},
     entity::{
@@ -50,7 +50,7 @@ fn nearest(
     available: impl Fn(BlockPos) -> bool,
 ) -> Option<BlockPos> {
     let origin = block_at(from);
-    let mut best = f64::from(range * range);
+    let mut best = f64::INFINITY;
     let mut found = None;
     for x in (origin.x - range) >> 4..=(origin.x + range) >> 4 {
         for z in (origin.z - range) >> 4..=(origin.z + range) >> 4 {
@@ -59,6 +59,11 @@ fn nearest(
             };
             chunk.find_blocks(origin.y - range..=origin.y + range, matches, |dx, y, dz| {
                 let pos = BlockPos::new(x * 16 + dx as i32, y, z * 16 + dz as i32);
+                // A worker can spot a flower five blocks down and five
+                // across. The vertical bounds are already in find_blocks.
+                if (pos.x - origin.x).abs() > range || (pos.z - origin.z).abs() > range {
+                    return;
+                }
                 let distance = distance_squared(from, centre(pos));
                 if distance <= best && available(pos) {
                     best = distance;
@@ -70,13 +75,8 @@ fn nearest(
     found
 }
 
-fn approach(world: &World, mob: &mut Mob, mut to: [f64; 3], speed: f64) {
+fn approach(mob: &mut Mob, to: [f64; 3], speed: f64) {
     let [x, y, z] = mob.pos;
-    // Fly over an obstruction. The shared collision sweep clips the actual
-    // movement, including a block placed since the last navigation update.
-    if Ray::between([x, y + 0.25, z], to).hits_collision(world) {
-        to[1] = y + 1.0;
-    }
     let [dx, dy, dz] = [to[0] - x, to[1] - y, to[2] - z];
     let horizontal = dx.hypot(dz);
     if horizontal > 0.01 {
@@ -170,7 +170,7 @@ impl Game {
                 );
             }
         } else {
-            approach(&self.world, self.entities.mob_mut(slot), eyes, 1.4);
+            self.fly_to(slot, eyes, 1.4);
         }
         true
     }
@@ -178,6 +178,7 @@ impl Game {
     pub(super) fn fly_bee(&mut self, slot: Slot, target: Option<Target>) -> bool {
         let mob = self.entities.mob(slot);
         if mob.health <= 0.0 || mob.no_ai {
+            self.entities.mob_mut(slot).reset_navigation();
             return false;
         }
         let mut flight = Flight::of(mob);
@@ -209,7 +210,9 @@ impl Game {
             let mut to = target.feet;
             to[1] = target.eyes.unwrap_or(to[1]) + 0.1;
             if distance_squared(pos, to) > 1.0 {
-                approach(&self.world, self.entities.mob_mut(slot), to, 1.25);
+                self.fly_to(slot, to, 1.25);
+            } else {
+                self.entities.mob_mut(slot).reset_navigation();
             }
         } else if !stung
             && (nectar || hive::shelter(&self.world) || flight.elapsed > 3600)
@@ -238,41 +241,33 @@ impl Game {
         false
     }
 
+    fn fly_to(&mut self, slot: Slot, destination: [f64; 3], speed: f32) {
+        let mob = self.entities.mob_mut(slot);
+        if block_at(mob.pos) == block_at(destination) {
+            mob.reset_navigation();
+            approach(mob, destination, f64::from(speed));
+            return;
+        }
+        let target = Target {
+            feet: destination,
+            eyes: None,
+            pursuit: Some(Pursuit::Visit { speed, close: 0.0 }),
+        };
+        if let Some(step) = mob.navigate(
+            &self.world,
+            &mut self.pathfinder,
+            Some(&target),
+            &mut self.rng,
+        ) {
+            approach(mob, step.point, f64::from(speed));
+        }
+    }
+
     fn wander(&mut self, slot: Slot) {
         let mob = self.entities.mob_mut(slot);
-        // Pick a new heading in short bursts. Keep the first excursion
-        // close enough to see the flowers beside the nest.
-        let Some(elapsed) = mob.ticks.checked_sub(7) else {
-            return;
-        };
-        let phase = elapsed % 40;
-        if phase >= 10 {
-            return;
+        if let Some(step) = mob.navigate(&self.world, &mut self.pathfinder, None, &mut self.rng) {
+            approach(mob, step.point, 1.0);
         }
-        if phase == 0 {
-            mob.yaw = self.rng.between_f64(-180.0, 180.0) as f32;
-            mob.pitch = self.rng.between_f64(-20.0, 20.0) as f32;
-        }
-        let [x, y, z] = mob.pos;
-        let dy = if self
-            .world
-            .block(block_at([x, y - 1.0, z]))
-            .data()
-            .collision
-            .boxes()
-            .is_empty()
-        {
-            -f64::from(mob.pitch).to_radians().sin()
-        } else {
-            0.6
-        };
-        let yaw = f64::from(mob.yaw).to_radians();
-        approach(
-            &self.world,
-            mob,
-            [x - yaw.sin(), y + dy, z + yaw.cos()],
-            1.0,
-        );
     }
 
     fn return_home(&mut self, slot: Slot, flight: &mut Flight) -> bool {
@@ -284,7 +279,8 @@ impl Game {
                 && available(p)
         });
         if home.is_none() && flight.search_delay == 0 {
-            home = nearest(&self.world, mob.pos, 20, is_hive, available);
+            home = nearest(&self.world, mob.pos, 20, is_hive, available)
+                .filter(|&pos| distance_squared(mob.pos, centre(pos)) <= 20.0 * 20.0);
             flight.search_delay = 40;
         }
         bee::set_home(mob, home);
@@ -311,7 +307,7 @@ impl Game {
             self.wander(slot);
             return false;
         }
-        approach(&self.world, mob, destination, 1.0);
+        self.fly_to(slot, destination, 1.25);
         false
     }
 
@@ -334,6 +330,7 @@ impl Game {
             destination[1] += 0.5;
         }
         if distance_squared(mob.pos, destination) < 0.25 {
+            mob.reset_navigation();
             flight.stuck = 0;
             flight.progress = flight.progress.saturating_add(1);
             if flight.progress.is_multiple_of(60) && !mob.flags.silent() {
@@ -351,12 +348,14 @@ impl Game {
             let angle = f64::from(flight.progress) * 0.08;
             destination[0] += angle.sin() * 0.25;
             destination[2] += angle.cos() * 0.25;
+            approach(self.entities.mob_mut(slot), destination, 0.35);
         } else if flight.stalled(mob) {
+            mob.reset_navigation();
             bee::set_flower(mob, None);
             flight.progress = 0;
-            return;
+        } else {
+            self.fly_to(slot, destination, 1.25);
         }
-        approach(&self.world, self.entities.mob_mut(slot), destination, 0.35);
     }
 
     fn pollinate_crops(&mut self, mut pos: BlockPos, flight: &mut Flight) {

@@ -25,6 +25,7 @@ fn plot() -> (TestWorld, Game) {
         TestWorld(std::env::temp_dir().join(format!("glowberry-bees-{}", uuid::Uuid::new_v4())));
     let mut game = open_game(&dir.0);
     load(&mut game, ORIGIN);
+    game.world.finish_inventory_ticks();
     game.world.set_day_time(6000);
     game.rng = Rng::seeded(42);
     game.world.rng = Rng::seeded(43);
@@ -38,6 +39,10 @@ fn fill(game: &mut Game, hive: BlockState, honey: u8, nectar: bool, clocks: &[i3
         .with(HONEY_LEVEL, honey)
         .unwrap();
     game.world.set_block(HIVE, state);
+    stock(game, HIVE, nectar, clocks);
+}
+
+fn stock(game: &mut Game, pos: BlockPos, nectar: bool, clocks: &[i32]) {
     let bees: Vec<Tag> = clocks
         .iter()
         .map(|&ticks| {
@@ -55,12 +60,21 @@ fn fill(game: &mut Game, hive: BlockState, honey: u8, nectar: bool, clocks: &[i3
         })
         .collect();
     game.world.set_block_entity(
-        HIVE,
-        BlockEntityData::Unmodelled(Box::new(hive_data(HIVE).with("bees", bees))),
+        pos,
+        BlockEntityData::from_nbt(Box::new(hive_data(pos).with("bees", bees))),
     );
 }
 
+fn saved(game: &Game, pos: BlockPos) -> Compound {
+    game.world
+        .block_entity(pos)
+        .unwrap()
+        .data
+        .save_nbt(pos, game.world.hive_clock())
+}
+
 fn tick(game: &mut Game) {
+    game.world.tick();
     game.tick_entities();
     game.sweep_entities();
     game.tick_block_entities();
@@ -74,7 +88,7 @@ fn a_generated_nest_and_its_forager_survive_separate_saves() {
     game.world.set_block(BlockPos::new(8, 79, 8), blocks::DIRT);
     let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
     level.grow_test_tree(BlockPos::new(8, 80, 8), &tree, 0);
-    let pos = game.world.occupied_hives().next().unwrap();
+    let pos = nearest(&game.world, [8., 80., 8.], 24, is_hive, |_| true).unwrap();
     let before = hive::occupants(&game.world, pos).to_vec();
     assert!((2..=3).contains(&before.len()));
     game.shutdown_entities();
@@ -85,14 +99,15 @@ fn a_generated_nest_and_its_forager_survive_separate_saves() {
     assert_eq!(hive::occupants(&game.world, pos), before);
     game.world.set_day_time(6000);
     for _ in 0..602 {
-        game.tick_hives();
+        game.world.tick();
+        game.tick_block_entities();
         if game.entities.mob_slots().next().is_some() {
             break;
         }
     }
     let worker = game.entities.mob_slots().next().unwrap();
     let uuid = game.entities.mob(worker).uuid;
-    let remaining = hive::occupants(&game.world, pos).to_vec();
+    let remaining = saved(&game, pos).list("bees").unwrap().to_vec();
     assert_eq!(remaining.len() + 1, before.len());
     bee::set_flower(game.entities.mob_mut(worker), Some(FLOWER));
     game.shutdown_entities();
@@ -107,6 +122,54 @@ fn a_generated_nest_and_its_forager_survive_separate_saves() {
         (mob.uuid, bee::home(mob), bee::flower(mob)),
         (uuid, Some(pos), Some(FLOWER))
     );
+}
+
+#[test]
+fn a_worker_reroutes_through_the_new_opening_and_returns_with_nectar() {
+    let (_dir, mut game) = plot();
+    for x in 6..=10 {
+        for y in 79..=83 {
+            for z in 3..=7 {
+                if x == 6 || x == 10 || y == 79 || y == 83 || z == 3 || z == 7 {
+                    game.world.set_block(BlockPos::new(x, y, z), blocks::GLASS);
+                }
+            }
+        }
+    }
+    let old = BlockPos::new(8, 81, 7);
+    let new = BlockPos::new(9, 80, 7);
+    game.world.set_block(old, blocks::AIR);
+    game.world.set_block(FLOWER, blocks::POPPY);
+    fill(&mut game, blocks::BEEHIVE, 0, false, &[]);
+    let worker = game
+        .summon(
+            bee::NAME,
+            [8.5, 81.25, 5.5],
+            Compound::new()
+                .with("hive_pos", bee::coordinates(HIVE))
+                .with("flower_pos", bee::coordinates(FLOWER)),
+        )
+        .unwrap();
+    let mut changed = false;
+    let mut crossed = [false; 2];
+    for _ in 0..1200 {
+        tick(&mut game);
+        if game.entities.mob_slots().next().is_none() {
+            break;
+        }
+        let mob = game.entities.mob(worker);
+        if !changed && mob.path_doorway().is_some_and(|(_, next)| next == old) {
+            game.world.set_block(old, blocks::GLASS);
+            game.world.set_block(new, blocks::AIR);
+            changed = true;
+        }
+        if block_at(mob.pos) == new {
+            crossed[usize::from(bee::has(mob, bee::NECTAR))] = true;
+        }
+    }
+    assert!(changed);
+    assert_eq!(crossed, [true, true]);
+    assert_eq!(hive::occupants(&game.world, HIVE).len(), 1);
 }
 
 #[test]
@@ -185,7 +248,10 @@ fn silk_touch_carries_the_bees_and_honey_through_the_item() {
     let _packets = join_probe(&mut game, [8.5, 81., 7.5]);
     game.set_game_mode(0, GameMode::Survival);
     fill(&mut game, blocks::BEE_NEST, 4, true, &[123, 456]);
-    let before = hive::occupants(&game.world, HIVE).to_vec();
+    for _ in 0..5 {
+        tick(&mut game);
+    }
+    let before = saved(&game, HIVE).list("bees").unwrap().to_vec();
     let tool = silk_axe();
     game.players[0].inventory.set_slot(HOTBAR.start, tool);
     assert!(game.destroy_block(0, HIVE));
@@ -227,6 +293,7 @@ fn matches_vanilla_bee_spawns_and_harvests() {
     let front = block::relative(HIVE, Direction::South);
     let mut exits = 0;
     let mut harvests = 0;
+    let mut bottles = 0;
     for line in std::fs::read_to_string(path).unwrap().lines() {
         let f: Vec<_> = line.split_ascii_whitespace().collect();
         match f[0] {
@@ -262,8 +329,11 @@ fn matches_vanilla_bee_spawns_and_harvests() {
                         game.world.step_time_and_weather();
                     }
                 }
-                game.tick_hives();
-                let clock = hive::occupants(&game.world, HIVE)
+                game.world.tick();
+                game.tick_block_entities();
+                let clock = saved(&game, HIVE)
+                    .list("bees")
+                    .unwrap()
                     .first()
                     .and_then(Tag::as_compound)
                     .and_then(|bee| bee.int("ticks_in_hive"))
@@ -285,12 +355,17 @@ fn matches_vanilla_bee_spawns_and_harvests() {
                 game.discard_entities_for_trace();
                 fill(&mut game, blocks::BEE_NEST, 5, true, &[601]);
                 game.world.set_day_time(f[1].parse().unwrap());
-                game.tick_hives();
+                game.world.tick();
+                game.tick_block_entities();
                 assert_eq!(
                     game.entities.mob_slots().count().to_string(),
                     f[2],
                     "{line}"
                 );
+            }
+            "bottles" => {
+                check_bottles(&mut game, &f);
+                bottles += 1;
             }
             "remove" => check_removal(&mut game, &f),
             "harvest" => {
@@ -347,7 +422,39 @@ fn matches_vanilla_bee_spawns_and_harvests() {
             _ => {}
         }
     }
-    assert_eq!((exits, harvests), (4, 21));
+    assert_eq!((exits, harvests, bottles), (4, 21, 6));
+}
+
+fn check_bottles(game: &mut Game, fields: &[&str]) {
+    use crate::block_entity::{StorageBlockEntity, StorageKind};
+    let pos = block::relative(HIVE, Direction::West);
+    let dispenser = blocks::DISPENSER.with(FACING, Direction::East).unwrap();
+    fill(game, blocks::BEEHIVE, 5, false, &[]);
+    game.world.set_block(pos, dispenser);
+    let mut contents = StorageBlockEntity::new(StorageKind::Dispenser);
+    let slot = fields[1].parse::<usize>().unwrap();
+    let glass = ItemId::from_name("glass_bottle").unwrap();
+    let honey = ItemId::from_name("honey_bottle").unwrap();
+    contents.items[0] = ItemStack::new(glass, 64, None);
+    contents.items[slot] = ItemStack::new(honey, fields[2].parse().unwrap(), None);
+    game.world
+        .set_block_entity(pos, BlockEntityData::Storage(contents));
+    // Select the glass bottles, as in each recorded harvest.
+    game.world.rng = Rng::seeded(0);
+    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    (level.behaviour(dispenser).scheduled_tick)(&mut level, pos, dispenser);
+    let items = &game
+        .world
+        .block_entity(pos)
+        .unwrap()
+        .as_storage()
+        .unwrap()
+        .items;
+    assert_eq!(items[0].count(), 63);
+    for (item, expected) in items[1..=2].iter().zip(&fields[3..]) {
+        assert_eq!(item.count().to_string(), *expected, "{fields:?}");
+        assert!(item.is_empty() || item.item() == honey);
+    }
 }
 
 fn check_removal(game: &mut Game, f: &[&str]) {
@@ -449,7 +556,7 @@ fn matches_vanilla_nest_population() {
         let f: Vec<_> = line.split_ascii_whitespace().collect();
         let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
         level.grow_test_tree(BlockPos::new(8, 80, 8), &tree, f[1].parse().unwrap());
-        let pos = game.world.occupied_hives().next().unwrap();
+        let pos = nearest(&game.world, [8., 80., 8.], 24, is_hive, |_| true).unwrap();
         assert_eq!(game.world.block(pos).get_str("facing"), Some(f[2]));
         for pair in f[4..].as_chunks::<2>().0 {
             reference.push(pair[0].parse::<i32>().unwrap());
@@ -479,7 +586,8 @@ fn matches_vanilla_nest_population() {
 }
 
 fn snapshot(game: &Game) -> String {
-    let residents = hive::occupants(&game.world, HIVE);
+    let saved = saved(game, HIVE);
+    let residents = saved.list("bees").unwrap();
     let first = residents.first().and_then(Tag::as_compound);
     let clock = first
         .and_then(|entry| entry.int("ticks_in_hive"))
@@ -614,8 +722,30 @@ fn matches_vanilla_bee_distributions() {
     game.world.set_block(BlockPos::new(8, 79, 9), blocks::DIRT);
     game.world.set_block(FLOWER, blocks::POPPY);
     let crop = BlockPos::new(8, 80, 8);
+    let mut searches = 0;
+    for line in text.lines().filter(|line| line.starts_with("find ")) {
+        let f: Vec<_> = line.split_ascii_whitespace().collect();
+        let offset = |i: usize| f[i].parse::<f64>().unwrap();
+        let pos = [8.5 - offset(1), 80.25 + offset(2), 9.5 - offset(3)];
+        let slot = game.summon(bee::NAME, pos, Compound::new()).unwrap();
+        for _ in 0..200 {
+            let worker = game.entities.mob_mut(slot);
+            worker.pos = pos;
+            worker.vel = [0.; 3];
+            game.tick_entities();
+            if bee::flower(game.entities.mob(slot)).is_some() {
+                break;
+            }
+        }
+        let found = bee::flower(game.entities.mob(slot)) == Some(FLOWER);
+        assert_eq!(found, f[4].parse::<bool>().unwrap(), "{line}");
+        game.discard_entities_for_trace();
+        searches += 1;
+    }
+    assert_eq!(searches, 5);
     for (trial, runs, limit, tolerance) in [
         ("visits", 128, 240, 0.9),
+        ("pitcher", 64, 600, 0.0),
         ("hover", 64, 1200, 8.0),
         ("lifespan", 128, 1500, 85.0),
     ] {
@@ -627,7 +757,7 @@ fn matches_vanilla_bee_distributions() {
             game.rng = Rng::seeded(seed);
             let (pos, tag) = if trial == "lifespan" {
                 ([2.5, 80., 2.5], Compound::new().with("HasStung", true))
-            } else if trial == "visits" {
+            } else if matches!(trial, "visits" | "pitcher") {
                 (
                     [8.5, 81., 8.5],
                     Compound::new()
@@ -642,7 +772,14 @@ fn matches_vanilla_bee_distributions() {
             };
             let slot = game.summon(bee::NAME, pos, tag).unwrap();
             let mut value = 0;
-            game.world.set_block(crop, blocks::WHEAT);
+            game.world.set_block(
+                crop,
+                if trial == "pitcher" {
+                    blocks::PITCHER_CROP
+                } else {
+                    blocks::WHEAT
+                },
+            );
             for t in 1..=limit {
                 let worker = game.entities.mob_mut(slot);
                 worker.pos = pos;
@@ -661,7 +798,15 @@ fn matches_vanilla_bee_distributions() {
                     break;
                 }
             }
-            if trial == "visits" {
+            if trial == "pitcher" {
+                value = game
+                    .world
+                    .block(crop)
+                    .get_str("age")
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+            } else if trial == "visits" {
                 assert!(value <= 10);
                 assert_eq!(i32::from(Flight::of(game.entities.mob(slot)).crops), value);
             } else if trial == "hover" {
@@ -674,20 +819,112 @@ fn matches_vanilla_bee_distributions() {
             game.discard_entities_for_trace();
         }
         assert_eq!(reference.len(), runs);
-        reference.sort_unstable();
-        observed.sort_unstable();
-        // Mean distance between matching quantiles checks the spread too.
-        let error = reference
-            .iter()
-            .zip(&observed)
-            .map(|(a, b)| (a - b).abs())
-            .sum::<i32>() as f64
-            / runs as f64;
-        eprintln!(
-            "{trial} over {runs} trials: vanilla {}, Glowberry {}, mean quantile error {error}",
-            reference.iter().sum::<i32>() as f64 / runs as f64,
-            observed.iter().sum::<i32>() as f64 / runs as f64
-        );
-        assert!(error < tolerance, "{trial} mean quantile error {error}");
+        compare_samples(trial, reference, observed, tolerance);
     }
+}
+
+/// Mean distance between matching quantiles checks the spread too.
+fn compare_samples(trial: &str, mut reference: Vec<i32>, mut observed: Vec<i32>, tolerance: f64) {
+    let runs = reference.len();
+    assert_eq!(observed.len(), runs);
+    reference.sort_unstable();
+    observed.sort_unstable();
+    let error = reference
+        .iter()
+        .zip(&observed)
+        .map(|(a, b)| (a - b).abs())
+        .sum::<i32>() as f64
+        / runs as f64;
+    eprintln!(
+        "{trial} over {runs} trials: vanilla {}, Glowberry {}, mean quantile error {error}",
+        reference.iter().sum::<i32>() as f64 / runs as f64,
+        observed.iter().sum::<i32>() as f64 / runs as f64
+    );
+    assert!(error <= tolerance, "{trial} mean quantile error {error}");
+}
+
+/// Count arrivals before the block entity phase, so a simultaneous departure
+/// cannot mask one. Reset honey immediately after each delivery on both sides.
+fn farm_run(blocks: &[(BlockPos, BlockState)], seed: u64) -> [i32; 2] {
+    let (_dir, mut game) = plot();
+    for x in -1..=1 {
+        for z in -1..=1 {
+            load(&mut game, ChunkPos { x, z });
+        }
+    }
+    game.world.finish_inventory_ticks();
+    game.rng = Rng::seeded(seed);
+    for &(pos, state) in blocks {
+        game.world.set_block(pos, state);
+    }
+    let &(pos, _) = blocks.iter().find(|(_, state)| is_hive(*state)).unwrap();
+    stock(&mut game, pos, false, &[590, 595, 600]);
+    let mut deliveries = 0;
+    let mut returns = 0;
+    for _ in 0..12_000 {
+        game.world.tick();
+        let before = hive::occupants(&game.world, pos).len();
+        game.tick_entities();
+        game.sweep_entities();
+        returns += (hive::occupants(&game.world, pos).len() - before) as i32;
+        game.tick_block_entities();
+        let hive = game.world.block(pos);
+        let honey = hive.get(HONEY_LEVEL).unwrap();
+        if honey > 0 {
+            deliveries += i32::from(honey);
+            game.world
+                .set_block(pos, hive.with(HONEY_LEVEL, 0).unwrap());
+        }
+    }
+    [deliveries, returns]
+}
+
+#[test]
+fn matches_vanilla_bee_farms() {
+    let Some(path) = std::env::var_os("GLOWBERRY_BEE_FARMS") else {
+        return;
+    };
+    let text = std::fs::read_to_string(path).unwrap();
+    let mut plots = 0;
+    for plot in text.split("plot ").skip(1) {
+        let mut lines = plot.lines();
+        let name = lines.next().unwrap();
+        let mut blocks = Vec::new();
+        let mut reference = Vec::new();
+        let mut observed = Vec::new();
+        for line in lines {
+            let f: Vec<_> = line.split_ascii_whitespace().collect();
+            match f[0] {
+                "block" => blocks.push((
+                    BlockPos::new(
+                        f[1].parse().unwrap(),
+                        f[2].parse().unwrap(),
+                        f[3].parse().unwrap(),
+                    ),
+                    BlockState(f[4].parse().unwrap()),
+                )),
+                "farm" => {
+                    assert_eq!(f[1], name);
+                    reference.push([f[3].parse::<i32>().unwrap(), f[4].parse().unwrap()]);
+                    observed.push(farm_run(&blocks, f[2].parse().unwrap()));
+                }
+                _ => panic!("{line}"),
+            }
+        }
+        eprintln!("{name} [honey, returns] vanilla {reference:?}, Glowberry {observed:?}");
+        assert_eq!(reference.len(), 4);
+        // One worker can make four deliveries. Missing the one-block
+        // entrance can cost a whole worker's trips in a vanilla trial.
+        let tolerance = if name == "hole" { 4.0 } else { 2.0 };
+        for (i, count) in ["honey", "returns"].into_iter().enumerate() {
+            compare_samples(
+                &format!("{name} {count}"),
+                reference.iter().map(|row| row[i]).collect(),
+                observed.iter().map(|row| row[i]).collect(),
+                tolerance,
+            );
+        }
+        plots += 1;
+    }
+    assert_eq!(plots, 4);
 }

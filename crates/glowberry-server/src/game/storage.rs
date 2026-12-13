@@ -49,7 +49,7 @@ impl Game {
             {
                 let data = super::mobs::bees::hive_data(pos).with("bees", bees);
                 self.world
-                    .set_block_entity(pos, BlockEntityData::Unmodelled(Box::new(data)));
+                    .set_block_entity(pos, BlockEntityData::from_nbt(Box::new(data)));
             }
             return;
         }

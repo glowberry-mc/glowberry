@@ -619,7 +619,7 @@ impl Game {
         match (broke, block_entity) {
             (Some((state, true)), data) if tags::block::BEEHIVES.contains(state.block().0) => {
                 let payload = match data {
-                    Some(BlockEntityData::Unmodelled(nbt)) => *nbt,
+                    Some(BlockEntityData::Hive(hive)) => hive.data,
                     _ => glowberry_nbt::Compound::new(),
                 };
                 hive_drop = self.break_hive(pos, state, index, &tool, payload);

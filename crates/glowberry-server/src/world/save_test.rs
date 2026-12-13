@@ -586,6 +586,66 @@ fn a_furnace_at_rest_leaves_its_chunk_for_the_saves_turn() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn occupied_hives_wait_for_a_paced_save_and_keep_its_clock() {
+    use glowberry_nbt::{Compound, Tag};
+    let dir = temp_world("save-hives");
+    let mut world = World::open(&flat(&dir)).unwrap();
+    let positions = row(SAVE_BACKLOG);
+    load_all(&mut world, &positions);
+    world.finish_inventory_ticks();
+    for &at in &positions {
+        let pos = here(at);
+        world.set_block(pos, block::BEE_NEST);
+        let resident = Compound::new().with("ticks_in_hive", 50);
+        let nbt = Compound::new()
+            .with("id", "minecraft:beehive")
+            .with("x", pos.x)
+            .with("y", pos.y)
+            .with("z", pos.z)
+            .with("bees", vec![Tag::compound(resident)]);
+        world.set_block_entity(pos, BlockEntityData::from_nbt(Box::new(nbt)));
+    }
+    world.tick();
+    world.finish_inventory_ticks();
+    world.begin_save();
+    for _ in 0..8 {
+        world.tick();
+        let count = world.begin_inventory_ticks();
+        assert_eq!(count, positions.len());
+        for i in 0..count {
+            let pos = world.inventory_ticker(i);
+            assert!(matches!(
+                world.tick_inventory(pos),
+                Some(InventoryTick::Idle)
+            ));
+        }
+        world.finish_inventory_ticks();
+    }
+    assert_eq!(world.chunks.early_copies(), 0);
+    let clock = || {
+        stored_chunk(&dir, ORIGIN)
+            .extra
+            .list("block_entities")
+            .unwrap()[0]
+            .as_compound()
+            .unwrap()
+            .list("bees")
+            .unwrap()[0]
+            .as_compound()
+            .unwrap()
+            .int("ticks_in_hive")
+            .unwrap()
+    };
+    finish_save(&mut world);
+    assert_eq!(clock(), 51);
+    world.begin_save();
+    finish_save(&mut world);
+    assert_eq!(clock(), 59);
+    world.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A waiting cooldown advances with the game clock. A paced save still
 /// writes the remaining delay as it was at the start of the save.
 #[test]
