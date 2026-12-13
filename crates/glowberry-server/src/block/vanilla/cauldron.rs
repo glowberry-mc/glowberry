@@ -1,11 +1,10 @@
 //! Cauldrons keep their contents in the block state, including when a drip is pending.
 
 use glowberry_data::{
-    Aabb, BlockState, ItemId, StaticRegistry, block,
+    Aabb, BlockState, ItemId, block,
     property::{Direction, LEVEL},
     tags,
 };
-use glowberry_nbt::Compound;
 use glowberry_protocol::{
     item::{Component, ComponentType, ComponentValue, ItemStack},
     packets::block::{BlockPos, Hand},
@@ -86,43 +85,6 @@ fn stack(name: &str) -> ItemStack {
         1,
         None,
     )
-}
-
-fn water_bottle() -> ItemStack {
-    ItemStack::from_nbt(&Compound::new().with("id", "minecraft:potion").with(
-        "components",
-        Compound::new().with(
-            "minecraft:potion_contents",
-            Compound::new().with("potion", "minecraft:water"),
-        ),
-    ))
-    .expect("vanilla water bottle")
-}
-
-fn is_water_bottle(item: &ItemStack) -> bool {
-    let kind = ComponentType::from_name("minecraft:potion_contents").unwrap();
-    let Some(patch) = item.patch() else {
-        return false;
-    };
-    let fields = match patch.get(kind) {
-        Some(Some(Component::Other(ComponentValue::Record(fields)))) => fields,
-        None => {
-            return patch
-                .kept()
-                .compound("minecraft:potion_contents")
-                .and_then(|contents| contents.str("potion"))
-                == Some("minecraft:water");
-        }
-        _ => return false,
-    };
-    let Some(ComponentValue::Optional(Some(potion))) = fields.first() else {
-        return false;
-    };
-    let ComponentValue::VarInt(id) = **potion else {
-        return false;
-    };
-    StaticRegistry::get("minecraft:potion").and_then(|registry| registry.entries.get(id as usize))
-        == Some(&"minecraft:water")
 }
 
 fn exchange(result: ItemStack) -> HeldItemChange {
@@ -257,12 +219,12 @@ pub(super) fn register_exchanges(rules: &mut Rules) {
     for row in ROWS {
         let item = ItemId::from_name(row.item).expect("vanilla cauldron item");
         let result = if row.result == "potion" {
-            water_bottle()
+            crate::potion::water_bottle()
         } else {
             stack(row.result)
         };
         let accepts: fn(&ItemStack) -> bool = if row.item == "potion" {
-            is_water_bottle
+            crate::potion::is_water
         } else {
             |_| true
         };

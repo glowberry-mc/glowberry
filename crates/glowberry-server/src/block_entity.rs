@@ -21,6 +21,7 @@ use tracing::warn;
 
 use crate::world::chunk::{ChunkPos, HEIGHT, MIN_Y};
 
+pub mod brewing;
 pub mod furnace;
 pub mod writing;
 pub use writing::{Lectern, Sign};
@@ -209,24 +210,40 @@ enum Cooldown {
     Ready,
 }
 
+/// Five-slot machines use the spare space in the inventory allocation for
+/// their timers. Even a chest still fits in the original 27 slots and one word.
 #[derive(Clone, Debug)]
-pub struct StorageItems {
-    slots: [ItemStack; STORAGE_SLOTS],
-    /// Remaining ticks off-world, and an absolute game tick while loaded.
-    cooldown: i64,
+#[allow(clippy::large_enum_variant)]
+pub enum StorageItems {
+    Ordinary([ItemStack; STORAGE_SLOTS]),
+    Hopper {
+        slots: [ItemStack; 5],
+        /// Remaining ticks off-world, and an absolute game tick while loaded.
+        cooldown: i64,
+    },
+    Stand {
+        slots: [ItemStack; 5],
+        progress: brewing::Progress,
+    },
 }
 
 impl Deref for StorageItems {
-    type Target = [ItemStack; STORAGE_SLOTS];
+    type Target = [ItemStack];
 
     fn deref(&self) -> &Self::Target {
-        &self.slots
+        match self {
+            Self::Ordinary(slots) => slots,
+            Self::Hopper { slots, .. } | Self::Stand { slots, .. } => slots,
+        }
     }
 }
 
 impl DerefMut for StorageItems {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.slots
+        match self {
+            Self::Ordinary(slots) => slots,
+            Self::Hopper { slots, .. } | Self::Stand { slots, .. } => slots,
+        }
     }
 }
 
@@ -234,9 +251,16 @@ impl StorageBlockEntity {
     pub fn new(kind: StorageKind) -> Self {
         Self {
             kind,
-            items: Box::new(StorageItems {
-                slots: std::array::from_fn(|_| ItemStack::EMPTY),
-                cooldown: -1,
+            items: Box::new(match kind {
+                StorageKind::Hopper => StorageItems::Hopper {
+                    slots: Default::default(),
+                    cooldown: -1,
+                },
+                StorageKind::BrewingStand => StorageItems::Stand {
+                    slots: Default::default(),
+                    progress: Default::default(),
+                },
+                _ => StorageItems::Ordinary(Default::default()),
             }),
             extra: None,
             cooldown: Cooldown::Saved,
@@ -245,20 +269,22 @@ impl StorageBlockEntity {
     }
 
     pub fn cooldown_at(&self, time: i64) -> i32 {
+        let StorageItems::Hopper { cooldown, .. } = &*self.items else {
+            return 0;
+        };
         match self.cooldown {
             Cooldown::Ready => 0,
-            Cooldown::Saved => self.items.cooldown as i32,
-            Cooldown::Running => self
-                .items
-                .cooldown
-                .saturating_sub(time)
-                .clamp(0, i64::from(i32::MAX)) as i32,
+            Cooldown::Saved => *cooldown as i32,
+            Cooldown::Running => cooldown.saturating_sub(time).clamp(0, i64::from(i32::MAX)) as i32,
         }
     }
 
     pub fn set_cooldown(&mut self, time: i64, delay: i32) {
         if delay > 0 {
-            self.items.cooldown = time.saturating_add(i64::from(delay));
+            let StorageItems::Hopper { cooldown, .. } = &mut *self.items else {
+                return;
+            };
+            *cooldown = time.saturating_add(i64::from(delay));
             self.cooldown = Cooldown::Running;
         } else {
             self.cooldown = Cooldown::Ready;
@@ -272,16 +298,16 @@ impl StorageBlockEntity {
     }
 
     pub fn freeze_cooldown(&mut self, time: i64) {
-        self.items.cooldown = i64::from(self.cooldown_at(time));
+        let remaining = self.cooldown_at(time);
+        let StorageItems::Hopper { cooldown, .. } = &mut *self.items else {
+            return;
+        };
+        *cooldown = i64::from(remaining);
         self.cooldown = Cooldown::Saved;
     }
 
     pub fn cooldown_running(&self, time: i64) -> bool {
-        match self.cooldown {
-            Cooldown::Ready => false,
-            Cooldown::Saved => self.items.cooldown > 0,
-            Cooldown::Running => self.items.cooldown > time,
-        }
+        self.cooldown_at(time) > 0
     }
 
     /// Rolls pending loot so callers can read the world before mutating the container.
@@ -293,14 +319,15 @@ impl StorageBlockEntity {
         let extra = self.extra.as_deref()?;
         let table = extra.str("LootTable")?;
         let seed = extra.long("LootTableSeed").unwrap_or_default();
-        let mut items = self.items.slots.clone();
+        let mut items = std::array::from_fn(|i| self.items.get(i).cloned().unwrap_or_default());
         crate::loot::fill_container(table, seed, context, rng, &mut items[..self.kind.slots()]);
         Some(items)
     }
 
     /// Commits the items and clears the saved table so it can only roll once.
     pub fn store_rolled_loot(&mut self, items: [ItemStack; STORAGE_SLOTS]) {
-        self.items.slots = items;
+        let len = self.items.len();
+        self.items.clone_from_slice(&items[..len]);
         if let Some(extra) = &mut self.extra {
             extra.remove("LootTable");
             extra.remove("LootTableSeed");
@@ -372,10 +399,9 @@ impl StorageBlockEntity {
         }
     }
 
-    pub fn into_items(self) -> impl Iterator<Item = ItemStack> {
-        self.items
-            .slots
-            .into_iter()
+    pub fn into_items(mut self) -> impl Iterator<Item = ItemStack> {
+        (0..self.items.len())
+            .map(move |i| std::mem::take(&mut self.items[i]))
             .filter(|stack| !stack.is_empty())
     }
 
@@ -487,7 +513,7 @@ impl BlockEntityData {
             self,
             Self::Furnace(_)
                 | Self::Storage(StorageBlockEntity {
-                    kind: StorageKind::Hopper,
+                    kind: StorageKind::Hopper | StorageKind::BrewingStand,
                     ..
                 })
         )
@@ -608,19 +634,22 @@ fn parse_storage(kind: StorageKind, nbt: Compound) -> StorageBlockEntity {
     let mut storage = StorageBlockEntity::new(kind);
     let mut extra = Compound::new();
     let unrolled = nbt.str("LootTable").is_some();
-    if kind == StorageKind::Hopper {
-        storage.items.cooldown = i64::from(nbt.int("TransferCooldown").unwrap_or(-1));
+    if let StorageItems::Hopper { cooldown, .. } = &mut *storage.items {
+        *cooldown = i64::from(nbt.int("TransferCooldown").unwrap_or(-1));
     }
     for (key, tag) in nbt {
         match &*key {
             "id" | "x" | "y" | "z" => {}
-            "Items" if !unrolled => load_items(Some(tag), &mut storage.items.slots),
+            "Items" if !unrolled => load_items(Some(tag), &mut storage.items),
             "Items" => {}
             "TransferCooldown" if kind == StorageKind::Hopper => {}
             _ => {
                 extra.insert(key, tag);
             }
         }
+    }
+    if let StorageItems::Stand { slots, progress } = &mut *storage.items {
+        *progress = brewing::Progress::load(&mut extra, slots);
     }
     if !extra.is_empty() {
         storage.extra = Some(Box::new(extra));
@@ -677,10 +706,19 @@ impl BlockEntityData {
         match self {
             Self::Storage(storage) => {
                 let mut nbt = base(storage.kind.id());
-                if storage.kind == StorageKind::ShulkerBox {
+                if matches!(
+                    storage.kind,
+                    StorageKind::ShulkerBox | StorageKind::BrewingStand
+                ) {
                     nbt.insert("components", Compound::new());
                 }
-                save_items(&mut nbt, storage.items.as_slice());
+                save_items(&mut nbt, &storage.items);
+                if let StorageItems::Stand { progress, .. } = &*storage.items {
+                    if !nbt.contains("Items") {
+                        nbt.insert("Items", Tag::list(Vec::new()));
+                    }
+                    progress.save(&mut nbt);
+                }
                 if storage.kind == StorageKind::Hopper {
                     nbt.insert("TransferCooldown", storage.cooldown_at(time));
                 }
@@ -875,8 +913,52 @@ mod tests {
         // 16 B per ItemStack -> 432 B for a 27-slot chest array.
         assert_eq!(size_of::<ItemStack>(), 16);
         assert_eq!(size_of::<[ItemStack; STORAGE_SLOTS]>(), 432);
+        assert!(size_of::<StorageItems>() <= 440);
         // Sorted Vec entry stays compact (32 bytes inline).
         assert!(size_of::<BlockEntity>() <= 32);
+    }
+
+    #[test]
+    fn stand_resumes_a_batch_and_drops_the_remainder_of_a_stacked_reagent() {
+        let pos = BlockPos::new(3, 70, 6);
+        let bottle = Compound::new()
+            .with("Slot", 1_i8)
+            .with("id", "minecraft:splash_potion")
+            .with(
+                "components",
+                Compound::new().with(
+                    "minecraft:potion_contents",
+                    Compound::new().with("potion", "minecraft:healing"),
+                ),
+            );
+        let reagent = Compound::new()
+            .with("Slot", 3_i8)
+            .with("id", "minecraft:dragon_breath")
+            .with("count", 2);
+        let disk = Compound::new()
+            .with("id", "minecraft:brewing_stand")
+            .with("Items", vec![Tag::compound(bottle), Tag::compound(reagent)])
+            .with("BrewTime", 1)
+            .with("total_brew_time", 400)
+            .with("Fuel", 19)
+            .with("total_fuel", 20)
+            .with("speed_multiplier", 1.0_f32);
+        let mut data = BlockEntityData::from_nbt(Box::new(disk));
+        let BlockEntityData::Storage(stand) = &mut data else {
+            panic!()
+        };
+        let StorageItems::Stand { slots, progress } = &mut *stand.items else {
+            panic!()
+        };
+        let change = progress.tick(slots);
+        assert!(change.finished);
+        assert_eq!(change.drop.item().name(), "minecraft:glass_bottle");
+        assert_eq!(slots[1].item().name(), "minecraft:lingering_potion");
+        assert_eq!(crate::potion::name(&slots[1]), Some("minecraft:healing"));
+        assert_eq!(slots[3].count(), 1);
+        let saved = data.save_nbt(pos, 0);
+        assert_eq!(saved.int("BrewTime"), Some(0));
+        assert_eq!(saved.int("Fuel"), Some(19));
     }
 
     #[test]

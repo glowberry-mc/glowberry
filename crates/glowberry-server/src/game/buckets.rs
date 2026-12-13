@@ -107,12 +107,13 @@ impl Game {
         } else {
             player.inventory.main_hand()
         };
+        let bottle = held.item().name() == "minecraft:glass_bottle";
         let bucket = Bucket::from_item(held.item());
         let surface_plant = matches!(
             self.rules.item(held.item()),
             block::ItemPlacement::OnWater(_)
         );
-        if bucket.is_none() && !surface_plant {
+        if bucket.is_none() && !surface_plant && !bottle {
             return;
         }
         if !player.game_mode.may_build()
@@ -128,9 +129,10 @@ impl Game {
         player.pitch = packet.pitch.clamp(-90.0, 90.0);
         let actor = player.actor();
         let ray = ray::Ray::from_actor(&actor);
-        let Some((hit, face)) =
-            ray.target(&self.world, surface_plant || bucket == Some(Bucket::Empty))
-        else {
+        let Some((hit, face)) = ray.target(
+            &self.world,
+            bottle || surface_plant || bucket == Some(Bucket::Empty),
+        ) else {
             return;
         };
         if self.spawn_protects(index, hit) {
@@ -143,6 +145,21 @@ impl Game {
 
         let player = &self.players[index];
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        if bottle {
+            if level.is_water_source(hit) {
+                bucket_sound(
+                    &mut level,
+                    player.entity_id,
+                    player.position,
+                    PLAYER_SOUNDS,
+                    "minecraft:item.bottle.fill",
+                );
+                let effects = level.effects;
+                self.apply_effects(effects);
+                self.finish_bucket(index, hand, crate::potion::water_bottle());
+            }
+            return;
+        }
         let Some(bucket) = bucket else {
             let obstacles: Vec<Aabb> = self.players.iter().map(Player::hitbox).collect();
             let actor = player.actor();
@@ -391,6 +408,64 @@ mod tests {
         fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState> {
             Some(self.0.insert(pos, state).unwrap_or(blocks::AIR))
         }
+    }
+
+    #[test]
+    fn bottles_match_vanilla() {
+        let Some(path) = std::env::var_os("GLOWBERRY_BOTTLE_TRACE") else {
+            return;
+        };
+        let rules = block::Rules::vanilla();
+        let pos = BlockPos::new(0, 0, 0);
+        let potion = crate::potion::water_bottle();
+        let mut actor = super::super::redstone::builder(pos, &potion);
+        actor.position = [0.5, 2.0, 0.5];
+        actor.pitch = 90.0;
+        actor.creative = false;
+        let mut checked = 0;
+        for line in std::fs::read_to_string(path).unwrap().lines() {
+            let mut parts = line.split_whitespace();
+            let state = BlockState(parts.next().unwrap().parse().unwrap());
+            let filled = parts.next().unwrap() == "true";
+            let face = match parts.next().unwrap() {
+                "down" => Direction::Down,
+                "up" => Direction::Up,
+                "north" => Direction::North,
+                "south" => Direction::South,
+                "west" => Direction::West,
+                "east" => Direction::East,
+                _ => unreachable!(),
+            };
+            let expected = BlockState(parts.next().unwrap().parse().unwrap());
+            let mut world = Scratch(HashMap::from([(pos, state)]));
+            let hit = ray::Ray::from_actor(&actor).target(&world, true);
+            let mut changes = block::Changes::default();
+            let mut level = BlockWorld::new(&mut world, &rules, &mut changes);
+            assert_eq!(
+                hit.is_some_and(|(at, _)| level.is_water_source(at)),
+                filled,
+                "{line}"
+            );
+            let hit = glowberry_protocol::packets::block::BlockHit {
+                pos,
+                face,
+                cursor: [0.5; 3],
+                inside: false,
+                world_border: false,
+            };
+            block::use_item_on(&mut level, &actor, &potion, Hand::Main, hit, &[]);
+            assert_eq!(level.block(pos), expected, "{line}");
+            assert_eq!(
+                level
+                    .effects
+                    .iter()
+                    .any(|e| matches!(e, Effect::ChangeHeldItem { .. })),
+                parts.next() == Some("minecraft:air"),
+                "{line}"
+            );
+            checked += 1;
+        }
+        assert_eq!(checked, 60);
     }
 
     #[test]

@@ -9,6 +9,7 @@ pub fn generate(out: &Path, components: &Path, registries: &Value) {
     println!("cargo:rerun-if-changed={}", components.display());
     let mut providers: BTreeMap<String, Vec<u16>> = BTreeMap::new();
     let mut compost: BTreeMap<String, Vec<u16>> = BTreeMap::new();
+    let mut brewing = Vec::new();
     let mut station = BTreeMap::<&str, BTreeMap<u16, String>>::new();
     let items = registries["minecraft:item"]["entries"].as_object().unwrap();
     for (name, entry) in items {
@@ -33,6 +34,13 @@ pub fn generate(out: &Path, components: &Path, registries: &Value) {
                 .expect("default compost provider");
             compost.entry(layers.to_owned()).or_default().push(id);
         }
+        if let Some(fuel) = report["components"].get("minecraft:brewing_fuel") {
+            brewing.push((
+                id,
+                fuel["uses"].as_str().unwrap().to_owned(),
+                fuel["speed_multiplier"].as_str().unwrap().to_owned(),
+            ));
+        }
         let fuel = &report["components"]["minecraft:cooking_fuel"];
         let Some(provider) = fuel["burn_time"].as_str() else {
             assert!(fuel.is_null(), "{name}: unsupported default fuel");
@@ -54,6 +62,12 @@ pub fn generate(out: &Path, components: &Path, registries: &Value) {
         }
         generated.push_str("];\n");
     }
+    brewing.sort_unstable();
+    writeln!(
+        generated,
+        "pub(super) const BREWING_FUELS: &[(u16, &str, &str)] = &{brewing:?};"
+    )
+    .unwrap();
     generated.push_str("impl ItemId {\n");
     for (method, values) in station {
         writeln!(

@@ -46,6 +46,12 @@ pub(super) fn saved_compound(snbt: &str) -> Option<glowberry_nbt::Compound> {
 }
 
 #[cfg(test)]
+pub(super) fn probe_item(input: &str) -> glowberry_protocol::item::ItemStack {
+    arguments::parse_item_stack(&mut Cursor::new(input, 0))
+        .unwrap_or_else(|e| panic!("{} in {input}", e.key))
+}
+
+#[cfg(test)]
 pub(super) fn probe_tag(snbt: &str) -> glowberry_nbt::Compound {
     arguments::parse_compound(&mut Cursor::new(snbt, 0))
         .unwrap_or_else(|e| panic!("{} in {snbt}", e.key))

@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use super::{
     Game, Player,
+    effects::Living,
     explosion::{Explosion, Interaction, Source},
     items::position_sync,
     mobs::mob_damage,
@@ -41,9 +42,13 @@ const TRACKING_RANGE: f64 = 64.0;
 const SYNC_INTERVAL: u64 = 10;
 
 #[derive(Clone, Copy)]
-enum Victim {
-    Player(usize),
-    Mob(Slot),
+pub(super) enum Impact {
+    Direct(Living),
+    Block(
+        glowberry_protocol::packets::block::BlockPos,
+        glowberry_data::property::Direction,
+    ),
+    Air,
 }
 
 impl Game {
@@ -83,7 +88,7 @@ impl Game {
         player.pitch = packet.pitch.clamp(-90.0, 90.0);
         let (sy, cy) = player.yaw.to_radians().sin_cos();
         let cp = player.pitch.to_radians().cos();
-        let bottle = kind == Thrown::Bottle;
+        let bottle = matches!(kind, Thrown::Bottle | Thrown::Splash | Thrown::Lingering);
         let sp = (player.pitch - if bottle { 20.0 } else { 0.0 })
             .to_radians()
             .sin();
@@ -101,7 +106,11 @@ impl Game {
             position,
             direction: [-sy * cp, -sp, cy * cp].map(f64::from),
             inherited,
-            speed: if bottle { 0.7 } else { 1.5 },
+            speed: match kind {
+                Thrown::Bottle => 0.7,
+                Thrown::Splash | Thrown::Lingering => 0.5,
+                _ => 1.5,
+            },
             spread: 1.0,
             base_damage: 0.0,
             critical: false,
@@ -123,6 +132,8 @@ impl Game {
             Thrown::Egg(_) => "minecraft:entity.egg.throw",
             Thrown::Pearl => "minecraft:entity.ender_pearl.throw",
             Thrown::Bottle => "minecraft:entity.experience_bottle.throw",
+            Thrown::Splash => "minecraft:entity.splash_potion.throw",
+            Thrown::Lingering => "minecraft:entity.lingering_potion.throw",
             Thrown::Wind => "minecraft:entity.wind_charge.throw",
         };
         self.entity_sound_from(sound, origin, 0.5, pitch, 7);
@@ -259,7 +270,7 @@ impl Game {
         } else {
             SMALL_HIT_MARGIN
         };
-        let mut hit: Option<(Victim, f64, f64)> = None;
+        let mut hit: Option<(Living, f64, f64)> = None;
         let mut consider = |victim, uuid: u128, position: [f64; 3], bounds: Aabb| {
             if (!left_owner && uuid == owner) || !intersects(&area, &bounds) {
                 return;
@@ -285,7 +296,7 @@ impl Game {
         for (index, player) in self.players.iter().enumerate() {
             if !player.vitals.is_dead() && player.game_mode != GameMode::Spectator {
                 consider(
-                    Victim::Player(index),
+                    Living::Player(index),
                     player.uuid.as_u128(),
                     player.position,
                     player.hitbox(),
@@ -296,7 +307,7 @@ impl Game {
             if other.is_mob() {
                 let mob = self.entities.mob(other);
                 if mob.health > 0.0 && mob.death_ticks < 20 {
-                    consider(Victim::Mob(other), mob.uuid.as_u128(), mob.pos, mob.bbox());
+                    consider(Living::Mob(other), mob.uuid.as_u128(), mob.pos, mob.bbox());
                 }
             }
         });
@@ -306,10 +317,10 @@ impl Game {
         if let Some((victim, time, _)) = hit {
             fireball.pos = path.point(time);
             if let Some(kind) = thrown {
-                if kind != Thrown::Bottle {
+                if !matches!(kind, Thrown::Bottle | Thrown::Splash | Thrown::Lingering) {
                     self.thrown_hit(slot, victim, kind);
                 }
-                self.break_throwable(slot, kind, None, before);
+                self.break_throwable(slot, kind, Impact::Direct(victim), before);
             } else {
                 self.fireball_hits(slot, victim);
             }
@@ -317,7 +328,7 @@ impl Game {
             fireball.pos = stop;
             if let Some(kind) = thrown {
                 self.hit_target_block(pos, stop, 8);
-                self.break_throwable(slot, kind, Some(face), before);
+                self.break_throwable(slot, kind, Impact::Block(pos, face), before);
             } else if slot.pool() == LARGE_FIREBALLS {
                 let cause = self.fireball_shooter(owner).map(|(id, _)| id);
                 self.explode_fireball(slot, cause);
@@ -334,7 +345,7 @@ impl Game {
             && fireball.thrown == Some(Thrown::Wind)
             && fireball.pos[1] > f64::from(self.world.max_y() + 30)
         {
-            self.break_throwable(slot, Thrown::Wind, None, before);
+            self.break_throwable(slot, Thrown::Wind, Impact::Air, before);
         }
         let fireball = self.entities.fireball(slot);
         if let Some(ticket) = ticket {
@@ -347,11 +358,11 @@ impl Game {
         self.entities.refile(slot, before);
     }
 
-    fn thrown_hit(&mut self, slot: Slot, victim: Victim, kind: Thrown) {
+    fn thrown_hit(&mut self, slot: Slot, victim: Living, kind: Thrown) {
         let ball = self.entities.fireball(slot);
         let (source_kind, damage) = match (kind, victim) {
             (Thrown::Ice, _) => (DamageKind::Thrown, ball.ice_damage()),
-            (Thrown::Snow, Victim::Mob(target))
+            (Thrown::Snow, Living::Mob(target))
                 if self.entities.mob(target).type_id.name() == "minecraft:blaze" =>
             {
                 (DamageKind::Thrown, 3.0)
@@ -370,7 +381,7 @@ impl Game {
             ..HitSource::default()
         };
         match victim {
-            Victim::Player(index) => {
+            Living::Player(index) => {
                 let damage = if from_mob {
                     mob_damage(damage, self.world.difficulty())
                 } else {
@@ -378,7 +389,7 @@ impl Game {
                 };
                 self.hurt_with_source(index, source_kind, damage, source);
             }
-            Victim::Mob(target) => {
+            Living::Mob(target) => {
                 self.damage_mob_from(
                     target,
                     damage,
@@ -391,19 +402,14 @@ impl Game {
         }
     }
 
-    fn break_throwable(
-        &mut self,
-        slot: Slot,
-        kind: Thrown,
-        face: Option<glowberry_data::property::Direction>,
-        before: [f64; 3],
-    ) {
+    fn break_throwable(&mut self, slot: Slot, kind: Thrown, impact: Impact, before: [f64; 3]) {
         use crate::block::{DirectionExt, Effect};
         use glowberry_protocol::packets::block::LevelEvent;
         let ball = self.entities.fireball_mut(slot);
         ball.removed = true;
         let (id, pos, owner) = (ball.id, ball.pos, ball.owner);
         match kind {
+            Thrown::Splash | Thrown::Lingering => return self.shatter_potion(slot, kind, impact),
             Thrown::Ice | Thrown::Snow => {}
             Thrown::Egg(item) => {
                 if self.rng.below(8) == 0 {
@@ -461,7 +467,10 @@ impl Game {
                 return;
             }
             Thrown::Wind => {
-                let step = face.map_or([0; 3], DirectionExt::step);
+                let step = match impact {
+                    Impact::Block(_, face) => face.step(),
+                    _ => [0; 3],
+                };
                 let centre = std::array::from_fn(|i| pos[i] + f64::from(step[i]) * 0.25);
                 self.explode(Explosion {
                     centre,
@@ -520,7 +529,7 @@ impl Game {
 
     /// Sets the target alight and hurts it. A fireball that does neither
     /// leaves the fire as it was.
-    fn fireball_hits(&mut self, slot: Slot, victim: Victim) {
+    fn fireball_hits(&mut self, slot: Slot, victim: Living) {
         let fireball = self.entities.fireball_mut(slot);
         fireball.removed = true;
         let (id, velocity, owner) = (fireball.id, fireball.velocity, fireball.owner);
@@ -534,7 +543,7 @@ impl Game {
             push: [0.0; 3],
         };
         match victim {
-            Victim::Mob(target) => {
+            Living::Mob(target) => {
                 let mob = self.entities.mob_mut(target);
                 let previous = mob.fire;
                 if !large {
@@ -549,7 +558,7 @@ impl Game {
                     self.entities.mob_mut(target).fire = previous;
                 }
             }
-            Victim::Player(index) => {
+            Living::Player(index) => {
                 let kind = if shooter.is_some() {
                     DamageKind::Fireball
                 } else {
@@ -577,7 +586,7 @@ impl Game {
         }
     }
 
-    fn fireball_shooter(&self, owner: u128) -> Option<(i32, [f64; 3])> {
+    pub(super) fn fireball_shooter(&self, owner: u128) -> Option<(i32, [f64; 3])> {
         self.entities
             .find_mob_by_uuid(owner)
             .map(|slot| {

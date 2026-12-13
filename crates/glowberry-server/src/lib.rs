@@ -37,6 +37,7 @@ mod net;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod packs;
 mod player_data;
+mod potion;
 mod recipe_book;
 mod rng;
 mod vitals;

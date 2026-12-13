@@ -104,7 +104,42 @@ public final class FluidProbe {
                 }
             }
         }
+        bottles(world, Path.of(args[1]).resolveSibling("bottles.txt"));
         server.close();
+    }
+
+    static void bottles(ServerLevel world, Path path) throws Exception {
+        var player = new net.minecraft.world.entity.player.Player(world,
+                new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "Bottles")) {
+            @Override public net.minecraft.world.level.GameType gameMode() {
+                return net.minecraft.world.level.GameType.SURVIVAL;
+            }
+        };
+        var pos = new BlockPos(8, 250, 8);
+        player.setPos(8.5, 252, 8.5);
+        player.setXRot(90);
+        var hand = net.minecraft.world.InteractionHand.MAIN_HAND;
+        var lines = new ArrayList<String>();
+        for (var name : List.of("water", "water[level=3]", "lava", "oak_slab[waterlogged=true]",
+                "seagrass", "dirt", "coarse_dirt", "rooted_dirt", "grass_block", "stone")) {
+            var state = BlockStateParser.parseForBlock(BuiltInRegistries.BLOCK, name, false).blockState();
+            world.setBlock(pos, state, Block.UPDATE_CLIENTS);
+            var bottle = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.GLASS_BOTTLE);
+            player.setItemInHand(hand, bottle);
+            var filled = bottle.use(world, player, hand).consumesAction();
+            for (var face : net.minecraft.core.Direction.values()) {
+                world.setBlock(pos, state, Block.UPDATE_CLIENTS);
+                var potion = net.minecraft.world.item.alchemy.PotionContents.createItemStack(
+                    net.minecraft.world.item.Items.POTION, net.minecraft.world.item.alchemy.Potions.WATER);
+                player.setItemInHand(hand, potion);
+                var hit = new net.minecraft.world.phys.BlockHitResult(net.minecraft.world.phys.Vec3.atCenterOf(pos), face, pos, false);
+                potion.useOn(new net.minecraft.world.item.context.UseOnContext(player, hand, hit));
+                lines.add(Block.getId(state) + " " + filled + " " + face + " "
+                    + Block.getId(world.getBlockState(pos)) + " " + player.getItemInHand(hand).getItem());
+            }
+        }
+        Files.write(path, lines);
+        world.removeBlock(pos, false);
     }
 
     static void dumpTicks(ServerLevel world, Layout layout, int tick) {

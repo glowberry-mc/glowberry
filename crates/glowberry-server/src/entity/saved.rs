@@ -9,6 +9,7 @@ use glowberry_protocol::item::ItemStack;
 
 use super::{
     arrow::{self, Arrow, Pickup},
+    cloud::{self, Cloud},
     eye::{self, Eye},
     falling_block::{self, FallingBlock},
     fireball::{self, Fireball},
@@ -65,6 +66,7 @@ pub enum StoredEntity {
     FallingBlock(FallingBlock),
     Tnt(PrimedTnt),
     Fireball(Fireball),
+    Cloud(Cloud),
     Eye(Eye),
     Mob(Mob),
     Raw(Arc<[u8]>),
@@ -121,6 +123,7 @@ impl StoredEntity {
             name if projectile::TYPES.iter().any(|ty| ty.name == name) => {
                 Some(Self::Fireball(read_fireball(nbt, base, name)))
             }
+            cloud::NAME => read_cloud(nbt, base).map(Self::Cloud),
             eye::NAME => read_eye(nbt, base).map(Self::Eye),
             name if name.contains(':') => {
                 let ty = mobs.get(EntityTypeId::from_name(name)?)?;
@@ -138,6 +141,7 @@ impl StoredEntity {
             Self::FallingBlock(entity) => Ok(write_falling_block(entity)),
             Self::Tnt(entity) => Ok(write_tnt(entity)),
             Self::Fireball(entity) => Ok(write_fireball(entity)),
+            Self::Cloud(entity) => Ok(write_cloud(entity)),
             Self::Eye(entity) => Ok(write_eye(entity)),
             Self::Mob(mob) => Ok(write_mob(mob)),
             Self::Raw(bytes) => Ok(glowberry_nbt::read_disk_compound_slice(
@@ -615,6 +619,89 @@ fn write_eye(entity: Eye) -> Compound {
         );
     }) {
         nbt.insert("Item", stack);
+    }
+    nbt
+}
+
+fn read_cloud(nbt: &Compound, base: Base) -> Option<Cloud> {
+    // Preserve specialised particles and moving clouds as dormant entities.
+    if nbt.contains("Particle") || base.velocity != [0.0; 3] {
+        return None;
+    }
+    let contents = nbt.compound("potion_contents")?.clone();
+    let scale = nbt.float("potion_duration_scale").unwrap_or(1.0);
+    let mut cloud = Cloud::new(
+        base.uuid,
+        base.pos,
+        read_uuid(nbt, "Owner").unwrap_or(0),
+        crate::potion::cloud_contents(contents, scale)?,
+    );
+    cloud.age = nbt.int("Age").unwrap_or_default();
+    cloud.duration = nbt.int("Duration").unwrap_or(600);
+    cloud.wait = nbt.int("WaitTime").unwrap_or(20);
+    cloud.delay = nbt.int("ReapplicationDelay").unwrap_or(20);
+    cloud.duration_on_use = nbt.int("DurationOnUse").unwrap_or(0);
+    cloud.radius = nbt.float("Radius").unwrap_or(3.0).clamp(0.0, 32.0);
+    cloud.radius_on_use = nbt.float("RadiusOnUse").unwrap_or_default();
+    cloud.shrink = nbt.float("RadiusPerTick").unwrap_or_default();
+    if ![cloud.radius, cloud.shrink, cloud.radius_on_use, scale]
+        .iter()
+        .all(|v| v.is_finite())
+    {
+        return None;
+    }
+    cloud.saved = SavedFields::read(
+        nbt,
+        &[
+            "Owner",
+            "Duration",
+            "WaitTime",
+            "ReapplicationDelay",
+            "DurationOnUse",
+            "Radius",
+            "RadiusOnUse",
+            "RadiusPerTick",
+            "potion_contents",
+            "potion_duration_scale",
+        ],
+        None,
+    );
+    Some(cloud)
+}
+
+fn write_cloud(cloud: Cloud) -> Compound {
+    let mut nbt = Base {
+        uuid: cloud.uuid,
+        pos: cloud.pos,
+        velocity: [0.0; 3],
+        rotation: [0.0; 2],
+        on_ground: false,
+    }
+    .write(cloud::NAME, cloud.saved);
+    nbt.remove("Health");
+    nbt.insert("Age", cloud.age);
+    nbt.insert("Duration", cloud.duration);
+    nbt.insert("WaitTime", cloud.wait);
+    nbt.insert("ReapplicationDelay", cloud.delay);
+    nbt.insert("DurationOnUse", cloud.duration_on_use);
+    nbt.insert("Radius", cloud.radius);
+    nbt.insert("RadiusOnUse", cloud.radius_on_use);
+    nbt.insert("RadiusPerTick", cloud.shrink);
+    if cloud.owner != 0 {
+        nbt.insert("Owner", uuid_words(cloud.owner));
+    }
+    nbt.insert(
+        "potion_duration_scale",
+        crate::potion::scale(&cloud.contents),
+    );
+    if let Some(contents) = cloud
+        .contents
+        .to_nbt(|_| {})
+        .and_then(|mut stack| stack.remove("components"))
+        .and_then(Tag::into_compound)
+        .and_then(|mut patch| patch.remove("minecraft:potion_contents"))
+    {
+        nbt.insert("potion_contents", contents);
     }
     nbt
 }
@@ -1263,6 +1350,7 @@ mod tests {
                         StoredEntity::Arrow(_)
                         | StoredEntity::FallingBlock(_)
                         | StoredEntity::Fireball(_)
+                        | StoredEntity::Cloud(_)
                         | StoredEntity::Eye(_)
                         | StoredEntity::Tnt(_) => {}
                         StoredEntity::Raw(_) => raw += 1,

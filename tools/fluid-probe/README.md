@@ -43,3 +43,16 @@ It checks the water left behind and subsequent flow into the gaps.
 All 18 layouts matched, covering 877 sampled frames. The decoration probe
 also recorded a delay-zero fluid tick from a spring and delay-zero cave-air
 block ticks from a lake's carved space.
+
+## Water bottles
+
+The same run writes `bottles.txt`. The player tries to fill a glass bottle
+above water, flowing water, lava, a waterlogged slab, seagrass and solid
+blocks, then uses a water bottle on every face. The replay checks the ray
+hit, resulting block and whether the bottle was used.
+
+```sh
+work="$(mktemp -d)"
+tools/fluid-probe/run.sh "$work"
+GLOWBERRY_BOTTLE_TRACE="$work/bottles.txt" cargo test -p glowberry-server bottles_match_vanilla
+```

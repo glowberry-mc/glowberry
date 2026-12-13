@@ -73,6 +73,7 @@ pub struct ContainerRules {
     pub slot_count: usize,
     pub face_slots: Option<fn(Direction) -> &'static [usize]>,
     pub accepts: fn(Direction, usize, &ItemStack, &ItemStack) -> bool,
+    pub limit: fn(usize) -> i32,
     pub can_pull: fn(Direction, usize, &ItemStack) -> bool,
     pub items: fn(&World, BlockPos) -> &[ItemStack],
     pub set: fn(&mut World, BlockPos, usize, ItemStack) -> bool,
@@ -88,6 +89,7 @@ impl ContainerRules {
         slot_count: 0,
         face_slots: None,
         accepts: |_, _, _, _| true,
+        limit: |_| 99,
         can_pull: |_, _, _| true,
         items: |_, _| &[],
         set: |_, _, _, _| false,
@@ -119,6 +121,20 @@ static DISPENSER: ContainerRules = ContainerRules {
 };
 static HOPPER: ContainerRules = ContainerRules {
     slot_count: 5,
+    ..STORAGE
+};
+static STAND: ContainerRules = ContainerRules {
+    slot_count: 5,
+    face_slots: Some(|face| match face {
+        Direction::Up => &[3],
+        Direction::Down => &[0, 1, 2, 3],
+        _ => &[0, 1, 2, 4],
+    }),
+    accepts: |_, slot, current, incoming| {
+        (slot >= 3 || current.is_empty()) && super::brewing::accepts(slot, incoming)
+    },
+    limit: |slot| if slot < 3 { 1 } else { 99 },
+    can_pull: |_, slot, stack| slot != 3 || stack.item().name() == "minecraft:glass_bottle",
     ..STORAGE
 };
 static SHULKER: ContainerRules = ContainerRules {
@@ -172,9 +188,9 @@ pub fn register_vanilla(rules: &mut Rules, block: BlockId) {
         Some("minecraft:furnace") => &FURNACE,
         Some("minecraft:blast_furnace") => &BLAST_FURNACE,
         Some("minecraft:smoker") => &SMOKER,
+        Some("minecraft:brewing_stand") => &STAND,
         Some(
-            "minecraft:brewing_stand"
-            | "minecraft:crafter"
+            "minecraft:crafter"
             | "minecraft:decorated_pot"
             | "minecraft:chiseled_bookshelf"
             | "minecraft:jukebox"
@@ -319,7 +335,8 @@ impl Container {
             {
                 continue;
             }
-            let room = max_size(incoming).min(99) - current.count();
+            let limit = max_size(incoming).min((self.rules.limit)(slot));
+            let room = limit - current.count();
             let added = remaining.min(room);
             if added <= 0 {
                 continue;

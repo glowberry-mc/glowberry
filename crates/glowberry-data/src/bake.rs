@@ -6,6 +6,7 @@
 //! together.
 
 mod book;
+pub mod brewing;
 pub(crate) mod gameplay;
 pub(crate) mod loot;
 mod nbt;
@@ -33,6 +34,7 @@ pub struct DataRoot {
     pub registry_nbt: Span<Span<u8>>,
     pub(crate) book: Section<recipe_book::BookRoot>,
     pub(crate) crafting: Section<recipes::CraftingRoot>,
+    brewing: Section<brewing::Root>,
     compost: Span<f32>,
     pub(crate) cooking: Section<recipes::CookingRoot>,
     pub(crate) loot: Section<loot::LootRoot>,
@@ -79,6 +81,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         .map(|file| Ok((file.id, source.json(&file.path)?)))
         .collect::<Result<_, Error>>()?;
     let crafting = out.try_section(|out| recipes::crafting(&files, out))?;
+    let brewing = out.try_section(|out| brewing::bake(source, &files, out))?;
     let cooking = out.try_section(|out| recipes::cooking(source, &files, out))?;
     let book = out.try_section(|out| recipe_book::bake(source, &files, out))?;
     let (trades, trade_values) = out.try_section_pair(|records, values| {
@@ -99,6 +102,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         compost,
         loot,
         crafting,
+        brewing,
         cooking,
         book,
         enchantments,

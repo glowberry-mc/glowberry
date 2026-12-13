@@ -16,11 +16,14 @@ pub(super) fn generate(out_dir: &Path, reports: &Path, registries: &Value) {
         let components = &report["components"];
         let food = &components["minecraft:food"];
         let consumable = &components["minecraft:consumable"];
-        let Some(nutrition) = food["nutrition"].as_i64() else {
+        if consumable.is_null()
+            || (food.is_null() && components.get("minecraft:potion_contents").is_none())
+        {
             continue;
-        };
+        }
+        let nutrition = food["nutrition"].as_i64().unwrap_or_default();
         let saturation = food["saturation"].as_f64().unwrap_or(0.0) as f32;
-        let always = food["can_always_eat"].as_bool().unwrap_or(false);
+        let always = food.is_null() || food["can_always_eat"].as_bool().unwrap_or(false);
         let seconds = consumable["consume_seconds"].as_f64().unwrap_or(1.6) as f32;
         let ticks = (seconds * 20.0) as u16;
         let sound = consumable["sound"].as_str();

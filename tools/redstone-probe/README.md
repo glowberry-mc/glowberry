@@ -4,7 +4,7 @@ This records redstone behaviour from vanilla as a black box. Glowberry
 compares redstone, piston, neighbour updates and tick scheduling against
 these traces.
 
-The Java driver starts vanilla's game-test overworld with 25 forced chunks,
+The Java driver starts vanilla's game-test overworld with forced chunks,
 turns random ticks off, builds each circuit in `layouts.txt` and steps the
 world one game tick at a time. A small Java agent adds a recording call to
 the start of a few of Mojang's methods (found by name with `javap`), so the
@@ -82,6 +82,22 @@ GLOWBERRY_REDSTONE_LAYOUTS="$work/anchor.txt" GLOWBERRY_REDSTONE_TRACE="$work/va
   cargo test -p glowberry-server matches_vanilla_redstone_traces
 ```
 
+## Brewing stands
+
+The four `brew_` layouts are part of the full replay above. They record standard and custom fuel
+use, replacing or removing ingredients, reloading a stand mid-brew, bottles
+in all three slots and the order of hopper and comparator changes. The lower
+hopper takes the lingering potion and then the glass bottle left by dragon
+breath. To record just these layouts, use the commands below.
+
+```sh
+work="$(mktemp -d)"
+awk '/^case / { keep = $2 ~ /^brew_/ } keep' tools/redstone-probe/layouts.txt > "$work/layouts.txt"
+tools/redstone-probe/run.sh "$work" "$work/layouts.txt"
+GLOWBERRY_REDSTONE_LAYOUTS="$work/layouts.txt" GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
+  cargo test -p glowberry-server matches_vanilla_redstone_traces
+```
+
 ## Trace lines
 
 Each line starts with the case name and the tick.
@@ -96,6 +112,9 @@ Each line starts with the case name and the tick.
 | `=` | Every sampled block that differs from the tick before. |
 | `m x,y,z state direction extending source progress` | A moving piston block. |
 | `n type x y z ...` | An entity, sorted. |
+| `b left total fuel capacity ...` | Saved brewing counters and occupied slots, with bottle contents. |
+| `slot item index allowed` | Whether the stand menu accepts the item in this slot. |
+| `property index value` | A stand menu property when opened. |
 
 ## Layouts
 

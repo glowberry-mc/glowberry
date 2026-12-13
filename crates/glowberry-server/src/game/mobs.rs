@@ -30,7 +30,7 @@ use smallvec::SmallVec;
 use super::{Game, Player, projectiles::HitSource};
 use crate::{
     entity::{
-        ARROWS, BOBBERS, EYES, Entities, FALLING_BLOCKS, FIREBALLS, ICE_BALLS, ITEMS,
+        ARROWS, BOBBERS, CLOUDS, EYES, Entities, FALLING_BLOCKS, FIREBALLS, ICE_BALLS, ITEMS,
         LARGE_FIREBALLS, ORBS, Slot, TNT, WIND_CHARGES, falling_block,
         item::BLOCK_DROP_DELAY,
         mob::{
@@ -57,7 +57,13 @@ impl Game {
         self.world
             .mob_registry()
             .names()
-            .chain([saved::ITEM, saved::ORB, falling_block::NAME, tnt::NAME])
+            .chain([
+                saved::ITEM,
+                saved::ORB,
+                falling_block::NAME,
+                tnt::NAME,
+                crate::entity::cloud::NAME,
+            ])
             .chain(projectile::TYPES.iter().map(|ty| ty.name))
     }
 
@@ -66,7 +72,7 @@ impl Game {
         let name = id.name();
         (matches!(
             name,
-            saved::ITEM | saved::ORB | falling_block::NAME | tnt::NAME
+            saved::ITEM | saved::ORB | falling_block::NAME | tnt::NAME | crate::entity::cloud::NAME
         ) || projectile::TYPES.iter().any(|ty| ty.name == name)
             || self.world.mob_registry().get(id).is_some())
         .then_some(name)
@@ -94,6 +100,7 @@ impl Game {
             StoredEntity::FallingBlock(entity) => entity.uuid,
             StoredEntity::Tnt(entity) => entity.uuid,
             StoredEntity::Fireball(entity) => entity.uuid,
+            StoredEntity::Cloud(entity) => entity.uuid,
             StoredEntity::Eye(entity) => entity.uuid,
             StoredEntity::Raw(_) => return Err(SummonError::InvalidData),
         };
@@ -155,6 +162,10 @@ impl Game {
                 entity.id = id;
                 self.entities.add_fireball(entity)
             }
+            StoredEntity::Cloud(mut entity) => {
+                entity.id = id;
+                self.entities.add_cloud(entity)
+            }
             StoredEntity::Eye(mut entity) => {
                 entity.id = id;
                 self.entities.add_eye(entity)
@@ -191,6 +202,7 @@ impl Game {
                 FALLING_BLOCKS => self.tick_falling_block(slot),
                 TNT => self.tick_tnt(slot),
                 FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => self.tick_fireball(slot),
+                CLOUDS => self.tick_cloud(slot),
                 BOBBERS => self.tick_bobber(slot),
                 EYES => self.tick_eye(slot),
                 _ => self.tick_mob(slot, shade),
@@ -251,6 +263,7 @@ impl Game {
                     // Keep the source addressable for death messages until the entity sweep.
                     mob.death_ticks = 20;
                     self.explode(explosion);
+                    self.creeper_cloud(slot);
                     return;
                 }
             }
@@ -573,8 +586,9 @@ impl Game {
         looting: u8,
         bypass: bool,
     ) -> bool {
-        // A harmless thrown hit still starts the hurt animation and knocks the victim back.
-        if amount == 0.0 && source != "minecraft:thrown" {
+        // At the edge of a splash, damage can round to zero and still credit the thrower.
+        let potion = source == "minecraft:indirect_magic";
+        if amount == 0.0 && source != "minecraft:thrown" && !potion {
             return false;
         }
         let arrow = source == "minecraft:arrow";
@@ -736,7 +750,7 @@ impl Game {
             }
         }
         let (id, pos) = (mob.id, mob.pos);
-        if player_attack || reflected_ghast_shot {
+        if player_attack || reflected_ghast_shot || (potion && attacker.is_some()) {
             mob.player_damage_ticks = 100;
         }
         if mob.ty.hostile.is_none() {
@@ -744,6 +758,7 @@ impl Game {
         }
         // A blast pushes with its own impulse, so only direct hits knock back here.
         if hurt.animate
+            && !potion
             && !explosion
             && let Some((_, at)) = attack.cause
         {

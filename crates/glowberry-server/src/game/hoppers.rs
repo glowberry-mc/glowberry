@@ -168,7 +168,6 @@ impl Game {
                 // of where in the block entity list the source sits.
                 if hopper.insert(&mut self.world, Direction::Up, &one, None) == 1 {
                     source.set(&mut self.world, slot, rest);
-                    hopper.changed(&mut self.world);
                     source.changed(&mut self.world);
                     return true;
                 }

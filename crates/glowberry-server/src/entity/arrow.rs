@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use glowberry_data::{Aabb, BlockState, ItemId};
 use glowberry_nbt::Compound;
-use glowberry_protocol::item::{Component, ComponentType, ComponentValue, ItemStack};
+use glowberry_protocol::item::ItemStack;
 
 use super::projectile::{Flight, angles, length_squared};
 
@@ -113,7 +113,7 @@ impl Arrow {
     }
 
     pub fn set_stack(&mut self, stack: ItemStack) {
-        self.colour = potion_colour(&stack);
+        self.colour = crate::potion::colour(&stack).unwrap_or(-1);
         self.stack = stack;
     }
 
@@ -181,50 +181,4 @@ pub fn slowness_arrow(tipped: bool, count: i32) -> ItemStack {
         Compound::new().with("minecraft:potion_contents", contents),
     ))
     .expect("vanilla slowness arrow")
-}
-
-fn potion_colour(stack: &ItemStack) -> i32 {
-    let ty = ComponentType::from_name("minecraft:potion_contents").unwrap();
-    let Some(Component::Other(ComponentValue::Record(fields))) =
-        stack.patch().and_then(|patch| patch.get(ty).flatten())
-    else {
-        return -1;
-    };
-    if let Some(ComponentValue::Optional(Some(colour))) = fields.get(1)
-        && let ComponentValue::Int(colour) = **colour
-    {
-        return colour;
-    }
-    if let Some(ComponentValue::Optional(Some(potion))) = fields.first()
-        && let ComponentValue::VarInt(id) = **potion
-        && let Some(name) = glowberry_data::SyncedRegistry::get("minecraft:potion")
-            .and_then(|registry| registry.entries.get(id as usize))
-            .or_else(|| {
-                glowberry_data::StaticRegistry::get("minecraft:potion")
-                    .and_then(|registry| registry.entries.get(id as usize))
-            })
-        && matches!(
-            *name,
-            "minecraft:slowness" | "minecraft:long_slowness" | "minecraft:strong_slowness"
-        )
-    {
-        return 0x8bafe0;
-    }
-    let registry = "minecraft:mob_effect";
-    let slow = glowberry_data::SyncedRegistry::get(registry)
-        .and_then(|registry| registry.id_of("minecraft:slowness"))
-        .or_else(|| {
-            glowberry_data::StaticRegistry::get(registry)
-                .and_then(|registry| registry.id_of("minecraft:slowness"))
-        })
-        .unwrap() as i32;
-    if let Some(ComponentValue::List(effects)) = fields.get(2)
-        && effects.iter().any(|effect| {
-            matches!(effect, ComponentValue::Record(values)
-                if matches!(values.first(), Some(ComponentValue::VarInt(id)) if *id == slow))
-        })
-    {
-        return 0x8bafe0;
-    }
-    0x385dc6
 }

@@ -45,6 +45,14 @@ pub const BOTTLE: ProjectileType = ProjectileType {
     name: "minecraft:experience_bottle",
     pool: super::BOTTLES,
 };
+pub const SPLASH: ProjectileType = ProjectileType {
+    name: "minecraft:splash_potion",
+    pool: super::SPLASH_POTIONS,
+};
+pub const LINGERING: ProjectileType = ProjectileType {
+    name: "minecraft:lingering_potion",
+    pool: super::LINGERING_POTIONS,
+};
 pub const PEARL: ProjectileType = ProjectileType {
     name: "minecraft:ender_pearl",
     pool: super::PEARLS,
@@ -62,6 +70,8 @@ pub const TYPES: &[ProjectileType] = &[
     SNOWBALL,
     EGG,
     BOTTLE,
+    SPLASH,
+    LINGERING,
     PEARL,
     WIND,
 ];
@@ -73,6 +83,8 @@ pub enum Thrown {
     Snow,
     Egg(glowberry_data::ItemId),
     Bottle,
+    Splash,
+    Lingering,
     Pearl,
     Wind,
 }
@@ -84,6 +96,8 @@ impl Thrown {
             "minecraft:snowball" => Self::Snow,
             "minecraft:egg" | "minecraft:blue_egg" | "minecraft:brown_egg" => Self::Egg(item),
             "minecraft:experience_bottle" => Self::Bottle,
+            "minecraft:splash_potion" => Self::Splash,
+            "minecraft:lingering_potion" => Self::Lingering,
             "minecraft:ender_pearl" => Self::Pearl,
             "minecraft:wind_charge" => Self::Wind,
             _ => return None,
@@ -96,6 +110,8 @@ impl Thrown {
             Self::Snow => &SNOWBALL,
             Self::Egg(_) => &EGG,
             Self::Bottle => &BOTTLE,
+            Self::Splash => &SPLASH,
+            Self::Lingering => &LINGERING,
             Self::Pearl => &PEARL,
             Self::Wind => &WIND,
         }

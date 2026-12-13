@@ -61,6 +61,9 @@ pub trait BlockEntityStore {
         None
     }
 
+    fn brewing(&self, _pos: BlockPos) -> Option<[i16; 4]> {
+        None
+    }
     fn lectern(&self, _pos: BlockPos) -> Option<&crate::block_entity::Lectern> {
         None
     }
@@ -80,6 +83,16 @@ pub trait BlockEntityStore {
 impl BlockEntityStore for World {
     fn maps(&mut self) -> Option<&mut Maps> {
         Some(self.maps())
+    }
+
+    fn brewing(&self, pos: BlockPos) -> Option<[i16; 4]> {
+        let stand = self.block_entity(pos)?.as_storage()?;
+        match &*stand.items {
+            crate::block_entity::StorageItems::Stand { progress, .. } => {
+                Some(progress.properties())
+            }
+            _ => None,
+        }
     }
 
     fn metadata(&self, pos: BlockPos) -> Option<&glowberry_nbt::Compound> {
@@ -109,7 +122,7 @@ impl BlockEntityStore for World {
         if let Some(storage) = self
             .block_entity_mut(pos)
             .and_then(|be| be.as_storage_mut())
-            && index < STORAGE_SLOTS
+            && index < storage.items.len()
         {
             storage.items[index] = stack;
             self.container_changes.push(pos);
@@ -143,6 +156,7 @@ pub enum ContainerKind {
         primary: MenuBlock,
         /// The `LEFT` half (slots 27..54) of a double chest, if paired.
         secondary: Option<MenuBlock>,
+        properties: [i16; 4],
     },
 }
 
@@ -309,6 +323,7 @@ impl OpenContainer {
                 kind,
                 primary,
                 secondary,
+                properties: [0; 4],
             },
         };
         container.send_all(inventory, store, send);
@@ -332,6 +347,7 @@ impl OpenContainer {
                 kind,
                 primary,
                 secondary,
+                ..
             } => {
                 let first = open.close(primary);
                 let second = secondary.and_then(|block| open.close(block));
@@ -407,6 +423,7 @@ impl OpenContainer {
                 kind,
                 primary,
                 secondary,
+                properties,
             } => {
                 let view = StorageReadView {
                     primary: primary.pos,
@@ -416,6 +433,11 @@ impl OpenContainer {
                     kind: Some(*kind),
                 };
                 self.sync.send_all(&view, &self.carried, send);
+                if *kind == StorageKind::BrewingStand
+                    && let Some(values) = store.brewing(primary.pos)
+                {
+                    sync_properties(self.sync.container_id, properties, values, true, send);
+                }
             }
         }
     }
@@ -492,6 +514,7 @@ impl OpenContainer {
                 kind,
                 primary,
                 secondary,
+                properties,
             } => {
                 let view = StorageReadView {
                     primary: primary.pos,
@@ -501,6 +524,11 @@ impl OpenContainer {
                     kind: Some(*kind),
                 };
                 self.sync.send_changes(&view, &self.carried, send);
+                if *kind == StorageKind::BrewingStand
+                    && let Some(values) = store.brewing(primary.pos)
+                {
+                    sync_properties(self.sync.container_id, properties, values, false, send);
+                }
             }
         }
     }
@@ -561,6 +589,7 @@ impl OpenContainer {
                 kind,
                 primary,
                 secondary,
+                ..
             } => {
                 let mut view = StorageView {
                     primary: primary.pos,
@@ -741,6 +770,7 @@ impl OpenContainer {
                 kind,
                 primary,
                 secondary,
+                ..
             } => {
                 // A replacement can have the same menu type with no inventory.
                 // Never accept a click if its destination slots have gone.
@@ -1180,11 +1210,7 @@ impl<S: BlockEntityStore> MenuSlots for StorageView<'_, S> {
                         .and_then(|data| data.int_array("disabled_slots"))
                         .is_some_and(|disabled| disabled.contains(&(slot as i32)))
             }
-            StorageKind::BrewingStand => match slot {
-                0..=2 => tags::item::BREWING_POTION_INPUTS.contains(stack.item().0),
-                4 => stack.item().name() == "minecraft:blaze_powder",
-                _ => true,
-            },
+            StorageKind::BrewingStand => crate::block_entity::brewing::accepts(slot, stack),
             _ => true,
         }
     }
@@ -1236,6 +1262,19 @@ impl<S: BlockEntityStore> MenuSlots for StorageView<'_, S> {
         if slot < n {
             // Chest -> player inventory fills backwards (hotbar right-to-left, then main).
             move_into(self, &mut moving, n..n + PLAYER_SLOTS, true);
+        } else if self.kind == StorageKind::BrewingStand {
+            // Blaze powder fits both slots. Fill fuel before offering it as a reagent.
+            if !(move_into(self, &mut moving, 4..5, false)
+                || move_into(self, &mut moving, 3..4, false)
+                || move_into(self, &mut moving, 0..3, false))
+            {
+                let range = if slot < n + 27 {
+                    n + 27..n + PLAYER_SLOTS
+                } else {
+                    n..n + 27
+                };
+                move_into(self, &mut moving, range, false);
+            }
         } else {
             // Player inventory -> chest fills forwards from slot 0.
             move_into(self, &mut moving, 0..n, false);

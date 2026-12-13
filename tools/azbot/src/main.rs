@@ -66,6 +66,7 @@ use std::{
 
 use azalea::{ClientInformation, WalkDirection, core::position::ChunkPos, prelude::*};
 
+mod brew;
 mod buckets;
 mod cauldrons;
 mod creeper;
@@ -132,6 +133,7 @@ async fn main() -> AppExit {
             "--survival" => state.survival = true,
             "--craft" => state.craft = true,
             "--special-crafting" => state.special_crafting = true,
+            "--brew" => state.brew = true,
             "--smelt" => state.smelt = true,
             "--storage" => state.storage = Some(storage::Visit::Store),
             "--storage-restart" => state.storage = Some(storage::Visit::Restart),
@@ -211,6 +213,8 @@ pub struct State {
     survival: bool,
     craft: bool,
     special_crafting: bool,
+    brew: bool,
+    drank: Arc<AtomicBool>,
     smelt: bool,
     hopper: bool,
     storage: Option<storage::Visit>,
@@ -339,6 +343,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if let Some(role) = state.fish {
         return fish::handle(bot, event, role).await;
+    }
+    if state.brew {
+        return brew::handle(bot, event, state.drank).await;
     }
     if state.throw {
         return throw::handle(bot, event).await;
