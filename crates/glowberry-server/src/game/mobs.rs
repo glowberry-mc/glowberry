@@ -35,7 +35,7 @@ use crate::{
         item::BLOCK_DROP_DELAY,
         mob::{
             AttackGoal, Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Target,
-            vanilla::{cube as cubes, strider},
+            vanilla::{cube as cubes, storm, strider},
         },
         physics, projectile,
         saved::{self, StoredEntity},
@@ -212,6 +212,9 @@ impl Game {
         {
             return;
         }
+        if self.entities.mob(slot).type_id.name() == storm::HORSE {
+            self.tick_trap(slot);
+        }
         self.tick_mob_effects(slot);
         if self.tick_zombification(slot) {
             return;
@@ -321,7 +324,8 @@ impl Game {
         if mob.ty.hooks.lava_walker {
             strider::update_temperature(mob, &self.world);
         }
-        let step = if mob.ty.hooks.flying {
+        let mount = mob.data::<storm::Riding>().map(|riding| riding.0);
+        let step = if mob.ty.hooks.flying || mount.is_some() {
             None
         } else {
             mob.navigate(
@@ -334,6 +338,9 @@ impl Game {
         let mut result = mob.tick(&self.world, target.as_ref(), step, &mut self.rng);
         if let Some(AttackGoal::Hop(hop)) = mob.ty.hooks.attack {
             self.cube_landing(slot, hop);
+        }
+        if let Some(horse) = mount {
+            self.follow_mount(slot, horse);
         }
         self.entities.refile(slot, before);
         let mob = self.entities.mob(slot);
@@ -783,6 +790,19 @@ impl Game {
             );
         }
         if hurt.killed {
+            // A save can run before the rider's next movement tick.
+            if let Some(passenger) = self.entities.mob(slot).data::<storm::MountedBy>()
+                && let Some(rider) = self.entities.by_id(passenger.0)
+            {
+                self.entities.mob_mut(rider).data = None;
+                self.broadcast_entity(
+                    id,
+                    encode(&play::SetPassengers {
+                        vehicle: id,
+                        passengers: &[],
+                    }),
+                );
+            }
             let mob = self.entities.mob_mut(slot);
             if mob
                 .ty
@@ -1111,6 +1131,12 @@ pub(super) fn pairing(mob: &Mob) -> SmallVec<[Bytes; 3]> {
         packets.push(encode(&play::SetEquipment {
             entity_id: mob.id,
             slots: &slots,
+        }));
+    }
+    if let Some(riding) = mob.data::<storm::Riding>() {
+        packets.push(encode(&play::SetPassengers {
+            vehicle: riding.0,
+            passengers: &[mob.id],
         }));
     }
     packets

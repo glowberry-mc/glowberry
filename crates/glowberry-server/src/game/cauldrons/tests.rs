@@ -42,6 +42,9 @@ fn rain_fills_the_exposed_cauldron() {
         .set_block(BlockPos::new(5, -58, 2), block::GLASS)
         .unwrap();
     game.world.set_weather(0, 1200, true, false);
+    for _ in 0..20 {
+        game.world.step_time_and_weather();
+    }
     game.random_tick_chunk(ORIGIN, 1_000_000);
     assert_eq!(
         game.world.block(exposed),

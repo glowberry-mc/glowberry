@@ -1,10 +1,17 @@
 use std::sync::LazyLock;
 
 use glowberry_anvil::{RuleDef, RuleValue, gamerules::find_rule};
+use glowberry_data::{
+    Aabb, block,
+    property::{Direction, LAYERS},
+};
 use glowberry_protocol::packets::{block::BlockPos, play::GameMode};
 
 use super::{Game, Player, redstone::Present};
-use crate::{block::BlockWorld, world::chunk::ChunkPos};
+use crate::{
+    block::{BlockWorld, Effect, HORIZONTAL, Precipitation, flags, relative, snow_rests_on},
+    world::{Dimension, chunk::ChunkPos},
+};
 
 impl Game {
     pub(super) fn run_random_ticks(&mut self) {
@@ -13,7 +20,7 @@ impl Game {
         let RuleValue::Int(speed) = self.world.game_rules().get(*SPEED) else {
             unreachable!("integer gamerule");
         };
-        if speed <= 0 && !self.world.is_thundering() {
+        if speed <= 0 && !self.world.storm_active() {
             return;
         }
 
@@ -39,18 +46,9 @@ impl Game {
     }
 
     pub(super) fn random_tick_chunk(&mut self, pos: ChunkPos, speed: i32) {
-        if self.world.is_raining()
-            && let Some(chunk) = self.world.loaded(pos)
-        {
-            if self.world.is_thundering() && self.rng.below(100_000) == 0 {
-                let (x, z) = (self.rng.below(16), self.rng.below(16));
-                let y = chunk.height(2, x as usize, z as usize);
-                let at = BlockPos::new(pos.x * 16 + x as i32, y, pos.z * 16 + z as i32);
-                if self.world.precipitation_at_surface(at)
-                    == Some(crate::block::Precipitation::Rain)
-                {
-                    self.strike(at);
-                }
+        if self.dimension() == Dimension::Overworld && self.world.loaded(pos).is_some() {
+            if self.world.storm_active() {
+                self.tick_storm(pos);
             }
             self.tick_precipitation(pos, speed);
         }
@@ -91,23 +89,94 @@ impl Game {
 
     fn tick_precipitation(&mut self, chunk: ChunkPos, speed: i32) {
         for _ in 0..speed {
-            if self.rng.below(48) != 0 {
-                continue;
-            }
-            let offset = self.rng.below(256);
-            let (x, z) = ((offset & 15) as usize, (offset >> 4) as usize);
-            let y = self.world.loaded(chunk).unwrap().height(2, x, z) - 1;
-            let pos = BlockPos::new(chunk.x * 16 + x as i32, y, chunk.z * 16 + z as i32);
-            let state = self.world.block(pos);
-            if let Some(precipitate) = self.rules.behaviour(state).precipitation
-                && let Some(precipitation) = self.world.precipitation_at_surface(pos)
-            {
-                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-                precipitate(&mut level, pos, state, precipitation, &mut self.rng);
-                let effects = level.effects;
-                self.apply_effects(effects);
+            if self.rng.below(48) == 0 {
+                let offset = self.rng.below(256);
+                self.precipitate_column(chunk, (offset & 15) as usize, (offset >> 4) as usize);
             }
         }
+    }
+
+    /// The exposed fluid or solid block and the space above it can change
+    /// independently. Shore ice forms even in clear weather.
+    pub(super) fn precipitate_column(&mut self, chunk: ChunkPos, x: usize, z: usize) {
+        let y = self.world.loaded(chunk).unwrap().height(2, x, z);
+        if y <= self.world.min_y() {
+            return;
+        }
+        let top = BlockPos::new(chunk.x * 16 + x as i32, y, chunk.z * 16 + z as i32);
+        let below = relative(top, Direction::Down);
+        let state = self.world.block(below);
+        let rain = self.world.rain_falling();
+        let freeze = state == block::WATER
+            && self.world.block_light(below) < 10
+            && self.world.precipitation_at_surface(below) == Some(Precipitation::Snow)
+            && HORIZONTAL.iter().any(|&face| {
+                !self
+                    .world
+                    .block(relative(below, face))
+                    .data()
+                    .fluid
+                    .is_water()
+            });
+        if !rain && !freeze {
+            return;
+        }
+        let view = Present {
+            entities: &self.entities,
+            players: &self.players,
+        };
+        let mut level =
+            BlockWorld::new(&mut self.world, &self.rules, &mut self.changes).with_entities(&view);
+        if freeze {
+            level.set_block(below, block::ICE, flags::DEFAULT);
+        }
+        if rain {
+            let ground = level.block(below);
+            if snow_rests_on(ground) && y < level.max_y() {
+                accumulate_snow(&mut level, top);
+            }
+            if let Some(precipitate) = self.rules.behaviour(ground).precipitation
+                && let Some(kind) = level.world().unwrap().precipitation_at_surface(below)
+            {
+                precipitate(&mut level, below, ground, kind, &mut self.rng);
+            }
+        }
+        let effects = level.effects;
+        self.apply_effects(effects);
+    }
+}
+
+fn accumulate_snow(level: &mut BlockWorld<'_>, top: BlockPos) {
+    let state = level.block(top);
+    let layers = if state.data().is_air() {
+        0
+    } else if state.block() == block::SNOW.block() {
+        state.get(LAYERS).unwrap()
+    } else {
+        return;
+    };
+    let world = level.world().unwrap();
+    if layers >= 8
+        || i32::from(layers)
+            >= world
+                .game_rules()
+                .get_int("minecraft:max_snow_accumulation_height", 1)
+        || world.block_light(top) >= 10
+        || world.precipitation_at(top) != Some(Precipitation::Snow)
+    {
+        return;
+    }
+    let snow = block::SNOW.with(LAYERS, layers + 1).unwrap();
+    if level.set_block(top, snow, flags::DEFAULT) && layers > 0 {
+        // The collision surface is one layer lower than the visible snow.
+        let [x, y, z] = [top.x, top.y, top.z].map(f64::from);
+        let height = y + f64::from(layers) / 8.0;
+        level.effects.push(Effect::LiftEntities {
+            area: Aabb {
+                min: [x, height - 0.125, z],
+                max: [x + 1.0, height, z + 1.0],
+            },
+        });
     }
 }
 

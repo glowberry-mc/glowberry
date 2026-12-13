@@ -298,6 +298,7 @@ struct Player {
     /// Ticks until a portal takes the player again.
     portal_cooldown: u32,
     seen_credits: bool,
+    storm_progress: lightning::Earned,
     credits_pending: bool,
     sleep: sleep::Sleep,
     rest: player_data::Rest,
@@ -882,6 +883,7 @@ impl Game {
             portal_cooldown: 0,
             seen_credits: data.as_ref().is_some_and(PlayerData::seen_credits),
             credits_pending: false,
+            storm_progress: Default::default(),
             sleep: sleep::Sleep::default(),
             rest,
             keep_alive_sent: Instant::now(),
@@ -964,20 +966,7 @@ impl Game {
             pitch: world_spawn.pitch,
         });
         self.send_time(&player);
-        if self.world.is_raining() {
-            player.send(&play::GameEvent {
-                kind: play::GameEventKind::StartRaining,
-                param: 0.0,
-            });
-            player.send(&play::GameEvent {
-                kind: play::GameEventKind::RainLevelChange,
-                param: self.world.rain_level(),
-            });
-            player.send(&play::GameEvent {
-                kind: play::GameEventKind::ThunderLevelChange,
-                param: self.world.thunder_level(),
-            });
-        }
+        self.send_weather(&player);
         player.send(&player.abilities());
         player.send_effects_on_join();
         self.commands.send_tree(&self.shared, &player);
@@ -1458,36 +1447,21 @@ impl Game {
         if step.sync_time {
             self.broadcast_time();
         }
-        if let Some(raining) = step.raining_changed {
-            self.broadcast_in(
-                Dimension::Overworld,
-                &play::GameEvent {
-                    kind: if raining {
-                        play::GameEventKind::StartRaining
-                    } else {
-                        play::GameEventKind::StopRaining
-                    },
-                    param: 0.0,
-                },
-            );
-        }
+        use play::GameEventKind::{RainLevelChange, StartRaining, StopRaining, ThunderLevelChange};
+        let send =
+            |kind, param| self.broadcast_in(Dimension::Overworld, &play::GameEvent { kind, param });
         if let Some(level) = step.rain_level {
-            self.broadcast_in(
-                Dimension::Overworld,
-                &play::GameEvent {
-                    kind: play::GameEventKind::RainLevelChange,
-                    param: level,
-                },
-            );
+            send(RainLevelChange, level);
         }
         if let Some(level) = step.thunder_level {
-            self.broadcast_in(
-                Dimension::Overworld,
-                &play::GameEvent {
-                    kind: play::GameEventKind::ThunderLevelChange,
-                    param: level,
-                },
-            );
+            send(ThunderLevelChange, level);
+        }
+        // The transition resends both levels after the start/stop event,
+        // even when their individual deltas just went out.
+        if let Some(raining) = step.raining_changed {
+            send(if raining { StartRaining } else { StopRaining }, 0.0);
+            send(RainLevelChange, self.world.rain_level());
+            send(ThunderLevelChange, self.world.thunder_level());
         }
     }
 

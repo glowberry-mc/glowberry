@@ -368,14 +368,14 @@ impl Game {
     }
 }
 
-fn item_resists(stack: &ItemStack, damage: &str) -> bool {
-    let Some(patch) = stack.patch() else {
-        return stack.item().fireproof();
-    };
+pub(super) fn item_resists(stack: &ItemStack, damage: &str) -> bool {
     static DAMAGE_RESISTANT: LazyLock<ComponentType> =
         LazyLock::new(|| ComponentType::from_name("minecraft:damage_resistant").unwrap());
-    match patch.get(*DAMAGE_RESISTANT) {
-        None => stack.item().fireproof(),
+    match stack.patch().and_then(|patch| patch.get(*DAMAGE_RESISTANT)) {
+        None => {
+            stack.item().fireproof()
+                && damage_tag(damage, glowberry_data::tags::damage_type::IS_FIRE)
+        }
         Some(Some(Component::Other(ComponentValue::RegistryTag(tag)))) => {
             TagKey::lookup("minecraft:damage_type", tag).is_some_and(|tag| damage_tag(damage, tag))
         }

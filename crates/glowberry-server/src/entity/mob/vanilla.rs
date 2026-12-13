@@ -8,6 +8,9 @@ use glowberry_data::{TagKey, tags};
 pub(super) fn register(registry: &mut MobRegistry) {
     registry.register("minecraft:pig", &PIG);
     registry.register("minecraft:cow", &COW);
+    registry.register(storm::MOOSHROOM, &storm::MUSHROOM_COW);
+    registry.register(storm::WITCH, &storm::WITCH_TYPE);
+    registry.register(storm::HORSE, &storm::SKELETON_HORSE);
     registry.register("minecraft:sheep", &SHEEP);
     registry.register("minecraft:chicken", &CHICKEN);
     registry.register("minecraft:zombie", &zombie::ZOMBIE);
@@ -48,7 +51,7 @@ macro_rules! sounds {
 }
 
 pub(crate) mod blaze;
-mod creeper;
+pub(crate) mod creeper;
 pub(crate) mod cube;
 pub(crate) mod enderman;
 mod endermite;
@@ -57,6 +60,7 @@ pub(crate) mod ghast;
 pub(crate) mod nether;
 mod skeleton;
 pub(crate) mod spider;
+pub(crate) mod storm;
 pub(crate) mod strider;
 mod villager;
 pub(crate) mod wither_skeleton;
@@ -119,7 +123,7 @@ static PIG: MobType = MobType {
     },
 };
 
-static COW: MobType = MobType {
+const COW: MobType = MobType {
     translation: "entity.minecraft.cow",
     max_health: 10.0,
     width: 0.9,

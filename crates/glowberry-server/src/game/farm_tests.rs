@@ -120,6 +120,9 @@ fn rain_and_random_ticks_grow_a_pitcher_crop_that_breaks_as_one() {
     edit(&mut game, P, block::FARMLAND);
     edit(&mut game, TOP, block::PITCHER_CROP);
     game.world.set_weather(0, 1200, true, false);
+    for _ in 0..20 {
+        game.world.step_time_and_weather();
+    }
     let chunk = ChunkPos::of_block(P);
     game.random_tick_chunk(chunk, 0);
     assert_eq!(game.world.block(P), block::FARMLAND);

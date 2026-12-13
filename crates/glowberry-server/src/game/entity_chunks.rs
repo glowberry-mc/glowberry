@@ -79,7 +79,7 @@ impl Game {
                             StoredEntity::Mob(mut mob) => {
                                 self.prepare_loaded_bastion_mob(&mut mob);
                                 mob.id = id;
-                                self.entities.add_mob(mob, self.world.mob_registry());
+                                self.add_loaded_mob(mob);
                                 state.saved_live = true;
                             }
                             StoredEntity::Raw(bytes) => state.raw.push((id, bytes)),
@@ -530,8 +530,11 @@ pub(super) mod tests {
         )
     }
 
-    pub(in crate::game) fn join_probe(game: &mut Game, pos: [f64; 3]) {
-        let (out, _) = crate::net::play_channel();
+    pub(in crate::game) fn join_probe(
+        game: &mut Game,
+        pos: [f64; 3],
+    ) -> crate::net::OutboundReceiver {
+        let (out, packets) = crate::net::play_channel();
         game.join(
             super::super::Joining {
                 conn: game.players.len() as u64 + 1,
@@ -545,6 +548,7 @@ pub(super) mod tests {
             Ok(None),
         );
         game.players.last_mut().unwrap().position = pos;
+        packets
     }
 
     #[test]

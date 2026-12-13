@@ -76,6 +76,23 @@ impl StoredEntity {
         mobs: &MobRegistry,
         counts: &mut Counts,
     ) -> glowberry_anvil::Result<Self> {
+        // Only a single skeleton on a skeleton horse has live riding
+        // behaviour. Keep every other passenger tree intact as before.
+        use super::mob::vanilla::storm;
+        if nbt.str("id") == Some(storm::HORSE)
+            && let Some([tag]) = nbt.list("Passengers")
+            && let Some(rider) = tag.as_compound()
+            && rider.str("id") == Some("minecraft:skeleton")
+            && let Some(Self::Mob(rider)) = Self::read_live(rider, mobs)
+            && let Some(base) = Base::read(&nbt)
+            && let Some(ty) = EntityTypeId::from_name(storm::HORSE).and_then(|id| mobs.get(id))
+        {
+            let mut root = nbt;
+            root.remove("Passengers");
+            let mut horse = read_mob(&root, base, ty);
+            horse.data = Some(Box::new(storm::Passenger(Some(rider))));
+            return Ok(Self::Mob(horse));
+        }
         if let Some(entity) = Self::read_live(&nbt, mobs) {
             return Ok(entity);
         }
@@ -85,7 +102,6 @@ impl StoredEntity {
     }
 
     fn read_live(nbt: &Compound, mobs: &MobRegistry) -> Option<Self> {
-        // Until we simulate riding, keep these roots and their passengers intact.
         if nbt.contains("Passengers") {
             return None;
         }
@@ -846,7 +862,7 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
     mob
 }
 
-fn write_mob(mob: Mob) -> Compound {
+fn write_mob(mut mob: Mob) -> Compound {
     let mut nbt = Base {
         uuid: mob.uuid.as_u128(),
         pos: mob.pos,
@@ -924,6 +940,12 @@ fn write_mob(mob: Mob) -> Compound {
             }
         }
         *entries = attrs.into_boxed_slice();
+    }
+    if let Some(rider) = mob
+        .data_mut::<super::mob::vanilla::storm::Passenger>()
+        .and_then(|p| p.0.take())
+    {
+        nbt.insert("Passengers", vec![Tag::compound(write_mob(rider))]);
     }
     nbt
 }

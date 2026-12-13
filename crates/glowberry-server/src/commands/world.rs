@@ -661,26 +661,19 @@ fn weather(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), 
         let span = (max - min).max(1) as u64;
         min + (crate::host::entropy().unwrap_or(0) % span) as i32
     };
-    let (step, key) = if context.has_literal("rain") {
+    let key = if context.has_literal("rain") {
         let duration = explicit.unwrap_or_else(|| rand_ticks(12_000, 24_000));
-        (
-            game.world.set_weather(0, duration, true, false),
-            "commands.weather.set.rain",
-        )
+        game.world.set_weather(0, duration, true, false);
+        "commands.weather.set.rain"
     } else if context.has_literal("thunder") {
         let duration = explicit.unwrap_or_else(|| rand_ticks(3_600, 15_600));
-        (
-            game.world.set_weather(0, duration, true, true),
-            "commands.weather.set.thunder",
-        )
+        game.world.set_weather(0, duration, true, true);
+        "commands.weather.set.thunder"
     } else {
         let duration = explicit.unwrap_or_else(|| rand_ticks(12_000, 180_000));
-        (
-            game.world.set_weather(duration, 0, false, false),
-            "commands.weather.set.clear",
-        )
+        game.world.set_weather(duration, 0, false, false);
+        "commands.weather.set.clear"
     };
-    game.apply_time_weather(step);
     feedback(game, source, Text::translate(key, []));
     Ok(())
 }

@@ -97,6 +97,10 @@ fn set(mob: &mut Mob, flag: u8, value: bool) {
     }
 }
 
+pub fn charge(mob: &mut Mob) {
+    set(mob, POWERED, true);
+}
+
 fn fuse(mob: &Mob) -> i16 {
     i16::from_ne_bytes([mob.state[0], mob.state[1]])
 }

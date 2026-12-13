@@ -10,7 +10,9 @@ mod observer;
 mod openable;
 mod piston;
 mod plate;
+mod rod;
 mod simple;
+pub use rod::strike_rod;
 mod target;
 mod torch;
 mod tripwire;
@@ -21,6 +23,7 @@ pub(in crate::block) use self::{
     analog::TRAPPED_CHEST,
     diode::{COMPARATOR, REPEATER},
     observer::OBSERVER,
+    rod::ROD,
     torch::{REDSTONE_TORCH, REDSTONE_WALL_TORCH},
 };
 pub use analog::read as read_analog;
@@ -51,6 +54,7 @@ pub(super) fn family(name: &str) -> Option<&'static Behaviour> {
         "daylight_detector" => &daylight::DETECTOR,
         "tnt" => &simple::TNT,
         "trapped_chest" => &analog::TRAPPED_CHEST,
+        _ if name.ends_with("lightning_rod") => &rod::ROD,
         "target" => &target::TARGET,
         "tripwire" => &tripwire::TRIPWIRE,
         "tripwire_hook" => &tripwire::HOOK,

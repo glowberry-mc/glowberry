@@ -490,8 +490,7 @@ impl Game {
             self.wake_without_progress(index);
         }
         if self.world.game_rules().advance_weather() && self.world.is_raining() {
-            let step = self.world.set_weather(0, 0, false, false);
-            self.apply_time_weather(step);
+            self.world.set_weather(0, 0, false, false);
         }
     }
 }

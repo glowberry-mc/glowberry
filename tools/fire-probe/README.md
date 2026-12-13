@@ -41,3 +41,35 @@ mean vertical velocity and root mean square deviations from the aim across
 still. It compares ignition and spread independently of chunk sampling and
 the weather simulation. The survival bot exercises live random
 ticks with `tools/azbot/run-e2e.sh fire <server> <bot>`.
+
+## Storms
+
+Use a separate fresh directory for storm plots.
+
+```sh
+work=$(mktemp -d)
+tools/fire-probe/run.sh "$work" storm
+GLOWBERRY_STORM_TRACE="$work/fire.txt" cargo test -p glowberry-server --lib matches_vanilla_storm_trace
+```
+
+The probe samples the same nine columns with no targets, with two cows,
+with competing rods and with a roof over one rod. It resets the selection
+seed for each column. A separate command lands beside the rod. Vanilla
+keeps the command coordinates. Glowberry also accepts `{visual:1b}` to
+request the cosmetic behaviour tested directly on vanilla's bolt.
+
+The replay checks the ordered block changes and scheduled ticks for a
+rod and two lamps, the first two ticks of damage and conversions, both
+lightning criteria and a player approaching a skeleton trap. It compares
+the event type, tick and exact float bits of each weather packet across
+rain starting, two trips out of the overworld and rain ending.
+
+Surface plots vary the biome, weather and snow limit. They include
+plants, a glass roof, a light source, flowing water and an inland source
+surrounded by water. A final pair of random ticks melts lit ice and snow.
+
+The chunk sampler and trap rolls use different random streams in the two
+servers. Compare counts within five standard deviations of the difference
+between independent samples. Each speed gets 2,048 chunk ticks with fresh
+ground. The thunder plot runs 120 million chunk trials on Hard and counts
+both strikes and trap horses. The other comparisons use exact results.

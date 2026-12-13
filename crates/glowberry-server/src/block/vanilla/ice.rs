@@ -10,6 +10,23 @@ use glowberry_protocol::packets::block::{BlockPos, LevelEvent};
 use super::{AMETHYST, Behaviour, BlockWorld, flags, set};
 use crate::block::relative;
 
+pub static ICE: Behaviour = Behaviour {
+    random_tick: |level, pos, state, _| {
+        if level
+            .world()
+            .is_some_and(|world| world.block_light(pos) + state.data().light_block > 11)
+        {
+            let melted = if level.blocks().water_evaporates() {
+                block::AIR
+            } else {
+                block::WATER
+            };
+            level.set_block(pos, melted, flags::DEFAULT);
+        }
+    },
+    ..Behaviour::DEFAULT
+};
+
 pub static ICE_CRYSTAL: Behaviour = Behaviour {
     placement: |context, block| {
         Some(set(
