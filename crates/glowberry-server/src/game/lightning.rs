@@ -304,8 +304,9 @@ impl Game {
             if !player.game_mode.is_invulnerable() {
                 let fire = player.projectile_fire;
                 self.players[i].projectile_fire = fire.saturating_add(1);
+                // Fire Protection doesn't shorten lightning's own ignition.
                 if self.players[i].projectile_fire == 0 {
-                    self.set_player_alight(i, 160);
+                    self.players[i].projectile_fire = 160;
                 }
                 if fire <= 0 && self.players[i].projectile_fire > 0 {
                     self.sync_player_use(i);
@@ -325,7 +326,7 @@ impl Game {
                 return;
             }
             "minecraft:villager" if !peaceful => {
-                self.wake_villager(slot, self.world.game_time());
+                // Vanilla leaves the bed occupied and the witch at sleeping height.
                 self.convert_mob(slot, storm::WITCH, false);
                 return;
             }
