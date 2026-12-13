@@ -16,8 +16,11 @@
 //! same one out for every chunk near it.
 
 use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
+    collections::{HashMap, VecDeque},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use glowberry_data::{TagKey, tags};
@@ -58,19 +61,105 @@ pub trait Terrain {
     fn is_cold(&self, biome: u16, block: [i32; 3]) -> bool;
 }
 
-/// How many cached starts to keep before starting again: a few hundred
-/// kilobytes at most.
+/// How many cached starts to keep before evicting the oldest entries: a few
+/// hundred kilobytes at most.
 const CACHE: usize = 2048;
 /// Large pool structures need a separate limit from empty candidates.
-const CACHED_PIECES: usize = 4096;
+const CACHED_PIECES: usize = 8192;
+/// Shards for the start cache, keeping concurrent worker lookups uncontended.
+const SHARDS: usize = 64;
+const SHARD_ENTRIES: usize = CACHE / SHARDS;
 
 /// Vanilla keeps a structure's pieces within this many chunks of its start.
 const REACH: i32 = 8;
 
+type CacheKey = (u16, i32, i32);
+
+fn shard_of((set, x, z): CacheKey) -> usize {
+    let mix = u64::from(set).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ u64::from(x as u32).wrapping_mul(0x517c_c1b7_2722_0a95)
+        ^ u64::from(z as u32).wrapping_mul(0x85eb_ca6b_c2b2_ae35);
+    ((mix ^ (mix >> 32)) as usize) & (SHARDS - 1)
+}
+
+/// Coordinates concurrent workers that miss on the same structure candidate so
+/// only one thread computes the start while others wait for its result.
+struct InFlight {
+    result: Mutex<Option<Option<Arc<Start>>>>,
+    ready: Condvar,
+}
+
+impl InFlight {
+    fn new() -> Self {
+        Self {
+            result: Mutex::new(None),
+            ready: Condvar::new(),
+        }
+    }
+
+    fn wait(&self) -> Option<Arc<Start>> {
+        let mut guard = self.result.lock().expect("no panics hold it");
+        while guard.is_none() {
+            guard = self.ready.wait(guard).expect("no panics hold it");
+        }
+        guard.as_ref().expect("resolved above").clone()
+    }
+
+    fn resolve(&self, value: Option<Arc<Start>>) {
+        let mut guard = self.result.lock().expect("no panics hold it");
+        *guard = Some(value);
+        self.ready.notify_all();
+    }
+}
+
+enum Slot {
+    Pending(Arc<InFlight>),
+    Ready(Option<Arc<Start>>),
+}
+
 #[derive(Default)]
-struct Cache {
-    entries: HashMap<(u16, i32, i32), Option<Arc<Start>>>,
-    pieces: usize,
+struct Shard {
+    entries: HashMap<CacheKey, Slot>,
+    /// Insertion order of `Ready` entries and their piece counts for FIFO eviction.
+    order: VecDeque<(CacheKey, usize)>,
+}
+
+impl Shard {
+    fn insert_ready(
+        &mut self,
+        key: CacheKey,
+        start: Option<Arc<Start>>,
+        total_pieces: &AtomicUsize,
+    ) {
+        let pieces = start.as_ref().map_or(0, |s| s.pieces.len());
+        let total = if pieces > 0 {
+            total_pieces.fetch_add(pieces, Ordering::Relaxed) + pieces
+        } else {
+            total_pieces.load(Ordering::Relaxed)
+        };
+        let mut over_pieces = pieces > 0 && total > CACHED_PIECES;
+        while self.entries.len() >= SHARD_ENTRIES || (over_pieces && !self.order.is_empty()) {
+            let Some((old_key, old_pieces)) = self.order.pop_front() else {
+                break;
+            };
+            if old_key != key && matches!(self.entries.get(&old_key), Some(Slot::Ready(_))) {
+                self.entries.remove(&old_key);
+                if old_pieces > 0 {
+                    let prev = total_pieces.fetch_sub(old_pieces, Ordering::Relaxed);
+                    over_pieces = prev.saturating_sub(old_pieces) > CACHED_PIECES;
+                }
+            }
+        }
+        self.entries.insert(key, Slot::Ready(start));
+        self.order.push_back((key, pieces));
+    }
+}
+
+struct SpreadSet {
+    index: u16,
+    spread: Spread,
+    reach: i32,
+    adapted: bool,
 }
 
 /// One dimension's structures for one world seed.
@@ -79,13 +168,14 @@ pub struct Structures {
     /// For each structure, the tag of the biomes it may start in:
     /// none for a structure of another dimension.
     biomes: Box<[Option<TagKey>]>,
-    /// Registry indices of the sets with something this crate builds.
-    sets: Vec<u16>,
+    /// Enabled spread sets with precomputed reach and terrain-adaptation flags.
+    sets: Vec<SpreadSet>,
     rings: Vec<(u16, Rings)>,
     has_adapted: bool,
     /// Whether structures start whose pieces place nothing yet.
     unbuilt: bool,
-    cache: Mutex<Cache>,
+    shards: Box<[Mutex<Shard>; SHARDS]>,
+    total_pieces: AtomicUsize,
 }
 
 impl Structures {
@@ -137,8 +227,24 @@ impl Structures {
         };
         let sets = bake::sets()
             .enumerate()
-            .filter(|(_, set)| set.spread.is_some() && enabled(set))
-            .map(|(index, _)| index as u16)
+            .filter_map(|(index, set)| {
+                let spread = set.spread?;
+                if !enabled(&set) {
+                    return None;
+                }
+                let reach = if reaches_out(&set) { REACH } else { 0 };
+                let adapted = set.structures.iter().any(|member| {
+                    bake::structure(usize::from(member.structure))
+                        .kind()
+                        .adjusts_terrain()
+                });
+                Some(SpreadSet {
+                    index: index as u16,
+                    spread,
+                    reach,
+                    adapted,
+                })
+            })
             .collect::<Vec<_>>();
         let rings = bake::sets()
             .enumerate()
@@ -161,7 +267,8 @@ impl Structures {
             rings,
             has_adapted,
             unbuilt,
-            cache: Mutex::default(),
+            shards: Box::new(std::array::from_fn(|_| Mutex::default())),
+            total_pieces: AtomicUsize::new(0),
         }
     }
 
@@ -174,7 +281,7 @@ impl Structures {
                 .iter()
                 .any(|member| keep(bake::structure(usize::from(member.structure)).id()))
         };
-        self.sets.retain(|&set| wanted(set));
+        self.sets.retain(|set| wanted(set.index));
         self.rings.retain(|(set, _)| wanted(*set));
         self
     }
@@ -210,9 +317,12 @@ impl Structures {
 
     /// Whether `chunk` is one a set may start in.
     fn is_candidate(&self, spread: &Spread, chunk: (i32, i32)) -> bool {
-        if self.candidate(spread, chunk) != chunk {
-            return false;
-        }
+        self.candidate(spread, chunk) == chunk && self.passes_frequency_and_exclusion(spread, chunk)
+    }
+
+    /// Frequency and exclusion checks for a chunk already known to be its grid
+    /// square's candidate.
+    fn passes_frequency_and_exclusion(&self, spread: &Spread, chunk: (i32, i32)) -> bool {
         let passes_frequency = match spread.reduction {
             Reduction::Default => true,
             Reduction::Regional => {
@@ -263,38 +373,56 @@ impl Structures {
         false
     }
 
-    /// The structure of `set` that starts in `chunk`, if one does.
-    fn start_of(
-        &self,
-        terrain: &impl Terrain,
-        set_index: u16,
-        chunk: (i32, i32),
-    ) -> Option<Arc<Start>> {
-        let set = bake::set(usize::from(set_index));
-        let spread = set.spread.as_ref()?;
-        if !self.is_candidate(spread, chunk) {
-            return None;
-        }
-        self.start_at(terrain, set_index, chunk)
-    }
-
     fn start_at(
         &self,
         terrain: &impl Terrain,
         set_index: u16,
         chunk: (i32, i32),
     ) -> Option<Arc<Start>> {
-        let set = bake::set(usize::from(set_index));
         let key = (set_index, chunk.0, chunk.1);
-        if let Some(known) = self
-            .cache
-            .lock()
-            .expect("no panics hold it")
-            .entries
-            .get(&key)
-        {
-            return known.clone();
+        let shard_lock = &self.shards[shard_of(key)];
+        let in_flight = {
+            let mut shard = shard_lock.lock().expect("no panics hold it");
+            match shard.entries.get(&key) {
+                Some(Slot::Ready(known)) => return known.clone(),
+                Some(Slot::Pending(waiting)) => {
+                    let waiting = Arc::clone(waiting);
+                    drop(shard);
+                    return waiting.wait();
+                }
+                None => {
+                    let pending = Arc::new(InFlight::new());
+                    shard
+                        .entries
+                        .insert(key, Slot::Pending(Arc::clone(&pending)));
+                    pending
+                }
+            }
+        };
+
+        // Ensure waiters are always woken and the pending slot removed if computing panics.
+        struct Cleanup<'a> {
+            shard_lock: &'a Mutex<Shard>,
+            key: CacheKey,
+            in_flight: Option<Arc<InFlight>>,
         }
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                if let Some(in_flight) = self.in_flight.take() {
+                    if let Ok(mut shard) = self.shard_lock.lock() {
+                        shard.entries.remove(&self.key);
+                    }
+                    in_flight.resolve(None);
+                }
+            }
+        }
+        let mut cleanup = Cleanup {
+            shard_lock,
+            key,
+            in_flight: Some(in_flight),
+        };
+
+        let set = bake::set(usize::from(set_index));
         // An unbuilt structure still takes its square, as it does in
         // vanilla: no other member of the set starts in its place.
         let start = self
@@ -306,17 +434,13 @@ impl Structures {
                         .is_placed()
             })
             .map(Arc::new);
-        let mut cache = self.cache.lock().expect("no panics hold it");
-        if let Some(known) = cache.entries.get(&key) {
-            return known.clone();
+
+        let in_flight = cleanup.in_flight.take().expect("pending slot");
+        {
+            let mut shard = shard_lock.lock().expect("no panics hold it");
+            shard.insert_ready(key, start.clone(), &self.total_pieces);
         }
-        let pieces = start.as_ref().map_or(0, |start| start.pieces.len());
-        if cache.entries.len() >= CACHE || cache.pieces + pieces > CACHED_PIECES {
-            cache.entries.clear();
-            cache.pieces = 0;
-        }
-        cache.pieces += pieces;
-        cache.entries.insert(key, start.clone());
+        in_flight.resolve(start.clone());
         start
     }
 
@@ -385,7 +509,11 @@ impl Structures {
         let mut starts: Vec<Arc<Start>> = self
             .sets
             .iter()
-            .filter_map(|&set| self.start_of(terrain, set, chunk))
+            .filter_map(|set| {
+                self.is_candidate(&set.spread, chunk)
+                    .then(|| self.start_at(terrain, set.index, chunk))
+                    .flatten()
+            })
             .collect();
         for (set, rings) in &self.rings {
             starts.extend(
@@ -413,19 +541,12 @@ impl Structures {
     ) -> Vec<Arc<Start>> {
         let column = Bounds::of_chunk(chunk);
         let mut starts = Vec::new();
-        for &set_index in &self.sets {
-            let set = bake::set(usize::from(set_index));
-            if adapted
-                && !set.structures.iter().any(|member| {
-                    bake::structure(usize::from(member.structure))
-                        .kind()
-                        .adjusts_terrain()
-                })
-            {
+        for set in &self.sets {
+            if adapted && !set.adapted {
                 continue;
             }
-            let spread = set.spread.as_ref().expect("kept sets have one");
-            let reach = if reaches_out(&set) { REACH } else { 0 };
+            let spread = &set.spread;
+            let reach = set.reach;
             // One possible start for each grid square in reach.
             let squares = |from: i32| {
                 (from - reach).div_euclid(spread.spacing)
@@ -442,7 +563,8 @@ impl Structures {
                     {
                         continue;
                     }
-                    if let Some(start) = self.start_of(terrain, set_index, candidate)
+                    if self.passes_frequency_and_exclusion(spread, candidate)
+                        && let Some(start) = self.start_at(terrain, set.index, candidate)
                         && start.bounds().touches(&column)
                     {
                         starts.push(start);
@@ -468,9 +590,13 @@ impl Structures {
         if !self.has_adapted {
             return None;
         }
+        let starts = self.find_touching(terrain, chunk, true);
+        if starts.is_empty() {
+            return None;
+        }
         let column = Bounds::of_chunk(chunk);
         let mut density = StructureDensity::default();
-        for start in self.find_touching(terrain, chunk, true) {
+        for start in starts {
             start.add_density(column, &mut density);
         }
         Some(density)
@@ -526,4 +652,68 @@ fn spread_candidates_match_vanilla() {
     }
     assert!(tested > 0, "no candidate samples");
     eprintln!("{tested} candidate placements checked");
+}
+
+#[cfg(test)]
+#[test]
+fn concurrent_start_lookups_compute_once() {
+    use std::sync::{
+        Barrier,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    struct CountingTerrain {
+        calls: AtomicUsize,
+        barrier: Barrier,
+    }
+
+    impl Terrain for CountingTerrain {
+        fn height(&self, _: Heightmap, _: i32, _: i32) -> i32 {
+            64
+        }
+        fn biome(&self, _: [i32; 3]) -> u16 {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            0
+        }
+        fn sea_level(&self) -> i32 {
+            63
+        }
+        fn column(&self, _: i32, _: i32) -> Box<[Estimate]> {
+            vec![Estimate::Air; 384].into_boxed_slice()
+        }
+        fn is_cold(&self, _: u16, _: [i32; 3]) -> bool {
+            false
+        }
+    }
+
+    let structures = Structures::overworld(42);
+    let set_index = structures.sets[0].index;
+    let terrain = CountingTerrain {
+        calls: AtomicUsize::new(0),
+        barrier: Barrier::new(8),
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                terrain.barrier.wait();
+                let _ = structures.start_at(&terrain, set_index, (0, 0));
+            });
+        }
+    });
+    assert!(
+        terrain.calls.load(Ordering::SeqCst) > 0,
+        "expected at least one biome check"
+    );
+    let single = CountingTerrain {
+        calls: AtomicUsize::new(0),
+        barrier: Barrier::new(1),
+    };
+    let fresh = Structures::overworld(42);
+    let _ = fresh.start_at(&single, set_index, (0, 0));
+    assert_eq!(
+        terrain.calls.load(Ordering::SeqCst),
+        single.calls.load(Ordering::SeqCst),
+        "concurrent lookups should compute the candidate only once"
+    );
 }

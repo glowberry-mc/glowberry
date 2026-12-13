@@ -283,32 +283,68 @@ pub struct Overworld {
 }
 
 /// The ground as structure starts ask about it, before it is generated.
-struct Estimated<'a>(&'a Generator);
+struct Estimated<'a> {
+    generator: &'a Generator,
+    scratch: std::cell::RefCell<EstimatedScratch<'a>>,
+}
+
+enum EstimatedScratch<'a> {
+    Borrowed(&'a mut Scratch),
+    Owned(Option<Box<Scratch>>),
+}
+
+impl<'a> Estimated<'a> {
+    fn new(generator: &'a Generator) -> Self {
+        Self {
+            generator,
+            scratch: std::cell::RefCell::new(EstimatedScratch::Owned(None)),
+        }
+    }
+
+    fn with_scratch(generator: &'a Generator, scratch: &'a mut Scratch) -> Self {
+        Self {
+            generator,
+            scratch: std::cell::RefCell::new(EstimatedScratch::Borrowed(scratch)),
+        }
+    }
+
+    fn with_buf<R>(&self, f: impl FnOnce(&mut Scratch) -> R) -> R {
+        let mut slot = self.scratch.borrow_mut();
+        match &mut *slot {
+            EstimatedScratch::Borrowed(scratch) => f(scratch),
+            EstimatedScratch::Owned(scratch) => {
+                f(scratch.get_or_insert_with(|| Box::new(Scratch::default())))
+            }
+        }
+    }
+}
 
 impl glowberry_structures::Terrain for Estimated<'_> {
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
-        self.0
-            .base_height(x, z, heightmap == Heightmap::WorldSurfaceWg)
+        self.with_buf(|scratch| {
+            self.generator
+                .base_height_with(scratch, x, z, heightmap == Heightmap::WorldSurfaceWg)
+        })
     }
 
     fn biome(&self, [x, y, z]: [i32; 3]) -> u16 {
-        self.0.biome_at_quart(x, y, z)
+        self.generator.biome_at_quart(x, y, z)
     }
 
     fn biome_with_previous(&self, cell: [i32; 3], last: &mut Option<u16>) -> u16 {
-        self.0.biome_at_quart_with_previous(cell, last)
+        self.generator.biome_at_quart_with_previous(cell, last)
     }
 
     fn sea_level(&self) -> i32 {
-        self.0.sea_level()
+        self.generator.sea_level()
     }
 
     fn column(&self, x: i32, z: i32) -> Box<[Estimate]> {
-        self.0.base_column(x, z)
+        self.with_buf(|scratch| self.generator.base_column_with(scratch, x, z))
     }
 
     fn is_cold(&self, biome: u16, block: [i32; 3]) -> bool {
-        self.0.is_cold(biome, block)
+        self.generator.is_cold(biome, block)
     }
 }
 
@@ -418,14 +454,19 @@ impl Overworld {
         let [x, z] = self
             .structures
             .as_ref()?
-            .nearest_stronghold(&Estimated(&self.generator), [from.x, from.z])?;
+            .nearest_stronghold(&Estimated::new(&self.generator), [from.x, from.z])?;
         Some(BlockPos::new(x, 0, z))
     }
 
     /// Gives a chunk with new terrain the structures that begin in it,
     /// unless it was saved with structures of its own already.
     pub fn begin_structures(&self, pos: ChunkPos, chunk: &mut Chunk) {
-        let terrain = Estimated(&self.generator);
+        let terrain = Estimated::new(&self.generator);
+        begin_structures(self.structures.as_ref(), &terrain, pos, chunk);
+    }
+
+    pub fn begin_structures_with(&self, scratch: &mut Scratch, pos: ChunkPos, chunk: &mut Chunk) {
+        let terrain = Estimated::with_scratch(&self.generator, scratch);
         begin_structures(self.structures.as_ref(), &terrain, pos, chunk);
     }
 
@@ -433,7 +474,8 @@ impl Overworld {
     pub fn terrain(&self, scratch: &mut Scratch, pos: ChunkPos) -> Chunk {
         let density = timing::STARTS.measure(|| {
             self.structures.as_ref().and_then(|structures| {
-                structures.density(&Estimated(&self.generator), (pos.x, pos.z))
+                let terrain = Estimated::with_scratch(&self.generator, scratch);
+                structures.density(&terrain, (pos.x, pos.z))
             })
         });
         timing::TERRAIN.measure(|| {
@@ -470,6 +512,16 @@ impl Overworld {
         region: &mut [Option<Box<Chunk>>; 9],
         read_spawner: &dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
     ) -> Decoration {
+        self.decorate_with(&mut Scratch::default(), centre, region, read_spawner)
+    }
+
+    pub fn decorate_with(
+        &self,
+        scratch: &mut Scratch,
+        centre: ChunkPos,
+        region: &mut [Option<Box<Chunk>>; 9],
+        read_spawner: &dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
+    ) -> Decoration {
         let level = Region {
             centre,
             chunks: region,
@@ -485,7 +537,7 @@ impl Overworld {
             random: self.level_randoms.of_chunk((centre.x, centre.z)),
             peaceful: self.peaceful.load(atomic::Ordering::Relaxed),
         };
-        let terrain = Estimated(&self.generator);
+        let terrain = Estimated::with_scratch(&self.generator, scratch);
         decorate(&self.features, self.structures.as_ref(), &terrain, level)
     }
 }
@@ -499,6 +551,10 @@ pub trait Staged: Send + Sync {
     /// Gives a chunk with new terrain the structures that begin in it.
     fn begin_structures(&self, pos: ChunkPos, chunk: &mut Chunk);
 
+    fn begin_structures_with(&self, _scratch: &mut Scratch, pos: ChunkPos, chunk: &mut Chunk) {
+        self.begin_structures(pos, chunk);
+    }
+
     /// Decorates the middle chunk of `region`.
     fn decorate(
         &self,
@@ -506,6 +562,16 @@ pub trait Staged: Send + Sync {
         region: &mut [Option<Box<Chunk>>; 9],
         read_spawner: &dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
     ) -> Decoration;
+
+    fn decorate_with(
+        &self,
+        _scratch: &mut Scratch,
+        centre: ChunkPos,
+        region: &mut [Option<Box<Chunk>>; 9],
+        read_spawner: &dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
+    ) -> Decoration {
+        self.decorate(centre, region, read_spawner)
+    }
 
     /// Whether the world is on peaceful difficulty.
     fn set_peaceful(&self, peaceful: bool);
@@ -520,6 +586,10 @@ impl Staged for Overworld {
         Overworld::begin_structures(self, pos, chunk);
     }
 
+    fn begin_structures_with(&self, scratch: &mut Scratch, pos: ChunkPos, chunk: &mut Chunk) {
+        Overworld::begin_structures_with(self, scratch, pos, chunk);
+    }
+
     fn decorate(
         &self,
         centre: ChunkPos,
@@ -527,6 +597,16 @@ impl Staged for Overworld {
         read_spawner: &dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
     ) -> Decoration {
         Overworld::decorate(self, centre, region, read_spawner)
+    }
+
+    fn decorate_with(
+        &self,
+        scratch: &mut Scratch,
+        centre: ChunkPos,
+        region: &mut [Option<Box<Chunk>>; 9],
+        read_spawner: &dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
+    ) -> Decoration {
+        Overworld::decorate_with(self, scratch, centre, region, read_spawner)
     }
 
     fn set_peaceful(&self, peaceful: bool) {
@@ -1300,17 +1380,20 @@ impl Job {
     ) -> Done {
         match self {
             Job::Terrain(pos, saved) => {
-                let mut chunk =
-                    generator.terrain(scratch.get_or_insert_with(Scratch::default), pos);
+                let scratch = scratch.get_or_insert_with(Scratch::default);
+                let mut chunk = generator.terrain(scratch, pos);
                 if let Some(saved) = saved {
                     chunk.retained = saved.retained;
                     chunk.inhabited_time = saved.inhabited_time;
                 }
-                timing::STARTS.measure(|| generator.begin_structures(pos, &mut chunk));
+                timing::STARTS
+                    .measure(|| generator.begin_structures_with(scratch, pos, &mut chunk));
                 Done::Terrain(pos, Box::new(chunk))
             }
             Job::Decorate(centre, mut region) => {
-                let decoration = generator.decorate(centre, &mut region, read_spawner);
+                let scratch = scratch.get_or_insert_with(Scratch::default);
+                let decoration =
+                    generator.decorate_with(scratch, centre, &mut region, read_spawner);
                 Done::Decorated {
                     centre,
                     region,

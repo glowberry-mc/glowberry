@@ -249,9 +249,11 @@ impl Scratch {
         if let Some((lattices, memos)) = slot
             && lattices.matches(plan, MIN_Y, HEIGHT)
         {
-            lattices.reset(x, z);
-            memos.point.clear();
-            memos.chunk.clear();
+            if !lattices.is_at(x, z) {
+                lattices.reset(x, z);
+                memos.point.clear();
+                memos.chunk.clear();
+            }
         } else {
             *slot = Some((
                 Lattices::from_plan(graph, plan, x, z, MIN_Y, HEIGHT),
@@ -564,33 +566,34 @@ impl Generator {
     /// count: land below sea level can be dry, and the walls between
     /// aquifers are solid.
     pub fn base_column(&self, x: i32, z: i32) -> Box<[Estimate]> {
+        self.base_column_with(&mut Scratch::default(), x, z)
+    }
+
+    /// As [`Self::base_column`], reusing `scratch` to avoid per-column heap
+    /// allocations and keep lattice corners warm across columns in one chunk.
+    pub fn base_column_with(&self, scratch: &mut Scratch, x: i32, z: i32) -> Box<[Estimate]> {
         let (chunk_x, chunk_z) = (x >> 4, z >> 4);
-        let lattices = Lattices::from_plan(
+        let (lattices, memos) = Scratch::density_for(
+            &mut scratch.density,
             &self.graph,
             &self.lattice_plan,
             chunk_x,
             chunk_z,
-            MIN_Y,
-            HEIGHT,
         );
-        let memos = Memos {
-            point: Memo::new(&self.graph),
-            chunk: Memo::new(&self.graph),
-        };
         let pass = column::Column {
             graph: &self.graph,
-            lattices: &lattices,
+            lattices,
             memo: &memos.chunk,
             x,
             z,
         };
-        let mut densities = Box::new([0.0; column::LEN]);
+        let mut densities = [0.0; column::LEN];
         pass.eval(
             self.router.final_density,
             &mut densities,
-            &mut column::Buffers::default(),
+            &mut scratch.buffers,
         );
-        let mut aquifer = AquiferSampler::new(
+        let mut aquifer = AquiferSampler::with_scratch(
             &self.graph,
             &memos.point,
             &self.router.aquifer,
@@ -598,30 +601,77 @@ impl Generator {
             self.sea_level,
             chunk_x,
             chunk_z,
+            std::mem::take(&mut scratch.aquifer),
         );
-        densities
+        let mut lookup = aquifer.column(x, z);
+        let estimates: Box<[Estimate]> = densities
             .iter()
             .zip(MIN_Y..)
-            .map(
-                |(&density, y)| match aquifer.substance([x, y, z], density).0 {
-                    Substance::Solid => Estimate::Solid,
-                    Substance::Air => Estimate::Air,
-                    Substance::Fluid => Estimate::Water,
-                    Substance::Lava => Estimate::Lava,
-                },
-            )
-            .collect()
+            .map(|(&density, y)| match lookup(y, density).0 {
+                Substance::Solid => Estimate::Solid,
+                Substance::Air => Estimate::Air,
+                Substance::Fluid => Estimate::Water,
+                Substance::Lava => Estimate::Lava,
+            })
+            .collect();
+        drop(lookup);
+        scratch.aquifer = aquifer.into_scratch();
+        estimates
     }
 
     /// One above the highest block of [`Self::base_column`] that is solid,
     /// or with `fluid` that isn't air: vanilla's `OCEAN_FLOOR_WG` and
     /// `WORLD_SURFACE_WG` heights of the estimate.
     pub fn base_height(&self, x: i32, z: i32, fluid: bool) -> i32 {
-        let column = self.base_column(x, z);
-        column
-            .iter()
-            .rposition(|&block| block == Estimate::Solid || fluid && block != Estimate::Air)
-            .map_or(MIN_Y, |index| MIN_Y + index as i32 + 1)
+        self.base_height_with(&mut Scratch::default(), x, z, fluid)
+    }
+
+    /// As [`Self::base_height`], reusing `scratch` and scanning top-down so
+    /// underground aquifer cells below the surface are never evaluated.
+    pub fn base_height_with(&self, scratch: &mut Scratch, x: i32, z: i32, fluid: bool) -> i32 {
+        let (chunk_x, chunk_z) = (x >> 4, z >> 4);
+        let (lattices, memos) = Scratch::density_for(
+            &mut scratch.density,
+            &self.graph,
+            &self.lattice_plan,
+            chunk_x,
+            chunk_z,
+        );
+        let pass = column::Column {
+            graph: &self.graph,
+            lattices,
+            memo: &memos.chunk,
+            x,
+            z,
+        };
+        let mut densities = [0.0; column::LEN];
+        pass.eval(
+            self.router.final_density,
+            &mut densities,
+            &mut scratch.buffers,
+        );
+        let mut aquifer = AquiferSampler::with_scratch(
+            &self.graph,
+            &memos.point,
+            &self.router.aquifer,
+            self.aquifer_random,
+            self.sea_level,
+            chunk_x,
+            chunk_z,
+            std::mem::take(&mut scratch.aquifer),
+        );
+        let mut lookup = aquifer.column(x, z);
+        let mut result = MIN_Y;
+        for (y, &density) in (MIN_Y..MIN_Y + HEIGHT).zip(densities.iter()).rev() {
+            let substance = lookup(y, density).0;
+            if substance == Substance::Solid || (fluid && substance != Substance::Air) {
+                result = y + 1;
+                break;
+            }
+        }
+        drop(lookup);
+        scratch.aquifer = aquifer.into_scratch();
+        result
     }
 
     #[cfg(test)]
@@ -1772,6 +1822,35 @@ mod tests {
                 name(reference.surface(x, y, z)),
                 name(chunk.block(x as i32, y, z as i32))
             );
+        }
+    }
+
+    #[test]
+    fn base_height_with_matches_base_column() {
+        let generator = Generator::new(114_862_964_781_274_189);
+        let mut scratch = Scratch::default();
+        for &(x, z) in &[
+            (0, 0),
+            (5, 11),
+            (15, 15),
+            (16, 0),
+            (-37, 129),
+            (1_000_000, 1_000_000),
+            (1_000_007, 1_000_003),
+        ] {
+            let column = generator.base_column(x, z);
+            assert_eq!(generator.base_column_with(&mut scratch, x, z), column);
+            for fluid in [false, true] {
+                let expected = column
+                    .iter()
+                    .rposition(|&b| b == Estimate::Solid || fluid && b != Estimate::Air)
+                    .map_or(MIN_Y, |index| MIN_Y + index as i32 + 1);
+                assert_eq!(
+                    generator.base_height_with(&mut scratch, x, z, fluid),
+                    expected,
+                    "at ({x}, {z}) fluid={fluid}"
+                );
+            }
         }
     }
 
