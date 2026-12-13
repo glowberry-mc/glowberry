@@ -10,7 +10,11 @@
 //! volume at once. They agree everywhere except inside `upscale`, where
 //! the volume path rounds the vertical interpolation differently, so [`Mode`] says which one to reproduce.
 
-use std::{cell::Cell, collections::HashMap, sync::Arc};
+use std::{
+    cell::Cell,
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
 use serde_json::Value;
 
@@ -98,6 +102,132 @@ impl LatticePlan {
     }
 }
 
+/// Shared cross-chunk cache of border 3D noise lattice columns (`cx in {0, 4}`
+/// or `cz in {0, 4}`). Each chunk shares 16 of its 25 lattice columns with
+/// adjacent chunks; caching those columns avoids redundant 3D noise evaluation
+/// across chunks while never blocking (`try_lock` falls back to local compute).
+pub(crate) struct BorderLatticeCache {
+    shards: Box<[Mutex<Option<Box<LatticeShard>>>]>,
+}
+
+struct LatticeShard {
+    ways: [[LatticeCacheEntry; 2]; BorderLatticeCache::SETS],
+    lru: [u8; BorderLatticeCache::SETS],
+}
+
+#[derive(Clone, Copy)]
+struct LatticeCacheEntry {
+    slot: u8,
+    x: i32,
+    z: i32,
+    computed: u64,
+    values: [f32; BorderLatticeCache::MAX_LAYERS],
+}
+
+impl LatticeCacheEntry {
+    const EMPTY: Self = Self {
+        slot: 0,
+        x: 0,
+        z: 0,
+        computed: 0,
+        values: [0.0; BorderLatticeCache::MAX_LAYERS],
+    };
+}
+
+impl BorderLatticeCache {
+    const SHARDS: usize = 64;
+    const SETS: usize = 32;
+    const MAX_LAYERS: usize = 49;
+
+    pub(crate) fn new() -> Self {
+        let shards = (0..Self::SHARDS).map(|_| Mutex::new(None)).collect();
+        Self { shards }
+    }
+
+    #[inline]
+    fn hash(slot: u8, x: i32, z: i32) -> usize {
+        let mut h = u64::from(slot).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ ((x >> 2) as u32 as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9)
+            ^ ((z >> 2) as u32 as u64).wrapping_mul(0x94d0_49bb_1331_11eb);
+        h ^= h >> 33;
+        h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        h ^= h >> 33;
+        h as usize
+    }
+
+    fn lookup(&self, slot: u8, x: i32, z: i32, wanted: u64, dst: &[Cell<f32>]) -> u64 {
+        let h = Self::hash(slot, x, z);
+        let shard_idx = h & (Self::SHARDS - 1);
+        let set_idx = (h >> 6) & (Self::SETS - 1);
+        let Ok(mut guard) = self.shards[shard_idx].try_lock() else {
+            return 0;
+        };
+        let Some(shard) = guard.as_deref_mut() else {
+            return 0;
+        };
+        for w in 0..2 {
+            let entry = &shard.ways[set_idx][w];
+            if entry.computed != 0 && entry.slot == slot && entry.x == x && entry.z == z {
+                let hit = entry.computed & wanted;
+                let mut bits = hit;
+                while bits != 0 {
+                    let l = bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    dst[l].set(entry.values[l]);
+                }
+                shard.lru[set_idx] = w as u8;
+                return hit;
+            }
+        }
+        0
+    }
+
+    fn store(&self, slot: u8, x: i32, z: i32, mask: u64, src: &[Cell<f32>]) {
+        if mask == 0 {
+            return;
+        }
+        let h = Self::hash(slot, x, z);
+        let shard_idx = h & (Self::SHARDS - 1);
+        let set_idx = (h >> 6) & (Self::SETS - 1);
+        let Ok(mut guard) = self.shards[shard_idx].try_lock() else {
+            return;
+        };
+        let shard = guard.get_or_insert_with(|| {
+            Box::new(LatticeShard {
+                ways: [[LatticeCacheEntry::EMPTY; 2]; Self::SETS],
+                lru: [0; Self::SETS],
+            })
+        });
+        for w in 0..2 {
+            let entry = &mut shard.ways[set_idx][w];
+            if entry.computed != 0 && entry.slot == slot && entry.x == x && entry.z == z {
+                let mut add = mask & !entry.computed;
+                while add != 0 {
+                    let l = add.trailing_zeros() as usize;
+                    add &= add - 1;
+                    entry.values[l] = src[l].get();
+                }
+                entry.computed |= mask;
+                shard.lru[set_idx] = w as u8;
+                return;
+            }
+        }
+        let victim = usize::from(shard.lru[set_idx] ^ 1);
+        let entry = &mut shard.ways[set_idx][victim];
+        entry.slot = slot;
+        entry.x = x;
+        entry.z = z;
+        entry.computed = mask;
+        let mut bits = mask;
+        while bits != 0 {
+            let l = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            entry.values[l] = src[l].get();
+        }
+        shard.lru[set_idx] = victim as u8;
+    }
+}
+
 /// The corner values of a chunk's `upscale` functions, evaluated lazily per
 /// corner so unreachable branches (unused noodle caves and ore veins) never
 /// sample their noises.
@@ -109,6 +239,8 @@ pub struct Lattices {
     /// The generator owns one immutable plan per compiled graph. Keeping it
     /// alive prevents address reuse from aliasing a different graph.
     plan: Arc<LatticePlan>,
+    /// Optional shared cache of border lattice columns across chunks.
+    border_cache: Option<Arc<BorderLatticeCache>>,
     /// Per `(slot, z, x)` corner column, bit `y` marks whether layer `y` has
     /// been computed. Overworld has 49 layers (<= 64).
     computed: Box<[Cell<u64>]>,
@@ -144,6 +276,19 @@ impl Lattices {
         min_y: i32,
         height: i32,
     ) -> Self {
+        Self::from_plan_cached(graph, plan, None, chunk_x, chunk_z, min_y, height)
+    }
+
+    /// As [`Self::from_plan`], optionally sharing border columns via `border_cache`.
+    pub(crate) fn from_plan_cached(
+        graph: &Graph,
+        plan: &Arc<LatticePlan>,
+        border_cache: Option<Arc<BorderLatticeCache>>,
+        chunk_x: i32,
+        chunk_z: i32,
+        min_y: i32,
+        height: i32,
+    ) -> Self {
         let first_layer = ((min_y - Self::BOTTOM) / 8) as usize;
         let layers = (height / 8 + 1) as usize;
         assert!(layers <= 64, "lattice layers fit in u64 bitmask");
@@ -152,6 +297,7 @@ impl Lattices {
             origin: [chunk_x * 16, chunk_z * 16],
             min_y,
             plan: plan.clone(),
+            border_cache,
             computed: vec![Cell::new(0u64); slot_count * Self::COLS].into_boxed_slice(),
             values: vec![Cell::new(0.0f32); slot_count * Self::COLS * layers].into_boxed_slice(),
             memo: Memo::new(graph),
@@ -243,6 +389,33 @@ impl Lattices {
         let input = self.plan.inputs[slot];
         let off = col * self.layers;
 
+        let is_border = cx == 0 || cx == Self::XZ - 1 || cz == 0 || cz == Self::XZ - 1;
+        let cache = if is_border
+            && self.min_y == Self::BOTTOM
+            && self.layers <= BorderLatticeCache::MAX_LAYERS
+        {
+            self.border_cache.as_deref()
+        } else {
+            None
+        };
+        if let Some(cache) = cache {
+            let hit = cache.lookup(
+                slot as u8,
+                x,
+                z,
+                missing,
+                &self.values[off..off + self.layers],
+            );
+            if hit != 0 {
+                let updated = self.computed[col].get() | hit;
+                self.computed[col].set(updated);
+                missing = needed_bits & !updated;
+                if missing == 0 {
+                    return;
+                }
+            }
+        }
+
         let mut layers = [0u8; 64];
         let mut count = 0usize;
         while missing != 0 {
@@ -288,6 +461,15 @@ impl Lattices {
             }
         }
         self.computed[col].set(self.computed[col].get() | done_mask);
+        if let Some(cache) = cache {
+            cache.store(
+                slot as u8,
+                x,
+                z,
+                done_mask,
+                &self.values[off..off + self.layers],
+            );
+        }
     }
 
     /// Returns true if every corner of `Upscale` node `id` covering `y_range`

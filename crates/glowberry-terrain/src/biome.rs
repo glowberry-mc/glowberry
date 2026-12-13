@@ -65,7 +65,31 @@ impl ChunkBiomes {
     }
 
     fn populate(&mut self, generator: &Generator, chunk_x: i32, chunk_z: i32, memo: &Memo) {
-        generator.prefill_biome_ring(self.origin[0], self.origin[1], memo);
+        if generator.has_column_climate() {
+            let mut misses = [(0i32, 0i32); (RING * RING) as usize];
+            let mut miss_count = 0usize;
+            for dz in 0..RING {
+                let qz = self.origin[1] + dz;
+                let z = qz * 4;
+                for dx in 0..RING {
+                    let qx = self.origin[0] + dx;
+                    let slot = (dz * RING + dx) as usize;
+                    if Generator::is_shared_quart(qx, qz)
+                        && let Some(col) = generator.cached_column_climate(qx, qz)
+                    {
+                        self.columns[slot] = Some(col);
+                        continue;
+                    }
+                    misses[miss_count] = (qx * 4, z);
+                    miss_count += 1;
+                }
+            }
+            if miss_count > 0 {
+                generator.prefill_biome_coords(&misses[..miss_count], memo);
+            }
+        } else {
+            generator.prefill_biome_ring(self.origin[0], self.origin[1], memo);
+        }
         let biomes = generator.biomes();
         let mut last = None;
         for section in 0..QUARTS_Y / SIDE {
@@ -108,6 +132,9 @@ impl ChunkBiomes {
         }
         let col = generator.column_climate(qx, qz, &mut self.box_hint, memo)?;
         self.columns[slot] = Some(col);
+        if Generator::is_shared_quart(qx, qz) {
+            generator.store_column_climate(qx, qz, &col);
+        }
         Some(col)
     }
 

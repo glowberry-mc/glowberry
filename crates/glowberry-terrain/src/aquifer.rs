@@ -9,6 +9,8 @@
 //! fluid of its nearest centre, and where two centres are close to
 //! equidistant and disagree, a "pressure" can wall the block in stone.
 
+use std::sync::Mutex;
+
 use crate::{
     density::{Graph, Memo, Mode, NodeId},
     generator::{HEIGHT, MIN_Y},
@@ -91,6 +93,118 @@ pub struct AquiferFunctions {
     pub surface: NodeId,
 }
 
+/// Shared cross-chunk cache of aquifer cells `(gx, gy, gz) -> (centre, fluid)`.
+/// Each `16x12x16` aquifer cell is shared by up to four adjacent chunks; caching
+/// resolved cells via `try_lock` avoids redundant surface and noise sampling
+/// without ever blocking worker threads.
+pub(crate) struct AquiferCache {
+    shards: Box<[Mutex<Option<Box<AquiferShard>>>]>,
+}
+
+struct AquiferShard {
+    ways: [[AquiferCacheEntry; 2]; AquiferCache::SETS],
+    lru: [u8; AquiferCache::SETS],
+}
+
+#[derive(Clone, Copy)]
+struct AquiferCacheEntry {
+    gx: i32,
+    gy: i32,
+    gz: i32,
+    centre: [i32; 3],
+    level: i32,
+    /// `0` = empty, `1` = non-lava, `2` = lava.
+    state: u8,
+}
+
+impl AquiferCacheEntry {
+    const EMPTY: Self = Self {
+        gx: 0,
+        gy: 0,
+        gz: 0,
+        centre: [0; 3],
+        level: 0,
+        state: 0,
+    };
+}
+
+impl AquiferCache {
+    const SHARDS: usize = 64;
+    const SETS: usize = 64;
+
+    pub(crate) fn new() -> Self {
+        let shards = (0..Self::SHARDS).map(|_| Mutex::new(None)).collect();
+        Self { shards }
+    }
+
+    #[inline]
+    fn hash(gx: i32, gy: i32, gz: i32) -> usize {
+        let mut h = (gx as u32 as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ (gy as u32 as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9)
+            ^ (gz as u32 as u64).wrapping_mul(0x94d0_49bb_1331_11eb);
+        h ^= h >> 33;
+        h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        h ^= h >> 33;
+        h as usize
+    }
+
+    fn get(&self, gx: i32, gy: i32, gz: i32) -> Option<([i32; 3], Fluid)> {
+        let h = Self::hash(gx, gy, gz);
+        let shard_idx = h & (Self::SHARDS - 1);
+        let set_idx = (h >> 6) & (Self::SETS - 1);
+        let mut guard = self.shards[shard_idx].try_lock().ok()?;
+        let shard = guard.as_deref_mut()?;
+        for w in 0..2 {
+            let e = &shard.ways[set_idx][w];
+            if e.state != 0 && e.gx == gx && e.gy == gy && e.gz == gz {
+                let res = (
+                    e.centre,
+                    Fluid {
+                        level: e.level,
+                        lava: e.state == 2,
+                    },
+                );
+                shard.lru[set_idx] = w as u8;
+                return Some(res);
+            }
+        }
+        None
+    }
+
+    fn insert(&self, gx: i32, gy: i32, gz: i32, centre: [i32; 3], fluid: Fluid) {
+        let h = Self::hash(gx, gy, gz);
+        let shard_idx = h & (Self::SHARDS - 1);
+        let set_idx = (h >> 6) & (Self::SETS - 1);
+        let Ok(mut guard) = self.shards[shard_idx].try_lock() else {
+            return;
+        };
+        let shard = guard.get_or_insert_with(|| {
+            Box::new(AquiferShard {
+                ways: [[AquiferCacheEntry::EMPTY; 2]; Self::SETS],
+                lru: [0; Self::SETS],
+            })
+        });
+        let state = if fluid.lava { 2 } else { 1 };
+        for w in 0..2 {
+            let e = &mut shard.ways[set_idx][w];
+            if e.state != 0 && e.gx == gx && e.gy == gy && e.gz == gz {
+                shard.lru[set_idx] = w as u8;
+                return;
+            }
+        }
+        let victim = usize::from(shard.lru[set_idx] ^ 1);
+        shard.ways[set_idx][victim] = AquiferCacheEntry {
+            gx,
+            gy,
+            gz,
+            centre,
+            level: fluid.level,
+            state,
+        };
+        shard.lru[set_idx] = victim as u8;
+    }
+}
+
 /// Reusable working storage for [`AquiferSampler`].
 #[derive(Default)]
 pub(crate) struct AquiferScratch {
@@ -106,6 +220,7 @@ pub struct AquiferSampler<'a> {
     graph: &'a Graph,
     memo: &'a Memo,
     functions: &'a AquiferFunctions,
+    cache: Option<&'a AquiferCache>,
     random: XoroshiroSeeder,
     sea_level: i32,
     chunk: [i32; 2],
@@ -127,6 +242,7 @@ impl<'a> AquiferSampler<'a> {
         graph: &'a Graph,
         memo: &'a Memo,
         functions: &'a AquiferFunctions,
+        cache: Option<&'a AquiferCache>,
         random: XoroshiroSeeder,
         sea_level: i32,
         chunk_x: i32,
@@ -161,6 +277,7 @@ impl<'a> AquiferSampler<'a> {
             graph,
             memo,
             functions,
+            cache,
             random,
             sea_level,
             chunk: [chunk_x, chunk_z],
@@ -602,8 +719,7 @@ impl<'a> AquiferSampler<'a> {
             for gy in base[1]..base[1] + 3 {
                 for gz in base[2]..base[2] + 2 {
                     let cell = self.index([gx, gy, gz]);
-                    self.centre(cell, [gx, gy, gz]);
-                    let fluid = self.fluid(cell);
+                    let fluid = self.cell_fluid(cell, [gx, gy, gz]);
                     all &= *agreed.get_or_insert(fluid) == fluid;
                 }
             }
@@ -618,6 +734,25 @@ impl<'a> AquiferSampler<'a> {
         let y = (gy - self.min[1]) as usize;
         let z = (gz - self.min[2]) as usize;
         (y * self.size[1] + z) * self.size[0] + x
+    }
+
+    fn cell_fluid(&mut self, index: usize, grid: [i32; 3]) -> Fluid {
+        if let Some((_, Some(fluid))) = self.cells[index] {
+            return fluid;
+        }
+        if let Some(cache) = self.cache
+            && let Some((c, fluid)) = cache.get(grid[0], grid[1], grid[2])
+        {
+            self.cells[index] = Some((c, Some(fluid)));
+            return fluid;
+        }
+        let c = self.centre(index, grid);
+        let fluid = self.centre_fluid(c);
+        self.cells[index] = Some((c, Some(fluid)));
+        if let Some(cache) = self.cache {
+            cache.insert(grid[0], grid[1], grid[2], c, fluid);
+        }
+        fluid
     }
 
     fn centre(&mut self, index: usize, [gx, gy, gz]: [i32; 3]) -> [i32; 3] {

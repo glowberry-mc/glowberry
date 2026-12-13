@@ -1,18 +1,18 @@
 //! Putting the pieces together into chunks.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
 use crate::{
     Worldgen,
-    aquifer::{AquiferFunctions, AquiferSampler, AquiferScratch, Substance},
+    aquifer::{AquiferCache, AquiferFunctions, AquiferSampler, AquiferScratch, Substance},
     biome::{self, ChunkBiomes, zoom_seed},
     climate::{self, BiomeSearch, ClimatePoint, ColumnClimate},
     column,
     density::{
-        AXIS_Y, Axis, Binary, Builder, Gradient, Graph, LatticePlan, Lattices, Memo, Mode, Node,
-        NodeId, Unary, weighted,
+        AXIS_Y, Axis, Binary, BorderLatticeCache, Builder, Gradient, Graph, LatticePlan, Lattices,
+        Memo, Mode, Node, NodeId, Unary, weighted,
     },
     material::{
         BandKind, BandRule, BiomeSet, Column, Here, Rule, RuleBuilder, State, World, clay_bands,
@@ -415,12 +415,114 @@ impl FillStates {
     }
 }
 
+/// Shared cross-chunk cache of border quart columns' 2D climate parameters and
+/// depth-band biome solvers. Each chunk's 6 by 6 biome ring overlaps 20 outer
+/// columns with adjacent chunks; caching shared border quarts via `try_lock`
+/// avoids recomputing 2D climate noises and 6D tree searches without blocking.
+struct ClimateCache {
+    shards: Box<[Mutex<Option<Box<ClimateShard>>>]>,
+}
+
+struct ClimateShard {
+    ways: [[Option<ClimateCacheEntry>; 2]; ClimateCache::SETS],
+    lru: [u8; ClimateCache::SETS],
+}
+
+#[derive(Clone, Copy)]
+struct ClimateCacheEntry {
+    qx: i32,
+    qz: i32,
+    c5: [i64; 5],
+    depth_offset: f32,
+    solver: ColumnClimate,
+}
+
+impl ClimateCache {
+    const SHARDS: usize = 64;
+    const SETS: usize = 16;
+
+    fn new() -> Self {
+        let shards = (0..Self::SHARDS).map(|_| Mutex::new(None)).collect();
+        Self { shards }
+    }
+
+    #[inline]
+    fn hash(qx: i32, qz: i32) -> usize {
+        let mut h = (qx as u32 as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ (qz as u32 as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        h ^= h >> 33;
+        h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        h ^= h >> 33;
+        h as usize
+    }
+
+    fn get(&self, qx: i32, qz: i32, depth_gradient: Gradient) -> Option<ColumnClimateData> {
+        let h = Self::hash(qx, qz);
+        let shard_idx = h & (Self::SHARDS - 1);
+        let set_idx = (h >> 6) & (Self::SETS - 1);
+        let mut guard = self.shards[shard_idx].try_lock().ok()?;
+        let shard = guard.as_deref_mut()?;
+        for w in 0..2 {
+            if let Some(e) = &shard.ways[set_idx][w]
+                && e.qx == qx
+                && e.qz == qz
+            {
+                let res = ColumnClimateData {
+                    c5: e.c5,
+                    depth_gradient,
+                    depth_offset: e.depth_offset,
+                    solver: e.solver,
+                };
+                shard.lru[set_idx] = w as u8;
+                return Some(res);
+            }
+        }
+        None
+    }
+
+    fn insert(&self, qx: i32, qz: i32, data: &ColumnClimateData) {
+        let h = Self::hash(qx, qz);
+        let shard_idx = h & (Self::SHARDS - 1);
+        let set_idx = (h >> 6) & (Self::SETS - 1);
+        let Ok(mut guard) = self.shards[shard_idx].try_lock() else {
+            return;
+        };
+        let shard = guard.get_or_insert_with(|| {
+            Box::new(ClimateShard {
+                ways: [[None; 2]; Self::SETS],
+                lru: [0; Self::SETS],
+            })
+        });
+        for w in 0..2 {
+            if let Some(e) = &shard.ways[set_idx][w]
+                && e.qx == qx
+                && e.qz == qz
+            {
+                shard.lru[set_idx] = w as u8;
+                return;
+            }
+        }
+        let victim = usize::from(shard.lru[set_idx] ^ 1);
+        shard.ways[set_idx][victim] = Some(ClimateCacheEntry {
+            qx,
+            qz,
+            c5: data.c5,
+            depth_offset: data.depth_offset,
+            solver: data.solver,
+        });
+        shard.lru[set_idx] = victim as u8;
+    }
+}
+
 /// Generates vanilla overworld terrain for one seed. Immutable once built,
 /// so threads can share it.
 pub struct Generator {
     graph: Graph,
     router: Router,
     lattice_plan: Arc<LatticePlan>,
+    border_lattices: Arc<BorderLatticeCache>,
+    aquifer_cache: AquiferCache,
+    climate_cache: ClimateCache,
     blocks: FillStates,
     sea_level: i32,
     /// The world's positional random.
@@ -471,6 +573,7 @@ impl Scratch {
         slot: &'a mut Option<Lattices>,
         graph: &Graph,
         plan: &Arc<LatticePlan>,
+        border_cache: &Arc<BorderLatticeCache>,
         x: i32,
         z: i32,
     ) -> &'a Lattices {
@@ -482,7 +585,15 @@ impl Scratch {
                 lattices.reset(x, z);
             }
         } else {
-            *slot = Some(Lattices::from_plan(graph, plan, x, z, MIN_Y, HEIGHT));
+            *slot = Some(Lattices::from_plan_cached(
+                graph,
+                plan,
+                Some(border_cache.clone()),
+                x,
+                z,
+                MIN_Y,
+                HEIGHT,
+            ));
         }
         slot.as_ref().unwrap()
     }
@@ -492,12 +603,21 @@ impl Scratch {
         slot: &'a mut Option<Lattices>,
         graph: &Graph,
         plan: &Arc<LatticePlan>,
+        border_cache: &Arc<BorderLatticeCache>,
     ) -> &'a Memo {
         if !slot
             .as_ref()
             .is_some_and(|lattices| lattices.matches(plan, MIN_Y, HEIGHT))
         {
-            *slot = Some(Lattices::from_plan(graph, plan, 0, 0, MIN_Y, HEIGHT));
+            *slot = Some(Lattices::from_plan_cached(
+                graph,
+                plan,
+                Some(border_cache.clone()),
+                0,
+                0,
+                MIN_Y,
+                HEIGHT,
+            ));
         }
         slot.as_ref().unwrap().memo()
     }
@@ -642,6 +762,9 @@ impl Generator {
                 aquifer,
             },
             lattice_plan,
+            border_lattices: Arc::new(BorderLatticeCache::new()),
+            aquifer_cache: AquiferCache::new(),
+            climate_cache: ClimateCache::new(),
             blocks: FillStates::of(settings, material.fallback()),
             sea_level: settings["sea_level"].as_i64().unwrap() as i32,
             random,
@@ -710,6 +833,45 @@ impl Generator {
         self.biomes
     }
 
+    /// Whether this generator supports per-column 2D climate pre-solving.
+    #[inline]
+    pub(crate) fn has_column_climate(&self) -> bool {
+        self.router.depth_column.is_some()
+    }
+
+    /// Whether quart `(qx, qz)` lies on a chunk border and is therefore read
+    /// by at least two adjacent chunks' 6 by 6 biome rings.
+    #[inline]
+    pub(crate) fn is_shared_quart(qx: i32, qz: i32) -> bool {
+        let rx = qx & 3;
+        let rz = qz & 3;
+        rx == 0 || rx == 3 || rz == 0 || rz == 3
+    }
+
+    #[inline]
+    pub(crate) fn cached_column_climate(&self, qx: i32, qz: i32) -> Option<ColumnClimateData> {
+        let (depth_gradient, _) = self.router.depth_column?;
+        self.climate_cache.get(qx, qz, depth_gradient)
+    }
+
+    #[inline]
+    pub(crate) fn store_column_climate(&self, qx: i32, qz: i32, data: &ColumnClimateData) {
+        self.climate_cache.insert(qx, qz, data);
+    }
+
+    /// Pre-evaluates the 2D climate noises for a list of `(x, z)` block columns
+    /// in 8-wide AVX2 batches into `memo`.
+    pub(crate) fn prefill_biome_coords(&self, coords: &[(i32, i32)], memo: &Memo) {
+        let roots = [
+            self.router.climate[0],
+            self.router.climate[1],
+            self.router.climate[2],
+            self.router.climate[3],
+            self.router.climate[5],
+        ];
+        self.graph.prefill_2d_noises(&roots, coords, memo);
+    }
+
     /// Pre-evaluates the 6 by 6 biome ring's 2D climate noises in 8-wide AVX2
     /// batches into `memo`, skipping quart columns already warm from adjacent chunks.
     pub(crate) fn prefill_biome_ring(&self, origin_qx: i32, origin_qz: i32, memo: &Memo) {
@@ -722,14 +884,7 @@ impl Generator {
                 i += 1;
             }
         }
-        let roots = [
-            self.router.climate[0],
-            self.router.climate[1],
-            self.router.climate[2],
-            self.router.climate[3],
-            self.router.climate[5],
-        ];
-        self.graph.prefill_2d_noises(&roots, &coords, memo);
+        self.prefill_biome_coords(&coords, memo);
     }
 
     /// Pre-evaluates the 2D climate parameters and depth-band biome solver for
@@ -833,7 +988,12 @@ impl Generator {
         [x, y, z]: [i32; 3],
         last: &mut Option<u16>,
     ) -> u16 {
-        let memo = Scratch::memo_for(&mut scratch.density, &self.graph, &self.lattice_plan);
+        let memo = Scratch::memo_for(
+            &mut scratch.density,
+            &self.graph,
+            &self.lattice_plan,
+            &self.border_lattices,
+        );
         let climate = self.climate_with([x * 4, y * 4, z * 4], memo);
         self.biome_ids[self.biomes.biome_index(&climate, last)]
     }
@@ -848,7 +1008,17 @@ impl Generator {
         qz: i32,
         allowed: impl Fn(u16) -> bool,
     ) -> bool {
-        let memo = Scratch::memo_for(&mut scratch.density, &self.graph, &self.lattice_plan);
+        if let Some(col) = self.cached_column_climate(qx, qz) {
+            return col
+                .solver
+                .any_possible_biome(|biome| allowed(self.biome_ids[biome]));
+        }
+        let memo = Scratch::memo_for(
+            &mut scratch.density,
+            &self.graph,
+            &self.lattice_plan,
+            &self.border_lattices,
+        );
         let mut box_hint = None;
         let Some(col) = self.column_climate(qx, qz, &mut box_hint, memo) else {
             return true;
@@ -867,7 +1037,12 @@ impl Generator {
         max: [i32; 3],
         allowed: impl Fn(u16) -> bool,
     ) -> bool {
-        let memo = Scratch::memo_for(&mut scratch.density, &self.graph, &self.lattice_plan);
+        let memo = Scratch::memo_for(
+            &mut scratch.density,
+            &self.graph,
+            &self.lattice_plan,
+            &self.border_lattices,
+        );
         let width = (max[0] - min[0] + 1).max(0) as usize;
         if width == 0 || min[1] > max[1] || min[2] > max[2] {
             return true;
@@ -890,14 +1065,27 @@ impl Generator {
             let mut qx = min[0];
             while qx <= max[0] {
                 let end = (qx + 8).min(max[0] + 1);
+                let mut cached = [None; 8];
                 let mut batch = [(0i32, 0i32); 8];
-                let count = (end - qx) as usize;
-                for (i, slot) in batch[..count].iter_mut().enumerate() {
-                    *slot = ((qx + i as i32) * 4, bz);
+                let mut miss_count = 0usize;
+                for (i, x) in (qx..end).enumerate() {
+                    if Self::is_shared_quart(x, qz)
+                        && let Some(col) = self.cached_column_climate(x, qz)
+                    {
+                        cached[i] = Some(col);
+                    } else {
+                        batch[miss_count] = (x * 4, bz);
+                        miss_count += 1;
+                    }
                 }
-                self.graph.prefill_2d_noises(&roots, &batch[..count], memo);
-                for x in qx..end {
-                    cols.push(self.column_climate(x, qz, &mut box_hint, memo));
+                if miss_count > 0 {
+                    self.graph
+                        .prefill_2d_noises(&roots, &batch[..miss_count], memo);
+                }
+                for (i, x) in (qx..end).enumerate() {
+                    cols.push(
+                        cached[i].or_else(|| self.column_climate(x, qz, &mut box_hint, memo)),
+                    );
                 }
                 qx = end;
             }
@@ -938,6 +1126,7 @@ impl Generator {
             &mut scratch.density,
             &self.graph,
             &self.lattice_plan,
+            &self.border_lattices,
             chunk_x,
             chunk_z,
         );
@@ -953,6 +1142,7 @@ impl Generator {
             &self.graph,
             memo,
             &self.router.aquifer,
+            Some(&self.aquifer_cache),
             self.aquifer_random,
             self.sea_level,
             chunk_x,
@@ -1020,6 +1210,7 @@ impl Generator {
             &mut scratch.density,
             &self.graph,
             &self.lattice_plan,
+            &self.border_lattices,
             chunk_x,
             chunk_z,
         );
@@ -1035,6 +1226,7 @@ impl Generator {
             &self.graph,
             memo,
             &self.router.aquifer,
+            Some(&self.aquifer_cache),
             self.aquifer_random,
             self.sea_level,
             chunk_x,
@@ -1201,6 +1393,7 @@ impl Generator {
             &mut scratch.density,
             &self.graph,
             &self.lattice_plan,
+            &self.border_lattices,
             chunk_x,
             chunk_z,
         );
@@ -1250,6 +1443,7 @@ impl Generator {
             &self.graph,
             memo,
             &self.router.aquifer,
+            Some(&self.aquifer_cache),
             self.aquifer_random,
             self.sea_level,
             chunk_x,
@@ -2425,7 +2619,8 @@ mod tests {
                 blended: Vec::new(),
             };
             let plan = Arc::new(LatticePlan::new(&graph, &[2]));
-            let lattices = Scratch::density_for(&mut scratch.density, &graph, &plan, 0, 0);
+            let cache = Arc::new(BorderLatticeCache::new());
+            let lattices = Scratch::density_for(&mut scratch.density, &graph, &plan, &cache, 0, 0);
             let value = graph.sample_with(2, [1, 2, 3], Mode::Chunk(lattices), lattices.memo());
             assert_eq!(value, expected);
         }
@@ -2969,6 +3164,7 @@ mod tests {
                 &mut scratch.density,
                 &generator.graph,
                 &generator.lattice_plan,
+                &generator.border_lattices,
                 cx * 16,
                 0,
             );
@@ -2996,5 +3192,38 @@ mod tests {
             pruned_any,
             "expected at least one chunk in 0..16 to prune both ore veins"
         );
+    }
+
+    #[test]
+    fn cross_chunk_caches_preserve_exact_chunks_regardless_of_order() {
+        let definitions = Worldgen::load();
+        let forward = Generator::with_worldgen(42, &definitions);
+        let reverse = Generator::with_worldgen(42, &definitions);
+        let coords = [
+            (-1, -1),
+            (0, -1),
+            (1, -1),
+            (-1, 0),
+            (0, 0),
+            (1, 0),
+            (-1, 1),
+            (0, 1),
+            (1, 1),
+        ];
+        let mut f_scratch = Scratch::default();
+        let f_chunks: Vec<_> = coords
+            .iter()
+            .map(|&(cx, cz)| forward.generate_with(&mut f_scratch, cx, cz))
+            .collect();
+        let mut r_scratch = Scratch::default();
+        let mut r_chunks: Vec<_> = coords
+            .iter()
+            .rev()
+            .map(|&(cx, cz)| reverse.generate_with(&mut r_scratch, cx, cz))
+            .collect();
+        r_chunks.reverse();
+        for ((cx, cz), (a, b)) in coords.iter().zip(f_chunks.iter().zip(r_chunks.iter())) {
+            assert!(a == b, "cross-chunk cache mismatch at chunk ({cx}, {cz})");
+        }
     }
 }
