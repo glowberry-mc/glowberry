@@ -1,0 +1,321 @@
+//! A fishing line is transient. All its state, including the independent
+//! sequence for water motion, fish and experience, lives in the bobber pool.
+
+use glowberry_data::{Aabb, block};
+use glowberry_features::random::CarverRandom;
+use glowberry_protocol::packets::block::BlockPos;
+
+use super::{
+    mob::block_at,
+    physics::{self, Terrain},
+    projectile,
+};
+use crate::rng::Rng;
+
+pub const NAME: &str = "minecraft:fishing_bobber";
+
+#[derive(Clone, Copy)]
+enum Phase {
+    Flying,
+    Attached { id: i32, settled: bool },
+    Waiting(i32),
+    Approaching { ticks: i32, angle: f32 },
+    Biting(i32),
+}
+
+pub enum Ripple {
+    Splash([f64; 3], i32),
+    Wake([f64; 3], bool),
+    Bite(f32),
+}
+
+pub struct Bobber {
+    pub uuid: u128,
+    pub pos: [f64; 3],
+    pub velocity: [f64; 3],
+    pub id: i32,
+    pub owner: i32,
+    pub luck: f32,
+    pub lure: i32,
+    pub removed: bool,
+    pub open: bool,
+    pub ticks: u16,
+    pub random: CarverRandom,
+    phase: Phase,
+    grounded: u16,
+    submerged: bool,
+    dry: u8,
+    dive: f32,
+}
+
+impl Bobber {
+    pub fn cast(id: i32, owner: i32, eye: [f64; 3], yaw: f32, pitch: f32, rng: &mut Rng) -> Self {
+        let (sin, cos) = f64::from(yaw).to_radians().sin_cos();
+        let slope = -f64::from(pitch).to_radians().tan().clamp(-5.0, 5.0);
+        let scale = 0.5 + 0.6 / slope.hypot(1.0);
+        Self {
+            uuid: crate::host::uuid().as_u128(),
+            pos: [eye[0] - sin * 0.3, eye[1], eye[2] + cos * 0.3],
+            velocity: [-sin, slope, cos]
+                .map(|v| v * (scale + (rng.next_f64() - rng.next_f64()) * 0.0103365)),
+            id,
+            owner,
+            luck: 0.0,
+            lure: 0,
+            removed: false,
+            open: true,
+            ticks: 0,
+            random: CarverRandom::new(rng.next_u64() as i64),
+            phase: Phase::Flying,
+            grounded: 0,
+            submerged: false,
+            dry: 0,
+            dive: CarverRandom::new(0).next_f32(),
+        }
+    }
+
+    pub fn bounds(&self) -> Aabb {
+        let [x, y, z] = self.pos;
+        Aabb {
+            min: [x - 0.125, y, z - 0.125],
+            max: [x + 0.125, y + 0.25, z + 0.125],
+        }
+    }
+
+    pub fn grounded(&self) -> bool {
+        self.grounded != 0
+    }
+
+    pub fn flying(&self) -> bool {
+        matches!(self.phase, Phase::Flying)
+    }
+
+    pub fn biting(&self) -> bool {
+        matches!(self.phase, Phase::Biting(_))
+    }
+
+    pub fn target(&self) -> Option<i32> {
+        match self.phase {
+            Phase::Attached { id, .. } => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn in_range(&self, player: [f64; 3]) -> bool {
+        projectile::length_squared(std::array::from_fn(|i| player[i] - self.pos[i])) <= 32.0 * 32.0
+    }
+
+    pub fn follow(&mut self, bounds: Option<Aabb>) {
+        let Phase::Attached { id, settled } = self.phase else {
+            return;
+        };
+        self.velocity = [0.0; 3];
+        let Some(bounds) = bounds else {
+            self.phase = Phase::Flying;
+            return;
+        };
+        // Stop for one tick after contact before following the target.
+        if settled {
+            self.pos = std::array::from_fn(|i| {
+                bounds.min[i] + (bounds.max[i] - bounds.min[i]) * if i == 1 { 0.8 } else { 0.5 }
+            });
+        }
+        self.phase = Phase::Attached { id, settled: true };
+    }
+
+    pub fn step(
+        &mut self,
+        terrain: &dyn Terrain,
+        target: Option<i32>,
+        rain: bool,
+        sky: bool,
+    ) -> Option<Ripple> {
+        self.ticks = self.ticks.wrapping_add(1);
+        let at = block_at(self.pos);
+        let water = terrain.block(at).data().fluid;
+        let wet = water.is_water();
+        let above = BlockPos::new(at.x, at.y + 1, at.z);
+        let height = if !wet {
+            0.0
+        } else if terrain.block(above).data().fluid.is_water() {
+            1.0
+        } else {
+            f64::from(f32::from(water.amount()) / 9.0)
+        };
+        let surface = f64::from(at.y) + height;
+        let submerged = wet && self.pos[1] + 0.001 < surface;
+        if submerged && !self.submerged && self.ticks > 1 {
+            // Water entry consumes the sound pitch and six pairs of bubble
+            // and splash positions before the next buoyancy roll.
+            self.random.next_f32();
+            self.random.next_f32();
+            for _ in 0..30 {
+                self.random.next_f64();
+            }
+        }
+        self.submerged = submerged;
+        let mut ripple = None;
+        if self.flying() {
+            if wet {
+                self.phase = Phase::Waiting(0);
+                self.velocity[0] *= 0.3;
+                self.velocity[1] *= 0.2;
+                self.velocity[2] *= 0.3;
+                return None;
+            }
+            if let Some(id) = target {
+                self.phase = Phase::Attached { id, settled: false };
+            } else {
+                self.velocity[1] -= f64::from(0.03_f32);
+            }
+        } else {
+            let mut error = self.pos[1] + self.velocity[1] - surface;
+            if error.abs() < 0.01 {
+                error += error.signum() * 0.1;
+            }
+            self.velocity[0] *= 0.9;
+            self.velocity[2] *= 0.9;
+            self.velocity[1] -= error * f64::from(self.random.next_f32()) * 0.2;
+
+            if matches!(self.phase, Phase::Waiting(_)) {
+                self.open = true;
+            } else {
+                self.open = self.open && self.dry < 10 && open_water(terrain, at);
+            }
+            if wet {
+                self.dry = self.dry.saturating_sub(1);
+                if self.biting() {
+                    // The client can predict the tug from the UUID and level clock.
+                    let mut sync = CarverRandom::new(self.uuid as i64 ^ terrain.game_time());
+                    self.velocity[1] -= f64::from(sync.next_f32() * sync.next_f32() * 0.1);
+                    self.dive = sync.next_f32();
+                }
+                ripple = self.fish(terrain, rain, sky);
+            } else {
+                self.dry = (self.dry + 1).min(10);
+                self.velocity[1] -= f64::from(0.03_f32);
+            }
+        }
+
+        let movement = physics::collide(terrain, &self.bounds(), self.velocity);
+        self.grounded = if movement.landed(self.velocity[1]) {
+            self.grounded + 1
+        } else {
+            0
+        };
+        self.removed = self.grounded >= 1200;
+        for i in 0..3 {
+            self.pos[i] += movement.delta[i];
+            self.velocity[i] = if movement.collided[i] {
+                0.0
+            } else {
+                self.velocity[i] * 0.92
+            };
+        }
+        if self.flying() && (self.grounded() || movement.collided[0] || movement.collided[2]) {
+            self.velocity = [0.0; 3];
+        }
+        ripple
+    }
+
+    fn fish(&mut self, terrain: &dyn Terrain, rain: bool, sky: bool) -> Option<Ripple> {
+        let rng = &mut self.random;
+        let pace =
+            1 + i32::from(rng.next_f32() < 0.25 && rain) - i32::from(rng.next_f32() < 0.5 && !sky);
+        let [x, y, z] = self.pos;
+        let point = |angle: f32, radius: f32| {
+            let (sin, cos) = angle.to_radians().sin_cos();
+            [
+                x + f64::from(sin * radius),
+                y.floor() + 1.0,
+                z + f64::from(cos * radius),
+            ]
+        };
+        let over_water = |[x, y, z]: [f64; 3]| {
+            terrain
+                .block(block_at([x, y - 1.0, z]))
+                .data()
+                .fluid
+                .is_water()
+        };
+        let mut effect = None;
+        self.phase = match self.phase {
+            Phase::Waiting(0) => Phase::Waiting((rng.between(100, 600) - self.lure).max(0)),
+            Phase::Waiting(left) => {
+                let ticks = left - pace;
+                let chance = 0.15
+                    + match ticks {
+                        ..20 => (20 - ticks) as f32 * 0.05,
+                        20..40 => (40 - ticks) as f32 * 0.02,
+                        40..60 => (60 - ticks) as f32 * 0.01,
+                        _ => 0.0,
+                    };
+                if rng.next_f32() < chance {
+                    let pos = point(rng.next_f32() * 360.0, 2.5 + rng.next_f32() * 3.5);
+                    if over_water(pos) {
+                        effect = Some(Ripple::Splash(pos, 2 + rng.below(2)));
+                    }
+                }
+                if ticks > 0 {
+                    Phase::Waiting(ticks)
+                } else {
+                    Phase::Approaching {
+                        angle: rng.next_f32() * 360.0,
+                        ticks: rng.between(20, 80),
+                    }
+                }
+            }
+            Phase::Approaching { ticks, angle } if ticks > pace => {
+                let ticks = ticks - pace;
+                let angle = angle + ((rng.next_f64() - rng.next_f64()) * 9.188) as f32;
+                let pos = point(angle, ticks as f32 * 0.1);
+                if over_water(pos) {
+                    effect = Some(Ripple::Wake(pos, rng.next_f32() < 0.15));
+                }
+                Phase::Approaching { ticks, angle }
+            }
+            Phase::Approaching { .. } => {
+                let pitch = 1.0 + (rng.next_f32() - rng.next_f32()) * 0.4;
+                effect = Some(Ripple::Bite(pitch));
+                self.velocity[1] = f64::from(-0.4 * (0.6 + self.dive * 0.4));
+                Phase::Biting(rng.between(20, 40))
+            }
+            Phase::Biting(1) => Phase::Waiting(0),
+            Phase::Biting(ticks) => Phase::Biting(ticks - 1),
+            _ => unreachable!("only floating hooks attract fish"),
+        };
+        effect
+    }
+}
+
+/// Each of four 5 by 5 layers must be uniform. Source water with no
+/// collision can give way to air and lily pads, but never the reverse.
+fn open_water(terrain: &dyn Terrain, at: BlockPos) -> bool {
+    let mut above = false;
+    for y in at.y - 1..=at.y + 2 {
+        let mut layer = None;
+        for x in at.x - 2..=at.x + 2 {
+            for z in at.z - 2..=at.z + 2 {
+                let state = terrain.block(BlockPos::new(x, y, z));
+                let data = state.data();
+                let air = data.is_air() || state == block::LILY_PAD;
+                if !air
+                    && !(data.fluid.is_water()
+                        && data.fluid.is_source()
+                        && data.collision.boxes().is_empty())
+                {
+                    return false;
+                }
+                if layer.replace(air).is_some_and(|previous| previous != air) {
+                    return false;
+                }
+            }
+        }
+        let air = layer == Some(true);
+        if air && y == at.y - 1 || !air && above {
+            return false;
+        }
+        above = air;
+    }
+    true
+}

@@ -320,7 +320,7 @@ const OPERATIONS: [(&str, Operation, &str); 4] = [
         "chance",
     ),
 ];
-const VALUE_KINDS: [(&str, ValueKind); 9] = [
+const VALUE_KINDS: [(&str, ValueKind); 11] = [
     ("minecraft:damage", ValueKind::Damage),
     ("minecraft:knockback", ValueKind::Knockback),
     ("minecraft:damage_protection", ValueKind::Protection),
@@ -333,6 +333,11 @@ const VALUE_KINDS: [(&str, ValueKind); 9] = [
     ("minecraft:ammo_use", ValueKind::AmmoUse),
     ("minecraft:block_experience", ValueKind::BlockExperience),
     ("minecraft:equipment_drops", ValueKind::EquipmentDrops),
+    (
+        "minecraft:fishing_time_reduction",
+        ValueKind::FishingTimeReduction,
+    ),
+    ("minecraft:fishing_luck_bonus", ValueKind::FishingLuckBonus),
 ];
 
 pub(in crate::bake) fn bake(

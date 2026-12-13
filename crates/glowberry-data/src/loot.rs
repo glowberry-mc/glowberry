@@ -1,4 +1,4 @@
-//! Views over the block, chest and bartering loot in the data image.
+//! Views over the block, chest, fishing and bartering loot in the data image.
 
 use std::{fmt, sync::OnceLock};
 
@@ -31,13 +31,13 @@ impl BlockId {
     }
 }
 
-/// Loot tables used by chests and barrels.
-pub fn chest_table(id: &str) -> Option<LootTable> {
+/// Named chest and fishing loot tables, including nested entries.
+pub fn named_table(id: &str) -> Option<LootTable> {
     let loot = loot();
-    let chests = loot.slice(loot.chests);
-    let index = chests
-        .binary_search_by(|chest| {
-            let name = loot.str(chest.name);
+    let named = loot.slice(loot.named);
+    let index = named
+        .binary_search_by(|table| {
+            let name = loot.str(table.name);
             if id.contains(':') {
                 name.cmp(id)
             } else {
@@ -46,7 +46,7 @@ pub fn chest_table(id: &str) -> Option<LootTable> {
             }
         })
         .ok()?;
-    Some(chests[index].table.decode(loot.image()))
+    Some(named[index].table.decode(loot.image()))
 }
 
 pub fn piglin_bartering() -> LootTable {
@@ -167,6 +167,8 @@ pub enum LootCondition {
         offset: [i64; 3],
         block: BlockMatch,
     },
+    OpenWater(bool),
+    Biome(&'static str),
     EntityPresent,
     MatchTool(ToolMatch),
     Unsupported,
@@ -212,6 +214,11 @@ pub struct LootFunction {
 
 #[derive(Debug)]
 pub enum LootFunctionKind {
+    SetDamage(LootNumber),
+    EnchantWithLevels {
+        levels: LootNumber,
+        options: TagKey,
+    },
     EnchantRandomly {
         options: LootList<EnchantmentRecord>,
         only_compatible: bool,

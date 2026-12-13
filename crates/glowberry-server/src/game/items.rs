@@ -14,8 +14,8 @@ use uuid::Uuid;
 use super::Game;
 use crate::{
     entity::{
-        ARROWS, EYES, Entities, FALLING_BLOCKS, FIREBALLS, ICE_BALLS, ITEMS, LARGE_FIREBALLS, ORBS,
-        Slot, TNT, WIND_CHARGES,
+        ARROWS, BOBBERS, EYES, Entities, FALLING_BLOCKS, FIREBALLS, ICE_BALLS, ITEMS,
+        LARGE_FIREBALLS, ORBS, Slot, TNT, WIND_CHARGES,
         item::{DroppedItem, SyncState, THROWN_DELAY},
         mob::Mob,
     },
@@ -235,6 +235,9 @@ impl Game {
                                 .into_iter()
                                 .collect()
                         }
+                        BOBBERS => super::fishing::pairing(entities.bobber(slot))
+                            .into_iter()
+                            .collect(),
                         EYES => super::eyes::pairing(entities.eye(slot))
                             .into_iter()
                             .collect(),
@@ -258,6 +261,7 @@ impl Game {
                 FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
                     self.sync_fireball(slot, has_viewers)
                 }
+                BOBBERS => self.sync_bobber(slot, has_viewers),
                 EYES => self.sync_eye(slot, has_viewers),
                 _ => self.sync_mob(slot, has_viewers),
             }
@@ -305,6 +309,9 @@ impl Game {
             return;
         }
         for player in &mut self.players {
+            if player.bobber.is_some_and(|id| gone.contains(&id.get())) {
+                player.bobber = None;
+            }
             let seen: Vec<i32> = gone
                 .iter()
                 .copied()
@@ -338,6 +345,7 @@ fn visible(entities: &Entities, slot: Slot, player: &super::Player) -> bool {
         FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
             super::fireballs::visible(entities.fireball(slot), player, range)
         }
+        BOBBERS => super::fishing::visible(entities.bobber(slot), player, range),
         EYES => super::eyes::visible(entities.eye(slot), player, range),
         _ => entities.mob(slot).visible_from(player.position, range),
     }

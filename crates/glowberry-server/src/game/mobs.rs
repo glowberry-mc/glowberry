@@ -30,8 +30,8 @@ use smallvec::SmallVec;
 use super::{Game, Player, projectiles::HitSource};
 use crate::{
     entity::{
-        ARROWS, EYES, Entities, FALLING_BLOCKS, FIREBALLS, ICE_BALLS, ITEMS, LARGE_FIREBALLS, ORBS,
-        Slot, TNT, WIND_CHARGES, falling_block,
+        ARROWS, BOBBERS, EYES, Entities, FALLING_BLOCKS, FIREBALLS, ICE_BALLS, ITEMS,
+        LARGE_FIREBALLS, ORBS, Slot, TNT, WIND_CHARGES, falling_block,
         item::BLOCK_DROP_DELAY,
         mob::{
             AttackGoal, Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Target,
@@ -191,6 +191,7 @@ impl Game {
                 FALLING_BLOCKS => self.tick_falling_block(slot),
                 TNT => self.tick_tnt(slot),
                 FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => self.tick_fireball(slot),
+                BOBBERS => self.tick_bobber(slot),
                 EYES => self.tick_eye(slot),
                 _ => self.tick_mob(slot, shade),
             }

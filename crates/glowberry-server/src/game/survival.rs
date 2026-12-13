@@ -1242,6 +1242,7 @@ impl Game {
     }
 
     fn die(&mut self, index: usize, attacker: Option<i32>) {
+        self.cut_line(index);
         let index = if self.guest.is_some() {
             let conn = self.players[index].conn;
             self.guest_player_death(conn);
