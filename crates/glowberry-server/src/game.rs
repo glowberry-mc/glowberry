@@ -357,6 +357,22 @@ impl Player {
         self.out.send(encode(packet));
     }
 
+    fn send_teleport(&mut self, position: [f64; 3], [yaw, pitch]: [f32; 2], relative_flags: i32) {
+        self.last_teleport_id = if self.last_teleport_id == i32::MAX - 1 {
+            0
+        } else {
+            self.last_teleport_id + 1
+        };
+        self.send(&play::PlayerPosition {
+            teleport_id: self.last_teleport_id,
+            position,
+            yaw,
+            pitch,
+            relative_flags,
+        });
+        self.awaiting_teleport = Some(self.last_teleport_id);
+    }
+
     /// A sink for packets that ignores a closed connection, as `send` does.
     fn sink(out: &Outbound) -> impl FnMut(Bytes) + '_ {
         |body| out.send(body)
@@ -1826,12 +1842,6 @@ impl Game {
         relative: [bool; 5],
     ) {
         let player = &mut self.players[index];
-        player.last_teleport_id = if player.last_teleport_id == i32::MAX - 1 {
-            0
-        } else {
-            player.last_teleport_id + 1
-        };
-        let id = player.last_teleport_id;
         let previous = [player.yaw, player.pitch];
         let delta = std::array::from_fn(|i| {
             position[i] - if relative[i] { player.position[i] } else { 0.0 }
@@ -1845,14 +1855,7 @@ impl Game {
             .fold(0, |flags, (index, set)| flags | (i32::from(set) << index));
         // Relative position also retains the client's velocity along that axis.
         let relative_flags = relative_flags | ((relative_flags & 7) << 5);
-        player.send(&play::PlayerPosition {
-            teleport_id: id,
-            position: delta,
-            yaw: angles[0],
-            pitch: angles[1],
-            relative_flags,
-        });
-        player.awaiting_teleport = Some(id);
+        player.send_teleport(delta, angles, relative_flags);
         player.position = position;
         player.last_tick_position = position;
         player.known_movement = [0.0; 3];
@@ -2566,6 +2569,7 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
             | Effect::ScheduleFluid { .. }
             | Effect::Drops { .. }
             | Effect::DropItem { .. }
+            | Effect::LiftEntities { .. }
             | Effect::FallingBlock { .. }
             | Effect::PrimeTnt { .. }
             | Effect::Dispense { .. }

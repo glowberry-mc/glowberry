@@ -1,6 +1,6 @@
 //! Replay the farm probe with the normal block hooks and loot tables.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use glowberry_anvil::{RuleValue, gamerules::find_rule};
 use glowberry_data::{
@@ -9,10 +9,11 @@ use glowberry_data::{
 };
 use glowberry_nbt::Compound;
 use glowberry_protocol::{
+    encode,
     item::ItemStack,
     packets::{
         block::{BlockHit, BlockPos, Hand},
-        play::GameMode,
+        play::{GameMode, PlayerPosition},
     },
 };
 
@@ -123,23 +124,87 @@ fn falling_player_and_pig_trample_planted_soil() {
     join_probe(&mut game, FEET);
     game.players[0].game_mode = GameMode::Survival;
     game.players[0].on_ground = true;
+    game.players[0].vitals.health = 0.0;
+    game.moved(0, [8.5, 83.0, 8.5], false);
+    assert_eq!(game.world.block(P), block::FARMLAND);
+    game.players[0].vitals.health = 20.0;
+    let (out, mut packets) = crate::net::play_channel();
+    game.players[0].out = out;
     game.moved(0, [8.5, 83.0, 8.5], false);
     assert_eq!(game.world.block(P), block::DIRT);
     assert_eq!(game.world.block(TOP), block::AIR);
+    assert_eq!(game.players[0].position[1], 81.0);
+    let lift = encode(&PlayerPosition {
+        teleport_id: game.players[0].awaiting_teleport.unwrap(),
+        position: [0.0, 0.0625, 0.0],
+        yaw: 0.0,
+        pitch: 0.0,
+        relative_flags: 0x1ff,
+    });
+    assert!(std::iter::from_fn(|| packets.try_recv().ok()).any(|body| body == lift));
 
     edit(&mut game, P, block::FARMLAND);
     edit(&mut game, TOP, block::CARROTS);
-    game.summon(
-        "minecraft:pig",
-        [8.5, 83.0, 8.5],
-        Compound::new().with("NoAI", true),
-    )
-    .unwrap();
+    let pig = game
+        .summon(
+            "minecraft:pig",
+            [8.5, 83.0, 8.5],
+            Compound::new().with("NoAI", true),
+        )
+        .unwrap();
     for _ in 0..20 {
         game.tick_entities();
     }
     assert_eq!(game.world.block(P), block::DIRT);
     assert_eq!(game.world.block(TOP), block::AIR);
+    assert_eq!(game.entities.mob(pig).pos[1], 81.0);
+}
+
+#[test]
+fn drying_and_covered_soil_lift_loose_entities_across_sections() {
+    let (_dir, mut game) = farm();
+    let soil = BlockPos::new(8, 79, 8);
+    let item = [8.5, 79.9375, 8.5];
+    let area = crate::block::bounding_box([8.5, 80.0, 8.5], 1.0);
+    edit(&mut game, soil, block::DIRT_PATH);
+    game.spawn_item(
+        item,
+        [0.0; 3],
+        ItemStack::new(ItemId::from_name("wheat").unwrap(), 1, None),
+        10,
+        None,
+    );
+    edit(&mut game, P, block::STONE);
+    game.world.tick();
+    game.run_scheduled_ticks();
+    assert_eq!(game.world.block(soil), block::DIRT);
+    let lifted = game.entities.items_in(&area);
+    assert_eq!(lifted.len(), 1);
+    assert_eq!(game.entities.item(lifted[0]).pos[1], 80.0);
+
+    edit(&mut game, P, block::FARMLAND);
+    game.add_experience_orb(FEET, 1);
+    game.add_experience_orb([9.25, FEET[1], 8.5], 1);
+    tick_soil(&mut game);
+    assert_eq!(game.world.block(P), block::DIRT);
+    assert_eq!(game.entities.orb(game.entities.at(1)).pos[1], 81.0);
+    assert_eq!(game.entities.orb(game.entities.at(2)).pos[1], FEET[1]);
+}
+
+#[test]
+fn bone_meal_respects_the_age_range_of_a_registered_crop() {
+    let (_dir, mut game) = farm();
+    let mut rules = crate::block::Rules::vanilla();
+    // Register the ordinary wheat rules on a block with only four ages.
+    let crop = block::SWEET_BERRY_BUSH.with(AGE, 2).unwrap();
+    rules.register(crop.block(), rules.behaviour(block::WHEAT));
+    game.world.set_block(P, block::FARMLAND);
+    game.world.set_block(TOP, crop);
+    let mut level = BlockWorld::new(&mut game.world, &rules, &mut game.changes);
+    let meal = ItemStack::new(ItemId::from_name("bone_meal").unwrap(), 1, None);
+    assert_eq!(click(&mut level, TOP, &meal), UseResult::Consumed);
+    assert_eq!(level.block(TOP).get(AGE), Some(3));
+    assert_ne!(click(&mut level, TOP, &meal), UseResult::Consumed);
 }
 
 #[test]
@@ -244,12 +309,20 @@ fn state(id: &str) -> BlockState {
 struct Plot<'a> {
     world: &'a mut World,
     light: u8,
-    cells: HashMap<BlockPos, BlockState>,
+    cells: [BlockState; 27],
+}
+
+fn plot_index(pos: BlockPos) -> Option<usize> {
+    let (x, y, z) = (pos.x - P.x + 1, pos.y - P.y + 1, pos.z - P.z + 1);
+    [x, y, z]
+        .into_iter()
+        .all(|i| (0..3).contains(&i))
+        .then_some((9 * y + 3 * z + x) as usize)
 }
 
 impl Blocks for Plot<'_> {
     fn block(&self, pos: BlockPos) -> BlockState {
-        self.cells.get(&pos).copied().unwrap_or(block::AIR)
+        plot_index(pos).map_or(block::AIR, |i| self.cells[i])
     }
 
     fn brightness(&self, _: BlockPos) -> u8 {
@@ -257,7 +330,7 @@ impl Blocks for Plot<'_> {
     }
 
     fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState> {
-        Some(self.cells.insert(pos, state).unwrap_or(block::AIR))
+        Some(std::mem::replace(&mut self.cells[plot_index(pos)?], state))
     }
 
     fn world_mut(&mut self) -> Option<&mut World> {
@@ -266,15 +339,10 @@ impl Blocks for Plot<'_> {
 }
 
 fn compare(expected: u32, actual: u32, n: u32, case: &str) {
-    // Two independent samples. Require exact deterministic outcomes and
-    // allow about five standard errors for rates and mean drop counts.
-    let tolerance = if expected > n {
-        // The largest harvest bonus is three independent rolls.
-        (5.0 * (1.5 * f64::from(n)).sqrt()).ceil() as u32
-    } else {
-        let p = f64::from(expected) / f64::from(n);
-        (5.0 * (2.0 * f64::from(n) * p * (1.0 - p)).sqrt()).ceil() as u32
-    };
+    // Each bin counts trials, including the bins for individual harvest
+    // sizes. A mean yield of one need not be a guaranteed drop.
+    let p = f64::from(expected) / f64::from(n);
+    let tolerance = (5.0 * (2.0 * f64::from(n) * p * (1.0 - p)).sqrt()).ceil() as u32;
     assert!(
         expected.abs_diff(actual) <= tolerance,
         "{case}: vanilla {expected}, Glowberry {actual} of {n}"
@@ -305,15 +373,19 @@ fn growth(game: &mut Game, f: &[&str], case: &str) {
     let mut plot = Plot {
         world: &mut game.world,
         light: f[6].parse().unwrap(),
-        cells: HashMap::new(),
+        cells: [block::AIR; 27],
     };
     for x in -1..=1 {
         for z in -1..=1 {
             let cell = BlockPos::new(P.x + x, P.y, P.z + z);
-            let alone = f[4] == "single" && cell != P;
+            let tilled = match f[4] {
+                "single" => cell == P,
+                "soil_pair" => cell == P || (x == 1 && z == 1),
+                _ => true,
+            };
             plot.set_block(
                 BlockPos::new(cell.x, P.y - 1, cell.z),
-                if alone { block::DIRT } else { soil },
+                if tilled { soil } else { block::DIRT },
             );
             let neighbour = match f[4] {
                 "row" if z == 0 => plant,
@@ -327,12 +399,14 @@ fn growth(game: &mut Game, f: &[&str], case: &str) {
     }
     let at = if f[5] == "true" { TOP } else { P };
     let meal = ItemStack::new(ItemId::from_name("bone_meal").unwrap(), 1, None);
-    let mut level = BlockWorld::new(&mut plot, &game.rules, &mut game.changes);
+    plot.set_block(P, plant);
+    plot.set_block(TOP, top);
+    let initial = plot.cells;
     let n = f[8].parse().unwrap();
     let mut counts = BTreeMap::new();
     for i in 0..n {
-        level.blocks_mut().set_block(P, plant);
-        level.blocks_mut().set_block(TOP, top);
+        plot.cells = initial;
+        let mut level = BlockWorld::new(&mut plot, &game.rules, &mut game.changes);
         if i == 0 {
             assert_eq!(
                 (level.behaviour(plant).supported)(&level, P, plant),
@@ -351,7 +425,6 @@ fn growth(game: &mut Game, f: &[&str], case: &str) {
         };
         let key = format!("{},{},{}", level.block(P).id(), level.block(TOP).id(), cost);
         *counts.entry(key).or_default() += 1;
-        level.effects.clear();
     }
     println!("{case} -> {counts:?}");
     histogram(&f[9..], n, counts, case);
@@ -371,8 +444,12 @@ fn loot(game: &mut Game, f: &[&str], case: &str) {
     let n = f[2].parse().unwrap();
     let mut counts = BTreeMap::new();
     for _ in 0..n {
+        let mut harvest = BTreeMap::new();
         for stack in block_drops(&context, &mut game.rng) {
-            *counts.entry(stack.item().name().to_owned()).or_default() += stack.count() as u32;
+            *harvest.entry(stack.item().name()).or_insert(0) += stack.count();
+        }
+        for (item, count) in harvest {
+            *counts.entry(format!("{item},{count}")).or_default() += 1;
         }
     }
     println!("{case} -> {counts:?}");
@@ -419,6 +496,21 @@ fn fall(game: &mut Game, f: &[&str], case: &str) {
     }
     println!("{case} -> {changed}");
     compare(f[5].parse().unwrap(), changed, n, case);
+}
+
+fn lift(game: &mut Game, f: &[&str]) {
+    game.world
+        .set_game_rule(find_rule("mob_griefing").unwrap(), RuleValue::Bool(true));
+    edit(game, P, block::FARMLAND.with(MOISTURE, 7).unwrap());
+    let y = f[1].parse().unwrap();
+    let pig = game
+        .summon("minecraft:pig", [8.5, y, 8.5], Compound::new())
+        .unwrap();
+    join_probe(game, [8.1, y, 8.5]);
+    game.land_on_block(game.entities.mob(pig).bbox(), 1.5, false);
+    assert_eq!(game.world.block(P), state(f[4]));
+    assert_eq!(game.entities.mob(pig).pos[1], f[2].parse::<f64>().unwrap());
+    assert_eq!(game.players[0].position[1], f[3].parse::<f64>().unwrap());
 }
 
 fn fill(game: &mut Game, f: &[&str], case: &str) {
@@ -487,6 +579,7 @@ fn matches_vanilla_farm_trace() {
     };
     let (_dir, mut game) = farm();
     let trace = std::fs::read_to_string(path).unwrap();
+    let mut outdoor_growth = false;
     for case in trace.lines() {
         let f: Vec<_> = case.split_whitespace().collect();
         match f[0] {
@@ -515,12 +608,23 @@ fn matches_vanilla_farm_trace() {
                 game.world.set_block(at, block::AIR);
             }
             "fall" => fall(&mut game, &f, case),
-            "tick" | "meal" => growth(&mut game, &f, case),
+            "lift" => lift(&mut game, &f),
+            "tick" | "meal" => {
+                if f[4] != "room" {
+                    assert_eq!(f[6], "15", "outdoor plot lacks daylight: {case}");
+                    outdoor_growth |= f[0] == "tick" && f.len() > 10;
+                }
+                growth(&mut game, &f, case);
+            }
             "loot" => loot(&mut game, &f, case),
             "fill" => fill(&mut game, &f, case),
             "ready" => ready(&mut game, &f),
             _ => panic!("unknown case {case}"),
         }
     }
-    assert!(trace.lines().count() > 200, "incomplete farm trace");
+    assert!(
+        trace.lines().count() > 200 && trace.lines().any(|line| line.starts_with("lift ")),
+        "incomplete farm trace"
+    );
+    assert!(outdoor_growth, "no outdoor growth in farm trace");
 }

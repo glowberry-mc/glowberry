@@ -2035,6 +2035,40 @@ mod tests {
     }
 
     #[test]
+    fn farmland_needs_rain_in_the_local_biome() {
+        use crate::block::{BlockWorld, Changes, Rules};
+        use glowberry_data::{SyncedRegistry, property::MOISTURE};
+
+        scratch_world("farmland-rain", |world| {
+            let pos = BlockPos::new(8, 80, 8);
+            let soil = block::FARMLAND.with(MOISTURE, 1).unwrap();
+            world.set_weather(0, 1200, true, false);
+            world.set_block(pos, soil);
+            world.light.chunk_loaded(0, 0);
+            world.tick();
+            let biomes = SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
+            let rules = Rules::vanilla();
+            let mut changes = Changes::default();
+            let mut rng = crate::rng::Rng::seeded(43);
+            for (biome, expected) in [
+                ("minecraft:plains", 7),
+                ("minecraft:desert", 0),
+                ("minecraft:snowy_plains", 0),
+            ] {
+                world
+                    .chunks
+                    .get_mut(&ChunkPos::of_block(pos))
+                    .unwrap()
+                    .fill_biome(biomes.id_of(biome).unwrap() as u16);
+                world.set_block(pos, soil);
+                let mut level = BlockWorld::new(world, &rules, &mut changes);
+                (rules.behaviour(soil).random_tick)(&mut level, pos, soil, &mut rng);
+                assert_eq!(world.block(pos).get(MOISTURE), Some(expected), "{biome}");
+            }
+        });
+    }
+
+    #[test]
     fn structure_spawns_use_saved_piece_and_full_bounds() {
         use glowberry_data::spawns::Category;
         use glowberry_nbt::{Compound, Tag};

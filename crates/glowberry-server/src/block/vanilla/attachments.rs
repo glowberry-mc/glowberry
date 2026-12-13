@@ -1,7 +1,7 @@
 //! Support and shape updates for blocks other than plants.
 
 use glowberry_data::{
-    BlockState, TagKey, block,
+    Aabb, BlockState, TagKey, block,
     property::{
         ATTACHED, AXIS, Axis, BOTTOM, DISTANCE, Direction, EXTENDED, FACING, MOISTURE, PERSISTENT,
         PISTON_TYPE, POTENT_SULFUR_STATE, PistonKind, SulfurVentPhase, THICKNESS, Thickness,
@@ -20,7 +20,8 @@ use super::{
     set, unless, waterlog,
 };
 use crate::block::{
-    DirectionExt, HORIZONTAL, NEIGHBOUR_ORDER, NeighbourChange, Support, flags, relative,
+    DirectionExt, Effect, HORIZONTAL, NEIGHBOUR_ORDER, NeighbourChange, Precipitation, Support,
+    flags, relative,
 };
 
 fn reshape_from_below(level: &BlockWorld<'_>, change: NeighbourChange) -> BlockState {
@@ -515,6 +516,18 @@ fn earth_supported(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> 
         }
 }
 
+fn turn_to_dirt(level: &mut BlockWorld<'_>, pos: BlockPos) {
+    if level.set_block(pos, block::DIRT, flags::DEFAULT) {
+        let [x, y, z] = [pos.x, pos.y, pos.z].map(f64::from);
+        level.effects.push(Effect::LiftEntities {
+            area: Aabb {
+                min: [x, y + 15.0 / 16.0, z],
+                max: [x + 1.0, y + 1.0, z + 1.0],
+            },
+        });
+    }
+}
+
 const EARTH: Behaviour = Behaviour {
     placement: |context, block| {
         let state = block.default_state();
@@ -532,7 +545,7 @@ const EARTH: Behaviour = Behaviour {
     },
     scheduled_tick: |level, pos, state| {
         if state.block() == block::DIRT_PATH.block() || !earth_supported(level, pos, state) {
-            level.set_block(pos, block::DIRT, flags::DEFAULT);
+            turn_to_dirt(level, pos);
         }
     },
     ..LIVE
@@ -541,19 +554,20 @@ const EARTH: Behaviour = Behaviour {
 static FARMLAND: Behaviour = Behaviour {
     random_tick: |level, pos, state, _| {
         let above = relative(pos, Direction::Up);
-        let wet = level.world().is_some_and(|world| world.rains_at(above))
-            || (pos.y..=above.y).any(|y| {
-                (pos.z - 4..=pos.z + 4).any(|z| {
-                    (pos.x - 4..=pos.x + 4).any(|x| level.is_water(BlockPos::new(x, y, z)))
-                })
-            });
+        let wet = level.world().is_some_and(|world| {
+            world.rains_at(above)
+                && world.precipitation_at_surface(pos) == Some(Precipitation::Rain)
+        }) || (pos.y..=above.y).any(|y| {
+            (pos.z - 4..=pos.z + 4)
+                .any(|z| (pos.x - 4..=pos.x + 4).any(|x| level.is_water(BlockPos::new(x, y, z))))
+        });
         let moisture = state.get(MOISTURE).unwrap();
         if wet && moisture != 7 {
             level.set_block(pos, set(state, MOISTURE, 7), flags::SEND);
         } else if !wet && moisture > 0 {
             level.set_block(pos, set(state, MOISTURE, moisture - 1), flags::SEND);
         } else if !wet && !has(tags::block::MAINTAINS_FARMLAND, level.block(above)) {
-            level.set_block(pos, block::DIRT, flags::DEFAULT);
+            turn_to_dirt(level, pos);
         }
     },
     landed: Some(|level, pos, distance, volume| {
@@ -562,7 +576,7 @@ static FARMLAND: Behaviour = Behaviour {
                 .world_mut()
                 .is_some_and(|world| f64::from(world.rng.next_f32()) < distance - 0.5)
         {
-            level.set_block(pos, block::DIRT, flags::DEFAULT);
+            turn_to_dirt(level, pos);
         }
     }),
     ..EARTH

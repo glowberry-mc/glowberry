@@ -562,6 +562,35 @@ impl Entities {
         }
     }
 
+    /// A rising block can move an entity across a section boundary. Finish
+    /// the spatial query before changing any of the section lists.
+    pub fn lift_above(&mut self, area: &Aabb) {
+        let mut lifted = smallvec::SmallVec::<[Slot; 4]>::new();
+        self.visit_sections(area, |slot| {
+            if self
+                .bounds(slot)
+                .is_some_and(|bounds| intersects(area, &bounds))
+            {
+                lifted.push(slot);
+            }
+        });
+        for slot in lifted {
+            let pos = match slot.pool() {
+                ITEMS => &mut self.item_mut(slot).pos,
+                ORBS => &mut self.orb_mut(slot).pos,
+                ARROWS => &mut self.arrow_mut(slot).pos,
+                FALLING_BLOCKS => &mut self.falling_block_mut(slot).pos,
+                TNT => &mut self.tnt_mut(slot).pos,
+                FIREBALLS | LARGE_FIREBALLS | ICE_BALLS => &mut self.fireball_mut(slot).pos,
+                EYES => continue,
+                _ => &mut self.mob_mut(slot).pos,
+            };
+            let before = *pos;
+            pos[1] = area.max[1];
+            self.refile(slot, before);
+        }
+    }
+
     pub fn has_items(&self) -> bool {
         self.items.entries.len() != self.items.free.len()
     }

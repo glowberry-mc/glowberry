@@ -83,6 +83,17 @@ impl StateProperty {
 }
 
 impl BlockId {
+    /// The highest allowed value of a numeric property on this block.
+    pub fn max_value(self, property: Property<u8>) -> Option<u8> {
+        self.properties()
+            .iter()
+            .find(|entry| entry.key == property.id)?
+            .codes()
+            .iter()
+            .copied()
+            .max()
+    }
+
     fn properties(self) -> &'static [StateProperty] {
         let index = usize::from(self.0);
         &STATE_PROPERTIES

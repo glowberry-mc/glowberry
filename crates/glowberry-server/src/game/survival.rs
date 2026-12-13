@@ -734,6 +734,22 @@ impl Game {
                     }
                 }
                 block::Effect::DropItem { pos, stack } => self.spawn_block_drop(pos, stack),
+                block::Effect::LiftEntities { area } => {
+                    self.entities.lift_above(&area);
+                    for player in &mut self.players {
+                        if player.game_mode != GameMode::Spectator
+                            && !player.vitals.is_dead()
+                            && crate::entity::intersects(&area, &player.hitbox())
+                        {
+                            // Vanilla sends only the lift, preserving rotation and velocity.
+                            const ALL_RELATIVE: i32 = 0x1ff;
+                            let dy = area.max[1] - player.position[1];
+                            player.send_teleport([0.0, dy, 0.0], [0.0; 2], ALL_RELATIVE);
+                            player.position[1] = area.max[1];
+                            player.moved = true;
+                        }
+                    }
+                }
                 block::Effect::Drops { pos, state } => {
                     if !self
                         .world
@@ -888,6 +904,7 @@ impl Game {
         if let Some(distance) = landed
             && distance > 0.5
             && !player.flying
+            && !player.vitals.is_dead()
             && player.game_mode != GameMode::Spectator
         {
             let bounds = player.hitbox();
