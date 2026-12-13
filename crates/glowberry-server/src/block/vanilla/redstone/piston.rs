@@ -531,7 +531,25 @@ impl Structure {
         for &pos in self.destroy.iter().rev() {
             let state = level.block(pos);
             self.broken.push(state);
-            level.effects.push(Effect::Drops { pos, state });
+            // Capture the inventory before the piston replaces the box.
+            if let Some(storage) = level
+                .world()
+                .and_then(|world| world.block_entity(pos))
+                .and_then(|be| be.as_storage())
+                .filter(|s| s.kind == crate::block_entity::StorageKind::ShulkerBox)
+            {
+                if level
+                    .world()
+                    .is_some_and(|world| world.game_rules().get_bool("minecraft:block_drops", true))
+                {
+                    let item =
+                        glowberry_protocol::item::ItemStack::new(state.block().as_item(), 1, None);
+                    let stack = storage.pack_shulker(item);
+                    level.effects.push(Effect::DropItem { pos, stack });
+                }
+            } else {
+                level.effects.push(Effect::Drops { pos, state });
+            }
             level.set_block(pos, block::AIR, flags::SEND | flags::NO_RESHAPE);
         }
         let carrier = set(block::MOVING_PISTON, FACING, facing);

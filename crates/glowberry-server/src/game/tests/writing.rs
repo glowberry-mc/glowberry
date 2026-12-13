@@ -31,23 +31,6 @@ fn readers() -> (TestWorld, Game, [OutboundReceiver; 2]) {
     (dir, game, [author, reader])
 }
 
-fn join_reader(game: &mut Game, conn: ConnId, name: &str) -> OutboundReceiver {
-    let (out, reader) = play_channel();
-    game.join(
-        Joining {
-            conn,
-            ip: std::net::Ipv4Addr::LOCALHOST.into(),
-            uuid: Uuid::from_u128(conn.into()),
-            name: name.into(),
-            properties: Vec::new(),
-            client: ClientInformation::default(),
-            out,
-        },
-        Ok(None),
-    );
-    reader
-}
-
 fn reader_level(dir: &TestWorld, game: &Game, level: u8) {
     let ops = format!(
         r#"[{{"name":"Reader","uuid":"{}","level":{level}}}]"#,

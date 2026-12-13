@@ -8,7 +8,7 @@ use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 use uuid::Uuid;
 
 use crate::{
-    block::{BlockWorld, Effect, flags},
+    block::{BlockWorld, flags},
     block_entity::{
         BlockEntityData, StorageBlockEntity, StorageKind,
         furnace::{Furnace, FurnaceKind},
@@ -58,6 +58,7 @@ enum Kind<'a> {
     /// Set, but shaped by the neighbours first, as a builder's block is.
     Place([i32; 3], [i32; 3], BlockState),
     Use([i32; 3]),
+    Viewer([i32; 3], bool),
     Book([i32; 3], usize),
     Button([i32; 3], i32),
     Summon(&'a str, [f64; 3], &'a str),
@@ -151,6 +152,9 @@ fn parse(layouts: &str) -> Vec<Layout<'_>> {
             None => (number(0), 0),
         };
         let kind = match fields[1] {
+            "open" | "close" => {
+                Kind::Viewer([number(2), number(3), number(4)], fields[1] == "open")
+            }
             "use" => Kind::Use([number(2), number(3), number(4)]),
             "book" => Kind::Book(
                 [number(2), number(3), number(4)],
@@ -235,6 +239,12 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
             let pos = BlockPos::new(x, layout.y + y, z);
             level.use_empty_hand(pos);
         }
+        Kind::Viewer([x, y, z], opening) => {
+            let pos = BlockPos::new(x, layout.y + y, z);
+            let kind = StorageKind::menu_for(level.block(pos).block()).unwrap();
+            game.change_viewers(kind, pos, None, opening);
+            return;
+        }
         Kind::Book([x, y, z], pages) => {
             let book = ItemStack::new(ItemId::from_name("writable_book").unwrap(), 1, None);
             let stack = crate::books::edit(&book, vec!["a".to_string(); pages], None, "");
@@ -267,7 +277,7 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
                     return;
                 }
             } else {
-                let kind = StorageKind::from_id(name).expect("a container");
+                let kind = StorageKind::for_block(world.block(pos).block()).expect("a container");
                 if world.block_entity(pos).is_none() {
                     world.set_block_entity(
                         pos,
@@ -310,28 +320,6 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
     game.apply_effects(effects);
 }
 
-/// A level event or sound as the probe writes it, with heights left
-/// absolute: the caller makes them relative.
-pub(in crate::game) fn trace_effect(trace: &mut Vec<String>, effect: &Effect) {
-    match effect {
-        Effect::Event { event, .. } => trace.push(format!(
-            "l {} {} {} {} {}",
-            event.event, event.pos.x, event.pos.y, event.pos.z, event.data
-        )),
-        Effect::Sound { sound, .. } => {
-            let name = sound.sound.name();
-            let [x, y, z] = sound.position;
-            trace.push(format!(
-                "p {} {x:?} {y:?} {z:?} {:?} {:?}",
-                name.strip_prefix("minecraft:").unwrap_or(name),
-                sound.volume,
-                sound.pitch
-            ));
-        }
-        _ => {}
-    }
-}
-
 fn drain_trace(out: &mut String, prefix: &str, layout: &Layout<'_>, game: &mut Game) {
     for traced in game.world.trace.iter_mut().flat_map(|v| v.drain(..)) {
         match traced {
@@ -350,62 +338,35 @@ fn drain_trace(out: &mut String, prefix: &str, layout: &Layout<'_>, game: &mut G
                 )
                 .unwrap();
             }
-            _ => {}
-        }
-    }
-    for line in game.effect_trace.iter_mut().flat_map(|v| v.drain(..)) {
-        let fields: Vec<&str> = line.split(' ').collect();
-        let relative = |text: &str| -> String {
-            match text.parse::<i32>() {
-                Ok(y) => (y - layout.y).to_string(),
-                Err(_) => {
-                    format!("{:?}", text.parse::<f64>().unwrap() - f64::from(layout.y))
-                }
+            Traced::Level(event) if layout.inside(event.pos) => {
+                writeln!(
+                    out,
+                    "{prefix}l {} {} {}",
+                    event.event,
+                    layout.at(event.pos),
+                    event.data
+                )
+                .unwrap();
             }
-        };
-        match fields[0] {
-            "l" => {
-                let pos = BlockPos::new(
-                    fields[2].parse().unwrap(),
-                    fields[3].parse().unwrap(),
-                    fields[4].parse().unwrap(),
-                );
-                if layout.inside(pos) {
-                    writeln!(
-                        out,
-                        "{prefix}l {} {} {}",
-                        fields[1],
-                        layout.at(pos),
-                        fields[5]
-                    )
-                    .unwrap();
-                }
-            }
-            "x" => writeln!(
-                out,
-                "{prefix}x {} {} {} {}",
-                fields[1],
-                relative(fields[2]),
-                fields[3],
-                fields[4]
-            )
-            .unwrap(),
-            _ => {
-                let at = [2, 3, 4].map(|i| fields[i].parse::<f64>().unwrap().floor() as i32);
+            Traced::Sound(sound) => {
+                let [x, y, z] = sound.position;
+                let at = sound.position.map(|v| v.floor() as i32);
                 if layout.inside(BlockPos::new(at[0], at[1], at[2])) {
+                    let name = sound.sound.name().trim_start_matches("minecraft:");
+                    let y = y - f64::from(layout.y);
                     writeln!(
                         out,
-                        "{prefix}p {} {} {} {} {} {}",
-                        fields[1],
-                        fields[2],
-                        relative(fields[3]),
-                        fields[4],
-                        fields[5],
-                        fields[6]
+                        "{prefix}p {name} {x:?} {y:?} {z:?} {:?} {:?}",
+                        sound.volume, sound.pitch
                     )
                     .unwrap();
                 }
             }
+            Traced::Explosion([x, y, z], power) => {
+                let y = y - f64::from(layout.y);
+                writeln!(out, "{prefix}x {x:?} {y:?} {z:?} {power:?}").unwrap();
+            }
+            _ => {}
         }
     }
 }
@@ -433,7 +394,6 @@ fn run(layouts: &[Layout<'_>]) -> String {
             // Setup is not part of the comparison, as in the probe.
             if tick != 0 {
                 game.world.trace = Some(Vec::new());
-                game.effect_trace = Some(Vec::new());
             }
             for action in &layout.actions {
                 if action.due(tick) {
@@ -448,7 +408,6 @@ fn run(layouts: &[Layout<'_>]) -> String {
             }
             drain_trace(&mut out, &prefix, layout, &mut game);
             game.world.trace = None;
-            game.effect_trace = None;
             let snapshot = layout.snapshot(&mut previous, |pos| game.world.block(pos).id().into());
             writeln!(out, "{prefix}={snapshot}").unwrap();
             for line in game.moving_for_trace(&layout.bounds, layout.y, layout.bottom..=layout.top)
@@ -465,15 +424,16 @@ fn run(layouts: &[Layout<'_>]) -> String {
 }
 
 /// What of an entity line can be compared. Where an item lands and how
-/// many drop are random, so an item is only its name. Other entities keep
+/// many drop are random. Keep the item name and packed contents. A summoned
+/// item on the floor in front of a lid and other deterministic entities keep
 /// their place to the nearest thousandth of a block.
 fn entity_summary(case: &str, line: &str) -> String {
     let fields: Vec<&str> = line.split(' ').collect();
-    if fields[0] == "item" {
+    if fields[0] == "item" && case != "shulker_viewers" {
         let name = fields[4]
             .rsplit_once('x')
             .map_or(fields[4], |(name, _)| name);
-        return format!("item {name}");
+        return format!("item {name} {}", fields[5..].join(" "));
     }
     if fields[0] == "arrow" || case == "thrown_dispensers" {
         // A dispenser's aim is random.
@@ -525,9 +485,11 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
             let height: f64 = fields[1].parse().unwrap();
             rest = format!("{height:.3} {}", fields[3]);
         }
-        // Lectern actions have deterministic sounds and level events. Check
-        // their order relative to block writes as well as each other.
-        let kind = if case.starts_with("lectern_") && matches!(kind, "s" | "l" | "p") {
+        // Keep container effects in order relative to block writes and events.
+        let kind = if (case.starts_with("lectern_") && matches!(kind, "s" | "l" | "p"))
+            || ((case.starts_with("shulker_") || case == "trapped_viewers")
+                && matches!(kind, "s" | "l" | "e" | "p"))
+        {
             rest = format!("{kind} {rest}");
             "ordered"
         } else {

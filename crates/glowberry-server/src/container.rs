@@ -6,9 +6,10 @@ use std::ops::Range;
 
 use bytes::Bytes;
 use glowberry_data::{
-    Aabb, BlockState, StaticRegistry,
+    BlockState, StaticRegistry,
     property::{CHEST_TYPE, ChestHalf, Direction, FACING},
     recipe_book::{BookMenu, BookRecipe},
+    tags,
 };
 use glowberry_protocol::{
     Text, encode,
@@ -65,11 +66,18 @@ pub trait BlockEntityStore {
     fn furnace_mut(&mut self, _pos: BlockPos) -> Option<&mut Furnace> {
         None
     }
+    fn metadata(&self, _pos: BlockPos) -> Option<&glowberry_nbt::Compound> {
+        None
+    }
     fn storage_slot(&self, pos: BlockPos, index: usize) -> &ItemStack;
     fn set_storage_slot(&mut self, pos: BlockPos, index: usize, stack: ItemStack);
 }
 
 impl BlockEntityStore for World {
+    fn metadata(&self, pos: BlockPos) -> Option<&glowberry_nbt::Compound> {
+        self.block_entity(pos)?.metadata()
+    }
+
     fn lectern(&self, pos: BlockPos) -> Option<&crate::block_entity::Lectern> {
         self.block_entity(pos)?.lectern()
     }
@@ -170,7 +178,10 @@ impl OpenContainer {
         send(encode(&OpenScreen {
             container_id: id,
             menu_type: menu_type_id(menu),
-            title: &Text::translate(title, []),
+            title: &world
+                .block_entity(pos)
+                .and_then(|be| be.custom_name())
+                .unwrap_or_else(|| Text::translate(title, [])),
         }));
         let mut screen = Self {
             sync: MenuSync::new(
@@ -253,22 +264,29 @@ impl OpenContainer {
         store: &impl BlockEntityStore,
         send: &mut impl FnMut(Bytes),
     ) -> Self {
-        let (menu_name, title_key, storage_slots) = match (kind, secondary.is_some()) {
-            (StorageKind::Barrel, _) => {
-                ("minecraft:generic_9x3", "container.barrel", STORAGE_SLOTS)
-            }
-            (StorageKind::Dispenser, _) => ("minecraft:generic_3x3", "container.dispenser", 9),
-            (StorageKind::Dropper, _) => ("minecraft:generic_3x3", "container.dropper", 9),
-            (StorageKind::Hopper, _) => ("minecraft:hopper", "container.hopper", 5),
-            (_, true) => (
-                "minecraft:generic_9x6",
-                "container.chestDouble",
-                STORAGE_SLOTS * 2,
-            ),
-            (_, false) => ("minecraft:generic_9x3", "container.chest", STORAGE_SLOTS),
-        };
-        let menu_type = menu_type_id(menu_name);
-        let title = Text::translate(title_key, []);
+        let menu_type = menu_type_id(match kind {
+            StorageKind::Dispenser | StorageKind::Dropper => "minecraft:generic_3x3",
+            StorageKind::Hopper | StorageKind::ShulkerBox | StorageKind::BrewingStand => kind.id(),
+            StorageKind::Crafter => "minecraft:crafter_3x3",
+            _ if secondary.is_some() => "minecraft:generic_9x6",
+            _ => "minecraft:generic_9x3",
+        });
+        let title = std::iter::once(primary)
+            .chain(secondary)
+            .filter(|_| kind != StorageKind::EnderChest)
+            .find_map(|pos| store.metadata(pos)?.get("CustomName"))
+            .map(|name| Text::from_nbt(name.clone()))
+            .unwrap_or_else(|| {
+                Text::translate(
+                    if secondary.is_some() {
+                        "container.chestDouble"
+                    } else {
+                        kind.title()
+                    },
+                    [],
+                )
+            });
+        let storage_slots = menu_slots(kind) + usize::from(secondary.is_some()) * STORAGE_SLOTS;
         send(encode(&OpenScreen {
             container_id,
             menu_type,
@@ -292,8 +310,7 @@ impl OpenContainer {
         self.sync.container_id
     }
 
-    /// If this open container is a chest, trapped chest or barrel, returns its
-    /// kind and block position(s) for viewer-count tracking.
+    /// The positions whose lids this menu holds open.
     pub fn storage_info(&self) -> Option<(StorageKind, BlockPos, Option<BlockPos>)> {
         match self.kind {
             ContainerKind::Storage {
@@ -343,7 +360,7 @@ impl OpenContainer {
                     secondary: None,
                     store,
                     inventory,
-                    primary_slots: furnace::SLOTS,
+                    kind: None,
                 };
                 self.sync.send_all(&view, &self.carried, send);
                 if let Some(furnace) = store.furnace(*pos) {
@@ -374,7 +391,7 @@ impl OpenContainer {
                     secondary: *secondary,
                     store,
                     inventory,
-                    primary_slots: kind.slots(),
+                    kind: Some(*kind),
                 };
                 self.sync.send_all(&view, &self.carried, send);
             }
@@ -418,7 +435,7 @@ impl OpenContainer {
                     secondary: None,
                     store,
                     inventory,
-                    primary_slots: furnace::SLOTS,
+                    kind: None,
                 };
                 self.sync.send_changes(&view, &self.carried, send);
                 if let Some(furnace) = store.furnace(*pos) {
@@ -449,7 +466,7 @@ impl OpenContainer {
                     secondary: *secondary,
                     store,
                     inventory,
-                    primary_slots: kind.slots(),
+                    kind: Some(*kind),
                 };
                 self.sync.send_changes(&view, &self.carried, send);
             }
@@ -514,7 +531,7 @@ impl OpenContainer {
             } => {
                 let mut view = StorageView {
                     primary: *primary,
-                    primary_slots: kind.slots(),
+                    kind: *kind,
                     secondary: *secondary,
                     store,
                     inventory,
@@ -664,14 +681,10 @@ impl OpenContainer {
     /// Whether the container block(s) are still valid and within reach (8
     /// blocks). A merchant's trader is checked by the game thread, which
     /// can see entities.
-    pub fn still_valid(
-        &self,
-        player_pos: [f64; 3],
-        block_at: impl Fn(BlockPos) -> BlockState,
-    ) -> bool {
+    pub fn still_valid(&self, player_pos: [f64; 3], world: &World) -> bool {
         match &self.kind {
             ContainerKind::Lectern { pos, .. } => {
-                let state = block_at(*pos);
+                let state = world.block(*pos);
                 state.block().name() == "minecraft:lectern"
                     && state.get(glowberry_data::property::HAS_BOOK) == Some(true)
                     && within_reach(player_pos, *pos)
@@ -679,13 +692,14 @@ impl OpenContainer {
             ContainerKind::Merchant(_) => true,
             ContainerKind::Workstation(station) => {
                 within_reach(player_pos, station.pos)
-                    && StationKind::at(block_at(station.pos).block().name()) == Some(station.kind)
+                    && StationKind::at(world.block(station.pos).block().name())
+                        == Some(station.kind)
             }
             ContainerKind::Furnace { pos, kind, .. } => {
-                block_at(*pos).block().name() == kind.id() && within_reach(player_pos, *pos)
+                world.block(*pos).block().name() == kind.id() && within_reach(player_pos, *pos)
             }
             ContainerKind::CraftingTable { pos, .. } => {
-                block_at(*pos).block().name() == "minecraft:crafting_table"
+                world.block(*pos).block().name() == "minecraft:crafting_table"
                     && within_reach(player_pos, *pos)
             }
             ContainerKind::Storage {
@@ -693,14 +707,24 @@ impl OpenContainer {
                 primary,
                 secondary,
             } => {
-                let first = block_at(*primary);
-                if first.block().name() != kind.id() || !within_reach(player_pos, *primary) {
+                // A replacement can have the same menu type with no inventory.
+                // Never accept a click if its destination slots have gone.
+                let valid = |pos, state: BlockState| {
+                    StorageKind::menu_for(state.block()) == Some(*kind)
+                        && within_reach(player_pos, pos)
+                        && (*kind == StorageKind::EnderChest
+                            || world
+                                .block_entity(pos)
+                                .and_then(|entity| entity.as_storage())
+                                .is_some_and(|storage| storage.kind == *kind))
+                };
+                let first = world.block(*primary);
+                if !valid(*primary, first) {
                     return false;
                 }
                 if let Some(sec) = secondary {
-                    let second = block_at(*sec);
-                    second.block().name() == kind.id()
-                        && within_reach(player_pos, *sec)
+                    let second = world.block(*sec);
+                    valid(*sec, second)
                         && first.get(CHEST_TYPE) == Some(ChestHalf::Right)
                         && second.get(CHEST_TYPE) == Some(ChestHalf::Left)
                         && first.get(FACING) == second.get(FACING)
@@ -750,7 +774,9 @@ pub fn resolve_chest_pair(
     };
     let check_partner = |partner_pos: BlockPos, expected_type: ChestHalf| -> bool {
         let other = block_at(partner_pos);
-        other.block() == state.block()
+        (other.block() == state.block()
+            || (tags::block::COPPER_CHESTS.contains(state.block().0)
+                && tags::block::COPPER_CHESTS.contains(other.block().0)))
             && other.get(FACING) == Some(facing)
             && other.get(CHEST_TYPE) == Some(expected_type)
     };
@@ -779,14 +805,7 @@ pub fn resolve_chest_pair(
 /// opening: full solid occluding blocks block chests, whereas air, glass,
 /// slabs, stairs, leaves and other chests do not.
 pub fn is_chest_blocked_by(above: BlockState) -> bool {
-    let data = above.data();
-    data.has_occlusion()
-        && !data.is_leaves()
-        && data.collision.boxes()
-            == [Aabb {
-                min: [0.0, 0.0, 0.0],
-                max: [1.0, 1.0, 1.0],
-            }]
+    above.data().conducts_redstone()
 }
 
 /// Sound origin for a single or double chest, or the front face of a barrel.
@@ -981,9 +1000,14 @@ impl MenuSlots for CraftingView<'_> {
     }
 }
 
+fn menu_slots(kind: StorageKind) -> usize {
+    // The crafter's last slot is a preview and never belongs to the inventory.
+    kind.slots() + usize::from(kind == StorageKind::Crafter)
+}
+
 struct StorageReadView<'a, S: BlockEntityStore> {
     primary: BlockPos,
-    primary_slots: usize,
+    kind: Option<StorageKind>,
     secondary: Option<BlockPos>,
     store: &'a S,
     inventory: &'a Inventory,
@@ -991,7 +1015,8 @@ struct StorageReadView<'a, S: BlockEntityStore> {
 
 impl<S: BlockEntityStore> StorageReadView<'_, S> {
     fn container_slots(&self) -> usize {
-        self.primary_slots + usize::from(self.secondary.is_some()) * STORAGE_SLOTS
+        self.kind.map_or(furnace::SLOTS, menu_slots)
+            + usize::from(self.secondary.is_some()) * STORAGE_SLOTS
     }
 }
 
@@ -1002,14 +1027,17 @@ impl<S: BlockEntityStore> MenuSlots for StorageReadView<'_, S> {
 
     fn get(&self, slot: usize) -> &ItemStack {
         let n = self.container_slots();
-        if slot < self.primary_slots {
-            if self.primary_slots == furnace::SLOTS {
-                return self
+        if slot < self.kind.map_or(furnace::SLOTS, menu_slots) {
+            match self.kind {
+                None => self
                     .store
                     .furnace(self.primary)
-                    .map_or(&ItemStack::EMPTY, |f| &f.items[slot]);
+                    .map_or(&ItemStack::EMPTY, |f| &f.items[slot]),
+                Some(StorageKind::EnderChest) => {
+                    &self.inventory.ender.as_ref().expect("open ender chest")[slot]
+                }
+                Some(_) => self.store.storage_slot(self.primary, slot),
             }
-            self.store.storage_slot(self.primary, slot)
         } else if slot < n {
             let sec = self.secondary.expect("double chest has secondary");
             self.store.storage_slot(sec, slot - STORAGE_SLOTS)
@@ -1033,8 +1061,7 @@ impl<S: BlockEntityStore> MenuSlots for StorageReadView<'_, S> {
 
 struct StorageView<'a, S: BlockEntityStore> {
     primary: BlockPos,
-    /// Dispensers, droppers and hoppers use fewer than a chest's 27.
-    primary_slots: usize,
+    kind: StorageKind,
     secondary: Option<BlockPos>,
     store: &'a mut S,
     inventory: &'a mut Inventory,
@@ -1042,7 +1069,7 @@ struct StorageView<'a, S: BlockEntityStore> {
 
 impl<S: BlockEntityStore> StorageView<'_, S> {
     fn container_slots(&self) -> usize {
-        self.primary_slots + usize::from(self.secondary.is_some()) * STORAGE_SLOTS
+        menu_slots(self.kind) + usize::from(self.secondary.is_some()) * STORAGE_SLOTS
     }
 }
 
@@ -1053,7 +1080,9 @@ impl<S: BlockEntityStore> MenuSlots for StorageView<'_, S> {
 
     fn get(&self, slot: usize) -> &ItemStack {
         let n = self.container_slots();
-        if slot < self.primary_slots {
+        if self.kind == StorageKind::EnderChest && slot < n {
+            &self.inventory.ender.as_ref().expect("open ender chest")[slot]
+        } else if slot < menu_slots(self.kind) {
             self.store.storage_slot(self.primary, slot)
         } else if slot < n {
             let sec = self.secondary.expect("double chest has secondary");
@@ -1065,7 +1094,9 @@ impl<S: BlockEntityStore> MenuSlots for StorageView<'_, S> {
 
     fn set(&mut self, slot: usize, stack: ItemStack) {
         let n = self.container_slots();
-        if slot < self.primary_slots {
+        if self.kind == StorageKind::EnderChest && slot < n {
+            self.inventory.ender.as_mut().expect("open ender chest")[slot] = stack;
+        } else if slot < menu_slots(self.kind) {
             self.store.set_storage_slot(self.primary, slot, stack);
         } else if slot < n {
             let sec = self.secondary.expect("double chest has secondary");
@@ -1073,6 +1104,41 @@ impl<S: BlockEntityStore> MenuSlots for StorageView<'_, S> {
                 .set_storage_slot(sec, slot - STORAGE_SLOTS, stack);
         } else {
             self.inventory.set_slot(player_slot_from(slot, n), stack);
+        }
+    }
+
+    fn accepts(&self, slot: usize, stack: &ItemStack) -> bool {
+        if slot >= self.container_slots() {
+            return true;
+        }
+        match self.kind {
+            StorageKind::ShulkerBox => !tags::item::SHULKER_BOXES.contains(stack.item().0),
+            StorageKind::Crafter => {
+                slot < self.kind.slots()
+                    && !self
+                        .store
+                        .metadata(self.primary)
+                        .and_then(|data| data.int_array("disabled_slots"))
+                        .is_some_and(|disabled| disabled.contains(&(slot as i32)))
+            }
+            StorageKind::BrewingStand => match slot {
+                0..=2 => tags::item::BREWING_POTION_INPUTS.contains(stack.item().0),
+                4 => stack.item().name() == "minecraft:blaze_powder",
+                _ => true,
+            },
+            _ => true,
+        }
+    }
+
+    fn can_take(&self, slot: usize) -> bool {
+        self.kind != StorageKind::Crafter || slot != self.kind.slots()
+    }
+
+    fn limit(&self, slot: usize, stack: &ItemStack) -> i32 {
+        if self.kind == StorageKind::BrewingStand && slot < 3 {
+            1
+        } else {
+            crate::inventory::max_size(stack)
         }
     }
 

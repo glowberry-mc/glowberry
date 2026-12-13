@@ -10,6 +10,7 @@
 //! crafting table in the 2x2 player grid, and verifies `crafting_table x1`
 //! landed in its inventory.
 //! With `--smelt` it places and fuels a furnace, then collects an ingot and XP.
+//! With `--storage` it checks shulker drops and the same ender inventory in two dimensions.
 //! With `--hopper` it checks furnace automation, dropped items and redstone locking.
 //! With `--farm` it tills and waters a plot, grows wheat and composts seeds.
 //! With `--trees` it grows an oak, a 2x2 spruce and a huge crimson fungus.
@@ -84,6 +85,7 @@ mod sleep;
 mod slime;
 mod spawning;
 mod spider;
+mod storage;
 mod strider;
 mod suffocate;
 mod throw;
@@ -124,6 +126,8 @@ async fn main() -> AppExit {
             "--survival" => state.survival = true,
             "--craft" => state.craft = true,
             "--smelt" => state.smelt = true,
+            "--storage" => state.storage = Some(storage::Visit::Store),
+            "--storage-restart" => state.storage = Some(storage::Visit::Restart),
             "--hopper" => state.hopper = true,
             "--bucket" => state.bucket = true,
             "--cauldron" => state.cauldron = true,
@@ -197,6 +201,7 @@ pub struct State {
     craft: bool,
     smelt: bool,
     hopper: bool,
+    storage: Option<storage::Visit>,
     bucket: bool,
     cauldron: bool,
     plants: bool,
@@ -374,6 +379,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.bucket {
         return buckets::handle(bot, event).await;
+    }
+    if let Some(visit) = state.storage {
+        return storage::handle(bot, event, visit).await;
     }
     if state.hopper {
         return hopper::handle(bot, event).await;

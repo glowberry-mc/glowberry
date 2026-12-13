@@ -15,9 +15,6 @@ use crate::{
     entity::{Entities, arrow::Pickup, intersects, projectile},
 };
 
-#[cfg(test)]
-pub(super) use tests::trace_effect;
-
 #[cfg(any(test, feature = "block-updates"))]
 pub(super) fn builder(pos: BlockPos, hand: &ItemStack) -> crate::block::Actor<'_> {
     static EMPTY: ItemStack = ItemStack::EMPTY;
@@ -327,12 +324,28 @@ impl super::Game {
                 let place =
                     |pos: [f64; 3]| format!("{} {} {}", pos[0], pos[1] - f64::from(base), pos[2]);
                 Some(match entity {
-                    StoredEntity::Item(item) => format!(
-                        "n item {} {}x{}",
-                        place(item.pos),
-                        item.stack.item().name().trim_start_matches("minecraft:"),
-                        item.stack.count()
-                    ),
+                    StoredEntity::Item(item) => {
+                        use std::fmt::Write;
+                        let describe = |stack: &ItemStack| {
+                            format!(
+                                "{}x{}",
+                                stack.item().name().trim_start_matches("minecraft:"),
+                                stack.count()
+                            )
+                        };
+                        let mut line =
+                            format!("n item {} {}", place(item.pos), describe(&item.stack));
+                        if let Some(Some(glowberry_protocol::item::Component::Container(slots))) =
+                            crate::enchantments::component(&item.stack, "minecraft:container")
+                        {
+                            for (index, slot) in slots.iter().enumerate() {
+                                if let Some(stack) = slot {
+                                    write!(line, " {index}:{}", describe(stack)).unwrap();
+                                }
+                            }
+                        }
+                        line
+                    }
                     StoredEntity::Arrow(arrow) => format!("n arrow {}", place(arrow.pos)),
                     StoredEntity::Fireball(ball) => format!(
                         "n {} {}",

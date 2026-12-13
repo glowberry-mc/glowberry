@@ -4,11 +4,14 @@
 
 use std::cell::Cell;
 
-use glowberry_data::{Aabb, BlockState, block};
+use glowberry_data::{
+    Aabb, BlockState, block,
+    property::{Direction, FACING},
+};
 use glowberry_protocol::packets::block::BlockPos;
 use smallvec::SmallVec;
 
-use crate::world::chunk::ChunkPos;
+use crate::{block::DirectionExt, world::chunk::ChunkPos};
 
 /// A block edit or chunk boundary event that may affect cached navigation data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,6 +144,10 @@ impl ChangeLog {
 pub trait Terrain {
     fn block(&self, pos: BlockPos) -> BlockState;
 
+    fn shulker_lids(&self) -> &[(BlockPos, u8)] {
+        &[]
+    }
+
     fn in_berry_bush(&self, _bounds: Aabb) -> bool {
         false
     }
@@ -181,6 +188,10 @@ pub trait Terrain {
 impl Terrain for crate::world::World {
     fn block(&self, pos: BlockPos) -> BlockState {
         crate::world::World::block(self, pos)
+    }
+
+    fn shulker_lids(&self) -> &[(BlockPos, u8)] {
+        &self.shulker_lids
     }
 
     fn in_berry_bush(&self, bounds: Aabb) -> bool {
@@ -400,8 +411,31 @@ impl Moved {
     }
 }
 
+/// A lid sweeps half a block in ten steps. Faces which only touch are clear.
+pub(crate) fn lid_space(pos: BlockPos, state: BlockState, from: u8, to: u8) -> Aabb {
+    let step = state.get(FACING).unwrap_or(Direction::Up).step();
+    let mut min = [pos.x, pos.y, pos.z].map(f64::from);
+    let mut max = min.map(|v| v + 1.0);
+    for axis in 0..3 {
+        let start = f64::from(from) / 20.0;
+        let end = f64::from(to) / 20.0;
+        match step[axis] {
+            1 => {
+                min[axis] = max[axis] + start;
+                max[axis] += end;
+            }
+            -1 => {
+                max[axis] = min[axis] - start;
+                min[axis] -= end;
+            }
+            _ => (),
+        }
+    }
+    Aabb { min, max }
+}
+
 /// Every block collision box touching `area`, in world coordinates.
-fn block_collisions<'a>(
+pub(crate) fn block_collisions<'a>(
     terrain: &'a dyn Terrain,
     area: &'a Aabb,
 ) -> impl Iterator<Item = Aabb> + 'a {
@@ -419,6 +453,18 @@ fn block_collisions<'a>(
                 max: std::array::from_fn(|i| b.max[i] + origin[i]),
             })
         })
+        .chain(
+            terrain
+                .shulker_lids()
+                .iter()
+                .filter_map(move |&(pos, step)| {
+                    let nearby = [pos.x, pos.y, pos.z]
+                        .into_iter()
+                        .enumerate()
+                        .all(|(axis, v)| v >= lo[axis] - 1 && v <= hi[axis] + 1);
+                    (step > 0 && nearby).then(|| lid_space(pos, terrain.block(pos), 0, step))
+                }),
+        )
         .filter(|placed| (0..3).all(|i| placed.max[i] > area.min[i] && placed.min[i] < area.max[i]))
 }
 

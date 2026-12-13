@@ -166,6 +166,12 @@ pub(crate) enum Traced {
     // The vanilla probe observes requests, even those that never run.
     #[cfg(test)]
     Event(scheduled::BlockEvent),
+    #[cfg(test)]
+    Sound(glowberry_protocol::packets::block::Sound),
+    #[cfg(test)]
+    Level(glowberry_protocol::packets::block::LevelEvent),
+    #[cfg(test)]
+    Explosion([f64; 3], f32),
     #[cfg(feature = "block-updates")]
     Executed(scheduled::BlockEvent),
 }
@@ -246,8 +252,9 @@ pub struct World {
     /// Open sign editors only. Removing the block revokes the edit even if
     /// another sign takes its place in the same tick.
     pub(crate) sign_editors: HashMap<BlockPos, (i32, bool)>,
-    /// Players looking into each open trapped chest, which is its signal.
-    pub(crate) chest_viewers: HashMap<BlockPos, u8>,
+    /// Only open lids have entries. Trapped chests read this count as power.
+    pub(crate) viewers: HashMap<BlockPos, u32>,
+    pub(crate) shulker_lids: Vec<(BlockPos, u8)>,
     /// Containers whose contents changed, for the comparators reading them.
     pub(crate) container_changes: Vec<BlockPos>,
     /// Chance in what blocks do by themselves, such as which slot a
@@ -570,7 +577,8 @@ impl World {
             spawner_tickers: Vec::new(),
             moving_blocks: Vec::new(),
             handling_tick: false,
-            chest_viewers: HashMap::new(),
+            viewers: HashMap::new(),
+            shulker_lids: Vec::new(),
             sign_editors: HashMap::new(),
             container_changes: Vec::new(),
             rng: crate::rng::Rng::new(),
@@ -1449,6 +1457,10 @@ impl World {
                         _ => {}
                     }
                 }
+                if !self.viewers.is_empty() {
+                    self.viewers.remove(&pos);
+                }
+                self.shulker_lids.retain(|(at, _)| *at != pos);
                 if !self.sign_editors.is_empty() {
                     self.sign_editors.remove(&pos);
                 }

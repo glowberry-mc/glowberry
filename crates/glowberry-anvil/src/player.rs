@@ -3,7 +3,7 @@
 //!
 //! The model is the compound itself with accessors for the keys Glowberry
 //! reads and sets. Every other key (health, food, experience, recipes,
-//! attributes, ender chest, anything unknown) is written back as it was read.
+//! attributes, anything unknown) is written back as it was read.
 //! Items stay as saved item NBT; turning them into stacks is the server's job.
 
 use std::{
@@ -401,8 +401,16 @@ impl PlayerData {
     /// The `Inventory` list: each saved item with its `Slot`, 0 to 8 for the
     /// hotbar and 9 to 35 for the rest. Entries without a slot are skipped.
     pub fn inventory(&self) -> impl Iterator<Item = (u8, &Compound)> {
+        self.slotted_items("Inventory")
+    }
+
+    pub fn ender_items(&self) -> impl Iterator<Item = (u8, &Compound)> {
+        self.slotted_items("EnderItems")
+    }
+
+    fn slotted_items(&self, key: &str) -> impl Iterator<Item = (u8, &Compound)> {
         self.data
-            .list("Inventory")
+            .list(key)
             .unwrap_or_default()
             .iter()
             .filter_map(|entry| {
@@ -413,11 +421,19 @@ impl PlayerData {
 
     /// Replaces the `Inventory` list. Each item gets its `Slot` key added.
     pub fn set_inventory(&mut self, items: impl IntoIterator<Item = (u8, Compound)>) {
+        self.set_slotted_items("Inventory", items);
+    }
+
+    pub fn set_ender_items(&mut self, items: impl IntoIterator<Item = (u8, Compound)>) {
+        self.set_slotted_items("EnderItems", items);
+    }
+
+    fn set_slotted_items(&mut self, key: &str, items: impl IntoIterator<Item = (u8, Compound)>) {
         let list: Vec<Tag> = items
             .into_iter()
             .map(|(slot, item)| Tag::compound(item.with("Slot", slot as i8)))
             .collect();
-        self.data.insert("Inventory", list);
+        self.data.insert(key, list);
     }
 
     /// The `equipment` map, by slot name (`head`, `chest`, `legs`, `feet`,

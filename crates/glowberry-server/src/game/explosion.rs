@@ -116,9 +116,8 @@ impl Game {
             return;
         }
         #[cfg(test)]
-        if let Some(trace) = &mut self.effect_trace {
-            let [x, y, z] = blast.centre;
-            trace.push(format!("x {x:?} {y:?} {z:?} {:?}", blast.power));
+        if let Some(trace) = &mut self.world.trace {
+            trace.push(crate::world::Traced::Explosion(blast.centre, blast.power));
         }
         let rules = self.world.game_rules();
         let griefing = rules.get_bool("minecraft:mob_griefing", true);

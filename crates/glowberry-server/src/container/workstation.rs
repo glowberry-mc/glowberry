@@ -15,6 +15,7 @@ use crate::{
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum StationKind {
     Enchanting,
+    Beacon,
     Anvil,
     Grindstone,
     Stonecutter,
@@ -25,6 +26,7 @@ pub enum StationKind {
 impl StationKind {
     pub fn at(name: &str) -> Option<Self> {
         Some(match name {
+            "minecraft:beacon" => Self::Beacon,
             "minecraft:enchanting_table" => Self::Enchanting,
             "minecraft:anvil" | "minecraft:chipped_anvil" | "minecraft:damaged_anvil" => {
                 Self::Anvil
@@ -39,6 +41,7 @@ impl StationKind {
 
     pub fn menu(self) -> (&'static str, &'static str) {
         match self {
+            Self::Beacon => ("minecraft:beacon", "container.beacon"),
             Self::Enchanting => ("minecraft:enchantment", "container.enchant"),
             Self::Anvil => ("minecraft:anvil", "container.repair"),
             Self::Grindstone => ("minecraft:grindstone", "container.grindstone_title"),
@@ -50,14 +53,14 @@ impl StationKind {
 
     fn inputs(self) -> usize {
         match self {
-            Self::Stonecutter => 1,
+            Self::Stonecutter | Self::Beacon => 1,
             Self::Enchanting | Self::Anvil | Self::Grindstone => 2,
             Self::Smithing | Self::Loom => 3,
         }
     }
 
     pub fn player_start(self) -> usize {
-        self.inputs() + usize::from(self != Self::Enchanting)
+        self.inputs() + usize::from(!matches!(self, Self::Enchanting | Self::Beacon))
     }
 }
 
@@ -125,7 +128,7 @@ impl Workstation {
                     self.result.stack = ItemStack::EMPTY;
                 }
             }
-            StationKind::Enchanting => {}
+            StationKind::Enchanting | StationKind::Beacon => {}
         }
     }
 
@@ -335,7 +338,7 @@ impl MenuSlots for View<'_> {
     }
 
     fn is_result(&self, slot: usize) -> bool {
-        slot == self.station.kind.inputs() && self.station.kind != StationKind::Enchanting
+        slot == self.station.kind.inputs() && slot < self.station.kind.player_start()
     }
 
     fn can_take(&self, slot: usize) -> bool {
@@ -350,6 +353,9 @@ impl MenuSlots for View<'_> {
             return !self.is_result(slot);
         }
         match self.station.kind {
+            StationKind::Beacon => {
+                glowberry_data::tags::item::BEACON_PAYMENT_ITEMS.contains(stack.item().0)
+            }
             StationKind::Enchanting => slot != 1 || lapis(stack),
             StationKind::Anvil | StationKind::Stonecutter => true,
             StationKind::Smithing => recipes::smithing_accepts(slot, stack.item()),
@@ -367,7 +373,10 @@ impl MenuSlots for View<'_> {
     }
 
     fn limit(&self, slot: usize, stack: &ItemStack) -> i32 {
-        if self.station.kind == StationKind::Enchanting && slot == 0
+        if matches!(
+            self.station.kind,
+            StationKind::Enchanting | StationKind::Beacon
+        ) && slot == 0
             || self.station.kind == StationKind::Grindstone && slot < 2
         {
             1
@@ -473,7 +482,7 @@ impl MenuSlots for View<'_> {
             }
             StationKind::Loom => return station.craft(2, "minecraft:ui.loom.take_result"),
             StationKind::Smithing => return station.craft(3, "minecraft:block.smithing_table.use"),
-            StationKind::Enchanting => return,
+            StationKind::Enchanting | StationKind::Beacon => return,
         });
         station.inputs[0] = ItemStack::EMPTY;
         station.rename = None;

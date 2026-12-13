@@ -41,6 +41,14 @@ impl FurnaceKind {
         }
     }
 
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Furnace => "container.furnace",
+            Self::BlastFurnace => "container.blast_furnace",
+            Self::Smoker => "container.smoker",
+        }
+    }
+
     pub fn recipe(self, item: ItemId) -> Option<&'static CookingRecipe> {
         let kind = match self {
             Self::Furnace => CookingKind::Smelting,
@@ -169,16 +177,7 @@ impl Furnace {
 
     pub fn title(&self) -> glowberry_protocol::Text {
         self.extra.get("CustomName").cloned().map_or_else(
-            || {
-                glowberry_protocol::Text::translate(
-                    match self.kind {
-                        FurnaceKind::Furnace => "container.furnace",
-                        FurnaceKind::BlastFurnace => "container.blast_furnace",
-                        FurnaceKind::Smoker => "container.smoker",
-                    },
-                    [],
-                )
-            },
+            || glowberry_protocol::Text::translate(self.kind.title(), []),
             glowberry_protocol::Text::from_nbt,
         )
     }

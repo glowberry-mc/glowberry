@@ -17,6 +17,11 @@ feed raw iron and coal into a furnace. The test fails if an iron ingot never
 reaches the barrel below. The bot also checks that a powered hopper stays
 locked and that a hopper can pick up dropped items.
 
+The [storage test](src/storage.rs) checks a blocked shulker lid and inspects
+the contents on the mined stack and in the replaced box. It deposits diamonds
+in an ender chest in the Overworld and reads them in the Nether, then the
+runner restarts the server and the bot checks them again.
+
 The [sleep test](src/sleep.rs) checks a daytime refusal, sleeping until
 dawn, dying and respawning beside the bed. In the Nether the bot uses two
 glowstone blocks and checks that an immediate respawn leaves one charge.

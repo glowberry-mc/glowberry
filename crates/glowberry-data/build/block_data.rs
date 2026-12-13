@@ -325,12 +325,27 @@ pub fn generate(
     let mut fireproof = Vec::new();
     let mut name_keys = String::new();
     let mut name_offsets = vec![0u32];
+    // Item predicates can ask for any component. Intern identical defaults
+    // and sets of defaults so they stay in read-only data until needed.
+    let mut values = BTreeMap::new();
+    let mut rows = BTreeMap::new();
+    let mut item_rows = Vec::new();
     out.push_str("];\nstatic ITEM_DATA: &[ItemData] = &[\n");
     for (id, item) in data.items.iter().enumerate() {
         assert_eq!(usize::from(item.id), id);
         assert_eq!(items[&item.name]["protocol_id"], id);
         assert!(item.block == -1 || (0..data.blocks.len() as i32).contains(&item.block));
         let defaults = item_defaults(components_dir, &item.name, blocks, block_tags, &mut tools);
+        let mut row = Vec::new();
+        for (key, value) in defaults.components {
+            if matches!(key.as_str(), "minecraft:item_name" | "minecraft:item_model") {
+                continue;
+            }
+            let next = u16::try_from(values.len()).unwrap();
+            row.push(*values.entry((key, value.to_string())).or_insert(next));
+        }
+        let next = u16::try_from(rows.len()).unwrap();
+        item_rows.push(*rows.entry(row).or_insert(next));
         name_keys.push_str(&defaults.name_key);
         name_offsets.push(name_keys.len() as u32);
         if defaults.melee != (1.0, 4.0, 0, false) {
@@ -358,6 +373,20 @@ pub fn generate(
         .unwrap();
     }
     out.push_str("];\n");
+    let mut values: Vec<_> = values.into_iter().collect();
+    values.sort_unstable_by_key(|(_, id)| *id);
+    out.push_str("static COMPONENT_VALUES: &[(&str, &str)] = &[");
+    for (value, _) in values {
+        writeln!(out, "{value:?},").unwrap();
+    }
+    out.push_str("];\nstatic COMPONENT_SETS: &[&[u16]] = &[");
+    let mut rows: Vec<_> = rows.into_iter().collect();
+    rows.sort_unstable_by_key(|(_, id)| *id);
+    for (row, _) in rows {
+        writeln!(out, "&{row:?},").unwrap();
+    }
+    out.push_str("];\n");
+    writeln!(out, "static ITEM_COMPONENT_SETS: &[u16] = &{item_rows:?};").unwrap();
     writeln!(out, "static FIREPROOF_ITEMS: &[u16] = &{fireproof:?};").unwrap();
     writeln!(out, "static ITEM_NAME_KEYS: &str = {name_keys:?};").unwrap();
     writeln!(out, "static ITEM_NAME_OFFSETS: &[u32] = &{name_offsets:?};").unwrap();
@@ -473,6 +502,7 @@ impl ToolTables {
 }
 
 struct ItemDefaults {
+    components: serde_json::Map<String, Value>,
     name_key: String,
     /// `EquipmentSlot` as a generated expression.
     equipment_slot: &'static str,
@@ -620,7 +650,9 @@ fn item_defaults(
         durability,
         components.get("minecraft:piercing_weapon").is_some(),
     );
+    assert_eq!(components["minecraft:item_model"], name);
     ItemDefaults {
+        components: components.as_object().unwrap().clone(),
         name_key: components["minecraft:item_name"]["translate"]
             .as_str()
             .unwrap_or_else(|| panic!("{name}: missing item name translation"))

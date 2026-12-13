@@ -606,6 +606,14 @@ impl Entities {
     /// A rising block can move an entity across a section boundary. Finish
     /// the spatial query before changing any of the section lists.
     pub fn lift_above(&mut self, area: &Aabb) {
+        self.displace(area, |bounds| [0.0, area.max[1] - bounds.min[1], 0.0]);
+    }
+
+    pub fn push_from_lid(&mut self, world: &crate::world::World, area: &Aabb, delta: [f64; 3]) {
+        self.displace(area, |bounds| physics::collide(world, bounds, delta).delta);
+    }
+
+    fn displace(&mut self, area: &Aabb, movement: impl Fn(&Aabb) -> [f64; 3]) {
         let mut lifted = smallvec::SmallVec::<[Slot; 4]>::new();
         self.visit_sections(area, |slot| {
             if self
@@ -616,6 +624,7 @@ impl Entities {
             }
         });
         for slot in lifted {
+            let delta = movement(&self.bounds(slot).unwrap());
             let pos = match slot.pool() {
                 ITEMS => &mut self.item_mut(slot).pos,
                 ORBS => &mut self.orb_mut(slot).pos,
@@ -629,7 +638,9 @@ impl Entities {
                 _ => &mut self.mob_mut(slot).pos,
             };
             let before = *pos;
-            pos[1] = area.max[1];
+            for i in 0..3 {
+                pos[i] += delta[i];
+            }
             self.refile(slot, before);
         }
     }

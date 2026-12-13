@@ -866,7 +866,7 @@ case wind_bell 312 3 -1 2
 0 4 0 4 bell
 1 summon wind_charge 4.5 1.5 4.5 {Motion:[0.0d,-1.5d,0.0d]}
 
-case thrown_dispensers 320 6 -1 3
+case thrown_dispensers 316 6 -1 3
 0 2 0 2 dispenser[facing=south]
 0 items 2 0 2 0 snowball 1
 0 5 0 2 dispenser[facing=south]
@@ -879,8 +879,73 @@ case thrown_dispensers 320 6 -1 3
 0 items 14 0 2 0 wind_charge 1
 2 2 0 1 14 0 1 redstone_block
 
-case wind_lit 312 3 -1 2
+case wind_lit 308 3 -1 2
 0 3 -1 4 5 -1 4 stone
 0 3 0 4 candle[lit=true]
 0 5 0 4 campfire[lit=true]
 1 summon wind_charge 4.5 0.9 4.5 {Motion:[0.0d,-1.5d,0.0d]}
+
+# Container tests use the next chunk east of the wind charge layouts.
+case shulker_piston 288 10 -1 2 16 0 31 15
+0 16 -1 0 31 -1 15 stone
+0 18 0 3 piston[facing=east]
+0 19 0 3 blue_shulker_box[facing=west]
+0 items 19 0 3 12 diamond 4
+0 18 0 8 sticky_piston[facing=east]
+0 19 0 8 stone
+0 20 0 8 shulker_box
+2 17 0 3 redstone_block
+3 17 0 8 redstone_block
+6 17 0 3 air
+7 17 0 8 air
+10 kill
+
+case shulker_hoppers 296 36 -2 2 16 0 31 15
+0 16 -1 0 31 -1 15 stone
+0 20 0 4 red_shulker_box[facing=north]
+0 19 0 4 hopper[facing=east]
+0 items 19 0 4 0 white_shulker_box 1
+0 items 19 0 4 1 stone 2
+0 20 -1 4 hopper
+0 19 -1 4 redstone_block
+0 21 0 4 comparator[facing=west]
+0 20 -1 5 air
+0 20 -2 5 stone
+0 20 -1 5 comparator[facing=north]
+2 19 -1 4 stone
+2 20 -1 3 redstone_block
+19 20 -1 3 air
+
+case trapped_viewers 304 10 -2 1 16 0 31 15
+0 16 -2 0 31 -1 15 stone
+0 20 0 4 trapped_chest
+0 21 0 4 comparator[facing=west]
+0 place 22 0 4 redstone_wire
+0 place 20 0 5 redstone_wire
+0 19 -1 4 air
+0 place 19 -1 4 redstone_wire
+1 open 20 0 4 0
+2 open 20 0 4 1
+2 items 20 0 4 0 stone 64
+3 close 20 0 4 0
+4 close 20 0 4 1
+
+case shulker_dropper 312 15 -1 1 16 0 31 15
+0 16 -1 0 31 -1 15 stone
+0 19 0 4 dropper[facing=east]
+0 20 0 4 pink_shulker_box[facing=down]
+0 21 0 4 comparator[facing=west]
+0 items 19 0 4 0 shulker_box 1
+1 18 0 4 redstone_block
+6 18 0 4 air
+7 items 19 0 4 0 iron_ingot 2
+8 18 0 4 redstone_block
+
+case shulker_viewers 304 26 -1 1 23 7 31 15
+0 23 -1 7 31 -1 15 stone
+0 summon item 25.125 0 8.5 {Item:{id:"minecraft:iron_ingot",count:1},PickupDelay:32767s,Motion:[0d,0d,0d]}
+0 24 0 8 purple_shulker_box[facing=east]
+1 open 24 0 8 0
+3 open 24 0 8 1
+6 close 24 0 8 1
+12 close 24 0 8 0

@@ -1,8 +1,7 @@
 //! What a comparator reads from the block behind it: how full a container
 //! is, or how far along a cake, composter or cauldron has got.
 
-use glowberry_data::{BlockState, ItemId, property::Direction};
-use glowberry_nbt::Compound;
+use glowberry_data::{BlockState, property::Direction};
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 
 use super::super::CHEST;
@@ -67,19 +66,6 @@ fn held(items: &[ItemStack]) -> impl Iterator<Item = (i32, u8)> + '_ {
         .map(|stack| (stack.count(), stack.max_stack_size()))
 }
 
-/// Containers Glowberry keeps only as saved NBT still report how full they are.
-fn saved_items(nbt: &Compound) -> Vec<(i32, u8)> {
-    nbt.list("Items")
-        .into_iter()
-        .flatten()
-        .filter_map(|item| {
-            let item = item.as_compound()?;
-            let id = ItemId::from_name(item.str("id")?)?;
-            Some((item.int("count").unwrap_or(1), id.max_stack_size()))
-        })
-        .collect()
-}
-
 fn container(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> u8 {
     let Some(world) = level.world() else {
         return 0;
@@ -91,20 +77,9 @@ fn container(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> u8 {
             fill.add(held(&storage.items[..slots]), slots);
         }
         Some(BlockEntityData::Furnace(furnace)) => fill.add(held(&furnace.items), 3),
-        Some(BlockEntityData::Unmodelled(nbt)) => {
-            let name = state.block().name();
-            let slots = if name.ends_with("shulker_box") {
-                27
-            } else if name.ends_with("brewing_stand") {
-                5
-            } else {
-                return;
-            };
-            fill.add(saved_items(nbt), slots);
-        }
         _ => {
             // An empty container that was never opened has no block entity yet.
-            let slots = StorageKind::from_id(state.block().name()).map_or(0, StorageKind::slots);
+            let slots = StorageKind::for_block(state.block()).map_or(0, StorageKind::slots);
             fill.add([], slots);
         }
     };
@@ -134,6 +109,6 @@ pub static TRAPPED_CHEST: Behaviour = Behaviour {
 fn viewers(level: &BlockWorld<'_>, pos: BlockPos) -> u8 {
     level
         .world()
-        .and_then(|world| world.chest_viewers.get(&pos).copied())
+        .and_then(|world| world.viewers.get(&pos).map(|count| (*count).min(15) as u8))
         .unwrap_or(0)
 }

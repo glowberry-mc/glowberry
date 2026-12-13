@@ -26,7 +26,7 @@ case "$mode" in
     walk-seed-42) level=normal; args=() ;;
     nether) level=normal; structures=false ;;
     piglin|ghast|strider|spawning) level=normal ;;
-    survival|craft|smelt|bucket|hopper|cauldron|plants|farm|growth|trees|spread|natural|gravity|villager|villager-breed|breed|mob|path|zombie|creeper|skeleton|slime|spider|enderman|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
+    survival|craft|smelt|bucket|hopper|storage|cauldron|plants|farm|growth|trees|spread|natural|gravity|villager|villager-breed|breed|mob|path|zombie|creeper|skeleton|slime|spider|enderman|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
     *) echo "Unknown bot mode: $mode" >&2; exit 2 ;;
 esac
 
@@ -39,7 +39,7 @@ cleanup() {
         wait "$pid" || true
     fi
     if (( status != 0 )); then
-        find "$work" \( -name server.log -o -name pregen.log \) -print -exec tail -50 {} \; >&2
+        find "$work" \( -name '*server.log' -o -name pregen.log \) -print -exec tail -50 {} \; >&2
     fi
     rm -rf -- "$work"
 }
@@ -70,24 +70,31 @@ else
 JSON
     fi
 
-    GLOWBERRY_BIND="$address" GLOWBERRY_WORLD="$work/world" GLOWBERRY_LEVEL_TYPE="$level" \
-        GLOWBERRY_SEED=42 GLOWBERRY_GENERATE_STRUCTURES="$structures" "$server" > server.log 2>&1 &
-    pid=$!
-    deadline=$((SECONDS + 300))
-    until [[ -f server.log ]] && grep -Fq 'listening on' server.log; do
-        if ! kill -0 "$pid" 2>/dev/null || (( SECONDS >= deadline )); then
-            echo 'Glowberry did not start listening' >&2
-            exit 1
-        fi
-        sleep 1
-    done
+    run_visit() {
+        GLOWBERRY_BIND="$address" GLOWBERRY_WORLD="$work/world" GLOWBERRY_LEVEL_TYPE="$level" \
+            GLOWBERRY_SEED=42 GLOWBERRY_GENERATE_STRUCTURES="$structures" "$server" > server.log 2>&1 &
+        pid=$!
+        deadline=$((SECONDS + 300))
+        until [[ -f server.log ]] && grep -Fq 'listening on' server.log; do
+            if ! kill -0 "$pid" 2>/dev/null || (( SECONDS >= deadline )); then
+                echo 'Glowberry did not start listening' >&2
+                exit 1
+            fi
+            sleep 1
+        done
 
-    timeout 300 "$bot" alice "$address" "${args[@]}" > bot.log 2>&1 || status=$?
-    if ! kill -TERM "$pid" 2>/dev/null || ! wait "$pid"; then
-        echo 'Glowberry exited unexpectedly' >&2
-        status=1
+        timeout 300 "$bot" alice "$address" "$@" >> bot.log 2>&1 || status=$?
+        if ! kill -TERM "$pid" 2>/dev/null || ! wait "$pid"; then
+            echo 'Glowberry exited unexpectedly' >&2
+            status=1
+        fi
+        pid=
+    }
+    run_visit "${args[@]}"
+    if [[ $mode == storage && $status == 0 ]]; then
+        mv server.log first-server.log
+        run_visit --storage-restart
     fi
-    pid=
 fi
 
 # Strip terminal colours before matching the tracing level and the bot's own errors.
@@ -97,7 +104,7 @@ if grep -Eq '(^|[[:space:]])ERROR([[:space:]]|:|$)|^\[[^]]+\] (.* )?(failed[: ]|
     echo "Bot reported an error in $mode" >&2
     status=1
 fi
-if grep -rEq --include=server.log --include=pregen.log 'panicked' .; then
+if grep -rEq --include='*server.log' --include=pregen.log 'panicked' .; then
     echo "Glowberry panicked in $mode" >&2
     status=1
 fi
@@ -126,6 +133,12 @@ case "$mode" in
     timber)
         if ! grep -Fq "Timber's furnace recipe produced leather x1" bot.txt; then
             echo 'The Timber test did not finish' >&2
+            exit 1
+        fi
+        ;;
+    storage)
+        if [[ $(grep -Fc 'found 7 diamonds in the Nether ender chest' bot.txt) != 2 ]]; then
+            echo 'Missing ender inventory before or after restart' >&2
             exit 1
         fi
         ;;
