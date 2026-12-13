@@ -710,6 +710,24 @@ public final class FarmProbe {
         if (layout.equals("wet")) cells.put(P.above(), state("water"));
         if (layout.equals("side")) cells.put(P.east().above(4), Blocks.STONE.defaultBlockState());
         if (layout.equals("hanging")) cells.put(P.above(), state("mangrove_leaves[persistent=true]"));
+        boolean detector = layout.equals("detector") || layout.equals("powered");
+        if (detector) {
+            // Drain the previous plot's ticks before placing the instruments.
+            for (int i = 0; i < 6; i++) world.tick(() -> true);
+            cells.put(P.north(), state("observer[facing=south]"));
+            cells.put(P.south(), state("oak_fence"));
+            if (layout.equals("powered")) {
+                cells.put(P.west(2), state("redstone_block"));
+                cells.put(P.west(), state("repeater[facing=west,powered=true]"));
+                cells.put(P.east(), state("redstone_lamp"));
+            } else {
+                cells.put(P.east(), state("redstone_lamp[lit=true]"));
+            }
+            if (plant.is(Blocks.OAK_SAPLING)) {
+                cells.put(P.offset(3, 3, 0), state("observer[facing=west]"));
+                cells.put(P.offset(3, 4, 0), state("redstone_lamp[lit=true]"));
+            }
+        }
         cells.put(P, plant);
         cells.forEach((p, block) -> reset(world, p, block));
         var random = new WorldgenRandom(new XoroshiroRandomSource(seed));
@@ -719,11 +737,18 @@ public final class FarmProbe {
         out.printf("grow %d %d %s", seed, Block.getId(ground), layout);
         cells.forEach((p, block) -> cell(out, p, block));
         out.print(" |");
+        var ticks = new LinkedHashMap<BlockPos, BlockState>();
         for (var p : BlockPos.betweenClosed(P.offset(-12,-5,-12), P.offset(12,40,12))) {
             var block = world.getBlockState(p);
             var before = p.getY() == P.getY() - 1 ? ground : air;
             if (block != cells.getOrDefault(p, before)) cell(out, p, block);
+            if (detector && !block.isAir() && world.getBlockTicks().hasScheduledTick(p, block.getBlock()))
+                ticks.put(p.immutable(), block);
             if (!block.isAir() && p.getY() != P.getY() - 1) reset(world, p, air);
+        }
+        if (detector) {
+            out.print(" |");
+            ticks.forEach((p, block) -> cell(out, p, block));
         }
         out.println();
         out.flush();
@@ -760,8 +785,45 @@ public final class FarmProbe {
         for (int i = 0; i <= neighbours; i++) reset(world, P.east(i), Blocks.AIR.defaultBlockState());
     }
 
+    static final String[] WOODS = {"oak", "birch", "spruce", "jungle", "acacia", "dark_oak", "pale_oak", "cherry", "poplar"};
+
+    static void sky(ServerLevel world, PrintWriter out, int time, String weather) throws Exception {
+        var server = world.getServer();
+        var source = server.createCommandSourceStack();
+        server.getCommands().performPrefixedCommand(source, "weather " + weather);
+        for (int i = 0; i < 110; i++) world.tick(() -> true);
+        server.getCommands().performPrefixedCommand(source, "time set " + time);
+        settleLight(world, 15);
+        out.printf("sky %d %s %d%n", time, weather, world.getSkyDarken());
+        for (String wood : WOODS) rolls(world, out, wood + "_sapling", "dirt", "air");
+        rolls(world, out, "mangrove_propagule[age=4]", "clay", "air");
+        rolls(world, out, "mangrove_propagule[hanging=true]", "air", "mangrove_leaves");
+        rolls(world, out, "azalea", "dirt", "air");
+        rolls(world, out, "flowering_azalea", "dirt", "air");
+        rolls(world, out, "brown_mushroom", "dirt", "air");
+        rolls(world, out, "red_mushroom", "dirt", "air");
+        rolls(world, out, "crimson_fungus", "crimson_nylium", "air");
+        rolls(world, out, "warped_fungus", "warped_nylium", "air");
+        spread(world, out, "brown_mushroom", "dirt", 0);
+        // Controls that grow in full skylight even at midnight.
+        for (String name : new String[]{"wheat", "sweet_berry_bush", "bamboo_sapling"}) {
+            var plant = state(name);
+            var soil = state(name.equals("wheat") ? "farmland[moisture=7]" : "dirt");
+            reset(world, P.below(), soil);
+            int changes = 0;
+            for (int i = 0; i < N; i++) {
+                reset(world, P, plant);
+                reset(world, P.above(), Blocks.AIR.defaultBlockState());
+                plant.randomTick(world, P, world.getRandom());
+                if (world.getBlockState(P) != plant) changes++;
+            }
+            out.printf("control %d %d %d %d%n", Block.getId(plant), Block.getId(soil), N, changes);
+        }
+        reset(world, P, Blocks.AIR.defaultBlockState());
+        reset(world, P.above(), Blocks.AIR.defaultBlockState());
+    }
+
     static void trees(ServerLevel world, PrintWriter out) throws Exception {
-        String[] woods = {"oak", "birch", "spruce", "jungle", "acacia", "dark_oak", "pale_oak", "cherry", "poplar"};
         settleLight(world, 15);
         spread(world, out, "brown_mushroom", "dirt", 0);
         spread(world, out, "red_mushroom", "podzol", 0);
@@ -796,7 +858,7 @@ public final class FarmProbe {
             reset(world, p, Blocks.AIR.defaultBlockState());
         }
         settleLight(world, 15);
-        for (String wood : woods) rolls(world, out, wood + "_sapling", "grass_block", "air");
+        for (String wood : WOODS) rolls(world, out, wood + "_sapling", "grass_block", "air");
         for (String soil : new String[]{"stone", "farmland", "clay", "moss_block", "dirt"}) {
             rolls(world, out, "oak_sapling", soil, "air");
             rolls(world, out, "mangrove_propagule[age=4]", soil, "air");
@@ -832,7 +894,12 @@ public final class FarmProbe {
         }
         for (var p : BlockPos.betweenClosed(P.offset(-3,-2,-3), P.offset(3,3,3))) reset(world, p, Blocks.AIR.defaultBlockState());
         settleLight(world, 15);
-        for (String wood : woods) {
+        shape(world, out, "oak_sapling", "dirt", "detector", 0);
+        shape(world, out, "oak_sapling[stage=1]", "dirt", "powered", 0);
+        shape(world, out, "red_mushroom", "podzol", "detector", 0);
+        shape(world, out, "crimson_fungus", "crimson_nylium", "detector", 0);
+        settleLight(world, 15);
+        for (String wood : WOODS) {
             String plant = wood + "_sapling[stage=1]";
             for (int seed = 0; seed < 8; seed++) shape(world, out, plant, "grass_block", "single", seed);
             shape(world, out, plant, "dirt", "blocked", 42);
@@ -865,5 +932,8 @@ public final class FarmProbe {
         for (String plant : new String[]{"oak", "birch", "cherry"})
             for (int seed : new int[]{1, 7, 35, 42})
                 shape(world, out, plant + "_sapling[stage=1]", "dirt", "flower", seed);
+        sky(world, out, 18000, "clear");
+        sky(world, out, 6000, "thunder");
+        sky(world, out, 12500, "thunder");
     }
 }

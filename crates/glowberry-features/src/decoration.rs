@@ -20,6 +20,7 @@ use glowberry_data::{BlockId, BlockState, FluidId, SyncedRegistry};
 use glowberry_nbt::Compound;
 use serde_json::Value;
 
+pub use crate::tree::TreeFootprint;
 use crate::{
     Worldgen,
     feature::Placed,
@@ -103,15 +104,13 @@ pub trait FeatureWorld {
     fn bounds(&self) -> Bounds {
         OVERWORLD
     }
-    /// Live trees let registered block rules handle both sides of an
-    /// exposed face. Decoration uses the feature's own shape pass.
-    fn tree_edge(
-        &mut self,
-        _inside: [i32; 3],
-        _outside: [i32; 3],
-        _face: crate::block::Direction,
-    ) -> bool {
-        false
+    /// A live tree keeps the footprint until the whole feature succeeds.
+    /// Decoration refreshes both sides of each exposed face immediately.
+    fn tree_edges(&mut self, shape: TreeFootprint)
+    where
+        Self: Sized,
+    {
+        shape.refresh(self);
     }
     /// The heights the dimension's generator fills, which vertical anchors
     /// such as `below_top` measure from. The Nether's stop half way up.

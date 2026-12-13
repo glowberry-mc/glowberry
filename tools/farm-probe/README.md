@@ -107,6 +107,14 @@ ticks that changed the plant and the resulting state. Each plot samples
 between the two proportions. A successful roll can still fail to place a
 tree. The probe checks placement separately.
 
+A `sky` line sets the time, weather and measured sky darkening for the
+plots that follow. The probe lets the weather settle before setting the
+clock. Open sky gives light 4 at midnight, 10 in a thunderstorm at noon
+and 8 in a thunderstorm at time 12500. Ordinary saplings still grow at
+10. The `control` lines give the plant and soil state ids, trial count and
+number of ticks that changed wheat, a sweet berry bush or a bamboo shoot.
+All three continue growing in full skylight at midnight.
+
 For `grow`, the probe gives vanilla a seeded worldgen random source on
 the successful bone meal path. Each line gives the seed, soil, layout and
 initial cells. The plot starts with a 25 by 25 layer of soil one block
@@ -117,6 +125,14 @@ replay compares every block state. The square layouts vary the clicked
 corner and mix stages. The crowded and forked layouts give several
 possible squares. The blocked layouts check the whole plot after a failed
 attempt, or the stem and hat where a fungus grows around an obstruction.
+
+The `detector` and `powered` layouts add a second `|` followed by cells
+with a pending block tick. An observer faces the plant, a fence can join
+the new trunk or stem and a lit, unpowered lamp can schedule its switch
+off. Advancing the sapling's stage triggers only the observer. In the
+powered layout a repeater lights a lamp through the new oak log. A second
+observer and lamp watch the canopy. The replay checks the scheduled
+positions and block types, including which leaves get a tick.
 
 Small mushrooms get separate `spread` lines. Each gives the plant and soil
 state ids, the number of extra mushrooms to the east, the light and the
