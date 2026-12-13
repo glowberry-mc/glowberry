@@ -2,6 +2,11 @@
 
 Run the `glowberry` binary from the directory where you want the server files. On Linux it needs glibc 2.36 or newer.
 
+Two Linux x86_64 release packages are built:
+
+- `glowberry-linux-x86_64-v3` (default): for modern x86_64 CPUs with AVX2, FMA and BMI2 (Intel Haswell / 4th gen or newer, AMD Excavator / Zen or newer).
+- `glowberry-linux-x86_64` (fallback): for older x86_64 CPUs without AVX2. Uses the scalar paths on CPUs without AVX2.
+
 Accept the [Minecraft EULA](https://aka.ms/MinecraftEULA) by setting `eula=true` in `eula.txt` in the working directory or starting with `GLOWBERRY_EULA=true`.
 
 After checking the EULA, Glowberry downloads and verifies Mojang's Minecraft 26.4 server jar in `cache/26.4/server.jar` when it needs to bake content images. It checks the EULA and the images on every start.
@@ -21,9 +26,9 @@ cargo xtask datagen
 cargo build --release -p glowberry-server
 ```
 
-This builds `target/release/glowberry`. In a checkout, `cargo run --release -p glowberry-server` uses `data/generated` by default. When running the binary directly, set `GLOWBERRY_DATA_DIR="$PWD/data/generated"` to use that directory.
+This builds `target/release/glowberry` targeting `x86-64-v3` by default on x86_64. To build a plain `x86-64` fallback binary from source, override `RUSTFLAGS="-C target-cpu=x86-64 -C link-arg=-Wl,-z,pack-relative-relocs"` (omit the linker flag outside glibc Linux). In a checkout, `cargo run --release -p glowberry-server` uses `data/generated` by default. When running the binary directly, set `GLOWBERRY_DATA_DIR="$PWD/data/generated"` to use that directory.
 
-The Release build workflow checks Linux x86_64 builds of `glowberry` and its sibling plugin compiler `glowberry-plugc`. It runs manually and for `v*` tags using a fixed Rust version. It generates vanilla data for the build and keeps both binaries on the runner. The server uses that generated data for built-in tables such as protocol ids, block states, item properties and biome parameter lists.
+The Release build workflow builds both `glowberry-linux-x86_64-v3` (default) and `glowberry-linux-x86_64` (fallback) packages, each containing `glowberry` and its sibling plugin compiler `glowberry-plugc`. It runs manually and for `v*` tags using a fixed Rust version. It generates vanilla data for the build and uploads both packages as workflow artifacts. The server uses that generated data for built-in tables such as protocol ids, block states, item properties and biome parameter lists.
 
 ## Why the data step
 

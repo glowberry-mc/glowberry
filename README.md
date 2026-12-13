@@ -13,7 +13,7 @@ Glowberry is early. [Try it in your browser](https://glowberry.dev/demo) or read
 
 ## Quick start
 
-Run a release binary from the directory where you want the server files (Linux needs glibc 2.36 or newer):
+Run a release binary from the directory where you want the server files (Linux needs glibc 2.36 or newer). On x86_64, download `glowberry-linux-x86_64-v3` for modern CPUs with AVX2, FMA and BMI2 (Intel Haswell / 4th gen or newer, AMD Excavator / Zen or newer), or the plain `glowberry-linux-x86_64` fallback binary for older x86-64 CPUs:
 
 ```sh
 GLOWBERRY_EULA=true ./glowberry

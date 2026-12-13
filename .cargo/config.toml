@@ -12,3 +12,8 @@ rustflags = ["-C", "strip=debuginfo"]
 # compact format keeps about 1.5 MiB of fixups out of every process. Needs glibc 2.36.
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))']
 rustflags = ["-C", "link-arg=-Wl,-z,pack-relative-relocs"]
+
+# Default to x86-64-v3 (AVX2, FMA, BMI2) on x86_64. Override with
+# `-C target-cpu=x86-64` for the plain x86-64 fallback binary.
+[target.'cfg(target_arch = "x86_64")']
+rustflags = ["-C", "target-cpu=x86-64-v3"]

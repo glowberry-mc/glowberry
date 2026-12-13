@@ -14,7 +14,6 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
     env:
       RUSTUP_TOOLCHAIN: '1.100.1'
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=.
     steps:
       - uses: actions/checkout@v4
 
@@ -29,11 +28,42 @@ jobs:
       - name: Generate vanilla data
         run: cargo xtask datagen
 
-      - name: Build Glowberry
+      - name: Build Glowberry (x86-64-v3)
         env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: >-
+            -C target-cpu=x86-64-v3
+            -C link-arg=-Wl,-z,pack-relative-relocs
+            --remap-path-prefix=${{ github.workspace }}=.
           GLOWBERRY_BUILD_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}.git
           GLOWBERRY_BUILD_SOURCE_REV: ${{ github.sha }}
-        run: cargo build --locked --release -p glowberry-server --target x86_64-unknown-linux-gnu
+        run: |
+          cargo build --locked --release -p glowberry-server --target x86_64-unknown-linux-gnu
+          cargo build --locked --release --manifest-path tools/glowberry-plugc/Cargo.toml --target-dir target --target x86_64-unknown-linux-gnu
+          install -D -m 755 target/x86_64-unknown-linux-gnu/release/glowberry dist/glowberry-linux-x86_64-v3/glowberry
+          install -D -m 755 target/x86_64-unknown-linux-gnu/release/glowberry-plugc dist/glowberry-linux-x86_64-v3/glowberry-plugc
 
-      - name: Build the plugin compiler
-        run: cargo build --locked --release --manifest-path tools/glowberry-plugc/Cargo.toml --target-dir target --target x86_64-unknown-linux-gnu
+      - name: Build Glowberry (x86-64 fallback)
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: >-
+            -C target-cpu=x86-64
+            -C link-arg=-Wl,-z,pack-relative-relocs
+            --remap-path-prefix=${{ github.workspace }}=.
+          GLOWBERRY_BUILD_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}.git
+          GLOWBERRY_BUILD_SOURCE_REV: ${{ github.sha }}
+        run: |
+          cargo build --locked --release -p glowberry-server --target x86_64-unknown-linux-gnu --target-dir target/x86_64-fallback
+          cargo build --locked --release --manifest-path tools/glowberry-plugc/Cargo.toml --target-dir target/x86_64-fallback --target x86_64-unknown-linux-gnu
+          install -D -m 755 target/x86_64-fallback/x86_64-unknown-linux-gnu/release/glowberry dist/glowberry-linux-x86_64/glowberry
+          install -D -m 755 target/x86_64-fallback/x86_64-unknown-linux-gnu/release/glowberry-plugc dist/glowberry-linux-x86_64/glowberry-plugc
+
+      - name: Upload x86-64-v3 release binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: glowberry-linux-x86_64-v3
+          path: dist/glowberry-linux-x86_64-v3
+
+      - name: Upload x86-64 fallback release binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: glowberry-linux-x86_64
+          path: dist/glowberry-linux-x86_64
