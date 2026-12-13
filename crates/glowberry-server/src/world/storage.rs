@@ -571,7 +571,7 @@ fn biome_names(ids: Vec<u16>) -> Vec<Box<str>> {
         .collect()
 }
 
-fn load_section(
+pub(super) fn load_section(
     blocks: Option<Paletted<BlockStateEntry>>,
     biome_names: Option<Paletted<Box<str>>>,
 ) -> Result<Section, String> {

@@ -614,7 +614,7 @@ fn hash_world(world: &World, radius: i32) -> Hashes {
     }
 }
 
-fn hash_compound(h: &mut Sha256, compound: &Compound) {
+pub(super) fn hash_compound(h: &mut Sha256, compound: &Compound) {
     let mut entries: Vec<(&str, &Tag)> = compound.iter().collect();
     entries.sort_by_key(|(k, _)| *k);
     h.update((entries.len() as u32).to_le_bytes());
@@ -691,7 +691,7 @@ fn hash_tag(h: &mut Sha256, tag: &Tag) {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for b in bytes {
         use std::fmt::Write as _;

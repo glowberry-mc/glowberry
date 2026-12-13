@@ -395,10 +395,19 @@ impl RegionStorage {
 
     /// Compresses and stores a chunk's uncompressed NBT.
     pub fn write(&mut self, x: i32, z: i32, nbt: &[u8]) -> Result<()> {
+        self.write_compressed(x, z, &self.compress(nbt))
+    }
+
+    /// Compress separately when measuring encoding and disk IO independently.
+    pub fn compress(&self, nbt: &[u8]) -> Vec<u8> {
+        self.compression.compress(nbt)
+    }
+
+    /// Stores a chunk compressed with this store's compression scheme.
+    pub fn write_compressed(&mut self, x: i32, z: i32, data: &[u8]) -> Result<()> {
         let compression = self.compression;
-        let data = compression.compress(nbt);
         let region = self.region(x, z, true)?.expect("created");
-        region.write(x, z, compression, &data)
+        region.write(x, z, compression, data)
     }
 
     /// Removes a chunk, leaving a missing region file absent.
