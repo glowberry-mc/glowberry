@@ -160,7 +160,11 @@ public final class WritingProbe {
     }
 
     private void text(String group, String lines) {
-        String components = "{allow_op_features:1b,front_text:{messages:[" + lines + "]}}";
+        face(group, "messages:[" + lines + "]");
+    }
+
+    private void face(String group, String fields) {
+        String components = "{allow_op_features:1b,front_text:{" + fields + "}}";
         world.getServer().getCommands().performPrefixedCommand(world.getServer().createCommandSourceStack(),
             "setblock 0 140 0 oak_sign" + components);
         out.println(group + "\t" + components + "\t" + world.getBlockEntity(pos).saveWithoutMetadata(world.registryAccess()));
@@ -315,18 +319,38 @@ public final class WritingProbe {
             "{nbt:'Pos[2]',entity:'Reader'},{nbt:'Pos[2]',entity:'00000000-0000-0000-0000-000000000001'}");
         text("nbt", "{selector:'@p garbage'},'tail','',''");
         text("nbt", "{nbt:'Pos',entity:'@p[limit=1]junk'},'tail','',''");
+        face("nbt", "color:'red',has_glowing_text:1b,messages:[{nbt:'id',block:'~4 ~ ~ garbage'},'tail','','']");
+        face("nbt", "color:'red',messages:['ok','ok','ok','ok'],filtered_messages:[{selector:'@p garbage'},'','','']");
+        face("nbt", "color:'red',messages:['ok','ok','ok','ok'],filtered_messages:['too short']");
         var sample = ItemStack.CODEC.parse(world.registryAccess().createSerializationContext(NbtOps.INSTANCE),
             net.minecraft.nbt.TagParser.parseCompoundFully("{id:'minecraft:stone',components:{'minecraft:custom_data':{" +
                 "literal:'{selector:\"@p\"}',name:{selector:'@p'},numbers:[1b,2s,3L,4.5f]," +
                 "bytes:[B;1b,2b],ints:[I;1,2],longs:[L;1L,2L],pair:{z:2,a:1}," +
                 "mixed:['hi',42],bad:[{a:1}],nested_list:[['a','b'],'c'],later:['a',['b','c'],'d']," +
                 "bad_text:[{text:42}],bad_extra:[{text:'hi',extra:[42]}],empty:[]," +
+                "bad_color:{text:'hi',color:123},bad_bold:{text:'hi',bold:'nope'}," +
+                "bad_hover:{text:'hi',hover_event:{action:'show_text'}}," +
+                "bad_click:{text:'hi',click_event:{action:'bogus'}}," +
+                "bad_command:{text:'hi',click_event:{action:'run_command',command:42}}," +
+                "bad_font:{text:'hi',font:123},bad_shadow:{text:'hi',shadow_color:'red'}," +
+                "bad_nested:{text:'hi',hover_event:{action:'show_text',value:{text:'x',italic:'no'}}}," +
+                "bad_page:{text:'hi',click_event:{action:'change_page',page:'3'}}," +
+                "bad_item:{text:'hi',hover_event:{action:'show_item',id:'minecraft:stone',count:'3'}}," +
+                "bad_insertion:{text:'hi',insertion:42}," +
+                "shadow:{text:'hi',color:'#0000000f',italic:2b,shadow_color:[0.1f,0.2f,0.3f,0.4f]}," +
+                "styled:{text:'hi',color:'red',bold:true},hover:{text:'hi',hover_event:{action:'show_text',value:'ok'}}," +
+                "click:{text:'hi',click_event:{action:'copy_to_clipboard',value:'ok'}}," +
+                "item:{text:'hi',hover_event:{action:'show_item',id:'minecraft:stone'}}," +
                 "nested:['hi',{selector:'@p'},'!'],json:'{\"selector\":\"@p\"}'}}}")).getOrThrow();
         item("sample", sample);
         player.setItemInHand(InteractionHand.MAIN_HAND, sample);
         customData(true, "literal", "name", "json", "nested");
         customData(true, "numbers", "mixed", "bad", "empty");
         customData(true, "nested_list", "later", "bad_text", "bad_extra");
+        customData(true, "bad_color", "bad_bold", "styled", "bad_font");
+        customData(true, "hover", "bad_hover", "bad_click", "click");
+        customData(true, "bad_shadow", "bad_nested", "bad_command", "item");
+        customData(true, "bad_page", "bad_item", "bad_insertion", "shadow");
         text("custom", "{nbt:'Pos',entity:'@p',interpret:true},'tail','',''");
         customData(false, "numbers", "bytes", "ints", "longs");
         customData(false, "pair", "name", "literal", "nested");

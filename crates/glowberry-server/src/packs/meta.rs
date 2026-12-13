@@ -1,6 +1,7 @@
 //! Reads vanilla data pack metadata from `pack.mcmeta`.
 
 use glowberry_data::{DATA_PACK_VERSION, packs::experiment_packs};
+use glowberry_protocol::text::parse_color;
 use regex_syntax::ast::{ErrorKind, parse::Parser};
 use serde_json::Value;
 
@@ -195,7 +196,8 @@ fn component(value: &Value) -> bool {
     ]
     .into_iter()
     .all(boolean)
-        || !optional(value, "color").is_none_or(|color| color.as_str().is_some_and(component_color))
+        || !optional(value, "color")
+            .is_none_or(|color| color.as_str().and_then(parse_color).is_some())
         || !optional(value, "insertion").is_none_or(Value::is_string)
         || !optional(value, "font").is_none_or(component_location)
         || !optional(value, "shadow_color").is_none_or(|color| {
@@ -295,31 +297,6 @@ fn component(value: &Value) -> bool {
 
 fn component_location(value: &Value) -> bool {
     value.as_str().and_then(resource_location).is_some()
-}
-
-fn component_color(color: &str) -> bool {
-    color
-        .strip_prefix('#')
-        .is_some_and(|hex| hex.len() <= 6 && u32::from_str_radix(hex, 16).is_ok())
-        || matches!(
-            color,
-            "black"
-                | "dark_blue"
-                | "dark_green"
-                | "dark_aqua"
-                | "dark_red"
-                | "dark_purple"
-                | "gold"
-                | "gray"
-                | "dark_gray"
-                | "blue"
-                | "green"
-                | "aqua"
-                | "red"
-                | "light_purple"
-                | "yellow"
-                | "white"
-        )
 }
 
 /// The overlay directories that apply to this version. One bad entry makes

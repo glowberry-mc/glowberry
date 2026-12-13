@@ -17,7 +17,7 @@ fn strip_metadata(data: &mut Compound) {
 pub struct Lectern {
     pub book: ItemStack,
     pub page: i32,
-    extra: Compound,
+    pub(crate) extra: Compound,
 }
 
 impl Lectern {
@@ -76,7 +76,7 @@ pub struct Sign {
     hanging: bool,
     pub waxed: bool,
     pub faces: [Compound; 2],
-    extra: Compound,
+    pub(crate) extra: Compound,
 }
 
 const SIDES: [&str; 2] = ["back_text", "front_text"];

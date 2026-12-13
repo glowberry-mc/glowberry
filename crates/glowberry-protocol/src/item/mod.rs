@@ -94,19 +94,29 @@ impl ItemStack {
     /// The same stack with one component set, or with the patch's entry for
     /// it dropped (`None`) so the item's default applies again.
     pub fn with_component(&self, kind: ComponentType, value: Option<Component>) -> Self {
-        let patch = self.patch.as_deref();
-        let changes = patch
-            .into_iter()
-            .flat_map(|p| {
-                let added = p.added.iter().map(|(ty, v)| (*ty, Some(v.clone())));
-                added.chain(p.removed.iter().map(|ty| (*ty, None)))
-            })
-            .filter(|(ty, _)| *ty != kind)
-            .chain(value.map(|v| (kind, Some(v))));
-        let kept = patch.map(|p| p.kept.clone()).unwrap_or_default();
-        match ComponentPatch::from_changes_keeping(changes, kept) {
+        // The existing patch is already checked. Re-reading all its values
+        // would decode a book's entire custom data just to change its pages.
+        let Ok(value) = value.map(|v| kind.check(&v)).transpose() else {
+            return self.clone();
+        };
+        let mut added = Vec::new();
+        let mut removed = Vec::new();
+        let mut kept = Compound::new();
+        if let Some(patch) = &self.patch {
+            added.extend(patch.added.iter().filter(|(ty, _)| *ty != kind).cloned());
+            removed.extend(patch.removed.iter().copied().filter(|ty| *ty != kind));
+            kept = patch.kept.clone();
+        }
+        if let Some(value) = value {
+            added.push((kind, value));
+        }
+        let patch = ComponentPatch {
+            added: added.into(),
+            removed: removed.into(),
+            kept,
+        };
+        match patch.intern() {
             Ok(patch) => Self::new(self.item, self.count, patch),
-            // The value came from a valid patch or the caller; keep the stack as it was.
             Err(_) => self.clone(),
         }
     }

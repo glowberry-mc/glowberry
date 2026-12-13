@@ -3,6 +3,9 @@
 
 mod budget;
 mod nbt;
+mod style;
+
+use std::collections::{HashMap, hash_map::Entry};
 
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::packets::block::BlockPos;
@@ -20,17 +23,18 @@ pub(super) fn resolve_block(game: &Game, pos: BlockPos, data: &mut BlockEntityDa
         BlockEntityData::Sign(sign) if sign.allows_commands() => {
             let mut resolver = Resolver::new(game, origin);
             for face in &mut sign.faces {
-                for key in ["messages", "filtered_messages"] {
-                    if let Some(Tag::List(lines)) = face.get_mut(key)
-                        && lines
-                            .iter_mut()
-                            .try_for_each(|line| resolver.text(line))
-                            .is_err()
-                    {
-                        // A malformed line invalidates the four-line face.
-                        *face = Sign::blank_face();
-                        break;
-                    }
+                let mut valid = |lines: &mut Tag| {
+                    let Tag::List(lines) = lines else {
+                        return false;
+                    };
+                    lines.len() == 4 && lines.iter_mut().all(|line| resolver.text(line).is_ok())
+                };
+                if !face.get_mut("messages").is_some_and(&mut valid) {
+                    *face = Sign::blank_face();
+                } else if let Some(filtered) = face.get_mut("filtered_messages")
+                    && !valid(filtered)
+                {
+                    face.remove("filtered_messages");
                 }
             }
         }
@@ -67,10 +71,19 @@ enum Failure {
 
 type Resolved<T> = Result<T, Failure>;
 
+// Keep position reads independent of the size of the player's held item.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Source {
+    Block(BlockPos),
+    Position(ConnId),
+    SelectedItem(ConnId),
+}
+
 struct Resolver<'a> {
     game: &'a Game,
     origin: Origin<'a>,
     budget: Budget,
+    sources: HashMap<Source, Tag>,
 }
 
 impl<'a> Resolver<'a> {
@@ -79,6 +92,7 @@ impl<'a> Resolver<'a> {
             game,
             origin,
             budget: Budget::new(),
+            sources: HashMap::new(),
         }
     }
 
@@ -116,6 +130,7 @@ impl<'a> Resolver<'a> {
             Tag::Compound(fields) => fields.as_mut(),
             _ => return Err(Invalid),
         };
+        style::validate(fields)?;
         if let Some(extra) = fields.get_mut("extra") {
             let Tag::List(parts) = extra else {
                 return Err(Invalid);
@@ -140,10 +155,7 @@ impl<'a> Resolver<'a> {
         if let Some(separator) = fields.get_mut("separator") {
             self.resolve(separator, depth + 1)?;
         }
-        if let Some(hover) = fields.compound_mut("hover_event")
-            && hover.str("action") == Some("show_text")
-            && let Some(text) = hover.get_mut("value")
-        {
+        if let Some(text) = style::hover_text(fields)? {
             self.resolve(text, depth + 1)?;
         }
         if fields.contains("text") && fields.str("text").is_none() {
@@ -218,7 +230,6 @@ impl<'a> Resolver<'a> {
     }
 
     fn read_data(&mut self, fields: &Compound, path: &str, depth: u8) -> Resolved<Tag> {
-        let game = self.game;
         let interpret = fields.bool("interpret") == Some(true);
         if let Some(coords) = fields.str("block") {
             self.budget.lookup()?;
@@ -226,15 +237,14 @@ impl<'a> Resolver<'a> {
                 Origin::Player(player) => (player.yaw, player.pitch),
                 Origin::Block(_) => (0.0, 0.0),
             };
-            let pos = Coordinates::<3>::parse_block_pos(&mut Cursor::new(coords, 0))
-                .map_err(|_| Invalid)?
-                .block_pos(self.origin.position(), yaw, pitch);
-            let Some(block) = game.world.block_entity(pos) else {
-                return Ok(Tag::string(""));
-            };
-            let data = block.data.save_nbt(pos, game.world.game_time());
+            let mut input = Cursor::new(coords, 0);
+            let coords = Coordinates::<3>::parse_block_pos(&mut input).map_err(|_| Invalid)?;
+            if !input.rest().is_empty() {
+                return Err(Invalid);
+            }
+            let pos = coords.block_pos(self.origin.position(), yaw, pitch);
             return Ok(self
-                .display(data, path, interpret, depth)?
+                .display(Source::Block(pos), path, interpret, depth)?
                 .unwrap_or_else(|| Tag::string("")));
         }
         if fields.str("storage").is_some() {
@@ -242,23 +252,20 @@ impl<'a> Resolver<'a> {
             return Ok(Tag::string(""));
         }
         let pattern = fields.str("entity").ok_or(Invalid)?;
+        let targets = self.select(pattern)?;
+        let source = match member(&mut Cursor::new(path, 0)).as_deref() {
+            Some("Pos") => Source::Position,
+            Some("SelectedItem") => Source::SelectedItem,
+            _ => return Ok(Tag::string("")),
+        };
         let mut first = None;
         let mut tail = Vec::new();
-        for target in self.select(pattern)? {
+        for target in targets {
             let Target::Player(conn) = target else {
                 continue;
             };
             self.budget.lookup()?;
-            let Some(player) = game.all_players().find(|player| player.conn == conn) else {
-                continue;
-            };
-            let mut data = Compound::new().with("Pos", Tag::list(player.position.map(Tag::Double)));
-            if !path.starts_with("Pos")
-                && let Some(item) = player.inventory.main_hand().to_nbt(|_| {})
-            {
-                data.insert("SelectedItem", item);
-            }
-            let Some(value) = self.display(data, path, interpret, depth)? else {
+            let Some(value) = self.display(source(conn), path, interpret, depth)? else {
                 continue;
             };
             if first.is_none() {
@@ -280,22 +287,23 @@ impl<'a> Resolver<'a> {
 
     fn display(
         &mut self,
-        data: Compound,
+        source: Source,
         path: &str,
         interpret: bool,
         depth: u8,
     ) -> Resolved<Option<Tag>> {
-        let root = Tag::compound(data);
-        let Some(value) = lookup(&root, path) else {
+        let root = match self.sources.entry(source) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(self.budget.snapshot(self.game, source)?),
+        };
+        let Some(value) = lookup(root, path) else {
             return Ok(None);
         };
         if !interpret {
             return nbt::styled(value, &mut self.budget).map(Some);
         }
         let mut component = self.budget.copy(value)?;
-        // An interpreted value can refer back to this item. Release its
-        // full snapshot before following the next reference.
-        drop(root);
+        // A nested reference to this source uses the same snapshot.
         match self.resolve(&mut component, depth + 1) {
             Ok(()) => Ok(Some(component)),
             Err(Invalid) => Ok(None),
@@ -335,20 +343,22 @@ fn decorate(value: Tag, mut fields: Compound) -> Tag {
     Tag::compound(result)
 }
 
+fn member<'a>(input: &mut Cursor<'a>) -> Option<Cow<'a, str>> {
+    if matches!(input.peek(), Some('"' | '\'')) {
+        return input.string().ok().map(Cow::Owned);
+    }
+    let length = input.rest().find(['.', '[']).unwrap_or(input.rest().len());
+    let key = &input.rest()[..length];
+    input.pos += length;
+    Some(Cow::Borrowed(key))
+}
+
 /// Look up compound members and list indices in the data exposed by the
 /// read-only data command. An absent source produces empty text.
 fn lookup<'a>(mut value: &'a Tag, path: &str) -> Option<&'a Tag> {
     let mut input = Cursor::new(path, 0);
     loop {
-        let key = if matches!(input.peek(), Some('"' | '\'')) {
-            Cow::Owned(input.string().ok()?)
-        } else {
-            let length = input.rest().find(['.', '[']).unwrap_or(input.rest().len());
-            let key = &input.rest()[..length];
-            input.pos += length;
-            Cow::Borrowed(key)
-        };
-        value = value.as_compound()?.get(&key)?;
+        value = value.as_compound()?.get(&member(&mut input)?)?;
         while input.eat('[') {
             let (number, _) = input.rest().split_once(']')?;
             let index = number.parse::<isize>().ok()?;

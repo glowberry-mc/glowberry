@@ -63,6 +63,35 @@ enum HoverEvent {
     Text(Text),
 }
 
+/// Named colours stay as written. Hexadecimal input may have leading
+/// zeroes, but vanilla saves the RGB value as six upper-case digits.
+pub fn parse_color(color: &str) -> Option<Cow<'_, str>> {
+    if let Some(hex) = color.strip_prefix('#') {
+        let rgb = u32::from_str_radix(hex, 16).ok()?;
+        return (rgb <= 0xff_ffff).then(|| Cow::Owned(format!("#{rgb:06X}")));
+    }
+    matches!(
+        color,
+        "black"
+            | "dark_blue"
+            | "dark_green"
+            | "dark_aqua"
+            | "dark_red"
+            | "dark_purple"
+            | "gold"
+            | "gray"
+            | "dark_gray"
+            | "blue"
+            | "green"
+            | "aqua"
+            | "red"
+            | "light_purple"
+            | "yellow"
+            | "white"
+    )
+    .then_some(Cow::Borrowed(color))
+}
+
 impl Text {
     pub fn plain(text: impl Into<Cow<'static, str>>) -> Self {
         Self {

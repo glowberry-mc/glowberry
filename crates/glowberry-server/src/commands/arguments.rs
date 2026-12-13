@@ -898,7 +898,7 @@ pub(super) fn parse_resource_location<'a>(
     Ok(id)
 }
 
-fn normalise_id(raw: &str) -> std::borrow::Cow<'_, str> {
+pub(super) fn normalise_id(raw: &str) -> std::borrow::Cow<'_, str> {
     if raw.contains(':') {
         std::borrow::Cow::Borrowed(raw)
     } else {

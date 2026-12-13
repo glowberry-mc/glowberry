@@ -385,6 +385,35 @@ fn inventory_packets_match_vanilla_26_4() {
 }
 
 #[test]
+fn replacing_a_component_checks_the_change_and_keeps_the_rest() {
+    let damage = ComponentType::from_name("minecraft:damage").unwrap();
+    let components = Compound::new()
+        .with("!minecraft:max_damage", Compound::new())
+        .with("minecraft:custom_name", "Miner")
+        .with("minecraft:damage", 1)
+        .with("glowberry:unknown", "kept");
+    let mut saved = Compound::new()
+        .with("id", "minecraft:diamond_pickaxe")
+        .with("count", 1)
+        .with("components", components);
+    let original = ItemStack::from_nbt(&saved).unwrap();
+    let bad = original.with_component(damage, Some(Component::Integer(-1)));
+    assert_eq!(bad.to_nbt(|_| panic!()).unwrap(), saved);
+    let changed = original.with_component(damage, Some(Component::Integer(2)));
+    saved
+        .compound_mut("components")
+        .unwrap()
+        .insert("minecraft:damage", 2);
+    assert_eq!(changed.to_nbt(|_| panic!()).unwrap(), saved);
+    let reset = changed.with_component(damage, None);
+    saved
+        .compound_mut("components")
+        .unwrap()
+        .remove("minecraft:damage");
+    assert_eq!(reset.to_nbt(|_| panic!()).unwrap(), saved);
+}
+
+#[test]
 fn constructed_patch_shares_storage_with_vanilla_stack() {
     let damage = ComponentType::from_name("minecraft:damage").unwrap();
     let max_damage = ComponentType::from_name("minecraft:max_damage").unwrap();
