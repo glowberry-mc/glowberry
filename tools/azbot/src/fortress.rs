@@ -285,13 +285,18 @@ async fn magma_cube(bot: &Client) -> eyre::Result<()> {
     let health = bot.health()?;
     let (mut low, mut high) = (f64::MAX, f64::MIN);
     let mut bitten = false;
+    // The instant health from above can land after the first reading, so a
+    // bite counts as any fall from the tick before, not from the start.
+    let mut last = health;
     for _ in 0..400 {
         let y = cube.position()?.y;
         (low, high) = (low.min(y), high.max(y));
-        if bot.health()? < health {
+        let now = bot.health()?;
+        if now < last {
             bitten = true;
             break;
         }
+        last = now;
         bot.wait_ticks(1).await;
     }
     eyre::ensure!(high - low > 0.5, "magma cube never jumped ({low}..{high})");
