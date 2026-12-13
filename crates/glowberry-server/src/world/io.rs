@@ -130,6 +130,9 @@ pub enum Request {
     Load(ChunkPos),
     #[cfg(not(target_arch = "wasm32"))]
     OrderedBatch(Vec<ChunkPos>),
+    /// The benchmark owns this world until the next flush.
+    #[cfg(not(target_arch = "wasm32"))]
+    BenchmarkRows,
     Views(Vec<View>),
     Save {
         pos: ChunkPos,
@@ -247,7 +250,8 @@ impl Copies {
 
     fn reserve(&self, bytes: usize) -> Reserved {
         self.0.copies.fetch_add(1, Ordering::Relaxed);
-        self.0.bytes.fetch_add(bytes, Ordering::Relaxed);
+        let waiting = self.0.bytes.fetch_add(bytes, Ordering::Relaxed);
+        timing::unload_bytes(waiting + bytes);
         Reserved {
             copies: self.clone(),
             bytes,
@@ -271,6 +275,8 @@ impl Drop for Reserved {
 
 /// Where the game thread hands over chunks to write.
 pub struct Saves {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) limit_unloads: bool,
     requests: Sender<Request>,
     copies: Copies,
 }
@@ -288,11 +294,19 @@ impl Saves {
 
     /// Saves a chunk that has left the world.
     pub fn send(&self, pos: ChunkPos, chunk: Box<Chunk>, time: i64) {
+        // Only the offline benchmark can pause submission for slow storage.
+        #[cfg(not(target_arch = "wasm32"))]
+        let copy = self.limit_unloads.then(|| {
+            self.wait_for_room();
+            self.copies.reserve(chunk.heap_bytes())
+        });
+        #[cfg(target_arch = "wasm32")]
+        let copy = None;
         self.request(Request::Save {
             pos,
             chunk,
             time,
-            copy: None,
+            copy,
         });
     }
 
@@ -471,6 +485,8 @@ impl Io {
     /// The way in for chunks to write.
     pub fn saves(&self) -> Saves {
         Saves {
+            #[cfg(not(target_arch = "wasm32"))]
+            limit_unloads: false,
             requests: self.requests.clone(),
             copies: self.copies.clone(),
         }
@@ -503,16 +519,18 @@ impl Io {
     }
 
     pub fn next_loaded(&self) -> Option<Loaded> {
-        let loaded = self.loaded.try_recv().ok()?;
+        self.loaded.try_recv().ok().inspect(Self::dequeued)
+    }
+
+    fn dequeued(loaded: &Loaded) {
         if matches!(loaded, Loaded::Chunk { promote: true, .. }) {
             timing::PROMOTION.leave();
         }
-        Some(loaded)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn wait_loaded(&self) -> Option<Loaded> {
-        self.loaded.recv().ok()
+        self.loaded.recv().ok().inspect(Self::dequeued)
     }
 
     /// Gives the IO thread the remaining replies to save and waits for it.
@@ -715,6 +733,14 @@ impl Worker {
                     break;
                 }
                 Request::Flush(done) => {
+                    if let Generation::Staged(pipeline) = &mut self.generation
+                        && pipeline.order == super::pipeline::Order::Rows
+                    {
+                        // All requested chunks have arrived. Turn dirty margins
+                        // into writes before closing this square's interval.
+                        pipeline.order = super::pipeline::Order::Live;
+                        self.stop_generating(&requests);
+                    }
                     self.flush_writes(&requests);
                     let _ = done.send(());
                     continue;
@@ -895,10 +921,16 @@ impl Worker {
         };
         match request {
             #[cfg(not(target_arch = "wasm32"))]
+            Request::BenchmarkRows => {
+                if let Generation::Staged(pipeline) = &mut self.generation {
+                    pipeline.order = super::pipeline::Order::Rows;
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             Request::OrderedBatch(positions) => {
                 // Make every dependency known before the first pump.
                 if let Generation::Staged(pipeline) = &mut self.generation {
-                    pipeline.ordered = true;
+                    pipeline.order = super::pipeline::Order::Ordered;
                 }
                 for pos in positions {
                     self.handle(Request::Load(pos));
@@ -1599,6 +1631,41 @@ mod tests {
     use crate::world::{chunk::MIN_Y, generation::Overworld};
 
     const ORIGIN: ChunkPos = ChunkPos { x: 0, z: 0 };
+
+    #[test]
+    fn only_offline_unloads_wait_for_slow_writes() {
+        let (requests, pending) = channel();
+        let mut saves = Saves {
+            requests,
+            copies: Copies::default(),
+            limit_unloads: false,
+        };
+        let full = saves.copies.reserve(COPY_BYTES);
+        saves.send(ORIGIN, Box::new(Chunk::empty()), 0);
+        assert!(matches!(
+            pending.try_recv(),
+            Ok(Request::Save { copy: None, .. })
+        ));
+
+        saves.limit_unloads = true;
+        std::thread::scope(|scope| {
+            let (started, ready) = channel();
+            scope.spawn(move || {
+                started.send(()).unwrap();
+                saves.send(ORIGIN, Box::new(Chunk::empty()), 0);
+            });
+            ready.recv().unwrap();
+            assert!(matches!(
+                pending.recv_timeout(Duration::from_millis(25)),
+                Err(RecvTimeoutError::Timeout)
+            ));
+            drop(full);
+            assert!(matches!(
+                pending.recv(),
+                Ok(Request::Save { copy: Some(_), .. })
+            ));
+        });
+    }
 
     #[test]
     fn a_corridor_reserves_only_one_spawner_across_chunks() {

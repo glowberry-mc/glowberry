@@ -168,6 +168,12 @@ impl Chunks {
         self.failed.len()
     }
 
+    /// Applies the save byte budget to unloads in an offline benchmark.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn limit_unloads(&mut self) {
+        self.saves.limit_unloads = true;
+    }
+
     /// Takes a chunk out of the world, saving it as it is now if it changed.
     pub fn unload(&mut self, pos: ChunkPos, time: i64) {
         if let Some(chunk) = self.map.remove(&pos) {
