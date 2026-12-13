@@ -675,21 +675,9 @@ pub(crate) fn wind_burst(level: &mut BlockWorld<'_>, pos: BlockPos) {
             1.0,
         );
     } else if state.get(LIT) == Some(true)
-        && (has(tags::block::CANDLES, state)
-            || has(tags::block::CANDLE_CAKES, state)
-            || has(tags::block::CAMPFIRES, state))
+        && (has(tags::block::CANDLES, state) || has(tags::block::CANDLE_CAKES, state))
     {
         level.set_block(pos, set(state, LIT, false), flags::DEFAULT);
-        level.play_sound(
-            None,
-            pos,
-            if has(tags::block::CAMPFIRES, state) {
-                "minecraft:block.fire.extinguish"
-            } else {
-                "minecraft:block.candle.extinguish"
-            },
-            1.0,
-            1.0,
-        );
+        level.play_sound(None, pos, "minecraft:block.candle.extinguish", 1.0, 1.0);
     }
 }

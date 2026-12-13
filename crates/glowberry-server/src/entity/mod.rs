@@ -337,15 +337,27 @@ impl Entities {
             .entries
             .iter()
             .flatten()
-            .filter(|p| p.player_pearl && !p.removed)
+            .filter(|p| p.pearl_ticket.is_some() && !p.removed)
     }
 
-    pub fn discard_pearls(&mut self, owner: u128) {
-        for pearl in self.thrown[PEARLS - ICE_BALLS].entries.iter_mut().flatten() {
-            if pearl.player_pearl && pearl.owner == owner {
-                pearl.removed = true;
-            }
+    pub fn player_pearls_mut(&mut self) -> impl Iterator<Item = &mut Fireball> {
+        self.thrown[PEARLS - ICE_BALLS]
+            .entries
+            .iter_mut()
+            .flatten()
+            .filter(|p| p.pearl_ticket.is_some() && !p.removed)
+    }
+
+    pub fn discard_pearls(&mut self, owner: u128) -> bool {
+        let mut released = false;
+        for pearl in self
+            .player_pearls_mut()
+            .filter(|pearl| pearl.owner == owner)
+        {
+            released |= pearl.pearl_ticket == Some(fireball::PearlTicket::Held);
+            pearl.removed = true;
         }
+        released
     }
 
     pub fn add_fireball(&mut self, entity: Fireball) -> Slot {
@@ -400,7 +412,7 @@ impl Entities {
             }
             FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
                 let entity = self.fireball(slot);
-                (!entity.removed && !entity.player_pearl)
+                (!entity.removed && entity.pearl_ticket.is_none())
                     .then(|| StoredEntity::Fireball(entity.clone()))
             }
             EYES => {

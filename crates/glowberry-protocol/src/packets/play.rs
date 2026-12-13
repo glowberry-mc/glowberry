@@ -708,6 +708,8 @@ pub struct PlayerPosition {
 }
 
 impl PlayerPosition {
+    /// Yaw and pitch relative to the client's current view.
+    pub const KEEP_ROTATION: i32 = 0b11 << 3;
     /// All three velocity components relative to the client's current motion.
     pub const KEEP_VELOCITY: i32 = 0b111 << 5;
 }

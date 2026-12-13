@@ -106,6 +106,11 @@ The pearl fixture uses the respawn packet, saves and reloads the owner, then
 moves them to the Nether and leaves the pearl ticking for 100 ticks in the
 overworld. It also records both settings of `ender_pearls_vanish_on_death`,
 the fall damage rule, the saved dimension and the cooldown packet.
+A fast pearl crosses two chunk boundaries in one step. The landing cases
+start with a moving owner and record the motion after teleporting. The
+cross-dimension case records the teleport flags and repeats with distinct
+launch, departure and impact positions until an endermite appears. Finally
+five pearls share a loaded chunk after the owner leaves the dimension.
 
 ```sh
 work="$(mktemp -d)"
@@ -113,12 +118,18 @@ tools/spawn-probe/run.sh pearls "$work"
 tools/spawn-probe/run.sh throw-spawns > "$work/spawns.txt"
 export GLOWBERRY_THROW_TRACE="$work"
 cargo test -p glowberry-server pearl_lifecycle_matches_vanilla
+cargo test -p glowberry-server fast_pearl_crosses_unloaded_chunks
+cargo test -p glowberry-server cross_dimension_endermite_matches_vanilla
 cargo test -p glowberry-server in_flight_save_and_cleanup
 cargo test -p glowberry-server special_spawns_match_vanilla
 ```
 
-The special spawn pass samples 2,048 landings per item. It counts single
+The special spawn pass samples 16,384 landings per item. It counts single
 and four-chick hatches, records the variant and age, totals experience per
 bottle and checks endermites at the thrower's starting position. Frequencies
-are compared statistically. The [combined replay](../velocity-probe/README.md#thrown-items)
+must agree within four standard deviations of the difference between two
+independent binomial samples, using vanilla's observed rate to estimate
+the variance. At the usual rates this rejects 1 in 32 or 8% for endermites,
+1 in 12 or 1 in 6 for single chicks and 1 in 16 or 1 in 8 for four chicks
+given a hatch. The [combined replay](../velocity-probe/README.md#thrown-items)
 also runs the flight, impact and wind tests.

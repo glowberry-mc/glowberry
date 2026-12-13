@@ -1,7 +1,7 @@
 use azalea::{
     BlockPos,
     ecs::query::With,
-    entity::metadata::{AbstractAgeableBaby, Blaze, Chicken},
+    entity::metadata::{AbstractAgeableBaby, Blaze, Chicken, ChickenVariant},
     prelude::*,
     protocol::packets::game::{s_interact::InteractionHand, s_use_item::ServerboundUseItem},
 };
@@ -65,7 +65,11 @@ async fn check(bot: &Client) -> eyre::Result<()> {
             throw(55.0);
             bot.wait_ticks(4).await;
             hatched = bot
-                .nearest_entity_by::<&AbstractAgeableBaby, With<Chicken>>(|baby: &AbstractAgeableBaby| baby.0)?
+                .nearest_entity_by::<(&AbstractAgeableBaby, &ChickenVariant), With<Chicken>>(
+                    |(baby, variant): (&AbstractAgeableBaby, &ChickenVariant)| {
+                        baby.0 && variant.0 == azalea::registry::data::ChickenVariant::Cold
+                    },
+                )?
                 .is_some();
             if hatched {
                 break;
@@ -75,8 +79,8 @@ async fn check(bot: &Client) -> eyre::Result<()> {
             break;
         }
     }
-    eyre::ensure!(hatched, "no chick after 128 throws");
-    println!("A blue egg hatched a chick");
+    eyre::ensure!(hatched, "no cold chick after 128 throws");
+    println!("A blue egg hatched a cold chick");
     bot.write_command_packet("tp @s 16.5 -60 0.5");
     bot.write_command_packet("give @s experience_bottle");
     select(bot, "minecraft:experience_bottle").await?;

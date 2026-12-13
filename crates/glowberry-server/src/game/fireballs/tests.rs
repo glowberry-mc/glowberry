@@ -63,8 +63,8 @@ fn launch(game: &mut Game, name: &str, hand: Hand) -> Slot {
         UseItem {
             hand,
             sequence: 1,
-            yaw: 0.0,
-            pitch: 0.0,
+            yaw: game.players[0].yaw,
+            pitch: game.players[0].pitch,
         },
     );
     assert_eq!(game.entities.len(), index + 1, "{name}");
@@ -92,6 +92,13 @@ fn launch_and_flight_match_vanilla() {
         let f: Vec<_> = row.split_whitespace().collect();
         let name = f[1];
         match f[0] {
+            "summon" => {
+                let slot = game
+                    .summon(&format!("minecraft:{name}"), START, Compound::new())
+                    .unwrap();
+                let saved = game.entities.snapshot(slot).unwrap().into_nbt().unwrap();
+                close(saved.double("acceleration_power").unwrap(), f[2]);
+            }
             "use" => {
                 game.entities.remove_where(|_, _| true);
                 let p = &mut game.players[0];
@@ -105,6 +112,10 @@ fn launch_and_flight_match_vanilla() {
                 } else {
                     Hand::Off
                 };
+                p.on_ground = p.game_mode == GameMode::Creative;
+                let moving = hand == Hand::Off;
+                p.known_movement = if moving { [0.3, 0.2, -0.1] } else { [0.; 3] };
+                [p.yaw, p.pitch] = if moving { [40., -35.] } else { [0.; 2] };
                 let slot = launch(&mut game, name, hand);
                 let p = &game.players[0];
                 let ball = game.entities.fireball(slot);
@@ -122,9 +133,9 @@ fn launch_and_flight_match_vanilla() {
                 );
                 assert_eq!(ball.owner == p.uuid.as_u128(), f[7] == "true");
                 close(ball.pos[1], f[8]);
-                for i in 1..=2 {
+                for i in 0..3 {
                     assert!(
-                        (ball.velocity[i] - f[8 + i].parse::<f64>().unwrap()).abs() < 0.052,
+                        (ball.velocity[i] - f[9 + i].parse::<f64>().unwrap()).abs() < 0.052,
                         "{row}"
                     );
                 }
@@ -220,6 +231,10 @@ fn launch_and_flight_match_vanilla() {
     game.shutdown();
 }
 
+fn enchantment(id: &str) -> Compound {
+    Compound::new().with("minecraft:enchantments", Compound::new().with(id, 4))
+}
+
 #[test]
 fn impacts_match_vanilla() {
     let Some(rows) = trace("mobs.txt") else {
@@ -231,7 +246,7 @@ fn impacts_match_vanilla() {
         rows.lines()
             .filter(|row| !row.starts_with("event "))
             .count(),
-        18
+        24
     );
     for row in rows.lines() {
         let f: Vec<_> = row.split_whitespace().collect();
@@ -247,12 +262,20 @@ fn impacts_match_vanilla() {
         p.game_mode = GameMode::Creative;
         p.awaiting_teleport = None;
         p.position = START;
+        let mut nbt = Compound::new().with("NoGravity", true);
+        let target = match f[2] {
+            "armour" | "protected" | "breach" => {
+                let mut chest = Compound::new().with("id", "minecraft:diamond_chestplate");
+                if f[2] == "protected" {
+                    chest.insert("components", enchantment("minecraft:projectile_protection"));
+                }
+                nbt.insert("equipment", Compound::new().with("chest", chest));
+                "blaze"
+            }
+            name => name,
+        };
         let mob = game
-            .summon(
-                &format!("minecraft:{}", f[2]),
-                [8.5, 100.0, 8.5],
-                Compound::new().with("NoGravity", true),
-            )
+            .summon(&format!("minecraft:{target}"), [8.5, 100.0, 8.5], nbt)
             .unwrap();
         game.entities.mob_mut(mob).on_ground = true;
         let slot = if f[0] == "dispenser" {
@@ -265,6 +288,14 @@ fn impacts_match_vanilla() {
         } else {
             launch(&mut game, f[1], Hand::Main)
         };
+        if f[2] == "breach" {
+            let mace = Compound::new()
+                .with("id", "minecraft:mace")
+                .with("components", enchantment("minecraft:breach"));
+            let mace = ItemStack::from_nbt(&mace).unwrap();
+            assert!(!crate::enchantments::list(&mace, false).is_empty());
+            game.players[0].inventory.set_slot(HOTBAR.start, mace);
+        }
         let ball = game.entities.fireball_mut(slot);
         ball.pos = [8.5, 100.5, 5.5];
         ball.velocity = [0.0, 0.0, 1.5];
@@ -354,12 +385,17 @@ fn special_spawns_match_vanilla() {
         );
         assert_eq!(min.to_string(), f[5]);
         assert_eq!(max.to_string(), f[6]);
-        // Independent random streams. Compare frequencies within five
-        // standard deviations of the difference between the two samples.
+        // Estimate the variance from vanilla alone so an inflated spawn rate
+        // cannot widen its own tolerance. Both samples have the same size.
+        assert!(trials >= 16_384);
         for (observed, expected) in [(singles, f[3]), (fours, f[4])] {
-            let expected = expected.parse::<i32>().unwrap();
-            let tolerance = 5.0 * f64::from(expected + observed).sqrt();
-            assert!(f64::from((expected - observed).abs()) <= tolerance, "{row}");
+            let expected = expected.parse::<f64>().unwrap();
+            let rate = expected / f64::from(trials);
+            let tolerance = 4.0 * (2.0 * expected * (1.0 - rate)).sqrt();
+            assert!(
+                (expected - f64::from(observed)).abs() <= tolerance,
+                "{observed} vs {row}"
+            );
         }
     }
     game.shutdown();
@@ -556,6 +592,9 @@ fn land(game: &mut Game, slot: Slot, row: &str) {
         close(value, expected);
     }
     close(f64::from(p.vitals.health), f[4]);
+    for (value, expected) in p.known_movement.into_iter().zip(&f[7..]) {
+        close(value, expected);
+    }
     assert_eq!(p.vitals.fall_distance, 0.);
     assert_eq!(game.entities.fireball(slot).removed, f[5] == "true");
     assert!(game.pearl_views().next().is_none());
@@ -581,6 +620,7 @@ fn pearl_lifecycle_matches_vanilla() {
     let mut bytes = bytes::BytesMut::new();
     packet.write(&mut bytes);
     assert_eq!(format!("cooldown {bytes:x}"), row("cooldown "));
+    game.players[0].known_movement = [0.5, 0.2, -0.3];
     game.players[0].vitals.fall_distance = 12.;
     land(&mut game, slot, row("impact "));
     game.sweep_entities();
@@ -645,7 +685,10 @@ fn pearl_lifecycle_matches_vanilla() {
     assert_eq!(ball.uuid, id);
     ball.no_gravity = true;
     ball.velocity = [0.; 3];
-    game.change_dimension(0, Dimension::Nether, [8.5, 160., 8.5], [0.; 2], false);
+    game.change_dimension(0, Dimension::Nether, [8.5, 160., 8.5], [31., -22.], false);
+    let (out, mut packets) = crate::net::play_channel();
+    game.players[0].out = out;
+    game.players[0].known_movement = [0.5, 0.2, -0.3];
     assert_eq!(format!("away {}", game.dimension().id()), row("away "));
     game.enter(Dimension::Overworld);
     for _ in 0..100 {
@@ -682,5 +725,190 @@ fn pearl_lifecycle_matches_vanilla() {
     }
     assert!(game.entities.fireball(slot).pos[0] > before[0] + 64.);
     land(&mut game, slot, row("return "));
+    let p = &game.players[0];
+    assert_eq!([p.yaw, p.pitch], [31., -22.]);
+    let expected = encode(&play::PlayerPosition {
+        teleport_id: p.last_teleport_id,
+        position: p.position,
+        yaw: 0.,
+        pitch: 0.,
+        relative_flags: row("flags ").split_once(' ').unwrap().1.parse().unwrap(),
+    });
+    while packets.try_recv().expect("missing pearl teleport") != expected {}
+    game.sweep_entities();
+
+    // More pearls than tickets can still share the same loaded chunk.
+    game.players[0].awaiting_teleport = None;
+    for i in 0..5 {
+        game.players[0].position = [8.5, 170. + f64::from(i) * 5., 8.5];
+        game.ticks += 20;
+        let slot = launch(&mut game, "ender_pearl", Hand::Main);
+        let ball = game.entities.fireball_mut(slot);
+        ball.no_gravity = true;
+        ball.velocity = [0.; 3];
+    }
+    game.change_dimension(0, Dimension::Nether, START, [0.; 2], false);
+    game.enter(Dimension::Overworld);
+    for _ in 0..100 {
+        game.tick_entities();
+    }
+    let flying = game
+        .entities
+        .player_pearls()
+        .filter(|p| p.flight_ticks == 100)
+        .count();
+    assert_eq!(format!("concurrent {flying}"), row("concurrent "));
+    assert_eq!(game.pearl_views().count(), 4);
+    game.shutdown();
+}
+
+#[test]
+fn cross_dimension_endermite_matches_vanilla() {
+    let Some(rows) = trace("pearls.txt") else {
+        return;
+    };
+    let row = rows.lines().find(|r| r.starts_with("mite ")).unwrap();
+    let f: Vec<_> = row.split_whitespace().collect();
+    let (_dir, mut game) = fixture();
+    let slot = launch(&mut game, "ender_pearl", Hand::Main);
+    game.change_dimension(0, Dimension::Nether, [5.5, 160., 6.5], [0.; 2], false);
+    game.enter(Dimension::Overworld);
+    // Pick a stream whose first draw rolls an endermite.
+    game.rng = (0..)
+        .map(Rng::seeded)
+        .find(|r| r.clone().next_f32() < 0.05)
+        .unwrap();
+    land(
+        &mut game,
+        slot,
+        rows.lines().find(|r| r.starts_with("return ")).unwrap(),
+    );
+    game.enter(Dimension::from_id(f[1]).unwrap());
+    let mob = game
+        .entities
+        .mob_slots()
+        .next()
+        .expect("endermite in the pearl's dimension");
+    let mite = game.entities.mob(mob);
+    assert_eq!(mite.type_id.name(), "minecraft:endermite");
+    for (value, expected) in mite.pos.into_iter().zip(&f[2..]) {
+        close(value, expected);
+    }
+    game.shutdown();
+}
+
+#[test]
+fn fast_pearl_crosses_unloaded_chunks() {
+    let Some(rows) = trace("pearls.txt") else {
+        return;
+    };
+    let row = rows.lines().find(|r| r.starts_with("fast ")).unwrap();
+    let f: Vec<_> = row.split_whitespace().collect();
+    let (_dir, mut game) = fixture();
+    let slot = launch(&mut game, "ender_pearl", Hand::Main);
+    let ball = game.entities.fireball_mut(slot);
+    ball.no_gravity = true;
+    ball.velocity = [32., 0., 0.];
+    game.change_dimension(0, Dimension::Nether, START, [0.; 2], false);
+    game.enter(Dimension::Overworld);
+    game.tick_entities();
+    let destination = ChunkPos { x: 2, z: 0 };
+    assert!(game.world.is_loading(destination));
+    assert!(game.pearl_views().any(|view| view.contains(destination)));
+    game.finish_dimension_tick();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while game.entities.fireball(slot).flight_ticks == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "waiting for a fast pearl"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        game.world.tick();
+        game.install_entities();
+        game.tick_entities();
+    }
+    let ball = game.entities.fireball(slot);
+    close(ball.pos[0], f[1]);
+    close(ball.velocity[0], f[2]);
+    game.shutdown();
+}
+
+#[test]
+fn death_releases_pending_pearl_loads_in_both_dimensions() {
+    let (_dir, mut game) = fixture();
+    for dimension in [Dimension::Overworld, Dimension::Nether] {
+        if game.dimension() != dimension {
+            game.change_dimension(0, dimension, START, [0.; 2], false);
+            game.players[0].awaiting_teleport = None;
+            game.ticks += 20;
+        }
+        let slot = launch(&mut game, "ender_pearl", Hand::Main);
+        let ball = game.entities.fireball_mut(slot);
+        let before = ball.pos;
+        ball.pos[0] += 1024.;
+        game.entities.refile(slot, before);
+        game.tick_entities();
+    }
+    for dimension in [Dimension::Overworld, Dimension::Nether] {
+        game.enter(dimension);
+        game.finish_dimension_tick();
+        assert!(game.world.is_loading(ChunkPos { x: 64, z: 0 }));
+    }
+    game.kill(0);
+    for dimension in [Dimension::Nether, Dimension::Overworld] {
+        game.enter(dimension);
+        assert!(game.views_changed, "cancel pending loads in {dimension:?}");
+        assert!(game.pearl_views().next().is_none());
+    }
+    game.shutdown();
+}
+
+#[test]
+fn pearl_tickets_are_bounded_and_waiting_pearls_survive_unload() {
+    let (_dir, mut game) = fixture();
+    // Spread the tickets apart so the number of pending reads exposes any
+    // loads that bypass the limits applied to the published views.
+    for n in 0..30 {
+        game.ticks += 20;
+        let slot = launch(&mut game, "ender_pearl", Hand::Main);
+        let ball = game.entities.fireball_mut(slot);
+        ball.owner = 1 + n / 6;
+        let before = ball.pos;
+        ball.pos[0] += 64. * (n + 1) as f64;
+        game.entities.refile(slot, before);
+    }
+    game.tick_entities();
+    assert_eq!(game.pearl_views().count(), 16);
+    assert_eq!(game.world.waiting_chunks(), 16 * 9);
+    let views = game.pearl_views().collect::<Vec<_>>();
+    game.unload_entities(&views);
+    assert_eq!(game.entities.player_pearls().count(), 30);
+    game.discard_pearls(1);
+    game.tick_entities();
+    // The fifth owner's waiting pearls have taken the four vacant tickets.
+    assert_eq!(game.pearl_views().count(), 16);
+    game.discard_pearls(2);
+    game.tick_entities();
+    assert_eq!(game.pearl_views().count(), 12);
+    game.shutdown();
+}
+
+#[test]
+fn pearl_owner_limit_spans_dimensions() {
+    let (_dir, mut game) = fixture();
+    for _ in 0..3 {
+        game.ticks += 20;
+        launch(&mut game, "ender_pearl", Hand::Main);
+    }
+    game.tick_entities();
+    assert_eq!(game.pearl_views().count(), 3);
+    game.change_dimension(0, Dimension::Nether, START, [0.; 2], false);
+    game.players[0].awaiting_teleport = None;
+    for _ in 0..3 {
+        game.ticks += 20;
+        launch(&mut game, "ender_pearl", Hand::Main);
+    }
+    game.tick_entities();
+    assert_eq!(game.pearl_views().count(), 1);
     game.shutdown();
 }

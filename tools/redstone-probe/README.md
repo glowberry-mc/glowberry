@@ -110,9 +110,11 @@ times Glowberry on the same circuits and prints both.
 ## Wind charges
 
 The wind layouts fire a charge at a door, a button wired to a lamp, a
-trapdoor and a bell. The comparison includes sounds, block events and
-the button's release tick. The dispenser layout records the smoke, click
-or launch sound and the entities that leave the five dispensers. The
+trapdoor and a bell. The `wind_lit` layout puts a lit candle and a lit
+campfire on opposite sides of a burst. Only the candle goes out. The
+comparison includes sounds, block events and the button's release tick.
+The dispenser layout records the smoke, click or launch sound and the
+entities that leave the five dispensers. The
 [velocity probe](../velocity-probe/README.md#thrown-items) measures their
 random spread. To replay just these circuits, run the following.
 

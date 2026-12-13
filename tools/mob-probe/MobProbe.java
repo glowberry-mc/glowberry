@@ -28,6 +28,7 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.zombie.ZombifiedPiglin;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.util.profiling.Profiler;
 import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.world.entity.EntitySpawnReason;
@@ -1840,8 +1841,21 @@ public final class MobProbe {
             for (boolean dispensed : new boolean[]{false, true}) {
                 for (var item : List.of(Items.SNOWBALL, Items.EGG, Items.ENDER_PEARL, Items.EXPERIENCE_BOTTLE, Items.WIND_CHARGE)) {
                     if (dispensed && item == Items.ENDER_PEARL) continue;
-                    for (var type : List.of(EntityTypes.BLAZE, EntityTypes.PIG)) {
+                    boolean damaging = item == Items.SNOWBALL || item == Items.WIND_CHARGE;
+                    var targets = !dispensed && damaging
+                        ? List.of("blaze", "pig", "armour", "protected", "breach") : List.of("blaze", "pig");
+                    for (var target : targets) {
+                        var type = target.equals("pig") ? EntityTypes.PIG : EntityTypes.BLAZE;
                         var victim = placeMob(world, type.create(world, EntitySpawnReason.COMMAND), 8.5, 100, 8.5);
+                        var enchantments = world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+                        if (!target.equals("blaze") && !target.equals("pig")) {
+                            var chest = new ItemStack(Items.DIAMOND_CHESTPLATE);
+                            if (target.equals("protected"))
+                                chest.enchant(enchantments.getOrThrow(Enchantments.PROJECTILE_PROTECTION), 4);
+                            victim.setItemSlot(EquipmentSlot.CHEST, chest);
+                            victim.setNoAi(true);
+                            world.tickNonPassenger(victim);
+                        }
                         victim.setOnGround(true);
                         player.setPos(8.5, 100, 4.5);
                         Entity shot;
@@ -1851,6 +1865,11 @@ public final class MobProbe {
                             shot = world.getEntities(player, area, e -> e != victim).getFirst();
                         } else {
                             shot = throwItem(world, player, item);
+                            if (target.equals("breach")) {
+                                var mace = new ItemStack(Items.MACE);
+                                mace.enchant(enchantments.getOrThrow(Enchantments.BREACH), 4);
+                                player.setItemInHand(InteractionHand.MAIN_HAND, mace);
+                            }
                         }
                         shot.setPos(8.5, 100.5, 5.5);
                         shot.setDeltaMovement(0, 0, 1.5);
@@ -1858,7 +1877,7 @@ public final class MobProbe {
                         while (!shot.isRemoved() && ticks++ < 4) world.tickNonPassenger(shot);
                         dump.printf("%s %s %s %d %s %s %s %s %s%n", dispensed ? "dispenser" : "hit",
                             BuiltInRegistries.ITEM.getKey(item).getPath(),
-                            BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath(), ticks, shot.getZ(), victim.getHealth(),
+                            target, ticks, shot.getZ(), victim.getHealth(),
                             victim.getDeltaMovement().y, victim.getDeltaMovement().z, player.getZ());
                         world.getEntities(player, area).forEach(Entity::discard);
                     }
@@ -1870,7 +1889,7 @@ public final class MobProbe {
         for (var item : List.of(Items.EGG, Items.BLUE_EGG, Items.BROWN_EGG, Items.EXPERIENCE_BOTTLE, Items.ENDER_PEARL)) {
             int singles = 0, fours = 0, minimum = 100, maximum = 0;
             String variant = "-";
-            int trials = 2048;
+            int trials = 16384;
             for (int i = 0; i < trials; i++) {
                 player.setPos(8.5, 100, 4.5);
                 var shot = throwItem(world, player, item);
