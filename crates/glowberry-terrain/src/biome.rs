@@ -65,6 +65,7 @@ impl ChunkBiomes {
     }
 
     fn populate(&mut self, generator: &Generator, chunk_x: i32, chunk_z: i32, memo: &Memo) {
+        generator.prefill_biome_ring(self.origin[0], self.origin[1], memo);
         let biomes = generator.biomes();
         let mut last = None;
         for section in 0..QUARTS_Y / SIDE {

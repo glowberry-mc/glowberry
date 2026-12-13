@@ -91,31 +91,48 @@ impl Blended {
         let ys_scaled = ys.map(|y| f64::from(y) * self.y_scale);
         let selector_smear = self.smear / self.y_factor;
 
-        let mut max_coord = x.abs().max(z.abs()).max(sx.abs()).max(sz.abs());
+        let max_xz = x.abs().max(z.abs()).max(sx.abs()).max(sz.abs());
+        let mut max_y = 0.0f64;
         for (&yv, &syv) in ys_scaled.iter().zip(&sys) {
-            max_coord = max_coord.max(yv.abs()).max(syv.abs());
+            max_y = max_y.max(yv.abs()).max(syv.abs());
         }
-        let no_wrap = max_coord <= 8_388_608.0;
+        let no_wrap_xz = max_xz <= 8_388_608.0;
+        let no_wrap_y = max_y <= 8_388_608.0;
+        let coord_xz = |v: f64, f: f64| if no_wrap_xz { v * f } else { wrap(v * f) };
+
+        let sy_lo = unsafe { _mm256_loadu_pd(sys.as_ptr()) };
+        let sy_hi = unsafe { _mm256_loadu_pd(sys.as_ptr().add(4)) };
+        let y_lo = unsafe { _mm256_loadu_pd(ys_scaled.as_ptr()) };
+        let y_hi = unsafe { _mm256_loadu_pd(ys_scaled.as_ptr().add(4)) };
 
         let mut select_v = _mm256_setzero_ps();
         let mut frequency = 1.0;
         let mut inv_freq = 1.0;
         for layer in &self.selector {
-            let (px, pys, pz) = if no_wrap {
-                (sx * frequency, sys.map(|y| y * frequency), sz * frequency)
-            } else {
-                (
-                    wrap(sx * frequency),
-                    sys.map(|y| wrap(y * frequency)),
-                    wrap(sz * frequency),
-                )
-            };
+            let px = coord_xz(sx, frequency);
+            let pz = coord_xz(sz, frequency);
             let smear = selector_smear * frequency;
-            let v = if smear == 0.0 || smear >= 1.000_001 {
-                unsafe { layer.sample_wrapped_8y_avx2(px, pys, pz) }
+            let v = if no_wrap_y {
+                let fv = _mm256_set1_pd(frequency);
+                let py_lo = _mm256_mul_pd(sy_lo, fv);
+                let py_hi = _mm256_mul_pd(sy_hi, fv);
+                if smear == 0.0 || smear >= 1.000_001 {
+                    unsafe { layer.sample_wrapped_8y_regs_avx2(px, py_lo, py_hi, pz) }
+                } else {
+                    unsafe {
+                        layer.sample_smeared_wrapped_8y_regs_avx2(
+                            px, py_lo, py_hi, pz, smear, py_lo, py_hi,
+                        )
+                    }
+                }
             } else {
-                let caps = sys.map(|y| y * frequency);
-                unsafe { layer.sample_smeared_wrapped_8y_avx2(px, pys, pz, smear, caps) }
+                let pys = sys.map(|y| wrap(y * frequency));
+                if smear == 0.0 || smear >= 1.000_001 {
+                    unsafe { layer.sample_wrapped_8y_avx2(px, pys, pz) }
+                } else {
+                    let caps = sys.map(|y| y * frequency);
+                    unsafe { layer.sample_smeared_wrapped_8y_avx2(px, pys, pz, smear, caps) }
+                }
             };
             let w = _mm256_set1_ps((0.05 * inv_freq) as f32);
             select_v = _mm256_add_ps(select_v, _mm256_mul_ps(v, w));
@@ -135,25 +152,30 @@ impl Blended {
             let mut frequency = 1.0;
             let mut weight = 1.0f32;
             for layer in stack {
-                let (px, pys, pz) = if no_wrap {
-                    (
-                        x * frequency,
-                        ys_scaled.map(|y| y * frequency),
-                        z * frequency,
-                    )
-                } else {
-                    (
-                        wrap(x * frequency),
-                        ys_scaled.map(|y| wrap(y * frequency)),
-                        wrap(z * frequency),
-                    )
-                };
+                let px = coord_xz(x, frequency);
+                let pz = coord_xz(z, frequency);
                 let smear = self.smear * frequency;
-                let v = if smear == 0.0 || smear >= 1.000_001 {
-                    unsafe { layer.sample_wrapped_8y_avx2(px, pys, pz) }
+                let v = if no_wrap_y {
+                    let fv = _mm256_set1_pd(frequency);
+                    let py_lo = _mm256_mul_pd(y_lo, fv);
+                    let py_hi = _mm256_mul_pd(y_hi, fv);
+                    if smear == 0.0 || smear >= 1.000_001 {
+                        unsafe { layer.sample_wrapped_8y_regs_avx2(px, py_lo, py_hi, pz) }
+                    } else {
+                        unsafe {
+                            layer.sample_smeared_wrapped_8y_regs_avx2(
+                                px, py_lo, py_hi, pz, smear, py_lo, py_hi,
+                            )
+                        }
+                    }
                 } else {
-                    let caps = ys_scaled.map(|y| y * frequency);
-                    unsafe { layer.sample_smeared_wrapped_8y_avx2(px, pys, pz, smear, caps) }
+                    let pys = ys_scaled.map(|y| wrap(y * frequency));
+                    if smear == 0.0 || smear >= 1.000_001 {
+                        unsafe { layer.sample_wrapped_8y_avx2(px, pys, pz) }
+                    } else {
+                        let caps = ys_scaled.map(|y| y * frequency);
+                        unsafe { layer.sample_smeared_wrapped_8y_avx2(px, pys, pz, smear, caps) }
+                    }
                 };
                 acc = _mm256_add_ps(acc, _mm256_mul_ps(v, _mm256_set1_ps(weight)));
                 frequency *= 0.5;
