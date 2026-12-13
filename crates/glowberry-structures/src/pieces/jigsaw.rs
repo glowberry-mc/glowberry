@@ -2,7 +2,14 @@
 //! The order and bounds are checked against `tools/structure-probe draws` and
 //! saved starts on flat, stepped and natural ground.
 
-use std::{cmp::Reverse, collections::BinaryHeap, sync::OnceLock};
+use std::{
+    cmp::Reverse,
+    collections::BinaryHeap,
+    sync::{
+        OnceLock,
+        atomic::{AtomicI32, Ordering},
+    },
+};
 
 use glowberry_data::{BlockState, TagKey, block};
 use glowberry_features::{
@@ -197,7 +204,11 @@ impl Element {
         match self.kind {
             FEATURE => output.push(FEATURE_CONNECTOR),
             LIST => bake::element(self.children[0]).append_connectors(output),
-            _ => output.extend(self.template().into_iter().flat_map(TemplateId::connectors)),
+            _ => {
+                if let Some(template) = self.template() {
+                    output.extend_from_slice(template.connectors());
+                }
+            }
         }
     }
 
@@ -210,7 +221,13 @@ impl Element {
         output.clear();
         self.append_connectors(output);
         shuffle(output, random);
-        output.sort_by_key(|connector| Reverse(connector.selection));
+        if output.len() > 1
+            && output
+                .windows(2)
+                .any(|pair| pair[0].selection < pair[1].selection)
+        {
+            output.sort_by_key(|connector| Reverse(connector.selection));
+        }
         for connector in output.iter_mut() {
             connector.position = turned(connector.position, turn);
             connector.front = turned_direction(connector.front, turn);
@@ -234,7 +251,38 @@ impl Element {
             .max()
             .unwrap_or_default()
     }
+}
 
+/// Cached `reserved_height` per jigsaw element index. Horizontal rotation
+/// preserves both element height and whether an inward-facing connector stays
+/// inside the element's bounds, so the reserved height depends only on the
+/// element itself. Computed lazily per element so unused templates stay cold.
+fn reserved_height_of(element: u16) -> i32 {
+    static CACHE: OnceLock<Box<[AtomicI32]>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| {
+        (0..bake::elements().len())
+            .map(|_| AtomicI32::new(-1))
+            .collect()
+    });
+    let slot = &cache[usize::from(element)];
+    let cached = slot.load(Ordering::Relaxed);
+    if cached >= 0 {
+        return cached;
+    }
+    let candidate = bake::element(element);
+    let bounds = candidate.bounds([0; 3], Rotation::None);
+    let mut connectors = Vec::new();
+    let extra = if bounds.max[1] - bounds.min[1] >= 16 {
+        0
+    } else {
+        candidate.append_connectors(&mut connectors);
+        candidate.reserved_height(&bounds, &connectors)
+    };
+    slot.store(extra, Ordering::Relaxed);
+    extra
+}
+
+impl Element {
     fn nbt(&self) -> Compound {
         let base = Compound::new()
             .with("element_type", self.kind)
@@ -844,16 +892,16 @@ impl Layout {
             if candidate.kind == EMPTY {
                 break;
             }
+            let extra = if self.settings.reserve {
+                reserved_height_of(element)
+            } else {
+                0
+            };
             let mut rotations = Rotation::ALL;
             shuffle(&mut rotations, random);
             for rotation in rotations {
                 let links = candidate.shuffled(&mut self.children, rotation, random);
                 let local = candidate.bounds([0; 3], rotation);
-                let extra = if self.settings.reserve {
-                    candidate.reserved_height(&local, links)
-                } else {
-                    0
-                };
                 for &link in links {
                     if !join.accepts(link) {
                         continue;

@@ -150,7 +150,7 @@ pub(crate) fn processors(index: Option<u16>) -> Vec<Processor> {
 #[derive(Default)]
 struct Loaded {
     blocks: OnceLock<View<Payload>>,
-    connectors: OnceLock<View<Span<Socket>>>,
+    connectors: OnceLock<Box<[Connector]>>,
 }
 
 static LOADED: OnceLock<Box<[Loaded]>> = OnceLock::new();
@@ -256,25 +256,27 @@ pub(crate) fn payload(index: usize) -> View<Payload> {
         .get_or_init(|| CONTENT.get().image().section(entry(index).blocks))
 }
 
-pub(crate) fn connectors(index: usize) -> impl Iterator<Item = Connector> {
+pub(crate) fn connectors(index: usize) -> &'static [Connector] {
     let entry = entry(index);
-    let sockets = (!entry.connectors.is_empty()).then(|| {
-        *loaded(index)
-            .connectors
-            .get_or_init(|| CONTENT.get().image().section(entry.connectors))
-    });
-    sockets.into_iter().flat_map(|view| {
-        view.slice(*view).iter().map(move |socket| Connector {
-            position: socket.position.map(i32::from),
-            front: DIRECTIONS[usize::from(socket.front)],
-            up: DIRECTIONS[usize::from(socket.up)],
-            name: view.str(socket.name),
-            target: view.str(socket.target),
-            pool: view.str(socket.pool),
-            rollable: socket.rollable != 0,
-            selection: socket.selection,
-            placement: socket.placement,
-        })
+    if entry.connectors.is_empty() {
+        return &[];
+    }
+    loaded(index).connectors.get_or_init(|| {
+        let view = CONTENT.get().image().section(entry.connectors);
+        view.slice(*view)
+            .iter()
+            .map(|socket| Connector {
+                position: socket.position.map(i32::from),
+                front: DIRECTIONS[usize::from(socket.front)],
+                up: DIRECTIONS[usize::from(socket.up)],
+                name: view.str(socket.name),
+                target: view.str(socket.target),
+                pool: view.str(socket.pool),
+                rollable: socket.rollable != 0,
+                selection: socket.selection,
+                placement: socket.placement,
+            })
+            .collect()
     })
 }
 
@@ -502,7 +504,7 @@ mod tests {
     fn looks_up_and_reads_baked_templates() {
         let fountain = find("minecraft:village/plains/town_centers/plains_fountain_01").unwrap();
         assert_eq!(size(fountain), [9, 4, 9]);
-        assert_eq!(connectors(fountain).count(), 10);
+        assert_eq!(connectors(fountain).len(), 10);
 
         let content = templates();
         for (index, entry) in content.slice(*content).iter().enumerate() {
@@ -532,6 +534,7 @@ mod tests {
                 .map(|record| record.position.map(i32::from));
             assert!(
                 connectors(index)
+                    .iter()
                     .map(|socket| socket.position)
                     .eq(positions),
                 "{id}"
