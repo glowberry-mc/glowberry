@@ -683,6 +683,7 @@ pub struct MobTick {
     pub drop: Option<PendingDrop>,
     pub ambient: bool,
     pub step: bool,
+    pub landed_from: f64,
     pub growth_particle: bool,
     pub bubble_surfaces: BubbleSurfaces,
 }
@@ -1175,6 +1176,7 @@ impl Mob {
         }
         if self.on_ground {
             let distance = self.fall + (-moved.delta[1]).max(0.0);
+            result.landed_from = distance;
             if distance > 0.0
                 && self.health > 0.0
                 && let Some(landed) = self.ty.hooks.landed

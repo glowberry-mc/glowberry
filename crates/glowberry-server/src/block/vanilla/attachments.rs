@@ -3,7 +3,7 @@
 use glowberry_data::{
     BlockState, TagKey, block,
     property::{
-        ATTACHED, AXIS, Axis, BOTTOM, DISTANCE, Direction, EXTENDED, FACING, PERSISTENT,
+        ATTACHED, AXIS, Axis, BOTTOM, DISTANCE, Direction, EXTENDED, FACING, MOISTURE, PERSISTENT,
         PISTON_TYPE, POTENT_SULFUR_STATE, PistonKind, SulfurVentPhase, THICKNESS, Thickness,
         VERTICAL_DIRECTION, VerticalDirection, WATERLOGGED,
     },
@@ -515,7 +515,7 @@ fn earth_supported(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> 
         }
 }
 
-static EARTH: Behaviour = Behaviour {
+const EARTH: Behaviour = Behaviour {
     placement: |context, block| {
         let state = block.default_state();
         Some(if earth_supported(context.level, context.pos(), state) {
@@ -536,6 +536,36 @@ static EARTH: Behaviour = Behaviour {
         }
     },
     ..LIVE
+};
+
+static FARMLAND: Behaviour = Behaviour {
+    random_tick: |level, pos, state, _| {
+        let above = relative(pos, Direction::Up);
+        let wet = level.world().is_some_and(|world| world.rains_at(above))
+            || (pos.y..=above.y).any(|y| {
+                (pos.z - 4..=pos.z + 4).any(|z| {
+                    (pos.x - 4..=pos.x + 4).any(|x| level.is_water(BlockPos::new(x, y, z)))
+                })
+            });
+        let moisture = state.get(MOISTURE).unwrap();
+        if wet && moisture != 7 {
+            level.set_block(pos, set(state, MOISTURE, 7), flags::SEND);
+        } else if !wet && moisture > 0 {
+            level.set_block(pos, set(state, MOISTURE, moisture - 1), flags::SEND);
+        } else if !wet && !has(tags::block::MAINTAINS_FARMLAND, level.block(above)) {
+            level.set_block(pos, block::DIRT, flags::DEFAULT);
+        }
+    },
+    landed: Some(|level, pos, distance, volume| {
+        if volume > 0.512
+            && level
+                .world_mut()
+                .is_some_and(|world| f64::from(world.rng.next_f32()) < distance - 0.5)
+        {
+            level.set_block(pos, block::DIRT, flags::DEFAULT);
+        }
+    }),
+    ..EARTH
 };
 
 static HUGE_MUSHROOM: Behaviour = Behaviour {
@@ -748,7 +778,8 @@ pub(super) fn family(name: &str) -> Option<&'static Behaviour> {
         "icicle" => &ICICLE,
         "sulfur_spike" => &SPIKE,
         "scaffolding" => &SCAFFOLDING,
-        "farmland" | "dirt_path" => &EARTH,
+        "farmland" => &FARMLAND,
+        "dirt_path" => &EARTH,
         "nether_portal" => &PORTAL,
         "piston_head" => &PISTON_HEAD,
         "potent_sulfur" => &POTENT_SULFUR,

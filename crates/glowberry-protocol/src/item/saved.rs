@@ -116,6 +116,15 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
         "max_stack_size" | "max_damage" | "repair_cost" | "damage" => {
             Component::Integer(tag.as_int()?)
         }
+        "compostable" => {
+            use ComponentValue::{Bool, Int, Record, String};
+            let layers = tag.as_compound()?.get("layers")?;
+            let value = match layers {
+                Tag::Int(n) => [Bool(true), Int(*n)],
+                _ => [Bool(false), String(layers.as_str()?.into())],
+            };
+            Component::Other(Record(value.into()))
+        }
         "villager_food" => {
             Component::Other(ComponentValue::VarInt(tag.as_compound()?.int("nutrition")?))
         }

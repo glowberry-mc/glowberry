@@ -32,6 +32,7 @@ pub struct DataRoot {
     pub registry_nbt: Span<Span<u8>>,
     pub(crate) book: Section<recipe_book::BookRoot>,
     pub(crate) crafting: Section<recipes::CraftingRoot>,
+    compost: Span<f32>,
     pub(crate) cooking: Section<recipes::CookingRoot>,
     pub(crate) loot: Section<loot::LootRoot>,
     enchantments: Section<gameplay::enchantments::Root>,
@@ -91,8 +92,10 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     let names = out.try_section(|out| bake_names(source, out))?;
     out.begin_index();
     let registry_nbt = registry_nbt(source, out)?;
+    let compost = recipes::compost(source, out)?;
     out.root(&DataRoot {
         registry_nbt,
+        compost,
         loot,
         crafting,
         cooking,

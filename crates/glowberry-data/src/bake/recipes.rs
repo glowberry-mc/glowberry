@@ -296,6 +296,55 @@ pub(super) fn cooking(
     })
 }
 
+/// The component report supplies the item groups. Only the five chances
+/// come from the jar. Empty composters always take the first layer.
+pub(super) fn compost(source: &dyn Source, out: &mut Writer) -> Result<Span<f32>, Error> {
+    let mut chances = Vec::new();
+    for &(id, _) in DEFAULT_COMPOST_PROVIDERS {
+        let value = source.json(&resource_path("context_int_provider", id))?;
+        if value == 1 {
+            chances.push(1.0);
+            continue;
+        }
+        let case = &value["cases"][0];
+        let weights = &value["default"]["distribution"];
+        let invalid = || Error::new(format!("unsupported compost provider {id}"));
+        if value["type"] != "minecraft:number_dispatcher"
+            || case["condition"]["blocks"] != "minecraft:composter"
+            || case["condition"]["state"]["level"] != "0"
+            || case["value"] != 1
+            || value["default"]["type"] != "minecraft:weighted_list"
+        {
+            return Err(invalid());
+        }
+        let mut totals = [0.0; 2];
+        for entry in weights.as_array().ok_or_else(invalid)? {
+            let index = match entry["data"].as_u64() {
+                Some(n @ 0..=1) => n as usize,
+                _ => return Err(invalid()),
+            };
+            totals[index] += entry["weight"].as_f64().ok_or_else(invalid)?;
+        }
+        if totals[0] + totals[1] <= 0.0 {
+            return Err(invalid());
+        }
+        chances.push((totals[1] / (totals[0] + totals[1])) as f32);
+    }
+    Ok(out.slice(&chances))
+}
+
+/// A stack can override its item's provider with another named provider.
+pub fn compost_chance(item: ItemId, provider: Option<&str>) -> Option<f32> {
+    let index = DEFAULT_COMPOST_PROVIDERS
+        .iter()
+        .position(|&(id, items)| match provider {
+            Some(name) => id == name,
+            None => items.binary_search(&item.0).is_ok(),
+        })?;
+    let data = super::content();
+    Some(data.slice(data.compost)[index])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

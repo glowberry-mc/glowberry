@@ -180,9 +180,9 @@ pub fn ignite(
     item: &ItemStack,
     hit: BlockHit,
 ) -> Option<UseResult> {
-    let sound = match item.item().name() {
-        "minecraft:flint_and_steel" => "minecraft:item.flintandsteel.use",
-        "minecraft:fire_charge" => "minecraft:item.firecharge.use",
+    let (sound, result) = match item.item().name() {
+        "minecraft:flint_and_steel" => ("minecraft:item.flintandsteel.use", UseResult::WoreTool),
+        "minecraft:fire_charge" => ("minecraft:item.firecharge.use", UseResult::Consumed),
         _ => return None,
     };
     let pos = relative(hit.pos, hit.face);
@@ -202,7 +202,7 @@ pub fn ignite(
     }
     level.play_sound(Some(actor.entity_id), pos, sound, 1.0, 1.0);
     level.set_block(pos, fire.unwrap_or(block::FIRE), flags::DEFAULT);
-    Some(UseResult::Ignited)
+    Some(result)
 }
 
 /// A standing portal: the upright rectangle of its blocks.

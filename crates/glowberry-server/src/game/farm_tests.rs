@@ -1,0 +1,526 @@
+//! Replay the farm probe with the normal block hooks and loot tables.
+
+use std::collections::{BTreeMap, HashMap};
+
+use glowberry_anvil::{RuleValue, gamerules::find_rule};
+use glowberry_data::{
+    BlockState, ItemId, block,
+    property::{AGE, DOUBLE_BLOCK_HALF, Direction, FACING, LEVEL, MOISTURE, TallHalf},
+};
+use glowberry_nbt::Compound;
+use glowberry_protocol::{
+    item::ItemStack,
+    packets::{
+        block::{BlockHit, BlockPos, Hand},
+        play::GameMode,
+    },
+};
+
+use super::{
+    Game,
+    entity_chunks::tests::{TestWorld, join_probe, load, open_game},
+    redstone::builder,
+};
+use crate::{
+    block::{BlockWorld, Blocks, Effect, UseResult, flags, use_item_on},
+    block_entity::transfer::Container,
+    loot::{Breaking, block_drops},
+    rng::Rng,
+    world::{World, chunk::ChunkPos},
+};
+
+const P: BlockPos = BlockPos::new(8, 80, 8);
+const TOP: BlockPos = BlockPos::new(8, 81, 8);
+const FEET: [f64; 3] = [8.5, 80.9375, 8.5];
+
+fn farm() -> (TestWorld, Game) {
+    let dir =
+        TestWorld(std::env::temp_dir().join(format!("glowberry-farm-{}", uuid::Uuid::new_v4())));
+    let mut game = open_game(&dir.0);
+    for x in -1..=1 {
+        for z in -1..=1 {
+            load(&mut game, ChunkPos { x, z });
+        }
+    }
+    game.rng = Rng::seeded(43);
+    game.world.rng = Rng::seeded(44);
+    (dir, game)
+}
+
+fn edit(game: &mut Game, pos: BlockPos, state: BlockState) {
+    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    level.set_block(pos, state, flags::DEFAULT);
+    let effects = level.effects;
+    game.apply_effects(effects);
+}
+
+fn tick_soil(game: &mut Game) {
+    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let state = level.block(P);
+    if state.data().takes_random_ticks() {
+        (level.behaviour(state).random_tick)(&mut level, P, state, &mut game.rng);
+    }
+    let effects = level.effects;
+    game.apply_effects(effects);
+}
+
+fn click(level: &mut BlockWorld<'_>, pos: BlockPos, item: &ItemStack) -> UseResult {
+    let mut actor = builder(pos, item);
+    actor.creative = false;
+    use_item_on(
+        level,
+        &actor,
+        item,
+        Hand::Main,
+        BlockHit {
+            pos,
+            face: Direction::Up,
+            cursor: [0.5; 3],
+            inside: false,
+            world_border: false,
+        },
+        &[],
+    )
+}
+
+#[test]
+fn rain_and_random_ticks_grow_a_pitcher_crop_that_breaks_as_one() {
+    let (_dir, mut game) = farm();
+    edit(&mut game, P, block::FARMLAND);
+    edit(&mut game, TOP, block::PITCHER_CROP);
+    game.world.set_weather(0, 1200, true, false);
+    let chunk = ChunkPos::of_block(P);
+    game.random_tick_chunk(chunk, 0);
+    assert_eq!(game.world.block(P), block::FARMLAND);
+    assert_eq!(game.world.block(TOP), block::PITCHER_CROP);
+    game.random_tick_chunk(chunk, 500_000);
+    assert_eq!(game.world.block(P).get(MOISTURE), Some(7));
+    assert_eq!(game.world.block(TOP).get(AGE), Some(4));
+    let tip = BlockPos::new(8, 82, 8);
+    assert_eq!(
+        game.world.block(tip).get(DOUBLE_BLOCK_HALF),
+        Some(TallHalf::Upper)
+    );
+    assert_eq!(game.world.block(tip).get(AGE), Some(4));
+    edit(&mut game, P, block::DIRT);
+    assert_eq!(game.world.block(TOP), block::AIR);
+    assert_eq!(game.world.block(tip), block::AIR);
+    let drops = game
+        .entities
+        .items_in(&crate::block::bounding_box([8.5, 81.0, 8.5], 2.0));
+    assert_eq!(drops.len(), 1);
+    assert_eq!(
+        game.entities.item(drops[0]).stack.item().name(),
+        "minecraft:pitcher_plant"
+    );
+}
+
+#[test]
+fn falling_player_and_pig_trample_planted_soil() {
+    let (_dir, mut game) = farm();
+    edit(&mut game, P, block::FARMLAND);
+    edit(&mut game, TOP, block::WHEAT);
+    join_probe(&mut game, FEET);
+    game.players[0].game_mode = GameMode::Survival;
+    game.players[0].on_ground = true;
+    game.moved(0, [8.5, 83.0, 8.5], false);
+    assert_eq!(game.world.block(P), block::DIRT);
+    assert_eq!(game.world.block(TOP), block::AIR);
+
+    edit(&mut game, P, block::FARMLAND);
+    edit(&mut game, TOP, block::CARROTS);
+    game.summon(
+        "minecraft:pig",
+        [8.5, 83.0, 8.5],
+        Compound::new().with("NoAI", true),
+    )
+    .unwrap();
+    for _ in 0..20 {
+        game.tick_entities();
+    }
+    assert_eq!(game.world.block(P), block::DIRT);
+    assert_eq!(game.world.block(TOP), block::AIR);
+}
+
+#[test]
+fn compost_layers_follow_the_stack_component() {
+    use glowberry_protocol::item::{ComponentPatch, ComponentType};
+
+    let (_dir, mut game) = farm();
+    edit(&mut game, P, block::COMPOSTER);
+    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let key = "minecraft:compostable";
+    let removed =
+        ComponentPatch::from_changes([(ComponentType::from_name(key).unwrap(), None)]).unwrap();
+    let cake = ItemStack::new(ItemId::from_name("cake").unwrap(), 1, removed);
+    click(&mut level, P, &cake);
+    assert_eq!(level.block(P), block::COMPOSTER);
+
+    for (component, expected) in [
+        (Compound::new().with("layers", 3), 3),
+        (
+            Compound::new().with("layers", "minecraft:compostable/always_add_one"),
+            4,
+        ),
+    ] {
+        let stack = ItemStack::from_nbt(
+            &Compound::new()
+                .with("id", "minecraft:stick")
+                .with("count", 1)
+                .with("components", Compound::new().with(key, component)),
+        )
+        .unwrap();
+        assert_eq!(click(&mut level, P, &stack), UseResult::Done);
+        assert_eq!(level.block(P).get(LEVEL), Some(expected));
+    }
+}
+
+#[test]
+fn composter_only_takes_from_above_and_waits_for_room_below() {
+    let (_dir, mut game) = farm();
+    let side = BlockPos::new(7, 80, 8);
+    let below = BlockPos::new(8, 79, 8);
+    edit(&mut game, P, block::COMPOSTER.with(LEVEL, 6).unwrap());
+    for (pos, face) in [
+        (side, Direction::East),
+        (TOP, Direction::Down),
+        (below, Direction::Down),
+    ] {
+        edit(&mut game, pos, block::HOPPER.with(FACING, face).unwrap());
+    }
+    let cake = ItemStack::new(ItemId::from_name("cake").unwrap(), 1, None);
+    let stone = ItemStack::new(ItemId::from_name("stone").unwrap(), 64, None);
+    let input = Container::hopper(TOP);
+    let output = Container::hopper(below);
+    Container::hopper(side).set(&mut game.world, 0, cake.clone());
+    input.set(&mut game.world, 0, stone.clone());
+    input.set(&mut game.world, 1, cake.clone());
+    for slot in 0..5 {
+        output.set(&mut game.world, slot, stone.clone());
+    }
+    for tick in 0..=21 {
+        if tick == 21 {
+            output.set(&mut game.world, 0, ItemStack::EMPTY);
+        }
+        game.world.tick();
+        game.run_scheduled_ticks();
+        game.tick_block_entities();
+        let level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+        let bin = level.block(P);
+        let expected = match tick {
+            0..20 => 7,
+            20 => 8,
+            _ => 0,
+        };
+        assert_eq!(bin.get(LEVEL), Some(expected), "tick {tick}");
+        assert_eq!(
+            (level.behaviour(bin).comparator_output)(&level, P, bin),
+            expected
+        );
+    }
+    assert!(crate::inventory::same_stack(
+        Container::hopper(side).get(&game.world, 0),
+        &cake
+    ));
+    assert!(crate::inventory::same_stack(
+        input.get(&game.world, 0),
+        &stone
+    ));
+    assert!(input.get(&game.world, 1).is_empty());
+    let result = output.get(&game.world, 0);
+    assert_eq!(
+        (result.item().name(), result.count()),
+        ("minecraft:bone_meal", 1)
+    );
+    assert!(game.world.block_entity(P).is_none());
+}
+
+fn state(id: &str) -> BlockState {
+    BlockState(id.parse().unwrap())
+}
+
+// Keep the measured light constant between samples, even when the crop
+// changes height. The level supplies its usual random source for item use.
+struct Plot<'a> {
+    world: &'a mut World,
+    light: u8,
+    cells: HashMap<BlockPos, BlockState>,
+}
+
+impl Blocks for Plot<'_> {
+    fn block(&self, pos: BlockPos) -> BlockState {
+        self.cells.get(&pos).copied().unwrap_or(block::AIR)
+    }
+
+    fn brightness(&self, _: BlockPos) -> u8 {
+        self.light
+    }
+
+    fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState> {
+        Some(self.cells.insert(pos, state).unwrap_or(block::AIR))
+    }
+
+    fn world_mut(&mut self) -> Option<&mut World> {
+        Some(self.world)
+    }
+}
+
+fn compare(expected: u32, actual: u32, n: u32, case: &str) {
+    // Two independent samples. Require exact deterministic outcomes and
+    // allow about five standard errors for rates and mean drop counts.
+    let tolerance = if expected > n {
+        // The largest harvest bonus is three independent rolls.
+        (5.0 * (1.5 * f64::from(n)).sqrt()).ceil() as u32
+    } else {
+        let p = f64::from(expected) / f64::from(n);
+        (5.0 * (2.0 * f64::from(n) * p * (1.0 - p)).sqrt()).ceil() as u32
+    };
+    assert!(
+        expected.abs_diff(actual) <= tolerance,
+        "{case}: vanilla {expected}, Glowberry {actual} of {n}"
+    );
+}
+
+fn histogram(fields: &[&str], n: u32, mut actual: BTreeMap<String, u32>, case: &str) {
+    for field in fields {
+        let (key, count) = field.split_once('=').unwrap();
+        compare(
+            count.parse().unwrap(),
+            actual
+                .remove(key)
+                .unwrap_or_else(|| panic!("{case}: missing {key}")),
+            n,
+            case,
+        );
+    }
+    assert!(actual.is_empty(), "{case}: unexpected {actual:?}");
+}
+
+fn growth(game: &mut Game, f: &[&str], case: &str) {
+    let plant = state(f[1]);
+    let top = state(f[2]);
+    let soil = block::FARMLAND
+        .with(MOISTURE, f[3].parse().unwrap())
+        .unwrap();
+    let mut plot = Plot {
+        world: &mut game.world,
+        light: f[6].parse().unwrap(),
+        cells: HashMap::new(),
+    };
+    for x in -1..=1 {
+        for z in -1..=1 {
+            let cell = BlockPos::new(P.x + x, P.y, P.z + z);
+            let alone = f[4] == "single" && cell != P;
+            plot.set_block(
+                BlockPos::new(cell.x, P.y - 1, cell.z),
+                if alone { block::DIRT } else { soil },
+            );
+            let neighbour = match f[4] {
+                "row" if z == 0 => plant,
+                "corner" if x == 0 || z == 0 => plant,
+                "diagonal" if x == 1 && z == 1 => plant,
+                "mixed" if x == 1 && z == 1 => block::CARROTS,
+                _ => block::AIR,
+            };
+            plot.set_block(cell, neighbour);
+        }
+    }
+    let at = if f[5] == "true" { TOP } else { P };
+    let meal = ItemStack::new(ItemId::from_name("bone_meal").unwrap(), 1, None);
+    let mut level = BlockWorld::new(&mut plot, &game.rules, &mut game.changes);
+    let n = f[8].parse().unwrap();
+    let mut counts = BTreeMap::new();
+    for i in 0..n {
+        level.blocks_mut().set_block(P, plant);
+        level.blocks_mut().set_block(TOP, top);
+        if i == 0 {
+            assert_eq!(
+                (level.behaviour(plant).supported)(&level, P, plant),
+                f[7] == "true",
+                "{case}"
+            );
+        }
+        let crop = level.block(at);
+        let cost = if f[0] == "meal" {
+            u8::from(click(&mut level, at, &meal) == UseResult::Consumed)
+        } else {
+            if crop.data().takes_random_ticks() {
+                (level.behaviour(crop).random_tick)(&mut level, at, crop, &mut game.rng);
+            }
+            0
+        };
+        let key = format!("{},{},{}", level.block(P).id(), level.block(TOP).id(), cost);
+        *counts.entry(key).or_default() += 1;
+        level.effects.clear();
+    }
+    println!("{case} -> {counts:?}");
+    histogram(&f[9..], n, counts, case);
+}
+
+fn loot(game: &mut Game, f: &[&str], case: &str) {
+    let plant = state(f[1]);
+    let context = Breaking {
+        state: plant,
+        pos: P,
+        tool: &ItemStack::EMPTY,
+        breaker: true,
+        luck: 0.0,
+        explosion_radius: None,
+        block_at: &|_| plant,
+    };
+    let n = f[2].parse().unwrap();
+    let mut counts = BTreeMap::new();
+    for _ in 0..n {
+        for stack in block_drops(&context, &mut game.rng) {
+            *counts.entry(stack.item().name().to_owned()).or_default() += stack.count() as u32;
+        }
+    }
+    println!("{case} -> {counts:?}");
+    histogram(&f[3..], n, counts, case);
+}
+
+fn fall(game: &mut Game, f: &[&str], case: &str) {
+    let grief = f[2].parse().unwrap();
+    game.world
+        .set_game_rule(find_rule("mob_griefing").unwrap(), RuleValue::Bool(grief));
+    let distance = f[3].parse().unwrap();
+    let n = f[4].parse().unwrap();
+    let bounds = match f[1] {
+        "minecraft:player" => crate::block::bounding_box(FEET, 1.8),
+        "minecraft:item" => {
+            // Items move without dispatching a living entity landing.
+            edit(game, P, block::FARMLAND);
+            game.spawn_item(
+                [8.5, FEET[1] + distance, 8.5],
+                [0.0; 3],
+                ItemStack::new(ItemId::from_name("wheat").unwrap(), 1, None),
+                10,
+                None,
+            );
+            for _ in 0..15 {
+                game.tick_entities();
+            }
+            assert_eq!(game.world.block(P), block::FARMLAND);
+            assert_eq!(f[5], "0");
+            return;
+        }
+        mob => {
+            let ty = crate::entity::mob::MobRegistry::vanilla()
+                .get(glowberry_data::EntityTypeId::from_name(mob).unwrap())
+                .unwrap();
+            crate::entity::mob::Mob::new(ty, 1, FEET).bbox()
+        }
+    };
+    let mut changed = 0;
+    for _ in 0..n {
+        game.world.set_block(P, block::FARMLAND);
+        game.land_on_block(bounds, distance, f[1] == "minecraft:player");
+        changed += u32::from(game.world.block(P) == block::DIRT);
+    }
+    println!("{case} -> {changed}");
+    compare(f[5].parse().unwrap(), changed, n, case);
+}
+
+fn fill(game: &mut Game, f: &[&str], case: &str) {
+    let item = ItemStack::new(ItemId::from_name(f[1]).unwrap(), 1, None);
+    let bin = block::COMPOSTER.with(LEVEL, f[2].parse().unwrap()).unwrap();
+    let n = f[3].parse().unwrap();
+    let mut used = 0;
+    let mut changed = 0;
+    let mut actor = builder(P, &item);
+    actor.creative = false;
+    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    for _ in 0..n {
+        level.blocks_mut().set_block(P, bin);
+        (level.behaviour(bin).interact_item)(&mut level, P, bin, &actor, Hand::Main, &item);
+        changed += u32::from(level.block(P) != bin);
+        used += u32::from(
+            level
+                .effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::ChangeHeldItem { .. })),
+        );
+        level.effects.clear();
+    }
+    println!("{case} -> {used} {changed}");
+    compare(f[4].parse().unwrap(), used, n, case);
+    compare(f[5].parse().unwrap(), changed, n, case);
+}
+
+fn ready(game: &mut Game, f: &[&str]) {
+    edit(game, P, block::COMPOSTER.with(LEVEL, 6).unwrap());
+    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    click(
+        &mut level,
+        P,
+        &ItemStack::new(ItemId::from_name("cake").unwrap(), 1, None),
+    );
+    let effects = level.effects;
+    game.apply_effects(effects);
+    for (tick, id) in f[1..f.len() - 2].iter().enumerate() {
+        if tick != 0 {
+            game.world.tick();
+            game.run_scheduled_ticks();
+        }
+        assert_eq!(game.world.block(P), state(id), "tick {tick}");
+    }
+    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    click(&mut level, P, &ItemStack::EMPTY);
+    assert_eq!(level.block(P), state(f[f.len() - 2]));
+    let count: i32 = level
+        .effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::DropItem { stack, .. } if stack.item().name() == "minecraft:bone_meal" => {
+                Some(stack.count())
+            }
+            _ => None,
+        })
+        .sum();
+    assert_eq!(count, f.last().unwrap().parse::<i32>().unwrap());
+}
+
+#[test]
+fn matches_vanilla_farm_trace() {
+    let Some(path) = std::env::var_os("GLOWBERRY_FARM_TRACE") else {
+        return;
+    };
+    let (_dir, mut game) = farm();
+    let trace = std::fs::read_to_string(path).unwrap();
+    for case in trace.lines() {
+        let f: Vec<_> = case.split_whitespace().collect();
+        match f[0] {
+            "dry" => {
+                edit(&mut game, TOP, block::AIR);
+                edit(&mut game, P, block::FARMLAND.with(MOISTURE, 7).unwrap());
+                edit(&mut game, TOP, state(f[1]));
+                assert_eq!(game.world.block(P), state(f[2]));
+                game.world.tick();
+                game.run_scheduled_ticks();
+                for (i, id) in f[3..].iter().enumerate() {
+                    if i != 0 {
+                        tick_soil(&mut game);
+                    }
+                    assert_eq!(game.world.block(P), state(id), "{case} tick {i}");
+                }
+                edit(&mut game, TOP, block::AIR);
+            }
+            "water" => {
+                let offset = |i: usize| f[i].parse::<i32>().unwrap();
+                let at = BlockPos::new(P.x + offset(1), P.y + offset(2), P.z + offset(3));
+                edit(&mut game, P, block::FARMLAND);
+                game.world.set_block(at, state(f[4]));
+                tick_soil(&mut game);
+                assert_eq!(game.world.block(P), state(f[5]), "{case}");
+                game.world.set_block(at, block::AIR);
+            }
+            "fall" => fall(&mut game, &f, case),
+            "tick" | "meal" => growth(&mut game, &f, case),
+            "loot" => loot(&mut game, &f, case),
+            "fill" => fill(&mut game, &f, case),
+            "ready" => ready(&mut game, &f),
+            _ => panic!("unknown case {case}"),
+        }
+    }
+    assert!(trace.lines().count() > 200, "incomplete farm trace");
+}

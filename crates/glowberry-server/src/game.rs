@@ -76,6 +76,8 @@ mod entity_chunks;
 mod explosion;
 mod eyes;
 mod falling_blocks;
+#[cfg(test)]
+mod farm_tests;
 mod fireballs;
 mod food;
 mod furnaces;
@@ -1979,8 +1981,7 @@ impl Game {
         let mut shulker = None;
         let mut consumed = false;
         let mut pass = false;
-        let flint = item.item().name() == "minecraft:flint_and_steel";
-        let mut ignited = false;
+        let mut wore_tool = false;
         if can_use && !handled {
             let obstacles: Vec<Aabb> = players.iter().map(Player::hitbox).collect();
             let mut level = BlockWorld::new(world, rules, changes);
@@ -1995,7 +1996,7 @@ impl Game {
             }
             consumed = result == UseResult::Consumed;
             pass = result == UseResult::Ignored;
-            ignited = result == UseResult::Ignited;
+            wore_tool = result == UseResult::WoreTool;
             if powder_bucket && placed {
                 let at = if level.block(pos) != old {
                     pos
@@ -2032,13 +2033,8 @@ impl Game {
                 state: world.block(pos),
             });
         }
-        if ignited {
-            let off_hand = packet.hand == Hand::Off;
-            if flint {
-                self.damage_held_item(index, off_hand, 1);
-            } else if self.players[index].game_mode != GameMode::Creative {
-                self.players[index].inventory.consume(off_hand, 1);
-            }
+        if wore_tool {
+            self.damage_held_item(index, packet.hand == Hand::Off, 1);
         }
         if consumed {
             self.players[index]
@@ -2569,6 +2565,7 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
             Effect::ScheduleTick { .. }
             | Effect::ScheduleFluid { .. }
             | Effect::Drops { .. }
+            | Effect::DropItem { .. }
             | Effect::FallingBlock { .. }
             | Effect::PrimeTnt { .. }
             | Effect::Dispense { .. }

@@ -3,7 +3,7 @@ use glowberry_protocol::packets::block::BlockPos;
 
 use super::Game;
 use crate::{
-    block::{DirectionExt, relative},
+    block::{BlockWorld, DirectionExt, relative},
     block_entity::transfer::{Container, HOPPER_DELAY, HopperContents, hopper_facing},
     entity::{Slot, physics::is_full_block},
     world::HopperTick,
@@ -117,7 +117,7 @@ impl Game {
         };
         let face = facing.opposite();
         target.unpack(&mut self.world);
-        if target.full(&self.world, face) {
+        if target.rules.push_one.is_none() && target.full(&self.world, face) {
             return false;
         }
         for &slot in hopper.slots(Direction::Up) {
@@ -127,12 +127,21 @@ impl Game {
             }
             let one = stack.with_count(1);
             let rest = stack.with_count(stack.count() - 1);
-            if target.insert(&mut self.world, face, &one, Some(last_tick)) == 1 {
-                hopper.set(&mut self.world, slot, rest);
+            if let Some(push) = target.rules.push_one {
+                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                if !push(&mut level, relative(pos, facing), face, &one) {
+                    continue;
+                }
+                let effects = level.effects;
+                self.apply_effects(effects);
+            } else if target.insert(&mut self.world, face, &one, Some(last_tick)) == 1 {
                 target.changed(&mut self.world);
-                self.notify_container_changes();
-                return true;
+            } else {
+                continue;
             }
+            hopper.set(&mut self.world, slot, rest);
+            self.notify_container_changes();
+            return true;
         }
         false
     }
@@ -140,6 +149,13 @@ impl Game {
     fn pull_hopper(&mut self, pos: BlockPos, hopper: Container, cover: BlockState) -> bool {
         let above = relative(pos, Direction::Up);
         if let Some(source) = Container::at_state(&self.world, &self.rules, above, cover) {
+            if let Some(pull) = source.rules.pull_below {
+                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                let success = pull(&mut level, above, hopper);
+                let effects = level.effects;
+                self.apply_effects(effects);
+                return success;
+            }
             source.unpack(&mut self.world);
             for &slot in source.slots(Direction::Down) {
                 let stack = source.get(&self.world, slot);
