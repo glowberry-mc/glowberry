@@ -236,6 +236,57 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
             Component::Other(registry_selection(tag, "minecraft:banner_pattern")?)
         }
         "dye" => Component::Other(ComponentValue::VarInt(super::dye_id(tag.as_str()?)?)),
+        "base_color" => Component::Other(ComponentValue::VarInt(super::dye_id(tag.as_str()?)?)),
+        "bundle_contents" => Component::Other(ComponentValue::List(
+            tag.as_list()?.iter().map(template).collect::<Option<_>>()?,
+        )),
+        "pot_decorations" => {
+            let pot = tag.as_compound()?;
+            Component::Other(ComponentValue::Record(
+                ["back", "left", "right", "front"]
+                    .into_iter()
+                    .map(|side| optional(pot, side, template))
+                    .collect::<Option<_>>()?,
+            ))
+        }
+        "firework_explosion" => Component::Other(explosion(tag)?),
+        "fireworks" => {
+            use ComponentValue as V;
+            let rocket = tag.as_compound()?;
+            let effects = rocket
+                .list("explosions")
+                .unwrap_or_default()
+                .iter()
+                .map(explosion)
+                .collect::<Option<_>>()?;
+            Component::Other(V::Record(
+                [
+                    V::VarInt(i32::from(
+                        rocket.byte("flight_duration").unwrap_or_default() as u8,
+                    )),
+                    V::List(effects),
+                ]
+                .into(),
+            ))
+        }
+        "suspicious_stew_effects" => {
+            use ComponentValue as V;
+            let effects = tag
+                .as_list()?
+                .iter()
+                .map(|entry| {
+                    let effect = entry.as_compound()?;
+                    Some(V::Record(
+                        [
+                            V::VarInt(registry_id("minecraft:mob_effect", effect.str("id")?)?),
+                            V::VarInt(effect.int("duration").unwrap_or(160)),
+                        ]
+                        .into(),
+                    ))
+                })
+                .collect::<Option<_>>()?;
+            Component::Other(V::List(effects))
+        }
         "banner_patterns" => Component::Other(banner_patterns(tag.as_list()?)?),
         "potion_contents" => Component::Other(potion(tag.as_compound()?)?),
         "consumable" => Component::Other(consumable(tag.as_compound()?)?),
@@ -255,6 +306,39 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
         }
         _ => return None,
     })
+}
+
+fn template(tag: &Tag) -> Option<ComponentValue> {
+    ItemStack::from_nbt(tag.as_compound()?)
+        .ok()
+        .map(ComponentValue::Stack)
+}
+
+fn explosion(tag: &Tag) -> Option<ComponentValue> {
+    use ComponentValue as V;
+    let saved = tag.as_compound()?;
+    let colours = |key| {
+        let values = saved
+            .list(key)
+            .unwrap_or_default()
+            .iter()
+            .map(|v| v.as_int().map(V::Int))
+            .collect::<Option<_>>()?;
+        Some(V::List(values))
+    };
+    Some(V::Record(
+        [
+            enum_value(
+                saved.str("shape")?,
+                &["small_ball", "large_ball", "star", "creeper", "burst"],
+            )?,
+            colours("colors")?,
+            colours("fade_colors")?,
+            V::Bool(saved.bool("has_trail").unwrap_or(false)),
+            V::Bool(saved.bool("has_twinkle").unwrap_or(false)),
+        ]
+        .into(),
+    ))
 }
 
 fn banner_patterns(layers: &[Tag]) -> Option<ComponentValue> {

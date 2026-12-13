@@ -14,6 +14,7 @@ mod container;
 #[cfg(not(target_arch = "wasm32"))]
 mod content;
 mod crafting;
+mod dyes;
 mod effects;
 mod enchantments;
 mod entity;

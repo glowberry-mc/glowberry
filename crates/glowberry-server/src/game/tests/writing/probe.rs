@@ -309,7 +309,11 @@ fn writing_matches_vanilla() {
             break;
         }
         check_stack(&result, sample[0], sample[1]);
-        crafting::consume_grid(&mut grid, &mut |_| panic!("unexpected remainder"));
+        crafting::consume_grid(
+            &mut grid,
+            game.players[0].inventory.recipe_book_mut(),
+            &mut |_| panic!("unexpected remainder"),
+        );
         assert!(grid[1..].iter().all(ItemStack::is_empty));
         assert_eq!(grid[0].count(), 1);
         original = result.with_count(1);

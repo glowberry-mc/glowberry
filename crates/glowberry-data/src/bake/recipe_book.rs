@@ -112,7 +112,6 @@ pub(super) fn bake(
         recipe_display: registry("minecraft:recipe_display"),
         category: registry("minecraft:recipe_book_category"),
         component: registry("minecraft:data_component_type"),
-        mob_effect: registry("minecraft:mob_effect"),
         trim_pattern: &trim_patterns,
         read: &read,
     };
@@ -139,7 +138,8 @@ pub(super) fn bake(
             .pattern
             .iter()
             .map(|cell| IngredientRecord::encode(out, cell.as_ref()))
-            .collect();
+            .collect::<Option<_>>()
+            .ok_or_else(|| Error::new(format!("invalid ingredients in recipe {id}")))?;
         let (width, height) = recipe.shape.unwrap_or((0, 0));
         let display_count =
             u8::try_from(recipe.displays.len()).expect("recipe display count fits in u8");
@@ -192,10 +192,8 @@ fn unlock_triggers(
     ids: &Ids<'_>,
 ) -> Result<Unlocks, Error> {
     let index_of = |id: &str| {
-        let index = recipes
-            .binary_search_by(|r| r.id.as_str().cmp(id))
-            .unwrap_or_else(|_| panic!("advancement rewards unknown recipe {id}"));
-        u16::try_from(index).expect("recipe indices fit in u16")
+        let index = recipes.binary_search_by(|r| r.id.as_str().cmp(id)).ok()?;
+        Some(u16::try_from(index).expect("recipe indices fit in u16"))
     };
     let mut by_item = vec![Vec::new(); ids.items.len()];
     let mut on_tick = Vec::new();
@@ -216,7 +214,10 @@ fn unlock_triggers(
         );
         assert_eq!(requirements[0].as_array().unwrap().len(), criteria.len());
         for reward in rewards {
-            let recipe = index_of(reward.as_str().unwrap());
+            // A pack can replace a learnable recipe with a special one.
+            let Some(recipe) = index_of(reward.as_str().unwrap()) else {
+                continue;
+            };
             for criterion in criteria.values() {
                 let conditions = &criterion["conditions"];
                 match criterion["trigger"].as_str().unwrap() {

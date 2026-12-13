@@ -25,6 +25,7 @@ pub enum CookingKind {
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct CraftingRoot {
     pub recipes: Span<CraftingRecipe>,
+    pub patches: Span<Span<u8>>,
     pub by_slots: [Span<u16>; 9],
 }
 
@@ -37,14 +38,51 @@ pub struct CraftingRecipe {
     pub count: u8,
     pub(crate) kind: u8,
     pub(crate) width: u8,
-    pub(crate) height: u8,
-    _padding: [u8; 2],
+    pub(crate) add_material_count: u8,
+    pub(crate) patch: u16,
 }
 
-impl CraftingRecipe {
-    pub(crate) const SHAPED: u8 = 0;
-    pub(crate) const SHAPELESS: u8 = 1;
-    pub(crate) const TRANSMUTE: u8 = 2;
+/// A serializer selects behaviour, never a particular recipe id or namespace.
+/// Definitions from packs and compiled mods use this same table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bytemuck::Contiguous)]
+#[repr(u8)]
+pub enum CraftingKind {
+    Shaped,
+    Shapeless,
+    Transmute,
+    Dye,
+    Imbue,
+    Pot,
+    Banner,
+    Shield,
+    Book,
+    Extend,
+    Repair,
+    Star,
+    Fade,
+    Rocket,
+}
+
+impl CraftingKind {
+    pub fn lookup(serializer: &str) -> Option<Self> {
+        Some(match serializer {
+            "minecraft:crafting_shaped" => Self::Shaped,
+            "minecraft:crafting_shapeless" => Self::Shapeless,
+            "minecraft:crafting_transmute" => Self::Transmute,
+            "minecraft:crafting_dye" => Self::Dye,
+            "minecraft:crafting_imbue" => Self::Imbue,
+            "minecraft:crafting_decorated_pot" => Self::Pot,
+            "minecraft:crafting_special_bannerduplicate" => Self::Banner,
+            "minecraft:crafting_special_shielddecoration" => Self::Shield,
+            "minecraft:crafting_special_bookcloning" => Self::Book,
+            "minecraft:crafting_special_mapextending" => Self::Extend,
+            "minecraft:crafting_special_repairitem" => Self::Repair,
+            "minecraft:crafting_special_firework_star" => Self::Star,
+            "minecraft:crafting_special_firework_star_fade" => Self::Fade,
+            "minecraft:crafting_special_firework_rocket" => Self::Rocket,
+            _ => return None,
+        })
+    }
 }
 
 #[repr(C)]
@@ -62,33 +100,33 @@ impl IngredientRecord {
     const ITEMS: u8 = 2;
     const TAG: u8 = 3;
 
-    pub fn encode(out: &mut Writer, value: Option<&Value>) -> Self {
+    pub fn encode(out: &mut Writer, value: Option<&Value>) -> Option<Self> {
+        let item = |name: &str| ItemId::from_name(name).filter(|id| id.0 != 0);
         let mut raw = Self::zeroed();
         raw.kind = match value {
             None => Self::EMPTY,
             Some(Value::String(name)) => {
                 if let Some(name) = name.strip_prefix('#') {
-                    let tag = TagKey::lookup("minecraft:item", &ns(name))
-                        .unwrap_or_else(|| panic!("unknown recipe item tag {name}"));
+                    let tag = TagKey::lookup("minecraft:item", &ns(name))?;
                     raw.id = tag.index;
                     raw.registry = tag.registry;
                     Self::TAG
                 } else {
-                    raw.id = item_id(name).0;
+                    raw.id = item(name)?.0;
                     Self::ITEM
                 }
             }
-            Some(Value::Array(entries)) => {
+            Some(Value::Array(entries)) if !entries.is_empty() => {
                 let items: Vec<_> = entries
                     .iter()
-                    .map(|v| item_id(v.as_str().unwrap()))
-                    .collect();
+                    .map(|v| item(v.as_str()?))
+                    .collect::<Option<_>>()?;
                 raw.items = out.slice(&items);
                 Self::ITEMS
             }
-            Some(other) => panic!("unexpected ingredient JSON: {other}"),
+            Some(_) => return None,
         };
-        raw
+        Some(raw)
     }
 
     pub fn decode(self, image: &'static Image) -> Ingredient {
@@ -120,67 +158,172 @@ fn result_item_and_count(doc: &Value) -> Option<(ItemId, u8)> {
     Some((item, count))
 }
 
+/// Both the display list and the matching index expand this range.
+pub(super) fn materials(doc: &Value) -> Option<(u8, u8)> {
+    let number = |n: &Value| u8::try_from(n.as_u64()?).ok();
+    let range = match &doc["material_count"] {
+        Value::Null => (1, 1),
+        n @ Value::Number(_) => (number(n)?, number(n)?),
+        Value::Object(bounds) => (
+            bounds.get("min").map_or(Some(1), number)?,
+            bounds.get("max").map_or(Some(8), number)?,
+        ),
+        _ => return None,
+    };
+    (1 <= range.0 && range.0 <= range.1 && range.1 <= 8).then_some(range)
+}
+
 #[cold]
 pub(super) fn crafting(files: &RecipeFiles, out: &mut Writer) -> Result<CraftingRoot, Error> {
+    use CraftingKind::*;
     let mut recipes = Vec::new();
+    let mut patches = Vec::new();
     let mut by_slots: [Vec<u16>; 9] = std::array::from_fn(|_| Vec::new());
     for (id, doc) in files {
-        let (kind, width, height, pattern) = match doc["type"].as_str() {
-            Some("minecraft:crafting_shaped") => {
-                let (width, height, cells) = shaped_pattern(doc);
-                let pattern: Vec<_> = cells
-                    .iter()
-                    .map(|cell| IngredientRecord::encode(out, cell.as_ref()))
-                    .collect();
-                (CraftingRecipe::SHAPED, width, height, pattern)
-            }
-            Some("minecraft:crafting_shapeless") => {
-                let pattern = doc["ingredients"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|ing| IngredientRecord::encode(out, Some(ing)))
-                    .collect();
-                (CraftingRecipe::SHAPELESS, 0, 0, pattern)
-            }
-            Some("minecraft:crafting_transmute") => {
-                let pattern = [&doc["input"], &doc["material"]]
-                    .into_iter()
-                    .map(|ing| IngredientRecord::encode(out, Some(ing)))
-                    .collect();
-                (CraftingRecipe::TRANSMUTE, 0, 0, pattern)
-            }
-            _ => continue,
-        };
-        let slots = pattern.iter().filter(|cell| !cell.is_empty()).count();
-        if !(1..=by_slots.len()).contains(&slots) {
-            return Err(Error::new(format!(
-                "recipe {id} fills {slots} crafting cells, expected 1 to 9"
-            )));
-        }
-        let Some((result, count)) = result_item_and_count(doc) else {
+        let Some(kind) = doc["type"].as_str().and_then(CraftingKind::lookup) else {
             continue;
         };
-        let (Ok(width), Ok(height)) = (u8::try_from(width), u8::try_from(height)) else {
-            return Err(Error::new(format!(
-                "recipe {id} has a pattern that is too large"
-            )));
+        let invalid = || Error::new(format!("invalid {kind:?} recipe {id}"));
+        let mut pattern = Vec::new();
+        let mut width = 0;
+        let mut height = 0;
+        let mut field = |key: &str| -> Result<(), Error> {
+            let ingredient = doc.get(key).ok_or_else(invalid)?;
+            pattern.push(IngredientRecord::encode(out, Some(ingredient)).ok_or_else(invalid)?);
+            Ok(())
         };
-        by_slots[slots - 1]
-            .push(u16::try_from(recipes.len()).expect("crafting indices fit in u16"));
+        let (min, max) = match kind {
+            Shaped => {
+                let (w, h, cells) = shaped_pattern(doc).ok_or_else(invalid)?;
+                width = u8::try_from(w).map_err(|_| invalid())?;
+                height = u8::try_from(h).map_err(|_| invalid())?;
+                pattern = cells
+                    .iter()
+                    .map(|v| IngredientRecord::encode(out, v.as_ref()))
+                    .collect::<Option<_>>()
+                    .ok_or_else(invalid)?;
+                let slots = pattern.iter().filter(|cell| !cell.is_empty()).count();
+                (slots, slots)
+            }
+            Shapeless => {
+                pattern = doc["ingredients"]
+                    .as_array()
+                    .ok_or_else(invalid)?
+                    .iter()
+                    .map(|ing| IngredientRecord::encode(out, Some(ing)))
+                    .collect::<Option<_>>()
+                    .ok_or_else(invalid)?;
+                (pattern.len(), pattern.len())
+            }
+            Transmute => {
+                field("input")?;
+                field("material")?;
+                let (min, max) = materials(doc).ok_or_else(invalid)?;
+                (usize::from(min) + 1, usize::from(max) + 1)
+            }
+            Dye | Fade => {
+                field("target")?;
+                field("dye")?;
+                (2, 9)
+            }
+            Imbue | Extend => {
+                field(if kind == Imbue { "source" } else { "map" })?;
+                field("material")?;
+                (9, 9)
+            }
+            Pot => {
+                for key in ["back", "left", "right", "front"] {
+                    field(key)?;
+                }
+                (4, 4)
+            }
+            Banner => {
+                field("banner")?;
+                (2, 2)
+            }
+            Shield => {
+                field("target")?;
+                field("banner")?;
+                (2, 2)
+            }
+            Book => {
+                field("source")?;
+                field("material")?;
+                (2, 9)
+            }
+            Repair => (2, 2),
+            Star => {
+                for key in ["fuel", "dye", "trail", "twinkle"] {
+                    field(key)?;
+                }
+                for key in ["small_ball", "large_ball", "star", "creeper", "burst"] {
+                    pattern.push(
+                        IngredientRecord::encode(out, doc["shapes"].get(key))
+                            .ok_or_else(invalid)?,
+                    );
+                }
+                (2, 9)
+            }
+            Rocket => {
+                for key in ["shell", "fuel", "star"] {
+                    field(key)?;
+                }
+                (2, 9)
+            }
+        };
+        if !(1..=by_slots.len()).contains(&min) {
+            return Err(Error::new(format!(
+                "recipe {id} fills {min} crafting cells, expected 1 to 9"
+            )));
+        }
+        if width > 3 || height > 3 {
+            return Err(invalid());
+        }
+        let result = &doc["result"];
+        // Air is never a recipe result. Zero means inherit the source item.
+        let item = match result.as_str().or_else(|| result["id"].as_str()) {
+            Some(name) => ItemId::from_name(name)
+                .filter(|id| id.0 != 0)
+                .ok_or_else(invalid)?,
+            None if matches!(kind, Transmute | Extend | Repair) => ItemId(0),
+            None => return Err(invalid()),
+        };
+        let count = result
+            .get("count")
+            .map_or(Some(1), Value::as_u64)
+            .filter(|c| (1..=99).contains(c))
+            .ok_or_else(invalid)? as u8;
+        let mut patch = 0;
+        if let Some(components) = result.get("components") {
+            let mut bytes = Vec::new();
+            super::book::patch(&mut bytes, components).ok_or_else(invalid)?;
+            patches.push(out.slice(&bytes));
+            patch = u16::try_from(patches.len()).map_err(|_| invalid())?;
+        }
+        let add_count = kind == Transmute
+            && doc["add_material_count_to_result"]
+                .as_bool()
+                .unwrap_or(false);
+        if add_count && usize::from(count) + max - 1 > 99 {
+            return Err(invalid());
+        }
+        for group in &mut by_slots[min - 1..max] {
+            group.push(u16::try_from(recipes.len()).map_err(|_| invalid())?);
+        }
         recipes.push(CraftingRecipe {
             id: out.str(id),
             pattern: out.slice(&pattern),
-            result,
+            result: item,
             count,
-            kind,
+            kind: kind as u8,
             width,
-            height,
-            _padding: [0; 2],
+            add_material_count: u8::from(add_count),
+            patch,
         });
     }
     Ok(CraftingRoot {
         recipes: out.slice(&recipes),
+        patches: out.slice(&patches),
         by_slots: by_slots.each_ref().map(|list| out.slice(list)),
     })
 }
@@ -239,7 +382,8 @@ pub(super) fn cooking(
         recipes.push(CookingRecipe {
             id: out.str(id),
             kind: kind as u8,
-            ingredient: IngredientRecord::encode(out, Some(&doc["ingredient"])),
+            ingredient: IngredientRecord::encode(out, Some(&doc["ingredient"]))
+                .ok_or_else(|| Error::new(format!("invalid cooking ingredient in {id}")))?,
             result,
             count,
             ticks: i32::try_from(doc["cookingtime"].as_u64().unwrap_or(200)).unwrap(),

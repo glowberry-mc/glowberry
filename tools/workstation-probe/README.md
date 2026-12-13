@@ -7,6 +7,7 @@ a fresh directory and point the Rust comparison at the resulting file.
 probe=$(mktemp -d)
 tools/run-java.sh tools/workstation-probe/WorkstationProbe.java "$probe"
 GLOWBERRY_WORKSTATION_PROBE="$probe/vanilla.tsv" cargo test -p glowberry-server workstation_outcomes_match_vanilla
+GLOWBERRY_CRAFTING_PROBE="$probe/crafting.tsv" cargo test -p glowberry-server special_crafting_matches_vanilla
 ```
 
 The probe starts vanilla's game test server without a network listener.
@@ -25,3 +26,22 @@ repository. Each stack is the optional network stack in hexadecimal.
 The comparison checks the stonecutter display bytes and the saved form of
 every result component after network decoding. It also reloads each result
 to check the components remain visible to a returning player.
+
+## Crafting
+
+Keep the generated world beside `crafting.tsv`. The comparison copies the
+source maps into a temporary world and checks the new maps and id counter
+against the originals. Start with a fresh directory so map ids begin at zero.
+
+* The probe records the book entries for all 64 special, dye, imbue, pot
+  and transmute recipes, including those with no display. It also places
+  recipes from the book, with and without shift, including a ghost recipe.
+* The two grids take results with ordinary and shift clicks. Each row
+  records the initial grid, preview, final grid, cursor and inventory.
+  The Rust replay compares encoded stacks in component id order and checks
+  the saved components against vanilla's NBT.
+* Layouts exercise all dye colours, named and filled containers, all banner
+  colours, shield patterns, book generations, map ids and scales, potion
+  arrows, pottery faces, durability and curses, firework modifiers and
+  remainders. Invalid inputs include duplicate modifiers, misplaced centre
+  items, missing components and full-size maps.

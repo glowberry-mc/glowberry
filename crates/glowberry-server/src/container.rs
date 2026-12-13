@@ -57,6 +57,10 @@ pub use workstation::{StationKind, Used as WorkstationUse};
 /// Read/write access to container block entities, implemented by `World` and by
 /// in-memory maps in unit tests.
 pub trait BlockEntityStore {
+    fn map_world(&self) -> Option<&std::path::Path> {
+        None
+    }
+
     fn lectern(&self, _pos: BlockPos) -> Option<&crate::block_entity::Lectern> {
         None
     }
@@ -74,6 +78,10 @@ pub trait BlockEntityStore {
 }
 
 impl BlockEntityStore for World {
+    fn map_world(&self) -> Option<&std::path::Path> {
+        self.map_world()
+    }
+
     fn metadata(&self, pos: BlockPos) -> Option<&glowberry_nbt::Compound> {
         self.block_entity(pos)?.metadata()
     }
@@ -528,6 +536,7 @@ impl OpenContainer {
             }
             ContainerKind::CraftingTable { result, grid, .. } => {
                 let mut view = CraftingView {
+                    world: store.map_world(),
                     result,
                     grid,
                     inventory,
@@ -594,7 +603,7 @@ impl OpenContainer {
                     }),
                     use_max,
                 );
-                *result = crafting::evaluate_grid(3, 3, grid, inventory.recipe_book());
+                *result = crafting::maps::preview(store.map_world(), grid, inventory.recipe_book());
                 placed
             }
             ContainerKind::Furnace { block, kind, .. } => {
@@ -903,12 +912,19 @@ impl MenuSlots for CraftingReadView<'_> {
 }
 
 struct CraftingView<'a> {
+    world: Option<&'a std::path::Path>,
     result: &'a mut ItemStack,
     grid: &'a mut [ItemStack; 9],
     inventory: &'a mut Inventory,
 }
 
 impl MenuSlots for CraftingView<'_> {
+    fn finish_result(&self, stack: ItemStack, shift: bool) -> Option<ItemStack> {
+        crafting::maps::finish(self.world, stack, shift, || {
+            (CRAFTING_MAIN.start..CRAFTING_HOTBAR.end).any(|i| self.get(i).is_empty())
+        })
+    }
+
     fn len(&self) -> usize {
         CRAFTING_SLOTS
     }
@@ -1002,18 +1018,20 @@ impl MenuSlots for CraftingView<'_> {
 
     fn on_slot_changed(&mut self, slot: usize) {
         if CRAFTING_GRID.contains(&slot) {
-            *self.result = crafting::evaluate_grid(3, 3, self.grid, self.inventory.recipe_book());
+            *self.result =
+                crafting::maps::preview(self.world, self.grid, self.inventory.recipe_book());
         }
     }
 
     fn on_take_result(&mut self) {
-        crafting::award_grid(3, 3, self.grid, self.inventory.recipe_book_mut());
         let mut remainders = Vec::new();
-        crafting::consume_grid(self.grid, &mut |rem| remainders.push(rem));
+        crafting::consume_grid(self.grid, self.inventory.recipe_book_mut(), &mut |rem| {
+            remainders.push(rem)
+        });
         for rem in remainders {
             self.inventory.add_or_throw(rem);
         }
-        *self.result = crafting::evaluate_grid(3, 3, self.grid, self.inventory.recipe_book());
+        *self.result = crafting::maps::preview(self.world, self.grid, self.inventory.recipe_book());
     }
 }
 

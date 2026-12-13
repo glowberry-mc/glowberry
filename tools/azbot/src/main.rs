@@ -88,6 +88,7 @@ mod skeleton;
 mod sleep;
 mod slime;
 mod spawning;
+mod special_crafting;
 mod spider;
 mod storage;
 mod storm;
@@ -130,6 +131,7 @@ async fn main() -> AppExit {
             }
             "--survival" => state.survival = true,
             "--craft" => state.craft = true,
+            "--special-crafting" => state.special_crafting = true,
             "--smelt" => state.smelt = true,
             "--storage" => state.storage = Some(storage::Visit::Store),
             "--storage-restart" => state.storage = Some(storage::Visit::Restart),
@@ -208,6 +210,7 @@ async fn main() -> AppExit {
 pub struct State {
     survival: bool,
     craft: bool,
+    special_crafting: bool,
     smelt: bool,
     hopper: bool,
     storage: Option<storage::Visit>,
@@ -405,6 +408,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.smelt {
         return smelt(bot, event).await;
+    }
+    if state.special_crafting {
+        return special_crafting::handle(bot, event).await;
     }
     if state.craft {
         return craft(bot, event).await;
