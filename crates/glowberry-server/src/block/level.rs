@@ -238,6 +238,8 @@ pub enum Effect {
     LiftEntities { area: Aabb },
     /// A player right-clicked a block that opens a container screen.
     OpenMenu { entity_id: i32, pos: BlockPos },
+    /// A player used a bed or charged anchor. The game owns their spawn point.
+    UseRespawnBlock { entity_id: i32, pos: BlockPos },
     ChangeHeldItem {
         entity_id: i32,
         hand: Hand,

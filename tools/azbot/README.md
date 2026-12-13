@@ -17,6 +17,10 @@ feed raw iron and coal into a furnace. The test fails if an iron ingot never
 reaches the barrel below. The bot also checks that a powered hopper stays
 locked and that a hopper can pick up dropped items.
 
+The [sleep test](src/sleep.rs) checks a daytime refusal, sleeping until
+dawn, dying and respawning beside the bed. In the Nether the bot uses two
+glowstone blocks and checks that an immediate respawn leaves one charge.
+
 Other modes cover walking and chat, crafting, redstone, mob behaviour and
 travel through portals. The [test runner](run-e2e.sh) lists every mode.
 

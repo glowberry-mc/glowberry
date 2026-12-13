@@ -237,6 +237,13 @@ fn open_air_sources() {
         world.run();
         check.step(&mut world);
     }
+    for charge in [0, 1, 2, 3, 4, 3, 2, 1, 0] {
+        let anchor = state(&format!("respawn_anchor[charges={charge}]"));
+        world.edit(16, 8, 8, anchor);
+        world.run();
+        check.step(&mut world);
+    }
+    world.edit(16, 8, 8, state(AIR));
     for block in ["brown_mushroom", AIR] {
         world.edit(8, 8, 8, state(block));
         world.run();

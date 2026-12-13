@@ -1,4 +1,18 @@
+import com.mojang.authlib.GameProfile;
 import io.netty.buffer.ByteBufUtil;
+import java.io.PrintWriter;
+import java.util.UUID;
+import net.minecraft.core.Direction;
+import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.server.level.ClientInformation;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.phys.BlockHitResult;
 import io.netty.buffer.Unpooled;
 import java.nio.file.Path;
 import java.util.Comparator;
@@ -51,6 +65,15 @@ public final class ExplosionProbe {
             damage(world);
             fluidShield(world);
             wire(world);
+            try (var out = new PrintWriter("respawn-blasts.txt")) {
+                for (var key : java.util.List.of(Level.NETHER, Level.END)) {
+                    var level = server.getLevel(key);
+                    invalidSpawn(out, level, Blocks.BED.red(), 160, false);
+                    invalidSpawn(out, level, Blocks.STRAW_BED, 192, false);
+                }
+                invalidSpawn(out, world, Blocks.RESPAWN_ANCHOR, 160, false);
+                invalidSpawn(out, world, Blocks.RESPAWN_ANCHOR, 192, true);
+            }
             server.close();
         } catch (Exception failure) {
             failure.printStackTrace();
@@ -59,6 +82,50 @@ public final class ExplosionProbe {
         System.exit(0);
     }
 
+
+    private static void invalidSpawn(PrintWriter out, ServerLevel world, Block kind, int y, boolean wet) {
+        var site = new BlockPos(8, y, 8);
+        var floor = BlockPos.betweenClosed(site.offset(-10, -1, -10), site.offset(10, -1, 10));
+        for (var pos : floor) {
+            world.setBlock(pos, Blocks.DIRT.defaultBlockState(), Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+        }
+        var state = kind.defaultBlockState();
+        if (kind == Blocks.RESPAWN_ANCHOR) {
+            state = state.setValue(BlockStateProperties.RESPAWN_ANCHOR_CHARGES, 1);
+            if (wet) world.setBlockAndUpdate(site.east(), Blocks.WATER.defaultBlockState());
+        } else {
+            state = state.setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.NORTH);
+            world.setBlock(site.south(), state.setValue(BlockStateProperties.BED_PART, BedPart.FOOT),
+                Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+            state = state.setValue(BlockStateProperties.BED_PART, BedPart.HEAD);
+        }
+        world.setBlock(site, state, Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+        var profile = new GameProfile(UUID.randomUUID(), "Blast");
+        var player = new ServerPlayer(world.getServer(), world, profile, ClientInformation.createDefault());
+        var blasts = new java.util.ArrayList<ClientboundExplodePacket>();
+        player.connection = new ServerGamePacketListenerImpl(world.getServer(), new Connection(PacketFlow.SERVERBOUND),
+            player, CommonListenerCookie.createInitial(profile, false)) {
+            @Override public void send(Packet<?> packet) {
+                if (packet instanceof ClientboundExplodePacket blast) blasts.add(blast);
+            }
+        };
+        player.setPos(8.5, y + 15, 8.5);
+        world.addNewPlayer(player);
+        var click = new BlockHitResult(Vec3.atCenterOf(site), Direction.UP, site, false);
+        world.getRandom().setSeed(42);
+        state.useWithoutItem(world, player, click);
+        out.printf("%s %s %b %b", world.dimension().identifier(), kind.getDescriptionId(), wet, world.getBlockState(site).is(kind));
+        if (blasts.isEmpty()) {
+            out.print(" none");
+        } else {
+            var blast = blasts.getFirst();
+            out.printf(" %s %s %s %s %d", blast.center().x, blast.center().y - y, blast.center().z, blast.radius(), blast.blockCount());
+        }
+        for (var pos : floor) {
+            if (!world.getBlockState(pos).is(Blocks.DIRT)) out.printf(" %d,%d", pos.getX(), pos.getZ());
+        }
+        out.println();
+    }
 
     private static void crater(ServerLevel world, boolean stone, int power, int y) {
         var material = stone ? Blocks.STONE : Blocks.DIRT;

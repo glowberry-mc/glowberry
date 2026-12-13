@@ -1,4 +1,4 @@
-//! Travelling to the End's arrival platform and back to the player's spawn.
+//! The End platform and the shared return to a saved point after credits or death.
 
 use glowberry_data::{Aabb, block};
 use glowberry_protocol::packets::{
@@ -6,10 +6,13 @@ use glowberry_protocol::packets::{
     play,
 };
 
-use super::{Arrival, COOLDOWN, Travel, load_exit};
+use super::{Arrival, COOLDOWN, SpawnTarget, Travel, load_exit};
 use crate::{
     block::{BlockWorld, flags},
-    game::{Game, respawn::respawn_at},
+    game::{
+        Game,
+        respawn::{Search, respawn_at},
+    },
     world::{Dimension, chunk::ChunkPos},
 };
 
@@ -43,7 +46,7 @@ impl Game {
                     }
                 }
             } else {
-                self.queue_end_return(index);
+                self.queue_respawn(index, false);
             }
             return;
         }
@@ -60,11 +63,23 @@ impl Game {
     pub(in crate::game) fn finish_end_credits(&mut self, index: usize) {
         let conn = self.players[index].conn;
         if !self.travels.iter().any(|travel| travel.conn == conn) {
-            self.queue_end_return(index);
+            self.queue_respawn(index, false);
         }
     }
 
-    fn queue_end_return(&mut self, index: usize) {
+    pub(in crate::game) fn respawn(&mut self, index: usize) {
+        if self.players[index].vitals.is_dead() {
+            let conn = self.players[index].conn;
+            self.travels.retain(|trip| {
+                trip.conn != conn || matches!(trip.arrival, Arrival::Respawn { death: true, .. })
+            });
+            if !self.travels.iter().any(|trip| trip.conn == conn) {
+                self.queue_respawn(index, true);
+            }
+        }
+    }
+
+    fn queue_respawn(&mut self, index: usize, death: bool) {
         let player = &self.players[index];
         let point = player
             .data
@@ -78,16 +93,67 @@ impl Game {
             .as_ref()
             .map_or(self.world.spawn().pos, |point| point.pos);
         let chunk = ChunkPos::of_block(BlockPos::new(x, y, z));
+        let target = match point {
+            Some(point) => SpawnTarget::Saved(point),
+            None => SpawnTarget::World(Search::new(&self.world, &mut self.rng)),
+        };
         self.travels.push(Travel {
             conn: player.conn,
-            from: Dimension::End,
+            from: self.dimension(),
             to,
-            arrival: Arrival::Respawn { point },
+            arrival: Arrival::Respawn { target, death },
             held: [chunk; 2],
         });
     }
 
-    pub(super) fn arrive_from_end_portal(&mut self, index: usize, travel: &mut Travel) -> bool {
+    /// Keep the search across ticks while a chunk is loading. Switching to
+    /// world spawn discards the failed point so its message is sent once.
+    fn find_spawn(&mut self, travel: &mut Travel) -> Option<([f64; 3], [f32; 2])> {
+        let Arrival::Respawn { target, death } = &mut travel.arrival else {
+            unreachable!("only respawns have a spawn target");
+        };
+        if let SpawnTarget::Saved(point) = target {
+            if Dimension::from_id(&point.dimension) == Some(travel.to)
+                && (travel.to != Dimension::End || self.shared.config.experimental_end)
+                && point.pos.into_iter().all(|n| n.unsigned_abs() < 30_000_000)
+            {
+                self.enter(travel.to);
+                let [x, y, z] = point.pos;
+                let at = BlockPos::new(x, y, z);
+                if !load_exit(&mut self.world, &mut travel.held, at, 2) {
+                    return None;
+                }
+                if let Some(spawn) = respawn_at(&self.world, travel.to, at, point) {
+                    if *death && !point.forced && travel.to == Dimension::Nether {
+                        self.deplete_anchor(at);
+                    }
+                    return Some(spawn);
+                }
+            }
+            let index = self.locate(travel.conn)?;
+            let player = &mut self.players[index];
+            if (*death || player.credits_pending)
+                && let Some(data) = &mut player.data
+            {
+                data.set_respawn(None);
+            }
+            player.send(&play::GameEvent {
+                kind: play::GameEventKind::NoRespawnBlockAvailable,
+                param: 0.0,
+            });
+            travel.to = Dimension::Overworld;
+            *target = SpawnTarget::World(Search::new(&self.world, &mut self.rng));
+        }
+        let SpawnTarget::World(search) = target else {
+            unreachable!()
+        };
+        self.enter(Dimension::Overworld);
+        let spawn = self.world.spawn();
+        let pos = search.next_position(&mut self.world, &mut travel.held)?;
+        Some((pos, [spawn.yaw, spawn.pitch]))
+    }
+
+    pub(super) fn arrive_at_spawn(&mut self, index: usize, travel: &mut Travel) -> bool {
         let pitch = self.players[index].pitch;
         let to_platform = matches!(travel.arrival, Arrival::EndPlatform);
         let (position, rotation) = if to_platform {
@@ -98,53 +164,18 @@ impl Game {
             self.build_end_platform();
             (bottom_centre(END_ARRIVAL), [90.0, pitch])
         } else {
-            let Arrival::Respawn { point } = &travel.arrival else {
-                unreachable!("End portal arrival");
+            let Some(spawn) = self.find_spawn(travel) else {
+                return false;
             };
-            let mut respawn = None;
-            if let Some(point) = point
-                && Dimension::from_id(&point.dimension) == Some(travel.to)
-            {
-                self.enter(travel.to);
-                let [x, y, z] = point.pos;
-                let at = BlockPos::new(x, y, z);
-                if !load_exit(&mut self.world, &mut travel.held, at, 2) {
-                    return false;
-                }
-                respawn = respawn_at(&self.world, travel.to, at, point);
-            }
-            if let Some(respawn) = respawn {
-                respawn
-            } else {
-                // Once a saved point fails, keep the held chunks at world spawn
-                // while it loads, even when the old point was in the overworld.
-                let missing = point.is_some();
-                travel.arrival = Arrival::Respawn { point: None };
-                travel.to = Dimension::Overworld;
-                if missing && let Some(index) = self.locate(travel.conn) {
-                    let player = &mut self.players[index];
-                    if player.credits_pending
-                        && let Some(data) = &mut player.data
-                    {
-                        data.set_respawn(None);
-                    }
-                    player.send(&play::GameEvent {
-                        kind: play::GameEventKind::NoRespawnBlockAvailable,
-                        param: 0.0,
-                    });
-                }
-                self.enter(Dimension::Overworld);
-                let spawn = self.world.spawn();
-                let [x, y, z] = spawn.pos;
-                if !load_exit(&mut self.world, &mut travel.held, BlockPos::new(x, y, z), 0) {
-                    return false;
-                }
-                (self.spawn, [spawn.yaw, spawn.pitch])
-            }
+            spawn
         };
         let Some(index) = self.locate(travel.conn) else {
             return true;
         };
+        if matches!(travel.arrival, Arrival::Respawn { death: true, .. }) {
+            self.finish_respawn(index, travel.to, position, rotation);
+            return true;
+        }
         self.players[index].portal_time = 0;
         self.players[index].portal_cooldown = COOLDOWN;
         if self.dimension() == travel.to {
@@ -281,7 +312,12 @@ mod tests {
             load(&mut game, ORIGIN);
             let mut spawn = game.world.spawn();
             spawn.pos = [0, 65, 0];
+            game.world.set_block(BlockPos::new(0, 64, 0), block::STONE);
             game.world.set_spawn(spawn);
+            game.world.set_game_rule(
+                glowberry_anvil::gamerules::find_rule("minecraft:respawn_radius").unwrap(),
+                glowberry_anvil::RuleValue::Int(0),
+            );
             game.spawn = [0.5, 65.0, 0.5];
             game.enter(Dimension::End);
             join_at_portal(&mut game);

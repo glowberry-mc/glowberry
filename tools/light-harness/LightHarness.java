@@ -429,6 +429,14 @@ public final class LightHarness {
                 writeBox(w, world, "remove_" + source.name(), 8, 5, 0, 24, 11, 16);
             }
 
+            for (int charge : new int[]{0, 1, 2, 3, 4, 3, 2, 1, 0}) {
+                var anchor = Blocks.RESPAWN_ANCHOR.defaultBlockState()
+                    .setValue(BlockStateProperties.RESPAWN_ANCHOR_CHARGES, charge);
+                world.editBlock(16, 8, 8, anchor);
+                world.runUpdates();
+                writeBox(w, world, "anchor_" + charge, 8, 5, 0, 24, 11, 16);
+            }
+            world.editBlock(16, 8, 8, air);
             // Direct chunk edits bypass the mushroom's survival check in daylight.
             world.editBlock(8, 8, 8, Blocks.BROWN_MUSHROOM.defaultBlockState());
             world.runUpdates();

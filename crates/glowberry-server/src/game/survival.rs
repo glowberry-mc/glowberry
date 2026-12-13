@@ -227,6 +227,9 @@ impl Player {
 impl Game {
     /// Puts a player in a game mode. Returns false if they were already in it.
     pub(super) fn set_game_mode(&mut self, index: usize, mode: GameMode) -> bool {
+        if mode == GameMode::Spectator {
+            self.wake_player(index);
+        }
         let player = &mut self.players[index];
         if player.game_mode == mode {
             return false;
@@ -786,6 +789,12 @@ impl Game {
                 }
                 block::Effect::PrimeTnt { pos } => self.prime_tnt(pos, false),
                 block::Effect::Dispense { pos, facing, item } => self.dispense(pos, facing, item),
+                block::Effect::UseRespawnBlock { entity_id, pos } => {
+                    if let Some(index) = self.players.iter().position(|p| p.entity_id == entity_id)
+                    {
+                        self.use_respawn_block(index, pos);
+                    }
+                }
                 block::Effect::OpenMenu { entity_id, pos } => {
                     if let Some(index) = self.players.iter().position(|p| p.entity_id == entity_id)
                     {
@@ -1055,6 +1064,8 @@ impl Game {
         {
             return false;
         }
+        self.wake_player(index);
+        let player = &mut self.players[index];
         let resistance = player.effects.resistance(kind.registry_name());
         let previous_absorption = player.effects.absorption();
         let animate = player.vitals.invulnerable_ticks <= 10;
@@ -1202,7 +1213,15 @@ impl Game {
             .and_then(|id| self.entities.by_id(id))
             .filter(|slot| slot.is_mob())
             .map(|slot| self.entities.mob(slot));
-        let message = if let Some(mob) = mob {
+        let message = if kind == DamageKind::BadRespawn {
+            Text::translate(
+                key,
+                [
+                    name.into(),
+                    Text::translate("death.attack.badRespawnPoint.link", []).into(),
+                ],
+            )
+        } else if let Some(mob) = mob {
             Text::translate(
                 key,
                 [
@@ -1293,28 +1312,30 @@ impl Game {
         self.throw_from_inventory(index);
     }
 
-    /// The respawn button: back to world spawn with full health.
-    pub(super) fn respawn(&mut self, index: usize) {
-        if !self.players[index].vitals.is_dead() {
-            return;
-        }
-        // The world spawn is in the overworld, wherever the player died.
-        let arrived = self.dimension() != Dimension::Overworld;
+    /// Only reset inventory tracking and vitals once the destination is ready.
+    pub(super) fn finish_respawn(
+        &mut self,
+        index: usize,
+        dimension: Dimension,
+        spawn: [f64; 3],
+        rotation: [f32; 2],
+    ) {
+        let arrived = self.dimension() != dimension;
         let index = if arrived {
-            let player = self.take_player(index, Dimension::Overworld);
+            let player = self.take_player(index, dimension);
             self.players.push(player);
             self.players.len() - 1
         } else {
             index
         };
         let spawn_info = self.spawn_info(index);
-        let spawn = self.spawn;
         let player = &mut self.players[index];
         player.send(&play::Respawn {
             spawn: spawn_info,
             data_to_keep: 0,
         });
         player.vitals = Vitals::default();
+        player.rest.since_rest = 0;
         player.stance = Stance::Standing;
         player.effects = crate::effects::Effects::default();
         player.frozen_ticks = 0;
@@ -1348,7 +1369,7 @@ impl Game {
             z: center.z,
         });
         player.chunks.update(view);
-        self.teleport_player(index, spawn, [0.0, 0.0], [false; 5]);
+        self.teleport_player(index, spawn, rotation, [false; 5]);
         let player = &self.players[index];
         if arrived {
             // The client starts a new world, so it needs the others too.
@@ -1382,6 +1403,7 @@ impl Game {
         player.vitals.tick();
         let [x, y, z] = player.position;
         if !player.vitals.is_dead()
+            && player.sleep.bed.is_none()
             && !player.game_mode.is_invulnerable()
             && physics::eyes_in_wall(&self.world, [x, y + player.stance.eye_height(), z], 0.6)
         {

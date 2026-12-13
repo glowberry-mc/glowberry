@@ -1,4 +1,4 @@
-//! Players going through Nether and End portals.
+//! Players going through portals or waiting to respawn.
 //!
 //! A player who has stood in a portal long enough becomes a [`Travel`].
 //! Vanilla loads the far side there and then, holding up its tick;
@@ -27,7 +27,7 @@ use end::touches_end_portal;
 /// through one again. Standing in a portal keeps restarting it.
 const COOLDOWN: u32 = 10;
 
-/// A player waiting for the far side of a portal.
+/// A player waiting for chunks at their destination.
 pub(super) struct Travel {
     conn: ConnId,
     from: Dimension,
@@ -45,8 +45,14 @@ enum Arrival {
     },
     EndPlatform,
     Respawn {
-        point: Option<RespawnPoint>,
+        target: SpawnTarget,
+        death: bool,
     },
+}
+
+enum SpawnTarget {
+    Saved(RespawnPoint),
+    World(super::respawn::Search),
 }
 
 impl Travel {
@@ -197,7 +203,8 @@ impl Game {
         let Some(index) = self.locate(travel.conn) else {
             return true;
         };
-        if self.dimension() != travel.from || self.players[index].vitals.is_dead() {
+        let death = matches!(travel.arrival, Arrival::Respawn { death: true, .. });
+        if self.dimension() != travel.from || self.players[index].vitals.is_dead() != death {
             // The player may have teleported or died while the chunks loaded.
             return true;
         }
@@ -207,7 +214,7 @@ impl Game {
             standing,
         } = travel.arrival
         else {
-            return self.arrive_from_end_portal(index, travel);
+            return self.arrive_at_spawn(index, travel);
         };
         let player = &self.players[index];
         let body_height = {

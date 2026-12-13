@@ -5,11 +5,52 @@
 
 use glowberry_data::{
     BlockId, BlockState,
-    property::{COMPARATOR_MODE, Comparison, DELAY, HAS_BOOK, HAS_RECORD, INVERTED, POWERED},
+    property::{
+        CHARGES, COMPARATOR_MODE, Comparison, DELAY, HAS_BOOK, HAS_RECORD, INVERTED, POWERED,
+    },
 };
-use glowberry_protocol::packets::block::BlockPos;
+use glowberry_protocol::packets::block::{BlockPos, Hand};
+
+use crate::block::{Effect, HeldItemChange};
 
 use super::{Actor, Behaviour, BlockWorld, MOUNTED_BASE, Rules, flags, redstone, set};
+
+fn use_respawn_block(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    _: BlockState,
+    actor: &Actor<'_>,
+) -> bool {
+    level.effects.push(Effect::UseRespawnBlock {
+        entity_id: actor.entity_id,
+        pos,
+    });
+    true
+}
+
+pub(super) static ANCHOR: Behaviour = Behaviour {
+    interact_item: |level, pos, state, actor, hand, item| {
+        let charges = state.get(CHARGES).unwrap();
+        if item.item().name() == "minecraft:glowstone" && charges < 4 {
+            level.set_block(pos, set(state, CHARGES, charges + 1), flags::DEFAULT);
+            level.play_sound(None, pos, "minecraft:block.respawn_anchor.charge", 1.0, 1.0);
+            if !actor.creative {
+                level.effects.push(Effect::ChangeHeldItem {
+                    entity_id: actor.entity_id,
+                    hand,
+                    change: HeldItemChange::Replace(item.with_count(item.count() - 1)),
+                });
+            }
+            return true;
+        }
+        if hand == Hand::Off || actor.off_hand.item().name() == "minecraft:glowstone" && charges < 4
+        {
+            return false;
+        }
+        charges > 0 && use_respawn_block(level, pos, state, actor)
+    },
+    ..Behaviour::DEFAULT
+};
 
 /// Levers flip on each click.
 pub static LEVER: Behaviour = Behaviour {
@@ -179,13 +220,8 @@ pub fn register(rules: &mut Rules, block: BlockId, name: &str) {
         | "grindstone" | "dispenser" | "dropper" | "hopper" => open_menu,
         "crafter" | "ender_chest" | "shulker_box" | "brewing_stand" | "stonecutter" | "loom"
         | "cartography_table" | "smithing_table" | "beacon" | "bell" | "cake" => take_click,
-        _ if ends("copper_chest")
-            || ends("_shulker_box")
-            || ends("_bed")
-            || ends("candle_cake") =>
-        {
-            take_click
-        }
+        _ if ends("_bed") => use_respawn_block,
+        _ if ends("copper_chest") || ends("_shulker_box") || ends("candle_cake") => take_click,
         // Signs open their editor.
         _ if ends("_sign") => take_click,
         _ => return,
