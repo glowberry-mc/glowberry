@@ -36,8 +36,21 @@ pub enum Mode<'a> {
 }
 
 impl Mode<'_> {
+    const POINT_TAG: u8 = 0;
+    const VOLUME_TAG: u8 = 1;
+    const CHUNK_TAG: u8 = 2;
+
     fn is_volume(self) -> bool {
         !matches!(self, Mode::Point)
+    }
+
+    #[inline(always)]
+    fn tag(self) -> u8 {
+        match self {
+            Mode::Point => Self::POINT_TAG,
+            Mode::Volume => Self::VOLUME_TAG,
+            Mode::Chunk(_) => Self::CHUNK_TAG,
+        }
     }
 }
 
@@ -148,12 +161,14 @@ impl Lattices {
     }
 
     /// Resets this lattice storage for a new chunk without reallocating.
+    /// Keeps the mode-independent 2D memo slots warm for overlapping neighbour
+    /// quart columns and clears only the 3D point cache.
     pub fn reset(&mut self, chunk_x: i32, chunk_z: i32) {
         self.origin = [chunk_x * 16, chunk_z * 16];
         for bits in &self.computed {
             bits.set(0);
         }
-        self.memo.clear();
+        self.memo.clear_points();
     }
 
     /// Whether this lattice storage already holds corners for `(chunk_x, chunk_z)`.
@@ -718,24 +733,45 @@ pub struct Memo {
     points: Box<[std::cell::Cell<PointValue>]>,
 }
 
-/// A block and a value there.
-type PointValue = ([i32; 3], f32);
+/// A block, the sampling mode tag, and the value there.
+type PointValue = ([i32; 3], u8, f32);
 
 impl Memo {
     const NONE: u32 = u32::MAX;
-    const PER_NODE: usize = 32;
+    /// Direct-mapped 8 by 8 quart-column window so a chunk's 6 by 6 biome ring
+    /// never collides with itself and overlapping border columns stay warm
+    /// across adjacent chunks.
+    const PER_NODE: usize = 64;
     const EMPTY: (i32, i32, f32) = (i32::MIN, i32::MIN, 0.0);
-    const NO_POINT: PointValue = ([i32::MIN; 3], 0.0);
+    const NO_POINT: PointValue = ([i32::MIN; 3], u8::MAX, 0.0);
 
     pub fn new(graph: &Graph) -> Self {
+        let mut mode_dependent = vec![false; graph.nodes.len()];
+        for (i, node) in graph.nodes.iter().enumerate() {
+            mode_dependent[i] = match node {
+                Node::Upscale { input, cells } => cells[1] != 1 || mode_dependent[*input as usize],
+                Node::Noise {
+                    shift: None,
+                    xz_scale,
+                    y_scale,
+                    ..
+                } => (*xz_scale != 0.0 && *xz_scale != 1.0) || (*y_scale != 0.0 && *y_scale != 1.0),
+                _ => {
+                    let mut dep = false;
+                    node.for_each_child(|c| dep |= mode_dependent[c as usize]);
+                    dep
+                }
+            };
+        }
         let mut count = 0;
         let first = graph
             .nodes
             .iter()
             .zip(&graph.axes)
-            .map(|(node, axes)| {
+            .enumerate()
+            .map(|(i, (node, axes))| {
                 let cheap = matches!(node, Node::Constant(_) | Node::Gradient(_));
-                if axes & AXIS_Y != 0 || cheap {
+                if axes & AXIS_Y != 0 || cheap || mode_dependent[i] {
                     return Self::NONE;
                 }
                 count += 1;
@@ -769,8 +805,9 @@ impl Memo {
         self.points.iter().for_each(|s| s.set(Self::NO_POINT));
     }
 
-    pub(crate) fn matches_graph(&self, graph: &Graph) -> bool {
-        self.first.len() == graph.nodes.len()
+    /// Forgets only the 3D point cache, keeping mode-independent 2D slots warm.
+    pub(crate) fn clear_points(&self) {
+        self.points.iter().for_each(|s| s.set(Self::NO_POINT));
     }
 
     #[inline(always)]
@@ -785,11 +822,8 @@ impl Memo {
         if first == Self::NONE {
             return None;
         }
-        let column = ((((x >> 2) & 3) | (((z >> 2) & 3) << 2))
-            ^ (((x >> 4) & 1) * 5)
-            ^ (((z >> 4) & 1) * 10))
-            | ((((x >> 4) ^ (z >> 4)) & 1) << 4);
-        Some(&self.slots[first as usize + column as usize])
+        let column = (((x >> 2) & 7) | (((z >> 2) & 7) << 3)) as usize;
+        Some(&self.slots[first as usize + column])
     }
 }
 
@@ -2085,11 +2119,15 @@ impl Graph {
                 self.interpolate(id, *input, p, *cells, Mode::Volume, Some(memo))
             }
             Node::Cache(a) => match memo.point(id) {
-                Some(cell) if cell.get().0 == p => cell.get().1,
                 Some(cell) => {
-                    let v = self.eval_volume(*a, p, memo);
-                    cell.set((p, v));
-                    v
+                    let (pos, tag, v) = cell.get();
+                    if pos == p && tag == Mode::VOLUME_TAG {
+                        v
+                    } else {
+                        let v = self.eval_volume(*a, p, memo);
+                        cell.set((p, Mode::VOLUME_TAG, v));
+                        v
+                    }
                 }
                 None => self.eval_volume(*a, p, memo),
             },
@@ -2240,11 +2278,16 @@ impl Graph {
             Node::Spline(spline) => self.spline(spline, p, mode, memo),
             Node::Upscale { input, cells } => self.interpolate(id, *input, p, *cells, mode, memo),
             Node::Cache(a) => match memo.and_then(|m| m.point(id)) {
-                Some(cell) if cell.get().0 == p => cell.get().1,
                 Some(cell) => {
-                    let v = self.eval(*a, p, mode, memo);
-                    cell.set((p, v));
-                    v
+                    let tag = mode.tag();
+                    let (pos, cached_tag, v) = cell.get();
+                    if pos == p && cached_tag == tag {
+                        v
+                    } else {
+                        let v = self.eval(*a, p, mode, memo);
+                        cell.set((p, tag, v));
+                        v
+                    }
                 }
                 None => self.eval(*a, p, mode, memo),
             },
@@ -2347,7 +2390,8 @@ impl Graph {
     }
 }
 
-fn weighted(t: f32, a: f32, b: f32) -> f32 {
+#[inline(always)]
+pub(crate) fn weighted(t: f32, a: f32, b: f32) -> f32 {
     (1.0 - t) * a + t * b
 }
 
