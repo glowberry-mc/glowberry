@@ -577,6 +577,25 @@ fn in_flight_save_and_cleanup() {
     game.shutdown();
 }
 
+fn tick_pearls_until(game: &mut Game, done: impl Fn(&Game) -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !done(game) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "waiting for pearl flight"
+        );
+        if game.world.waiting_chunks() != 0 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        game.ticks += 1;
+        game.world.tick();
+        game.install_entities();
+        game.tick_entities();
+        game.sweep_entities();
+        game.finish_dimension_tick();
+    }
+}
+
 fn land(game: &mut Game, slot: Slot, row: &str) {
     game.world.set_block(BlockPos::new(8, 159, 8), block::STONE);
     let ball = game.entities.fireball_mut(slot);
@@ -597,7 +616,7 @@ fn land(game: &mut Game, slot: Slot, row: &str) {
     }
     assert_eq!(p.vitals.fall_distance, 0.);
     assert_eq!(game.entities.fireball(slot).removed, f[5] == "true");
-    assert!(game.pearl_views().next().is_none());
+    assert!(!game.entities.held_by_pearl(ORIGIN));
 }
 
 #[test]
@@ -703,7 +722,7 @@ fn pearl_lifecycle_matches_vanilla() {
         ),
         row("ticking ")
     );
-    assert_eq!(game.pearl_views().next().unwrap().chunks().count(), 9);
+    assert!(game.entities.held_by_pearl(ORIGIN));
     // Move the ticket to a fresh chunk with no player view and wait for IO.
     let ball = game.entities.fireball_mut(slot);
     let before = ball.pos;
@@ -712,17 +731,7 @@ fn pearl_lifecycle_matches_vanilla() {
     game.entities.refile(slot, before);
     game.tick_fireball(slot);
     assert_eq!(game.entities.fireball(slot).flight_ticks, 100);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while game.entities.fireball(slot).flight_ticks == 100 {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "waiting for the pearl's chunk"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(1));
-        game.world.tick();
-        game.install_entities();
-        game.tick_fireball(slot);
-    }
+    tick_pearls_until(&mut game, |g| g.entities.fireball(slot).flight_ticks > 100);
     assert!(game.entities.fireball(slot).pos[0] > before[0] + 64.);
     land(&mut game, slot, row("return "));
     let p = &game.players[0];
@@ -736,29 +745,6 @@ fn pearl_lifecycle_matches_vanilla() {
     });
     while packets.try_recv().expect("missing pearl teleport") != expected {}
     game.sweep_entities();
-
-    // More pearls than tickets can still share the same loaded chunk.
-    game.players[0].awaiting_teleport = None;
-    for i in 0..5 {
-        game.players[0].position = [8.5, 170. + f64::from(i) * 5., 8.5];
-        game.ticks += 20;
-        let slot = launch(&mut game, "ender_pearl", Hand::Main);
-        let ball = game.entities.fireball_mut(slot);
-        ball.no_gravity = true;
-        ball.velocity = [0.; 3];
-    }
-    game.change_dimension(0, Dimension::Nether, START, [0.; 2], false);
-    game.enter(Dimension::Overworld);
-    for _ in 0..100 {
-        game.tick_entities();
-    }
-    let flying = game
-        .entities
-        .player_pearls()
-        .filter(|p| p.flight_ticks == 100)
-        .count();
-    assert_eq!(format!("concurrent {flying}"), row("concurrent "));
-    assert_eq!(game.pearl_views().count(), 4);
     game.shutdown();
 }
 
@@ -799,37 +785,42 @@ fn cross_dimension_endermite_matches_vanilla() {
 
 #[test]
 fn fast_pearl_crosses_unloaded_chunks() {
-    let Some(rows) = trace("pearls.txt") else {
-        return;
-    };
-    let row = rows.lines().find(|r| r.starts_with("fast ")).unwrap();
-    let f: Vec<_> = row.split_whitespace().collect();
     let (_dir, mut game) = fixture();
+    let off_path = ChunkPos { x: 0, z: 2 };
+    load(&mut game, off_path);
+    let wall = BlockPos::new(128, 101, 4);
+    load(&mut game, ChunkPos::of_block(wall));
+    game.world.set_block(wall, block::STONE);
     let slot = launch(&mut game, "ender_pearl", Hand::Main);
     let ball = game.entities.fireball_mut(slot);
     ball.no_gravity = true;
-    ball.velocity = [32., 0., 0.];
+    ball.velocity = [80., 0., 0.];
     game.change_dimension(0, Dimension::Nether, START, [0.; 2], false);
     game.enter(Dimension::Overworld);
     game.tick_entities();
-    let destination = ChunkPos { x: 2, z: 0 };
+    let destination = ChunkPos { x: 5, z: 0 };
     assert!(game.world.is_loading(destination));
-    assert!(game.pearl_views().any(|view| view.contains(destination)));
+    assert_eq!(game.entities.fireball(slot).pos[0], START[0]);
     game.finish_dimension_tick();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while game.entities.fireball(slot).flight_ticks == 0 {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "waiting for a fast pearl"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(1));
-        game.world.tick();
-        game.install_entities();
-        game.tick_entities();
-    }
+    assert!(!game.world.has_entity_chunk(off_path));
+    assert!(!game.world.has_entity_chunk(ChunkPos::of_block(wall)));
+    tick_pearls_until(&mut game, |g| g.entities.fireball(slot).flight_ticks == 1);
     let ball = game.entities.fireball(slot);
-    close(ball.pos[0], f[1]);
-    close(ball.velocity[0], f[2]);
+    assert_eq!(ChunkPos::containing(ball.pos[0], ball.pos[2]), destination);
+    if let Some(rows) = trace("pearls.txt") {
+        let row = rows.lines().find(|r| r.starts_with("fast ")).unwrap();
+        let f: Vec<_> = row.split_whitespace().collect();
+        close(ball.pos[0], f[1]);
+        close(ball.velocity[0], f[2]);
+    }
+    // The wall lies in an intermediate chunk of the second step.
+    let landing = ball.pos;
+    tick_pearls_until(&mut game, |g| {
+        g.entities.player_pearls().all(|p| p.flight_ticks >= 2)
+    });
+    assert!(game.entities.player_pearls().next().is_none());
+    assert_eq!(game.players[0].position, landing);
+    assert!(!game.entities.held_by_pearl(destination));
     game.shutdown();
 }
 
@@ -858,57 +849,48 @@ fn death_releases_pending_pearl_loads_in_both_dimensions() {
     for dimension in [Dimension::Nether, Dimension::Overworld] {
         game.enter(dimension);
         assert!(game.views_changed, "cancel pending loads in {dimension:?}");
-        assert!(game.pearl_views().next().is_none());
+        assert!(!game.entities.held_by_pearl(ChunkPos { x: 64, z: 0 }));
     }
     game.shutdown();
 }
 
 #[test]
-fn pearl_tickets_are_bounded_and_waiting_pearls_survive_unload() {
+fn distant_pearls_keep_flying_until_the_owner_logs_out() {
     let (_dir, mut game) = fixture();
-    // Spread the tickets apart so the number of pending reads exposes any
-    // loads that bypass the limits applied to the published views.
-    for n in 0..30 {
+    for i in 1..=17 {
+        game.players[0].position = [8.5 + 64. * f64::from(i), 170., 8.5];
         game.ticks += 20;
         let slot = launch(&mut game, "ender_pearl", Hand::Main);
         let ball = game.entities.fireball_mut(slot);
-        ball.owner = 1 + n / 6;
-        let before = ball.pos;
-        ball.pos[0] += 64. * (n + 1) as f64;
-        game.entities.refile(slot, before);
+        ball.no_gravity = true;
+        ball.velocity = [0., 0., 0.2];
     }
-    game.tick_entities();
-    assert_eq!(game.pearl_views().count(), 16);
-    assert_eq!(game.world.waiting_chunks(), 16 * 9);
-    let views = game.pearl_views().collect::<Vec<_>>();
-    game.unload_entities(&views);
-    assert_eq!(game.entities.player_pearls().count(), 30);
-    game.discard_pearls(1);
-    game.tick_entities();
-    // The fifth owner's waiting pearls have taken the four vacant tickets.
-    assert_eq!(game.pearl_views().count(), 16);
-    game.discard_pearls(2);
-    game.tick_entities();
-    assert_eq!(game.pearl_views().count(), 12);
-    game.shutdown();
-}
-
-#[test]
-fn pearl_owner_limit_spans_dimensions() {
-    let (_dir, mut game) = fixture();
-    for _ in 0..3 {
-        game.ticks += 20;
-        launch(&mut game, "ender_pearl", Hand::Main);
-    }
-    game.tick_entities();
-    assert_eq!(game.pearl_views().count(), 3);
     game.change_dimension(0, Dimension::Nether, START, [0.; 2], false);
-    game.players[0].awaiting_teleport = None;
-    for _ in 0..3 {
-        game.ticks += 20;
-        launch(&mut game, "ender_pearl", Hand::Main);
+    game.enter(Dimension::Overworld);
+
+    // No player sees these chunks. Let each pearl load its own square and
+    // cross into the next chunk, including the usual periodic unloads.
+    tick_pearls_until(&mut game, |g| {
+        g.ticks.is_multiple_of(20)
+            && g.world.waiting_chunks() == 0
+            && g.entities.player_pearls().all(|p| p.flight_ticks >= 100)
+    });
+    let flying = game
+        .entities
+        .player_pearls()
+        .filter(|p| p.pos[2] >= 16.)
+        .count();
+    assert_eq!(flying, 17);
+    if let Some(rows) = trace("pearls.txt") {
+        let row = rows.lines().find(|r| r.starts_with("concurrent ")).unwrap();
+        assert_eq!(format!("concurrent {flying}"), row);
     }
-    game.tick_entities();
-    assert_eq!(game.pearl_views().count(), 1);
+    assert_eq!(game.world.loaded_chunks(), 17 * 9);
+
+    game.leave(1, None);
+    game.enter(Dimension::Overworld);
+    game.ticks += 20;
+    game.finish_dimension_tick();
+    assert_eq!(game.world.loaded_chunks(), 0);
     game.shutdown();
 }

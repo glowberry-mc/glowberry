@@ -16,6 +16,7 @@ use super::{
     explosion::{Explosion, Interaction, Source},
     items::position_sync,
     mobs::mob_damage,
+    pearls::Ticket,
     projectiles::{HitSource, Shot},
     ray::Ray,
 };
@@ -207,11 +208,12 @@ impl Game {
         if fireball.removed {
             return;
         }
-        if slot.pool() == crate::entity::PEARLS && !self.prepare_pearl(slot) {
+        let ticket = fireball.player_pearl.then(|| Ticket::new(fireball));
+        if let Some(ticket) = ticket
+            && !ticket.prepare(&mut self.world)
+        {
             return;
         }
-        let fireball = self.entities.fireball(slot);
-        let ticket = super::pearls::ticket(fireball);
         // Thrown items pause while the destination chunk loads.
         if !self
             .world
@@ -335,7 +337,10 @@ impl Game {
             self.break_throwable(slot, Thrown::Wind, None, before);
         }
         let fireball = self.entities.fireball(slot);
-        self.views_changed |= ticket != super::pearls::ticket(fireball);
+        if let Some(ticket) = ticket {
+            self.views_changed |=
+                fireball.removed || ticket.load_view() != Ticket::new(fireball).load_view();
+        }
         if !fireball.removed && !fireball.left_owner {
             self.update_left_owner(slot);
         }

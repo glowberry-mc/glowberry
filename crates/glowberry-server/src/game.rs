@@ -2521,11 +2521,11 @@ impl Game {
         if std::mem::take(&mut self.views_changed) {
             // Updating player views cancels pending loads outside them. Keep the
             // chunks a pearl is waiting for, even if the last player just left.
-            let views = self
-                .players
-                .iter()
-                .map(|player| player.view)
-                .chain(self.pearl_views());
+            let pearls = self
+                .entities
+                .player_pearls()
+                .map(|p| pearls::Ticket::new(p).load_view());
+            let views = self.players.iter().map(|player| player.view).chain(pearls);
             self.world.set_views(views.collect());
         }
         for i in 0..self.players.len() {
@@ -2554,13 +2554,12 @@ impl Game {
         }
 
         if self.ticks.is_multiple_of(20) {
-            let pearls: Vec<_> = self.pearl_views().collect();
-            self.unload_entities(&pearls);
+            self.unload_entities();
             let (players, travels) = (&self.players, &self.travels);
             let dimension = self.world.dimension();
             self.world.unload_unless(|pos| {
                 players.iter().any(|p| p.view.contains(pos))
-                    || pearls.iter().any(|view| view.contains(pos))
+                    || self.entities.held_by_pearl(pos)
                     || travels.iter().any(|travel| travel.holds(dimension, pos))
             });
         }

@@ -106,11 +106,14 @@ The pearl fixture uses the respawn packet, saves and reloads the owner, then
 moves them to the Nether and leaves the pearl ticking for 100 ticks in the
 overworld. It also records both settings of `ender_pearls_vanish_on_death`,
 the fall damage rule, the saved dimension and the cooldown packet.
-A fast pearl crosses two chunk boundaries in one step. The landing cases
+A pearl with an initial speed of 80 blocks per tick crosses five chunk
+boundaries in one step. The landing cases
 start with a moving owner and record the motion after teleporting. The
 cross-dimension case records the teleport flags and repeats with distinct
-launch, departure and impact positions until an endermite appears. Finally
-five pearls share a loaded chunk after the owner leaves the dimension.
+launch, departure and impact positions until an endermite appears. Finally,
+one player throws 17 pearls four chunks apart. The probe releases the
+forced starting chunks, moves the owner to the Nether and counts how many
+pearls cross into the next chunk within 100 ticks.
 
 ```sh
 work="$(mktemp -d)"
@@ -119,6 +122,7 @@ tools/spawn-probe/run.sh throw-spawns > "$work/spawns.txt"
 export GLOWBERRY_THROW_TRACE="$work"
 cargo test -p glowberry-server pearl_lifecycle_matches_vanilla
 cargo test -p glowberry-server fast_pearl_crosses_unloaded_chunks
+cargo test -p glowberry-server distant_pearls_keep_flying_until_the_owner_logs_out
 cargo test -p glowberry-server cross_dimension_endermite_matches_vanilla
 cargo test -p glowberry-server in_flight_save_and_cleanup
 cargo test -p glowberry-server special_spawns_match_vanilla

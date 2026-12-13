@@ -6,117 +6,85 @@ use glowberry_nbt::{Compound, Tag};
 
 use super::{Game, Player};
 use crate::{
-    entity::{
-        Slot,
-        fireball::{Fireball, PearlTicket},
-        saved,
-    },
+    entity::{Entities, fireball::Fireball, saved},
     vitals::DamageKind,
-    world::{Dimension, View, chunk::ChunkPos},
+    world::{Dimension, View, World, chunk::ChunkPos},
 };
 
-// A tighter limit than vanilla. A ticket always covers nine chunks, even
-// when the pearl is travelling too fast for a square centred on its origin.
-const PER_OWNER: usize = 4;
-const PER_DIMENSION: usize = 16;
-
-fn path(pearl: &Fireball) -> (ChunkPos, ChunkPos) {
-    let [x, _, z] = pearl.pos;
-    let [vx, _, vz] = pearl.velocity;
-    // Drag can only shorten the horizontal step.
-    (
-        ChunkPos::containing(x, z),
-        ChunkPos::containing(x + vx, z + vz),
-    )
+/// The ticket follows the pearl. Collision checks can also need chunks
+/// beyond its neighbours when a single step crosses several boundaries.
+#[derive(Clone, Copy)]
+pub(super) struct Ticket {
+    start: ChunkPos,
+    end: ChunkPos,
 }
 
-pub(super) fn ticket(pearl: &Fireball) -> Option<View> {
-    if pearl.pearl_ticket != Some(PearlTicket::Held) || pearl.removed {
-        return None;
+impl Ticket {
+    pub(super) fn new(pearl: &Fireball) -> Self {
+        let [x, _, z] = pearl.pos;
+        let [vx, _, vz] = pearl.velocity;
+        // Drag can only shorten the horizontal step.
+        Self {
+            start: ChunkPos::containing(x, z),
+            end: ChunkPos::containing(x + vx, z + vz),
+        }
     }
-    let (start, end) = path(pearl);
-    Some(View {
-        center: ChunkPos {
-            x: start.x + (end.x - start.x) / 2,
-            z: start.z + (end.z - start.z) / 2,
-        },
-        radius: 1,
-    })
+
+    fn square(self) -> View {
+        View {
+            center: self.start,
+            radius: 1,
+        }
+    }
+
+    fn path(self) -> [std::ops::RangeInclusive<i32>; 2] {
+        [
+            self.start.x.min(self.end.x)..=self.start.x.max(self.end.x),
+            self.start.z.min(self.end.z)..=self.start.z.max(self.end.z),
+        ]
+    }
+
+    pub(super) fn prepare(self, world: &mut World) -> bool {
+        let square = self.square();
+        for pos in square.chunks() {
+            world.chunk(pos);
+        }
+        let mut ready = true;
+        let [xs, zs] = self.path();
+        for x in xs {
+            for z in zs.clone() {
+                let pos = ChunkPos { x, z };
+                if !square.contains(pos) {
+                    world.chunk(pos);
+                }
+                ready &= world.has_entity_chunk(pos);
+            }
+        }
+        ready
+    }
+
+    /// The IO thread cancels pending reads outside the views. Give it one
+    /// view covering the square and the step, even for a fast diagonal.
+    pub(super) fn load_view(self) -> View {
+        let mut view = self.square();
+        if !view.contains(self.end) {
+            view.radius = (self.end.x - self.start.x).abs() + (self.end.z - self.start.z).abs();
+        }
+        view
+    }
+}
+
+impl Entities {
+    pub(super) fn held_by_pearl(&self, pos: ChunkPos) -> bool {
+        self.player_pearls().any(|pearl| {
+            let ticket = Ticket::new(pearl);
+            let [xs, zs] = ticket.path();
+            ticket.square().contains(pos) || (xs.contains(&pos.x) && zs.contains(&pos.z))
+        })
+    }
 }
 
 impl Game {
-    pub(super) fn pearl_views(&self) -> impl Iterator<Item = View> {
-        self.entities.player_pearls().filter_map(ticket)
-    }
-
-    /// Fill vacancies once per tick. Existing tickets keep priority, including
-    /// those held by a player's pearls in other dimensions.
-    pub(super) fn assign_pearl_tickets(&mut self) {
-        if !self
-            .entities
-            .player_pearls()
-            .any(|p| p.pearl_ticket == Some(PearlTicket::Waiting))
-        {
-            return;
-        }
-        let mut owners = [0; PER_DIMENSION * Dimension::ALL.len()];
-        let mut held = 0;
-        let mut local = 0;
-        for (dimension, _, entities) in self.entity_sets() {
-            for p in entities
-                .player_pearls()
-                .filter(|p| p.pearl_ticket == Some(PearlTicket::Held))
-            {
-                owners[held] = p.owner;
-                held += 1;
-                local += usize::from(dimension == self.dimension());
-            }
-        }
-        for pearl in self.entities.player_pearls_mut() {
-            if local == PER_DIMENSION {
-                break;
-            }
-            if pearl.pearl_ticket == Some(PearlTicket::Waiting)
-                && owners[..held]
-                    .iter()
-                    .filter(|&&owner| owner == pearl.owner)
-                    .count()
-                    < PER_OWNER
-            {
-                pearl.pearl_ticket = Some(PearlTicket::Held);
-                owners[held] = pearl.owner;
-                held += 1;
-                local += 1;
-                self.views_changed = true;
-            }
-        }
-    }
-
-    /// Wait across ticks for the whole path, including intermediate chunks.
-    /// Pearls without a ticket can still fly in already loaded chunks.
-    pub(super) fn prepare_pearl(&mut self, slot: Slot) -> bool {
-        let pearl = self.entities.fireball_mut(slot);
-        if pearl.pearl_ticket.is_none() {
-            return true;
-        }
-        // Keep even an injected high velocity inside a single 3 by 3 ticket.
-        // Normal throws, inherited movement and saved velocities are below this.
-        let speed = pearl.velocity[0].abs().max(pearl.velocity[2].abs());
-        if speed > 32.0 {
-            pearl.velocity = pearl.velocity.map(|v| v * (32.0 / speed));
-        }
-        let (start, end) = path(pearl);
-        if let Some(view) = ticket(pearl) {
-            for pos in view.chunks() {
-                self.world.chunk(pos);
-            }
-        }
-        (start.x.min(end.x)..=start.x.max(end.x)).all(|x| {
-            (start.z.min(end.z)..=start.z.max(end.z))
-                .all(|z| self.world.has_entity_chunk(ChunkPos { x, z }))
-        })
-    }
-
     pub(super) fn land_pearl(&mut self, owner: u128, pos: [f64; 3]) {
         let here = self.dimension();
         let Some((conn, from)) = self
@@ -219,7 +187,8 @@ impl Game {
             self.enter(dimension);
             pearl.owner = player.uuid.as_u128();
             pearl.owner_id = player.entity_id;
-            pearl.pearl_ticket = Some(PearlTicket::Waiting);
+            pearl.player_pearl = true;
+            self.views_changed = true;
             pearl.id = self.next_entity_id;
             self.next_entity_id += 1;
             self.entities.add_fireball(pearl);
