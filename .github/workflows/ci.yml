@@ -146,7 +146,6 @@ jobs:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
-    outputs:
     steps:
       - uses: actions/checkout@v4
 
@@ -165,8 +164,6 @@ jobs:
       - name: Generate vanilla data
         run: cargo xtask datagen
 
-      # Seed the cache before the matrix starts, using the jar datagen verified.
-      # Forks can restore base-branch caches, so keep generated data and baked images out.
       - name: Build Glowberry
         run: cargo build --locked --release -p glowberry-server
 
@@ -243,6 +240,8 @@ jobs:
           key: *e2e-key
           fail-on-cache-miss: true
 
+      # Each shard downloads and verifies the pinned jar itself. Fork workflows
+      # can restore caches saved on main, so nothing from Mojang is cached.
       - name: Run the bots
         env:
           BOT_MODES: ${{ matrix.shard }}

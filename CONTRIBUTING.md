@@ -1,13 +1,33 @@
 # Contributing
 
+## Issues
+
+Issues are very welcome. Bugs, crashes, missing features and anything that
+behaves differently from vanilla all help. For a parity bug, say what vanilla
+does and what Glowberry does instead; a seed, coordinates or a probe dump makes
+it much quicker to fix. Pick a template when you open one.
+
+## Pull requests
+
+Glowberry is kept deliberately narrow, so most pull requests won't be merged.
+That isn't a judgement on the work. If you'd like to send one anyway, open an
+issue first and wait for a yes before you start. Small fixes to docs, typos and
+clear bugs are the most likely to land.
+
+Pull requests to lighting, world generation, fluids, features, structures,
+spawning or redstone can't be accepted at all. Those parts are written clean
+room against black-box probes, and we have no way to confirm an outside change
+was written without reading the decompiled server.
+
+Workflows on pull requests from forks wait for approval before they run.
+
+## If you do send one
+
 Glowberry is MIT licensed. Keep copyright notices for any permissively licensed
 code you adapt. Do not consult or copy GPL or AGPL server sources. Do not copy
 or translate Mojang's code, or commit its jars, assets or generated data.
-
-For lighting, world generation, fluids and redstone, check behaviour against
-the black-box probes in `tools/`. Keep the implementer away from the relevant
-decompiled vanilla code. [AGENTS.md](AGENTS.md) explains the licence rules and
-lists the probes. Use British English in comments and user-facing text.
+[AGENTS.md](AGENTS.md) explains the licence rules and lists the probes. Use
+British English in comments and user-facing text.
 
 Install Java 25 and the Rust toolchain in `rust-toolchain.toml`, then run the
 workspace checks from the repository root.
