@@ -136,11 +136,16 @@ impl ItemId {
             "minecraft:item_model" => Some(self.name().into()),
             "minecraft:item_name" => Some(serde_json::json!({"translate": self.translation_key()})),
             _ => {
-                let row = ITEM_COMPONENT_SETS[usize::from(self.0)];
-                COMPONENT_SETS[usize::from(row)].iter().find_map(|&index| {
-                    let (name, value) = COMPONENT_VALUES[usize::from(index)];
-                    (key == name)
-                        .then(|| serde_json::from_str(value).expect("generated item component"))
+                let id = StaticRegistry::get("minecraft:data_component_type")?.id_of(key)?;
+                let row = usize::from(ITEM_COMPONENT_SETS[usize::from(self.0)]);
+                let start = COMPONENT_SET_OFFSETS[row] as usize;
+                let end = COMPONENT_SET_OFFSETS[row + 1] as usize;
+                COMPONENT_SETS[start..end].iter().find_map(|&index| {
+                    let (component, start, end) = COMPONENT_VALUES[usize::from(index)];
+                    (id == component).then(|| {
+                        let value = &COMPONENT_JSON[start as usize..end as usize];
+                        serde_json::from_str(value).expect("generated item component")
+                    })
                 })
             }
         }
