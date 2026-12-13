@@ -617,17 +617,18 @@ impl Column<'_> {
                 inside,
                 outside,
             } => {
-                let mask_slice = mask.unwrap_or(&[true; LEN][..out.len()]);
                 // Fast path when `input` is a Y gradient (e.g. ore veins, noodle
-                // caves): classify directly without evaluating `input` into `out`.
+                // caves): classify the contiguous range `[in_lo, in_hi)` in O(log n)
+                // and evaluate sub-slices directly in place, preserving `mask = None`.
                 if let Node::Gradient(g) = graph.nodes[*input as usize]
                     && g.axis == crate::density::Axis::Y
                 {
                     self.choose_range_gradient(
-                        start, out, mask_slice, g, *min, *max, *inside, *outside, buffers,
+                        start, out, mask, g, *min, *max, *inside, *outside, buffers,
                     );
                     return;
                 }
+                let mask_slice = mask.unwrap_or(&[true; LEN][..out.len()]);
                 self.eval_span(*input, start, out, mask, buffers);
                 self.choose_range(
                     start, out, mask_slice, *min, *max, *inside, *outside, buffers,
@@ -660,15 +661,16 @@ impl Column<'_> {
         }
     }
 
-    /// Specialisation of [`Self::choose_range`] when the selector is a Y
-    /// gradient: avoids writing `input` to `out` and avoids allocating masks
-    /// when the entire requested span falls on one side of `[min, max)`.
+    /// Specialisation of [`Self::choose_range`] when the selector is a
+    /// monotonic Y gradient: finds the single contiguous index interval
+    /// `[in_lo, in_hi)` where `min <= g.at(bottom + i) < max` in O(log n) and
+    /// evaluates up to three disjoint slices directly into `out`.
     #[allow(clippy::too_many_arguments)]
     fn choose_range_gradient(
         &self,
         start: usize,
         out: &mut [f32],
-        mask: &[bool],
+        mask: Option<&[bool]>,
         g: crate::density::Gradient,
         min: f32,
         max: f32,
@@ -676,55 +678,42 @@ impl Column<'_> {
         outside: NodeId,
         buffers: &mut Buffers,
     ) {
-        let bottom = MIN_Y + start as i32;
         let len = out.len();
-        let mut in_first = usize::MAX;
-        let mut in_end = 0;
-        let mut out_first = usize::MAX;
-        let mut out_end = 0;
-        for (i, &req) in mask.iter().enumerate() {
-            if !req {
-                continue;
-            }
-            let v = g.at(bottom + i as i32);
-            if v >= min && v < max {
-                in_first = in_first.min(i);
-                in_end = i + 1;
-            } else {
-                out_first = out_first.min(i);
-                out_end = i + 1;
-            }
-        }
-        let has_in = in_first < in_end;
-        let has_out = out_first < out_end;
-        if !has_in && !has_out {
+        if len == 0 {
             return;
         }
-        if has_in && !has_out {
-            self.eval_span(
-                inside,
-                start + in_first,
-                &mut out[in_first..in_end],
-                Some(&mask[in_first..in_end]),
-                buffers,
-            );
-            return;
-        }
-        if has_out && !has_in {
-            self.eval_span(
-                outside,
-                start + out_first,
-                &mut out[out_first..out_end],
-                Some(&mask[out_first..out_end]),
-                buffers,
-            );
-            return;
-        }
-        // Both branches are active; write `g.at` into `out` and reuse `choose_range`.
-        for (i, v) in out[..len].iter_mut().enumerate() {
-            *v = g.at(bottom + i as i32);
-        }
-        self.choose_range(start, out, mask, min, max, inside, outside, buffers);
+        let bottom = MIN_Y + start as i32;
+        let (in_lo, in_hi) = gradient_in_range(g, bottom, len, min, max);
+        let eval_slice =
+            |branch: NodeId, a: usize, b: usize, out: &mut [f32], buffers: &mut Buffers| {
+                if a >= b {
+                    return;
+                }
+                match mask {
+                    None => {
+                        self.eval_span(branch, start + a, &mut out[a..b], None, buffers);
+                    }
+                    Some(m) => {
+                        let slice = &m[a..b];
+                        let Some(first) = slice.iter().position(|&w| w) else {
+                            return;
+                        };
+                        let last = slice.iter().rposition(|&w| w).unwrap();
+                        let sub_a = a + first;
+                        let sub_b = a + last + 1;
+                        self.eval_span(
+                            branch,
+                            start + sub_a,
+                            &mut out[sub_a..sub_b],
+                            Some(&m[sub_a..sub_b]),
+                            buffers,
+                        );
+                    }
+                }
+            };
+        eval_slice(outside, 0, in_lo, out, buffers);
+        eval_slice(inside, in_lo, in_hi, out, buffers);
+        eval_slice(outside, in_hi, len, out, buffers);
     }
 
     /// Two-way specialisation of [`Self::choose`] for `RangeChoice`: classifies
@@ -916,5 +905,141 @@ impl Column<'_> {
 fn combine(out: &mut [f32], right: &[f32], op: impl Fn(f32, f32) -> f32) {
     for (a, &b) in out.iter_mut().zip(right) {
         *a = op(*a, b);
+    }
+}
+
+/// Returns the contiguous index slice `(in_lo, in_hi)` inside `0..len` where
+/// `min <= g.at(bottom + i) < max`, using the monotonicity of a clamped linear
+/// gradient in `O(log len)` evaluations (2 when entirely inside or outside).
+fn gradient_in_range(
+    g: crate::density::Gradient,
+    bottom: i32,
+    len: usize,
+    min: f32,
+    max: f32,
+) -> (usize, usize) {
+    if len == 0 || min.partial_cmp(&max) != Some(std::cmp::Ordering::Less) {
+        return (0, 0);
+    }
+    let first = g.at(bottom);
+    let last = g.at(bottom + (len - 1) as i32);
+    let partition = |mut lo: usize, mut hi: usize, pred: &dyn Fn(usize) -> bool| {
+        while lo < hi {
+            let mid = lo + ((hi - lo) >> 1);
+            if pred(mid) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    };
+    if g.slope >= 0.0 {
+        if last < min || first >= max {
+            return (0, 0);
+        }
+        if first >= min && last < max {
+            return (0, len);
+        }
+        let in_lo = if first >= min {
+            0
+        } else {
+            partition(0, len, &|i| g.at(bottom + i as i32) < min)
+        };
+        let in_hi = if last < max {
+            len
+        } else {
+            partition(in_lo, len, &|i| g.at(bottom + i as i32) < max)
+        };
+        (in_lo, in_hi)
+    } else {
+        if first < min || last >= max {
+            return (0, 0);
+        }
+        if first < max && last >= min {
+            return (0, len);
+        }
+        let in_lo = if first < max {
+            0
+        } else {
+            partition(0, len, &|i| g.at(bottom + i as i32) >= max)
+        };
+        let in_hi = if last >= min {
+            len
+        } else {
+            partition(in_lo, len, &|i| g.at(bottom + i as i32) >= min)
+        };
+        (in_lo, in_hi)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::density::{Axis, Gradient};
+
+    #[test]
+    fn gradient_in_range_matches_linear_scan() {
+        let cases = [
+            Gradient {
+                axis: Axis::Y,
+                from: -64,
+                from_value: -64.0,
+                slope: 1.0,
+                low: -64.0,
+                high: 320.0,
+            },
+            Gradient {
+                axis: Axis::Y,
+                from: 0,
+                from_value: 1.0,
+                slope: -0.025,
+                low: -1.0,
+                high: 1.0,
+            },
+            Gradient {
+                axis: Axis::Y,
+                from: 10,
+                from_value: 0.5,
+                slope: 0.0,
+                low: 0.5,
+                high: 0.5,
+            },
+            Gradient {
+                axis: Axis::Y,
+                from: -60,
+                from_value: -1.5,
+                slope: 0.017,
+                low: -1.5,
+                high: 1.5,
+            },
+        ];
+        let bounds = [
+            (-100.0, -50.0),
+            (-60.0, 51.0),
+            (0.0, 1.0),
+            (-0.5, 0.5),
+            (0.5, 0.5),
+            (10.0, -10.0),
+            (-1e6, 0.0),
+        ];
+        for g in cases {
+            for &(min, max) in &bounds {
+                for &(bottom, len) in &[(-64, 384), (-64, 1), (0, 128), (50, 200)] {
+                    let (lo, hi) = gradient_in_range(g, bottom, len, min, max);
+                    for i in 0..len {
+                        let v = g.at(bottom + i as i32);
+                        let expected = v >= min && v < max;
+                        let got = i >= lo && i < hi;
+                        assert_eq!(
+                            got,
+                            expected,
+                            "g={g:?} [{min}, {max}) y={}",
+                            bottom + i as i32
+                        );
+                    }
+                }
+            }
+        }
     }
 }

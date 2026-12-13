@@ -44,6 +44,18 @@ const LAST_SQUARE: usize = (REACH * REACH * 2 + REACH * LAST) as usize;
 static GAUSSIAN: LazyLock<[f32; LAST_SQUARE + 1]> = LazyLock::new(|| {
     std::array::from_fn(|distance| (-(distance as f64 + 0.25) / 16.0).exp() as f32)
 });
+const MAX_LATERAL: usize = (REACH * REACH * 2) as usize;
+const BEARD_SPAN: usize = (REACH + LAST + 1) as usize;
+static BEARD_THIN: LazyLock<Box<[[f32; BEARD_SPAN]; MAX_LATERAL + 1]>> = LazyLock::new(|| {
+    let mut table = vec![[0.0f32; BEARD_SPAN]; MAX_LATERAL + 1];
+    for (lateral, row) in table.iter_mut().enumerate() {
+        for (i, slot) in row.iter_mut().enumerate() {
+            let d = i as i32 - REACH;
+            *slot = beard(lateral as i32, d, d);
+        }
+    }
+    table.into_boxed_slice().try_into().unwrap()
+});
 
 impl StructureDensity {
     pub fn add_piece(&mut self, min: [i32; 3], max: [i32; 3], floor: i32, adjustment: Adjustment) {
@@ -125,9 +137,9 @@ impl StructureDensity {
             mark(lo, hi);
             match piece.adjustment {
                 Adjustment::Thin => {
+                    let row = &BEARD_THIN[lateral as usize];
                     for (slot, y) in blend[lo..=hi].iter_mut().zip(lo_y..=hi_y) {
-                        let above_floor = y - piece.floor;
-                        *slot += beard(lateral, above_floor, above_floor) * 0.8;
+                        *slot += row[(y - piece.floor + REACH) as usize] * 0.8;
                     }
                 }
                 Adjustment::Box => {
@@ -164,10 +176,9 @@ impl StructureDensity {
             let lo = (lo_y - bottom) as usize;
             let hi = (hi_y - bottom) as usize;
             mark(lo, hi);
-            let lateral = dx * dx + dz * dz;
+            let row = &BEARD_THIN[(dx * dx + dz * dz) as usize];
             for (slot, y) in blend[lo..=hi].iter_mut().zip(lo_y..=hi_y) {
-                let d = y - jy;
-                *slot += beard(lateral, d, d) * 0.4;
+                *slot += row[(y - jy + REACH) as usize] * 0.4;
             }
         }
         (touched_lo <= touched_hi).then_some((touched_lo, touched_hi))

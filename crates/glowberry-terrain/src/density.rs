@@ -623,8 +623,17 @@ impl Lattices {
             weighted(tz, weighted(tx, c00, c10), weighted(tx, c01, c11))
         };
 
-        let mut floor = layer_val(first_cell);
         if skip == 0 && out.len().is_multiple_of(8) {
+            #[cfg(target_arch = "x86_64")]
+            if std::arch::is_x86_feature_detected!("avx2") {
+                // SAFETY: Runtime check above guarantees AVX2 support.
+                #[allow(unsafe_code)]
+                unsafe {
+                    fill_cells_avx2(out, first_cell, layer_val);
+                }
+                return true;
+            }
+            let mut floor = layer_val(first_cell);
             for (k, blocks) in out.as_chunks_mut::<8>().0.iter_mut().enumerate() {
                 let ceiling = layer_val(first_cell + k + 1);
                 let diff = ceiling - floor;
@@ -640,6 +649,7 @@ impl Lattices {
             }
             return true;
         }
+        let mut floor = layer_val(first_cell);
         let mut cell = first_cell;
         let mut s = skip;
         let mut rest = out;
@@ -724,14 +734,8 @@ impl Lattices {
             let take = (8 - skip).min(mask.len() - offset);
             let cell_mask = &mask[offset..offset + take];
             let any_wanted = if take == 8 {
-                cell_mask[0]
-                    | cell_mask[1]
-                    | cell_mask[2]
-                    | cell_mask[3]
-                    | cell_mask[4]
-                    | cell_mask[5]
-                    | cell_mask[6]
-                    | cell_mask[7]
+                let bytes: [u8; 8] = std::array::from_fn(|i| u8::from(cell_mask[i]));
+                u64::from_ne_bytes(bytes) != 0
             } else {
                 cell_mask.iter().any(|&w| w)
             };
@@ -763,15 +767,17 @@ impl Lattices {
                 if !(lo >= safe_min && hi < safe_max) {
                     let floor = weighted(tz, weighted(tx, a00, a10), weighted(tx, a01, a11));
                     let ceiling = weighted(tz, weighted(tx, b00, b10), weighted(tx, b01, b11));
-                    let diff = ceiling - floor;
-                    for (i, &req) in cell_mask.iter().enumerate() {
-                        if req {
-                            let v = floor + ((skip + i) as f32 * 0.125) * diff;
-                            if !(v >= min && v < max) {
-                                let pos = offset + i;
-                                out_mask[pos] = true;
-                                out_first = out_first.min(pos);
-                                out_end = pos + 1;
+                    if !(floor.min(ceiling) >= safe_min && floor.max(ceiling) < safe_max) {
+                        let diff = ceiling - floor;
+                        for (i, &req) in cell_mask.iter().enumerate() {
+                            if req {
+                                let v = floor + ((skip + i) as f32 * 0.125) * diff;
+                                if !(v >= min && v < max) {
+                                    let pos = offset + i;
+                                    out_mask[pos] = true;
+                                    out_first = out_first.min(pos);
+                                    out_end = pos + 1;
+                                }
                             }
                         }
                     }
@@ -841,14 +847,8 @@ impl Lattices {
             let (blocks, rest_out) = out.split_at_mut(take);
             let (cell_mask, rest_mask) = mask.split_at(take);
             let any_wanted = if take == 8 {
-                cell_mask[0]
-                    | cell_mask[1]
-                    | cell_mask[2]
-                    | cell_mask[3]
-                    | cell_mask[4]
-                    | cell_mask[5]
-                    | cell_mask[6]
-                    | cell_mask[7]
+                let bytes: [u8; 8] = std::array::from_fn(|i| u8::from(cell_mask[i]));
+                u64::from_ne_bytes(bytes) != 0
             } else {
                 cell_mask.iter().any(|&w| w)
             };
@@ -894,6 +894,31 @@ impl Lattices {
             skip = 0;
         }
         true
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+#[allow(unsafe_code)]
+unsafe fn fill_cells_avx2(out: &mut [f32], first_cell: usize, layer_val: impl Fn(usize) -> f32) {
+    use std::arch::x86_64::*;
+
+    const STEPS: [f32; 8] = [0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875];
+    // SAFETY: `STEPS` holds 8 `f32` values matching 256-bit load width.
+    let steps = unsafe { _mm256_loadu_ps(STEPS.as_ptr()) };
+
+    let mut floor = layer_val(first_cell);
+    for (k, blocks) in out.as_chunks_mut::<8>().0.iter_mut().enumerate() {
+        let ceiling = layer_val(first_cell + k + 1);
+        let diff = ceiling - floor;
+        let v = _mm256_add_ps(
+            _mm256_set1_ps(floor),
+            _mm256_mul_ps(steps, _mm256_set1_ps(diff)),
+        );
+        // SAFETY: `blocks` is `[f32; 8]`, matching 256-bit store width.
+        unsafe { _mm256_storeu_ps(blocks.as_mut_ptr(), v) };
+        floor = ceiling;
     }
 }
 

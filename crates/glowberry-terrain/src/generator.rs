@@ -1313,7 +1313,7 @@ impl Generator {
         // Marked fluids run in terrain order: X, then Z, then down the column.
         // A flow can create a source for the next marked block.
         let mut densities = [0.0; column::LEN];
-        let mut beard = [0.0; column::LEN];
+        let mut beard = density.map(|_| [0.0f32; column::LEN]);
         let mut fluid_updates = Vec::new();
         let mut heights = [MIN_Y; 256];
         let fast_plan = self.router.final_plan.as_ref();
@@ -1329,6 +1329,11 @@ impl Generator {
         };
         let fill_len = (y_sky - MIN_Y) as usize;
         let fill_cells = fill_len.div_ceil(8);
+        let all_cells = if fill_cells >= 64 {
+            u64::MAX
+        } else {
+            (1u64 << fill_cells) - 1
+        };
         let memo = lattices.memo();
         let mut noodle_checked = [0u64; 16];
         let mut noodle_active = [0u64; 16];
@@ -1351,80 +1356,90 @@ impl Generator {
                 if let Some(plan) = fast_plan {
                     if fill_len > 0 {
                         pass.eval_from(plan.left, MIN_Y, &mut densities[..fill_len], buffers);
-                        let beard_span = density.and_then(|d| {
-                            d.sample_column_into(x, z, MIN_Y, &mut beard[..fill_len])
-                        });
+                        let beard_span = match (density, beard.as_mut()) {
+                            (Some(d), Some(buf)) => {
+                                d.sample_column_into(x, z, MIN_Y, &mut buf[..fill_len])
+                            }
+                            _ => None,
+                        };
                         if let Some(gate) = plan.noodle_gate {
                             let sub = ((lz >> 2) << 2) | cx;
                             let skip_cells = noodle_checked[sub] & !noodle_active[sub];
-                            let mut need_cells = 0u64;
-                            let mut check_neg = aquifer.needs_negative_density(x, z);
-                            for cell in 0..fill_cells {
-                                if (skip_cells >> cell) & 1 != 0 {
-                                    continue;
-                                }
-                                let lo = cell * 8;
-                                let hi = (lo + 8).min(fill_len);
-                                let beard_hits =
-                                    beard_span.is_some_and(|(bl, bh)| bl < hi && bh >= lo);
-                                let mut needed = beard_hits;
-                                if !needed {
-                                    for (i, &v) in densities[lo..hi].iter().enumerate() {
-                                        if v > 0.0 || check_neg(MIN_Y + (lo + i) as i32) {
-                                            needed = true;
-                                            break;
-                                        }
-                                    }
-                                }
-                                if needed {
-                                    need_cells |= 1u64 << cell;
-                                }
-                            }
-                            drop(check_neg);
-                            let unchecked = need_cells & !noodle_checked[sub];
-                            if unchecked != 0
-                                && let Some(found) = lattices.active_range_choice_cells(
-                                    &self.graph,
-                                    gate.input,
-                                    cx,
-                                    lz >> 2,
-                                    unchecked,
-                                    gate.min,
-                                    gate.max,
-                                )
-                            {
-                                noodle_checked[sub] |= unchecked;
-                                noodle_active[sub] |= found;
-                            }
-                            let active_need = need_cells & noodle_active[sub];
-                            if active_need != 0 {
-                                let mut mask = [false; column::LEN];
-                                let mask = &mut mask[..fill_len];
+                            let mut candidates = all_cells & !skip_cells;
+                            if candidates != 0 {
+                                let mut need_cells = 0u64;
                                 let mut check_neg = aquifer.needs_negative_density(x, z);
-                                let mut rem = active_need;
-                                while rem != 0 {
-                                    let cell = rem.trailing_zeros() as usize;
-                                    rem &= rem - 1;
+                                while candidates != 0 {
+                                    let cell = candidates.trailing_zeros() as usize;
+                                    candidates &= candidates - 1;
                                     let lo = cell * 8;
                                     let hi = (lo + 8).min(fill_len);
-                                    for i in lo..hi {
-                                        let v = densities[i];
-                                        let has_beard = beard_span
-                                            .is_some_and(|(bl, bh)| i >= bl && i <= bh)
-                                            && beard[i] != 0.0;
-                                        mask[i] =
-                                            v > 0.0 || has_beard || check_neg(MIN_Y + i as i32);
+                                    let mut needed = beard_span
+                                        .is_some_and(|(bl, bh)| bl < hi && bh >= lo)
+                                        || densities[lo..hi].iter().any(|&v| v > 0.0);
+                                    if !needed {
+                                        let y_lo = MIN_Y + lo as i32;
+                                        let y_hi = MIN_Y + hi as i32 - 1;
+                                        if y_hi >= lava_floor {
+                                            if y_lo <= lava_floor {
+                                                needed = true;
+                                            } else {
+                                                // Aquifer slab height is 12 >= 8, so an 8-block
+                                                // cell overlaps at most two slabs (its ends).
+                                                needed = check_neg(y_lo) || check_neg(y_hi);
+                                            }
+                                        }
+                                    }
+                                    if needed {
+                                        need_cells |= 1u64 << cell;
                                     }
                                 }
                                 drop(check_neg);
-                                pass.eval_min_right(
-                                    plan.left,
-                                    plan.right,
-                                    MIN_Y,
-                                    &mut densities[..fill_len],
-                                    mask,
-                                    buffers,
-                                );
+                                let unchecked = need_cells & !noodle_checked[sub];
+                                if unchecked != 0
+                                    && let Some(found) = lattices.active_range_choice_cells(
+                                        &self.graph,
+                                        gate.input,
+                                        cx,
+                                        lz >> 2,
+                                        unchecked,
+                                        gate.min,
+                                        gate.max,
+                                    )
+                                {
+                                    noodle_checked[sub] |= unchecked;
+                                    noodle_active[sub] |= found;
+                                }
+                                let active_need = need_cells & noodle_active[sub];
+                                if active_need != 0 {
+                                    let mut mask = [false; column::LEN];
+                                    let mask = &mut mask[..fill_len];
+                                    let mut check_neg = aquifer.needs_negative_density(x, z);
+                                    let mut rem = active_need;
+                                    while rem != 0 {
+                                        let cell = rem.trailing_zeros() as usize;
+                                        rem &= rem - 1;
+                                        let lo = cell * 8;
+                                        let hi = (lo + 8).min(fill_len);
+                                        for i in lo..hi {
+                                            let v = densities[i];
+                                            let has_beard = beard_span
+                                                .is_some_and(|(bl, bh)| i >= bl && i <= bh)
+                                                && beard.as_ref().is_some_and(|b| b[i] != 0.0);
+                                            mask[i] =
+                                                v > 0.0 || has_beard || check_neg(MIN_Y + i as i32);
+                                        }
+                                    }
+                                    drop(check_neg);
+                                    pass.eval_min_right(
+                                        plan.left,
+                                        plan.right,
+                                        MIN_Y,
+                                        &mut densities[..fill_len],
+                                        mask,
+                                        buffers,
+                                    );
+                                }
                             }
                         } else {
                             let mut mask = [false; column::LEN];
@@ -1437,7 +1452,7 @@ impl Generator {
                             {
                                 let has_beard = beard_span
                                     .is_some_and(|(bl, bh)| i >= bl && i <= bh)
-                                    && beard[i] != 0.0;
+                                    && beard.as_ref().is_some_and(|b| b[i] != 0.0);
                                 *m = v > 0.0 || has_beard || check_neg(MIN_Y + i as i32);
                             }
                             drop(check_neg);
@@ -1450,8 +1465,8 @@ impl Generator {
                                 buffers,
                             );
                         }
-                        if let Some((lo, hi)) = beard_span {
-                            for (d, b) in densities[lo..=hi].iter_mut().zip(&mut beard[lo..=hi]) {
+                        if let (Some((lo, hi)), Some(buf)) = (beard_span, beard.as_mut()) {
+                            for (d, b) in densities[lo..=hi].iter_mut().zip(&mut buf[lo..=hi]) {
                                 *d += *b;
                                 *b = 0.0;
                             }
@@ -1544,7 +1559,8 @@ impl Generator {
                 .specialise_deep()
                 .and_then(|d| d.strip_default_fallback(default_block));
             let deep_max_y = deep.as_ref().and_then(Rule::max_y_exclusive);
-            Some((bound, deep, deep_max_y))
+            let deep_max_sb = deep.as_ref().map_or(Some(0), Rule::max_stone_below);
+            Some((bound, deep, deep_max_y, deep_max_sb))
         });
         let below_bands = match &below_rule {
             None => Some(Vec::new()),
@@ -1645,7 +1661,14 @@ impl Generator {
                     let range = MIN_Y..height.min(MIN_Y + HEIGHT);
                     run_rules_split(
                         above_rule.as_ref(),
-                        above_deep.as_ref().map(|(b, r, m)| (*b, r.as_ref(), *m)),
+                        above_deep
+                            .as_ref()
+                            .map(|(bound, rule, max_y, max_sb)| DeepAbove {
+                                bound: *bound,
+                                rule: rule.as_ref(),
+                                max_y: *max_y,
+                                max_sb: *max_sb,
+                            }),
                         below_rule.as_ref(),
                         below_bands.as_deref(),
                         &mut world,
@@ -1755,6 +1778,13 @@ pub(crate) fn run_rules(
     );
 }
 
+struct DeepAbove<'a> {
+    bound: crate::material::FloorDepthBound,
+    rule: Option<&'a Rule>,
+    max_y: Option<i32>,
+    max_sb: Option<i32>,
+}
+
 /// Runs material rules down the `heights` of one column, selecting `above` for
 /// heights at or above `info.min_surface` and `below` underneath. When
 /// `below_bands` is provided, the underground rule does not depend on
@@ -1762,7 +1792,7 @@ pub(crate) fn run_rules(
 #[allow(clippy::too_many_arguments)]
 fn run_rules_split(
     above: Option<&Rule>,
-    above_deep: Option<(crate::material::FloorDepthBound, Option<&Rule>, Option<i32>)>,
+    above_deep: Option<DeepAbove<'_>>,
     below: Option<&Rule>,
     below_bands: Option<&[BandRule]>,
     world: &mut impl World,
@@ -1779,7 +1809,8 @@ fn run_rules_split(
             && above_start < heights.end
         {
             let max_sb = above_rule.max_stone_below();
-            let deep_info = above_deep.map(|(b, r, my)| (b.threshold(info), r, my));
+            let deep_info =
+                above_deep.map(|d| (d.bound.threshold(info), d.rule, d.max_y, d.max_sb));
             let mut stone_above = 0;
             let mut water = None;
             let mut stone_below = None;
@@ -1805,10 +1836,12 @@ fn run_rules_split(
                     }
                     continue;
                 }
-                let active_rule = match deep_info {
-                    Some((thresh, deep_rule, deep_max_y)) if stone_above > thresh => {
+                let (active_rule, active_max_sb) = match deep_info {
+                    Some((thresh, deep_rule, deep_max_y, deep_max_sb)) if stone_above > thresh => {
                         match deep_rule {
-                            Some(rule) if !deep_max_y.is_some_and(|my| y >= my) => rule,
+                            Some(rule) if !deep_max_y.is_some_and(|my| y >= my) => {
+                                (rule, deep_max_sb)
+                            }
                             _ => {
                                 if stone_below.is_some_and(|b| b == y) {
                                     stone_below = None;
@@ -1817,10 +1850,15 @@ fn run_rules_split(
                             }
                         }
                     }
-                    _ => above_rule,
+                    _ => (above_rule, max_sb),
                 };
-                let sb = match max_sb {
-                    Some(0) => i32::MAX,
+                let sb = match active_max_sb {
+                    Some(0) => {
+                        if stone_below.is_some_and(|b| b == y) {
+                            stone_below = None;
+                        }
+                        i32::MAX
+                    }
                     Some(1) => {
                         if y > min_y && matches!(column.get(y - 1), b if b == 0 || fluid(b)) {
                             1
