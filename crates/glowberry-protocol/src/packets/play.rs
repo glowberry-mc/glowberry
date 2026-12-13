@@ -724,6 +724,20 @@ impl Clientbound for PlayerPosition {
     }
 }
 
+/// Applies the cooldown group shared by both hands.
+pub struct Cooldown {
+    pub item: glowberry_data::ItemId,
+    pub ticks: i32,
+}
+
+impl Clientbound for Cooldown {
+    const ID: i32 = clientbound::COOLDOWN;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_string(self.item.name());
+        out.put_varint(self.ticks);
+    }
+}
+
 /// Sets the permission level used by the vanilla client's argument suggestions.
 pub struct EntityEvent {
     pub entity_id: i32,
@@ -1224,7 +1238,7 @@ pub const ENTITY_TICKS_FROZEN: u8 = 7;
 /// Entity data slot for dropped item stacks on `minecraft:item`.
 pub const ITEM_ENTITY_ITEM: u8 = 8;
 pub const EYE_OF_ENDER_ITEM: u8 = 8;
-pub const ICE_BALL_ITEM: u8 = 8;
+pub const THROWN_ITEM: u8 = 8;
 
 /// Original block position of a falling block.
 pub const FALLING_BLOCK_ORIGIN: u8 = 8;

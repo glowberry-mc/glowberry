@@ -32,6 +32,8 @@ pub enum DamageKind {
     BadRespawn,
     Arrow,
     Thrown,
+    EnderPearl,
+    WindCharge,
     Freeze,
     Anvil,
     Stalactite,
@@ -68,6 +70,8 @@ impl DamageKind {
             DamageKind::SourcedExplosion => "minecraft:player_explosion",
             DamageKind::Arrow => "minecraft:arrow",
             DamageKind::Thrown => "minecraft:thrown",
+            DamageKind::EnderPearl => "minecraft:ender_pearl",
+            DamageKind::WindCharge => "minecraft:wind_charge",
             DamageKind::Freeze => "minecraft:freeze",
             DamageKind::Anvil => "minecraft:falling_anvil",
             DamageKind::Stalactite => "minecraft:falling_stalactite",
@@ -264,7 +268,7 @@ impl Vitals {
         amount: f32,
         mitigate: impl FnOnce(f32) -> f32,
     ) -> Option<f32> {
-        if self.is_dead() || amount <= 0.0 {
+        if self.is_dead() || amount < 0.0 || (amount == 0.0 && kind != DamageKind::Thrown) {
             return None;
         }
         let dealt = if self.invulnerable_ticks > 10 {
@@ -326,6 +330,8 @@ pub fn death_message_key(kind: DamageKind, fall_distance: f64) -> &'static str {
         DamageKind::SourcedExplosion => "death.attack.explosion.player",
         DamageKind::Arrow => "death.attack.arrow",
         DamageKind::Thrown => "death.attack.thrown",
+        DamageKind::EnderPearl => "death.attack.fall",
+        DamageKind::WindCharge => "death.attack.mob",
         DamageKind::Freeze => "death.attack.freeze",
         DamageKind::Anvil => "death.attack.anvil",
         DamageKind::Stalactite => "death.attack.fallingStalactite",

@@ -1,0 +1,18 @@
+diff --git a/azalea-protocol/src/packets/game/c_cooldown.rs b/azalea-protocol/src/packets/game/c_cooldown.rs
+index 9f4ba15..ea8fa7a 100644
+--- a/azalea-protocol/src/packets/game/c_cooldown.rs
++++ b/azalea-protocol/src/packets/game/c_cooldown.rs
+@@ -1,10 +1,10 @@
+ use azalea_buf::AzBuf;
+ use azalea_protocol_macros::ClientboundGamePacket;
+-use azalea_registry::builtin::ItemKind;
++use azalea_core::identifier::Identifier;
+-
++
+ #[derive(AzBuf, ClientboundGamePacket, Clone, Debug, PartialEq)]
+ pub struct ClientboundCooldown {
+-    pub item: ItemKind,
++    pub group: Identifier,
+     #[var]
+     pub duration: u32,
+ }

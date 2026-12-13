@@ -843,3 +843,38 @@ case lectern_interrupt 280 10 -1 1
 1 book 4 0 4 3
 4 button 4 0 4 2
 5 button 4 0 4 3
+
+# The charge hits the lower half. The upper half follows through a shape update.
+case wind_door 288 3 -1 2
+0 4 -1 4 stone
+0 4 0 4 oak_door[facing=south,half=lower]
+0 4 1 4 oak_door[facing=south,half=upper]
+1 summon wind_charge 4.5 0.5 3.5 {Motion:[0.0d,0.0d,1.5d]}
+
+case wind_button 296 24 -1 2
+0 4 -1 4 stone
+0 4 0 4 stone_button[face=floor]
+0 5 -1 4 redstone_lamp
+1 summon wind_charge 4.5 0.9 4.5 {Motion:[0.0d,-1.5d,0.0d]}
+
+case wind_trapdoor 304 3 -1 2
+0 4 0 4 oak_trapdoor
+1 summon wind_charge 4.5 0.9 4.5 {Motion:[0.0d,-1.5d,0.0d]}
+
+case wind_bell 312 3 -1 2
+0 4 -1 4 stone
+0 4 0 4 bell
+1 summon wind_charge 4.5 1.5 4.5 {Motion:[0.0d,-1.5d,0.0d]}
+
+case thrown_dispensers 320 6 -1 3
+0 2 0 2 dispenser[facing=south]
+0 items 2 0 2 0 snowball 1
+0 5 0 2 dispenser[facing=south]
+0 items 5 0 2 0 blue_egg 1
+0 8 0 2 dispenser[facing=south]
+0 items 8 0 2 0 experience_bottle 1
+0 11 0 2 dispenser[facing=south]
+0 items 11 0 2 0 ender_pearl 1
+0 14 0 2 dispenser[facing=south]
+0 items 14 0 2 0 wind_charge 1
+2 2 0 1 14 0 1 redstone_block

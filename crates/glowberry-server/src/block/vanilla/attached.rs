@@ -450,6 +450,7 @@ fn bell_holds(level: &BlockWorld<'_>, pos: BlockPos, bell: BlockState) -> bool {
 /// walls. Clicking a wall with no room for a wall bell falls back to the
 /// floor or ceiling.
 pub static BELL: Behaviour = Behaviour {
+    block_event: |_, _, _, kind, _| kind == 1,
     placement: |context, block| {
         let level = context.level;
         let pos = context.pos();

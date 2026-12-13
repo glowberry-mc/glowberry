@@ -67,6 +67,10 @@ public final class RespawnProbe {
             var initialise = GameTestServer.class.getDeclaredMethod("initServer");
             initialise.setAccessible(true);
             initialise.invoke(server);
+            if (args.length != 0 && args[0].equals("pearls")) {
+                pearls(server.overworld());
+                System.exit(0);
+            }
             if (args.length != 0) {
                 reload(server.overworld());
                 System.exit(0);
@@ -366,6 +370,113 @@ public final class RespawnProbe {
         }
         for (var pos : BlockPos.betweenClosed(SITE.offset(-3, -1, -3), SITE.offset(3, 0, 3))) {
             world.setBlock(pos, (pos.getY() == 159 ? Blocks.STONE : Blocks.AIR).defaultBlockState(), Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+        }
+    }
+
+    static Recorder connected() {
+        return new Recorder() {
+            @Override public boolean isConnected() { return true; }
+            @Override public void flushChannel() {}
+        };
+    }
+
+    static Entity launch(ServerPlayer player) {
+        var world = player.level();
+        var hand = net.minecraft.world.InteractionHand.MAIN_HAND;
+        var stack = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.ENDER_PEARL, 2);
+        player.setItemInHand(hand, stack);
+        player.gameMode.useItem(player, world, stack, hand);
+        var pearl = world.getEntities(player, player.getBoundingBox().inflate(2),
+            e -> e.getType() == net.minecraft.world.entity.EntityTypes.ENDER_PEARL).getFirst();
+        pearl.setDeltaMovement(0, 0, 1);
+        world.tickNonPassenger(pearl);
+        return pearl;
+    }
+
+    static void land(PrintWriter out, String action, ServerPlayer player, Entity pearl, ServerLevel world) {
+        pearl.setPos(8.5, 160.5, 8.5);
+        pearl.setDeltaMovement(0, -1, 0);
+        world.tickNonPassenger(pearl);
+        out.printf("%s %s %s %s %s %b %s%n", action, player.getX(), player.getY(), player.getZ(),
+            player.getHealth(), pearl.isRemoved(), player.level().dimension().identifier());
+    }
+
+    static void pearls(ServerLevel world) throws Exception {
+        prepare(world);
+        var server = world.getServer();
+        var list = server.getPlayerList();
+        try (var out = new PrintWriter("pearls.txt")) {
+            var recorder = connected();
+            var player = connect(world, PROFILE, recorder);
+            var pearl = launch(player);
+            for (var packet : recorder.packets) {
+                if (packet instanceof net.minecraft.network.protocol.game.ClientboundCooldownPacket cooldown) {
+                    var buffer = new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(), world.registryAccess());
+                    net.minecraft.network.protocol.game.ClientboundCooldownPacket.STREAM_CODEC.encode(buffer, cooldown);
+                    out.println("cooldown " + io.netty.buffer.ByteBufUtil.hexDump(buffer));
+                    buffer.release();
+                }
+            }
+            var tag = net.minecraft.world.level.storage.TagValueOutput.createWithContext(
+                net.minecraft.util.ProblemReporter.DISCARDING, world.registryAccess());
+            player.saveWithoutId(tag);
+            var entries = tag.buildResult().getListOrEmpty("ender_pearls");
+            var entry = entries.getCompoundOrEmpty(0);
+            out.printf("save %d %s %s%n", entries.size(), entry.getStringOr("id", "-"),
+                entry.getStringOr("ender_pearl_dimension", "-"));
+            land(out, "impact", player, pearl, world);
+            list.remove(player);
+            for (boolean vanish : new boolean[]{true, false}) {
+                world.getGameRules().set(GameRules.ENDER_PEARLS_VANISH_ON_DEATH, vanish, server);
+                player = connect(world, new GameProfile(UUID.randomUUID(), vanish ? "Vanish" : "Keep"), connected());
+                player.setPos(8.5, 160, 8.5);
+                pearl = launch(player);
+                player.kill(world);
+                world.tickNonPassenger(pearl);
+                out.printf("death %b %b%n", vanish, pearl.isRemoved());
+                player.connection.handleClientCommand(new net.minecraft.network.protocol.game.ServerboundClientCommandPacket(
+                    net.minecraft.network.protocol.game.ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
+                player = list.getPlayer(player.getUUID());
+                player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+                if (!pearl.isRemoved()) {
+                    player.setPos(5.5, 160, 5.5);
+                    land(out, "respawn", player, pearl, world);
+                }
+                list.remove(player);
+            }
+            world.getGameRules().set(GameRules.FALL_DAMAGE, false, server);
+            player = connect(world, new GameProfile(UUID.randomUUID(), "NoFall"), connected());
+            land(out, "no_fall", player, launch(player), world);
+            list.remove(player);
+            world.getGameRules().set(GameRules.FALL_DAMAGE, true, server);
+            var profile = new GameProfile(UUID.randomUUID(), "Travel");
+            player = connect(world, profile, connected());
+            pearl = launch(player);
+            list.remove(player);
+            out.printf("logout %b%n", pearl.isRemoved());
+            var saved = list.loadPlayerData(new net.minecraft.server.players.NameAndId(profile)).orElseThrow();
+            player = new ServerPlayer(server, world, profile, ClientInformation.createDefault());
+            player.load(net.minecraft.world.level.storage.TagValueInput.create(net.minecraft.util.ProblemReporter.DISCARDING,
+                world.registryAccess(), saved));
+            list.placeNewPlayer(connected(), player, CommonListenerCookie.createInitial(profile, false));
+            player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+            player.loadAndSpawnEnderPearls(net.minecraft.world.level.storage.TagValueInput.create(
+                net.minecraft.util.ProblemReporter.DISCARDING, world.registryAccess(), saved));
+            var restored = world.getEntities(player, player.getBoundingBox().inflate(10),
+                e -> e.getType() == net.minecraft.world.entity.EntityTypes.ENDER_PEARL);
+            out.printf("login %d%n", restored.size());
+            var traveller = restored.getFirst();
+            server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "execute in minecraft:the_nether run teleport Travel 8.5 160 8.5");
+            out.printf("away %s%n", player.level().dimension().identifier());
+
+            traveller.setNoGravity(true);
+            traveller.setDeltaMovement(0, 0, 0);
+            world.setChunkForced(0, 0, false);
+            int before = traveller.tickCount;
+            for (int i = 0; i < 100; i++) world.tick(() -> true);
+            out.printf("ticking %b%n", traveller.tickCount - before == 100);
+            land(out, "return", player, traveller, world);
         }
     }
 

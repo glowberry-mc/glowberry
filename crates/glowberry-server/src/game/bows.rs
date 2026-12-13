@@ -116,8 +116,8 @@ impl Game {
             self.use_ender_eye(index, packet, slot);
             return;
         }
-        if bow.item().name() == crate::entity::fireball::ICE_NAME {
-            self.use_ice_ball(index, packet, slot);
+        if let Some(kind) = crate::entity::projectile::Thrown::from_item(bow.item()) {
+            self.use_throwable(index, packet, slot, kind);
             return;
         }
         if bow.item().name() != "minecraft:bow" {
@@ -368,6 +368,12 @@ impl Game {
 
     pub(super) fn tick_player_projectiles(&mut self, index: usize) {
         let player = &mut self.players[index];
+        if player.wind_origin.is_some() {
+            player.wind_grace = player.wind_grace.saturating_sub(1);
+            if player.wind_grace == 0 && player.on_ground {
+                player.wind_origin = None;
+            }
+        }
         let mut changed = false;
         let mut burn = false;
         if player.projectile_fire > 0 {

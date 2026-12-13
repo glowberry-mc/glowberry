@@ -99,3 +99,26 @@ saved world to record the bed and player before and after login in `reload.txt`.
 
 It needs Java 25 and `cargo xtask datagen`'s download in `data/` (or next to
 `GLOWBERRY_DATA_DIR`). `tools/run-java.sh` compiles it into `target/tools`.
+
+## Pearls and special spawns
+
+The pearl fixture uses the respawn packet, saves and reloads the owner, then
+moves them to the Nether and leaves the pearl ticking for 100 ticks in the
+overworld. It also records both settings of `ender_pearls_vanish_on_death`,
+the fall damage rule, the saved dimension and the cooldown packet.
+
+```sh
+work="$(mktemp -d)"
+tools/spawn-probe/run.sh pearls "$work"
+tools/spawn-probe/run.sh throw-spawns > "$work/spawns.txt"
+export GLOWBERRY_THROW_TRACE="$work"
+cargo test -p glowberry-server pearl_lifecycle_matches_vanilla
+cargo test -p glowberry-server in_flight_save_and_cleanup
+cargo test -p glowberry-server special_spawns_match_vanilla
+```
+
+The special spawn pass samples 2,048 landings per item. It counts single
+and four-chick hatches, records the variant and age, totals experience per
+bottle and checks endermites at the thrower's starting position. Frequencies
+are compared statistically. The [combined replay](../velocity-probe/README.md#thrown-items)
+also runs the flight, impact and wind tests.

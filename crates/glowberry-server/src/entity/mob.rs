@@ -45,6 +45,10 @@ pub struct RegisteredMob {
 }
 
 impl RegisteredMob {
+    pub fn appearance_id(self, name: &str) -> Option<u8> {
+        self.definition.variant_id(name, false)
+    }
+
     pub fn natural_spawn(self) -> Option<NaturalSpawn> {
         self.definition.natural_spawn
     }
@@ -430,6 +434,7 @@ pub struct MobInteraction {
 }
 
 pub enum MobAction {
+    Discard,
     PrimeFuse,
     Explode { power: f32, just_primed: bool },
 }
@@ -927,6 +932,9 @@ impl Mob {
 
     #[cfg(test)]
     pub fn hurt(&mut self, damage: f32, bypass: bool) -> Option<Hurt> {
+        if damage <= 0.0 {
+            return None;
+        }
         self.hurt_mitigated(damage, bypass, |damage| damage)
     }
 
@@ -936,7 +944,7 @@ impl Mob {
         bypass: bool,
         mitigate: impl FnOnce(f32) -> f32,
     ) -> Option<Hurt> {
-        if self.health <= 0.0 || damage <= 0.0 || (self.flags.invulnerable() && !bypass) {
+        if self.health <= 0.0 || damage < 0.0 || (self.flags.invulnerable() && !bypass) {
             return None;
         }
         let animate = self.cooldown <= 10 || bypass;

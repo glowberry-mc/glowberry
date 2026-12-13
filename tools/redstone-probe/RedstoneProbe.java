@@ -175,6 +175,8 @@ public final class RedstoneProbe {
                 return GameType.CREATIVE;
             }
         };
+        // Match the replay builder. The initial yaw of a new player can vary.
+        player.setYRot(0);
         String inspect = System.getenv("GLOWBERRY_PROBE_TICK_ORDER");
         try (var trace = Files.newBufferedWriter(Path.of(args[2]))) {
             for (Layout layout : layouts(Path.of(args[1]))) {

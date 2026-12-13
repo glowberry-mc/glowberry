@@ -2,25 +2,27 @@
 //! included, throws one item out four ticks later.
 
 use glowberry_data::{
-    BlockState,
+    BlockState, SoundEventId,
     property::{Direction, FACING},
 };
-use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
+use glowberry_protocol::{
+    item::ItemStack,
+    packets::block::{BlockPos, Sound},
+};
 
 use super::{super::LOOKING_AWAY, simple::prime};
 use crate::{
     block::{Behaviour, BlockWorld, DirectionExt, Effect, flags, redstone, relative},
     block_entity::transfer::Container,
+    entity::projectile::Thrown,
     world::World,
 };
 
 /// How long after the signal the item leaves.
 const DELAY: u32 = 4;
-/// Level events: the click of a throw, of an empty dispenser and of a
-/// launched projectile, and the puff of smoke out of the front.
+/// Click, empty click and the puff of smoke from the front.
 const CLICK: i32 = 1000;
 const CLICK_EMPTY: i32 = 1001;
-const LAUNCH: i32 = 1002;
 const SMOKE: i32 = 2000;
 
 pub static DISPENSER: Behaviour = Behaviour {
@@ -86,25 +88,55 @@ fn fire(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
     }
     take(world, pos, slot);
     let name = one.item().name();
-    if !dropper && name == "minecraft:tnt" && prime(level, front) {
-        level.level_event(None, CLICK, pos, 0);
-    } else if !dropper && name == "minecraft:arrow" {
+    let kind = Thrown::from_item(one.item());
+    let shoot = !dropper && (name == "minecraft:arrow" || kind.is_some_and(|t| t != Thrown::Pearl));
+    let launch = if shoot {
+        let (sound, volume, pitch) = if kind == Some(Thrown::Wind) {
+            (
+                "minecraft:entity.wind_charge.throw",
+                0.5,
+                0.4 / (world.rng.next_f32() * 0.4 + 0.8),
+            )
+        } else {
+            ("minecraft:block.dispenser.launch", 1.0, 1.2)
+        };
         level.effects.push(Effect::Dispense {
             pos,
             facing,
             item: Dispense::Shoot(one),
         });
-        level.level_event(None, LAUNCH, pos, 0);
+        // The sound comes from the centre of the front face.
+        let step = facing.step();
+        Some(Sound {
+            sound: SoundEventId::from_name(sound).unwrap(),
+            source: Sound::BLOCKS,
+            position: std::array::from_fn(|i| {
+                f64::from([pos.x, pos.y, pos.z][i]) + 0.5 + 0.5 * f64::from(step[i])
+            }),
+            volume,
+            pitch,
+            seed: 0,
+        })
     } else {
-        level.effects.push(Effect::Dispense {
-            pos,
-            facing,
-            item: Dispense::Drop(one),
-        });
-        level.level_event(None, CLICK, pos, 0);
-    }
+        if dropper || name != "minecraft:tnt" || !prime(level, front) {
+            level.effects.push(Effect::Dispense {
+                pos,
+                facing,
+                item: Dispense::Drop(one),
+            });
+        }
+        None
+    };
     let direction = redstone::POWER_ORDER.iter().position(|&d| d == facing);
     level.level_event(None, SMOKE, pos, direction.unwrap_or(0) as i32);
+    if let Some(sound) = launch {
+        level.effects.push(Effect::Sound {
+            except: None,
+            sound,
+        });
+    } else {
+        level.level_event(None, CLICK, pos, 0);
+    }
     redstone::notify_comparators(level, pos);
 }
 

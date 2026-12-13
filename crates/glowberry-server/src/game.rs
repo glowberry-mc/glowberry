@@ -88,6 +88,7 @@ mod hoppers;
 mod items;
 pub(crate) mod mobs;
 mod orbs;
+mod pearls;
 #[cfg(feature = "plugins")]
 mod plugins;
 mod portals;
@@ -343,6 +344,11 @@ struct Player {
     last_tick_position: [f64; 3],
     known_movement: [f64; 3],
     projectile_fire: i16,
+    /// Absolute deadlines shared between hands.
+    pearl_ready: u64,
+    wind_ready: u64,
+    wind_origin: Option<f64>,
+    wind_grace: u8,
     arrows_stuck: u8,
     arrow_decay: u16,
     /// Health, food and whether saturation is gone, as last sent.
@@ -920,6 +926,10 @@ impl Game {
             last_tick_position: position,
             known_movement: [0.0; 3],
             projectile_fire,
+            pearl_ready: 0,
+            wind_ready: 0,
+            wind_origin: None,
+            wind_grace: 0,
             arrows_stuck: 0,
             arrow_decay: 0,
             sent_vitals: None,
@@ -1039,6 +1049,7 @@ impl Game {
         )
         .color("yellow");
         player.out.release_login();
+        self.restore_pearls(&mut player);
         self.add_player(player);
         self.shared.online.store(self.online(), Ordering::Relaxed);
         if !guest_join
@@ -1498,6 +1509,7 @@ impl Game {
             player.send(&play::Disconnect(&Text::plain(reason.to_owned())));
         }
         self.save_player(&mut player);
+        self.discard_pearls(player.uuid.as_u128());
         // Dropping `player` drops its queue, which closes the connection.
         info!(name = %player.name, "left");
         self.shared.online.store(self.online(), Ordering::Relaxed);
@@ -1547,6 +1559,7 @@ impl Game {
         player.effects.save(&mut data.data);
         let mut snapshot = data.clone();
         player.sleep.save(&mut snapshot);
+        self.save_pearls(player.uuid.as_u128(), &mut snapshot);
         self.world
             .save_player(player.uuid.as_u128(), snapshot, player.rest);
     }
@@ -1949,6 +1962,7 @@ impl Game {
         // Relative position also retains the client's velocity along that axis.
         let relative_flags = relative_flags | ((relative_flags & 7) << 5);
         player.send_teleport(delta, angles, relative_flags);
+        player.wind_origin = None;
         player.position = position;
         player.last_tick_position = position;
         player.known_movement = [0.0; 3];
@@ -2505,8 +2519,14 @@ impl Game {
     /// and the next chunks of a save under way.
     fn finish_dimension_tick(&mut self) {
         if std::mem::take(&mut self.views_changed) {
-            self.world
-                .set_views(self.players.iter().map(|player| player.view).collect());
+            // Updating player views cancels pending loads outside them. Keep the
+            // chunks a pearl is waiting for, even if the last player just left.
+            let views = self
+                .players
+                .iter()
+                .map(|player| player.view)
+                .chain(self.pearl_views());
+            self.world.set_views(views.collect());
         }
         for i in 0..self.players.len() {
             self.send_chunks(i);
@@ -2534,11 +2554,13 @@ impl Game {
         }
 
         if self.ticks.is_multiple_of(20) {
-            self.unload_entities();
+            let pearls: Vec<_> = self.pearl_views().collect();
+            self.unload_entities(&pearls);
             let (players, travels) = (&self.players, &self.travels);
             let dimension = self.world.dimension();
             self.world.unload_unless(|pos| {
                 players.iter().any(|p| p.view.contains(pos))
+                    || pearls.iter().any(|view| view.contains(pos))
                     || travels.iter().any(|travel| travel.holds(dimension, pos))
             });
         }

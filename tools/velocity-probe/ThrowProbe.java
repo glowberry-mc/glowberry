@@ -1,0 +1,145 @@
+import com.mojang.authlib.GameProfile;
+import java.io.PrintWriter;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.gametest.framework.GameTestServer;
+import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.server.level.ClientInformation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.server.packs.repository.ServerPacksSource;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.DispenserBlockEntity;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.storage.LevelStorageSource;
+import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.phys.AABB;
+
+public class ThrowProbe {
+    public static void main(String[] args) {
+        try {
+            SharedConstants.tryDetectVersion();
+            Bootstrap.bootStrap();
+            var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("flight");
+            var packs = ServerPacksSource.createPackRepository(storage);
+            var server = GameTestServer.create(Thread.currentThread(), storage, packs, Optional.empty(), false, 1);
+            var initialise = GameTestServer.class.getDeclaredMethod("initServer");
+            initialise.setAccessible(true);
+            initialise.invoke(server);
+            try (var out = new PrintWriter("flight.txt")) {
+                record(server.overworld(), out);
+            }
+            server.close();
+        } catch (Exception failure) {
+            failure.printStackTrace();
+            System.exit(1);
+        }
+        System.exit(0);
+    }
+
+    static String name(Entity e) {
+        return BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath();
+    }
+
+    static void record(ServerLevel world, PrintWriter out) throws Exception {
+        world.setChunkForced(0, 0, true);
+        var tasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
+        tasks.setAccessible(true);
+        var clock = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
+        clock.setAccessible(true);
+        var poll = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
+        poll.setAccessible(true);
+        long deadline = System.nanoTime() + 90_000_000_000L;
+        while (!world.areEntitiesActuallyLoadedAndTicking(new net.minecraft.world.level.ChunkPos(0, 0))) {
+            tasks.invoke(world.getServer());
+            clock.setInt(world.getServer(), clock.getInt(world.getServer()) + 1);
+            for (int i = 0; i < 256 && (boolean)poll.invoke(world.getServer()); i++) {}
+            for (int i = 0; i < 64 && world.getChunkSource().pollTask(); i++) {}
+            world.tick(() -> true);
+            if (System.nanoTime() >= deadline) throw new IllegalStateException("Chunk never started ticking");
+        }
+        var profile = new GameProfile(UUID.randomUUID(), "Throw");
+        var player = new ServerPlayer(world.getServer(), world, profile, ClientInformation.createDefault());
+        player.connection = new ServerGamePacketListenerImpl(world.getServer(), new Connection(PacketFlow.SERVERBOUND),
+                player, CommonListenerCookie.createInitial(profile, false)) {
+            @Override public void send(Packet<?> packet) {}
+        };
+        player.setPos(8.5, 100, 4.5);
+        player.setYRot(0);
+        player.setXRot(0);
+        world.addNewPlayer(player);
+        player.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
+        var area = new AABB(0, 90, 0, 16, 110, 16);
+        for (var item : List.of(Items.SNOWBALL, Items.EGG, Items.BLUE_EGG, Items.BROWN_EGG, Items.EXPERIENCE_BOTTLE,
+                Items.ENDER_PEARL, Items.WIND_CHARGE)) {
+            var key = BuiltInRegistries.ITEM.getKey(item).getPath();
+            for (var mode : List.of(GameType.SURVIVAL, GameType.CREATIVE)) {
+                player.setGameMode(mode);
+                for (var hand : InteractionHand.values()) {
+                    var stack = new ItemStack(item, 3);
+                    player.setItemInHand(hand, stack);
+                    player.gameMode.useItem(player, world, stack, hand);
+                    var e = world.getEntities(player, area).getFirst();
+                    int cooldown = 0;
+                    while (player.getCooldowns().isOnCooldown(stack) && cooldown < 100) {
+                        player.getCooldowns().tick();
+                        cooldown++;
+                    }
+                    var data = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+                    e.saveWithoutId(data);
+                    out.printf("use %s %s %s %s %d %d %s %s %s %s%n", key, mode, hand, name(e), stack.getCount(),
+                        cooldown, data.buildResult().contains("Owner"), e.getY(), e.getDeltaMovement().y, e.getDeltaMovement().z);
+                    if (mode == GameType.SURVIVAL && hand == InteractionHand.MAIN_HAND) {
+                        e.setDeltaMovement(0, 0, 1.5);
+                        for (int tick = 1; tick <= 4; tick++) {
+                            world.tickNonPassenger(e);
+                            out.printf("fly %s %d %s %s %s %s%n", key, tick, e.getY(), e.getZ(),
+                                e.getDeltaMovement().y, e.getDeltaMovement().z);
+                        }
+                    }
+                    e.discard();
+                }
+            }
+            var pos = new BlockPos(2, 100, 2);
+            var state = Blocks.DISPENSER.defaultBlockState().setValue(BlockStateProperties.FACING, Direction.SOUTH);
+            world.setBlockAndUpdate(pos, state);
+            var box = (DispenserBlockEntity)world.getBlockEntity(pos);
+            double y = 0, z = 0, square = 0;
+            int samples = 1024;
+            for (int n = 0; n < samples; n++) {
+                box.setItem(0, new ItemStack(item, 3));
+                state.tick(world, pos, world.getRandom());
+                var e = world.getEntities(player, area).getFirst();
+                if (n == 0) {
+                    var data = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+                    e.saveWithoutId(data);
+                    out.printf("dispense %s %s %d %s %s %s%n", key, name(e), box.getItem(0).getCount(), e.getY(),
+                        e.getZ(), data.buildResult().contains("Owner"));
+                }
+                var v = e.getDeltaMovement();
+                y += v.y;
+                z += v.z;
+                square += v.x * v.x;
+                e.discard();
+            }
+            out.printf("spread %s %s %s %s%n", key, y / samples, z / samples, Math.sqrt(square / samples));
+        }
+    }
+}

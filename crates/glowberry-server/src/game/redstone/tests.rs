@@ -467,7 +467,7 @@ fn run(layouts: &[Layout<'_>]) -> String {
 /// What of an entity line can be compared. Where an item lands and how
 /// many drop are random, so an item is only its name. Other entities keep
 /// their place to the nearest thousandth of a block.
-fn entity_summary(line: &str) -> String {
+fn entity_summary(case: &str, line: &str) -> String {
     let fields: Vec<&str> = line.split(' ').collect();
     if fields[0] == "item" {
         let name = fields[4]
@@ -475,9 +475,9 @@ fn entity_summary(line: &str) -> String {
             .map_or(fields[4], |(name, _)| name);
         return format!("item {name}");
     }
-    if fields[0] == "arrow" {
+    if fields[0] == "arrow" || case == "thrown_dispensers" {
         // A dispenser's aim is random.
-        return "arrow".to_owned();
+        return fields[0].to_owned();
     }
     if fields[0] == "tnt" {
         // Primed TNT hops off in a random direction; its height and fuse don't vary.
@@ -517,7 +517,7 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
             rest = fields[..5].join(" ");
         }
         if kind == "n" {
-            rest = entity_summary(&rest);
+            rest = entity_summary(case, &rest);
         }
         if kind == "x" {
             // Where primed TNT drifted to is random: its height and power aren't.

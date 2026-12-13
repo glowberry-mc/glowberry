@@ -170,22 +170,48 @@ impl super::Game {
                 ];
                 self.spawn_item(position, velocity, stack, 0, None);
             }
-            Dispense::Shoot(ammunition) => self.launch_projectile(
-                &projectile::ARROW,
-                Shot {
-                    owner: (0, 0),
-                    position,
-                    direction: [step[0], step[1] + 0.1, step[2]],
-                    inherited: [0.0; 3],
-                    speed: 1.1,
-                    spread: 6.0,
-                    base_damage: 2.0,
-                    critical: false,
-                    pickup: Pickup::Allowed,
-                    ammunition,
-                    weapon: ItemStack::EMPTY,
-                },
-            ),
+            Dispense::Shoot(ammunition) => {
+                use projectile::Thrown;
+                let kind = Thrown::from_item(ammunition.item());
+                let (speed, spread) = match kind {
+                    Some(Thrown::Wind) => (1.0, 6.666_666_5),
+                    Some(Thrown::Bottle) => (1.375, 3.0),
+                    _ => (1.1, 6.0),
+                };
+                if let Some(kind) = kind {
+                    let offset = if kind == Thrown::Wind {
+                        1.0
+                    } else {
+                        f64::from(0.7_f32)
+                    };
+                    position = std::array::from_fn(|i| {
+                        f64::from([pos.x, pos.y, pos.z][i]) + 0.5 + step[i] * offset
+                    });
+                    if kind != Thrown::Wind {
+                        position[1] += 0.1;
+                    }
+                }
+                self.launch_projectile(
+                    kind.map_or(&projectile::ARROW, Thrown::projectile),
+                    Shot {
+                        owner: (0, 0),
+                        position,
+                        direction: if kind.is_some() {
+                            step
+                        } else {
+                            [step[0], step[1] + 0.1, step[2]]
+                        },
+                        inherited: [0.0; 3],
+                        speed,
+                        spread,
+                        base_damage: 2.0,
+                        critical: false,
+                        pickup: Pickup::Allowed,
+                        ammunition,
+                        weapon: ItemStack::EMPTY,
+                    },
+                );
+            }
         }
     }
 
@@ -220,12 +246,18 @@ impl super::Game {
 impl super::Game {
     /// Summons what a layout asks for, as the probe's `summon` does.
     pub(super) fn summon_for_trace(&mut self, kind: &str, position: [f64; 3], nbt: &str) {
-        if kind == "arrow" {
-            let motion = &nbt[nbt.find("Motion:[").expect("the arrow's motion") + 8..];
+        if matches!(kind, "arrow" | "wind_charge") {
+            let motion = &nbt[nbt.find("Motion:[").expect("the projectile's motion") + 8..];
             let mut motion = motion
                 .split([',', ']'])
                 .map(|part| part.trim_end_matches('d').parse::<f64>().unwrap());
             let velocity = std::array::from_fn(|_| motion.next().unwrap());
+            if kind == "wind_charge" {
+                let nbt = glowberry_nbt::Compound::new()
+                    .with("Motion", velocity.map(glowberry_nbt::Tag::Double).to_vec());
+                self.summon("minecraft:wind_charge", position, nbt).unwrap();
+                return;
+            }
             let mut arrow =
                 crate::entity::arrow::Arrow::new(crate::host::uuid().as_u128(), position, velocity);
             arrow.id = self.next_entity_id;
@@ -302,6 +334,11 @@ impl super::Game {
                         item.stack.count()
                     ),
                     StoredEntity::Arrow(arrow) => format!("n arrow {}", place(arrow.pos)),
+                    StoredEntity::Fireball(ball) => format!(
+                        "n {} {}",
+                        ball.name().trim_start_matches("minecraft:"),
+                        place(ball.pos)
+                    ),
                     StoredEntity::Tnt(tnt) => {
                         format!("n tnt {} fuse={}", place(tnt.pos), tnt.fuse)
                     }

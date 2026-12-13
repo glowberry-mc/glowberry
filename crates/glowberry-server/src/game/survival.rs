@@ -937,11 +937,22 @@ impl Game {
         {
             player.vitals.fall_distance = 0.0;
         }
+        if player.flying || in_water || slow_falling || levitating {
+            player.wind_origin = None;
+        }
         let landed = player.vitals.fall(
             delta[1],
             player.on_ground,
             in_water || slow_falling || levitating,
         );
+        // A wind jump only costs the height lost below the point of the burst.
+        // Ground packets can still be in flight when the impulse goes out.
+        let landed = if player.on_ground && (!was_on_ground || landed.is_some()) {
+            let origin = player.wind_origin.take();
+            landed.map(|d| origin.map_or(d, |y| d.min((y - to[1]).max(0.0))))
+        } else {
+            landed
+        };
         if let Some(distance) = landed
             && distance > 0.5
             && !player.flying
@@ -1078,10 +1089,11 @@ impl Game {
             return false;
         }
         let player = &mut self.players[index];
-        if amount <= 0.0
+        if (amount <= 0.0 && kind != DamageKind::Thrown)
             || player.credits_pending
             || !kind.bypasses_invulnerability()
-                && (player.game_mode.is_invulnerable() || player.spawn_protection > 0)
+                && (player.game_mode.is_invulnerable()
+                    || (player.spawn_protection > 0 && kind != DamageKind::EnderPearl))
         {
             return false;
         }
@@ -1191,7 +1203,7 @@ impl Game {
                 velocity: motion,
             });
         }
-        if kind.uses_armour() {
+        if taken > 0.0 && kind.uses_armour() {
             let wear = (taken / 4.0).max(1.0) as u16;
             for (slot, event) in crate::inventory::ARMOUR.zip([49, 50, 51, 52]) {
                 self.wear_equipment(index, slot, wear, event);
@@ -1230,6 +1242,13 @@ impl Game {
         } else {
             index
         };
+        if self
+            .world
+            .game_rules()
+            .get_bool("minecraft:ender_pearls_vanish_on_death", true)
+        {
+            self.discard_pearls(self.players[index].uuid.as_u128());
+        }
         let player = &self.players[index];
         let kind = player.vitals.last_damage.unwrap_or(DamageKind::OutOfWorld);
         let key = vitals::death_message_key(kind, player.vitals.last_fall_distance);
@@ -1361,6 +1380,9 @@ impl Game {
             data_to_keep: 0,
         });
         player.vitals = Vitals::default();
+        player.wind_origin = None;
+        player.wind_ready = 0;
+        player.pearl_ready = 0;
         player.rest.since_rest = 0;
         player.stance = Stance::Standing;
         player.effects = crate::effects::Effects::default();

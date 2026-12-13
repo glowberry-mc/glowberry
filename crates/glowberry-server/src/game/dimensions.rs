@@ -137,6 +137,13 @@ impl Game {
         )
     }
 
+    pub(super) fn discard_pearls(&mut self, owner: u128) {
+        self.entities.discard_pearls(owner);
+        for parked in &mut self.parked {
+            parked.entities.discard_pearls(owner);
+        }
+    }
+
     pub(super) fn all_players_mut(&mut self) -> impl Iterator<Item = &mut Player> {
         self.players.iter_mut().chain(
             self.parked
@@ -268,6 +275,13 @@ impl Game {
                     self.return_menu_items(index);
                 }
                 self.save_players();
+            }
+        }
+        // A player's pearls may be in an earlier dimension. Snapshot all
+        // players before any dimension releases its entity pools.
+        for dimension in Dimension::ALL {
+            if self.is_open(dimension) {
+                self.enter(dimension);
                 self.shutdown_entities();
             }
         }
@@ -314,6 +328,7 @@ impl Game {
         player.chunks = ChunkSender::new();
         player.digging = survival::Digging::default();
         player.position = position;
+        player.wind_origin = None;
         player.last_tick_position = position;
         if !keep_velocity {
             player.known_movement = [0.0; 3];
