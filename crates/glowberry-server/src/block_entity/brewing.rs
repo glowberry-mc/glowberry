@@ -136,7 +136,7 @@ fn assemble(product: brewing::Product) -> ItemStack {
 }
 
 fn result(bottle: &ItemStack, reagent: ItemId) -> Option<brewing::Product> {
-    brewing::brew(reagent, bottle.item(), crate::potion::base(bottle)?)
+    brewing::brew(reagent, bottle.item(), crate::potion::base(bottle))
 }
 
 fn can_brew(slots: &[ItemStack; 5]) -> bool {

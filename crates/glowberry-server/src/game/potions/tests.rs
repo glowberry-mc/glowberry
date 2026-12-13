@@ -208,7 +208,7 @@ fn potions_match_vanilla() {
             panic!("{line}")
         };
         assert_eq!(
-            glowberry_data::brewing::brew(item(reagent), item(bottle), potion(input)),
+            glowberry_data::brewing::brew(item(reagent), item(bottle), Some(potion(input))),
             Some(glowberry_data::brewing::Product::Bottle(
                 item(output),
                 potion(result)

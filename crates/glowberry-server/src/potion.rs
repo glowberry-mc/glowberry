@@ -133,11 +133,8 @@ pub fn scaled(stack: &ItemStack) -> Dose {
 /// Splash events, arrows and clouds all carry opaque ARGB.
 pub const WATER_COLOUR: i32 = 0xff38_5dc6_u32 as i32;
 
+/// A `custom_color` goes out as given; a blended colour is opaque.
 pub fn colour(stack: &ItemStack) -> Option<i32> {
-    rgb(stack).map(|value| value | (0xff << 24))
-}
-
-fn rgb(stack: &ItemStack) -> Option<i32> {
     if let Some(saved) = kept(stack) {
         return Some(
             saved
@@ -171,5 +168,5 @@ fn blend(dose: &[Effect]) -> i32 {
         return WATER_COLOUR;
     }
     rgb.into_iter()
-        .fold(0, |value, channel| (value << 8) | (channel / weight))
+        .fold(0xff, |value, channel| (value << 8) | (channel / weight))
 }
