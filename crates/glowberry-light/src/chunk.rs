@@ -279,26 +279,28 @@ impl ChunkLight {
         self.written[Channel::Sky as usize] |= 1 << index;
     }
 
-    /// Collapses touched uniform layers without thinning to `Sparse`, used at
-    /// the end of worker pre-lighting before seam settling runs.
-    pub(crate) fn collapse_touched(&mut self) {
+    /// Collapses and thins touched layers on the worker thread before seam
+    /// settling runs on the game thread. Only unstored non-uniform sky layers
+    /// stay marked in `touched` so `compact()` can still turn them into
+    /// `Implied` once neighbour storage requirements are known.
+    pub(crate) fn compact_prelit(&mut self) {
         let touched = std::mem::take(&mut self.touched);
         for channel in Channel::BOTH {
             for index in bits(touched[channel as usize]) {
-                self.layers[channel as usize][index].collapse();
+                let layer = &mut self.layers[channel as usize][index];
+                layer.collapse();
+                layer.thin();
             }
         }
-        // Leave `touched` marking any remaining `Nibbles` so the main-thread
-        // drain compacts and thins them once seams settle.
-        for channel in Channel::BOTH {
-            let mut remaining = 0u64;
-            for (index, layer) in self.layers[channel as usize].iter().enumerate() {
-                if matches!(layer, SectionLight::Nibbles(_)) {
-                    remaining |= 1 << index;
-                }
+        let mut unstored_sky = 0u64;
+        for (index, layer) in self.layers[Channel::Sky as usize].iter().enumerate() {
+            if (self.stored >> index) & 1 == 0
+                && matches!(layer, SectionLight::Nibbles(_) | SectionLight::Sparse(_))
+            {
+                unstored_sky |= 1 << index;
             }
-            self.touched[channel as usize] = remaining;
         }
+        self.touched[Channel::Sky as usize] = unstored_sky;
     }
 
     /// Clears `written` for layers that settled back to all-zero on a fresh

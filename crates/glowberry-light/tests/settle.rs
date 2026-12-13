@@ -194,6 +194,10 @@ fn prelit_chunks_match_fresh_light_including_pre_drain_edits() {
     let mut fresh = build(&final_blocks);
     fresh.light_all();
 
+    assert_same_light(&prelit, &fresh);
+}
+
+fn assert_same_light(prelit: &World, fresh: &World) {
     for &(cx, cz) in &prelit.order {
         for y in -16..80 {
             for z in cz * 16..cz * 16 + 16 {
@@ -225,5 +229,68 @@ fn prelit_chunks_match_fresh_light_including_pre_drain_edits() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn prelit_seams_survive_reload_and_neighbour_edits_on_every_face() {
+    use glowberry_light::{Channel, ChunkLight, Relighter};
+
+    // One isolated source makes a sparse layer. A grid of emitters in
+    // another section mixes every cube, leaving the full nibble array.
+    let mut blocks = vec![(2, 2, 2, state("torch"))];
+    for x in (0..16).step_by(4) {
+        for z in (0..16).step_by(4) {
+            for y in (16..32).step_by(4) {
+                blocks.push((x, y, z, state("glowstone")));
+            }
+        }
+    }
+    let mut fresh = build(&blocks);
+    fresh.light_all();
+    let mut prelit = build(&blocks);
+    let mut worker = Relighter::new(prelit.height);
+    for chunk in prelit.chunks.0.values_mut() {
+        worker.prelight(chunk);
+    }
+    prelit.light_all();
+    assert_same_light(&prelit, &fresh);
+
+    // Loading preserves saved layers even if the neighbours no longer
+    // require them. Compare the two histories after the same round trip.
+    let reload = |original: &World| {
+        let mut reloaded = build(&blocks);
+        for (&pos, chunk) in &mut reloaded.chunks.0 {
+            let light = &original.chunks.0[&pos].light;
+            let layers = |channel| {
+                (0..prelit.height.light_sections())
+                    .map(|i| {
+                        light
+                            .saved_layer(channel, i)
+                            .map(|layer| layer.to_nibbles())
+                    })
+                    .collect()
+            };
+            chunk.light = ChunkLight::from_saved(
+                prelit.height,
+                true,
+                layers(Channel::Sky),
+                layers(Channel::Block),
+            );
+        }
+        reloaded.light_all();
+        reloaded
+    };
+    let mut reloaded = reload(&prelit);
+    let mut reference = reload(&fresh);
+    assert_same_light(&reloaded, &reference);
+    for (x, z) in [(-1, 3), (16, 9), (4, -1), (11, 16)] {
+        for world in [&mut reloaded, &mut reference, &mut prelit, &mut fresh] {
+            world.edit(x, 52, z, state("torch"));
+            world.edit(x, 33, z, state("stone"));
+            world.run();
+        }
+        assert_same_light(&reloaded, &reference);
+        assert_same_light(&prelit, &fresh);
     }
 }

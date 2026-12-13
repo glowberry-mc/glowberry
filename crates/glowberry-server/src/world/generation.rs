@@ -81,26 +81,30 @@ impl World {
         let rules = Arc::clone(&self.block_rules);
         let water_sources = self.water_source_conversion();
         let updates = self.chunks.get_mut(&at).unwrap().take_generation_updates();
-        let bases: smallvec::SmallVec<[_; 8]> = self.chunks[&at].bubble_bases(&rules).collect();
+        let mut bases = smallvec::SmallVec::<[(usize, i32, usize); 8]>::new();
+        self.chunks[&at].for_each_bubble_base(&rules, |x, y, z| bases.push((x, y, z)));
         let mut changes = Changes::default();
         for local in updates {
             let pos = local.world_pos(at);
-            let state = self.block(pos);
+            let state = self.chunks[&at].block(local.x(), local.y(), local.z());
             let fluid = state.data().fluid;
-            if !fluid.is_empty() {
+            let before = if !fluid.is_empty() {
                 let mut level = BlockWorld::for_generation(self, &rules, &mut changes);
                 super::fluid::tick(&mut level, pos, fluid.kind().0, water_sources);
                 let effects = level.effects;
                 self.schedule_generation_effects(effects);
+                let current = self.chunks[&at].block(local.x(), local.y(), local.z());
                 let kind = state.block();
                 if kind != block::WATER.block()
                     && kind != block::LAVA.block()
                     && kind != block::TALL_SEAGRASS.block()
                 {
-                    self.schedule_fluid(pos, self.block(pos));
+                    self.schedule_fluid(pos, current);
                 }
-            }
-            let before = self.block(pos);
+                current
+            } else {
+                state
+            };
             if before.data().is_air()
                 || before.block() == block::WATER.block()
                 || before.block() == block::LAVA.block()
@@ -236,10 +240,23 @@ impl World {
 
     /// Decoration in another chunk can remove the wall a growth attached to.
     fn generated_faces(&self, pos: BlockPos, state: BlockState) -> BlockState {
+        use glowberry_data::property::{
+            DOWN, FENCE_EAST, FENCE_NORTH, FENCE_SOUTH, FENCE_WEST, UP, WATERLOGGED,
+        };
+        use glowberry_features::block::Direction as FeatureDir;
+
         let mut refreshed = state;
         let mut supported = false;
-        for face in glowberry_features::block::Direction::ALL {
-            if state.get_str(face.name()) != Some("true") {
+        let faces = [
+            (FeatureDir::Down, DOWN),
+            (FeatureDir::Up, UP),
+            (FeatureDir::North, FENCE_NORTH),
+            (FeatureDir::South, FENCE_SOUTH),
+            (FeatureDir::West, FENCE_WEST),
+            (FeatureDir::East, FENCE_EAST),
+        ];
+        for (face, prop) in faces {
+            if state.get(prop) != Some(true) {
                 continue;
             }
             let [dx, dy, dz] = face.offset();
@@ -247,14 +264,12 @@ impl World {
             if supports_on(neighbour, face.opposite()) {
                 supported = true;
             } else {
-                refreshed = refreshed
-                    .with_str(face.name(), "false")
-                    .unwrap_or(refreshed);
+                refreshed = refreshed.with(prop, false).unwrap_or(refreshed);
             }
         }
         if supported {
             refreshed
-        } else if state.get_str("waterlogged") == Some("true") {
+        } else if state.get(WATERLOGGED) == Some(true) {
             block::WATER
         } else {
             block::AIR

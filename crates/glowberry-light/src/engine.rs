@@ -364,7 +364,7 @@ impl Relighter {
         }
 
         let light = chunk.light_mut();
-        light.collapse_touched();
+        light.compact_prelit();
         light.set_prelit();
     }
 
@@ -553,9 +553,13 @@ impl Relighter {
             let Some(chunk) = world.chunk(x, z) else {
                 continue;
             };
-            self.report_status(world, x, z, chunk.light().non_empty);
-            for (nx, nz) in neighbours(x, z) {
-                self.store_required(world, nx, nz);
+            let non_empty = chunk.light().non_empty;
+            self.report_status(world, x, z, non_empty);
+            let added = (non_empty | non_empty << 1 | non_empty >> 1) & self.height.light_mask();
+            if added != 0 {
+                for (nx, nz) in neighbours(x, z) {
+                    self.store_required_mask(world, nx, nz, added);
+                }
             }
         }
         for i in 0..self.fresh.len() {
@@ -810,9 +814,11 @@ impl Relighter {
                 }
             } else {
                 self.report_status(world, cx, cz, 1 << index);
+                let added =
+                    mask_range(index.saturating_sub(1), index + 2) & self.height.light_mask();
                 for dz in -1..=1 {
                     for dx in -1..=1 {
-                        self.store_required(world, cx + dx, cz + dz);
+                        self.store_required_mask(world, cx + dx, cz + dz, added);
                     }
                 }
             }
@@ -1232,14 +1238,16 @@ impl Relighter {
         self.edited_prelit.clear();
     }
 
-    /// Stores every section the rule now asks for in one chunk. A newly
-    /// stored layer holds data if it has any light.
-    fn store_required<W: LightWorld>(&mut self, world: &mut W, x: i32, z: i32) {
-        let required = required_sections(world, x, z, self.height);
+    /// Stores any newly required sections in one chunk without rescanning all
+    /// nine of its neighbours.
+    fn store_required_mask<W: LightWorld>(&mut self, world: &mut W, x: i32, z: i32, required: u64) {
         let Some(light) = world.light_scratch(x, z) else {
             return;
         };
         let added = required & !light.stored;
+        if added == 0 {
+            return;
+        }
         light.stored |= added;
         for index in bits(added) {
             for channel in Channel::BOTH {

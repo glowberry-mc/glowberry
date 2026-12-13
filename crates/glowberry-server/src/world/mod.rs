@@ -1001,6 +1001,12 @@ impl World {
                             if entry.data.ticks_inventory() {
                                 self.inventory_tickers.push(entry.pos.world_pos(pos));
                             }
+                            if is_spawner_entity(&entry.data) {
+                                self.spawner_tickers.push(entry.pos.world_pos(pos));
+                            }
+                            if matches!(entry.data, BlockEntityData::Moving(_)) {
+                                self.moving_blocks.push(entry.pos.world_pos(pos));
+                            }
                             if let Some(storage) = entry.as_storage_mut()
                                 && storage.kind == StorageKind::Hopper
                             {
@@ -1038,25 +1044,11 @@ impl World {
                                 self.inventory_tickers.push(local.world_pos(pos));
                             }
                         }
-                        self.spawner_tickers.extend(
-                            chunk
-                                .block_entities
-                                .iter()
-                                .filter(|entry| is_spawner_entity(&entry.data))
-                                .map(|entry| entry.pos.world_pos(pos)),
-                        );
                         if has_daylight {
                             chunk.block_positions(pos, block::DAYLIGHT_DETECTOR.block(), |at| {
                                 self.daylight_detectors.push(at);
                             });
                         }
-                        self.moving_blocks.extend(
-                            chunk
-                                .block_entities
-                                .iter()
-                                .filter(|entry| matches!(entry.data, BlockEntityData::Moving(_)))
-                                .map(|entry| entry.pos.world_pos(pos)),
-                        );
                         if has_portal {
                             self.portals.chunk_loaded(pos, &chunk);
                         } else {
