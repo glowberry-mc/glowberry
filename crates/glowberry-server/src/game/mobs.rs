@@ -164,7 +164,6 @@ impl Game {
     }
 
     pub(super) fn tick_entities(&mut self) {
-        self.assign_pearl_tickets();
         for player in &mut self.players {
             player.update_attack_item(self.ticks);
         }

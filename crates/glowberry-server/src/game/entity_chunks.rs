@@ -8,7 +8,7 @@ use glowberry_nbt::Compound;
 
 use super::{Game, Player};
 use crate::{
-    entity::saved::StoredEntity,
+    entity::{Entities, saved::StoredEntity},
     world::{World, chunk::ChunkPos, entity_storage::EntityWrite},
 };
 
@@ -92,30 +92,30 @@ impl Game {
     }
 
     pub(super) fn save_entities(&mut self) {
-        self.persist_entities(false, |world, _, pos| world.has_entity_chunk(pos));
+        self.persist_entities(false, |world, _, _, pos| world.has_entity_chunk(pos));
     }
 
-    pub(super) fn unload_entities(&mut self, pearls: &[crate::world::View]) {
+    pub(super) fn unload_entities(&mut self) {
         // An in-flight load may already have read this position. Wait for
         // it before saving anything that has crossed over into that chunk.
-        self.persist_entities(true, |world, players, pos| {
+        self.persist_entities(true, |world, players, entities, pos| {
             !world.is_loading(pos)
-                && !pearls.iter().any(|v| v.contains(pos))
                 && (!world.has_entity_chunk(pos) || !players.iter().any(|p| p.view.contains(pos)))
+                && !entities.held_by_pearl(pos)
         });
     }
 
     pub(super) fn shutdown_entities(&mut self) {
-        self.persist_entities(true, |_, _, _| true);
+        self.persist_entities(true, |_, _, _, _| true);
     }
 
     fn persist_entities(
         &mut self,
         unload: bool,
-        selected: impl Fn(&World, &[Player], ChunkPos) -> bool,
+        selected: impl Fn(&World, &[Player], &Entities, ChunkPos) -> bool,
     ) {
         let world = &self.world;
-        let selected = |pos| selected(world, &self.players, pos);
+        let selected = |entities: &Entities, pos| selected(world, &self.players, entities, pos);
         let mut chunks = HashMap::<_, Vec<_>>::new();
         let mut add = |id, [x, _, z]: [f64; 3], entry| {
             chunks
@@ -124,14 +124,8 @@ impl Game {
                 .push((id, entry));
         };
         let gone = self.entities.remove_where(|entities, slot| {
-            // A waiting pearl can outlive its chunk. The player file owns it.
-            if slot.pool() == crate::entity::PEARLS
-                && entities.fireball(slot).pearl_ticket.is_some()
-            {
-                return false;
-            }
             let (id, _, pos) = entities.identity(slot);
-            if !selected(ChunkPos::containing(pos[0], pos[2])) {
+            if !selected(entities, ChunkPos::containing(pos[0], pos[2])) {
                 return false;
             }
             if let Some(entry) = entities.snapshot(slot) {
@@ -141,7 +135,7 @@ impl Game {
         });
 
         for (&pos, state) in &self.entity_chunks {
-            if state.saved_live && selected(pos) {
+            if state.saved_live && selected(&self.entities, pos) {
                 chunks.entry(pos).or_default();
             }
         }
@@ -184,7 +178,7 @@ impl Game {
         }
         self.entity_chunks.retain(|&pos, state| {
             if unload {
-                !selected(pos)
+                !selected(&self.entities, pos)
             } else {
                 state.saved_live || state.failed || !state.raw.is_empty() || state.extra.is_some()
             }
@@ -1237,7 +1231,7 @@ pub(super) mod tests {
         game.tick_entities();
         assert!(game.entities.item(slot).pos[0] > 16.0);
         assert!(game.world.loaded(EAST).is_none());
-        game.unload_entities(&[]);
+        game.unload_entities();
         game.world.unload_unless(|_| false);
         assert_eq!(game.entities.len(), 0);
         assert!(game.entities.orb_slots().next().is_none());

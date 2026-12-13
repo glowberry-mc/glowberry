@@ -92,9 +92,8 @@ impl Game {
                     shot.direction,
                 );
                 ball.thrown = projectile::Thrown::from_item(shot.ammunition.item());
-                if ty.pool == crate::entity::PEARLS && shot.owner.0 != 0 {
-                    ball.pearl_ticket = Some(crate::entity::fireball::PearlTicket::Waiting);
-                }
+                ball.player_pearl = ty.pool == crate::entity::PEARLS && shot.owner.0 != 0;
+                self.views_changed |= ball.player_pearl;
                 if ty.pool == WIND_CHARGES {
                     ball.power = 0.0;
                 }

@@ -26,13 +26,6 @@ pub const DAMAGE: f32 = 5.0;
 pub const BURN_TICKS: i16 = 100;
 const SIZE: f64 = 0.3125_f32 as f64;
 
-/// Only player-owned pearls can request chunks. Both states save with the player.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum PearlTicket {
-    Waiting,
-    Held,
-}
-
 #[derive(Clone)]
 pub struct Fireball {
     pub uuid: u128,
@@ -47,7 +40,8 @@ pub struct Fireball {
     pub has_been_shot: bool,
     pub removed: bool,
     pub thrown: Option<Thrown>,
-    pub pearl_ticket: Option<PearlTicket>,
+    /// Player pearls keep chunks loaded and save with their owner.
+    pub player_pearl: bool,
     pub no_gravity: bool,
     pub flight_ticks: u8,
     pub explosion_power: Option<i8>,
@@ -70,7 +64,7 @@ impl Fireball {
             has_been_shot: false,
             removed: false,
             thrown: None,
-            pearl_ticket: None,
+            player_pearl: false,
             no_gravity: false,
             flight_ticks: 0,
             explosion_power: None,

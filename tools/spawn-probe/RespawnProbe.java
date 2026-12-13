@@ -40,6 +40,7 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
@@ -356,9 +357,8 @@ public final class RespawnProbe {
         }
     }
 
-    static void prepare(ServerLevel world) throws Exception {
+    static void awaitTicking(ServerLevel world, List<ChunkPos> chunks) throws Exception {
         var server = world.getServer();
-        world.setChunkForced(0, 0, true);
         var runTasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
         runTasks.setAccessible(true);
         var clock = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
@@ -366,7 +366,7 @@ public final class RespawnProbe {
         var poll = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
         poll.setAccessible(true);
         long deadline = System.nanoTime() + 90_000_000_000L;
-        while (world.dimension() == Level.OVERWORLD && !world.areEntitiesActuallyLoadedAndTicking(new net.minecraft.world.level.ChunkPos(0, 0))) {
+        while (!chunks.stream().allMatch(world::areEntitiesActuallyLoadedAndTicking)) {
             runTasks.invoke(server);
             clock.setInt(server, clock.getInt(server) + 1);
             for (int i = 0; i < 256 && (boolean)poll.invoke(server); i++) {}
@@ -374,6 +374,11 @@ public final class RespawnProbe {
             world.tick(() -> true);
             if (System.nanoTime() >= deadline) throw new IllegalStateException("Fixture chunk never started ticking");
         }
+    }
+
+    static void prepare(ServerLevel world) throws Exception {
+        world.setChunkForced(0, 0, true);
+        if (world.dimension() == Level.OVERWORLD) awaitTicking(world, List.of(new ChunkPos(0, 0)));
         for (var pos : BlockPos.betweenClosed(SITE.offset(-3, -1, -3), SITE.offset(3, 0, 3))) {
             world.setBlock(pos, (pos.getY() == 159 ? Blocks.STONE : Blocks.AIR).defaultBlockState(), Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
         }
@@ -486,7 +491,7 @@ public final class RespawnProbe {
             for (int i = 0; i < 100; i++) world.tick(() -> true);
             out.printf("ticking %b%n", traveller.tickCount - before == 100);
             traveller.setPos(8.5, 162, 8.5);
-            traveller.setDeltaMovement(32, 0, 0);
+            traveller.setDeltaMovement(80, 0, 0);
             world.tickNonPassenger(traveller);
             out.printf("fast %s %s%n", traveller.getX(), traveller.getDeltaMovement().x);
             recorder.packets.clear();
@@ -496,19 +501,30 @@ public final class RespawnProbe {
                     out.printf("flags %d%n", net.minecraft.world.entity.Relative.pack(move.relatives()));
             }
             crossDimensionSpawn(out, world, player);
+            // Only force the starting chunks until the player has thrown each pearl.
+            var chunks = new ArrayList<ChunkPos>();
+            for (int i = 1; i <= 17; i++) {
+                chunks.add(new ChunkPos(4 * i, 0));
+                world.setChunkForced(4 * i, 0, true);
+            }
+            awaitTicking(world, chunks);
             var pearls = new ArrayList<Entity>();
-            for (int i = 0; i < 5; i++) {
-                player.setPos(8.5, 170 + i * 5, 8.5);
-                var waiting = launch(player);
-                waiting.setNoGravity(true);
-                waiting.setDeltaMovement(0, 0, 0);
-                pearls.add(waiting);
+            for (var chunk : chunks) {
+                player.setPos(chunk.getMinBlockX() + 8.5, 170, 8.5);
+                var distant = launch(player);
+                distant.setNoGravity(true);
+                distant.setDeltaMovement(0, 0, 0.2);
+                pearls.add(distant);
+                world.setChunkForced(chunk.x(), chunk.z(), false);
                 while (player.getCooldowns().isOnCooldown(player.getMainHandItem())) player.getCooldowns().tick();
             }
             server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
                 "execute in minecraft:the_nether run teleport Travel 5.5 160 6.5");
-            for (int i = 0; i < 100; i++) world.tick(() -> true);
-            out.printf("concurrent %d%n", pearls.stream().filter(p -> !p.isRemoved() && p.tickCount > 100).count());
+            for (int i = 0; i < 100; i++) {
+                for (int task = 0; task < 64 && world.getChunkSource().pollTask(); task++) {}
+                world.tick(() -> true);
+            }
+            out.printf("concurrent %d%n", pearls.stream().filter(p -> !p.isRemoved() && p.getZ() >= 16).count());
         }
     }
 
