@@ -1604,4 +1604,122 @@ pub(crate) mod tests {
             wrong.iter().map(|l| l.split(' ').nth(2).unwrap()).collect();
         assert!(wrong.is_empty(), "{} wrong: {names:?}", wrong.len());
     }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    #[allow(unsafe_code)]
+    fn avx2_gradient_paths_match_scalar_over_random_coordinates() {
+        if !std::arch::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        let mut rng = Xoroshiro::from_seed(0x5eed_cafe_1234_5678);
+        let a = Gradient::new(&mut rng);
+        let b = Gradient::new(&mut rng);
+
+        // Deterministic coordinate generator mixing small, negative, large,
+        // wrap-threshold and cell-boundary values.
+        let next_coord = |rng: &mut Xoroshiro, i: usize| -> f64 {
+            match i % 7 {
+                0 => (rng.next_double() - 0.5) * 200.0,
+                1 => (rng.next_double() - 0.5) * 60_000_000.0,
+                2 => {
+                    let base = (rng.next_int_below(200_000) - 100_000) as f64;
+                    let eps = match rng.next_int_below(5) {
+                        0 => -1.0e-7,
+                        1 => -f64::EPSILON,
+                        2 => 0.0,
+                        3 => f64::EPSILON,
+                        _ => 1.0e-7,
+                    };
+                    base + eps
+                }
+                3 => {
+                    let sign = if rng.next_int_below(2) == 0 {
+                        1.0
+                    } else {
+                        -1.0
+                    };
+                    sign * (8_388_608.0 + (rng.next_double() - 0.5) * 16.0)
+                }
+                4 => -(rng.next_double() * 4_000_000.0),
+                5 => -0.0,
+                _ => (rng.next_int_below(512) - 256) as f64 + 0.5,
+            }
+        };
+
+        for i in 0..4_000 {
+            let (xa, ya, za) = (
+                wrap(next_coord(&mut rng, i)),
+                wrap(next_coord(&mut rng, i + 1)),
+                wrap(next_coord(&mut rng, i + 2)),
+            );
+            let (xb, yb, zb) = (
+                wrap(next_coord(&mut rng, i + 3)),
+                wrap(next_coord(&mut rng, i + 4)),
+                wrap(next_coord(&mut rng, i + 5)),
+            );
+
+            // Plain pair path.
+            let (va, vb) = unsafe { a.sample_wrapped_pair_avx2(xa, ya, za, &b, xb, yb, zb) };
+            assert_eq!(
+                va.to_bits(),
+                a.sample_wrapped(xa, ya, za).to_bits(),
+                "pair a #{i}"
+            );
+            assert_eq!(
+                vb.to_bits(),
+                b.sample_wrapped(xb, yb, zb).to_bits(),
+                "pair b #{i}"
+            );
+
+            // Smeared pair path.
+            let smear_a = 0.01 + rng.next_double() * 0.98;
+            let smear_b = 0.01 + rng.next_double() * 0.98;
+            let cap_a = (rng.next_double() - 0.5) * 400.0;
+            let cap_b = (rng.next_double() - 0.5) * 400.0;
+            let (sa, sb) = unsafe {
+                a.sample_smeared_wrapped_pair_avx2(
+                    xa, ya, za, smear_a, cap_a, &b, xb, yb, zb, smear_b, cap_b,
+                )
+            };
+            assert_eq!(
+                sa.to_bits(),
+                a.sample_smeared_wrapped(xa, ya, za, smear_a, cap_a)
+                    .to_bits(),
+                "smeared pair a #{i}"
+            );
+            assert_eq!(
+                sb.to_bits(),
+                b.sample_smeared_wrapped(xb, yb, zb, smear_b, cap_b)
+                    .to_bits(),
+                "smeared pair b #{i}"
+            );
+
+            // 8y vertical batch paths (plain and smeared).
+            let ys = std::array::from_fn(|k| wrap(next_coord(&mut rng, i + k)));
+            let caps = std::array::from_fn(|_| (rng.next_double() - 0.5) * 400.0);
+            let mut plain_8y = [0.0f32; 8];
+            let mut smeared_8y = [0.0f32; 8];
+            unsafe {
+                use std::arch::x86_64::_mm256_storeu_ps;
+                let pv = a.sample_wrapped_8y_avx2(xa, ys, za);
+                let sv = a.sample_smeared_wrapped_8y_avx2(xa, ys, za, smear_a, caps);
+                _mm256_storeu_ps(plain_8y.as_mut_ptr(), pv);
+                _mm256_storeu_ps(smeared_8y.as_mut_ptr(), sv);
+            }
+            for k in 0..8 {
+                assert_eq!(
+                    plain_8y[k].to_bits(),
+                    a.sample_wrapped(xa, ys[k], za).to_bits(),
+                    "8y plain #{i} lane {k}"
+                );
+                assert_eq!(
+                    smeared_8y[k].to_bits(),
+                    a.sample_smeared_wrapped(xa, ys[k], za, smear_a, caps[k])
+                        .to_bits(),
+                    "8y smeared #{i} lane {k}"
+                );
+            }
+        }
+    }
 }

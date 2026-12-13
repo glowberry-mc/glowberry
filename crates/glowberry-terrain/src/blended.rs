@@ -508,3 +508,94 @@ impl Blended {
         value / 128.0
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::random::Xoroshiro;
+
+    #[test]
+    #[allow(unsafe_code)]
+    fn blended_avx2_matches_scalar_and_stays_within_bounds() {
+        let mut rng = Xoroshiro::from_seed(0x0bad_f00d_dead_beef);
+        let configs = [
+            // Vanilla overworld sloped_cheese Blended parameters.
+            (0.25, 0.125, 80.0, 160.0, 8.0),
+            // No smear and large scale to exercise wrap boundaries.
+            (1.0, 1.0, 80.0, 160.0, 0.0),
+            // Intermediate smear across octave thresholds.
+            (0.5, 0.25, 40.0, 80.0, 4.0),
+        ];
+
+        #[cfg(target_arch = "x86_64")]
+        let has_avx2 = std::arch::is_x86_feature_detected!("avx2");
+
+        for (cfg_idx, &(xz_scale, y_scale, xz_factor, y_factor, smear)) in
+            configs.iter().enumerate()
+        {
+            let blended = Blended::new(
+                &mut rng,
+                BlendedParams {
+                    xz_scale,
+                    y_scale,
+                    xz_factor,
+                    y_factor,
+                    smear_scale_multiplier: smear,
+                },
+            );
+            let mut max_abs = 0.0f32;
+            for i in 0..1_000 {
+                let (x, z) = match i % 5 {
+                    0 => (
+                        rng.next_int_below(2_048) - 1_024,
+                        rng.next_int_below(2_048) - 1_024,
+                    ),
+                    1 => (
+                        rng.next_int_below(60_000_000) - 30_000_000,
+                        rng.next_int_below(60_000_000) - 30_000_000,
+                    ),
+                    2 => (
+                        // Near cell / wrap boundaries.
+                        (rng.next_int_below(16) - 8) * 1_048_576 + (rng.next_int_below(9) - 4),
+                        (rng.next_int_below(16) - 8) * 1_048_576 + (rng.next_int_below(9) - 4),
+                    ),
+                    3 => (-rng.next_int_below(500_000), -rng.next_int_below(500_000)),
+                    _ => (0, 0),
+                };
+                let base_y = match i % 4 {
+                    0 => -64 + rng.next_int_below(384),
+                    1 => -10_000 + rng.next_int_below(20_000),
+                    2 => -64,
+                    _ => 256,
+                };
+                let ys = std::array::from_fn(|k| base_y + k as i32 * 8);
+                let scalars = ys.map(|y| blended.sample_scalar(x, y, z));
+                for &v in &scalars {
+                    max_abs = max_abs.max(v.abs());
+                    assert!(
+                        v.abs() < 1.51,
+                        "Blended value {v} exceeded 1.51 bound (cfg {cfg_idx}, x={x}, z={z})"
+                    );
+                }
+                #[cfg(target_arch = "x86_64")]
+                if has_avx2 {
+                    let batch = unsafe { blended.sample_8y_avx2(x, z, ys) };
+                    for (k, &y) in ys.iter().enumerate() {
+                        let single = unsafe { blended.sample_avx2(x, y, z) };
+                        assert_eq!(
+                            single.to_bits(),
+                            scalars[k].to_bits(),
+                            "Blended sample_avx2 mismatch cfg={cfg_idx} ({x}, {y}, {z})"
+                        );
+                        assert_eq!(
+                            batch[k].to_bits(),
+                            scalars[k].to_bits(),
+                            "Blended sample_8y_avx2 mismatch cfg={cfg_idx} ({x}, {y}, {z})"
+                        );
+                    }
+                }
+            }
+            assert!(max_abs > 0.5, "expected non-trivial Blended range");
+        }
+    }
+}
