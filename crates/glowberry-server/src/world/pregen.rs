@@ -74,18 +74,7 @@ pub fn run(config: &Config, args: impl Iterator<Item = String>) -> Result<(), St
         }
     };
     if let Some(order) = order {
-        generate_in_order(&mut world, positions.clone(), order)?;
-        for pos in positions {
-            let chunk = world.chunks.get_mut(&pos).unwrap();
-            let (mut entries, _) = storage::proto_entities(chunk, &world.mobs);
-            if world.overworld.is_some() {
-                entries.extend(world.generated_mobs(pos));
-            }
-            if !entries.is_empty() {
-                save_entities(&world, pos, entries, None);
-            }
-            storage::finish_generating(world.chunks.get_mut(&pos).unwrap());
-        }
+        generate_in_order(&mut world, positions, order)?;
         shutdown(world);
         return Ok(());
     }
@@ -199,11 +188,22 @@ fn generate_in_order(
         world.light.chunk_loaded(pos.x, pos.z);
     }
     drop(terrain);
-    for pos in finished {
+    for pos in finished.clone() {
         world.finish_generated_shapes(pos);
     }
     world.light.drain(&mut Loaded(&mut world.chunks));
     world.light.drain(&mut Loaded(&mut world.chunks));
+    for pos in finished {
+        let chunk = world.chunks.get_mut(&pos).unwrap();
+        let (mut entries, _) = storage::proto_entities(chunk, &world.mobs);
+        if world.overworld.is_some() {
+            entries.extend(world.generated_mobs(pos));
+        }
+        if !entries.is_empty() {
+            save_entities(world, pos, entries, None);
+        }
+        storage::finish_generating(world.chunks.get_mut(&pos).unwrap());
+    }
     Ok(())
 }
 
@@ -357,14 +357,14 @@ pub fn run_bench(
         // Otherwise it can keep writing while the trial directory is removed.
         let measurement = (|| -> Result<_, String> {
             if let Some(square) = warmup {
-                square.generate(&mut world)?;
+                square.generate(&mut world, Schedule::Live)?;
             }
             let bytes_before = dir_size(&temp_dir).map_err(|e| e.to_string())?;
             let writes_before = bytes_written();
             let cpu_before = bench::process_cpu_ms();
             let started = Instant::now();
             timing::start(started);
-            timed.generate(&mut world)?;
+            timed.generate(&mut world, Schedule::Live)?;
             let end = Instant::now();
             timing::stop(end);
             let elapsed_ms = (end - started).as_secs_f64() * 1e3;
@@ -393,21 +393,18 @@ pub fn run_bench(
         let warmup_chunks = warmup.map_or(0, Square::chunks);
         let chunks = timed.chunks();
         let squares = warmup.into_iter().chain([timed]);
-        let mut check = Ok(());
-        let mut hashes = None;
-        if let Some(gate) = &gate {
-            match fingerprint::verify(&temp_dir, threads, squares) {
-                Ok(result) => {
-                    check = gate.compare(&workload, &result);
-                    hashes = Some(result);
-                }
-                Err(error) => check = Err(error),
-            }
+        let (hashes, check) = if let Some(gate) = &gate {
+            // Both checks run even on a mismatch, so a broken build reports
+            // which faults were visible in the measured world itself.
+            let saved = fingerprint::verify(&temp_dir, threads, squares.clone());
+            let ordered = verify_ordered(&config, squares);
+            gate.compare(&workload, saved, ordered)
         } else {
             for square in squares {
                 square.verify(&temp_dir, |_| Ok(()))?;
             }
-        }
+            (serde_json::Value::Null, Ok(()))
+        };
         let chunks_per_sec = chunks as f64 / (elapsed_ms / 1e3);
         if json {
             let out = serde_json::json!({
@@ -447,7 +444,7 @@ pub fn run_bench(
             );
             println!("stages: {stages}");
             println!("peak queues: {peaks}");
-            if let Some(hashes) = hashes {
+            if gate.is_some() {
                 println!("fingerprint: {hashes}");
             }
         }
@@ -458,6 +455,31 @@ pub fn run_bench(
         let _ = fs::remove_dir_all(&temp_dir);
     }
     result
+}
+
+fn verify_ordered(
+    config: &Config,
+    squares: impl Iterator<Item = Square> + Clone,
+) -> Result<serde_json::Value, String> {
+    let dir = tempfile::tempdir_in(&config.world).map_err(|e| e.to_string())?;
+    let mut config = config.clone();
+    config.world = dir.path().to_owned();
+    let mut world =
+        World::open_with_packs(&config, MobRegistry::vanilla(), &dir.path().join("mods"))?;
+    let generated = squares
+        .clone()
+        .try_for_each(|square| square.generate(&mut world, Schedule::Ordered));
+    let saved = world.shutdown_checked();
+    generated?;
+    if !saved {
+        return Err("ordered pregeneration IO failed, see the server log".into());
+    }
+    fingerprint::verify(dir.path(), config.worldgen_threads, squares)
+}
+
+enum Schedule {
+    Live,
+    Ordered,
 }
 
 #[derive(Clone, Copy)]
@@ -484,7 +506,7 @@ impl Square {
     }
 
     /// Generate in strips. Retain the last row for the next lighting pass.
-    fn generate(self, world: &mut World) -> Result<(), String> {
+    fn generate(self, world: &mut World, schedule: Schedule) -> Result<(), String> {
         const STRIP_ROWS: i32 = 8;
         let Self {
             min_x,
@@ -495,35 +517,32 @@ impl Square {
         let mut z = min_z;
         while z < max_z {
             let z_end = (z + STRIP_ROWS).min(max_z);
-            let mut order = (z..z_end).flat_map(|z| (min_x..max_x).map(move |x| ChunkPos { x, z }));
-            world.loading.extend(order.clone());
-            world
-                .io
-                .send(io::Request::BenchStrip(order.clone().collect()));
-            // Workers still finish independently. Feed the usual lighting
-            // batches in row order so shapes see the same neighbours. No
-            // simulation runs here, so polling must not age scheduled ticks.
-            let mut ready = HashMap::new();
-            while world.waiting_chunks() > 0 {
-                let before = world.arrived_chunks();
-                world.tick_with(world.time, |io| {
-                    let wanted = order.next()?;
-                    while !ready.contains_key(&wanted) {
-                        let loaded = io.wait_loaded()?;
-                        let pos = match &loaded {
-                            io::Loaded::Chunk { pos, .. } | io::Loaded::Failed(pos) => *pos,
-                            _ => unreachable!("only chunk requests during pregeneration"),
-                        };
-                        ready.insert(pos, loaded);
+            match schedule {
+                Schedule::Live => {
+                    for row in z..z_end {
+                        for x in min_x..max_x {
+                            world.chunk(ChunkPos { x, z: row });
+                        }
                     }
-                    ready.remove(&wanted)
-                });
-                if world.chunks.failed() != 0 || world.arrived_chunks() == before {
-                    return Err("could not load a pregeneration chunk".into());
+                    while world.waiting_chunks() > 0 {
+                        let before = world.arrived_chunks();
+                        world.tick();
+                        Self::save_arrivals(world)?;
+                        if world.waiting_chunks() > 0 && world.arrived_chunks() == before {
+                            timing::WAIT.measure(|| thread::sleep(Duration::from_millis(1)));
+                        }
+                    }
                 }
-                for (pos, read) in world.entity_reads() {
-                    let read = read.map_err(|()| format!("could not load entities at {pos:?}"))?;
-                    save_entities(world, pos, read.entries, read.extra);
+                Schedule::Ordered => {
+                    // Bound the reorder buffer even when an early dependency
+                    // finishes last. The whole strip shares one live world.
+                    const WIDTH: i32 = 8;
+                    for x in (min_x..max_x).step_by(WIDTH as usize) {
+                        let end = (x + WIDTH).min(max_x);
+                        let batch =
+                            (z..z_end).flat_map(|z| (x..end).map(move |x| ChunkPos { x, z }));
+                        Self::ordered_batch(world, batch)?;
+                    }
                 }
             }
             // Keep the last row of this strip loaded while the next strip lights
@@ -536,6 +555,50 @@ impl Square {
         timing::FLUSH
             .measure(|| world.flush_save().recv())
             .map_err(|_| "chunk IO stopped before flush".to_string())
+    }
+
+    fn ordered_batch(
+        world: &mut World,
+        mut order: impl DoubleEndedIterator<Item = ChunkPos> + Clone,
+    ) -> Result<(), String> {
+        // The pipeline pops pending centres from the back.
+        world.loading.extend(order.clone());
+        world
+            .io
+            .send(io::Request::OrderedBatch(order.clone().rev().collect()));
+        let mut ready = HashMap::new();
+        while world.waiting_chunks() > 0 {
+            let before = world.arrived_chunks();
+            // Keep tick delays fixed while waiting for the next position.
+            world.tick_with(world.time, |io| {
+                let wanted = order.next()?;
+                while !ready.contains_key(&wanted) {
+                    let loaded = io.wait_loaded()?;
+                    let pos = match &loaded {
+                        io::Loaded::Chunk { pos, .. } | io::Loaded::Failed(pos) => *pos,
+                        _ => unreachable!("only chunk requests during pregeneration"),
+                    };
+                    ready.insert(pos, loaded);
+                }
+                ready.remove(&wanted)
+            });
+            if world.arrived_chunks() == before {
+                return Err("chunk IO stopped before ordered promotion".into());
+            }
+            Self::save_arrivals(world)?;
+        }
+        Ok(())
+    }
+
+    fn save_arrivals(world: &mut World) -> Result<(), String> {
+        if world.chunks.failed() != 0 {
+            return Err("could not load a pregeneration chunk".into());
+        }
+        for (pos, read) in world.entity_reads() {
+            let read = read.map_err(|()| format!("could not load entities at {pos:?}"))?;
+            save_entities(world, pos, read.entries, read.extra);
+        }
+        Ok(())
     }
 
     fn chunks(self) -> usize {
@@ -563,6 +626,18 @@ impl Square {
                     return Err(format!(
                         "expected a full chunk at ({x}, {z}), got {} at ({}, {})",
                         data.status, data.x, data.z
+                    ));
+                }
+                if !data.light_on || data.sections.iter().any(|s| s.noise_biomes.is_some()) {
+                    return Err(format!(
+                        "unfinished lighting or leftover noise_biomes at ({}, {})",
+                        data.x, data.z
+                    ));
+                }
+                if data.extra.contains("entities") {
+                    return Err(format!(
+                        "leftover protochunk entities at ({}, {})",
+                        data.x, data.z
                     ));
                 }
                 visit(data)?;
@@ -616,10 +691,14 @@ mod tests {
                 World::open_with_packs(&config, MobRegistry::vanilla(), &root.join("mods"))
                     .unwrap();
             for square in squares {
-                square.generate(&mut world).unwrap();
+                square.generate(&mut world, Schedule::Live).unwrap();
             }
             assert!(world.shutdown_checked());
-            let hashes = fingerprint::verify(&root, threads, squares.into_iter()).unwrap();
+            let saved = fingerprint::verify(&root, threads, squares.into_iter());
+            let ordered = verify_ordered(&config, squares.into_iter());
+            let (hashes, check) =
+                fingerprint::Gate::Report.compare(&serde_json::Value::Null, saved, ordered);
+            check.unwrap();
             fs::remove_dir_all(root).unwrap();
             hashes
         };

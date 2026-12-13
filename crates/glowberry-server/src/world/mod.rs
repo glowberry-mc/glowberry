@@ -866,9 +866,6 @@ impl World {
                         entities,
                         promote,
                     } => {
-                        if promote {
-                            timing::PROMOTION.leave();
-                        }
                         if promote || !matches!(entities, Ok(None)) {
                             entity_chunks.push((pos, entities, promote));
                         }

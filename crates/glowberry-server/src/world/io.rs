@@ -88,7 +88,7 @@ pub(super) fn write_region(
 pub enum Request {
     Load(ChunkPos),
     #[cfg(not(target_arch = "wasm32"))]
-    BenchStrip(Vec<ChunkPos>),
+    OrderedBatch(Vec<ChunkPos>),
     Views(Vec<View>),
     Save {
         pos: ChunkPos,
@@ -447,12 +447,16 @@ impl Io {
     }
 
     pub fn next_loaded(&self) -> Option<Loaded> {
-        self.loaded.try_recv().ok()
+        let loaded = self.loaded.try_recv().ok()?;
+        if matches!(loaded, Loaded::Chunk { promote: true, .. }) {
+            timing::PROMOTION.leave();
+        }
+        Some(loaded)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn wait_loaded(&self) -> Option<Loaded> {
-        timing::WAIT.measure(|| self.loaded.recv().ok())
+        self.loaded.recv().ok()
     }
 
     /// Gives the IO thread the remaining replies to save and waits for it.
@@ -670,7 +674,7 @@ impl Worker {
         };
         match request {
             #[cfg(not(target_arch = "wasm32"))]
-            Request::BenchStrip(positions) => {
+            Request::OrderedBatch(positions) => {
                 // Make every dependency known before the first pump.
                 if let Generation::Staged(pipeline) = &mut self.generation {
                     pipeline.ordered = true;

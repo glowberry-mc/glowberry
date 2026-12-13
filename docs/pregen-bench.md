@@ -40,8 +40,10 @@ cargo xtask pregen-bench --preset far --check-reference target/far.json --json-o
 ```
 
 `--binary` skips the server build. Both baking and timing use generated
-data when available. If the data directory is missing or lacks
-`version.json`, the prebuilt binary uses its pinned jar and cache instead.
+data when available. If Cargo's default `data/generated` lacks
+`version.json`, the prebuilt binary uses its pinned jar and cache.
+A different `GLOWBERRY_DATA_DIR` must contain `version.json` or the
+command fails before baking.
 The commit in the results comes from the binary at build time. It identifies the base revision of a dirty tree.
 A build without revision information reports null. Use clean builds when
 recording a reference. Recording creates a new file and refuses to replace
@@ -60,39 +62,55 @@ also saves the commit, seed, warm-up radius, timed centre and radius, and
 structure setting. A check rejects a different workload before generating
 chunks. A single reference covers every worker count.
 
-Normally two decorations can run in either order if both are ready.
-Overlapping writes can then change blocks and everything derived from
-them. For all pregeneration benchmark runs, including ones without a
-fingerprint, the IO thread sees a whole eight-row strip before dispatching
-decoration. Among centres whose three by three areas overlap, the smaller
-pair of non-negative remainders `(z mod 3, x mod 3)` goes first. Centres
-with the same pair have disjoint areas. Independent jobs can still run
-in parallel. The game thread installs chunks in row order in its usual
-lighting batches, retaining the last row for the next strip. The simulation
-clock stays fixed so waiting for workers cannot age a tick. These choices
-affect benchmark throughput and memory. Normal server scheduling is unchanged.
+The measured world always uses the live scheduler. The benchmark requests
+eight rows at a time, polls the usual world tick and installs chunks as
+they arrive. Neighbouring decorations can finish in either order. Their
+writes can overlap, changing blocks, light, heights, block entities,
+animal placement and scheduled ticks. Even two runs at the same worker
+count can differ.
 
-After shutdown and the settled memory reading, readers split both squares
-into tiles for parallel IO. They read the actual block and entity region
-files from the timed run, including the warm-up. They fold the tile
-digests in coordinate order. No generation runs during verification.
-The check rejects a difference in **any** saved digest.
+Each fingerprint option checks two worlds. Only the first contributes to
+the reported time, CPU, stage counters, queue peaks, bytes and RSS.
 
-* Every requested chunk must be full, at its expected coordinates, with
-  complete sections, `isLightOn` set and no leftover `noise_biomes` or
-  protochunk entities. The partial dependency margin is outside the sample.
-* The digests include decoded block states and biomes, the four heightmaps,
-  all block entity NBT, sky and block light layers and their presence,
-  complete structure starts including room flags, and structure references.
-  Block and fluid tick lists include order, priority and relative delay.
-* Save timestamps, palette numbering and padding, section and heightmap
-  order, compound key order, block entity order and the order of each
-  structure's reference array carry no world content. They are ignored or
-  sorted. No boundary chunks or differing blocks are masked.
-* Entity regions contribute a sorted multiset of entity ids and exact
-  positions per chunk. Each run generates fresh UUIDs and derives individual
-  traits from them, so this checks population and transfer, excluding
-  per-entity attributes. Missing or extra entities change the digest.
+1. **Measured world (`saved`).** After shutdown and the settled memory
+   reading, check the actual block and entity regions for both squares.
+   Compare the decoded biomes, complete structure starts including room
+   flags, and sorted structure reference arrays. The other seven digests
+   can vary with scheduling and are excluded from this comparison.
+2. **Fresh verification world (`ordered`).** Generate both squares again
+   with the same seed and worker count, then read back both sets of
+   regions. Compare all ten digests. Alongside the three above, these
+   cover block states, block entity NBT, the four heightmaps, both light
+   layers and their presence, entities, block ticks and fluid ticks.
+   Tick order, priority and relative delay all count.
+
+Both checks require every requested chunk to be full, at the expected
+coordinates, with complete sections, `isLightOn` set and no leftover
+`noise_biomes` or protochunk entities. Both read the full sample including
+its edges, excluding only the partial dependency margin. The three shared
+digests must also agree between worlds. `verification_error` identifies
+which pass failed. A change confined to order-dependent output on the
+live path can escape detection if the ordered path is unaffected.
+
+Only verification uses a fixed order. It requests up to eight columns at
+a time within each strip, bounding the reorder buffer at 64 chunks. All
+batches share one world and the last row stays loaded across strips.
+Within a batch the IO thread sees all requests before dispatching
+decoration. Where three by three areas overlap, the smaller pair of
+non-negative remainders `(z mod 3, x mod 3)` goes first. Equal pairs
+have disjoint areas. Promotion follows row order within the batch and
+the level clock stays fixed so waiting cannot age a scheduled tick.
+
+Readers fold tile digests in coordinate order. Save timestamps, palette
+numbering and padding, section and heightmap order, compound key order,
+block entity order and reference array order do not affect the result.
+Each chunk's entities form a sorted multiset of complete NBT records,
+including passenger trees in riding order, equipment, loot and memories.
+Fresh UUIDs are excluded recursively. On animals populated during
+generation, the UUID also seeds `Age`, `sound_variant`, sheep `Color`,
+chicken `EggLayTime` and the amount of the random follow range bonus.
+Only those traits are excluded. The attribute base, modifier identity
+and operation still count, as do the traits of structure mobs.
 
 Use the vanilla probes and [worlddiff](worlddiff.md) to check parity with
 vanilla. The benchmark checks for changes against the recorded build.
@@ -117,7 +135,7 @@ from a sustained backlog.
 | :--- | :--- | :--- |
 | `queue_wait_ms` | `worldgen_jobs` | Terrain and decoration jobs awaiting a worker |
 | `result_wait_ms` | `worldgen_results` | Completed jobs awaiting the IO thread |
-| `promotion_wait_ms` | `promotion` | Finished chunks awaiting the game thread |
+| `promotion_wait_ms` | `promotion` | Finished chunks in the IO to game channel |
 | `save_wait_ms` | `save_requests` | Saves awaiting the IO thread |
 | `write_wait_ms` | `pending_writes` | Chunk writes queued on the IO thread |
 
@@ -145,7 +163,7 @@ Some work, including population, remains unattributed.
 
 Use a separate run for profiling. A release build includes line tables.
 Run the binary directly so the recording covers one process and its
-threads. Omit the fingerprint to keep hashing out of the profile.
+threads. Omit the fingerprint to keep the second world and hashing out of the profile.
 
 ```sh
 export GLOWBERRY_EULA=true GLOWBERRY_DATA_DIR="$PWD/data/generated"
