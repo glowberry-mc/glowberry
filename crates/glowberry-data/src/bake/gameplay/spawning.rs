@@ -47,7 +47,8 @@ struct Climate {
     temperature: f32,
     frozen: u8,
     precipitation: u8,
-    padding: [u8; 2],
+    increased_fire_burnout: u8,
+    padding: u8,
 }
 
 #[repr(C)]
@@ -177,6 +178,7 @@ pub(crate) fn biome_data() -> &'static Biomes {
                     temperature: r.temperature,
                     frozen: r.frozen != 0,
                     precipitation: r.precipitation != 0,
+                    increased_fire_burnout: r.increased_fire_burnout != 0,
                 })
                 .collect::<Vec<_>>()
                 .leak(),
@@ -299,7 +301,10 @@ fn biomes(source: &dyn Source, out: &mut Writer, entries: &mut Writer) -> Result
                     .as_bool()
                     .ok_or_else(|| file.invalid("expected has_precipitation"))?,
             ),
-            padding: [0; 2],
+            increased_fire_burnout: u8::from(
+                doc["attributes"]["minecraft:gameplay/increased_fire_burnout"] == true,
+            ),
+            padding: 0,
         });
         let attrs = &doc["attributes"];
         let probability = attrs

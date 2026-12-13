@@ -483,6 +483,12 @@ impl World {
                 order: self.next_tick_order,
             },
         );
+        #[cfg(test)]
+        if matches!(kind, Kind::Block)
+            && let Some(trace) = &mut self.trace
+        {
+            trace.push(super::Traced::Scheduled(pos, id, delay, priority));
+        }
         self.next_tick_order += 1;
         self.ticking.insert(at);
         chunk.dirty = true;

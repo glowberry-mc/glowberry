@@ -91,6 +91,9 @@ struct Block {
     block_entity: i32,
     item: u16,
     sound_group: u8,
+    encouragement: u8,
+    flammability: u8,
+    lava_fuel: bool,
 }
 
 #[derive(Deserialize)]
@@ -310,13 +313,24 @@ pub fn generate(
         .unwrap();
     }
     out.push_str("];\nstatic BLOCK_DATA: &[BlockData] = &[\n");
+    // One index in the spare byte of each block row.
+    let mut fuels = Vec::new();
     for (block, redstone) in data.blocks.iter().zip(block_redstone) {
         let (redstone, instrument) = redstone.expect("every block has a state");
+        let fuel = (block.encouragement, block.flammability, block.lava_fuel);
+        let index = fuels.iter().position(|&v| v == fuel).unwrap_or_else(|| {
+            fuels.push(fuel);
+            fuels.len() - 1
+        });
         writeln!(out,
-            "BlockData {{ destroy_speed: {:?}, explosion_resistance: {:?}, friction: {:?}, speed_factor: {:?}, jump_factor: {:?}, block_entity: {}, item: ItemId({}), sound_group: SoundGroupId({}), redstone: {redstone}, instrument: {instrument} }},",
+            "BlockData {{ destroy_speed: {:?}, explosion_resistance: {:?}, friction: {:?}, speed_factor: {:?}, jump_factor: {:?}, block_entity: {}, item: ItemId({}), sound_group: SoundGroupId({}), redstone: {redstone}, instrument: {instrument}, fuel: {index} }},",
             block.destroy_speed, block.explosion_resistance, block.friction, block.speed_factor,
             block.jump_factor, optional_id(block.block_entity), block.item, block.sound_group,
         ).unwrap();
+    }
+    out.push_str("];\nstatic FUELS: &[FireProperties] = &[\n");
+    for (encouragement, flammability, lava_fuel) in fuels {
+        writeln!(out, "FireProperties {{ encouragement: {encouragement}, flammability: {flammability}, lava_fuel: {lava_fuel} }},").unwrap();
     }
     let mut tools = ToolTables::default();
     let mut melee = Vec::new();

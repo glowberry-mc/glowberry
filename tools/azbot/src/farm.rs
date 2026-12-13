@@ -19,6 +19,7 @@ pub(super) enum Mode {
     Trees,
     Spread,
     Natural,
+    Fire,
 }
 
 pub(super) async fn handle(bot: Client, event: Event, mode: Mode) -> eyre::Result<()> {
@@ -30,6 +31,7 @@ pub(super) async fn handle(bot: Client, event: Event, mode: Mode) -> eyre::Resul
                 Mode::Trees => trees(&bot).await,
                 Mode::Spread => spread(&bot).await,
                 Mode::Natural => natural(&bot).await,
+                Mode::Fire => fire(&bot).await,
             };
             if let Err(error) = result {
                 eprintln!("[{}] {mode:?} test failed: {error}", bot.username());
@@ -605,5 +607,119 @@ async fn natural(bot: &Client) -> eyre::Result<()> {
     .await?;
     bot.write_command_packet("gamerule random_tick_speed 0");
     println!("[{}] pointed dripstone grew downwards", bot.username());
+    Ok(())
+}
+
+async fn fire(bot: &Client) -> eyre::Result<()> {
+    wait_for_spawn(bot).await?;
+    bot.write_command_packet("tp @s 40.5 -60 40.5");
+    let world = bot.world()?;
+    let kind = |x, y, z| {
+        world
+            .read()
+            .get_block_state(BlockPos::new(x, y, z))
+            .map(BlockKind::from)
+    };
+    wait_for(bot, "Fire plot did not load", || {
+        Ok(bot.position()?.x >= 40.0 && kind(43, -61, 40).is_some())
+    })
+    .await?;
+    // Leave the front open so the bot can reach the netherrack.
+    for command in [
+        "weather clear",
+        "difficulty hard",
+        "gamerule spawn_mobs false",
+        "gamerule random_tick_speed 0",
+        "fill 42 -61 38 45 -61 42 oak_planks",
+        "fill 44 -60 38 44 -58 42 oak_planks",
+        "fill 42 -60 39 43 -58 39 oak_planks",
+        "fill 42 -60 41 43 -58 41 oak_planks",
+        "fill 42 -57 38 45 -57 42 oak_planks",
+        "setblock 43 -61 40 netherrack",
+        "give @s flint_and_steel",
+    ] {
+        bot.write_command_packet(command);
+    }
+    select(bot, "minecraft:flint_and_steel").await?;
+    let planks: Vec<_> = (42..=45)
+        .flat_map(|x| (-61..=-57).flat_map(move |y| (38..=42).map(move |z| (x, y, z))))
+        .filter(|&(x, y, z)| kind(x, y, z) == Some(BlockKind::OakPlanks))
+        .collect();
+    eyre::ensure!(planks.len() >= 60, "Missing plank walls or roof");
+    click(bot, BlockPos::new(43, -61, 40), Direction::Up, 1);
+    let eternal = || kind(43, -60, 40) == Some(BlockKind::Fire);
+    wait_for(bot, "Flint and steel did not light the floor", || {
+        Ok(eternal())
+    })
+    .await?;
+
+    let mut spread = false;
+    let mut burnt = false;
+    for _ in 0..600 {
+        spread |= (41..=46).any(|x| {
+            (-61..=-56).any(|y| {
+                (37..=43)
+                    .any(|z| (x, y, z) != (43, -60, 40) && kind(x, y, z) == Some(BlockKind::Fire))
+            })
+        });
+        burnt |= planks
+            .iter()
+            .any(|&(x, y, z)| kind(x, y, z) == Some(BlockKind::Air));
+        if spread && burnt {
+            break;
+        }
+        bot.wait_ticks(2).await;
+    }
+    eyre::ensure!(
+        spread && burnt,
+        "Fire spread = {spread}, planks burned away = {burnt}"
+    );
+    println!("[{}] fire spread and consumed planks", bot.username());
+
+    // Separate exposed fires give rain several chances on the first tick.
+    // Require the plank beneath the extinguished fire to survive.
+    for z in (34..=46).step_by(2) {
+        bot.write_command_packet(&format!("setblock 34 -61 {z} oak_planks"));
+        bot.write_command_packet(&format!("setblock 34 -60 {z} fire[age=14]"));
+    }
+    wait_for(bot, "Exposed fires did not appear", || {
+        Ok((34..=46)
+            .step_by(2)
+            .all(|z| kind(34, -60, z) == Some(BlockKind::Fire)))
+    })
+    .await?;
+    bot.write_command_packet("weather rain");
+    wait_for(bot, "Rain did not extinguish an exposed fire", || {
+        Ok((34..=46).step_by(2).any(|z| {
+            kind(34, -60, z) == Some(BlockKind::Air)
+                && kind(34, -61, z) == Some(BlockKind::OakPlanks)
+        }))
+    })
+    .await?;
+    eyre::ensure!(eternal(), "Netherrack fire went out in rain");
+    println!(
+        "[{}] rain extinguished exposed fire and spared netherrack fire",
+        bot.username()
+    );
+
+    for command in [
+        "weather clear",
+        "fill 39 -61 48 41 -61 50 oak_planks",
+        "setblock 40 -61 49 lava",
+        "gamerule random_tick_speed 1024",
+    ] {
+        bot.write_command_packet(command);
+    }
+    wait_for(bot, "No fire beside lava", || {
+        Ok((39..=41).any(|x| {
+            (48..=50).any(|z| {
+                kind(x, -60, z) == Some(BlockKind::Fire)
+                    && kind(x, -61, z) == Some(BlockKind::OakPlanks)
+            })
+        }))
+    })
+    .await?;
+    bot.write_command_packet("gamerule random_tick_speed 0");
+    println!("[{}] lava lit the planks", bot.username());
     Ok(())
 }

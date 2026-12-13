@@ -32,6 +32,7 @@ pub use openable::{
 };
 pub use piston::{Structure, advance as advance_moving_block};
 pub use plate::{is_plate, stepped_on};
+pub(super) use simple::prime;
 pub use simple::{notify_switch, switch_power, switch_removed, switch_strong_power};
 pub use target::{hit as hit_target, is_target};
 pub use tripwire::{entered as entered_tripwire, is_tripwire};
