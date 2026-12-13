@@ -132,33 +132,66 @@ pub fn begin(
     seed: i64,
     allows: impl FnOnce([i32; 3]) -> bool,
 ) -> Option<Begun> {
+    begin_for_biomes(kind, terrain, random, chunk, seed, None, allows)
+}
+
+pub(crate) fn begin_for_biomes(
+    kind: &Kind,
+    terrain: &impl Terrain,
+    random: &mut CarverRandom,
+    chunk: (i32, i32),
+    seed: i64,
+    biomes: Option<glowberry_data::TagKey>,
+    allows: impl FnOnce([i32; 3]) -> bool,
+) -> Option<Begun> {
     let corner = [chunk.0 * 16, LAYOUT_Y, chunk.1 * 16];
+    let column_possible = |x: i32, z: i32| {
+        biomes.is_none_or(|tag| terrain.column_may_have_biome(x >> 2, z >> 2, tag))
+    };
     let begun = match *kind {
-        Kind::Igloo => Begun {
-            reference: middle(terrain, chunk, Heightmap::WorldSurfaceWg),
-            pieces: igloo::pieces(random, corner),
-        },
-        Kind::Shipwreck { beached } => Begun {
-            reference: middle(
-                terrain,
-                chunk,
-                if beached {
-                    Heightmap::WorldSurfaceWg
-                } else {
-                    Heightmap::OceanFloorWg
-                },
-            ),
-            pieces: vec![shipwreck::piece(random, corner, beached)],
-        },
+        Kind::Igloo => {
+            if !column_possible(corner[0] + 8, corner[2] + 8) {
+                return None;
+            }
+            Begun {
+                reference: middle(terrain, chunk, Heightmap::WorldSurfaceWg),
+                pieces: igloo::pieces(random, corner),
+            }
+        }
+        Kind::Shipwreck { beached } => {
+            if !column_possible(corner[0] + 8, corner[2] + 8) {
+                return None;
+            }
+            Begun {
+                reference: middle(
+                    terrain,
+                    chunk,
+                    if beached {
+                        Heightmap::WorldSurfaceWg
+                    } else {
+                        Heightmap::OceanFloorWg
+                    },
+                ),
+                pieces: vec![shipwreck::piece(random, corner, beached)],
+            }
+        }
         Kind::OceanRuin {
             warm,
             large,
             cluster,
-        } => Begun {
-            reference: middle(terrain, chunk, Heightmap::OceanFloorWg),
-            pieces: ocean_ruin::pieces(random, corner, warm, large, cluster),
-        },
+        } => {
+            if !column_possible(corner[0] + 8, corner[2] + 8) {
+                return None;
+            }
+            Begun {
+                reference: middle(terrain, chunk, Heightmap::OceanFloorWg),
+                pieces: ocean_ruin::pieces(random, corner, warm, large, cluster),
+            }
+        }
         Kind::SwampHut => {
+            if !column_possible(corner[0] + 8, corner[2] + 8) {
+                return None;
+            }
             let built = built(random, [7, 7, 9]);
             Begun {
                 reference: middle(terrain, chunk, Heightmap::WorldSurfaceWg),
@@ -173,10 +206,17 @@ pub fn begin(
             }
         }
         Kind::DesertPyramid => {
+            if !column_possible(corner[0] + 8, corner[2] + 8) {
+                return None;
+            }
             let built = built(random, [21, 15, 21]);
+            let reference = middle(terrain, chunk, Heightmap::WorldSurfaceWg);
+            if !allows(reference) {
+                return None;
+            }
             stands_dry(terrain, corner, built)?;
-            Begun {
-                reference: middle(terrain, chunk, Heightmap::WorldSurfaceWg),
+            return Some(Begun {
+                reference,
                 pieces: vec![Piece {
                     bounds: footprint(corner, built),
                     kind: PieceKind::DesertPyramid {
@@ -184,13 +224,20 @@ pub fn begin(
                         chests: [false; 4],
                     },
                 }],
-            }
+            });
         }
         Kind::JungleTemple => {
+            if !column_possible(corner[0] + 8, corner[2] + 8) {
+                return None;
+            }
             let built = built(random, [12, 10, 15]);
+            let reference = middle(terrain, chunk, Heightmap::WorldSurfaceWg);
+            if !allows(reference) {
+                return None;
+            }
             stands_dry(terrain, corner, built)?;
-            Begun {
-                reference: middle(terrain, chunk, Heightmap::WorldSurfaceWg),
+            return Some(Begun {
+                reference,
                 pieces: vec![Piece {
                     bounds: footprint(corner, built),
                     kind: PieceKind::JungleTemple {
@@ -200,10 +247,13 @@ pub fn begin(
                         traps: [false; 2],
                     },
                 }],
-            }
+            });
         }
         Kind::BuriedTreasure => {
             let spot = [corner[0] + 9, LAYOUT_Y, corner[2] + 9];
+            if !column_possible(spot[0], spot[2]) {
+                return None;
+            }
             Begun {
                 reference: [
                     spot[0],
@@ -216,15 +266,30 @@ pub fn begin(
                 }],
             }
         }
-        Kind::RuinedPortal { setups } => ruined_portal::begin(terrain, random, corner, setups),
+        Kind::RuinedPortal { setups } => {
+            if !column_possible(corner[0], corner[2]) {
+                return None;
+            }
+            ruined_portal::begin(terrain, random, corner, setups)
+        }
         Kind::Jigsaw(settings) => {
-            return jigsaw::begin(terrain, random, corner, seed, settings, allows);
+            return jigsaw::begin(terrain, random, corner, seed, settings, biomes, allows);
         }
         Kind::Stronghold => return stronghold::begin(terrain, corner, seed, allows),
         Kind::Fortress => fortress::begin(random, corner),
         Kind::Mineshaft { mesa } => mineshaft::begin(terrain, random, corner, mesa),
-        Kind::Monument => monument::begin(terrain, random, corner)?,
-        Kind::Mansion => mansion::begin(terrain, random, corner)?,
+        Kind::Monument => {
+            if !column_possible(corner[0] + 8, corner[2] + 8) {
+                return None;
+            }
+            monument::begin(terrain, random, corner)?
+        }
+        Kind::Mansion => {
+            if !column_possible(corner[0] + 7, corner[2] + 7) {
+                return None;
+            }
+            return mansion::begin(terrain, random, corner, allows);
+        }
         Kind::NetherFossil { lowest, below_top } => {
             nether_fossil::begin(terrain, random, corner, lowest, below_top)?
         }

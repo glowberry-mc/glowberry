@@ -59,12 +59,31 @@ pub trait Terrain {
     fn column(&self, x: i32, z: i32) -> Box<[Estimate]>;
     /// Whether a biome is cold enough at a block for water to freeze.
     fn is_cold(&self, biome: u16, block: [i32; 3]) -> bool;
+    /// Conservative check of whether any height in quart column `(qx, qz)` can
+    /// produce a biome in `allowed`. Returning `true` falls back to exact checks.
+    fn column_may_have_biome(&self, _qx: i32, _qz: i32, _allowed: TagKey) -> bool {
+        true
+    }
+    /// Whether every quart cell in `[min[0]..=max[0]] x [min[1]..=max[1]] x
+    /// [min[2]..=max[2]]` lies in `allowed`, checked in `(qz, qy, qx)` order.
+    fn all_biomes_in_box(&self, min: [i32; 3], max: [i32; 3], allowed: TagKey) -> bool {
+        let mut last = None;
+        for qz in min[2]..=max[2] {
+            for qy in min[1]..=max[1] {
+                for qx in min[0]..=max[0] {
+                    if !allowed.contains(self.biome_with_previous([qx, qy, qz], &mut last)) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
 }
 
-/// How many cached starts to keep before evicting the oldest entries: a few
-/// hundred kilobytes at most.
+/// Candidate slots across all shards, including rejected starts.
 const CACHE: usize = 2048;
-/// Large pool structures need a separate limit from empty candidates.
+/// Soft per-dimension limit. Only the current shard can evict pieces.
 const CACHED_PIECES: usize = 8192;
 /// Shards for the start cache, keeping concurrent worker lookups uncontended.
 const SHARDS: usize = 64;
@@ -122,6 +141,8 @@ struct Shard {
     entries: HashMap<CacheKey, Slot>,
     /// Insertion order of `Ready` entries and their piece counts for FIFO eviction.
     order: VecDeque<(CacheKey, usize)>,
+    /// Total pieces currently held by `Ready` entries in this shard.
+    pieces: usize,
 }
 
 impl Shard {
@@ -138,18 +159,20 @@ impl Shard {
             total_pieces.load(Ordering::Relaxed)
         };
         let mut over_pieces = pieces > 0 && total > CACHED_PIECES;
-        while self.entries.len() >= SHARD_ENTRIES || (over_pieces && !self.order.is_empty()) {
+        while self.entries.len() >= SHARD_ENTRIES || (over_pieces && self.pieces > 0) {
             let Some((old_key, old_pieces)) = self.order.pop_front() else {
                 break;
             };
             if old_key != key && matches!(self.entries.get(&old_key), Some(Slot::Ready(_))) {
                 self.entries.remove(&old_key);
                 if old_pieces > 0 {
+                    self.pieces = self.pieces.saturating_sub(old_pieces);
                     let prev = total_pieces.fetch_sub(old_pieces, Ordering::Relaxed);
                     over_pieces = prev.saturating_sub(old_pieces) > CACHED_PIECES;
                 }
             }
         }
+        self.pieces += pieces;
         self.entries.insert(key, Slot::Ready(start));
         self.order.push_back((key, pieces));
     }
@@ -477,12 +500,13 @@ impl Structures {
         let biomes = self.biomes[usize::from(structure)]?;
         let mut random = CarverRandom::default();
         random.chunk_seed(self.seed, chunk.0, chunk.1);
-        let begun = pieces::begin(
+        let begun = pieces::begin_for_biomes(
             &definition.kind(),
             terrain,
             &mut random,
             chunk,
             self.seed,
+            Some(biomes),
             |reference| {
                 let cell = reference.map(|block| block >> 2);
                 biomes.contains(terrain.biome(cell))

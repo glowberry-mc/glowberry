@@ -441,8 +441,11 @@ no second model of it in memory.
 
 A start is a pure function of the world seed and the terrain's estimate of
 the ground, so generation never keeps a map of them. `Structures` holds a
-cache of at most 2,048 candidates, including empty ones. It also clears at
-4,096 pieces so villages cannot fill it with large starts. A piece holds
+cache per dimension with 64 shards of 32 candidate slots, including empty
+ones. Once the total exceeds 8,192 pieces, an insertion can only evict
+starts in its own shard, so this is a soft limit. At 72 bytes per piece
+on x86-64 that is 576 KiB before spare capacity and nested allocations.
+A piece holds
 its box, a template number with rotation and origin, or the direction
 and size of a built piece. A jigsaw piece also keeps its junctions.
 Strongholds keep 128 candidate centres and seeds per world, with one
@@ -464,7 +467,11 @@ placement records. Ruined portals, mansions and bastions keep it to clear
 the space inside their pieces.
 A fortress has no templates: a piece record is its box, the way it faces
 and one flag for its chest or spawner.
-The pool entries and their processors live in rodata. Generation keeps
+The jigsaw pools and processors load from the structures image on first use.
+A template keeps its decoded connectors alongside the image section that
+backs their strings. The first reserved height lookup also allocates one
+four-byte atomic per pool element. Both caches are shared by all dimensions
+and live until the process exits. Generation keeps
 temporary space for the layout, nearby density adjustments and the trail
 ruins' archaeology shuffle.
 

@@ -25,6 +25,7 @@ pub(super) fn begin(
     terrain: &impl Terrain,
     random: &mut CarverRandom,
     [x, _, z]: [i32; 3],
+    allows: impl FnOnce([i32; 3]) -> bool,
 ) -> Option<Begun> {
     let rotation = Rotation::ALL[random.below(4) as usize];
     let [dx, dz] = rotation.turn([5, 5], [0; 2]);
@@ -37,6 +38,9 @@ pub(super) fn begin(
         return None;
     }
     let reference = [x, y, z];
+    if !allows(reference) {
+        return None;
+    }
     Some(Begun {
         reference,
         pieces: assembly::build(reference, rotation, random),

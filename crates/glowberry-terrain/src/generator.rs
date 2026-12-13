@@ -487,6 +487,21 @@ impl Scratch {
         slot.as_ref().unwrap()
     }
 
+    /// Returns the shared 2D density memo without resetting chunk lattices.
+    fn memo_for<'a>(
+        slot: &'a mut Option<Lattices>,
+        graph: &Graph,
+        plan: &Arc<LatticePlan>,
+    ) -> &'a Memo {
+        if !slot
+            .as_ref()
+            .is_some_and(|lattices| lattices.matches(plan, MIN_Y, HEIGHT))
+        {
+            *slot = Some(Lattices::from_plan(graph, plan, 0, 0, MIN_Y, HEIGHT));
+        }
+        slot.as_ref().unwrap().memo()
+    }
+
     /// Returns a generated chunk's section buffer to `self` so the next chunk
     /// reuses the ~200 KiB allocation instead of triggering an `mmap`/`munmap`
     /// cycle per chunk.
@@ -808,6 +823,101 @@ impl Generator {
     pub fn biome_at_quart_with_previous(&self, [x, y, z]: [i32; 3], last: &mut Option<u16>) -> u16 {
         let climate = self.climate(x * 4, y * 4, z * 4);
         self.biome_ids[self.biomes.biome_index(&climate, last)]
+    }
+
+    /// As [`Self::biome_at_quart_with_previous`], reusing `scratch`'s 2D
+    /// climate memo without disturbing cached chunk lattices.
+    pub fn biome_at_quart_with(
+        &self,
+        scratch: &mut Scratch,
+        [x, y, z]: [i32; 3],
+        last: &mut Option<u16>,
+    ) -> u16 {
+        let memo = Scratch::memo_for(&mut scratch.density, &self.graph, &self.lattice_plan);
+        let climate = self.climate_with([x * 4, y * 4, z * 4], memo);
+        self.biome_ids[self.biomes.biome_index(&climate, last)]
+    }
+
+    /// Conservative check of whether any `qy` in the quart column `(qx, qz)`
+    /// could produce a biome matching `allowed` (with no tie-breaking history).
+    /// Returns `true` if the depth function cannot be pre-solved by column.
+    pub fn column_may_have_biome(
+        &self,
+        scratch: &mut Scratch,
+        qx: i32,
+        qz: i32,
+        allowed: impl Fn(u16) -> bool,
+    ) -> bool {
+        let memo = Scratch::memo_for(&mut scratch.density, &self.graph, &self.lattice_plan);
+        let mut box_hint = None;
+        let Some(col) = self.column_climate(qx, qz, &mut box_hint, memo) else {
+            return true;
+        };
+        col.solver
+            .any_possible_biome(|biome| allowed(self.biome_ids[biome]))
+    }
+
+    /// Checks whether every quart cell in `[min[0]..=max[0]] x [min[1]..=max[1]]
+    /// x [min[2]..=max[2]]` passes `allowed` in exact `(qz, qy, qx)` scan order
+    /// with tie-breaking `last`, batching 2D climate noises per `qz` row.
+    pub fn all_biomes_in_quart_box(
+        &self,
+        scratch: &mut Scratch,
+        min: [i32; 3],
+        max: [i32; 3],
+        allowed: impl Fn(u16) -> bool,
+    ) -> bool {
+        let memo = Scratch::memo_for(&mut scratch.density, &self.graph, &self.lattice_plan);
+        let width = (max[0] - min[0] + 1).max(0) as usize;
+        if width == 0 || min[1] > max[1] || min[2] > max[2] {
+            return true;
+        }
+        let roots = [
+            self.router.climate[0],
+            self.router.climate[1],
+            self.router.climate[2],
+            self.router.climate[3],
+            self.router.climate[5],
+        ];
+        let mut last = None;
+        let mut box_hint = None;
+        let mut cols = Vec::with_capacity(width);
+        for qz in min[2]..=max[2] {
+            cols.clear();
+            let bz = qz * 4;
+            // Prefill and resolve at most 8 columns at a time so consecutive
+            // `qx` values never collide in the 8-wide direct-mapped 2D memo.
+            let mut qx = min[0];
+            while qx <= max[0] {
+                let end = (qx + 8).min(max[0] + 1);
+                let mut batch = [(0i32, 0i32); 8];
+                let count = (end - qx) as usize;
+                for (i, slot) in batch[..count].iter_mut().enumerate() {
+                    *slot = ((qx + i as i32) * 4, bz);
+                }
+                self.graph.prefill_2d_noises(&roots, &batch[..count], memo);
+                for x in qx..end {
+                    cols.push(self.column_climate(x, qz, &mut box_hint, memo));
+                }
+                qx = end;
+            }
+            for qy in min[1]..=max[1] {
+                for (ix, col) in cols.iter().enumerate() {
+                    let id = if let Some(col) = col {
+                        let entry = col.nearest_entry(self.biomes, qy + 16, &mut last);
+                        self.biome_ids[BiomeSearch::biome_of(entry)]
+                    } else {
+                        let qx = min[0] + ix as i32;
+                        let climate = self.climate_with([qx * 4, qy * 4, bz], memo);
+                        self.biome_ids[self.biomes.biome_index(&climate, &mut last)]
+                    };
+                    if !allowed(id) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
     }
 
     /// The generator's estimate of the column at `x`, `z` from the bottom
@@ -2760,6 +2870,45 @@ mod tests {
             wrong.len(),
             wrong[..wrong.len().min(20)].join("\n")
         );
+    }
+
+    #[test]
+    fn structure_biome_scans_preserve_point_order_and_possible_columns() {
+        let mut rng = Xoroshiro::from_seed(-123);
+        let mut scratch = Scratch::default();
+        for seed in [42, -1, rng.next_long()] {
+            let generator = Generator::new(seed);
+            for width in [1, 7, 8, 9, 15] {
+                let x = rng.next_int_below(200_000) - 100_000;
+                let z = rng.next_int_below(200_000) - 100_000;
+                let mut last = None;
+                let mut expected = Vec::new();
+                for qz in z..=z + 2 {
+                    for qy in -16..=79 {
+                        for qx in x..x + width {
+                            expected.push(
+                                generator.biome_at_quart_with_previous([qx, qy, qz], &mut last),
+                            );
+                        }
+                    }
+                }
+                let actual = std::cell::RefCell::new(Vec::new());
+                assert!(generator.all_biomes_in_quart_box(
+                    &mut scratch,
+                    [x, -16, z],
+                    [x + width - 1, 79, z + 2],
+                    |id| {
+                        actual.borrow_mut().push(id);
+                        true
+                    }
+                ));
+                assert_eq!(actual.into_inner(), expected);
+                for y in -16..=79 {
+                    let biome = generator.biome_at_quart(x, y, z);
+                    assert!(generator.column_may_have_biome(&mut scratch, x, z, |id| id == biome));
+                }
+            }
+        }
     }
 
     #[test]
