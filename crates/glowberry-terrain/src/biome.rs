@@ -407,80 +407,18 @@ pub fn zoom_section(
     // Iterate by 5x5x5 zoom cell (at most 4x4x4 blocks each). Because `origin` is a
     // multiple of 16, `(origin[axis] - 2) & 3 == 2`, so cell 0 spans local coords
     // 0..2, cells 1..4 span 4 coords each, and cell 4 spans 14..16.
-    const CELL_SPAN: [(usize, usize, usize); 5] =
-        [(0, 2, 2), (2, 6, 0), (6, 10, 0), (10, 14, 0), (14, 16, 0)];
     let aligned = origin.iter().all(|&v| (v & 3) == 0);
     if aligned {
-        const CORNER_OFFSETS: [usize; 8] = [0, 6, 36, 42, 1, 7, 37, 43];
-        const CORNER_BITS: [[f64; 3]; 8] = [
-            [0.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 1.0, 1.0],
-            [1.0, 0.0, 0.0],
-            [1.0, 0.0, 1.0],
-            [1.0, 1.0, 0.0],
-            [1.0, 1.0, 1.0],
-        ];
-        for (cy, &(y_lo, y_hi, wy0)) in CELL_SPAN.iter().enumerate() {
-            for (cz, &(z_lo, z_hi, wz0)) in CELL_SPAN.iter().enumerate() {
-                for (cx, &(x_lo, x_hi, wx0)) in CELL_SPAN.iter().enumerate() {
-                    let corner = (cy * 6 + cz) * 6 + cx;
-                    if shared_cell[(cy * 5 + cz) * 5 + cx] {
-                        let b = biomes[corner];
-                        for y in y_lo..y_hi {
-                            let y_off = y << 8;
-                            for z in z_lo..z_hi {
-                                let row = y_off | (z << 4);
-                                out[row + x_lo..row + x_hi].fill(b);
-                            }
-                        }
-                        continue;
-                    }
-                    // Preload the eight corners' jitters and biomes once for the cell.
-                    let mut cj = [[0.0f64; 3]; 8];
-                    let mut cb = [0u16; 8];
-                    for c in 0..8 {
-                        let idx = corner + CORNER_OFFSETS[c];
-                        cj[c] = jitters[idx];
-                        cb[c] = biomes[idx];
-                    }
-                    for y in y_lo..y_hi {
-                        let fy = ((wy0 + (y - y_lo)) as f64) * 0.25;
-                        let mut dy2 = [0.0f64; 8];
-                        for c in 0..8 {
-                            let dy = (fy - CORNER_BITS[c][1]) + cj[c][1];
-                            dy2[c] = dy * dy;
-                        }
-                        let y_off = y << 8;
-                        for z in z_lo..z_hi {
-                            let fz = ((wz0 + (z - z_lo)) as f64) * 0.25;
-                            let mut dz2_dy2 = [0.0f64; 8];
-                            for c in 0..8 {
-                                let dz = (fz - CORNER_BITS[c][2]) + cj[c][2];
-                                // Summed z first, then y, matching `nearest`.
-                                dz2_dy2[c] = dz * dz + dy2[c];
-                            }
-                            let row = y_off | (z << 4);
-                            for x in x_lo..x_hi {
-                                let fx = ((wx0 + (x - x_lo)) as f64) * 0.25;
-                                let mut best_d = f64::INFINITY;
-                                let mut best_b = cb[0];
-                                for c in 0..8 {
-                                    let dx = (fx - CORNER_BITS[c][0]) + cj[c][0];
-                                    let d = dz2_dy2[c] + dx * dx;
-                                    if d < best_d {
-                                        best_d = d;
-                                        best_b = cb[c];
-                                    }
-                                }
-                                out[row + x] = best_b;
-                            }
-                        }
-                    }
-                }
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: `is_x86_feature_detected!("avx2")` was checked above.
+            #[allow(unsafe_code)]
+            unsafe {
+                zoom_section_aligned_avx2(&biomes, &shared_cell, &jitters, &mut out);
             }
+            return crate::BlockBiomes::Mixed(out);
         }
+        zoom_section_aligned_scalar(&biomes, &shared_cell, &jitters, &mut out);
         return crate::BlockBiomes::Mixed(out);
     }
     for (i, biome) in out.iter_mut().enumerate() {
@@ -506,6 +444,181 @@ pub fn zoom_section(
         };
     }
     crate::BlockBiomes::Mixed(out)
+}
+
+const ALIGNED_CELL_SPAN: [(usize, usize, usize); 5] =
+    [(0, 2, 2), (2, 6, 0), (6, 10, 0), (10, 14, 0), (14, 16, 0)];
+const ALIGNED_CORNER_OFFSETS: [usize; 8] = [0, 6, 36, 42, 1, 7, 37, 43];
+
+fn zoom_section_aligned_scalar(
+    biomes: &[u16; 216],
+    shared_cell: &[bool; 125],
+    jitters: &[[f64; 3]; 216],
+    out: &mut [u16; 4096],
+) {
+    const CORNER_BITS: [[f64; 3]; 8] = [
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 1.0, 1.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 0.0, 1.0],
+        [1.0, 1.0, 0.0],
+        [1.0, 1.0, 1.0],
+    ];
+    for (cy, &(y_lo, y_hi, wy0)) in ALIGNED_CELL_SPAN.iter().enumerate() {
+        for (cz, &(z_lo, z_hi, wz0)) in ALIGNED_CELL_SPAN.iter().enumerate() {
+            for (cx, &(x_lo, x_hi, wx0)) in ALIGNED_CELL_SPAN.iter().enumerate() {
+                let corner = (cy * 6 + cz) * 6 + cx;
+                if shared_cell[(cy * 5 + cz) * 5 + cx] {
+                    let b = biomes[corner];
+                    for y in y_lo..y_hi {
+                        let y_off = y << 8;
+                        for z in z_lo..z_hi {
+                            let row = y_off | (z << 4);
+                            out[row + x_lo..row + x_hi].fill(b);
+                        }
+                    }
+                    continue;
+                }
+                let mut cj = [[0.0f64; 3]; 8];
+                let mut cb = [0u16; 8];
+                for c in 0..8 {
+                    let idx = corner + ALIGNED_CORNER_OFFSETS[c];
+                    cj[c] = jitters[idx];
+                    cb[c] = biomes[idx];
+                }
+                for y in y_lo..y_hi {
+                    let fy = ((wy0 + (y - y_lo)) as f64) * 0.25;
+                    let mut dy2 = [0.0f64; 8];
+                    for c in 0..8 {
+                        let dy = (fy - CORNER_BITS[c][1]) + cj[c][1];
+                        dy2[c] = dy * dy;
+                    }
+                    let y_off = y << 8;
+                    for z in z_lo..z_hi {
+                        let fz = ((wz0 + (z - z_lo)) as f64) * 0.25;
+                        let mut dz2_dy2 = [0.0f64; 8];
+                        for c in 0..8 {
+                            let dz = (fz - CORNER_BITS[c][2]) + cj[c][2];
+                            // Summed z first, then y, matching `nearest`.
+                            dz2_dy2[c] = dz * dz + dy2[c];
+                        }
+                        let row = y_off | (z << 4);
+                        for x in x_lo..x_hi {
+                            let fx = ((wx0 + (x - x_lo)) as f64) * 0.25;
+                            let mut best_d = f64::INFINITY;
+                            let mut best_b = cb[0];
+                            for c in 0..8 {
+                                let dx = (fx - CORNER_BITS[c][0]) + cj[c][0];
+                                let d = dz2_dy2[c] + dx * dx;
+                                if d < best_d {
+                                    best_d = d;
+                                    best_b = cb[c];
+                                }
+                            }
+                            out[row + x] = best_b;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[allow(unsafe_code)]
+unsafe fn zoom_section_aligned_avx2(
+    biomes: &[u16; 216],
+    shared_cell: &[bool; 125],
+    jitters: &[[f64; 3]; 216],
+    out: &mut [u16; 4096],
+) {
+    use std::arch::x86_64::*;
+
+    let cby = _mm256_setr_pd(0.0, 0.0, 1.0, 1.0);
+    let cbz = _mm256_setr_pd(0.0, 1.0, 0.0, 1.0);
+    let one = _mm256_set1_pd(1.0);
+
+    for (cy, &(y_lo, y_hi, wy0)) in ALIGNED_CELL_SPAN.iter().enumerate() {
+        for (cz, &(z_lo, z_hi, wz0)) in ALIGNED_CELL_SPAN.iter().enumerate() {
+            for (cx, &(x_lo, x_hi, wx0)) in ALIGNED_CELL_SPAN.iter().enumerate() {
+                let corner = (cy * 6 + cz) * 6 + cx;
+                if shared_cell[(cy * 5 + cz) * 5 + cx] {
+                    let b = biomes[corner];
+                    for y in y_lo..y_hi {
+                        let y_off = y << 8;
+                        for z in z_lo..z_hi {
+                            let row = y_off | (z << 4);
+                            out[row + x_lo..row + x_hi].fill(b);
+                        }
+                    }
+                    continue;
+                }
+                let mut cb = [0u16; 8];
+                let mut jx = [0.0f64; 8];
+                let mut jy = [0.0f64; 8];
+                let mut jz = [0.0f64; 8];
+                for c in 0..8 {
+                    let idx = corner + ALIGNED_CORNER_OFFSETS[c];
+                    let j = jitters[idx];
+                    jx[c] = j[0];
+                    jy[c] = j[1];
+                    jz[c] = j[2];
+                    cb[c] = biomes[idx];
+                }
+                // SAFETY: `jx`, `jy`, `jz` each hold 8 `f64` values (two 256-bit vectors).
+                let jx_lo = unsafe { _mm256_loadu_pd(jx.as_ptr()) };
+                let jx_hi = unsafe { _mm256_loadu_pd(jx.as_ptr().add(4)) };
+                let jy_lo = unsafe { _mm256_loadu_pd(jy.as_ptr()) };
+                let jy_hi = unsafe { _mm256_loadu_pd(jy.as_ptr().add(4)) };
+                let jz_lo = unsafe { _mm256_loadu_pd(jz.as_ptr()) };
+                let jz_hi = unsafe { _mm256_loadu_pd(jz.as_ptr().add(4)) };
+
+                for y in y_lo..y_hi {
+                    let fy = _mm256_set1_pd(((wy0 + (y - y_lo)) as f64) * 0.25);
+                    let fy_off = _mm256_sub_pd(fy, cby);
+                    let dy_lo = _mm256_add_pd(fy_off, jy_lo);
+                    let dy_hi = _mm256_add_pd(fy_off, jy_hi);
+                    let dy2_lo = _mm256_mul_pd(dy_lo, dy_lo);
+                    let dy2_hi = _mm256_mul_pd(dy_hi, dy_hi);
+                    let y_off = y << 8;
+                    for z in z_lo..z_hi {
+                        let fz = _mm256_set1_pd(((wz0 + (z - z_lo)) as f64) * 0.25);
+                        let fz_off = _mm256_sub_pd(fz, cbz);
+                        let dz_lo = _mm256_add_pd(fz_off, jz_lo);
+                        let dz_hi = _mm256_add_pd(fz_off, jz_hi);
+                        // Summed z first, then y, matching `nearest`.
+                        let dz2_dy2_lo = _mm256_add_pd(_mm256_mul_pd(dz_lo, dz_lo), dy2_lo);
+                        let dz2_dy2_hi = _mm256_add_pd(_mm256_mul_pd(dz_hi, dz_hi), dy2_hi);
+                        let row = y_off | (z << 4);
+                        for x in x_lo..x_hi {
+                            let fx = _mm256_set1_pd(((wx0 + (x - x_lo)) as f64) * 0.25);
+                            let dx_lo = _mm256_add_pd(fx, jx_lo);
+                            let dx_hi = _mm256_add_pd(_mm256_sub_pd(fx, one), jx_hi);
+                            let d_lo = _mm256_add_pd(dz2_dy2_lo, _mm256_mul_pd(dx_lo, dx_lo));
+                            let d_hi = _mm256_add_pd(dz2_dy2_hi, _mm256_mul_pd(dx_hi, dx_hi));
+
+                            let m4 = _mm256_min_pd(d_lo, d_hi);
+                            let m2 = _mm_min_pd(
+                                _mm256_castpd256_pd128(m4),
+                                _mm256_extractf128_pd::<1>(m4),
+                            );
+                            let m1 = _mm_min_sd(m2, _mm_unpackhi_pd(m2, m2));
+                            let min_v = _mm256_broadcastsd_pd(m1);
+                            let mask_lo =
+                                _mm256_movemask_pd(_mm256_cmp_pd::<_CMP_EQ_OQ>(d_lo, min_v));
+                            let mask_hi =
+                                _mm256_movemask_pd(_mm256_cmp_pd::<_CMP_EQ_OQ>(d_hi, min_v));
+                            let mask = (mask_lo | (mask_hi << 4)) as u32;
+                            out[row + x] = cb[mask.trailing_zeros() as usize];
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// The corner nearest a block whose position within its cell is `within`
@@ -592,5 +705,44 @@ mod tests {
         }
         let uniform = zoom_section(seed, [0, 0, 0], |_| 7);
         assert!(matches!(uniform, crate::BlockBiomes::Uniform(7)));
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn avx2_zoom_section_matches_scalar_including_ties() {
+        if !std::arch::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        let mut biomes = [0u16; 216];
+        for (i, b) in biomes.iter_mut().enumerate() {
+            *b = (i % 7) as u16;
+        }
+        let shared = [false; 125];
+        // Case 1: zero jitters trigger exact distance ties at 0.5 midpoints.
+        let zero_jitters = [[0.0f64; 3]; 216];
+        let mut scalar = [0u16; 4096];
+        let mut simd = [0u16; 4096];
+        zoom_section_aligned_scalar(&biomes, &shared, &zero_jitters, &mut scalar);
+        // SAFETY: `is_x86_feature_detected!("avx2")` was checked above.
+        #[allow(unsafe_code)]
+        unsafe {
+            zoom_section_aligned_avx2(&biomes, &shared, &zero_jitters, &mut simd);
+        }
+        assert_eq!(simd, scalar, "exact tie mismatch");
+
+        // Case 2: real hashed jitters across multiple seeds.
+        for seed in [0i64, 42, -987_654_321, 114_862_964_781_274_189] {
+            let zseed = zoom_seed(seed);
+            let mut jitters = [[0.0f64; 3]; 216];
+            for (i, j) in jitters.iter_mut().enumerate() {
+                *j = jitter(zseed, [(i % 6) as i32, (i / 36) as i32, (i / 6 % 6) as i32]);
+            }
+            zoom_section_aligned_scalar(&biomes, &shared, &jitters, &mut scalar);
+            #[allow(unsafe_code)]
+            unsafe {
+                zoom_section_aligned_avx2(&biomes, &shared, &jitters, &mut simd);
+            }
+            assert_eq!(simd, scalar, "jitter mismatch for seed {seed}");
+        }
     }
 }
