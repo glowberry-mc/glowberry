@@ -92,7 +92,7 @@ pub struct Pipeline {
     last_sweep: Instant,
     sweep_now: bool,
     was_busy: bool,
-    /// Only the offline benchmark requests whole strips in a fixed order.
+    /// Only the untimed verification pass orders overlapping decorations.
     pub(super) ordered: bool,
 }
 

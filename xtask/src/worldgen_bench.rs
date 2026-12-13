@@ -487,6 +487,19 @@ fn check_files(reference: &str, record: bool, output: Option<&str>) -> Result<()
     Ok(())
 }
 
+// Cargo sets the workspace default even on a checkout without generated
+// data. An override must identify usable data, including for a prebuilt server.
+fn prebuilt_data_dir(default: &Path, configured: Option<PathBuf>) -> Result<Option<PathBuf>> {
+    let path = configured.as_deref().unwrap_or(default);
+    if path.join("version.json").is_file() {
+        return Ok(Some(path.canonicalize()?));
+    }
+    if path == default {
+        return Ok(None);
+    }
+    Err(format!("GLOWBERRY_DATA_DIR {} lacks version.json", path.display()).into())
+}
+
 pub fn run_pregen(mut args: impl Iterator<Item = String>) -> Result<()> {
     let mut far = false;
     let mut binary = None;
@@ -585,9 +598,10 @@ pub fn run_pregen(mut args: impl Iterator<Item = String>) -> Result<()> {
         )?;
     }
     let (binary, data) = if let Some(binary) = binary {
-        let data = generated_data_dir()
-            .ok()
-            .filter(|dir| dir.join("version.json").is_file());
+        let data = prebuilt_data_dir(
+            &root.join("data/generated"),
+            std::env::var_os("GLOWBERRY_DATA_DIR").map(PathBuf::from),
+        )?;
         (binary, data)
     } else {
         let data = generated_data_dir()?;
@@ -754,6 +768,20 @@ fn pregen_summary(samples: &[Value]) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_missing_cargo_default_can_fall_back_to_the_jar() {
+        let default = Path::new("missing-generated-data");
+        assert_eq!(prebuilt_data_dir(default, None).unwrap(), None);
+        assert_eq!(
+            prebuilt_data_dir(default, Some(default.into())).unwrap(),
+            None
+        );
+        for path in [".", "typo"] {
+            let error = prebuilt_data_dir(default, Some(path.into())).unwrap_err();
+            assert!(error.to_string().contains("version.json"));
+        }
+    }
 
     #[test]
     fn reject_aliases_before_creating_the_reference() {

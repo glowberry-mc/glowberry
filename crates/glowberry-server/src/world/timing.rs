@@ -52,7 +52,9 @@ impl Counter {
     pub(super) fn add(&self, since: Instant, now: Instant) {
         if let Some(&start) = START.get() {
             let ns = elapsed_ns(start, since, now, END.get().copied());
-            self.0.fetch_add(ns, Relaxed);
+            if ns != 0 {
+                self.0.fetch_add(ns, Relaxed);
+            }
         }
     }
 

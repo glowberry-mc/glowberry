@@ -1,8 +1,9 @@
 //! Fingerprint the requested full chunks in the benchmark's own region files.
-//! Tiles partition the reads only. Nothing is generated during verification.
+//! Both schedules read the same fields, but only the ordered pass can
+//! compare digests that depend on overlapping decoration writes.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     thread,
@@ -15,6 +16,8 @@ use sha2::{Digest, Sha256};
 
 use super::{Dimension, Square, bench, storage};
 use crate::world::chunk::{HEIGHTMAP_WORDS, HEIGHTMAPS, MIN_Y, SECTIONS};
+
+const INVARIANTS: [&str; 3] = ["biomes", "starts", "references"];
 
 pub(super) enum Gate {
     Report,
@@ -54,40 +57,83 @@ impl Gate {
         Ok(())
     }
 
-    pub(super) fn compare(&self, workload: &Value, result: &Value) -> Result<(), String> {
-        let actual = &result["saved"];
-        match self {
-            Self::Report => Ok(()),
-            Self::Record(path) => {
-                let file = fs::File::create_new(path)
-                    .map_err(|e| format!("creating {}: {e}", path.display()))?;
-                serde_json::to_writer_pretty(
-                    file,
-                    &json!({
-                        "commit": option_env!("GLOWBERRY_REVISION"),
-                        "workload": workload,
-                        "saved": actual,
-                    }),
-                )
-                .map_err(|e| e.to_string())
+    pub(super) fn compare(
+        &self,
+        workload: &Value,
+        saved: Result<Value, String>,
+        ordered: Result<Value, String>,
+    ) -> (Value, Result<(), String>) {
+        let mut result = json!({});
+        let mut errors = Vec::new();
+        for (pass, hashes) in [("saved", saved), ("ordered", ordered)] {
+            let mut hashes = match hashes {
+                Ok(hashes) => hashes,
+                Err(error) => {
+                    errors.push(format!("{pass}: {error}"));
+                    continue;
+                }
+            };
+            if pass == "saved" {
+                hashes
+                    .as_object_mut()
+                    .expect("digest map")
+                    .retain(|key, _| INVARIANTS.contains(&key.as_str()));
             }
-            Self::Check(reference) if reference["saved"] != *actual => {
-                let fields = actual
-                    .as_object()
-                    .expect("saved digests")
-                    .keys()
-                    .filter(|name| actual[*name] != reference["saved"][*name])
-                    .cloned()
-                    .collect::<Vec<_>>();
-                Err(format!(
-                    "pregeneration fingerprint mismatch against {} in {}",
-                    reference["commit"],
-                    fields.join(", ")
-                ))
+            if let Self::Check(reference) = self
+                && reference[pass] != hashes
+            {
+                let changed = changed_fields(&hashes, &reference[pass]);
+                errors.push(format!(
+                    "{pass}: pregeneration fingerprint mismatch against {} in {changed}",
+                    reference["commit"]
+                ));
             }
-            Self::Check(_) => Ok(()),
+            result[pass] = hashes;
         }
+        // Do not record a disagreement between the two worlds as a baseline.
+        if errors.is_empty() {
+            for name in INVARIANTS {
+                if result["saved"][name] != result["ordered"][name] {
+                    errors.push(format!("saved and ordered disagree on {name}"));
+                }
+            }
+        }
+        let check = if !errors.is_empty() {
+            Err(errors.join("; "))
+        } else if let Self::Record(path) = self {
+            Self::record(path, workload, &result)
+        } else {
+            Ok(())
+        };
+        (result, check)
     }
+
+    fn record(path: &Path, workload: &Value, result: &Value) -> Result<(), String> {
+        let file =
+            fs::File::create_new(path).map_err(|e| format!("creating {}: {e}", path.display()))?;
+        serde_json::to_writer_pretty(
+            file,
+            &json!({
+                "commit": option_env!("GLOWBERRY_REVISION"),
+                "workload": workload,
+                "saved": result["saved"],
+                "ordered": result["ordered"],
+            }),
+        )
+        .map_err(|e| e.to_string())
+    }
+}
+
+fn changed_fields(actual: &Value, expected: &Value) -> String {
+    let keys: BTreeSet<_> = [actual, expected]
+        .into_iter()
+        .filter_map(Value::as_object)
+        .flat_map(|obj| obj.keys().map(String::as_str))
+        .collect();
+    keys.into_iter()
+        .filter(|name| actual.get(*name) != expected.get(*name))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 impl Square {
@@ -159,7 +205,7 @@ pub(super) fn verify(
     for (name, hash) in totals {
         saved[name] = bench::hex(&hash.finalize()).into();
     }
-    Ok(json!({"saved": saved}))
+    Ok(saved)
 }
 
 #[derive(Default)]
@@ -178,18 +224,6 @@ struct Hashes {
 
 impl Hashes {
     fn chunk(&mut self, mut data: ChunkData, mobs: Option<EntityChunk>) -> Result<(), String> {
-        if !data.light_on || data.sections.iter().any(|s| s.noise_biomes.is_some()) {
-            return Err(format!(
-                "unfinished lighting or leftover noise_biomes at ({}, {})",
-                data.x, data.z
-            ));
-        }
-        if data.extra.contains("entities") {
-            return Err(format!(
-                "leftover protochunk entities at ({}, {})",
-                data.x, data.z
-            ));
-        }
         for hash in [
             &mut self.blocks,
             &mut self.biomes,
@@ -303,19 +337,9 @@ impl Hashes {
             if chunk.position != [data.x, data.z] || chunk.data_version != data.data_version {
                 return Err(format!("invalid entity chunk at ({}, {})", data.x, data.z));
             }
-            for entity in chunk.entities {
-                // UUIDs and the traits seeded from them are fresh on every run.
-                let id = entity.str("id").ok_or("missing entity id")?;
-                let Some([Tag::Double(x), Tag::Double(y), Tag::Double(z)]) = entity.list("Pos")
-                else {
-                    return Err(format!("invalid entity position for {id}"));
-                };
-                let mut hash = Sha256::new();
-                hash.update(id.as_bytes());
-                for axis in [x, y, z] {
-                    hash.update(axis.to_le_bytes());
-                }
-                entities.push(hash.finalize().into());
+            for mut entity in chunk.entities {
+                normalise_entity(&mut entity)?;
+                entities.push(digest(&entity));
             }
         }
         sorted(&mut self.entities, entities);
@@ -338,6 +362,63 @@ impl Hashes {
     }
 }
 
+/// Keep structure and passenger data intact. Only populated animals
+/// receive a follow bonus and individual traits seeded from a fresh UUID.
+fn normalise_entity(entity: &mut Compound) -> Result<(), String> {
+    let id = entity.str("id").ok_or("missing entity id")?;
+    if !matches!(
+        entity.list("Pos"),
+        Some([Tag::Double(_), Tag::Double(_), Tag::Double(_)])
+    ) {
+        return Err(format!("invalid entity position for {id}"));
+    }
+    entity.remove("UUID");
+    if remove_spawn_bonus(entity) {
+        entity.remove("Age");
+        entity.remove("sound_variant");
+        match entity.str("id") {
+            Some("minecraft:sheep") => {
+                entity.remove("Color");
+            }
+            Some("minecraft:chicken") => {
+                entity.remove("EggLayTime");
+            }
+            _ => {}
+        }
+    }
+    if let Some(passengers) = entity.get_mut("Passengers") {
+        let Tag::List(passengers) = passengers else {
+            return Err("invalid Passengers".into());
+        };
+        for passenger in passengers.iter_mut() {
+            normalise_entity(passenger.as_compound_mut().ok_or("invalid passenger")?)?;
+        }
+    }
+    Ok(())
+}
+
+// The base, modifier identity and operation still have to match.
+fn remove_spawn_bonus(entity: &mut Compound) -> bool {
+    let Some(Tag::List(attributes)) = entity.get_mut("attributes") else {
+        return false;
+    };
+    for attribute in attributes.iter_mut().filter_map(Tag::as_compound_mut) {
+        if attribute.str("id") != Some("minecraft:follow_range") {
+            continue;
+        }
+        let Some(Tag::List(modifiers)) = attribute.get_mut("modifiers") else {
+            continue;
+        };
+        for modifier in modifiers.iter_mut().filter_map(Tag::as_compound_mut) {
+            if modifier.str("id") == Some("minecraft:random_spawn_bonus") {
+                modifier.remove("amount");
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn digest(tag: &Compound) -> [u8; 32] {
     let mut hash = Sha256::new();
     bench::hash_compound(&mut hash, tag);
@@ -357,6 +438,79 @@ mod tests {
     use super::*;
     use crate::world::{Chunk, ChunkPos};
     use glowberry_data::block;
+
+    #[test]
+    fn mismatches_include_fields_only_in_the_reference() {
+        let hashes = json!({"biomes":"a", "starts":"b", "references":"c"});
+        let reference = Gate::Check(json!({
+            "saved": {"biomes":"a", "starts":"b", "unexpected":null},
+            "ordered": hashes,
+        }));
+        let (_, check) = reference.compare(&Value::Null, Ok(hashes.clone()), Ok(hashes));
+        let error = check.unwrap_err();
+        assert!(
+            error.contains("saved:") && error.ends_with("references, unexpected"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn passenger_and_loot_data_survive_uuid_normalisation() {
+        let mob = |id: &str, uuid: i32| {
+            Compound::new()
+                .with("id", id)
+                .with("UUID", Tag::int_array(vec![0, 0, 0, uuid]))
+                .with("Pos", Tag::list(vec![Tag::Double(1.0); 3]))
+        };
+        let hash = |mut entity: Compound| {
+            normalise_entity(&mut entity).unwrap();
+            digest(&entity)
+        };
+        let mounted = |uuid: i32, gear: &str| {
+            let rider = mob("minecraft:drowned", uuid + 1)
+                .with("equipment", Compound::new().with("mainhand", gear));
+            mob("minecraft:zombie_nautilus", uuid).with("Passengers", vec![Tag::compound(rider)])
+        };
+        let original = hash(mounted(1, "trident"));
+        assert_eq!(original, hash(mounted(3, "trident")));
+        assert_ne!(original, hash(mounted(1, "fishing_rod")));
+        assert_ne!(original, hash(mob("minecraft:zombie_nautilus", 1)));
+        let cart = mob("minecraft:chest_minecart", 1).with("LootTable", "mine");
+        assert_ne!(hash(cart.clone()), hash(cart.with("LootTableSeed", 42_i64)));
+    }
+
+    #[test]
+    fn individual_traits_vary_only_on_populated_animals() {
+        let chicken = Compound::new()
+            .with("id", "minecraft:chicken")
+            .with("Pos", Tag::list(vec![Tag::Double(1.0); 3]))
+            .with("variant", "minecraft:cold")
+            .with("sound_variant", "minecraft:classic")
+            .with("Age", 0)
+            .with("EggLayTime", 6500);
+        let mut other = chicken
+            .clone()
+            .with("sound_variant", "minecraft:picky")
+            .with("Age", -24000)
+            .with("EggLayTime", 11000);
+        let mut chicken = chicken;
+        normalise_entity(&mut chicken).unwrap();
+        normalise_entity(&mut other).unwrap();
+        assert_ne!(digest(&chicken), digest(&other));
+        let populate = |mut entity: Compound, bonus| {
+            entity.insert(
+                "attributes",
+                vec![crate::entity::saved::follow_entry(16.0, bonus)],
+            );
+            normalise_entity(&mut entity).unwrap();
+            digest(&entity)
+        };
+        assert_eq!(populate(chicken.clone(), 0.1), populate(other.clone(), 0.2));
+        assert_ne!(
+            populate(chicken, 0.1),
+            populate(other.with("variant", "minecraft:warm"), 0.1)
+        );
+    }
 
     #[test]
     fn check_the_saved_regions_and_fail_each_field_independently() {
@@ -412,11 +566,26 @@ mod tests {
         };
         write("entities", &entities.to_bytes().unwrap());
         let expected = read().unwrap();
-        let reference = Gate::Check(expected.clone());
+        let reference = Gate::Record(root.join("reference.json"));
+        reference
+            .compare(&Value::Null, Ok(expected.clone()), Ok(expected.clone()))
+            .1
+            .unwrap();
+        let path = root.join("reference.json").to_string_lossy().into_owned();
+        let reference = Gate::parse("--check-reference", &mut [path].into_iter()).unwrap();
         let check = |name: &str| {
             let result = read().unwrap();
-            assert_ne!(result["saved"][name], expected["saved"][name], "{name}");
-            assert!(reference.compare(&Value::Null, &result).is_err(), "{name}");
+            let (_, checked) = reference.compare(&Value::Null, Ok(result.clone()), Ok(result));
+            let error = checked.unwrap_err();
+            assert!(
+                error.contains("ordered:") && error.contains(name),
+                "{error}"
+            );
+            assert_eq!(
+                error.contains("saved:"),
+                matches!(name, "biomes" | "starts" | "references"),
+                "{error}"
+            );
         };
 
         // Equivalent encodings still match.
@@ -433,7 +602,7 @@ mod tests {
             .unwrap()
             .insert("test", Tag::long_array(vec![2, 1]));
         save(&data);
-        reference.compare(&Value::Null, &read().unwrap()).unwrap();
+        reference.compare(&Value::Null, read(), read()).1.unwrap();
 
         let change = |name: &str, mutate: fn(&mut ChunkData)| {
             let mut changed = data.clone();
@@ -485,6 +654,10 @@ mod tests {
             .clear(0, 0)
             .unwrap();
         check("entities");
+        data.extra.insert("entities", Tag::list(vec![]));
+        save(&data);
+        assert!(read().unwrap_err().contains("protochunk"));
+        data.extra.remove("entities");
         data.light_on = false;
         save(&data);
         assert!(read().is_err());
