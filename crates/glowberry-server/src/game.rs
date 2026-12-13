@@ -2550,6 +2550,7 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
             | Effect::FallingBlock { .. }
             | Effect::PrimeTnt { .. }
             | Effect::Dispense { .. }
+            | Effect::HarvestHive { .. }
             | Effect::OpenMenu { .. }
             | Effect::PutBook { .. }
             | Effect::UseSign { .. }

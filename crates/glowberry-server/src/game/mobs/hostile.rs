@@ -400,7 +400,9 @@ impl Game {
                 Living::Player(index) if super::nether::is_tusked(mob) => {
                     self.hoglin_attack(slot, index, melee.damage);
                 }
-                _ => self.strike_living(slot, victim, melee.damage),
+                _ => {
+                    self.strike_living(slot, victim, melee.damage);
+                }
             }
         }
         target
@@ -433,7 +435,7 @@ impl Game {
     }
 
     /// A mob's blow with whatever it holds, at `base` damage bare-handed.
-    pub(in crate::game) fn strike_living(&mut self, slot: Slot, victim: Living, base: f32) {
+    pub(in crate::game) fn strike_living(&mut self, slot: Slot, victim: Living, base: f32) -> bool {
         let mob = self.entities.mob(slot);
         let weapon = mob.equipment("mainhand");
         let base = mob.attribute("minecraft:attack_damage", f64::from(base));
@@ -455,7 +457,11 @@ impl Game {
         let hurt = match victim {
             Living::Player(index) => self.hurt_from(
                 index,
-                DamageKind::MobAttack,
+                if mob.type_id.name() == crate::entity::mob::vanilla::bee::NAME {
+                    DamageKind::Sting
+                } else {
+                    DamageKind::MobAttack
+                },
                 mob_damage(damage, difficulty),
                 Some(source),
             ),
@@ -469,6 +475,7 @@ impl Game {
         {
             self.add_effect(victim, Effect::new(id, duration, 0, true));
         }
+        hurt
     }
 }
 

@@ -159,14 +159,20 @@ public final class RedstoneProbe {
         initialise.invoke(server);
         var world = server.overworld();
         world.getGameRules().set(GameRules.RANDOM_TICK_SPEED, 0, server);
+        var circuits = layouts(Path.of(args[1]));
+        var extra = new java.util.HashSet<net.minecraft.world.level.ChunkPos>();
+        for (Layout circuit : circuits) {
+            var bounds = circuit.bounds();
+            for (int x = bounds[0] >> 4; x <= bounds[2] >> 4; x++)
+                for (int z = bounds[1] >> 4; z <= bounds[3] >> 4; z++)
+                    if (Math.abs(x) > RADIUS || Math.abs(z) > RADIUS)
+                        extra.add(new net.minecraft.world.level.ChunkPos(x, z));
+        }
+        for (var chunk : extra) world.setChunkForced(chunk.x(), chunk.z(), true);
         for (int x = -RADIUS; x <= RADIUS; x++) {
             for (int z = -RADIUS; z <= RADIUS; z++) world.setChunkForced(x, z, true);
         }
-        var circuits = layouts(Path.of(args[1]));
-        boolean brewing = circuits.stream().anyMatch(layout -> layout.name().startsWith("brew_"));
-        if (brewing) world.setChunkForced(75, 0, true);
         boolean interactions = circuits.stream().anyMatch(layout -> layout.name().startsWith("interact_"));
-        if (interactions) world.setChunkForced(113, 0, true);
         var runTasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
         runTasks.setAccessible(true);
         var pollTask = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
@@ -176,8 +182,7 @@ public final class RedstoneProbe {
         var tickCount = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
         tickCount.setAccessible(true);
         long deadline = System.nanoTime() + 60_000_000_000L;
-        while (!ready(world) || brewing && !world.isPositionTickingWithEntitiesLoaded(net.minecraft.world.level.ChunkPos.pack(75, 0))
-                || interactions && !world.isPositionTickingWithEntitiesLoaded(net.minecraft.world.level.ChunkPos.pack(113, 0))) {
+        while (!ready(world) || extra.stream().anyMatch(c -> !world.areEntitiesActuallyLoadedAndTicking(c))) {
             runTasks.invoke(server);
             tickCount.setInt(server, tickCount.getInt(server) + 1);
             for (int task = 0; task < 256 && (boolean) pollTask.invoke(server); task++) {}

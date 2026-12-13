@@ -4,7 +4,7 @@ This records redstone behaviour from vanilla as a black box. Glowberry
 compares redstone, piston, neighbour updates and tick scheduling against
 these traces.
 
-The Java driver starts vanilla's game-test overworld with forced chunks,
+The Java driver starts vanilla's game-test overworld with 25 central chunks and any extra chunks the layouts need,
 turns random ticks off, builds each circuit in `layouts.txt` and steps the
 world one game tick at a time. A small Java agent adds a recording call to
 the start of a few of Mojang's methods (found by name with `javap`), so the
@@ -211,4 +211,21 @@ awk '/^case / {keep = $2 ~ /^wind_/ || $2 == "thrown_dispensers"} keep' tools/re
 tools/redstone-probe/run.sh "$work" "$work/wind.txt"
 GLOWBERRY_REDSTONE_LAYOUTS="$work/wind.txt" GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
   cargo test -p glowberry-server matches_vanilla_redstone_traces
+```
+
+## Honey
+
+The `honey` layout drives dispensers holding bottles and shears, then
+tries the shears again on a partly filled nest. It checks honey levels,
+comparator and dust changes, the three combs and the order of sounds,
+events and block writes within each tick. Layouts beyond the central
+square load their own chunks.
+
+```sh
+work="$(mktemp -d)"
+awk '/^case / { show = $2 == "honey" } show' tools/redstone-probe/layouts.txt > "$work/honey.txt"
+tools/redstone-probe/run.sh "$work/probe" "$work/honey.txt"
+GLOWBERRY_REDSTONE_TRACE="$work/probe/vanilla.txt" \
+  GLOWBERRY_REDSTONE_LAYOUTS="$work/honey.txt" \
+  cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
 ```

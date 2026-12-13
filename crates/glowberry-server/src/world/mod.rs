@@ -1781,6 +1781,25 @@ impl World {
         self.chunks.get_mut(&at)?.remove_block_entity(local)
     }
 
+    /// Read existing block entities in place. No index or mutable borrow for
+    /// empty hives, even while a save is copying the world.
+    pub(crate) fn occupied_hives(&self) -> impl Iterator<Item = BlockPos> + '_ {
+        self.chunks.keys().flat_map(|at| {
+            self.chunks.get(&at).into_iter().flat_map(move |chunk| {
+                chunk.block_entities.iter().filter_map(move |entry| {
+                    let BlockEntityData::Unmodelled(data) = &entry.data else {
+                        return None;
+                    };
+                    if data.str("id") != Some("minecraft:beehive") || data.list("bees")?.is_empty()
+                    {
+                        return None;
+                    }
+                    Some(entry.pos.world_pos(at))
+                })
+            })
+        })
+    }
+
     /// The loaded monster spawners, dropping any that were broken or whose
     /// chunk has gone.
     pub fn spawner_positions(&mut self) -> Vec<BlockPos> {

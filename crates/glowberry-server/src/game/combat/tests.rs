@@ -474,7 +474,9 @@ fn replay_vanilla_combat() {
                 "hit" => game.attack(0, defender),
                 "mob" => game.attack(0, mob_id),
                 "jab" => game.jab(0),
-                "zombie" => game.strike_living(slot_mob, Living::Player(1), 3.),
+                "zombie" => {
+                    game.strike_living(slot_mob, Living::Player(1), 3.);
+                }
                 "tnt" => {
                     let mut tnt = crate::entity::tnt::PrimedTnt::new(
                         Uuid::new_v4().as_u128(),

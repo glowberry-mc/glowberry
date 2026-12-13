@@ -1,0 +1,693 @@
+use super::*;
+use crate::{
+    block_entity::BlockEntityData,
+    game::commands,
+    game::entity_chunks::tests::{TestWorld, join_probe, load, open_game},
+    inventory::HOTBAR,
+    rng::Rng,
+};
+use glowberry_data::{ItemId, block as blocks, property::HONEY_LEVEL};
+use glowberry_nbt::{Compound, Tag};
+use glowberry_protocol::{
+    item::ItemStack,
+    packets::{
+        block::{BlockHit, Hand},
+        play::GameMode,
+    },
+};
+
+const HIVE: BlockPos = BlockPos::new(8, 81, 4);
+const FLOWER: BlockPos = BlockPos::new(8, 80, 9);
+const ORIGIN: ChunkPos = ChunkPos { x: 0, z: 0 };
+
+fn plot() -> (TestWorld, Game) {
+    let dir =
+        TestWorld(std::env::temp_dir().join(format!("glowberry-bees-{}", uuid::Uuid::new_v4())));
+    let mut game = open_game(&dir.0);
+    load(&mut game, ORIGIN);
+    game.world.set_day_time(6000);
+    game.rng = Rng::seeded(42);
+    game.world.rng = Rng::seeded(43);
+    (dir, game)
+}
+
+fn fill(game: &mut Game, hive: BlockState, honey: u8, nectar: bool, clocks: &[i32]) {
+    let state = hive
+        .with(FACING, Direction::South)
+        .unwrap()
+        .with(HONEY_LEVEL, honey)
+        .unwrap();
+    game.world.set_block(HIVE, state);
+    let bees: Vec<Tag> = clocks
+        .iter()
+        .map(|&ticks| {
+            Tag::compound(
+                Compound::new()
+                    .with(
+                        "entity_data",
+                        Compound::new()
+                            .with("id", bee::NAME)
+                            .with("HasNectar", nectar),
+                    )
+                    .with("min_ticks_in_hive", 600)
+                    .with("ticks_in_hive", ticks),
+            )
+        })
+        .collect();
+    game.world.set_block_entity(
+        HIVE,
+        BlockEntityData::Unmodelled(Box::new(hive_data(HIVE).with("bees", bees))),
+    );
+}
+
+fn tick(game: &mut Game) {
+    game.tick_entities();
+    game.sweep_entities();
+    game.tick_block_entities();
+}
+
+#[test]
+fn a_generated_nest_and_its_forager_survive_separate_saves() {
+    let (dir, mut game) = plot();
+    let tree =
+        glowberry_features::Worldgen::load().configured_feature("minecraft:super_birch_bees");
+    game.world.set_block(BlockPos::new(8, 79, 8), blocks::DIRT);
+    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    level.grow_test_tree(BlockPos::new(8, 80, 8), &tree, 0);
+    let pos = game.world.occupied_hives().next().unwrap();
+    let before = hive::occupants(&game.world, pos).to_vec();
+    assert!((2..=3).contains(&before.len()));
+    game.shutdown_entities();
+    game.world.shutdown();
+
+    let mut game = open_game(&dir.0);
+    load(&mut game, ORIGIN);
+    assert_eq!(hive::occupants(&game.world, pos), before);
+    game.world.set_day_time(6000);
+    for _ in 0..602 {
+        game.tick_hives();
+        if game.entities.mob_slots().next().is_some() {
+            break;
+        }
+    }
+    let worker = game.entities.mob_slots().next().unwrap();
+    let uuid = game.entities.mob(worker).uuid;
+    let remaining = hive::occupants(&game.world, pos).to_vec();
+    assert_eq!(remaining.len() + 1, before.len());
+    bee::set_flower(game.entities.mob_mut(worker), Some(FLOWER));
+    game.shutdown_entities();
+    game.world.shutdown();
+
+    let mut game = open_game(&dir.0);
+    load(&mut game, ORIGIN);
+    assert_eq!(hive::occupants(&game.world, pos), remaining);
+    assert_eq!(game.entities.mob_slots().count(), 1);
+    let mob = game.entities.mob(game.entities.mob_slots().next().unwrap());
+    assert_eq!(
+        (mob.uuid, bee::home(mob), bee::flower(mob)),
+        (uuid, Some(pos), Some(FLOWER))
+    );
+}
+
+#[test]
+fn hive_clocks_are_independent_and_nectar_is_deposited_on_exit() {
+    let (_dir, mut game) = plot();
+    fill(&mut game, blocks::BEE_NEST, 3, true, &[601, 600, 0]);
+    for (outside, level) in [(1, 4), (2, 5)] {
+        tick(&mut game);
+        assert_eq!(game.entities.mob_slots().count(), outside);
+        assert_eq!(hive::occupants(&game.world, HIVE).len(), 3 - outside);
+        assert_eq!(game.world.block(HIVE).get(HONEY_LEVEL), Some(level));
+        assert!(
+            game.entities
+                .mob_slots()
+                .all(|slot| !bee::has(game.entities.mob(slot), bee::NECTAR))
+        );
+    }
+}
+
+#[test]
+fn breeding_and_stinging_use_the_animal_and_damage_ticks() {
+    let (_dir, mut game) = plot();
+    let _packets = join_probe(&mut game, [8.5, 80., 8.5]);
+    game.set_game_mode(0, GameMode::Survival);
+    game.world.set_difficulty(Difficulty::Normal);
+    let flower = ItemId::from_name("poppy").unwrap();
+    game.players[0]
+        .inventory
+        .set_slot(HOTBAR.start, ItemStack::new(flower, 2, None));
+    for x in [8., 9.] {
+        let slot = game
+            .summon(bee::NAME, [x, 81., 8.5], Compound::new())
+            .unwrap();
+        game.feed_mob(0, slot, false, flower);
+    }
+    for _ in 0..80 {
+        tick(&mut game);
+    }
+    assert_eq!(
+        game.entities
+            .mob_slots()
+            .filter(|&s| game.entities.mob(s).age < 0)
+            .count(),
+        1
+    );
+    game.discard_entities_for_trace();
+    fill(&mut game, blocks::BEE_NEST, 5, false, &[24]);
+    game.players[0].position = [8.5, 81., 5.5];
+    game.players[0].spawn_protection = 0;
+    game.disturb_hive(HIVE, 0);
+    let slot = game.entities.mob_slots().next().unwrap();
+    assert!(neutral::anger(game.entities.mob(slot)).is_some());
+    tick(&mut game);
+    assert!(bee::has(game.entities.mob(slot), bee::STUNG));
+    assert_eq!(game.players[0].effects.level("minecraft:poison"), 1);
+    assert!(neutral::anger(game.entities.mob(slot)).is_none());
+    for _ in 0..1225 {
+        let Some(worker) = game.entities.mob_slots().next() else {
+            break;
+        };
+        // Keep the bee ticking even if it crosses a chunk boundary.
+        let [x, _, z] = game.entities.mob(worker).pos;
+        load(&mut game, ChunkPos::containing(x, z));
+        tick(&mut game);
+    }
+    assert_eq!(game.entities.mob_slots().count(), 0);
+}
+
+fn silk_axe() -> ItemStack {
+    ItemStack::from_nbt(&commands::probe_tag(r#"{id:"minecraft:diamond_axe",count:1,components:{"minecraft:enchantments":{"minecraft:silk_touch":1}}}"#)).unwrap()
+}
+
+#[test]
+fn silk_touch_carries_the_bees_and_honey_through_the_item() {
+    let (_dir, mut game) = plot();
+    let _packets = join_probe(&mut game, [8.5, 81., 7.5]);
+    game.set_game_mode(0, GameMode::Survival);
+    fill(&mut game, blocks::BEE_NEST, 4, true, &[123, 456]);
+    let before = hive::occupants(&game.world, HIVE).to_vec();
+    let tool = silk_axe();
+    game.players[0].inventory.set_slot(HOTBAR.start, tool);
+    assert!(game.destroy_block(0, HIVE));
+    assert_eq!(game.entities.len(), 1);
+    let stack = game.entities.item(game.entities.at(0)).stack.clone();
+    let saved = stack.to_nbt(|_| panic!("lost component")).unwrap();
+    let components = saved.compound("components").unwrap();
+    assert_eq!(
+        components
+            .compound("minecraft:block_state")
+            .unwrap()
+            .str("honey_level"),
+        Some("4")
+    );
+    assert_eq!(components.list("minecraft:bees").unwrap(), before);
+    game.world.set_block(HIVE, blocks::BEE_NEST);
+    game.place_container(HIVE, Some(&stack));
+    assert_eq!(hive::occupants(&game.world, HIVE), before);
+    game.players[0]
+        .inventory
+        .set_slot(HOTBAR.start, ItemStack::EMPTY);
+    assert!(game.destroy_block(0, HIVE));
+    assert_eq!(game.entities.mob_slots().count(), 2);
+    assert!(
+        game.entities
+            .mob_slots()
+            .all(|s| neutral::anger(game.entities.mob(s)).is_some())
+    );
+}
+
+#[test]
+fn matches_vanilla_bee_spawns_and_harvests() {
+    let Some(path) = std::env::var_os("GLOWBERRY_BEE_SPAWNS") else {
+        return;
+    };
+    let (_dir, mut game) = plot();
+    let _out = join_probe(&mut game, [8.5, 81., 7.5]);
+    game.set_game_mode(0, GameMode::Survival);
+    let front = block::relative(HIVE, Direction::South);
+    let mut exits = 0;
+    let mut harvests = 0;
+    for line in std::fs::read_to_string(path).unwrap().lines() {
+        let f: Vec<_> = line.split_ascii_whitespace().collect();
+        match f[0] {
+            "packs" => assert_eq!(f[1], "0"),
+            "exit" => {
+                let scenario = f[1];
+                if f[2] == "1" {
+                    game.discard_entities_for_trace();
+                    fill(&mut game, blocks::BEE_NEST, 4, true, &[598]);
+                    game.world.set_block(
+                        front,
+                        if scenario == "blocked" {
+                            blocks::GLASS
+                        } else {
+                            blocks::AIR
+                        },
+                    );
+                    if scenario == "night" {
+                        game.world.set_day_time(18000);
+                    }
+                    if scenario == "rain" {
+                        game.world.set_weather(0, 500, true, false);
+                        for _ in 0..100 {
+                            game.world.step_time_and_weather();
+                        }
+                    }
+                }
+                if f[2] == "7" {
+                    game.world.set_block(front, blocks::AIR);
+                    game.world.set_day_time(6000);
+                    game.world.set_weather(500, 0, false, false);
+                    for _ in 0..100 {
+                        game.world.step_time_and_weather();
+                    }
+                }
+                game.tick_hives();
+                let clock = hive::occupants(&game.world, HIVE)
+                    .first()
+                    .and_then(Tag::as_compound)
+                    .and_then(|bee| bee.int("ticks_in_hive"))
+                    .unwrap_or(-1);
+                let outside = game.entities.mob_slots().count();
+                let honey = game.world.block(HIVE).get(HONEY_LEVEL).unwrap();
+                assert_eq!(
+                    format!("{clock} {outside} {honey}"),
+                    f[3..6].join(" "),
+                    "{line}"
+                );
+                if let Some(slot) = game.entities.mob_slots().next() {
+                    let [x, y, z] = game.entities.mob(slot).pos;
+                    assert_eq!(format!("{x:.5} {y:.5} {z:.5}"), f[6..].join(" "));
+                    exits += 1;
+                }
+            }
+            "daylight" => {
+                game.discard_entities_for_trace();
+                fill(&mut game, blocks::BEE_NEST, 5, true, &[601]);
+                game.world.set_day_time(f[1].parse().unwrap());
+                game.tick_hives();
+                assert_eq!(
+                    game.entities.mob_slots().count().to_string(),
+                    f[2],
+                    "{line}"
+                );
+            }
+            "remove" => check_removal(&mut game, &f),
+            "harvest" => {
+                game.discard_entities_for_trace();
+                fill(&mut game, blocks::BEE_NEST, 5, true, &[601]);
+                let depth: i32 = f[2].parse().unwrap();
+                for dy in 1..=6 {
+                    let state = if dy == depth {
+                        blocks::CAMPFIRE
+                    } else if dy == 1 && depth >= 2 {
+                        glowberry_data::BlockId::from_name(f[1])
+                            .unwrap()
+                            .default_state()
+                    } else {
+                        blocks::AIR
+                    };
+                    game.world.set_block(BlockPos::new(8, 81 - dy, 4), state);
+                }
+                let bottle = ItemStack::new(ItemId::from_name("glass_bottle").unwrap(), 1, None);
+                game.players[0].inventory.set_slot(HOTBAR.start, bottle);
+                let actor = game.players[0].actor();
+                let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+                let smoked = block::hive::smoked(&level, HIVE);
+                block::use_item_on(
+                    &mut level,
+                    &actor,
+                    actor.main_hand,
+                    Hand::Main,
+                    BlockHit {
+                        pos: HIVE,
+                        face: Direction::South,
+                        cursor: [0.5; 3],
+                        inside: false,
+                        world_border: false,
+                    },
+                    &[],
+                );
+                let effects = level.effects;
+                game.apply_effects(effects);
+                let outside = game.entities.mob_slots().count();
+                let angry = game
+                    .entities
+                    .mob_slots()
+                    .any(|s| neutral::anger(game.entities.mob(s)).is_some());
+                let held = game.players[0].inventory.main_hand().item().name();
+                let honey = game.world.block(HIVE).get(HONEY_LEVEL).unwrap();
+                assert_eq!(
+                    format!("{smoked} {outside} {held} {honey} {angry}"),
+                    f[3..].join(" "),
+                    "{line}"
+                );
+                harvests += 1;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!((exits, harvests), (4, 21));
+}
+
+fn check_removal(game: &mut Game, f: &[&str]) {
+    use crate::block_entity::{StorageBlockEntity, StorageKind};
+    game.discard_entities_for_trace();
+    let hive = glowberry_data::BlockId::from_name(f[1])
+        .unwrap()
+        .default_state();
+    fill(game, hive, 5, true, &[0]);
+    game.world.set_block(
+        block::relative(HIVE, Direction::Down),
+        if f[2] == "smoke" {
+            blocks::CAMPFIRE
+        } else {
+            blocks::AIR
+        },
+    );
+    match f[2] {
+        "shears" | "glass_bottle" => {
+            let pos = block::relative(HIVE, Direction::West);
+            let dispenser = blocks::DISPENSER.with(FACING, Direction::East).unwrap();
+            game.world.set_block(pos, dispenser);
+            let mut contents = StorageBlockEntity::new(StorageKind::Dispenser);
+            contents.items[0] = ItemStack::new(ItemId::from_name(f[2]).unwrap(), 1, None);
+            game.world
+                .set_block_entity(pos, BlockEntityData::Storage(contents));
+            let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+            (level.behaviour(dispenser).scheduled_tick)(&mut level, pos, dispenser);
+            let effects = level.effects;
+            game.apply_effects(effects);
+            let slot = &game
+                .world
+                .block_entity(pos)
+                .unwrap()
+                .as_storage()
+                .unwrap()
+                .items[0];
+            if f[2] == "shears" {
+                assert_eq!(slot.integer_component("minecraft:damage", None), Some(1));
+            } else {
+                assert_eq!(slot.item().name(), "minecraft:honey_bottle");
+            }
+            assert_eq!(hive::occupants(&game.world, HIVE).len(), 1);
+            game.world.remove_block_entity(pos);
+            game.world.set_block(pos, blocks::AIR);
+        }
+        _ => {
+            let tool = if f[2] == "silk" {
+                silk_axe()
+            } else {
+                ItemStack::new(ItemId::from_name("diamond_axe").unwrap(), 1, None)
+            };
+            game.players[0].inventory.set_slot(HOTBAR.start, tool);
+            assert!(game.destroy_block(0, HIVE));
+        }
+    }
+    let outside = game.entities.mob_slots().count();
+    let worker = game
+        .entities
+        .mob_slots()
+        .next()
+        .map(|s| game.entities.mob(s));
+    let angry = worker.is_some_and(|m| neutral::anger(m).is_some());
+    let delay = worker.map_or(-1, |m| i32::from(Flight::of(m).excluded));
+    let honey = game
+        .world
+        .block(HIVE)
+        .get_str("honey_level")
+        .unwrap_or("-1");
+    let mut actual = format!("{outside} {angry} {delay} {honey}");
+    for s in game
+        .entities
+        .all_slots()
+        .filter(|s| s.pool() == crate::entity::ITEMS)
+    {
+        let stack = &game.entities.item(s).stack;
+        use std::fmt::Write;
+        write!(actual, " {} {}", stack.item().name(), stack.count()).unwrap();
+    }
+    assert_eq!(actual, f[3..].join(" "), "{f:?}");
+}
+
+#[test]
+fn matches_vanilla_nest_population() {
+    let Some(path) = std::env::var_os("GLOWBERRY_BEE_SPAWNS") else {
+        return;
+    };
+    let (_dir, mut game) = plot();
+    game.world.set_block(BlockPos::new(8, 79, 8), blocks::DIRT);
+    let tree =
+        glowberry_features::Worldgen::load().configured_feature("minecraft:super_birch_bees");
+    let mut reference = Vec::new();
+    let mut observed = Vec::new();
+    for line in std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .filter(|s| s.starts_with("tree "))
+    {
+        let f: Vec<_> = line.split_ascii_whitespace().collect();
+        let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+        level.grow_test_tree(BlockPos::new(8, 80, 8), &tree, f[1].parse().unwrap());
+        let pos = game.world.occupied_hives().next().unwrap();
+        assert_eq!(game.world.block(pos).get_str("facing"), Some(f[2]));
+        for pair in f[4..].as_chunks::<2>().0 {
+            reference.push(pair[0].parse::<i32>().unwrap());
+        }
+        let occupants = hive::occupants(&game.world, pos);
+        assert!((2..=3).contains(&occupants.len()));
+        for tag in occupants {
+            let entry = tag.as_compound().unwrap();
+            assert_eq!(entry.int("min_ticks_in_hive"), Some(600));
+            observed.push(entry.int("ticks_in_hive").unwrap());
+        }
+        game.world.remove_block_entity(pos);
+        for y in 80..104 {
+            for x in 4..=12 {
+                for z in 4..=12 {
+                    let p = BlockPos::new(x, y, z);
+                    if !game.world.block(p).data().is_air() {
+                        game.world.set_block(p, blocks::AIR);
+                    }
+                }
+            }
+        }
+    }
+    let mean = |clocks: &[i32]| clocks.iter().sum::<i32>() as f64 / clocks.len() as f64;
+    assert!(observed.len().abs_diff(reference.len()) < 16);
+    assert!((mean(&observed) - mean(&reference)).abs() < 60.);
+}
+
+fn snapshot(game: &Game) -> String {
+    let residents = hive::occupants(&game.world, HIVE);
+    let first = residents.first().and_then(Tag::as_compound);
+    let clock = first
+        .and_then(|entry| entry.int("ticks_in_hive"))
+        .unwrap_or(-1);
+    let minimum = first
+        .and_then(|entry| entry.int("min_ticks_in_hive"))
+        .unwrap_or(-1);
+    let honey = game.world.block(HIVE).get(HONEY_LEVEL).unwrap();
+    format!(
+        "{} {} {clock} {minimum} {honey}",
+        residents.len(),
+        game.entities.mob_slots().count()
+    )
+}
+
+#[test]
+fn matches_vanilla_bee_cycle() {
+    let Some(path) = std::env::var_os("GLOWBERRY_BEE_TRACE") else {
+        return;
+    };
+    let text = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game) = plot();
+    fill(&mut game, blocks::BEE_NEST, 0, false, &[598]);
+    game.world.set_block(BlockPos::new(8, 79, 9), blocks::DIRT);
+    game.world.set_block(FLOWER, blocks::POPPY);
+    let mut entered = false;
+    let mut clocks = 0;
+    for line in text.lines() {
+        let fields: Vec<_> = line.split_ascii_whitespace().collect();
+        match fields[0] {
+            "hive" => {
+                let t: usize = fields[1].parse().unwrap();
+                // After takeoff the random paths diverge. Synchronise at
+                // entry, then compare every tick until the next exit.
+                if t > 11 && !entered {
+                    if fields[2] == "0" {
+                        continue;
+                    }
+                    let slot = game.entities.mob_slots().next().unwrap();
+                    let mut gathered = false;
+                    for _ in 0..1200 {
+                        let mob = game.entities.mob(slot);
+                        if !gathered && bee::has(mob, bee::NECTAR) {
+                            assert_eq!(bee::flower(mob), Some(FLOWER));
+                            assert!(distance_squared(mob.pos, centre(FLOWER)) < 0.5);
+                            gathered = true;
+                        }
+                        tick(&mut game);
+                        if game.entities.mob_slots().next().is_none() {
+                            break;
+                        }
+                    }
+                    assert!(gathered);
+                    entered = true;
+                } else if t > 0 {
+                    tick(&mut game);
+                }
+                assert_eq!(snapshot(&game), fields[2..].join(" "), "{line}");
+                clocks += 1;
+            }
+            "flight" if entered || fields[1].parse::<usize>().unwrap() <= 11 => {
+                let worker = game.entities.mob(game.entities.mob_slots().next().unwrap());
+                let [x, y, z] = worker.pos;
+                assert_eq!(
+                    format!("{x:.5} {y:.5} {z:.5}"),
+                    fields[2..5].join(" "),
+                    "{line}"
+                );
+                assert_eq!(bee::has(worker, bee::NECTAR), fields[6] == "true");
+            }
+            "sting" => {
+                let difficulty = match fields[1] {
+                    "PEACEFUL" => Difficulty::Peaceful,
+                    "EASY" => Difficulty::Easy,
+                    "NORMAL" => Difficulty::Normal,
+                    "HARD" => Difficulty::Hard,
+                    _ => unreachable!(),
+                };
+                game.world.set_difficulty(difficulty);
+                let bee = game.entities.mob_slots().next().unwrap();
+                let pig = game
+                    .summon("minecraft:pig", [3.5, 80., 2.5], Compound::new())
+                    .unwrap();
+                assert!(game.strike_living(bee, Living::Mob(pig), 2.));
+                let victim = game.entities.mob(pig);
+                let effect = victim
+                    .effects
+                    .iter()
+                    .find(|e| e.id.name() == "minecraft:poison");
+                assert_eq!(victim.health, fields[2].parse::<f32>().unwrap());
+                assert_eq!(
+                    effect.map_or(0, |e| e.duration),
+                    fields[3].parse::<i32>().unwrap()
+                );
+            }
+            "capacity" => {
+                if fields[1] == "1" {
+                    game.discard_entities_for_trace();
+                    game.world.set_day_time(18000);
+                    fill(&mut game, blocks::BEE_NEST, 0, false, &[]);
+                    for _ in 0..4 {
+                        game.summon(
+                            bee::NAME,
+                            [8.5, 81.25, 5.5],
+                            Compound::new().with("hive_pos", bee::coordinates(HIVE)),
+                        )
+                        .unwrap();
+                    }
+                }
+                tick(&mut game);
+                assert_eq!(
+                    snapshot(&game),
+                    format!("{} {} {} {} 0", fields[2], fields[3], fields[1], fields[4])
+                );
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(clocks, 2414);
+}
+
+#[test]
+fn matches_vanilla_bee_distributions() {
+    let Some(path) = std::env::var_os("GLOWBERRY_BEE_TRACE") else {
+        return;
+    };
+    let text = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game) = plot();
+    fill(&mut game, blocks::BEE_NEST, 0, false, &[]);
+    game.world
+        .set_block(BlockPos::new(8, 79, 8), blocks::FARMLAND);
+    game.world.set_block(BlockPos::new(8, 79, 9), blocks::DIRT);
+    game.world.set_block(FLOWER, blocks::POPPY);
+    let crop = BlockPos::new(8, 80, 8);
+    for (trial, runs, limit, tolerance) in [
+        ("visits", 128, 240, 0.9),
+        ("hover", 64, 1200, 8.0),
+        ("lifespan", 128, 1500, 85.0),
+    ] {
+        let mut reference = Vec::new();
+        let mut observed = Vec::new();
+        for line in text.lines().filter(|line| line.starts_with(trial)) {
+            let f: Vec<_> = line.split_ascii_whitespace().collect();
+            let seed = f[1].parse().unwrap();
+            game.rng = Rng::seeded(seed);
+            let (pos, tag) = if trial == "lifespan" {
+                ([2.5, 80., 2.5], Compound::new().with("HasStung", true))
+            } else if trial == "visits" {
+                (
+                    [8.5, 81., 8.5],
+                    Compound::new()
+                        .with("HasNectar", true)
+                        .with("hive_pos", bee::coordinates(HIVE)),
+                )
+            } else {
+                (
+                    [8.5, 80.6, 9.5],
+                    Compound::new().with("flower_pos", bee::coordinates(FLOWER)),
+                )
+            };
+            let slot = game.summon(bee::NAME, pos, tag).unwrap();
+            let mut value = 0;
+            game.world.set_block(crop, blocks::WHEAT);
+            for t in 1..=limit {
+                let worker = game.entities.mob_mut(slot);
+                worker.pos = pos;
+                worker.vel = [0.; 3];
+                game.tick_entities();
+                if trial == "visits" {
+                    if game.world.block(crop) != blocks::WHEAT {
+                        assert_eq!(game.world.block(crop).get_str("age"), Some("1"));
+                        value += 1;
+                        game.world.set_block(crop, blocks::WHEAT);
+                    }
+                } else if (trial == "lifespan" && game.entities.mob(slot).health <= 0.0)
+                    || (trial == "hover" && bee::has(game.entities.mob(slot), bee::NECTAR))
+                {
+                    value = t;
+                    break;
+                }
+            }
+            if trial == "visits" {
+                assert!(value <= 10);
+                assert_eq!(i32::from(Flight::of(game.entities.mob(slot)).crops), value);
+            } else if trial == "hover" {
+                assert!(value > 400);
+            } else {
+                assert!((1..=1200).contains(&value) && value % 5 == 0);
+            }
+            reference.push(f[2].parse::<i32>().unwrap());
+            observed.push(value);
+            game.discard_entities_for_trace();
+        }
+        assert_eq!(reference.len(), runs);
+        reference.sort_unstable();
+        observed.sort_unstable();
+        // Mean distance between matching quantiles checks the spread too.
+        let error = reference
+            .iter()
+            .zip(&observed)
+            .map(|(a, b)| (a - b).abs())
+            .sum::<i32>() as f64
+            / runs as f64;
+        eprintln!(
+            "{trial} over {runs} trials: vanilla {}, Glowberry {}, mean quantile error {error}",
+            reference.iter().sum::<i32>() as f64 / runs as f64,
+            observed.iter().sum::<i32>() as f64 / runs as f64
+        );
+        assert!(error < tolerance, "{trial} mean quantile error {error}");
+    }
+}

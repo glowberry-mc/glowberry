@@ -84,6 +84,22 @@ fn advance(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, gain: u
     }
 }
 
+pub(crate) fn bee_growth(level: &mut BlockWorld<'_>, pos: BlockPos) -> bool {
+    let state = level.block(pos);
+    if !glowberry_data::tags::block::BEE_GROWABLES.contains(state.block().0) {
+        return false;
+    }
+    let berries = glowberry_data::property::BERRIES;
+    if let Some(full) = state.get(berries) {
+        return !full && level.set_block(pos, set(state, berries, true), flags::SEND);
+    }
+    if !can_grow(level, pos, state) {
+        return false;
+    }
+    advance(level, pos, state, 1);
+    true
+}
+
 pub(super) fn tick(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, rng: &mut Rng) {
     if !can_grow(level, pos, state)
         || (state.block() != block::PITCHER_CROP.block() && level.brightness(pos) < 9)

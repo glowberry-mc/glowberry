@@ -614,20 +614,26 @@ impl Game {
         let broke = block::player_break(&mut level, &actor, pos, predicted);
         let effects = std::mem::take(&mut level.effects);
         drop(level);
-        let removed = broke.is_some_and(|(_, removed)| removed);
         let mut shulker = None;
-        match block_entity {
-            Some(BlockEntityData::Storage(storage))
-                if removed && storage.kind == StorageKind::ShulkerBox =>
+        let mut hive_drop = None;
+        match (broke, block_entity) {
+            (Some((state, true)), data) if tags::block::BEEHIVES.contains(state.block().0) => {
+                let payload = match data {
+                    Some(BlockEntityData::Unmodelled(nbt)) => *nbt,
+                    _ => glowberry_nbt::Compound::new(),
+                };
+                hive_drop = self.break_hive(pos, state, index, &tool, payload);
+            }
+            (Some((_, true)), Some(BlockEntityData::Storage(storage)))
+                if storage.kind == StorageKind::ShulkerBox =>
             {
                 shulker = Some(storage);
             }
-            Some(data) if removed => {
-                let (state, _) = broke.expect("removed block has a state");
+            (Some((state, true)), Some(data)) => {
                 self.drop_removed_block_entity(pos, state, data);
             }
-            Some(data) => self.world.set_block_entity(pos, data),
-            None => {}
+            (_, Some(data)) => self.world.set_block_entity(pos, data),
+            (_, None) => {}
         }
         self.apply_effects(effects);
         let (state, removed) = broke?;
@@ -635,6 +641,9 @@ impl Game {
             self.anger_piglins_near_player(index, false);
         }
         if self.players[index].game_mode == GameMode::Creative {
+            if let Some(stack) = hive_drop {
+                self.spawn_block_drop(pos, stack);
+            }
             if let Some(storage) = shulker
                 && storage.items.iter().any(|item| !item.is_empty())
                 && let Some(item) = glowberry_data::ItemId::from_name(state.block().name())
@@ -650,6 +659,10 @@ impl Game {
         self.damage_held_item(index, false, mining_wear(held, state));
         if removed && correct {
             self.players[index].add_exhaustion(0.005);
+            if let Some(stack) = hive_drop {
+                self.spawn_block_drop(pos, stack);
+                return broke;
+            }
             let world = &self.world;
             let drops = loot::block_drops(
                 &Breaking {
@@ -832,6 +845,27 @@ impl Game {
                 }
                 block::Effect::PrimeTnt { pos, angle } => {
                     self.prime_tnt(pos, crate::entity::tnt::FUSE, angle)
+                }
+                block::Effect::HarvestHive {
+                    pos,
+                    entity_id,
+                    hand,
+                    shear,
+                    smoked,
+                } => {
+                    if let Some(index) = self.players.iter().position(|p| p.entity_id == entity_id)
+                    {
+                        if shear {
+                            self.damage_held_item(
+                                index,
+                                hand == glowberry_protocol::packets::block::Hand::Off,
+                                1,
+                            );
+                        }
+                        if !smoked {
+                            self.disturb_hive(pos, index);
+                        }
+                    }
                 }
                 block::Effect::Dispense { pos, facing, item } => self.dispense(pos, facing, item),
                 block::Effect::UseRespawnBlock { entity_id, pos } => {

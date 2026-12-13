@@ -3,10 +3,11 @@
 
 use glowberry_data::{
     BlockState, SoundEventId,
-    property::{Direction, FACING},
+    property::{Direction, FACING, HONEY_LEVEL},
+    tags,
 };
 use glowberry_protocol::{
-    item::ItemStack,
+    item::{Component, ComponentType, ItemStack},
     packets::block::{BlockPos, Sound},
 };
 
@@ -86,8 +87,17 @@ fn fire(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
             return;
         }
     }
-    take(world, pos, slot);
     let name = one.item().name();
+    if !dropper
+        && matches!(name, "minecraft:shears" | "minecraft:glass_bottle")
+        && harvest(level, pos, facing, slot, &stack)
+    {
+        return;
+    }
+    let Some(world) = level.world_mut() else {
+        return;
+    };
+    take(world, pos, slot);
     let kind = Thrown::from_item(one.item());
     let shoot = !dropper
         && (matches!(
@@ -136,7 +146,7 @@ fn fire(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
     let direction = redstone::POWER_ORDER.iter().position(|&d| d == facing);
     level.level_event(None, SMOKE, pos, direction.unwrap_or(0) as i32);
     if let Some(sound) = launch {
-        level.effects.push(Effect::Sound {
+        level.emit(Effect::Sound {
             except: None,
             sound,
         });
@@ -144,6 +154,113 @@ fn fire(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
         level.level_event(None, CLICK, pos, 0);
     }
     redstone::notify_comparators(level, pos);
+}
+
+/// Returns false for an ordinary bottle drop. Shears stay in their slot
+/// even when there is nothing to shear.
+fn harvest(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    facing: Direction,
+    slot: usize,
+    stack: &ItemStack,
+) -> bool {
+    let front = relative(pos, facing);
+    let state = level.block(front);
+    let direction = redstone::POWER_ORDER
+        .iter()
+        .position(|&d| d == facing)
+        .unwrap() as i32;
+    let shear = stack.item().name() == "minecraft:shears";
+    let sound = if shear {
+        if !tags::block::BEEHIVES.contains(state.block().0) || state.get(HONEY_LEVEL) != Some(5) {
+            level.level_event(None, CLICK_EMPTY, pos, 0);
+            level.level_event(None, SMOKE, pos, direction);
+            return true;
+        }
+        super::super::hive::shear_combs(level, front);
+        let world = level.world_mut().unwrap();
+        let wear = crate::enchantments::durability(stack, 1, &mut world.rng);
+        if wear > 0
+            && !stack.has_unit_component("minecraft:unbreakable")
+            && let Some(maximum) = stack.integer_component(
+                "minecraft:max_damage",
+                stack.item().max_damage().map(i32::from),
+            )
+            && let Some(storage) = world
+                .block_entity_mut(pos)
+                .and_then(|be| be.as_storage_mut())
+        {
+            let damage = stack
+                .integer_component("minecraft:damage", Some(0))
+                .unwrap_or_default()
+                .saturating_add(wear);
+            storage.items[slot] = if damage >= maximum {
+                ItemStack::EMPTY
+            } else {
+                stack.with_component(
+                    ComponentType::from_name("minecraft:damage").unwrap(),
+                    Some(Component::Integer(damage)),
+                )
+            };
+        }
+        None
+    } else {
+        let Some(row) = level
+            .rules
+            .cauldron_exchange(state, stack.item())
+            .filter(|_| tags::block::BEEHIVES.contains(state.block().0))
+        else {
+            return false;
+        };
+        let honey = row.result.clone();
+        let sound = row.sound;
+        let world = level.world_mut().unwrap();
+        take(world, pos, slot);
+        let storage = world
+            .block_entity_mut(pos)
+            .unwrap()
+            .as_storage_mut()
+            .unwrap();
+        let slots = storage.kind.slots();
+        let empty = if stack.count() == 1 {
+            Some(slot)
+        } else {
+            storage.items[..slots].iter().position(ItemStack::is_empty)
+        };
+        if let Some(index) = empty {
+            storage.items[index] = honey;
+        } else {
+            level.effects.push(Effect::Dispense {
+                pos,
+                facing,
+                item: Dispense::Drop(honey),
+            });
+        }
+        Some(sound)
+    };
+    level.set_block(front, state.with(HONEY_LEVEL, 0).unwrap(), flags::DEFAULT);
+    level.level_event(None, SMOKE, pos, direction);
+    if let Some(name) = sound {
+        let step = facing.step();
+        level.emit(Effect::Sound {
+            except: None,
+            sound: Sound {
+                sound: SoundEventId::from_name(name).unwrap(),
+                source: Sound::BLOCKS,
+                position: std::array::from_fn(|i| {
+                    f64::from([pos.x, pos.y, pos.z][i]) + 0.5 + 0.5 * f64::from(step[i])
+                }),
+                volume: 1.0,
+                pitch: 1.0,
+                seed: 0,
+            },
+        });
+    } else {
+        level.level_event(None, CLICK, pos, 0);
+    }
+    redstone::notify_comparators(level, pos);
+    true
 }
 
 /// One of the filled slots, each as likely as the next.

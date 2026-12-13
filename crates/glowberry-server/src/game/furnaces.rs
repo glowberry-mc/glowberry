@@ -87,6 +87,7 @@ impl Game {
             self.look_at_the_sky();
         }
         self.tick_spawners();
+        self.tick_hives();
         self.notify_container_changes();
     }
 

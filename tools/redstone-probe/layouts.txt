@@ -1269,3 +1269,24 @@ case interact_arrows 315 3 -1 2 1808 0 1823 15
 2 touch 1813 0 4 flame
 2 touch 1814 0 4 flame
 2 touch 1815 0 4 flame
+
+case honey 264 22 -1 3 1600 0 1615 15
+0 1600 -1 0 1615 -1 15 stone
+0 1602 0 3 dispenser[facing=east]
+0 items 1602 0 3 0 glass_bottle 2
+0 1603 0 3 beehive[honey_level=5]
+0 1604 0 3 comparator[facing=west]
+0 place 1605 0 3 redstone_wire
+0 1602 0 9 dispenser[facing=east]
+0 items 1602 0 9 0 shears 1
+0 1603 0 9 bee_nest[honey_level=5]
+0 1604 0 9 comparator[facing=west]
+0 place 1605 0 9 redstone_wire
+3 1601 0 3 redstone_block
+4 1601 0 9 redstone_block
+10 1601 0 9 air
+11 1603 0 9 bee_nest[honey_level=4]
+12 1601 0 9 redstone_block
+14 1603 0 3 beehive[honey_level=1]
+17 1603 0 3 beehive[honey_level=3]
+20 1603 0 3 beehive[honey_level=2]

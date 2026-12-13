@@ -582,22 +582,18 @@ fn run(layouts: &[Layout<'_>]) -> String {
             load(&mut game, ChunkPos { x, z });
         }
     }
-    if layouts.iter().any(|l| l.name.starts_with("brew_")) {
-        for x in 74..=76 {
-            for z in -1..=1 {
-                load(&mut game, ChunkPos { x, z });
-            }
-        }
-    }
     game.rng = Rng::seeded(42);
     let mut out = String::new();
     for layout in layouts {
-        if layout.name.starts_with("interact_") && game.players.is_empty() {
-            for x in 112..=114 {
-                for z in -1..=1 {
+        let [min_x, min_z, max_x, max_z] = layout.bounds;
+        for x in (min_x >> 4) - 1..=(max_x >> 4) + 1 {
+            for z in (min_z >> 4) - 1..=(max_z >> 4) + 1 {
+                if game.world.loaded(ChunkPos { x, z }).is_none() {
                     load(&mut game, ChunkPos { x, z });
                 }
             }
+        }
+        if layout.name.starts_with("interact_") && game.players.is_empty() {
             join_probe(&mut game, [1809.5, 100.0, 1.5]);
             game.set_game_mode(0, glowberry_protocol::packets::play::GameMode::Survival);
         }
@@ -664,6 +660,10 @@ fn run(layouts: &[Layout<'_>]) -> String {
 /// their place to the nearest thousandth of a block.
 fn entity_summary(case: &str, line: &str) -> String {
     let fields: Vec<&str> = line.split(' ').collect();
+    if fields[0] == "item" && case == "honey" {
+        // Shears always drop three combs. Only the scatter varies.
+        return fields[4..].join(" ");
+    }
     if fields[0] == "item" && case != "shulker_viewers" {
         if case.starts_with("interact_") {
             return format!("item {}", fields[4]);
@@ -692,8 +692,8 @@ fn entity_summary(case: &str, line: &str) -> String {
     out
 }
 
-/// A trace by case and tick, then by the kind of line. Kinds are compared
-/// apart: vanilla sends a sound in the middle of a change, Glowberry after it.
+/// Group by case and tick. Container layouts also compare sounds and
+/// events in order with the block writes that triggered them.
 type Grouped<'a> = BTreeMap<(usize, &'a str, i32), BTreeMap<&'a str, Vec<String>>>;
 
 fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
@@ -728,7 +728,7 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
             || ((case.starts_with("shulker_")
                 || case.starts_with("brew_")
                 || case.starts_with("interact_")
-                || matches!(case, "trapped_viewers" | "crafter_slots"))
+                || matches!(case, "trapped_viewers" | "crafter_slots" | "honey"))
                 && matches!(kind, "s" | "l" | "e" | "p"))
         {
             rest = format!("{kind} {rest}");
