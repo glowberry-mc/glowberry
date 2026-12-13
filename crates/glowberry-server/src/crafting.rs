@@ -170,26 +170,34 @@ fn assemble(recipe: &'static CraftingRecipe, grid: &[ItemStack]) -> Option<Craft
         Rocket => fireworks::rocket(recipe, grid, plain())?,
         kind @ (Transmute | Dye | Book | Fade | Shield) => {
             let [target, ingredient] = recipe.ingredients();
-            // A pack can put the same item in both ingredients. Try every
-            // viable source, including its component rules, in grid order.
-            return occupied().find_map(|(index, source)| {
-                if !target.matches(Some(source.item())) {
+            // Each stack is classed on its own, as in vanilla: the dye or
+            // banner side wins for fades and shields, the target side for the
+            // rest, and a second target rejects the grid.
+            let target_first = !matches!(kind, Fade | Shield);
+            let mut found = None;
+            for (i, stack) in occupied() {
+                let item = Some(stack.item());
+                let extra = ingredient.matches(item);
+                if target.matches(item) && (target_first || !extra) {
+                    if found.replace(i).is_some() {
+                        return None;
+                    }
+                } else if !extra {
                     return None;
                 }
-                let others = occupied().filter(|(i, _)| *i != index).map(|(_, s)| s);
-                if !others.clone().all(|s| ingredient.matches(Some(s.item()))) {
-                    return None;
-                }
-                let result = combine(recipe, source, base(source), others)?;
-                let result = apply_patch(recipe, result)?;
-                if kind == Transmute && result.count() == 1 && same_kind(&result, source) {
-                    return None;
-                }
-                Some(Craft {
-                    recipe,
-                    result,
-                    keep: (kind == Book).then_some(index),
-                })
+            }
+            let index = found?;
+            let source = &grid[index];
+            let others = occupied().filter(|(i, _)| *i != index).map(|(_, s)| s);
+            let result = combine(recipe, source, base(source), others)?;
+            let result = apply_patch(recipe, result)?;
+            if kind == Transmute && result.count() == 1 && same_kind(&result, source) {
+                return None;
+            }
+            return Some(Craft {
+                recipe,
+                result,
+                keep: (kind == Book).then_some(index),
             });
         }
     };
