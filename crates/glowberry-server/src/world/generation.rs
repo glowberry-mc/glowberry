@@ -71,7 +71,7 @@ use super::{
     io::Request,
     palette::Biomes,
     scheduled::{ChunkTicks, Kind},
-    storage,
+    storage, timing,
 };
 
 impl World {
@@ -375,15 +375,20 @@ fn decorate(
     mut level: Region<'_>,
 ) -> Decoration {
     let at = (level.centre.x, level.centre.z);
-    let touching = structures.map_or(Vec::new(), |structures| structures.touching(terrain, at));
-    level.reference(&touching);
+    let touching = timing::STARTS.measure(|| {
+        let touching = structures.map_or(Vec::new(), |structures| structures.touching(terrain, at));
+        level.reference(&touching);
+        touching
+    });
     let clip = Bounds::of_chunk(at);
-    features.decorate_with(at, &mut level, |step, level, decoration| {
-        for start in touching.iter().filter(|start| start.step() == step) {
-            let mut random = FeatureRandom::default();
-            random.feature_seed(decoration, start.order(), step);
-            level.place(start, &mut random, &clip);
-        }
+    timing::DECORATION.measure(|| {
+        features.decorate_with(at, &mut level, |step, level, decoration| {
+            for start in touching.iter().filter(|start| start.step() == step) {
+                let mut random = FeatureRandom::default();
+                random.feature_seed(decoration, start.order(), step);
+                timing::PLACEMENT.measure(|| level.place(start, &mut random, &clip));
+            }
+        })
     });
     Decoration {
         written: level.written,
@@ -426,30 +431,35 @@ impl Overworld {
 
     /// The chunk at `pos` with its terrain carved, ready to decorate.
     pub fn terrain(&self, scratch: &mut Scratch, pos: ChunkPos) -> Chunk {
-        let density = self
-            .structures
-            .as_ref()
-            .and_then(|structures| structures.density(&Estimated(&self.generator), (pos.x, pos.z)));
-        let generated = self.generator.generate_carved_with_density(
-            scratch,
-            pos.x,
-            pos.z,
-            density.as_ref(),
-            |chunk, carving| {
-                let terrain = &mut CarvedTerrain { chunk, carving };
-                self.carvers
-                    .carve(self.seed, (pos.x, pos.z), OVERWORLD, terrain);
-            },
-        );
-        let mut chunk = convert(&generated, Height::OVERWORLD);
-        chunk.generation.as_mut().unwrap().post_processing = generated
-            .fluid_updates
-            .iter()
-            .copied()
-            .map(LocalPos::from_index)
-            .collect();
-        scratch.recycle(generated);
-        chunk
+        let density = timing::STARTS.measure(|| {
+            self.structures.as_ref().and_then(|structures| {
+                structures.density(&Estimated(&self.generator), (pos.x, pos.z))
+            })
+        });
+        timing::TERRAIN.measure(|| {
+            let generated = self.generator.generate_carved_with_density(
+                scratch,
+                pos.x,
+                pos.z,
+                density.as_ref(),
+                |chunk, carving| {
+                    let terrain = &mut CarvedTerrain { chunk, carving };
+                    timing::CARVING.measure(|| {
+                        self.carvers
+                            .carve(self.seed, (pos.x, pos.z), OVERWORLD, terrain)
+                    });
+                },
+            );
+            let mut chunk = convert(&generated, Height::OVERWORLD);
+            chunk.generation.as_mut().unwrap().post_processing = generated
+                .fluid_updates
+                .iter()
+                .copied()
+                .map(LocalPos::from_index)
+                .collect();
+            scratch.recycle(generated);
+            chunk
+        })
     }
 
     /// Decorates the middle chunk of `region`, laid out as [`Region`] is.
@@ -874,6 +884,7 @@ struct PendingJobs {
 
 impl PendingJobs {
     fn push(&mut self, job: Job, distance: u32) {
+        timing::JOBS.enter();
         self.heap.push(Queued {
             distance,
             serial: self.serial,
@@ -883,7 +894,9 @@ impl PendingJobs {
     }
 
     fn pop(&mut self) -> Option<Job> {
-        self.heap.pop().map(|queued| queued.job)
+        let queued = self.heap.pop()?;
+        timing::JOBS.leave();
+        Some(queued.job)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -900,6 +913,7 @@ impl PendingJobs {
                 kept[index].distance = distance;
                 index += 1;
             } else {
+                timing::JOBS.leave();
                 cancelled.push(kept.swap_remove(index).job);
             }
         }
@@ -929,6 +943,7 @@ impl WorkerGuard {
     fn next(&mut self, scratch: &mut Option<Scratch>, timeout: Duration) -> Option<Job> {
         let lock_start = Instant::now();
         let mut state = self.queue.pending.lock().expect("worldgen job queue");
+        timing::LOCK.add(lock_start);
         self.queue.metrics.lock_wait_ns.fetch_add(
             lock_start.elapsed().as_nanos() as u64,
             AtomicOrdering::Relaxed,
@@ -940,7 +955,8 @@ impl WorkerGuard {
         // catches jobs submitted while freeing them.
         drop(state);
         *scratch = None;
-        let mut state = self.queue.pending.lock().expect("worldgen job queue");
+        let mut state =
+            timing::LOCK.measure(|| self.queue.pending.lock().expect("worldgen job queue"));
         state.workers.idle_workers += 1;
         let wait_start = Instant::now();
         let (mut state, _) = self
@@ -951,6 +967,7 @@ impl WorkerGuard {
             })
             .expect("worldgen job queue");
         state.workers.idle_workers -= 1;
+        timing::IDLE.add(wait_start);
         self.queue.metrics.idle_ns.fetch_add(
             wait_start.elapsed().as_nanos() as u64,
             AtomicOrdering::Relaxed,
@@ -1041,7 +1058,8 @@ impl Pool {
     }
 
     pub fn submit(&self, job: Job, distance: u32) {
-        let mut state = self.jobs.pending.lock().expect("worldgen job queue");
+        let mut state =
+            timing::LOCK.measure(|| self.jobs.pending.lock().expect("worldgen job queue"));
         let pending = state.jobs.as_mut().expect("the worldgen pool is open");
         pending.push(job, distance);
         #[cfg(not(target_arch = "wasm32"))]
@@ -1129,6 +1147,7 @@ fn work(generator: &dyn Staged, mut worker: WorkerGuard, done: &Sender<Request>)
         elapsed.fetch_add(started.elapsed().as_nanos() as u64, AtomicOrdering::Relaxed);
         count.fetch_add(1, AtomicOrdering::Relaxed);
         active.fetch_sub(1, AtomicOrdering::Relaxed);
+        timing::RESULTS.enter();
         if done.send(Request::Generated(result)).is_err() {
             return;
         }
@@ -1152,7 +1171,7 @@ impl Job {
                     chunk.retained = saved.retained;
                     chunk.inhabited_time = saved.inhabited_time;
                 }
-                generator.begin_structures(pos, &mut chunk);
+                timing::STARTS.measure(|| generator.begin_structures(pos, &mut chunk));
                 Done::Terrain(pos, Box::new(chunk))
             }
             Job::Decorate(centre, mut region) => {

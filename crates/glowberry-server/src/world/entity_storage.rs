@@ -4,7 +4,10 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use super::io::RegionStorage;
+use super::{
+    io::{RegionStorage, write_region},
+    timing,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use glowberry_anvil::Compression;
 use glowberry_anvil::EntityChunk;
@@ -119,10 +122,10 @@ impl EntityStorage {
         if chunk.entities.is_empty() && chunk.extra.is_empty() {
             self.regions.clear(pos.x, pos.z).map_err(|e| e.to_string())
         } else {
-            let bytes = chunk.to_bytes().map_err(|e| e.to_string())?;
-            self.regions
-                .write(pos.x, pos.z, &bytes)
-                .map_err(|e| e.to_string())
+            let bytes = timing::SERIALISE
+                .measure(|| chunk.to_bytes())
+                .map_err(|e| e.to_string())?;
+            write_region(&mut self.regions, pos, &bytes).map_err(|e| e.to_string())
         }
     }
 }

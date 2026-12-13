@@ -60,11 +60,30 @@ use super::{
     generation::{Done, Pool, Terrain},
     pipeline::{Pipeline, Stage, Stored},
     storage::{self, Status},
+    timing,
 };
 
 /// Region files held open at once. A player's view spans at most four.
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_OPEN_REGIONS: usize = 32;
+
+pub(super) fn write_region(
+    storage: &mut RegionStorage,
+    pos: ChunkPos,
+    bytes: &[u8],
+) -> glowberry_anvil::Result<()> {
+    #[cfg(target_arch = "wasm32")]
+    return storage.write(pos.x, pos.z, bytes);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        #[cfg(feature = "embedded")]
+        let RegionStorage::Disk(storage) = storage else {
+            return storage.write(pos.x, pos.z, bytes);
+        };
+        let compressed = timing::COMPRESS.measure(|| storage.compress(bytes));
+        timing::WRITE.measure(|| storage.write_compressed(pos.x, pos.z, &compressed))
+    }
+}
 
 pub enum Request {
     Load(ChunkPos),
@@ -262,6 +281,7 @@ impl Saves {
     }
 
     fn request(&self, request: Request) {
+        timing::SAVES.enter();
         if self.requests.send(request).is_err() {
             error!("the chunk IO thread has stopped; a chunk wasn't saved");
         }
@@ -669,7 +689,10 @@ impl Worker {
                 chunk,
                 time,
                 copy,
-            } => self.queue_write(pos, chunk, time, None, copy),
+            } => {
+                timing::SAVES.leave();
+                self.queue_write(pos, chunk, time, None, copy);
+            }
             Request::SaveEntities(pos, write) => {
                 if let Err(e) = self.entities.save(pos, *write) {
                     self.failed = true;
@@ -724,6 +747,7 @@ impl Worker {
     }
 
     fn generated(&mut self, mut done: Done) {
+        timing::RESULTS.leave();
         if let Done::Decorated {
             centre, decoration, ..
         } = &mut done
@@ -794,6 +818,7 @@ impl Worker {
             .insert(pos, (chunk, time, stage, copy))
             .is_none()
         {
+            timing::WRITES.enter();
             if is_copy {
                 self.order.push_front(pos);
             } else {
@@ -810,16 +835,19 @@ impl Worker {
             return;
         };
         let (storage, pending, height) = (&mut self.storage, &self.pending, self.height);
-        let finished = pipeline.pump(&mut |pos| {
-            stored(storage, pending, pos, height).unwrap_or_else(|()| {
-                self.failed = true;
-                Stored::Full
-            })
+        let (finished, partials) = timing::COORDINATION.measure(|| {
+            let finished = pipeline.pump(&mut |pos| {
+                stored(storage, pending, pos, height).unwrap_or_else(|()| {
+                    self.failed = true;
+                    Stored::Full
+                })
+            });
+            (finished, pipeline.sweep())
         });
-        let partials = pipeline.sweep();
         for (pos, mut chunk) in finished {
             // A partial may still be queued from before generation resumed.
             if self.pending.remove(&pos).is_some() {
+                timing::WRITES.leave();
                 self.order.retain(|&queued| queued != pos);
             }
             chunk.dirty = true;
@@ -831,6 +859,7 @@ impl Worker {
                 entities,
                 promote: true,
             };
+            timing::PROMOTION.enter();
             let _ = self.loaded.send(loaded);
         }
         for (pos, chunk, stage) in partials {
@@ -938,6 +967,7 @@ impl Worker {
         let Some(pos) = self.order.pop_front() else {
             return;
         };
+        timing::WRITES.leave();
         // A copy keeps its place until it is on disk.
         let (chunk, time, stage, _copy) = self
             .pending
@@ -945,15 +975,15 @@ impl Worker {
             .expect("queued writes are pending");
         debug!(partial = stage.is_some(), "chunk write");
         self.written += 1;
-        let mut data = match stage {
+        let mut data = timing::SERIALISE.measure(|| match stage {
             None => storage::save(pos, &chunk, time),
             Some(stage) => storage::save_generating(pos, &chunk, stage, time),
-        };
+        });
         // The game thread may have loaded the start before a distant room finished.
         storage::finish_saved_rooms(&mut data, saved_rooms(&mut self.storage, &mut self.failed));
-        let result = data
-            .to_bytes()
-            .and_then(|bytes| self.storage.write(pos.x, pos.z, &bytes));
+        let result = timing::SERIALISE
+            .measure(|| data.to_bytes())
+            .and_then(|bytes| write_region(&mut self.storage, pos, &bytes));
         match result {
             Ok(()) => {
                 if stage != Some(Stage::Terrain) {
@@ -1000,8 +1030,9 @@ impl Worker {
         let mut data = storage::read_data(&bytes)?;
         if storage::finish_saved_rooms(&mut data, saved_rooms(&mut self.storage, &mut self.failed))
         {
-            data.to_bytes()
-                .and_then(|bytes| self.storage.write(root.x, root.z, &bytes))
+            timing::SERIALISE
+                .measure(|| data.to_bytes())
+                .and_then(|bytes| write_region(&mut self.storage, root, &bytes))
                 .map_err(|e| e.to_string())?;
         }
         Ok(())

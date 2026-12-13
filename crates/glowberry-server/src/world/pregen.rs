@@ -10,12 +10,14 @@ use std::{
 
 use super::{
     ChunkPos, Dimension, Loaded, World, bench, entity_storage::EntityWrite, pipeline::around,
-    storage,
+    storage, timing,
 };
 use crate::{
     config::{Config, LevelType},
     entity::mob::MobRegistry,
 };
+
+mod fingerprint;
 
 pub fn run(config: &Config, args: impl Iterator<Item = String>) -> Result<(), String> {
     let mut args: Vec<_> = args.collect();
@@ -72,7 +74,18 @@ pub fn run(config: &Config, args: impl Iterator<Item = String>) -> Result<(), St
         }
     };
     if let Some(order) = order {
-        generate_in_order(&mut world, positions, order)?;
+        generate_in_order(&mut world, positions.clone(), order)?;
+        for pos in positions {
+            let chunk = world.chunks.get_mut(&pos).unwrap();
+            let (mut entries, _) = storage::proto_entities(chunk, &world.mobs);
+            if world.overworld.is_some() {
+                entries.extend(world.generated_mobs(pos));
+            }
+            if !entries.is_empty() {
+                save_entities(&world, pos, entries, None);
+            }
+            storage::finish_generating(world.chunks.get_mut(&pos).unwrap());
+        }
         shutdown(world);
         return Ok(());
     }
@@ -186,22 +199,11 @@ fn generate_in_order(
         world.light.chunk_loaded(pos.x, pos.z);
     }
     drop(terrain);
-    for pos in finished.clone() {
+    for pos in finished {
         world.finish_generated_shapes(pos);
     }
     world.light.drain(&mut Loaded(&mut world.chunks));
     world.light.drain(&mut Loaded(&mut world.chunks));
-    for pos in finished {
-        let chunk = world.chunks.get_mut(&pos).unwrap();
-        let (mut entries, _) = storage::proto_entities(chunk, &world.mobs);
-        if world.overworld.is_some() {
-            entries.extend(world.generated_mobs(pos));
-        }
-        if !entries.is_empty() {
-            save_entities(world, pos, entries, None);
-        }
-        storage::finish_generating(world.chunks.get_mut(&pos).unwrap());
-    }
     Ok(())
 }
 
@@ -225,7 +227,7 @@ fn save_entities(
     );
 }
 
-const PREGEN_BENCH_USAGE: &str = "usage: glowberry pregen-bench [--seed N] [--threads N] [--warmup-blocks N] [--centre-x N] [--centre-z N] [--radius-blocks N] [--world DIR] [--keep-world] [--json]";
+const PREGEN_BENCH_USAGE: &str = "usage: glowberry pregen-bench [--seed N] [--threads N] [--warmup-blocks N] [--centre-x N] [--centre-z N] [--radius-blocks N] [--world DIR] [--keep-world] [--json] [--fingerprint | --record-reference FILE | --check-reference FILE]";
 
 /// Full-server pregeneration benchmark (terrain, decoration, light, entity
 /// saves, region compression and disk flush). Verify both squares outside
@@ -243,6 +245,7 @@ pub fn run_bench(
     let mut world_dir: Option<PathBuf> = None;
     let mut keep_world = false;
     let mut json = false;
+    let mut gate = None;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -259,8 +262,8 @@ pub fn run_bench(
                     .ok_or("--threads needs an integer")?
                     .parse()
                     .map_err(|e| format!("invalid --threads: {e}"))?;
-                if threads == 0 {
-                    return Err("--threads must be at least 1".into());
+                if !(1..=64).contains(&threads) {
+                    return Err("--threads must be between 1 and 64".into());
                 }
             }
             "--warmup-blocks" => {
@@ -302,6 +305,12 @@ pub fn run_bench(
             }
             "--keep-world" => keep_world = true,
             "--json" => json = true,
+            "--fingerprint" | "--record-reference" | "--check-reference" => {
+                if gate.is_some() {
+                    return Err("choose only one fingerprint option".into());
+                }
+                gate = Some(fingerprint::Gate::parse(&arg, &mut args)?);
+            }
             "-h" | "--help" => {
                 println!("{PREGEN_BENCH_USAGE}");
                 return Ok(());
@@ -343,19 +352,26 @@ pub fn run_bench(
                 square.generate(&mut world)?;
             }
             let bytes_before = dir_size(&temp_dir).map_err(|e| e.to_string())?;
+            let writes_before = bytes_written();
             let cpu_before = bench::process_cpu_ms();
             let started = Instant::now();
+            timing::start(started);
             timed.generate(&mut world)?;
-            let elapsed_ms = started.elapsed().as_secs_f64() * 1e3;
+            let end = Instant::now();
+            timing::stop(end);
+            let elapsed_ms = (end - started).as_secs_f64() * 1e3;
             let cpu_ms = cpu_before
                 .zip(bench::process_cpu_ms())
                 .map(|(start, end)| (end - start).max(0.0));
-            Ok((bytes_before, elapsed_ms, cpu_ms))
+            let written = writes_before
+                .zip(bytes_written())
+                .map(|(a, b)| b.saturating_sub(a));
+            Ok((bytes_before, elapsed_ms, cpu_ms, written))
         })();
         let rss_bytes = crate::rss_bytes().unwrap_or(0);
         let peak_rss_bytes = bench::peak_rss_bytes().unwrap_or(rss_bytes);
         let saved = world.shutdown_checked();
-        let (bytes_before, elapsed_ms, cpu_ms) = measurement?;
+        let (bytes_before, elapsed_ms, cpu_ms, written) = measurement?;
         if !saved {
             return Err("pregeneration IO failed, see the server log".into());
         }
@@ -364,15 +380,30 @@ pub fn run_bench(
         let growth = dir_size(&temp_dir)
             .map_err(|e| e.to_string())?
             .saturating_sub(bytes_before);
-        let warmup_chunks = warmup
-            .map(|square| square.verify(&temp_dir))
-            .transpose()?
-            .unwrap_or(0);
-        let chunks = timed.verify(&temp_dir)?;
-
+        let warmup_chunks = warmup.map_or(0, Square::chunks);
+        let chunks = timed.chunks();
+        let squares = warmup.into_iter().chain([timed]);
+        let mut check = Ok(());
+        let mut hashes = None;
+        if let Some(gate) = gate {
+            let result = fingerprint::verify(&temp_dir, seed, threads, squares)?;
+            check = gate.compare(&result);
+            hashes = Some(result);
+        } else {
+            for square in squares {
+                square.verify(&temp_dir, |_| Ok(()))?;
+            }
+        }
         let chunks_per_sec = chunks as f64 / (elapsed_ms / 1e3);
+        let stages = timing::report();
         if json {
             let out = serde_json::json!({
+                "commit": option_env!("GLOWBERRY_REVISION"),
+                "bytes_written": written,
+                "stages": stages,
+                "queue_peaks": timing::peaks(),
+                "fingerprint": hashes,
+                "correct": hashes.as_ref().map(|_| check.is_ok()),
                 "seed": seed,
                 "threads": threads,
                 "level_type": "minecraft:normal",
@@ -400,8 +431,13 @@ pub fn run_bench(
                 settled_rss_bytes as f64 / (1024.0 * 1024.0),
                 growth as f64 / (1024.0 * 1024.0),
             );
+            println!("stages: {stages}");
+            println!("peak queues: {}", timing::peaks());
+            if let Some(hashes) = hashes {
+                println!("fingerprint: {hashes}");
+            }
         }
-        Ok(())
+        check
     })();
 
     if !keep_world {
@@ -461,7 +497,7 @@ impl Square {
                     save_entities(world, pos, read.entries, read.extra);
                 }
                 if world.waiting_chunks() > 0 && world.arrived_chunks() == before {
-                    thread::sleep(Duration::from_millis(1));
+                    timing::WAIT.measure(|| thread::sleep(Duration::from_millis(1)));
                 }
             }
             // Keep the last row of this strip loaded while the next strip lights
@@ -471,19 +507,25 @@ impl Square {
             z = z_end;
         }
         world.unload_unless(|_| false);
-        world
-            .flush_save()
-            .recv()
+        timing::FLUSH
+            .measure(|| world.flush_save().recv())
             .map_err(|_| "chunk IO stopped before flush".to_string())
     }
 
-    fn verify(self, world: &Path) -> Result<usize, String> {
+    fn chunks(self) -> usize {
+        (self.max_x - self.min_x) as usize * (self.max_z - self.min_z) as usize
+    }
+
+    fn verify(
+        self,
+        world: &Path,
+        mut visit: impl FnMut(glowberry_anvil::ChunkData) -> Result<(), String>,
+    ) -> Result<(), String> {
         let mut regions = glowberry_anvil::RegionStorage::new(
             Dimension::Overworld.folder(world).join("region"),
             glowberry_anvil::Compression::default(),
             4,
         );
-        let mut saved = 0;
         for z in self.min_z..self.max_z {
             for x in self.min_x..self.max_x {
                 let bytes = regions
@@ -497,11 +539,19 @@ impl Square {
                         data.status, data.x, data.z
                     ));
                 }
-                saved += 1;
+                visit(data)?;
             }
         }
-        Ok(saved)
+        Ok(())
     }
+}
+
+// Bytes accepted by write syscalls, including rewrites and cached writes.
+fn bytes_written() -> Option<u64> {
+    fs::read_to_string("/proc/self/io")
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("wchar: ")?.parse().ok())
 }
 
 fn dir_size(path: &Path) -> std::io::Result<u64> {
@@ -543,7 +593,7 @@ mod tests {
         world.unload_unless(|_| false);
         world.flush_save().recv().unwrap();
         assert!(!world.shutdown_checked());
-        assert!(Square::new(0, 0, 16).verify(&root).is_err());
+        assert!(Square::new(0, 0, 16).verify(&root, |_| Ok(())).is_err());
         fs::remove_dir_all(root).unwrap();
     }
 }

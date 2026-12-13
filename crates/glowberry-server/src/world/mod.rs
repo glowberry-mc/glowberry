@@ -48,6 +48,7 @@ pub(crate) mod scheduled;
 pub(crate) mod sky;
 mod spawn;
 mod storage;
+mod timing;
 pub(crate) use storage::{block_entry, block_state};
 mod view;
 
@@ -861,6 +862,9 @@ impl World {
                         entities,
                         promote,
                     } => {
+                        if promote {
+                            timing::PROMOTION.leave();
+                        }
                         if promote || !matches!(entities, Ok(None)) {
                             entity_chunks.push((pos, entities, promote));
                         }
@@ -960,7 +964,7 @@ impl World {
                 }
             }
             // The first pass also settles any edits from the previous tick.
-            self.light.drain(&mut Loaded(&mut self.chunks));
+            timing::LIGHT.measure(|| self.light.drain(&mut Loaded(&mut self.chunks)));
             for (pos, mut entities, promote) in entity_chunks {
                 if promote {
                     if let Ok(read) = &mut entities {

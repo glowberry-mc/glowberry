@@ -3,7 +3,7 @@
 
 use std::{path::Path, process::Command};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{Result, generated_data_dir, workspace_root};
 
@@ -446,10 +446,14 @@ fn print_summary(
     }
 }
 
-const PREGEN_USAGE: &str = "usage: cargo xtask pregen-bench [--threads 1,2,4,8] [--runs N] [--seed N] [--warmup-blocks N] [--centre-x N] [--centre-z N] [--radius-blocks N]";
+const PREGEN_USAGE: &str = "usage: cargo xtask pregen-bench [--preset far] [--binary PATH] [--json-out FILE] [--fingerprint | --record-reference FILE | --check-reference FILE] [--threads 1,2,4,8] [--runs N] [--seed N] [--warmup-blocks N] [--centre-x N] [--centre-z N] [--radius-blocks N]";
 
 pub fn run_pregen(mut args: impl Iterator<Item = String>) -> Result<()> {
-    let mut thread_counts: Vec<usize> = vec![1, 2, 4, 8];
+    let mut far = false;
+    let mut binary = None;
+    let mut json_out = None;
+    let mut fingerprint = Vec::new();
+    let mut thread_counts = None;
     let mut runs: usize = 3;
     let mut seed: i64 = 114_862_964_781_274_189;
     let mut warmup_blocks: i32 = 512;
@@ -459,17 +463,40 @@ pub fn run_pregen(mut args: impl Iterator<Item = String>) -> Result<()> {
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--preset" => {
+                if args.next().as_deref() != Some("far") {
+                    return Err("--preset expects far".into());
+                }
+                far = true;
+            }
+            "--binary" => {
+                binary =
+                    Some(Path::new(&args.next().ok_or("--binary needs a path")?).canonicalize()?)
+            }
+            "--json-out" => json_out = Some(args.next().ok_or("--json-out needs a file")?),
+            "--fingerprint" | "--record-reference" | "--check-reference" => {
+                if !fingerprint.is_empty() {
+                    return Err("choose only one fingerprint option".into());
+                }
+                if arg != "--fingerprint" {
+                    fingerprint.push(arg);
+                    fingerprint.push(args.next().ok_or("missing reference path")?);
+                } else {
+                    fingerprint.push(arg);
+                }
+            }
             "--threads" => {
                 let list = args
                     .next()
                     .ok_or("--threads needs a comma-separated list")?;
-                thread_counts = list
+                let counts = list
                     .split(',')
                     .map(|s| s.trim().parse::<usize>())
                     .collect::<std::result::Result<Vec<_>, _>>()?;
-                if thread_counts.is_empty() || thread_counts.contains(&0) {
-                    return Err("--threads must list positive counts".into());
+                if counts.iter().any(|n| !(1..=64).contains(n)) {
+                    return Err("--threads must list counts from 1 to 64".into());
                 }
+                thread_counts = Some(counts);
             }
             "--runs" => {
                 runs = args.next().ok_or("--runs needs a count")?.parse()?;
@@ -507,28 +534,39 @@ pub fn run_pregen(mut args: impl Iterator<Item = String>) -> Result<()> {
     let root = workspace_root();
     let target = root.join("target");
     let content = target.join("glowberry-content");
-    let data = generated_data_dir()?;
-    let binary = target.join("release/glowberry");
-
-    let status = Command::new("cargo")
-        .current_dir(&root)
-        .args(["build", "--release", "-p", "glowberry-server"])
-        .status()?;
-    if !status.success() {
-        return Err("building glowberry-server failed".into());
+    // The far preset uses the usual geometry but selects a single worker
+    // count. Explicit overrides apply in either argument order.
+    let thread_counts =
+        thread_counts.unwrap_or_else(|| if far { vec![28] } else { vec![1, 2, 4, 8] });
+    if let (Some(reference), Some(output)) = (fingerprint.get(1), &json_out)
+        && (Path::new(reference) == Path::new(output)
+            || (Path::new(output).exists()
+                && std::fs::canonicalize(reference)? == std::fs::canonicalize(output)?))
+    {
+        return Err("use different files for the reference and JSON results".into());
     }
-
-    let status = Command::new(&binary)
-        .current_dir(&target)
-        .arg("bake")
-        .env("GLOWBERRY_CACHE", &content)
-        .env("GLOWBERRY_DATA_DIR", &data)
-        .env("GLOWBERRY_EULA", "true")
-        .status()?;
-    if !status.success() {
-        return Err("baking content images failed".into());
-    }
-
+    let binary = if let Some(binary) = binary {
+        binary
+    } else {
+        generated_data_dir()?;
+        let status = Command::new("cargo")
+            .current_dir(&root)
+            .args([
+                "build",
+                "--release",
+                "-p",
+                "glowberry-server",
+                "--target-dir",
+            ])
+            .arg(&target)
+            .status()?;
+        if !status.success() {
+            return Err("building glowberry-server failed".into());
+        }
+        target.join("release/glowberry")
+    };
+    // The server opens or bakes content before starting its own clock.
+    let mut results = Vec::new();
     println!(
         "Native pregen benchmark on minecraft:normal with structures, seed={seed}, warmup={warmup_blocks}b at (0,0), timed={radius_blocks}b at ({centre_x},{centre_z}), runs={runs}"
     );
@@ -538,15 +576,9 @@ pub fn run_pregen(mut args: impl Iterator<Item = String>) -> Result<()> {
     println!("|---|---|---|---|---|---|---|");
 
     for threads in thread_counts {
-        let mut rates = Vec::with_capacity(runs);
-        let mut elapsed = Vec::with_capacity(runs);
-        let mut cpus = Vec::with_capacity(runs);
-        let mut peaks = Vec::with_capacity(runs);
-        let mut settled = Vec::with_capacity(runs);
-        let mut written = Vec::with_capacity(runs);
-
+        let mut samples = Vec::new();
         for _ in 0..runs {
-            let json = run_json(
+            let sample = run_json(
                 Command::new(&binary)
                     .args([
                         "pregen-bench",
@@ -564,37 +596,127 @@ pub fn run_pregen(mut args: impl Iterator<Item = String>) -> Result<()> {
                         &radius_blocks.to_string(),
                         "--json",
                     ])
+                    .args(&fingerprint)
                     .env("GLOWBERRY_CACHE", &content)
-                    .env("GLOWBERRY_DATA_DIR", &data)
                     .env("GLOWBERRY_EULA", "true"),
             )?;
-            if json["level_type"] != "minecraft:normal" || json["structures"] != true {
+            if sample["level_type"] != "minecraft:normal"
+                || sample["structures"] != true
+                || sample["threads"] != threads
+                || sample["seed"] != seed
+                || sample["warmup_blocks"] != warmup_blocks
+                || sample["radius_blocks"] != radius_blocks
+                || sample["centre_x"] != centre_x
+                || sample["centre_z"] != centre_z
+            {
                 return Err("unexpected pregeneration world settings".into());
             }
-            rates.push(json["chunks_per_sec"].as_f64().unwrap_or(0.0));
-            elapsed.push(json["elapsed_ms"].as_f64().unwrap_or(0.0));
-            if let Some(ms) = json["timed_cpu_ms"].as_f64() {
-                cpus.push(ms);
+            if fingerprint
+                .first()
+                .is_some_and(|s| s == "--record-reference")
+            {
+                fingerprint[0] = "--check-reference".into();
             }
-            peaks.push(json["peak_rss_bytes"].as_f64().unwrap_or(0.0) / (1024.0 * 1024.0));
-            settled.push(json["settled_rss_bytes"].as_f64().unwrap_or(0.0) / (1024.0 * 1024.0));
-            written
-                .push(json["directory_growth_bytes"].as_f64().unwrap_or(0.0) / (1024.0 * 1024.0));
+            samples.push(sample);
         }
-
-        let (rate_med, rate_min, rate_max) = stats(rates.into_iter());
-        let (el_med, _, _) = stats(elapsed.into_iter());
-        let cpu_med = if cpus.len() == runs {
-            format!("{:.1}", stats(cpus.into_iter()).0)
-        } else {
-            "n/a".into()
-        };
-        let (peak_med, _, _) = stats(peaks.into_iter());
-        let (set_med, _, _) = stats(settled.into_iter());
-        let (wr_med, _, _) = stats(written.into_iter());
+        let summary = pregen_summary(&samples)?;
+        let rate = &summary["chunks_per_sec"];
+        let median = |key: &str| summary[key]["median"].as_f64().unwrap_or_default();
+        let mib = |key| median(key) / (1024.0 * 1024.0);
+        let cpu = summary["timed_cpu_ms"]["median"]
+            .as_f64()
+            .map_or_else(|| "n/a".into(), |v| format!("{v:.1}"));
         println!(
-            "| {threads} | {rate_med:.1} [{rate_min:.1}..{rate_max:.1}] | {el_med:.1} | {cpu_med} | {peak_med:.1} MiB | {set_med:.1} MiB | {wr_med:.2} MiB |"
+            "| {threads} | {:.1} [{:.1}..{:.1}] | {:.1} | {cpu} | {:.1} MiB | {:.1} MiB | {:.2} MiB |",
+            median("chunks_per_sec"),
+            rate["min"].as_f64().unwrap(),
+            rate["max"].as_f64().unwrap(),
+            median("elapsed_ms"),
+            mib("peak_rss_bytes"),
+            mib("settled_rss_bytes"),
+            mib("directory_growth_bytes")
         );
+        results.push(json!({"threads": threads, "summary": summary, "runs": samples}));
+    }
+    for result in &results {
+        for key in ["stages", "queue_peaks"] {
+            if let Some(metrics) = result["summary"][key].as_object() {
+                println!("{} threads, median {key}", result["threads"]);
+                for (name, stat) in metrics {
+                    println!("  {name} {:.1}", stat["median"].as_f64().unwrap());
+                }
+            }
+        }
+    }
+    if let Some(path) = json_out {
+        let report = json!({"commit": results[0]["runs"][0]["commit"], "results": results});
+        std::fs::write(path, serde_json::to_vec_pretty(&report)?)?;
     }
     Ok(())
+}
+
+fn pregen_summary(samples: &[Value]) -> Result<Value> {
+    let summarise = |values: Vec<f64>| {
+        let (median, min, max) = stats(values.into_iter());
+        json!({"median": median, "min": min, "max": max})
+    };
+    let mut summary = json!({});
+    for key in [
+        "chunks_per_sec",
+        "elapsed_ms",
+        "timed_cpu_ms",
+        "peak_rss_bytes",
+        "settled_rss_bytes",
+        "bytes_written",
+        "directory_growth_bytes",
+    ] {
+        let values: Option<Vec<_>> = samples.iter().map(|sample| sample[key].as_f64()).collect();
+        match values {
+            Some(values) => summary[key] = summarise(values),
+            None if matches!(key, "timed_cpu_ms" | "bytes_written") => summary[key] = Value::Null,
+            None => return Err(format!("benchmark did not report {key}").into()),
+        }
+    }
+    for group in ["stages", "queue_peaks"] {
+        if let Some(metrics) = samples[0][group].as_object() {
+            for key in metrics.keys() {
+                let values: Option<Vec<_>> = samples
+                    .iter()
+                    .map(|sample| sample[group][key].as_f64())
+                    .collect();
+                summary[group][key] =
+                    summarise(values.ok_or_else(|| format!("benchmark did not report {key}"))?);
+            }
+        }
+    }
+    Ok(summary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summarise_each_counter_independently_with_missing_cpu_time() {
+        let mut samples = [1, 10, 3].map(|n| {
+            json!({
+                "chunks_per_sec": n, "elapsed_ms": 30 / n, "timed_cpu_ms": 4,
+                "peak_rss_bytes": 100, "settled_rss_bytes": 50, "bytes_written": n * 100,
+                "directory_growth_bytes": 40, "stages": {"terrain_ms": n * 2},
+                "queue_peaks": {"pending_writes": 11 - n},
+            })
+        });
+        samples[1]["timed_cpu_ms"] = Value::Null;
+        let report = pregen_summary(&samples).unwrap();
+        assert_eq!(
+            report["chunks_per_sec"],
+            json!({"min": 1.0, "median": 3.0, "max": 10.0})
+        );
+        assert_eq!(report["stages"]["terrain_ms"]["median"], 6.0);
+        assert_eq!(report["queue_peaks"]["pending_writes"]["median"], 8.0);
+        assert_eq!(report["bytes_written"]["median"], 300.0);
+        assert!(report["timed_cpu_ms"].is_null());
+        samples[0]["chunks_per_sec"] = Value::Null;
+        assert!(pregen_summary(&samples).is_err());
+    }
 }

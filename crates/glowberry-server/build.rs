@@ -4,6 +4,7 @@ use std::{
     io,
     io::Write as _,
     path::Path,
+    process::Command,
 };
 
 use flate2::{Compression, write::GzEncoder};
@@ -22,6 +23,10 @@ fn main() {
     let file = File::create(&archive).unwrap();
     let url = env::var("GLOWBERRY_BUILD_SOURCE_URL").ok();
     let revision = env::var("GLOWBERRY_BUILD_SOURCE_REV").ok();
+    // A prebuilt benchmark can be run from a different checkout.
+    if let Some(commit) = revision.clone().or_else(checkout_revision) {
+        println!("cargo:rustc-env=GLOWBERRY_REVISION={commit}");
+    }
     assert_eq!(
         url.is_some(),
         revision.is_some(),
@@ -65,4 +70,22 @@ fn pack(zip: &mut ZipWriter<io::Cursor<Vec<u8>>>, root: &Path, relative: &Path) 
         io::copy(&mut File::open(path)?, zip)?;
     }
     Ok(())
+}
+
+fn checkout_revision() -> Option<String> {
+    let git = |args: &[&str]| {
+        let output = Command::new("git").args(args).output().ok()?;
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    };
+    // HEAD changes on checkout. A commit moves the branch it points to.
+    let head = git(&["rev-parse", "--git-path", "HEAD"])?;
+    println!("cargo:rerun-if-changed={head}");
+    if let Some(branch) = git(&["symbolic-ref", "-q", "HEAD"]) {
+        let path = git(&["rev-parse", "--git-path", &branch])?;
+        println!("cargo:rerun-if-changed={path}");
+    }
+    git(&["rev-parse", "--verify", "HEAD"])
 }
