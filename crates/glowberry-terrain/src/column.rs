@@ -442,6 +442,23 @@ impl Column<'_> {
                 out.iter_mut().for_each(|v| *v *= c);
             }
             Node::Unary(op, a) => {
+                if matches!(op, crate::density::Unary::Squeeze) && mask.is_none() {
+                    let mut inner = *a;
+                    while let Node::Cache(next) = graph.nodes[inner as usize] {
+                        inner = next;
+                    }
+                    if matches!(graph.nodes[inner as usize], Node::Upscale { .. })
+                        && self.lattices.fill_column_all_squeezed(
+                            graph,
+                            inner,
+                            [self.x, self.z],
+                            start,
+                            out,
+                        )
+                    {
+                        return;
+                    }
+                }
                 self.eval_span(*a, start, out, mask, buffers);
                 out.iter_mut().for_each(|v| *v = op.apply(*v));
             }
