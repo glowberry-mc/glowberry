@@ -78,6 +78,7 @@ impl Game {
                 }
                 Some(InventoryTick::Brewing) => self.tick_stand(pos),
                 Some(InventoryTick::Hopper(hopper)) => self.tick_hopper(pos, hopper),
+                Some(InventoryTick::Hive) => self.tick_hive(pos),
                 Some(InventoryTick::Idle) => {}
                 None => self.world.skip_inventory_ticker(index),
             }
@@ -87,7 +88,6 @@ impl Game {
             self.look_at_the_sky();
         }
         self.tick_spawners();
-        self.tick_hives();
         self.notify_container_changes();
     }
 

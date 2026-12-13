@@ -62,7 +62,7 @@ pub trait Navigation: Sync {
     fn step_height(&self) -> f64;
 }
 
-pub type Edges = SmallVec<[(BlockPos, f32); 8]>;
+pub type Edges = SmallVec<[(BlockPos, f32); 18]>;
 pub type Destinations = SmallVec<[BlockPos; 10]>;
 
 /// The terrain view lasts for one search or route check.
@@ -249,7 +249,12 @@ impl SearchScratch {
         );
         // Melee routes end at the target block. Falling short is still useful
         // when the target is standing somewhere the mob cannot enter.
-        let reach = pursuit.then_some(u32::from(goal != Intent::Melee));
+        let reach = if mob.ty.hooks.flying && target.is_some() {
+            // A distant hive or flower can take several flights of one search radius.
+            Some(0)
+        } else {
+            pursuit.then_some(u32::from(goal != Intent::Melee))
+        };
         let (end, expanded) = self.search(terrain, mob, start, &destinations, range, reach);
         #[cfg(test)]
         {
@@ -826,14 +831,18 @@ impl Path {
         let mut node = BlockPos::from_packed(*self.nodes.get(usize::from(self.cursor))?);
         let mut point = evaluator.waypoint(terrain, mob, node);
         let width = mob.dimensions()[0];
-        let tolerance = if width > 0.75 {
+        // A flying mob has to clear the frame before turning out of a gap.
+        let tolerance = if mob.ty.hooks.flying {
+            0.2
+        } else if width > 0.75 {
             width / 2.0
         } else {
             0.75 - width / 2.0
         };
+        let vertical = if mob.ty.hooks.flying { tolerance } else { 0.5 };
         let reached = (mob.pos[0] - point[0]).abs() < tolerance
             && (mob.pos[2] - point[2]).abs() < tolerance
-            && (mob.pos[1] - point[1]).abs() < 0.5;
+            && (mob.pos[1] - point[1]).abs() < vertical;
         if reached {
             self.cursor += 1;
             self.node_timeout = 0;

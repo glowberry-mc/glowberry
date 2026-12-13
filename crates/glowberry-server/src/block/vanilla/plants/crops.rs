@@ -86,7 +86,9 @@ fn advance(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, gain: u
 
 pub(crate) fn bee_growth(level: &mut BlockWorld<'_>, pos: BlockPos) -> bool {
     let state = level.block(pos);
-    if !glowberry_data::tags::block::BEE_GROWABLES.contains(state.block().0) {
+    if state.block() == block::PITCHER_CROP.block()
+        || !glowberry_data::tags::block::BEE_GROWABLES.contains(state.block().0)
+    {
         return false;
     }
     let berries = glowberry_data::property::BERRIES;

@@ -542,17 +542,31 @@ bees competing for three places, and sting damage and poison on each
 difficulty.
 
 To compare random rolls independently of navigation, the probe holds
-a worker over fresh wheat for 240 ticks on each of 128 seeds, then holds
-a visitor at the flower on 64 seeds. The test compares the sorted growth
+a worker over fresh wheat for 240 ticks on each of 128 seeds and over
+a pitcher crop for 600 ticks on 64 seeds. Five fixed positions check
+which workers spot a poppy before they move. The probe also holds a
+visitor at the flower on 64 seeds. The test compares the sorted growth
 counts and times to gather nectar. Another 128 trials measure how long
 a bee lives after stinging. Run with the spawn probe to include
 rain, darkness, blocked entrances, smoke and harvesting.
 
+The `bee-farms` mode records an open plot, a glass box with flowers inside,
+a glass room with a single one-block opening and flowers outside, and a
+nest in a `super_birch_bees` tree. Each has three workers at fixed noon,
+with the surrounding nine chunks ticking. The replay uses the recorded
+block states, including the canopy. Each side runs four trials of 12,000
+ticks per plot. Each pair reports the total honey levels delivered and
+the number of entries, including returns without nectar. Honey resets
+after each delivery so a full hive cannot hide the next one. The replay
+compares the sorted counts for each measure across the four trials.
+
 ```sh
 work="$(mktemp -d)"
 tools/mob-probe/run.sh "$work/flight" bees
+tools/mob-probe/run.sh "$work/farms" bee-farms
 tools/spawn-probe/run.sh bee-spawns > "$work/spawns.txt"
 GLOWBERRY_BEE_TRACE="$work/flight/mobs.txt" \
+  GLOWBERRY_BEE_FARMS="$work/farms/mobs.txt" \
   GLOWBERRY_BEE_SPAWNS="$work/spawns.txt" \
   cargo test -p glowberry-server --lib mobs::bees -- --nocapture
 ```

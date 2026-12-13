@@ -1,5 +1,7 @@
-//! Bees use the two navigation words for the hive and flower instead of a
-//! ground route. Anger shares the sparse, saved grudge of the other neutral mobs.
+//! A flying worker uses the usual navigation state. Only bees with a hive
+//! or a remembered flower allocate the two packed positions.
+
+mod flight;
 
 use super::*;
 use glowberry_anvil::Difficulty;
@@ -18,7 +20,7 @@ pub(super) static BEE: MobType = MobType {
     height: 0.5,
     eye_height: 0.3_f32 as f64,
     speed: 0.3_f32 as f64,
-    navigation: &navigation::FARM_GROUND,
+    navigation: &flight::Air,
     follow_range: 16.0,
     panic_speed: 0.0,
     tempt_speed: 1.25,
@@ -80,24 +82,43 @@ pub fn set(mob: &mut Mob, mask: u8, value: bool) {
     mob.state[0] = (mob.state[0] & !mask) | if value { mask } else { 0 };
 }
 
-/// Flight and ground navigation are mutually exclusive. The two presence bits
-/// distinguish a missing position from the block at the origin.
+#[derive(Clone, Default)]
+struct Places {
+    hive: i64,
+    flower: i64,
+}
+
+fn places(mob: &mut Mob) -> &mut Places {
+    mob.data.get_or_insert_with(|| Box::<Places>::default());
+    mob.data_mut().expect("bee memory")
+}
+
 pub fn home(mob: &Mob) -> Option<BlockPos> {
-    has(mob, HOME).then(|| BlockPos::from_packed(mob.nav_replan_at))
+    let places = mob.data::<Places>()?;
+    has(mob, HOME).then(|| BlockPos::from_packed(places.hive))
 }
 
 pub fn set_home(mob: &mut Mob, pos: Option<BlockPos>) {
     set(mob, HOME, pos.is_some());
-    mob.nav_replan_at = pos.map_or(0, |p| p.packed());
+    if let Some(pos) = pos {
+        places(mob).hive = pos.packed();
+    } else if !has(mob, FLOWER) {
+        mob.data = None;
+    }
 }
 
 pub fn flower(mob: &Mob) -> Option<BlockPos> {
-    has(mob, FLOWER).then(|| BlockPos::from_packed(mob.nav_pending_target))
+    let places = mob.data::<Places>()?;
+    has(mob, FLOWER).then(|| BlockPos::from_packed(places.flower))
 }
 
 pub fn set_flower(mob: &mut Mob, pos: Option<BlockPos>) {
     set(mob, FLOWER, pos.is_some());
-    mob.nav_pending_target = pos.map_or(0, |p| p.packed());
+    if let Some(pos) = pos {
+        places(mob).flower = pos.packed();
+    } else if !has(mob, HOME) {
+        mob.data = None;
+    }
 }
 
 /// The goal timer counts hovering ticks, then time since the sting if stung.

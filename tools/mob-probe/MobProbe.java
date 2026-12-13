@@ -153,7 +153,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("bee-spawns", "bees", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "winter-data",
+            boolean live = List.of("bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "winter-data",
                 "winter-review", "villager-restock").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -173,6 +173,7 @@ public final class MobProbe {
                     case "combat" -> combat(server.overworld());
                     case "bee-spawns" -> nestSpawns(server.overworld());
                     case "bees" -> bees(server.overworld());
+                    case "bee-farms" -> beeFarms(server.overworld());
                     case "flat" -> flat(server.overworld(), args);
                     case "normal" -> normal(server.overworld(), args);
                     case "survey" -> survey(server.overworld(), args);
@@ -633,7 +634,15 @@ public final class MobProbe {
     }
 
     static void forceOrigin(ServerLevel world) throws Exception {
-        world.setChunkForced(0, 0, true);
+        forceArea(world, 0);
+    }
+
+    static void forceArea(ServerLevel world, int radius) throws Exception {
+        var chunks = new ArrayList<ChunkPos>();
+        for (int x = -radius; x <= radius; x++) for (int z = -radius; z <= radius; z++) {
+            world.setChunkForced(x, z, true);
+            chunks.add(new ChunkPos(x, z));
+        }
         var tasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
         tasks.setAccessible(true);
         var clock = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
@@ -641,7 +650,7 @@ public final class MobProbe {
         var poll = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
         poll.setAccessible(true);
         long deadline = System.nanoTime() + 90_000_000_000L;
-        while (!world.areEntitiesActuallyLoadedAndTicking(new ChunkPos(0, 0))) {
+        while (!chunks.stream().allMatch(world::areEntitiesActuallyLoadedAndTicking)) {
             tasks.invoke(world.getServer());
             clock.setInt(world.getServer(), clock.getInt(world.getServer()) + 1);
             for (int i = 0; i < 256 && (boolean)poll.invoke(world.getServer()); i++) {}
@@ -758,6 +767,26 @@ public final class MobProbe {
                 world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, PLOT).forEach(Entity::discard);
             }
         }
+        // Leave a gap before the honey to distinguish merging from taking
+        // the first free slot. Retry only when the dispenser picked honey.
+        for (int slot : new int[]{1, 2}) for (int count : new int[]{1, 15, 16}) {
+            for (int attempt = 0; ; attempt++) {
+                if (attempt == 32) throw new IllegalStateException("No glass bottle selected");
+                world.setBlockAndUpdate(h.west(), Blocks.AIR.defaultBlockState());
+                server.getCommands().performPrefixedCommand(source, "setblock 8 81 4 beehive[honey_level=5]");
+                server.getCommands().performPrefixedCommand(source, "setblock 7 81 4 dispenser[facing=east]{Items:["
+                    + "{Slot:0b,id:'minecraft:glass_bottle',count:64},{Slot:" + slot + "b,id:'minecraft:honey_bottle',count:" + count + "}]}");
+                world.setBlockAndUpdate(h.west(2), Blocks.REDSTONE_BLOCK.defaultBlockState());
+                for (int tick = 0; tick < 5; tick++) world.tick(() -> true);
+                world.setBlockAndUpdate(h.west(2), Blocks.AIR.defaultBlockState());
+                var items = (net.minecraft.world.Container) world.getBlockEntity(h.west());
+                if (items.getItem(0).getCount() == 63) {
+                    dump.printf("bottles %d %d %d %d%n", slot, count, items.getItem(1).getCount(), items.getItem(2).getCount());
+                    break;
+                }
+            }
+        }
+        world.setBlockAndUpdate(h.west(), Blocks.AIR.defaultBlockState());
         world.setBlockAndUpdate(new BlockPos(8, 79, 8), Blocks.DIRT.defaultBlockState());
         for (int seed = 0; seed < 64; ++seed) {
             server.getCommands().performPrefixedCommand(source, "fill 4 80 4 12 103 12 air");
@@ -772,6 +801,89 @@ public final class MobProbe {
                     dump.printf(" %d %d", bee.getIntOr("ticks_in_hive", -1), bee.getIntOr("min_ticks_in_hive", -1));
                 }
                 dump.println();
+            }
+        }
+    }
+
+    // Record the actual blocks once so that even the tree canopy is identical
+    // on replay. Each worker starts five ticks behind the next.
+    static void beeFarms(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        var rules = world.getGameRules();
+        rules.set(GameRules.SPAWN_MOBS, false, server);
+        rules.set(GameRules.RANDOM_TICK_SPEED, 0, server);
+        rules.set(GameRules.ADVANCE_WEATHER, false, server);
+        rules.set(GameRules.ADVANCE_TIME, false, server);
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        java.util.function.Consumer<String> run = command -> server.getCommands().performPrefixedCommand(source, command);
+        run.accept("time set noon");
+        forceArea(world, 1);
+        var area = new net.minecraft.world.phys.AABB(-40, -64, -40, 56, 320, 56);
+        for (String farm : List.of("open", "box", "hole", "tree")) {
+            for (int y = 78; y <= 110; y++) run.accept("fill -8 " + y + " -8 23 " + y + " 23 air");
+            run.accept("fill -8 79 -8 23 79 23 grass_block");
+            int[][] flowers = switch (farm) {
+                case "open" -> new int[][] {{5,8}, {11,8}, {8,10}};
+                case "box" -> {
+                    run.accept("fill -8 78 -8 23 78 23 dirt");
+                    run.accept("fill -8 79 -8 23 79 23 air");
+                    run.accept("fill 2 79 2 14 85 14 glass hollow");
+                    run.accept("fill 3 79 3 13 79 13 grass_block");
+                    yield new int[][] {{5,10}, {11,10}, {8,12}};
+                }
+                case "hole" -> {
+                    run.accept("fill 5 79 1 11 84 7 glass hollow");
+                    run.accept("setblock 8 81 7 air");
+                    yield new int[][] {{6,10}, {10,10}, {8,11}};
+                }
+                case "tree" -> {
+                    run.accept("setblock 8 79 8 dirt");
+                    world.getRandom().setSeed(1);
+                    run.accept("place feature minecraft:super_birch_bees 8 80 8");
+                    yield new int[][] {{3,3}, {13,3}, {3,13}, {13,13}, {8,2}, {8,14}, {2,8}, {14,8}};
+                }
+                default -> throw new IllegalArgumentException(farm);
+            };
+            if (!farm.equals("tree")) {
+                run.accept("setblock 8 80 " + (farm.equals("hole") ? 3 : 4) + " beehive[facing=south]");
+            }
+            for (var p : flowers) run.accept("setblock " + p[0] + " 80 " + p[1] + " poppy keep");
+            BlockPos hive = null;
+            dump.println("plot " + farm);
+            for (var at : BlockPos.betweenClosed(-8, 78, -8, 23, 110, 23)) {
+                var state = world.getBlockState(at);
+                if (state.isAir()) continue;
+                if (state.is(Blocks.BEE_NEST) || state.is(Blocks.BEEHIVE)) hive = at.immutable();
+                dump.printf("block %d %d %d %d%n", at.getX(), at.getY(), at.getZ(),
+                    net.minecraft.world.level.block.Block.getId(state));
+            }
+            if (hive == null) throw new IllegalStateException("Missing hive in " + farm);
+            var hiveState = world.getBlockState(hive);
+            for (int trial = 0; trial < 4; trial++) {
+                world.getEntitiesOfClass(Mob.class, area).forEach(Entity::discard);
+                // Clear the previous trial's flower memory along with its workers.
+                world.setBlock(hive, Blocks.AIR.defaultBlockState(), 2);
+                world.setBlock(hive, hiveState, 2);
+                run.accept("data merge block " + hive.getX() + " " + hive.getY() + " " + hive.getZ()
+                    + " {bees:[{entity_data:{id:'minecraft:bee'},ticks_in_hive:590,min_ticks_in_hive:600},"
+                    + "{entity_data:{id:'minecraft:bee'},ticks_in_hive:595,min_ticks_in_hive:600},"
+                    + "{entity_data:{id:'minecraft:bee'},ticks_in_hive:600,min_ticks_in_hive:600}]}");
+                int deliveries = 0, returns = 0;
+                for (int tick = 1; tick <= 12000; tick++) {
+                    world.tick(() -> true);
+                    var state = world.getBlockState(hive);
+                    int honey = state.getValue(BlockStateProperties.LEVEL_HONEY);
+                    if (honey > 0) {
+                        deliveries += honey;
+                        world.setBlock(hive, state.setValue(BlockStateProperties.LEVEL_HONEY, 0), 2);
+                    }
+                    var bees = world.getBlockEntity(hive).saveWithoutMetadata(world.registryAccess()).getListOrEmpty("bees");
+                    for (int i = 0; i < bees.size(); i++) {
+                        if (bees.getCompoundOrEmpty(i).getIntOr("ticks_in_hive", -1) == 1) returns++;
+                    }
+                }
+                dump.printf("farm %s %d %d %d%n", farm, trial, deliveries, returns);
+                dump.flush();
             }
         }
     }
@@ -844,27 +956,51 @@ public final class MobProbe {
             attacker.discard();
         }
         var crop = new BlockPos(8,80,8);
-        for (int seed = 0; seed < 128; seed++) {
-            var worker = EntityTypes.BEE.create(world, EntitySpawnReason.COMMAND);
-            var tag = new CompoundTag();
-            tag.putBoolean("HasNectar",true);
-            tag.putIntArray("hive_pos",new int[]{8,81,4});
-            worker.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), tag));
-            placeMob(world, worker, 8.5, 81, 8.5);
-            worker.getRandom().setSeed(seed);
-            int count = 0;
-            for (int tick = 1; tick <= 240; tick++) {
-                worker.setPos(8.5,81,8.5);
+        // The growables tag also contains pitcher crops. Measure them separately.
+        for (var plant : List.of(Blocks.WHEAT, Blocks.PITCHER_CROP)) {
+            boolean wheat = plant == Blocks.WHEAT;
+            for (int seed = 0; seed < (wheat ? 128 : 64); seed++) {
+                world.setBlockAndUpdate(crop, plant.defaultBlockState());
+                var worker = EntityTypes.BEE.create(world, EntitySpawnReason.COMMAND);
+                var tag = new CompoundTag();
+                tag.putBoolean("HasNectar", true);
+                tag.putIntArray("hive_pos", new int[]{8,81,4});
+                worker.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), tag));
+                placeMob(world, worker, 8.5, 81, 8.5);
+                worker.getRandom().setSeed(seed);
+                int count = 0;
+                for (int tick = 1; tick <= (wheat ? 240 : 600); tick++) {
+                    worker.setPos(8.5, 81, 8.5);
+                    worker.setDeltaMovement(Vec3.ZERO);
+                    world.tickNonPassenger(worker);
+                    var state = world.getBlockState(crop);
+                    if (wheat && state != plant.defaultBlockState()) {
+                        dump.printf("crop %d %d %d%n", seed, tick, state.getValue(BlockStateProperties.AGE_7));
+                        count++;
+                        world.setBlockAndUpdate(crop, plant.defaultBlockState());
+                    }
+                }
+                if (wheat) {
+                    dump.printf("visits %d %d %d%n", seed, count, saveMob(world, worker).getIntOr("CropsGrownSincePollination", 0));
+                } else {
+                    dump.printf("pitcher %d %d%n", seed, world.getBlockState(crop).getValue(BlockStateProperties.AGE_4));
+                }
+                worker.discard();
+            }
+        }
+        // Hold the worker still to measure flower discovery separately from flight.
+        for (int[] offset : new int[][] {{5,5,5}, {0,5,5}, {6,0,0}, {0,6,0}, {0,0,6}}) {
+            double x = 8.5 - offset[0], y = 80.25 + offset[1], z = 9.5 - offset[2];
+            var worker = placeMob(world, EntityTypes.BEE.create(world, EntitySpawnReason.COMMAND), x, y, z);
+            worker.getRandom().setSeed(42);
+            boolean found = false;
+            for (int t = 0; t < 200 && !found; t++) {
+                worker.setPos(x, y, z);
                 worker.setDeltaMovement(Vec3.ZERO);
                 world.tickNonPassenger(worker);
-                var state = world.getBlockState(crop);
-                if (state != Blocks.WHEAT.defaultBlockState()) {
-                    dump.printf("crop %d %d %d%n", seed,tick,state.getValue(BlockStateProperties.AGE_7));
-                    count++;
-                    world.setBlockAndUpdate(crop, Blocks.WHEAT.defaultBlockState());
-                }
+                found = saveMob(world, worker).contains("flower_pos");
             }
-            dump.printf("visits %d %d %d%n",seed,count,saveMob(world,worker).getIntOr("CropsGrownSincePollination",0));
+            dump.printf("find %d %d %d %b%n", offset[0], offset[1], offset[2], found);
             worker.discard();
         }
         // Start on the flower to compare hover durations without aligning path choices.
