@@ -26,6 +26,7 @@
 //! With `--zombie` it checks pursuit, melee, experience and daylight burning.
 //! With `--creeper` it checks swelling, blast damage, the crater and defusing.
 //! With `--skeleton` it takes an arrow hit and kills a skeleton with a bow.
+//! With `--workstations` it cuts stone, upgrades a sword, trims armour and patterns a banner.
 //! With `--enchant` it checks enchanting, anvil repair, effects and mining speed.
 //! With `--redstone` it checks a lever circuit, a repeater clock, a sticky
 //! piston and TNT set off by a button.
@@ -85,6 +86,7 @@ mod strider;
 mod suffocate;
 mod villager;
 mod villager_breed;
+mod workstations;
 mod zombie;
 
 static TICKS: AtomicU32 = AtomicU32::new(0);
@@ -136,6 +138,7 @@ async fn main() -> AppExit {
             "--zombie" => state.zombie = true,
             "--creeper" => state.creeper = true,
             "--skeleton" => state.skeleton = true,
+            "--workstations" => state.workstations = Some(Default::default()),
             "--enchant" => state.enchant = true,
             "--sleep" => state.sleep = true,
             "--nether" => state.nether = true,
@@ -202,6 +205,7 @@ pub struct State {
     zombie: bool,
     creeper: bool,
     skeleton: bool,
+    workstations: Option<workstations::Stairs>,
     enchant: bool,
     enchant_wire: enchant::Wire,
     sleep: bool,
@@ -365,6 +369,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.craft {
         return craft(bot, event).await;
+    }
+    if let Some(stairs) = state.workstations {
+        return workstations::handle(bot, event, stairs).await;
     }
     if state.enchant {
         return enchant::handle(bot, event, state.enchant_wire).await;

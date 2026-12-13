@@ -99,7 +99,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
             error!("run generation benchmarks with the stock server");
             return ExitCode::FAILURE;
         }
-        if let Err(message) = content::open(eula, None, None) {
+        if let Err(message) = content::open(eula, None, None, None) {
             error!("{message}");
             return ExitCode::FAILURE;
         }
@@ -154,11 +154,11 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
             "Experimental End enabled until terrain generation lands. Saved void chunks will stay void."
         );
     }
-    if let Err(message) = content::open(eula, None, linked.as_ref()) {
-        error!("{message}");
-        return ExitCode::FAILURE;
-    }
     if pregen {
+        if let Err(message) = content::open(eula, None, linked.as_ref(), None) {
+            error!("{message}");
+            return ExitCode::FAILURE;
+        }
         return match world::pregen::run(&config, std::env::args().skip(2)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
@@ -195,7 +195,12 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     };
 
     // Refuse an unusable world before initialising a guest or accepting logins.
-    let world = match world::World::open(&shared.config) {
+    let world = match world::World::open_with_content(
+        &shared.config,
+        entity::mob::MobRegistry::vanilla(),
+        std::path::Path::new(packs::MODS_DIR),
+        |recipes| content::open(eula, None, linked.as_ref(), recipes),
+    ) {
         Ok(world) => world,
         Err(message) => {
             error!("{message}");

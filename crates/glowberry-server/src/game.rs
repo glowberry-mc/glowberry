@@ -1050,7 +1050,7 @@ impl Game {
         }
     }
 
-    fn enchant_item(&mut self, index: usize, id: i32, button: i32) {
+    fn workstation_button(&mut self, index: usize, id: i32, button: i32) {
         let player = &mut self.players[index];
         let Some(container) = &mut player.open_container else {
             return;
@@ -1062,24 +1062,26 @@ impl Game {
         {
             return;
         }
-        let Some(pos) = container.enchant(
+        let enchanted_at = container.enchant(
             button as usize,
             &mut player.enchantment_seed,
             &mut player.experience,
             player.game_mode == GameMode::Creative,
             |pos| self.world.block(pos),
             &mut self.rng,
-        ) else {
+        );
+        if enchanted_at.is_none() && !container.select_result(button) {
             return;
-        };
+        }
         let mut send = Player::sink(&player.out);
         container.send_changes(&player.inventory, &self.world, &mut send);
-        container.update_enchanting(
+        container.update_workstation(
             player.enchantment_seed,
             |pos| self.world.block(pos),
             false,
             &mut send,
         );
+        let Some(pos) = enchanted_at else { return };
         drop(send);
         player.send(&player.experience.packet());
         let pitch = 0.9 + self.rng.next_f32() * 0.1;
@@ -1106,7 +1108,7 @@ impl Game {
         }
         let mut send = Player::sink(&player.out);
         container.send_changes(&player.inventory, &self.world, &mut send);
-        container.update_enchanting(
+        container.update_workstation(
             player.enchantment_seed,
             |pos| self.world.block(pos),
             false,
@@ -1116,6 +1118,16 @@ impl Game {
 
     fn finish_workstation(&mut self, index: usize, used: WorkstationUse) {
         let (pos, event) = match used {
+            WorkstationUse::Sound { sound, pos } => {
+                self.entity_sound_from(
+                    sound,
+                    [pos.x, pos.y, pos.z].map(|axis| f64::from(axis) + 0.5),
+                    1.0,
+                    1.0,
+                    4,
+                );
+                return;
+            }
             WorkstationUse::Anvil { price, pos } => {
                 let player = &mut self.players[index];
                 if price != 0 {
@@ -1438,6 +1450,13 @@ impl Game {
         }
     }
 
+    /// Return transient slots before the last save of a session.
+    fn return_menu_items(&mut self, index: usize) {
+        self.close_open_container(index, false);
+        self.players[index].inventory.close();
+        self.throw_from_inventory(index);
+    }
+
     /// Removes a player. With a reason, they are kicked with that message.
     fn leave(&mut self, conn: ConnId, kick_reason: Option<&str>) {
         let Some(index) = self.locate(conn) else {
@@ -1445,9 +1464,7 @@ impl Game {
         };
         let was_sleeping = self.wake_without_progress(index);
         // The cursor, open container and crafting grid go back in, or on the floor.
-        self.close_open_container(index, false);
-        self.players[index].inventory.close();
-        self.throw_from_inventory(index);
+        self.return_menu_items(index);
         let mut player = self.remove_player(index, was_sleeping);
         if let Some(reason) = kick_reason {
             player.send(&play::Disconnect(&Text::plain(reason.to_owned())));
@@ -1730,7 +1747,7 @@ impl Game {
                 container_id,
                 button,
             } => {
-                self.enchant_item(index, container_id, button);
+                self.workstation_button(index, container_id, button);
             }
             play::Serverbound::ContainerClick(click) => {
                 let trader_ok = self.trader_in_reach(index);
@@ -1760,7 +1777,7 @@ impl Game {
                             &mut Player::sink(&player.out),
                         );
                         if handled {
-                            container.update_enchanting(
+                            container.update_workstation(
                                 player.enchantment_seed,
                                 |pos| self.world.block(pos),
                                 false,
@@ -2654,6 +2671,7 @@ fn is_placement_attempt(item: &ItemStack) -> bool {
 
 #[cfg(test)]
 mod tests {
+    mod workstations;
     use super::*;
     use crate::net::{OutboundReceiver, play_channel};
     use entity_chunks::tests::{TestWorld, open_game};

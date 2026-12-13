@@ -315,7 +315,7 @@ Mods depend on `glowberry-mod-api` and nothing else of ours. It holds `Mod`, `Re
 
 Vanilla loads its data pack and the world's `datapacks/` at startup. Glowberry bakes vanilla's pack, and the content of compiled mods, into the content cache's images at first run: the 30 MB of JSON becomes file pages that are resident only where touched. Facts stay in rodata.
 
-Packs in `mods/` and in the world's `datapacks/`, as directories or `.zip` files, will form an overlay on the baked tables. Startup discovery may allocate temporary paths and lists. A packless server retains no pack entries or overlay heap, and discovery leaves the baked resource hashes untouched.
+Packs in `mods/` and in the world's `datapacks/`, as directories or `.zip` files, can supply stonecutting and smithing recipes. Glowberry reads the enabled packs under the world lock and bakes these recipes over the compiled data at startup. The recipe paths and contents contribute to the image key. Recipes can use items, tags and trim patterns known to the build. Stonecutting and transform results accept an item and count. Transforms carry the base stack’s components across. Explicit result component patches are unsupported and stop the bake with the recipe id. Startup discovery may allocate temporary paths and lists. A packless server retains no pack entries or overlay heap, and discovery leaves the baked resource hashes untouched.
 
 **Order.** Baked vanilla and compiled mods go first, followed by packs in `mods/` by file name. These apply to every world and stay out of `level.dat` (ids `mods/<name>`). The world's packs (ids `file/<name>`, as vanilla) follow in the order of `Data.DataPacks.Enabled`, with newly found packs appended in Java's UTF-16 id order. `Disabled` is honoured. After missing packs are resolved, startup requires vanilla at the bottom of the effective selection. If the selection is empty, vanilla's fallback applies and an explicit disable stays in `level.dat`. An explicitly enabled ZIP the server cannot inspect stops startup before the lists can be rewritten.
 
@@ -333,6 +333,7 @@ Discovery rejects symbolic links in directory packs. The ZIP reader supports sto
 | Worldgen or dimension tags, and edits to vanilla block or fluid tags | Startup error while generation still uses baked tag data |
 | A world whose `enabled_features` is more than `minecraft:vanilla` | Startup error |
 | A filter that might hide world generation resources | Startup error. Broad patterns are treated conservatively |
+| `minecraft:stonecutting`, `minecraft:smithing_transform` and `minecraft:smithing_trim` under `data/<namespace>/recipe/` | Baked in pack order at startup. Later definitions of an id take priority |
 | Other changes to vanilla resources that Glowberry cannot apply yet | Warning per file, or once for an unsupported filter section |
 | New resources of a kind Glowberry doesn't load yet (functions, advancements, predicates) | One line per pack with counts per kind |
 | Pre-1.21 directory names such as `recipes/` or `tags/blocks/` | One line per pack. Vanilla skips these directories too |

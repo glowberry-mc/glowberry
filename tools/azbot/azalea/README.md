@@ -23,3 +23,5 @@ again.
   steps in relative entity movement packets.
 - `0007-remove-socks5-proxy-support.patch` removes the unused SOCKS5 path and
   its GPL-licensed dependency.
+- `0008-read-workstation-components.patch` reads armour trim materials, trim
+  patterns and banner patterns as registry holders.

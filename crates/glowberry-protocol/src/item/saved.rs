@@ -12,7 +12,7 @@ use glowberry_data::{ItemId, StaticRegistry, SyncedRegistry};
 use super::{
     BlockStateProperty, Component, ComponentPatch, ComponentType, ComponentValue, CompoundData,
     Enchantment, EntityData, ItemStack,
-    persistent::{DYE_COLOURS, EQUIPMENT_SLOTS, USE_ANIMATIONS, component_value, transient},
+    persistent::{EQUIPMENT_SLOTS, USE_ANIMATIONS, component_value, transient},
     registry_entries,
 };
 use crate::{
@@ -192,6 +192,25 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
         }
         "dyed_color" => Component::Other(ComponentValue::Int(tag.as_int()?)),
         "map_id" => Component::Other(ComponentValue::VarInt(tag.as_int()?)),
+        "trim" => {
+            let trim = tag.as_compound()?;
+            let material = registry_id("minecraft:trim_material", trim.str("material")?)?;
+            let pattern = registry_id("minecraft:trim_pattern", trim.str("pattern")?)?;
+            Component::Other(ComponentValue::Record(
+                [
+                    ComponentValue::VarInt(material + 1),
+                    ComponentValue::VarInt(pattern + 1),
+                ]
+                .into(),
+            ))
+        }
+        "provides_trim_material" => Component::Other(ComponentValue::VarInt(
+            registry_id("minecraft:trim_material", tag.as_str()?)? + 1,
+        )),
+        "provides_banner_patterns" => {
+            Component::Other(registry_selection(tag, "minecraft:banner_pattern")?)
+        }
+        "dye" => Component::Other(ComponentValue::VarInt(super::dye_id(tag.as_str()?)?)),
         "banner_patterns" => Component::Other(banner_patterns(tag.as_list()?)?),
         "potion_contents" => Component::Other(potion(tag.as_compound()?)?),
         "consumable" => Component::Other(consumable(tag.as_compound()?)?),
@@ -220,9 +239,7 @@ fn banner_patterns(layers: &[Tag]) -> Option<ComponentValue> {
             .iter()
             .map(|layer| {
                 let layer = layer.as_compound()?;
-                let colour = DYE_COLOURS
-                    .iter()
-                    .position(|&colour| Some(colour) == layer.str("color"))?;
+                let colour = super::dye_id(layer.str("color")?)?;
                 let pattern = layer.get("pattern")?;
                 let pattern = if let Some(name) = pattern.as_str() {
                     V::VarInt(registry_id("minecraft:banner_pattern", name)? + 1)
@@ -242,7 +259,7 @@ fn banner_patterns(layers: &[Tag]) -> Option<ComponentValue> {
                         .into(),
                     )
                 };
-                Some(V::Record([pattern, V::VarInt(colour as i32)].into()))
+                Some(V::Record([pattern, V::VarInt(colour)].into()))
             })
             .collect::<Option<_>>()?,
     ))

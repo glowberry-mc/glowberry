@@ -277,15 +277,13 @@ impl Clientbound for ContainerClose {
 }
 
 /// `update_recipes`: property sets and stonecutter recipes sent on join.
-/// Sent empty so the client initialises its recipe state cleanly.
 pub struct UpdateRecipes;
 
 impl Clientbound for UpdateRecipes {
     const ID: i32 = clientbound::UPDATE_RECIPES;
 
     fn write(&self, out: &mut BytesMut) {
-        out.put_varint(0); // item sets
-        out.put_varint(0); // stonecutter recipes
+        out.extend_from_slice(glowberry_data::recipes::workstation_update());
     }
 }
 

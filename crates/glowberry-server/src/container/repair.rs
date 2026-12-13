@@ -303,7 +303,7 @@ pub(super) fn grind(first: &ItemStack, second: &ItemStack) -> ItemStack {
     with_integer(&stack, "minecraft:repair_cost", repair_cost)
 }
 
-pub(super) fn grind_xp(stacks: &[ItemStack; 2]) -> i32 {
+pub(super) fn grind_xp(stacks: &[ItemStack]) -> i32 {
     stacks
         .iter()
         .flat_map(|stack| enchantments::list(stack, book(stack)))

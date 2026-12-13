@@ -1,0 +1,39 @@
+diff --git a/azalea-registry/src/item/components/mod.rs b/azalea-registry/src/item/components/mod.rs
+index f39345c..a07d2c8 100644
+--- a/azalea-registry/src/item/components/mod.rs
++++ b/azalea-registry/src/item/components/mod.rs
+@@ -642,4 +642,11 @@ pub struct WrittenBookContent {
+ pub struct Trim {
+-    pub material: TrimMaterial,
+-    pub pattern: TrimPattern,
++    pub material: Holder<TrimMaterial, DirectTrimMaterial>,
++    pub pattern: Holder<TrimPattern, DirectTrimPattern>,
++}
++
++#[derive(AzBuf, Clone, Debug, PartialEq, Codec)]
++pub struct DirectTrimPattern {
++    pub asset_id: Identifier,
++    pub description: FormattedText,
++    pub decal: bool,
+ }
+@@ -752,6 +759,10 @@ pub struct NoteBlockSound {
+ pub struct BannerPatternLayer {
+-    #[var]
+-    pub pattern: i32,
+-    #[var]
+-    pub color: i32,
++    pub pattern: Holder<BannerPatternKind, DirectBannerPattern>,
++    pub color: DyeColor,
++}
++
++#[derive(AzBuf, Clone, Debug, PartialEq, Codec)]
++pub struct DirectBannerPattern {
++    pub asset_id: Identifier,
++    pub translation_key: String,
+ }
+@@ -1326,4 +1337,3 @@ pub struct ProvidesTrimMaterial {
+ pub struct DirectTrimMaterial {
+-    #[codec(flatten)]
+-    pub assets: MaterialAssetGroup,
++    pub palette_id: Identifier,
+     pub description: FormattedText,

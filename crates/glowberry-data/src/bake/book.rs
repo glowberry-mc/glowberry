@@ -41,7 +41,7 @@ pub fn varint(out: &mut Vec<u8>, value: u32) {
     }
 }
 
-fn string(out: &mut Vec<u8>, value: &str) {
+pub(super) fn string(out: &mut Vec<u8>, value: &str) {
     varint(out, value.len() as u32);
     out.extend_from_slice(value.as_bytes());
 }
@@ -107,7 +107,7 @@ impl Ids<'_> {
         self.patch(out, components);
     }
 
-    fn result_display(&self, out: &mut Vec<u8>, result: &Value) {
+    pub(super) fn result_display(&self, out: &mut Vec<u8>, result: &Value) {
         let (item, count) = match result {
             Value::String(s) => (s.as_str(), 1),
             _ => (
@@ -447,9 +447,7 @@ pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Option<Recipe> {
             recipe.group.clear();
             recipe.pattern = [template, base, addition]
                 .into_iter()
-                .filter(|v| !v.is_null())
-                .cloned()
-                .map(Some)
+                .map(|v| (!v.is_null()).then(|| v.clone()))
                 .collect();
             recipe.displays.push(out);
         }
