@@ -87,3 +87,40 @@ The [support probe](../block-support-probe/README.md) checks what happens
 when the fruit or support goes. The ordinary Rust tests also run a planted
 chunk with random tick speed zero and then positive, and check the light
 around a vine before and after picking its berries.
+
+## Trees, mushrooms and fungi
+
+Record the plots in a fresh directory. The replay skips them when
+`GLOWBERRY_TREE_TRACE` is unset.
+
+```sh
+work="$(mktemp -d)"
+tools/farm-probe/run.sh "$work" trees
+GLOWBERRY_TREE_TRACE="$work/trees.txt" cargo test -p glowberry-server matches_vanilla_tree_trace
+```
+
+Each `roll` line gives the plant, soil and overhead state ids, light at the
+plant and above it, support, and whether the plant accepts bone meal. The
+remaining fields give the trial count, successful bone meal rolls, random
+ticks that changed the plant and the resulting state. Each plot samples
+65,536 trials. The replay allows five standard errors for the difference
+between the two proportions. A successful roll can still fail to place a
+tree. The probe checks placement separately.
+
+For `grow`, the probe gives vanilla a seeded worldgen random source on
+the successful bone meal path. Each line gives the seed, soil, layout and
+initial cells. The plot starts with a 25 by 25 layer of soil one block
+below the plant, with air elsewhere. Each cell is `x,y,z,state` relative
+to the clicked plant. After `|` come all changed cells, including roots,
+soil, leaves with their distances, vines and any water left behind. The
+replay compares every block state. The square layouts vary the clicked
+corner and mix stages. The crowded and forked layouts give several
+possible squares. The blocked layouts check the whole plot after a failed
+attempt, or the stem and hat where a fungus grows around an obstruction.
+
+Small mushrooms get separate `spread` lines. Each gives the plant and soil
+state ids, the number of extra mushrooms to the east, the light and the
+trial count. Each seed from zero gets one random tick on a fresh plot.
+Only ticks that spread are listed, as `seed,x,z`. The replay requires the
+same new mushroom on the same tick, including the cut-off between light
+12 and 13 and the limit of five mushrooms in the neighbourhood.

@@ -90,7 +90,7 @@ impl Tree {
         if let Some(roots) = &self.roots {
             trunk_origin[1] += roots.offset.sample(random);
         }
-        if origin[1] < -63 || trunk_origin[1] + height + 1 > 320 {
+        if origin[1] <= level.bounds().min_y || trunk_origin[1] + height > level.bounds().max_y {
             return false;
         }
         let free = self.free_height(level, trunk_origin, height);
@@ -382,8 +382,10 @@ impl<'a, L: FeatureWorld> Growth<'a, L> {
         let [lx, ly, lz] = shape.low;
         let [sx, sy, sz] = shape.size;
         let visit = |this: &mut Self, a: [i32; 3], b: [i32; 3], dir: Direction| {
-            this.refresh_edge(a, dir);
-            this.refresh_edge(b, dir.opposite());
+            if !this.level.tree_edge(a, b, dir) {
+                this.refresh_edge(a, dir);
+                this.refresh_edge(b, dir.opposite());
+            }
         };
         for dx in 0..sx {
             for dy in 0..sy {

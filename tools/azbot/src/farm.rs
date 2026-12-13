@@ -12,22 +12,29 @@ use azalea::{
 
 use super::buckets::{select, wait_for, wait_for_spawn};
 
-pub(super) async fn handle(bot: Client, event: Event, growth: bool) -> eyre::Result<()> {
-    let mode = if growth { "growth" } else { "farm" };
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Mode {
+    Farm,
+    Growth,
+    Trees,
+}
+
+pub(super) async fn handle(bot: Client, event: Event, mode: Mode) -> eyre::Result<()> {
     match event {
-        Event::Init => match if growth {
-            grow(&bot).await
-        } else {
-            farm(&bot).await
-        } {
-            Ok(()) => std::process::exit(0),
-            Err(error) => {
-                eprintln!("[{}] {mode} test failed: {error}", bot.username());
+        Event::Init => {
+            let result = match mode {
+                Mode::Farm => farm(&bot).await,
+                Mode::Growth => grow(&bot).await,
+                Mode::Trees => trees(&bot).await,
+            };
+            if let Err(error) = result {
+                eprintln!("[{}] {mode:?} test failed: {error}", bot.username());
                 std::process::exit(1);
             }
-        },
+            std::process::exit(0)
+        }
         Event::Death(_) | Event::Disconnect(_) | Event::ConnectionFailed(_) => {
-            eprintln!("[{}] {mode} test failed: {event:?}", bot.username());
+            eprintln!("[{}] {mode:?} test failed: {event:?}", bot.username());
             std::process::exit(1);
         }
         _ => Ok(()),
@@ -331,5 +338,90 @@ async fn grow(bot: &Client) -> eyre::Result<()> {
         bot.username(),
         count_item(bot, sweet)?
     );
+    Ok(())
+}
+
+async fn trees(bot: &Client) -> eyre::Result<()> {
+    use BlockKind::{
+        CrimsonFungus, CrimsonStem, NetherWartBlock, OakLeaves, OakLog, OakSapling, SpruceLeaves,
+        SpruceLog, SpruceSapling,
+    };
+
+    wait_for_spawn(bot).await?;
+    let world = bot.world()?;
+    let kind = |pos| world.read().get_block_state(pos).map(BlockKind::from);
+    let mut sequence = 1..;
+    let mut use_on = |pos| click(bot, pos, Direction::Up, sequence.next().unwrap());
+    let meal = "minecraft:bone_meal";
+    bot.write_command_packet("gamerule random_tick_speed 0");
+    bot.write_command_packet("give @s bone_meal 64");
+    for (x, item, plant, trunk, crown, width) in [
+        (
+            42,
+            "minecraft:oak_sapling",
+            OakSapling,
+            OakLog,
+            OakLeaves,
+            1,
+        ),
+        (
+            58,
+            "minecraft:spruce_sapling",
+            SpruceSapling,
+            SpruceLog,
+            SpruceLeaves,
+            2,
+        ),
+        (
+            74,
+            "minecraft:crimson_fungus",
+            CrimsonFungus,
+            CrimsonStem,
+            NetherWartBlock,
+            1,
+        ),
+    ] {
+        let at = |dx, dy, dz| BlockPos::new(x + dx, -60 + dy, 40 + dz);
+        let bases = || (0..width).flat_map(|dx| (0..width).map(move |dz| at(dx, 0, dz)));
+        bot.write_command_packet(&format!("tp @s {}.5 -60 40.5", x - 2));
+        wait_for(bot, "Tree plot did not load", || {
+            Ok(bot.position()?.x >= (x - 2) as f64 && kind(at(0, -1, 0)).is_some())
+        })
+        .await?;
+        if plant == CrimsonFungus {
+            bot.write_command_packet(&format!("setblock {x} -61 40 crimson_nylium"));
+        }
+        bot.write_command_packet(&format!("give @s {item} {}", width * width));
+        select(bot, item).await?;
+        for base in bases() {
+            use_on(BlockPos::new(base.x, base.y - 1, base.z));
+        }
+        wait_for(bot, &format!("Could not plant {item}"), || {
+            Ok(bases().all(|p| kind(p) == Some(plant)) && count_item(bot, item)? == 0)
+        })
+        .await?;
+        select(bot, meal).await?;
+        let mut used = 0;
+        while kind(at(0, 0, 0)) == Some(plant) {
+            let before = count_item(bot, meal)?;
+            eyre::ensure!(before > 0, "Ran out of bone meal growing {item}");
+            use_on(at(0, 0, 0));
+            wait_for(bot, "Bone meal was not consumed", || {
+                Ok(count_item(bot, meal)? == before - 1)
+            })
+            .await?;
+            used += 1;
+            bot.wait_ticks(2).await;
+        }
+        wait_for(bot, &format!("Missing trunk or crown for {item}"), || {
+            Ok(bases().all(|p| kind(p) == Some(trunk))
+                && (1..=35).any(|dy| (-2..=2).any(|dx| kind(at(dx, dy, 0)) == Some(crown))))
+        })
+        .await?;
+        println!(
+            "[{}] {width}x{width} {trunk:?} with {crown:?} after {used} bone meal",
+            bot.username()
+        );
+    }
     Ok(())
 }

@@ -50,6 +50,11 @@ pub struct Placed {
 }
 
 impl Worldgen {
+    /// A configured feature without the placement filters used by decoration.
+    pub fn configured_feature(&self, id: &str) -> Feature {
+        Feature::parse(&Value::String(id.to_owned()), &self.registries())
+    }
+
     /// Loads named placed features used by structure pools.
     pub fn structure_features<'a>(
         &self,
@@ -275,10 +280,7 @@ impl Feature {
             "minecraft:projected_random_patchy_square" => {
                 Self::PatchySquare(Box::new(PatchySquare::parse(json, registries)))
             }
-            "minecraft:huge_fungus" => HugeFungus::parse(json).map_or_else(
-                || Self::Unsupported("minecraft:huge_fungus".into()),
-                |fungus| Self::HugeFungus(Box::new(fungus)),
-            ),
+            "minecraft:huge_fungus" => Self::HugeFungus(Box::new(HugeFungus::parse(json))),
             other => Self::Unsupported(other.into()),
         }
     }

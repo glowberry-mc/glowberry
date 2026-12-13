@@ -210,6 +210,71 @@ fn bone_meal_respects_the_age_range_of_a_registered_crop() {
 }
 
 #[test]
+fn dark_oak_needs_four_saplings_and_leaves_the_square_intact_when_blocked() {
+    use glowberry_data::property::STAGE;
+
+    let (_dir, mut game) = farm();
+    let meal = ItemStack::new(ItemId::from_name("bone_meal").unwrap(), 1, None);
+    let square = [(15, 15), (16, 15), (15, 16), (16, 16)].map(|(x, z)| BlockPos::new(x, 80, z));
+    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let sapling = block::DARK_OAK_SAPLING;
+    let target = square[3];
+    let ceiling = BlockPos::new(target.x, target.y + 2, target.z);
+    for pos in square {
+        level.set_block(BlockPos::new(pos.x, 79, pos.z), block::DIRT, flags::DEFAULT);
+    }
+    level.set_block(target, sapling.with(STAGE, 1).unwrap(), flags::DEFAULT);
+    assert_ne!(click(&mut level, target, &meal), UseResult::Consumed);
+    for &pos in &square[..3] {
+        level.set_block(pos, sapling, flags::DEFAULT);
+    }
+    level.set_block(ceiling, block::STONE, flags::DEFAULT);
+    let before = level.world().unwrap().block_revision();
+    for _ in 0..16 {
+        assert_eq!(click(&mut level, target, &meal), UseResult::Consumed);
+    }
+    assert_eq!(level.world().unwrap().block_revision(), before);
+    level.clear_block(ceiling);
+    game.world.tick();
+    game.random_tick_chunk(ChunkPos::of_block(target), 500_000);
+    for pos in square {
+        assert_eq!(game.world.block(pos), block::DARK_OAK_LOG);
+    }
+}
+
+#[test]
+fn a_canopy_waits_for_the_neighbouring_chunk() {
+    use glowberry_data::property::STAGE;
+
+    let (_dir, mut game) = farm();
+    let pos = BlockPos::new(31, 80, 8);
+    let neighbour = ChunkPos { x: 2, z: 0 };
+    assert!(game.world.loaded(neighbour).is_none());
+    edit(&mut game, BlockPos::new(31, 79, 8), block::DIRT);
+    edit(&mut game, pos, block::BIRCH_SAPLING.with(STAGE, 1).unwrap());
+    let before = game.world.block_revision();
+    let meal = ItemStack::new(ItemId::from_name("bone_meal").unwrap(), 1, None);
+    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    for _ in 0..16 {
+        assert_eq!(click(&mut level, pos, &meal), UseResult::Consumed);
+    }
+    assert_eq!(game.world.block_revision(), before);
+    load(&mut game, neighbour);
+    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    for _ in 0..16 {
+        if level.block(pos) == block::BIRCH_LOG {
+            break;
+        }
+        assert_eq!(click(&mut level, pos, &meal), UseResult::Consumed);
+    }
+    assert_eq!(level.block(pos), block::BIRCH_LOG);
+    assert!(
+        (82..=88)
+            .any(|y| level.block(BlockPos::new(32, y, 8)).block() == block::BIRCH_LEAVES.block())
+    );
+}
+
+#[test]
 fn compost_layers_follow_the_stack_component() {
     use glowberry_protocol::item::{ComponentPatch, ComponentType};
 

@@ -183,7 +183,7 @@ fn wilt(level: &BlockWorld<'_>, update: NeighbourChange) -> BlockState {
     unless(survives, update.state)
 }
 
-/// Flowers, saplings and grass need soil below.
+/// Flowers and grass need soil below.
 pub static VEGETATION: Behaviour = Behaviour {
     supported: |level, pos, _| on_soil(level, pos, tags::block::SUPPORTS_VEGETATION),
     reshape: wilt,
@@ -192,6 +192,7 @@ pub static VEGETATION: Behaviour = Behaviour {
 
 /// Azaleas grow on a wider soil list, clay and moss included.
 pub static AZALEA: Behaviour = Behaviour {
+    use_item: super::plants::fertilise,
     supported: |level, pos, _| on_soil(level, pos, tags::block::SUPPORTS_AZALEA),
     reshape: wilt,
     ..Behaviour::DEFAULT

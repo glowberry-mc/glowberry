@@ -74,6 +74,9 @@ mod berries;
 mod columns;
 mod crops;
 mod faces;
+mod trees;
+pub(in crate::block) use trees::SAPLING;
+pub(super) use trees::fertilise;
 
 #[cfg(test)]
 pub(in crate::block) use berries::BUSH;
@@ -90,8 +93,6 @@ macro_rules! plants_on {
 
 plants_on! {
     DRY_PLANT: SUPPORTS_DRY_VEGETATION,
-    CRIMSON_FUNGUS: SUPPORTS_CRIMSON_FUNGUS,
-    WARPED_FUNGUS: SUPPORTS_WARPED_FUNGUS,
     CRIMSON_ROOTS: SUPPORTS_CRIMSON_ROOTS,
     WARPED_ROOTS: SUPPORTS_WARPED_ROOTS,
     NETHER_SPROUTS: SUPPORTS_NETHER_SPROUTS,
@@ -200,7 +201,22 @@ static PITCHER_CROP: Behaviour = Behaviour {
     ..LIVE
 };
 
+static FUNGUS: Behaviour = Behaviour {
+    use_item: fertilise,
+    supported: |level, pos, state| {
+        if state.block() == block::CRIMSON_FUNGUS.block() {
+            tag!(SUPPORTS_CRIMSON_FUNGUS, below(level, pos))
+        } else {
+            tag!(SUPPORTS_WARPED_FUNGUS, below(level, pos))
+        }
+    },
+    reshape: reshape_unsupported,
+    ..LIVE
+};
+
 static MUSHROOM: Behaviour = Behaviour {
+    use_item: fertilise,
+    random_tick: |level, pos, state, rng| trees::spread(level, pos, state, rng.next_u64() as i64),
     supported: |level, pos, _| {
         glowberry_features::block::supports_on(
             below(level, pos),
@@ -317,6 +333,8 @@ static LEAF_LITTER: Behaviour = Behaviour {
 };
 
 static MANGROVE_PROPAGULE: Behaviour = Behaviour {
+    use_item: fertilise,
+    random_tick: trees::tick,
     placement: |context, block| Some(waterlog(context, set(block.default_state(), AGE, 4))),
     supported: |level, pos, state| {
         if state.get(HANGING) == Some(true) {
@@ -705,8 +723,7 @@ pub(super) fn family(name: &str) -> Option<&'static Behaviour> {
         "attached_melon_stem" | "attached_pumpkin_stem" => &ATTACHED_STEM,
         "pitcher_crop" => &PITCHER_CROP,
         "red_mushroom" | "brown_mushroom" => &MUSHROOM,
-        "crimson_fungus" => &CRIMSON_FUNGUS,
-        "warped_fungus" => &WARPED_FUNGUS,
+        "crimson_fungus" | "warped_fungus" => &FUNGUS,
         "crimson_roots" => &CRIMSON_ROOTS,
         "warped_roots" => &WARPED_ROOTS,
         "nether_sprouts" => &NETHER_SPROUTS,

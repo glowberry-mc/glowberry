@@ -37,6 +37,10 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.BonemealSource;
+import net.minecraft.world.level.block.BonemealableBlock;
+import net.minecraft.world.level.levelgen.WorldgenRandom;
+import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.gamerules.GameRules;
@@ -55,7 +59,7 @@ public final class FarmProbe {
 
     public static void main(String[] args) {
         try {
-            run(Path.of(args[0]), args.length > 1 && args[1].equals("growth"));
+            run(Path.of(args[0]), args.length > 1 ? args[1] : "farm");
         } catch (Exception failure) {
             failure.printStackTrace();
             System.exit(1);
@@ -63,7 +67,7 @@ public final class FarmProbe {
         System.exit(0);
     }
 
-    static void run(Path output, boolean growth) throws Exception {
+    static void run(Path output, String mode) throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
         var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("farm");
@@ -93,7 +97,10 @@ public final class FarmProbe {
             world.getRandom().setSeed(43);
             var player = farmer(world);
             player.setPos(6.5, 80, 8.5);
-            if (growth) {
+            if (mode.equals("trees")) {
+                trees(world, trace);
+                trace.println("end");
+            } else if (mode.equals("growth")) {
                 landings(world, trace);
                 contacts(world, trace);
                 plants(world, trace, player);
@@ -644,5 +651,219 @@ public final class FarmProbe {
             cells.put(at.below(), state(soil));
         }
         return cells;
+    }
+    // Measure the roll separately from the space check. Even a successful
+    // dose can leave the plot unchanged, for example under a low ceiling.
+    static void rolls(ServerLevel world, PrintWriter out, String name, String soil, String above) throws Exception {
+        var plant = state(name);
+        var base = state(soil);
+        var top = state(above);
+        reset(world, P.below(), base);
+        reset(world, P.above(), top);
+        reset(world, P, plant);
+        var source = BonemealSource.INTERACTION;
+        var target = (BonemealableBlock)plant.getBlock();
+        boolean valid = target.isValidBonemealTarget(world, P, plant, source);
+        boolean supported = plant.canSurvive(world, P);
+        int light = world.getMaxLocalRawBrightness(P, 0);
+        int sky = world.getMaxLocalRawBrightness(P.above(), 0);
+        int trials = 8 * N, success = 0, ticks = 0;
+        int next = Block.getId(plant);
+        for (int i = 0; i < trials; i++) {
+            if (valid && target.isBonemealSuccess(world, world.getRandom(), P, plant, source)) success++;
+            if (plant.isRandomlyTicking() && !name.endsWith("_mushroom")) {
+                plant.randomTick(world, P, world.getRandom());
+                if (world.getBlockState(P) != plant) {
+                    ticks++;
+                    next = Block.getId(world.getBlockState(P));
+                    reset(world, P, plant);
+                }
+            }
+        }
+        out.printf("roll %d %d %d %d %d %b %b %d %d %d %d%n", Block.getId(plant), Block.getId(base),
+            Block.getId(top), light, sky, supported, valid, trials, success, ticks, next);
+    }
+
+    // A square of soil in air. Record the whole difference, including the
+    // soil and the three unclicked saplings, then undo it before the next run.
+    static void shape(ServerLevel world, PrintWriter out, String plantName, String soil, String layout,
+                      int seed) throws Exception {
+        var plant = state(plantName);
+        var ground = state(soil);
+        var air = Blocks.AIR.defaultBlockState();
+        for (var p : BlockPos.betweenClosed(P.offset(-12,-1,-12), P.offset(12,-1,12))) reset(world, p, ground);
+        var cells = new LinkedHashMap<BlockPos, BlockState>();
+        if (layout.startsWith("square") || layout.equals("crowd")) {
+            int corner = layout.equals("crowd") ? 3 : layout.charAt(6) - '0';
+            var start = P.offset(-(corner % 2), 0, -(corner / 2));
+            int end = layout.equals("crowd") ? 2 : 1;
+            for (int x = 0; x <= end; x++) for (int z = 0; z <= end; z++)
+                cells.put(start.offset(x, 0, z), plant.getBlock().defaultBlockState());
+        }
+        if (layout.equals("fork")) {
+            for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++)
+                if (dx * dz <= 0) cells.put(P.offset(dx, 0, dz), plant.getBlock().defaultBlockState());
+        }
+        if (layout.endsWith("blocked")) cells.put(P.above(2), Blocks.STONE.defaultBlockState());
+        if (layout.equals("flower")) cells.put(P.east(2), Blocks.POPPY.defaultBlockState());
+        if (layout.equals("distant")) cells.put(P.east(3), Blocks.POPPY.defaultBlockState());
+        if (layout.equals("wet")) cells.put(P.above(), state("water"));
+        if (layout.equals("side")) cells.put(P.east().above(4), Blocks.STONE.defaultBlockState());
+        if (layout.equals("hanging")) cells.put(P.above(), state("mangrove_leaves[persistent=true]"));
+        cells.put(P, plant);
+        cells.forEach((p, block) -> reset(world, p, block));
+        var random = new WorldgenRandom(new XoroshiroRandomSource(seed));
+        var target = (BonemealableBlock)plant.getBlock();
+        if (target.isValidBonemealTarget(world, P, plant, BonemealSource.INTERACTION))
+            target.performBonemeal(world, random, P, plant, BonemealSource.INTERACTION);
+        out.printf("grow %d %d %s", seed, Block.getId(ground), layout);
+        cells.forEach((p, block) -> cell(out, p, block));
+        out.print(" |");
+        for (var p : BlockPos.betweenClosed(P.offset(-12,-5,-12), P.offset(12,40,12))) {
+            var block = world.getBlockState(p);
+            var before = p.getY() == P.getY() - 1 ? ground : air;
+            if (block != cells.getOrDefault(p, before)) cell(out, p, block);
+            if (!block.isAir() && p.getY() != P.getY() - 1) reset(world, p, air);
+        }
+        out.println();
+        out.flush();
+    }
+
+    static void cell(PrintWriter out, BlockPos p, BlockState block) {
+        out.print(" " + (p.getX() - P.getX()) + "," + (p.getY() - P.getY()) + ","
+            + (p.getZ() - P.getZ()) + "," + Block.getId(block));
+    }
+
+    // Each seed gets one tick. Only the seeds that left a second mushroom
+    // need coordinates. A miss, including a failed walk, leaves no entry.
+    static void spread(ServerLevel world, PrintWriter out, String name, String soil, int neighbours) throws Exception {
+        var mushroom = state(name);
+        var base = state(soil);
+        for (var p : BlockPos.betweenClosed(P.offset(-5,-1,-5), P.offset(5,-1,5))) reset(world, p, base);
+        reset(world, P, mushroom);
+        for (int i = 1; i <= neighbours; i++) reset(world, P.east(i), mushroom);
+        int trials = 2 * N;
+        out.printf("spread %d %d %d %d %d", Block.getId(mushroom), Block.getId(base), neighbours,
+            world.getMaxLocalRawBrightness(P, 0), trials);
+        var floor = BlockPos.betweenClosed(P.offset(-5,0,-5), P.offset(5,0,5));
+        for (int seed = 0; seed < trials; seed++) {
+            mushroom.randomTick(world, P, new WorldgenRandom(new XoroshiroRandomSource(seed)));
+            for (var p : floor) {
+                if (p.getZ() == P.getZ() && p.getX() >= P.getX() && p.getX() <= P.getX() + neighbours) continue;
+                if (world.getBlockState(p) == mushroom) {
+                    out.printf(" %d,%d,%d", seed, p.getX() - P.getX(), p.getZ() - P.getZ());
+                    reset(world, p, Blocks.AIR.defaultBlockState());
+                }
+            }
+        }
+        out.println();
+        for (int i = 0; i <= neighbours; i++) reset(world, P.east(i), Blocks.AIR.defaultBlockState());
+    }
+
+    static void trees(ServerLevel world, PrintWriter out) throws Exception {
+        String[] woods = {"oak", "birch", "spruce", "jungle", "acacia", "dark_oak", "pale_oak", "cherry", "poplar"};
+        settleLight(world, 15);
+        spread(world, out, "brown_mushroom", "dirt", 0);
+        spread(world, out, "red_mushroom", "podzol", 0);
+        spread(world, out, "brown_mushroom", "mycelium", 3);
+        spread(world, out, "brown_mushroom", "mycelium", 4);
+        // A uniformly lit floor distinguishes the light check on spread
+        // from the support check on an existing mushroom.
+        var ceiling = BlockPos.betweenClosed(P.offset(-12,2,-12), P.offset(12,2,12));
+        for (int light : new int[]{12, 13}) {
+            var lamp = state("light[level=" + (light + 2) + "]");
+            for (var p : ceiling) {
+                reset(world, p.above(), Blocks.STONE.defaultBlockState());
+                reset(world, p.immutable(), lamp);
+            }
+            for (int step = 0; step < 100; step++) {
+                settleLight(world, light);
+                boolean ready = true;
+                for (var p : BlockPos.betweenClosed(P.offset(-5,0,-5), P.offset(5,0,5))) {
+                    int actual = world.getMaxLocalRawBrightness(p, 0);
+                    if (actual != light) {
+                        if (step == 99) throw new IllegalStateException("Expected " + light + " at " + p + ", got " + actual);
+                        ready = false;
+                        break;
+                    }
+                }
+                if (ready) break;
+            }
+            spread(world, out, "brown_mushroom", "stone", 0);
+        }
+        for (var p : ceiling) {
+            reset(world, p.above(), Blocks.AIR.defaultBlockState());
+            reset(world, p, Blocks.AIR.defaultBlockState());
+        }
+        settleLight(world, 15);
+        for (String wood : woods) rolls(world, out, wood + "_sapling", "grass_block", "air");
+        for (String soil : new String[]{"stone", "farmland", "clay", "moss_block", "dirt"}) {
+            rolls(world, out, "oak_sapling", soil, "air");
+            rolls(world, out, "mangrove_propagule[age=4]", soil, "air");
+            rolls(world, out, "azalea", soil, "air");
+        }
+        rolls(world, out, "azalea", "clay", "stone");
+        rolls(world, out, "azalea", "clay", "oak_leaves");
+        rolls(world, out, "azalea", "clay", "lava");
+        rolls(world, out, "flowering_azalea", "clay", "stone");
+        rolls(world, out, "azalea", "clay", "short_grass");
+        rolls(world, out, "azalea", "clay", "water");
+        for (int i = 0; i <= 4; i++)
+            rolls(world, out, "mangrove_propagule[hanging=true,age=" + i + "]", "air", "mangrove_leaves");
+        rolls(world, out, "mangrove_leaves[persistent=true]", "air", "air");
+        rolls(world, out, "mangrove_leaves[persistent=true]", "water", "air");
+        for (String soil : new String[]{"dirt", "stone", "podzol", "crimson_nylium", "warped_nylium"}) {
+            rolls(world, out, "red_mushroom", soil, "air");
+            rolls(world, out, "brown_mushroom", soil, "air");
+            rolls(world, out, "warped_fungus", soil, "air");
+            rolls(world, out, "crimson_fungus", soil, "air");
+        }
+        for (var p : BlockPos.betweenClosed(P.offset(-3,-2,-3), P.offset(3,3,3))) {
+            boolean wall = Math.abs(p.getX() - 8) == 3 || Math.abs(p.getZ() - 8) == 3
+                || p.getY() == 78 || p.getY() == 83;
+            reset(world, p, wall ? Blocks.STONE.defaultBlockState() : Blocks.AIR.defaultBlockState());
+        }
+        for (int light : new int[]{0, 8, 9, 10, 12, 13}) {
+            reset(world, P.east(2), state("light[level=" + (light + 2) + "]"));
+            settleLight(world, light);
+            rolls(world, out, "oak_sapling", "dirt", "air");
+            rolls(world, out, "mangrove_propagule[age=4]", "clay", "air");
+            rolls(world, out, "brown_mushroom", "stone", "air");
+        }
+        for (var p : BlockPos.betweenClosed(P.offset(-3,-2,-3), P.offset(3,3,3))) reset(world, p, Blocks.AIR.defaultBlockState());
+        settleLight(world, 15);
+        for (String wood : woods) {
+            String plant = wood + "_sapling[stage=1]";
+            for (int seed = 0; seed < 8; seed++) shape(world, out, plant, "grass_block", "single", seed);
+            shape(world, out, plant, "dirt", "blocked", 42);
+            if (wood.equals("spruce") || wood.equals("jungle") || wood.endsWith("oak")) {
+                for (int corner = 0; corner < 4; corner++) shape(world, out, plant, "grass_block", "square" + corner, corner);
+                shape(world, out, plant, "dirt", "square3blocked", 42);
+                shape(world, out, plant, "dirt", "crowd", 7);
+            }
+        }
+        for (String plant : new String[]{"azalea", "flowering_azalea", "mangrove_propagule[age=4,stage=1]",
+                "red_mushroom", "brown_mushroom", "crimson_fungus", "warped_fungus"}) {
+            String ground = plant.endsWith("_fungus") ? plant.replace("fungus", "nylium")
+                : plant.endsWith("_mushroom") ? "podzol" : "dirt";
+            for (int seed = 0; seed < 8; seed++) shape(world, out, plant, ground, "single", seed);
+            shape(world, out, plant, ground, "blocked", 42);
+        }
+        shape(world, out, "mangrove_propagule[age=4,stage=1,waterlogged=true]", "clay", "single", 42);
+        shape(world, out, "mangrove_propagule[hanging=true,age=1]", "air", "hanging", 42);
+        shape(world, out, "mangrove_leaves[persistent=true]", "air", "single", 42);
+        shape(world, out, "red_mushroom", "stone", "single", 42);
+        shape(world, out, "oak_sapling[stage=1]", "farmland", "single", 42);
+        for (int seed : new int[]{73, 74, 46, 90, 200}) shape(world, out, "mangrove_propagule[age=4,stage=1]", "dirt", "single", seed);
+        shape(world, out, "dark_oak_sapling[stage=1]", "dirt", "fork", 7);
+        shape(world, out, "oak_sapling[stage=1]", "dirt", "distant", 35);
+        shape(world, out, "mangrove_propagule[age=4,stage=1,waterlogged=true]", "clay", "blocked", 42);
+        shape(world, out, "oak_sapling[stage=1]", "dirt", "wet", 42);
+        shape(world, out, "azalea", "clay", "wet", 42);
+        for (String plant : new String[]{"red_mushroom", "brown_mushroom"})
+            shape(world, out, plant, "mycelium", "side", 42);
+        for (String plant : new String[]{"oak", "birch", "cherry"})
+            for (int seed : new int[]{1, 7, 35, 42})
+                shape(world, out, plant + "_sapling[stage=1]", "dirt", "flower", seed);
     }
 }

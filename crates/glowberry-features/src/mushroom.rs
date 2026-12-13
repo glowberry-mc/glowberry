@@ -59,7 +59,10 @@ impl HugeMushroom {
         if random.below(12) == 0 {
             height *= 2;
         }
-        if y < -63 || y + height + 1 > 320 || !self.ground.test(level, [x, y - 1, z]) {
+        if y <= level.bounds().min_y
+            || y + height > level.bounds().max_y
+            || !self.ground.test(level, [x, y - 1, z])
+        {
             return false;
         }
         for i in 0..=height {

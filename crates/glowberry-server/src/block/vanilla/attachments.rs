@@ -630,6 +630,11 @@ fn leaf_shape(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> Block
     set(state, DISTANCE, distance)
 }
 
+static MANGROVE_LEAVES: Behaviour = Behaviour {
+    use_item: super::plants::fertilise,
+    ..LEAVES
+};
+
 static LEAVES: Behaviour = Behaviour {
     placement: |context, block| {
         Some(leaf_shape(
@@ -800,6 +805,7 @@ pub(super) fn family(name: &str) -> Option<&'static Behaviour> {
         "mushroom_stem" | "red_mushroom_block" | "brown_mushroom_block" => &HUGE_MUSHROOM,
         _ if name.ends_with("_pressure_plate") => &PRESSURE_PLATE,
         _ if name.ends_with("_candle_cake") || name == "candle_cake" => &CAKE,
+        "mangrove_leaves" => &MANGROVE_LEAVES,
         _ if name.ends_with("_leaves") => &LEAVES,
         _ => return None,
     })

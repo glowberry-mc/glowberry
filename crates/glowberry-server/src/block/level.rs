@@ -49,7 +49,7 @@ pub mod flags {
 }
 
 /// How far one write may ripple through shape updates before it stops, as in vanilla.
-const RIPPLE_BUDGET: u32 = 512;
+pub(super) const RIPPLE_BUDGET: u32 = 512;
 
 /// How many neighbour and shape updates one change may set off, vanilla's
 /// default for `max-chained-neighbor-updates`.

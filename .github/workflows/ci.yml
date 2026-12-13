@@ -229,7 +229,7 @@ jobs:
           - fortress skeleton end-eye villager breed path
           - spawning piglin hopper zombie creeper mob bucket
           - enderman nether survival walk-seed-42 plants strider recipe
-          - smelt spider redstone walk-flat ghast cauldron farm growth
+          - smelt spider redstone walk-flat ghast cauldron farm growth trees
     steps:
       - uses: actions/checkout@v4
 
