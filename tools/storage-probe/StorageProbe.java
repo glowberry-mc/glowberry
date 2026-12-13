@@ -203,12 +203,22 @@ public final class StorageProbe {
         player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
         for (String block : List.of("trapped_chest", "blue_shulker_box", "ender_chest", "barrel", "furnace",
                 "brewing_stand", "dispenser", "hopper", "crafter", "beacon")) {
-            out.println("spectate\t" + block);
-            commands.performPrefixedCommand(source, "setblock 0 140 0 " + block +
-                "{CustomName:'Vault',lock:{items:'minecraft:stick',count:{min:2}}}");
-            player.gameMode.useItemOn(player, world, ItemStack.EMPTY, InteractionHand.MAIN_HAND, hit);
-            out.println("opened\t" + (player.containerMenu != player.inventoryMenu));
-            if (player.containerMenu != player.inventoryMenu) player.closeContainer();
+            var cases = switch (block) {
+                case "trapped_chest", "blue_shulker_box" -> List.of("blocked", "loot", "locked");
+                case "barrel", "dispenser", "hopper" -> List.of("loot", "locked");
+                default -> List.of("locked");
+            };
+            for (String test : cases) {
+                out.println("spectate\t" + block + "\t" + test);
+                world.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+                world.setBlockAndUpdate(pos.above(), (test.equals("blocked") ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+                String data = test.equals("loot") ? "{LootTable:'minecraft:chests/simple_dungeon'}" :
+                    "{CustomName:'Vault',lock:{items:'minecraft:stick',count:{min:2}}}";
+                commands.performPrefixedCommand(source, "setblock 0 140 0 " + block + data);
+                player.gameMode.useItemOn(player, world, ItemStack.EMPTY, InteractionHand.MAIN_HAND, hit);
+                out.println("opened\t" + (player.containerMenu != player.inventoryMenu));
+                if (player.containerMenu != player.inventoryMenu) player.closeContainer();
+            }
         }
         server.getPlayerList().remove(player);
     }

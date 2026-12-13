@@ -125,6 +125,11 @@ impl Game {
         };
         let halves = || std::iter::once(primary).chain(secondary);
         let spectator = self.players[index].game_mode == GameMode::Spectator;
+        if (kind.is_chest() || kind == StorageKind::EnderChest)
+            && halves().any(|at| is_chest_blocked_by(self.world.block(relative(at, Direction::Up))))
+        {
+            return;
+        }
         if spectator
             && halves().any(|at| {
                 self.world
@@ -133,14 +138,21 @@ impl Game {
                     .is_some_and(|data| data.contains("LootTable"))
             })
         {
-            return;
-        }
-        if (kind.is_chest() || kind == StorageKind::EnderChest)
-            && halves().any(|at| is_chest_blocked_by(self.world.block(relative(at, Direction::Up))))
-        {
+            let player = &mut self.players[index];
+            player.next_container_id = player.next_container_id % 100 + 1;
+            player.send(&SystemChat {
+                text: &Text::from_nbt(
+                    Compound::new()
+                        .with("color", "red")
+                        .with("translate", "container.spectatorCantOpen")
+                        .into(),
+                ),
+                overlay: true,
+            });
             return;
         }
         if kind == StorageKind::ShulkerBox
+            && !spectator
             && !self.world.shulker_lids.iter().any(|(at, _)| *at == pos)
         {
             let space = physics::lid_space(pos, state, 0, 10);
@@ -171,13 +183,15 @@ impl Game {
             }
         }
         self.close_open_container(index, false);
+        let first = self.world.open_inventories.open(primary);
+        let second = secondary.map(|pos| self.world.open_inventories.open(pos));
         let player = &mut self.players[index];
         player.next_container_id = player.next_container_id % 100 + 1;
         player.open_container = Some(OpenContainer::open_storage(
             player.next_container_id,
             kind,
-            primary,
-            secondary,
+            first,
+            second,
             &player.inventory,
             &self.world,
             &mut Player::sink(&player.out),
@@ -198,34 +212,23 @@ impl Game {
         secondary: Option<BlockPos>,
         opening: bool,
     ) {
-        let state = self.world.block(primary);
-        let copper = tags::block::COPPER_CHESTS.contains(state.block().0);
-        let (open, close) = match kind {
-            StorageKind::Barrel => ("block.barrel.open", "block.barrel.close"),
-            StorageKind::ShulkerBox => ("block.shulker_box.open", "block.shulker_box.close"),
-            StorageKind::EnderChest => ("block.ender_chest.open", "block.ender_chest.close"),
-            StorageKind::Chest if copper => ("block.copper_chest.open", "block.copper_chest.close"),
-            StorageKind::Chest | StorageKind::TrappedChest => {
-                ("block.chest.open", "block.chest.close")
-            }
-            _ => return,
-        };
         let mut sounded = false;
         for pos in std::iter::once(primary).chain(secondary) {
-            let count = if opening {
-                let viewers = self.world.viewers.entry(pos).or_default();
-                *viewers += 1;
-                *viewers
-            } else {
-                let Some(viewers) = self.world.viewers.get_mut(&pos) else {
-                    continue;
-                };
-                *viewers -= 1;
-                let count = *viewers;
-                if count == 0 {
-                    self.world.viewers.remove(&pos);
+            let state = self.world.block(pos);
+            let (open, close) = match kind {
+                StorageKind::Barrel => ("block.barrel.open", "block.barrel.close"),
+                StorageKind::ShulkerBox => ("block.shulker_box.open", "block.shulker_box.close"),
+                StorageKind::EnderChest => ("block.ender_chest.open", "block.ender_chest.close"),
+                StorageKind::Chest if tags::block::COPPER_CHESTS.contains(state.block().0) => {
+                    ("block.copper_chest.open", "block.copper_chest.close")
                 }
-                count
+                StorageKind::Chest | StorageKind::TrappedChest => {
+                    ("block.chest.open", "block.chest.close")
+                }
+                _ => return,
+            };
+            let Some(count) = self.world.open_inventories.change_viewers(pos, opening) else {
+                continue;
             };
             let transition = count == u32::from(opening);
             if kind == StorageKind::ShulkerBox {
@@ -284,7 +287,7 @@ impl Game {
         }
         for i in 0..self.world.shulker_lids.len() {
             let (pos, step) = self.world.shulker_lids[i];
-            if !self.world.viewers.contains_key(&pos) {
+            if self.world.open_inventories.viewers(pos) == 0 {
                 self.world.shulker_lids[i].1 = step.saturating_sub(1);
             } else if step < 10 {
                 let state = self.world.block(pos);
@@ -295,16 +298,24 @@ impl Game {
                 let delta = direction.step().map(|d| f64::from(d) * 0.11);
                 self.entities.push_from_lid(&self.world, &area, delta);
                 for player in &mut self.players {
-                    if player.game_mode != GameMode::Spectator
-                        && intersects(&area, &player.hitbox())
+                    if player.game_mode == GameMode::Spectator
+                        || !intersects(&area, &player.hitbox())
                     {
-                        let moved = physics::collide(&self.world, &player.hitbox(), delta).delta;
-                        player.send_teleport(moved, [0.0; 2], 0x1ff);
-                        for (axis, distance) in moved.into_iter().enumerate() {
-                            player.position[axis] += distance;
-                        }
-                        player.moved = true;
+                        continue;
                     }
+                    let moved = physics::collide(&self.world, &player.hitbox(), delta).delta;
+                    if moved == [0.0; 3] {
+                        continue;
+                    }
+                    // Vanilla moves the body until respawn. A dead player
+                    // needs no position acknowledgement.
+                    if !player.vitals.is_dead() {
+                        player.send_teleport(moved, [0.0; 2], 0x1ff);
+                    }
+                    for (axis, distance) in moved.into_iter().enumerate() {
+                        player.position[axis] += distance;
+                    }
+                    player.moved = true;
                 }
                 self.world.shulker_lids[i].1 += 1;
             }

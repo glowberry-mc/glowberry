@@ -441,9 +441,7 @@ pub static CHEST: Behaviour = Behaviour {
 fn recheck_lid(level: &mut BlockWorld<'_>, pos: BlockPos, _: BlockState) {
     let count = level
         .world()
-        .and_then(|world| world.viewers.get(&pos))
-        .copied()
-        .unwrap_or_default();
+        .map_or(0, |world| world.open_inventories.viewers(pos));
     level.queue_block_event(pos, 1, count.min(255) as u8);
     if count > 0 {
         level.schedule_tick(pos, 5);

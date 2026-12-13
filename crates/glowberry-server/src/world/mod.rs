@@ -230,6 +230,91 @@ pub struct HopperTick {
 
 const REMOVED_INVENTORY_TICKER: BlockPos = BlockPos::new(0, i32::MIN, 0);
 
+/// An inventory only needs an identity while a menu refers to it. A new
+/// inventory at the same position must not inherit clicks or close events.
+#[derive(Clone, Copy)]
+pub struct MenuBlock {
+    pub pos: BlockPos,
+    generation: u64,
+}
+
+#[derive(Default)]
+struct OpenInventory {
+    generation: u64,
+    menus: u32,
+    /// Spectators have a menu but never hold a lid open or power a chest.
+    viewers: u32,
+}
+
+#[derive(Default)]
+pub(crate) struct OpenInventories {
+    next: u64,
+    blocks: HashMap<BlockPos, OpenInventory>,
+}
+
+impl OpenInventories {
+    pub fn is_empty(&self) -> bool {
+        self.blocks.is_empty()
+    }
+
+    fn entry(&mut self, pos: BlockPos) -> &mut OpenInventory {
+        self.blocks.entry(pos).or_insert_with(|| {
+            self.next += 1;
+            OpenInventory {
+                generation: self.next,
+                ..Default::default()
+            }
+        })
+    }
+
+    pub fn open(&mut self, pos: BlockPos) -> MenuBlock {
+        let entry = self.entry(pos);
+        entry.menus += 1;
+        MenuBlock {
+            pos,
+            generation: entry.generation,
+        }
+    }
+
+    pub fn contains(&self, block: MenuBlock) -> bool {
+        self.blocks
+            .get(&block.pos)
+            .is_some_and(|entry| entry.generation == block.generation)
+    }
+
+    pub fn close(&mut self, block: MenuBlock) -> Option<BlockPos> {
+        let entry = self.blocks.get_mut(&block.pos)?;
+        if entry.generation != block.generation {
+            return None;
+        }
+        entry.menus -= 1;
+        if entry.menus == 0 && entry.viewers == 0 {
+            self.blocks.remove(&block.pos);
+        }
+        Some(block.pos)
+    }
+
+    pub fn viewers(&self, pos: BlockPos) -> u32 {
+        self.blocks.get(&pos).map_or(0, |entry| entry.viewers)
+    }
+
+    /// Update the count one half at a time, just before notifying neighbours.
+    pub fn change_viewers(&mut self, pos: BlockPos, opening: bool) -> Option<u32> {
+        if opening {
+            let entry = self.entry(pos);
+            entry.viewers += 1;
+            return Some(entry.viewers);
+        }
+        let entry = self.blocks.get_mut(&pos)?;
+        entry.viewers = entry.viewers.checked_sub(1)?;
+        let count = entry.viewers;
+        if entry.menus == 0 && count == 0 {
+            self.blocks.remove(&pos);
+        }
+        Some(count)
+    }
+}
+
 /// One dimension of a world: its chunks, light, pending ticks and IO.
 pub struct World {
     dimension: Dimension,
@@ -252,8 +337,7 @@ pub struct World {
     /// Open sign editors only. Removing the block revokes the edit even if
     /// another sign takes its place in the same tick.
     pub(crate) sign_editors: HashMap<BlockPos, (i32, bool)>,
-    /// Only open lids have entries. Trapped chests read this count as power.
-    pub(crate) viewers: HashMap<BlockPos, u32>,
+    pub(crate) open_inventories: OpenInventories,
     pub(crate) shulker_lids: Vec<(BlockPos, u8)>,
     /// Containers whose contents changed, for the comparators reading them.
     pub(crate) container_changes: Vec<BlockPos>,
@@ -577,7 +661,7 @@ impl World {
             spawner_tickers: Vec::new(),
             moving_blocks: Vec::new(),
             handling_tick: false,
-            viewers: HashMap::new(),
+            open_inventories: OpenInventories::default(),
             shulker_lids: Vec::new(),
             sign_editors: HashMap::new(),
             container_changes: Vec::new(),
@@ -1457,8 +1541,8 @@ impl World {
                         _ => {}
                     }
                 }
-                if !self.viewers.is_empty() {
-                    self.viewers.remove(&pos);
+                if !self.open_inventories.is_empty() {
+                    self.open_inventories.blocks.remove(&pos);
                 }
                 self.shulker_lids.retain(|(at, _)| *at != pos);
                 if !self.sign_editors.is_empty() {
@@ -1581,6 +1665,12 @@ impl World {
                 self.spawner_tickers.push(pos);
             }
             self.sign_editors.remove(&pos);
+            if !self.open_inventories.is_empty()
+                && chunk.block_entity(local).is_some()
+                && self.open_inventories.blocks.remove(&pos).is_some()
+            {
+                self.shulker_lids.retain(|(at, _)| *at != pos);
+            }
             chunk.set_block_entity(local, data);
         }
     }
@@ -1802,6 +1892,11 @@ impl World {
             .retain(|&pos| self.chunks.contains_key(&ChunkPos::of_block(pos)));
         self.moving_blocks
             .retain(|&pos| self.chunks.contains_key(&ChunkPos::of_block(pos)));
+        self.open_inventories
+            .blocks
+            .retain(|&pos, _| self.chunks.contains_key(&ChunkPos::of_block(pos)));
+        self.shulker_lids
+            .retain(|(pos, _)| self.chunks.contains_key(&ChunkPos::of_block(*pos)));
     }
 
     /// Begins a save of this dimension as it stands, as vanilla's autosave

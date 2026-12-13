@@ -1271,7 +1271,7 @@ impl Game {
                 ..
             } = &mut self.players[index];
             open_container.take().map(|container| {
-                let info = container.storage_info();
+                let info = container.release(&mut self.world);
                 container.close(inventory, notify, &mut Player::sink(out));
                 info
             })

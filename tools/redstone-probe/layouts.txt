@@ -941,7 +941,7 @@ case shulker_dropper 312 15 -1 1 16 0 31 15
 7 items 19 0 4 0 iron_ingot 2
 8 18 0 4 redstone_block
 
-case shulker_viewers 304 26 -1 1 23 7 31 15
+case shulker_viewers 280 26 -1 1 23 7 31 15
 0 23 -1 7 31 -1 15 stone
 0 summon item 25.125 0 8.5 {Item:{id:"minecraft:iron_ingot",count:1},PickupDelay:32767s,Motion:[0d,0d,0d]}
 0 24 0 8 purple_shulker_box[facing=east]
@@ -949,3 +949,12 @@ case shulker_viewers 304 26 -1 1 23 7 31 15
 3 open 24 0 8 1
 6 close 24 0 8 1
 12 close 24 0 8 0
+
+case crafter_slots 272 12 -1 1 16 0 31 15
+0 19 -1 4 22 -1 4 stone
+0 19 0 4 crafter
+0 20 0 4 comparator[facing=west]
+0 place 21 0 4 redstone_wire
+1 items 19 0 4 0 stone 64
+5 items 19 0 4 1 stone 1
+9 items 19 0 4 8 stone 1

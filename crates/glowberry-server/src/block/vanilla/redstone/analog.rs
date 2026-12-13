@@ -70,6 +70,24 @@ fn container(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> u8 {
     let Some(world) = level.world() else {
         return 0;
     };
+    if state.block() == glowberry_data::block::CRAFTER.block() {
+        let Some(storage) = world
+            .block_entity(pos)
+            .and_then(|entity| entity.as_storage())
+        else {
+            return 0;
+        };
+        let disabled = storage
+            .extra
+            .as_ref()
+            .and_then(|data| data.int_array("disabled_slots"))
+            .unwrap_or_default();
+        return storage.items[..StorageKind::Crafter.slots()]
+            .iter()
+            .enumerate()
+            .filter(|(slot, item)| !item.is_empty() || disabled.contains(&(*slot as i32)))
+            .count() as u8;
+    }
     let mut fill = Fill::default();
     let mut add = |at: BlockPos| match world.block_entity(at).map(|entity| &entity.data) {
         Some(BlockEntityData::Storage(storage)) => {
@@ -109,6 +127,5 @@ pub static TRAPPED_CHEST: Behaviour = Behaviour {
 fn viewers(level: &BlockWorld<'_>, pos: BlockPos) -> u8 {
     level
         .world()
-        .and_then(|world| world.viewers.get(&pos).map(|count| (*count).min(15) as u8))
-        .unwrap_or(0)
+        .map_or(0, |world| world.open_inventories.viewers(pos).min(15) as u8)
 }
