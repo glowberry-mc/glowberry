@@ -92,6 +92,8 @@ pub struct Pipeline {
     last_sweep: Instant,
     sweep_now: bool,
     was_busy: bool,
+    /// Only the offline benchmark requests whole strips in a fixed order.
+    pub(super) ordered: bool,
 }
 
 pub(super) fn around(pos: ChunkPos, radius: i32) -> impl DoubleEndedIterator<Item = ChunkPos> {
@@ -133,6 +135,7 @@ impl Pipeline {
             last_sweep: Instant::now(),
             sweep_now: false,
             was_busy: false,
+            ordered: false,
         }
     }
 
@@ -394,6 +397,23 @@ impl Pipeline {
         if !ready {
             return;
         }
+        // Centres of the same colour have disjoint 3 by 3 loans. Only
+        // overlapping jobs need to agree on an order. return_region revisits
+        // all the centres waiting here when a predecessor finishes.
+        if self.ordered {
+            let colour = |p: ChunkPos| (p.z.rem_euclid(3), p.x.rem_euclid(3));
+            if around(pos, 2).any(|other| {
+                colour(other) < colour(pos)
+                    && !self.is_finished(other)
+                    && !self
+                        .slots
+                        .get(&other)
+                        .is_some_and(|s| s.stage == Stage::Decorated)
+                    && self.needed(other, 1)
+            }) {
+                return;
+            }
+        }
         let mut region: Box<[Option<Box<Chunk>>; 9]> = Box::default();
         for (slot, neighbour) in region.iter_mut().zip(around(pos, 1)) {
             *slot = self
@@ -425,6 +445,10 @@ impl Pipeline {
     }
 
     fn accept_stored(&mut self, pos: ChunkPos, stored: Stored) -> bool {
+        if self.ordered && matches!(stored, Stored::Full | Stored::Partial(_, Stage::Decorated)) {
+            // A predecessor on the previous strip can already be on disk.
+            self.check_centres_around(pos, 2);
+        }
         match stored {
             Stored::Absent => self.queue_terrain(pos, None),
             Stored::Early(chunk) => self.queue_terrain(pos, Some(chunk)),

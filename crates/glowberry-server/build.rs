@@ -84,8 +84,14 @@ fn checkout_revision() -> Option<String> {
     let head = git(&["rev-parse", "--git-path", "HEAD"])?;
     println!("cargo:rerun-if-changed={head}");
     if let Some(branch) = git(&["symbolic-ref", "-q", "HEAD"]) {
-        let path = git(&["rev-parse", "--git-path", &branch])?;
-        println!("cargo:rerun-if-changed={path}");
+        // A commit on a packed branch creates a new loose ref. Its
+        // previously missing path cannot be watched, but the reflog moves too.
+        for name in [branch.as_str(), "packed-refs", "logs/HEAD"] {
+            let path = git(&["rev-parse", "--git-path", name])?;
+            if Path::new(&path).is_file() {
+                println!("cargo:rerun-if-changed={path}");
+            }
+        }
     }
     git(&["rev-parse", "--verify", "HEAD"])
 }

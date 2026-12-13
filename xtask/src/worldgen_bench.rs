@@ -1,7 +1,11 @@
 //! Repeatable benchmark for fresh decorated Overworld generation:
 //! native multithreaded, native single-threaded and wasm32-wasip1.
 
-use std::{path::Path, process::Command};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use serde_json::{Value, json};
 
@@ -448,6 +452,41 @@ fn print_summary(
 
 const PREGEN_USAGE: &str = "usage: cargo xtask pregen-bench [--preset far] [--binary PATH] [--json-out FILE] [--fingerprint | --record-reference FILE | --check-reference FILE] [--threads 1,2,4,8] [--runs N] [--seed N] [--warmup-blocks N] [--centre-x N] [--centre-z N] [--radius-blocks N]";
 
+// The leaf may not exist yet. Resolve symlinks in its parent before
+// comparing destinations, and refuse dangling symlinks at the leaf.
+fn destination(path: &Path) -> Result<PathBuf> {
+    match path.symlink_metadata() {
+        Ok(_) => Ok(path.canonicalize()?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let name = path.file_name().ok_or("expected a file name")?;
+            let parent = Path::new(".").join(path.parent().unwrap());
+            Ok(parent.canonicalize()?.join(name))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn check_files(reference: &str, record: bool, output: Option<&str>) -> Result<()> {
+    let reference = destination(Path::new(reference))?;
+    if record && reference.try_exists()? {
+        return Err(format!("reference {} already exists", reference.display()).into());
+    }
+    if let Some(output) = output {
+        let output = destination(Path::new(output))?;
+        let collision = reference == output;
+        #[cfg(unix)]
+        let collision = collision || {
+            use std::os::unix::fs::MetadataExt;
+            matches!((reference.metadata(), output.metadata()), (Ok(a), Ok(b))
+                if (a.dev(), a.ino()) == (b.dev(), b.ino()))
+        };
+        if collision {
+            return Err("use different files for the reference and JSON results".into());
+        }
+    }
+    Ok(())
+}
+
 pub fn run_pregen(mut args: impl Iterator<Item = String>) -> Result<()> {
     let mut far = false;
     let mut binary = None;
@@ -538,18 +577,20 @@ pub fn run_pregen(mut args: impl Iterator<Item = String>) -> Result<()> {
     // count. Explicit overrides apply in either argument order.
     let thread_counts =
         thread_counts.unwrap_or_else(|| if far { vec![28] } else { vec![1, 2, 4, 8] });
-    if let (Some(reference), Some(output)) = (fingerprint.get(1), &json_out)
-        && (Path::new(reference) == Path::new(output)
-            || (Path::new(reference).exists()
-                && Path::new(output).exists()
-                && std::fs::canonicalize(reference)? == std::fs::canonicalize(output)?))
-    {
-        return Err("use different files for the reference and JSON results".into());
+    if let Some(reference) = fingerprint.get(1) {
+        check_files(
+            reference,
+            fingerprint[0] == "--record-reference",
+            json_out.as_deref(),
+        )?;
     }
-    let binary = if let Some(binary) = binary {
-        binary
+    let (binary, data) = if let Some(binary) = binary {
+        let data = generated_data_dir()
+            .ok()
+            .filter(|dir| dir.join("version.json").is_file());
+        (binary, data)
     } else {
-        generated_data_dir()?;
+        let data = generated_data_dir()?;
         let status = Command::new("cargo")
             .current_dir(&root)
             .args([
@@ -564,9 +605,25 @@ pub fn run_pregen(mut args: impl Iterator<Item = String>) -> Result<()> {
         if !status.success() {
             return Err("building glowberry-server failed".into());
         }
-        target.join("release/glowberry")
+        (target.join("release/glowberry"), Some(data))
     };
-    // The server opens or bakes content before starting its own clock.
+    let server = || {
+        let mut command = Command::new(&binary);
+        command
+            .env("GLOWBERRY_CACHE", &content)
+            .env("GLOWBERRY_EULA", "true");
+        if let Some(dir) = &data {
+            command.env("GLOWBERRY_DATA_DIR", dir);
+        } else {
+            // Cargo also supplies this variable on a checkout without generated data.
+            command.env_remove("GLOWBERRY_DATA_DIR");
+        }
+        command
+    };
+    // The process high water mark includes its entire lifetime.
+    if !server().arg("bake").status()?.success() {
+        return Err("baking benchmark content failed".into());
+    }
     let mut results = Vec::new();
     println!(
         "Native pregen benchmark on minecraft:normal with structures, seed={seed}, warmup={warmup_blocks}b at (0,0), timed={radius_blocks}b at ({centre_x},{centre_z}), runs={runs}"
@@ -580,7 +637,7 @@ pub fn run_pregen(mut args: impl Iterator<Item = String>) -> Result<()> {
         let mut samples = Vec::new();
         for _ in 0..runs {
             let sample = run_json(
-                Command::new(&binary)
+                server()
                     .args([
                         "pregen-bench",
                         "--seed",
@@ -597,9 +654,7 @@ pub fn run_pregen(mut args: impl Iterator<Item = String>) -> Result<()> {
                         &radius_blocks.to_string(),
                         "--json",
                     ])
-                    .args(&fingerprint)
-                    .env("GLOWBERRY_CACHE", &content)
-                    .env("GLOWBERRY_EULA", "true"),
+                    .args(&fingerprint),
             )?;
             if sample["level_type"] != "minecraft:normal"
                 || sample["structures"] != true
@@ -654,7 +709,7 @@ pub fn run_pregen(mut args: impl Iterator<Item = String>) -> Result<()> {
     }
     if let Some(path) = json_out {
         let report = json!({"commit": results[0]["runs"][0]["commit"], "results": results});
-        std::fs::write(path, serde_json::to_vec_pretty(&report)?)?;
+        fs::write(path, serde_json::to_vec_pretty(&report)?)?;
     }
     Ok(())
 }
@@ -699,6 +754,14 @@ fn pregen_summary(samples: &[Value]) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reject_aliases_before_creating_the_reference() {
+        let name = "new-pregen-reference.json";
+        assert!(check_files(name, true, Some("./new-pregen-reference.json")).is_err());
+        assert!(check_files("Cargo.toml", true, None).is_err());
+        assert!(check_files(name, true, Some("Cargo.toml")).is_ok());
+    }
 
     #[test]
     fn summarise_each_counter_independently_with_missing_cpu_time() {

@@ -87,6 +87,8 @@ pub(super) fn write_region(
 
 pub enum Request {
     Load(ChunkPos),
+    #[cfg(not(target_arch = "wasm32"))]
+    BenchStrip(Vec<ChunkPos>),
     Views(Vec<View>),
     Save {
         pos: ChunkPos,
@@ -444,9 +446,13 @@ impl Io {
         flushed
     }
 
-    /// Chunks that finished loading since the last call.
-    pub fn loaded(&self) -> impl Iterator<Item = Loaded> + '_ {
-        self.loaded.try_iter()
+    pub fn next_loaded(&self) -> Option<Loaded> {
+        self.loaded.try_recv().ok()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn wait_loaded(&self) -> Option<Loaded> {
+        timing::WAIT.measure(|| self.loaded.recv().ok())
     }
 
     /// Gives the IO thread the remaining replies to save and waits for it.
@@ -663,6 +669,16 @@ impl Worker {
             None => return,
         };
         match request {
+            #[cfg(not(target_arch = "wasm32"))]
+            Request::BenchStrip(positions) => {
+                // Make every dependency known before the first pump.
+                if let Generation::Staged(pipeline) = &mut self.generation {
+                    pipeline.ordered = true;
+                }
+                for pos in positions {
+                    self.handle(Request::Load(pos));
+                }
+            }
             Request::Load(pos) => {
                 if let Some(loaded) = self.load(pos) {
                     self.failed |= matches!(
@@ -851,7 +867,7 @@ impl Worker {
                 self.order.retain(|&queued| queued != pos);
             }
             chunk.dirty = true;
-            let entities = self.entities.load(pos);
+            let entities = timing::READS.measure(|| self.entities.load(pos));
             self.failed |= entities.is_err();
             let loaded = Loaded::Chunk {
                 pos,
@@ -910,7 +926,13 @@ impl Worker {
             pipeline.want(pos, Stored::Absent);
             return None;
         }
-        let mut result = read(&mut self.storage, &self.pending, pos, self.height);
+        let mut result = read(
+            &mut self.storage,
+            &self.pending,
+            pos,
+            self.height,
+            &timing::READS,
+        );
         if let Ok(Some(chunk)) = &mut result {
             storage::finish_generated_rooms(
                 chunk,
@@ -958,7 +980,7 @@ impl Worker {
         Loaded::Chunk {
             pos,
             chunk,
-            entities: self.entities.load(pos),
+            entities: timing::READS.measure(|| self.entities.load(pos)),
             promote: false,
         }
     }
@@ -1020,14 +1042,16 @@ impl Worker {
         if self.pending.contains_key(&root) {
             return Ok(());
         }
-        let Some(bytes) = self
-            .storage
-            .read(root.x, root.z)
-            .map_err(|e| e.to_string())?
+        let Some(mut data) = timing::READS.measure(|| {
+            self.storage
+                .read(root.x, root.z)
+                .map_err(|e| e.to_string())?
+                .map(|bytes| storage::read_data(&bytes))
+                .transpose()
+        })?
         else {
             return Ok(());
         };
-        let mut data = storage::read_data(&bytes)?;
         if storage::finish_saved_rooms(&mut data, saved_rooms(&mut self.storage, &mut self.failed))
         {
             timing::SERIALISE
@@ -1068,11 +1092,13 @@ impl<'a> SavedRoomChunks<'a> {
 
     fn get(&mut self, pos: ChunkPos) -> Option<&ChunkData> {
         if self.cached.as_ref().is_none_or(|(chunk, _)| *chunk != pos) {
-            let data = self
-                .storage
-                .read(pos.x, pos.z)
-                .map_err(|e| e.to_string())
-                .and_then(|bytes| bytes.map(|bytes| storage::read_data(&bytes)).transpose())
+            let data = timing::READS
+                .measure(|| {
+                    self.storage
+                        .read(pos.x, pos.z)
+                        .map_err(|e| e.to_string())
+                        .and_then(|bytes| bytes.map(|bytes| storage::read_data(&bytes)).transpose())
+                })
                 .unwrap_or_else(|e| {
                     *self.failed = true;
                     error!(x = pos.x, z = pos.z, "reading structure progress: {e}");
@@ -1102,6 +1128,7 @@ fn read(
     pending: &HashMap<ChunkPos, Pending>,
     pos: ChunkPos,
     height: Height,
+    reads: &timing::Counter,
 ) -> Result<Option<Box<Chunk>>, ()> {
     if let Some((chunk, time, stage, _)) = pending.get(&pos) {
         let mut chunk = chunk.clone();
@@ -1127,11 +1154,13 @@ fn read(
         }
         return Ok(Some(chunk));
     }
-    let result = storage
-        .read(pos.x, pos.z)
-        .map_err(|e| e.to_string())
-        .and_then(|bytes| bytes.map(|bytes| storage::read_data(&bytes)).transpose())
-        .and_then(|data| data.map(|data| storage::load(data, height)).transpose());
+    let result = reads.measure(|| {
+        storage
+            .read(pos.x, pos.z)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| bytes.map(|bytes| storage::read_data(&bytes)).transpose())
+            .and_then(|data| data.map(|data| storage::load(data, height)).transpose())
+    });
     match result {
         Ok(chunk) => Ok(chunk.map(Box::new)),
         Err(e) => {
@@ -1154,7 +1183,7 @@ fn stored(
     pos: ChunkPos,
     height: Height,
 ) -> Result<Stored, ()> {
-    let Some(chunk) = read(storage, pending, pos, height)? else {
+    let Some(chunk) = read(storage, pending, pos, height, &timing::DEPENDENCY_READS)? else {
         return Ok(Stored::Absent);
     };
     let status = storage::status(&chunk);
@@ -1222,6 +1251,7 @@ mod tests {
                 &worker.pending,
                 root,
                 Height::OVERWORLD,
+                &timing::READS,
             )
             .unwrap()
             .unwrap();

@@ -847,6 +847,10 @@ impl World {
 
     /// As [`Self::tick`], at the game time another dimension has reached.
     pub fn tick_at(&mut self, time: i64) {
+        self.tick_with(time, io::Io::next_loaded);
+    }
+
+    fn tick_with(&mut self, time: i64, mut next: impl FnMut(&io::Io) -> Option<io::Loaded>) {
         self.begin_tick(time);
         #[cfg(feature = "embedded")]
         self.io.drive();
@@ -854,7 +858,7 @@ impl World {
         loop {
             let mut entity_chunks = smallvec::SmallVec::<[_; LIGHT_BATCH_SIZE]>::new();
             let mut count = 0;
-            for loaded in self.io.loaded() {
+            while let Some(loaded) = next(&self.io) {
                 let pos = match loaded {
                     io::Loaded::Chunk {
                         pos,
