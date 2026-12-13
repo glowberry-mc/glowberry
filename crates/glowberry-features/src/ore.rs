@@ -10,8 +10,8 @@ use glowberry_data::BlockState;
 use serde_json::Value;
 
 use crate::{
-    block::{self, Blocks, Direction},
-    decoration::{FeatureWorld, Heightmap},
+    block::{self, Blocks},
+    decoration::FeatureWorld,
     random::FeatureRandom,
     trig,
 };
@@ -68,6 +68,17 @@ impl Rule {
             Self::Unsupported => false,
         }
     }
+
+    fn is_height_independent(&self) -> bool {
+        match self {
+            Self::Always | Self::Block(_) | Self::Tag(_) | Self::State(_) | Self::Unsupported => {
+                true
+            }
+            Self::Height { .. } => false,
+            Self::All(rules) | Self::Any(rules) => rules.iter().all(Self::is_height_independent),
+            Self::Not(rule) => rule.is_height_independent(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -76,6 +87,7 @@ pub struct Ore {
     /// The chance a block that would touch air is left out.
     discard_on_air: f32,
     targets: Box<[(Rule, BlockState)]>,
+    height_independent: bool,
     /// Single blocks scattered about the origin in place of a vein.
     scattered: bool,
 }
@@ -114,6 +126,7 @@ impl SmallAxis {
                 let off = (f64::from(cell) + 0.5 - middle) / radius;
                 *slot = off * off;
             }
+            self.inline[count..].fill(1.0);
         } else {
             self.len = usize::MAX;
             self.overflow.clear();
@@ -229,16 +242,69 @@ impl Blob {
         let xs = squares[0].as_slice();
         let ys = squares[1].as_slice();
         let zs = squares[2].as_slice();
+        let iy_start = (min_y - lows[1]).max(0) as usize;
+        let iy_end = ((max_y - lows[1] + 1).max(0) as usize).min(ys.len());
+        if iy_start >= iy_end || zs.is_empty() {
+            return;
+        }
+        let ys_clipped = &ys[iy_start..iy_end];
+        let y_shift0 = (lows[1] + iy_start as i32 - low[1]) as u32;
+        let lx0 = (lows[0] - low[0]) as usize;
         let lz0 = (lows[2] - low[2]) as usize;
-        for (ix, &dx) in xs.iter().enumerate() {
-            let lx = (lows[0] - low[0]) as usize + ix;
-            let row_cols = &mut cols[lx * width..(lx + 1) * width];
-            let mut row_hit = false;
-            for (iy, &dy) in ys.iter().enumerate() {
-                let y = lows[1] + iy as i32;
-                if y < min_y || y > max_y {
-                    continue;
+
+        if squares[2].len <= 12 {
+            let z_inline = &squares[2].inline;
+            let z_len = squares[2].len;
+            for (ix, &dx) in xs.iter().enumerate() {
+                let lx = lx0 + ix;
+                let row_cols = &mut cols[lx * width..(lx + 1) * width];
+                let mut row_zmask = 0u32;
+                for (iy, &dy) in ys_clipped.iter().enumerate() {
+                    let flat = dx + dy;
+                    if flat >= 1.0 {
+                        continue;
+                    }
+                    // `z_inline` is padded with `1.0` past `z_len`, and `flat >= 0.0`,
+                    // so padded lanes are always `>= 1.0`. Computing a fixed-width
+                    // bitmask avoids unpredictable `while` branches on `start`/`end`.
+                    let mut zmask = 0u32;
+                    for (i, &dz) in z_inline[..8].iter().enumerate() {
+                        zmask |= u32::from(flat + dz < 1.0) << i;
+                    }
+                    if z_len > 8 {
+                        for (i, &dz) in z_inline[8..12].iter().enumerate() {
+                            zmask |= u32::from(flat + dz < 1.0) << (8 + i);
+                        }
+                    }
+                    if zmask == 0 {
+                        continue;
+                    }
+                    let start = zmask.trailing_zeros() as usize;
+                    let end = 32 - zmask.leading_zeros() as usize;
+                    let y_bit = 1u16 << (y_shift0 + iy as u32);
+                    for cell in &mut row_cols[lz0 + start..lz0 + end] {
+                        *cell |= y_bit;
+                    }
+                    row_zmask |= zmask;
                 }
+                if row_zmask != 0 {
+                    x_bounds.0 = x_bounds.0.min(lx);
+                    x_bounds.1 = x_bounds.1.max(lx);
+                    z_bounds.0 = z_bounds.0.min(lz0 + row_zmask.trailing_zeros() as usize);
+                    z_bounds.1 = z_bounds
+                        .1
+                        .max(lz0 + 31 - row_zmask.leading_zeros() as usize);
+                }
+            }
+            return;
+        }
+
+        for (ix, &dx) in xs.iter().enumerate() {
+            let lx = lx0 + ix;
+            let row_cols = &mut cols[lx * width..(lx + 1) * width];
+            let mut row_min_z = usize::MAX;
+            let mut row_max_z = 0usize;
+            for (iy, &dy) in ys_clipped.iter().enumerate() {
                 let flat = dx + dy;
                 if flat >= 1.0 {
                     continue;
@@ -256,19 +322,20 @@ impl Blob {
                 while end < zs.len() && flat + zs[end] < 1.0 {
                     end += 1;
                 }
-                let y_bit = 1u16 << (y - low[1]);
+                let y_bit = 1u16 << (y_shift0 + iy as u32);
                 let first_z = lz0 + start;
                 let last_z = lz0 + end - 1;
                 for cell in &mut row_cols[first_z..lz0 + end] {
                     *cell |= y_bit;
                 }
-                row_hit = true;
-                z_bounds.0 = z_bounds.0.min(first_z);
-                z_bounds.1 = z_bounds.1.max(last_z);
+                row_min_z = row_min_z.min(first_z);
+                row_max_z = row_max_z.max(last_z);
             }
-            if row_hit {
+            if row_min_z <= row_max_z {
                 x_bounds.0 = x_bounds.0.min(lx);
                 x_bounds.1 = x_bounds.1.max(lx);
+                z_bounds.0 = z_bounds.0.min(row_min_z);
+                z_bounds.1 = z_bounds.1.max(row_max_z);
             }
         }
     }
@@ -290,22 +357,25 @@ fn blob_enclosed(outer: &Blob, inner: &Blob) -> bool {
 
 impl Ore {
     pub fn parse(json: &Value) -> Self {
+        let targets: Box<[(Rule, BlockState)]> = json["targets"]
+            .as_array()
+            .expect("ore targets")
+            .iter()
+            .map(|t| (Rule::parse(&t["target"]), block::state(&t["state"])))
+            .collect();
+        let height_independent = targets.iter().all(|(r, _)| r.is_height_independent());
         Self {
             scattered: json["type"] == "minecraft:scattered_ore",
             size: json["size"].as_i64().expect("an ore size") as i32,
             discard_on_air: json["discard_chance_on_air_exposure"]
                 .as_f64()
                 .unwrap_or(0.0) as f32,
-            targets: json["targets"]
-                .as_array()
-                .expect("ore targets")
-                .iter()
-                .map(|t| (Rule::parse(&t["target"]), block::state(&t["state"])))
-                .collect(),
+            targets,
+            height_independent,
         }
     }
 
-    pub fn place(
+    pub fn place<const COLUMNS: bool>(
         &self,
         level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
@@ -343,14 +413,10 @@ impl Ore {
         let width = 2 * reach;
         let height = 2 * (2 + margin);
         // A vein entirely above the ground is skipped.
-        let buried = (low[0]..low[0] + width).any(|bx| {
-            (low[2]..low[2] + width)
-                .any(|bz| low[1] <= level.height(Heightmap::OceanFloorWg, bx, bz))
-        });
-        if !buried {
+        if !level.any_ocean_floor_at_least(low[0], low[0] + width, low[2], low[2] + width, low[1]) {
             return false;
         }
-        self.fill(level, random, ends, low, [width, height])
+        self.fill::<COLUMNS>(level, random, ends, low, [width, height])
     }
 
     /// Strings `size` balls from one end of the vein to the other, fattest
@@ -364,9 +430,9 @@ impl Ore {
     /// sits its fraction of the way along in single precision and swells by
     /// the quantised sine plus one, also in single precision:
     /// `places/ore_sine.txt` and `places/ore_edge.txt` hold veins where any
-    /// other rounding moves a block. A ball inside another changes nothing,
-    /// so none are left out.
-    fn fill(
+    /// other rounding moves a block. A ball inside another can be skipped
+    /// once all the girths have been drawn.
+    fn fill<const COLUMNS: bool>(
         &self,
         level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
@@ -407,14 +473,16 @@ impl Ore {
         // Drop balls strictly enclosed in another ball. Since `blob_enclosed`
         // requires `outer.radius > inner.radius + 1e-5`, enclosure is acyclic
         // and transitive, so marking enclosed balls in place is exact.
-        for i in 0..blobs.len() {
-            let outer = blobs[i];
-            if outer.radius < 0.0 {
-                continue;
-            }
-            for (j, inner) in blobs.iter_mut().enumerate() {
-                if j != i && inner.radius >= 0.0 && blob_enclosed(&outer, inner) {
-                    inner.radius = -1.0;
+        if COLUMNS {
+            for i in 0..blobs.len() {
+                let outer = blobs[i];
+                if outer.radius < 0.0 {
+                    continue;
+                }
+                for (j, inner) in blobs.iter_mut().enumerate() {
+                    if j != i && inner.radius >= 0.0 && blob_enclosed(&outer, inner) {
+                        inner.radius = -1.0;
+                    }
                 }
             }
         }
@@ -422,7 +490,7 @@ impl Ore {
 
         let mut squares: [SmallAxis; 3] = Default::default();
         const MAX_COLS: usize = 768;
-        if height <= 16 && width * width <= MAX_COLS {
+        if COLUMNS && height <= 16 && width * width <= MAX_COLS {
             let mut cols = [0u16; MAX_COLS];
             let cols = &mut cols[..width * width];
             let mut x_bounds = (usize::MAX, 0usize);
@@ -446,28 +514,61 @@ impl Ore {
                 return false;
             }
             let mut placed = false;
-            for lx in x_bounds.0..=x_bounds.1 {
-                let wx = low[0] + lx as i32;
-                let row = lx * width;
-                for lz in z_bounds.0..=z_bounds.1 {
-                    let mut mask = cols[row + lz];
-                    if mask == 0 {
-                        continue;
-                    }
-                    let wz = low[2] + lz as i32;
-                    while mask != 0 {
-                        let ly = mask.trailing_zeros() as i32;
-                        mask &= mask - 1;
-                        let wy = low[1] + ly;
-                        let current = level.block(wx, wy, wz);
-                        let Some((_, state)) =
-                            self.targets.iter().find(|(rule, _)| rule.test(current, wy))
-                        else {
+            if self.discard_on_air <= 0.0 {
+                let targets = &self.targets;
+                let height_independent = self.height_independent;
+                for lx in x_bounds.0..=x_bounds.1 {
+                    let wx = low[0] + lx as i32;
+                    let row = lx * width;
+                    for lz in z_bounds.0..=z_bounds.1 {
+                        let mask = cols[row + lz];
+                        if mask == 0 {
                             continue;
-                        };
-                        if self.keeps(level, random, [wx, wy, wz]) {
-                            level.set_block(wx, wy, wz, *state);
+                        }
+                        let wz = low[2] + lz as i32;
+                        if level.replace_column(
+                            wx,
+                            wz,
+                            low[1],
+                            mask,
+                            height_independent,
+                            |current, wy| {
+                                targets
+                                    .iter()
+                                    .find(|(rule, _)| rule.test(current, wy))
+                                    .map(|&(_, state)| state)
+                            },
+                        ) {
                             placed = true;
+                        }
+                    }
+                }
+            } else {
+                let mut col_states = [BlockState::AIR; 16];
+                for lx in x_bounds.0..=x_bounds.1 {
+                    let wx = low[0] + lx as i32;
+                    let row = lx * width;
+                    for lz in z_bounds.0..=z_bounds.1 {
+                        let mut mask = cols[row + lz];
+                        if mask == 0 {
+                            continue;
+                        }
+                        let wz = low[2] + lz as i32;
+                        level.read_column(wx, wz, low[1], mask, &mut col_states);
+                        while mask != 0 {
+                            let ly = mask.trailing_zeros() as usize;
+                            mask &= mask - 1;
+                            let wy = low[1] + ly as i32;
+                            let current = col_states[ly];
+                            let Some((_, state)) =
+                                self.targets.iter().find(|(rule, _)| rule.test(current, wy))
+                            else {
+                                continue;
+                            };
+                            if self.keeps(level, random, [wx, wy, wz]) {
+                                level.set_block(wx, wy, wz, *state);
+                                placed = true;
+                            }
                         }
                     }
                 }
@@ -582,11 +683,7 @@ impl Ore {
         } else {
             random.next_f32() >= self.discard_on_air
         };
-        exempt
-            || !Direction::ALL.iter().any(|d| {
-                let [dx, dy, dz] = d.offset();
-                level.block(x + dx, y + dy, z + dz).data().is_air()
-            })
+        exempt || !level.touches_air(x, y, z)
     }
 }
 
@@ -642,6 +739,7 @@ mod tests {
                 size,
                 discard_on_air: 0.0,
                 targets: Box::new([]),
+                height_independent: true,
                 scattered: false,
             };
             let expected = match size {
@@ -652,6 +750,44 @@ mod tests {
                 _ => 5,
             };
             assert_eq!(ore.ball_reach(), expected, "size {size}");
+        }
+    }
+
+    #[test]
+    fn mark_columns_matches_mark() {
+        let mut random = FeatureRandom::new(19);
+        let mut squares = Default::default();
+        for _ in 0..10_000 {
+            let ball = Blob {
+                centre: std::array::from_fn(|_| random.next_f64() * 8.0 - 4.0),
+                radius: (random.next_f64() * 9.0 + 1.0) / 2.0,
+            };
+            let low = [-12, -12, -12];
+            let width = 24usize;
+            let min_y = -12;
+            let max_y = 3;
+            let mut expected_cols = vec![0u16; width * width];
+            ball.mark(&mut squares, |[x, y, z]| {
+                if (min_y..=max_y).contains(&y) {
+                    let lx = (x - low[0]) as usize;
+                    let lz = (z - low[2]) as usize;
+                    expected_cols[lx * width + lz] |= 1u16 << (y - low[1]);
+                }
+            });
+            let mut got_cols = vec![0u16; width * width];
+            let mut x_bounds = (usize::MAX, 0usize);
+            let mut z_bounds = (usize::MAX, 0usize);
+            ball.mark_columns(
+                &mut squares,
+                low,
+                width,
+                min_y,
+                max_y,
+                &mut got_cols,
+                &mut x_bounds,
+                &mut z_bounds,
+            );
+            assert_eq!(got_cols, expected_cols, "{:?} {}", ball.centre, ball.radius);
         }
     }
 }

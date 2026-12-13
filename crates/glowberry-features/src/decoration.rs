@@ -117,6 +117,53 @@ pub trait FeatureWorld {
     fn generation(&self) -> Bounds {
         self.bounds()
     }
+    /// Whether any column in `x0..x1` by `z0..z1` has `OceanFloorWg >= min_y`.
+    fn any_ocean_floor_at_least(&self, x0: i32, x1: i32, z0: i32, z1: i32, min_y: i32) -> bool {
+        (x0..x1).any(|bx| (z0..z1).any(|bz| min_y <= self.height(Heightmap::OceanFloorWg, bx, bz)))
+    }
+    /// Replaces matching blocks in column `(x, z)` at `base_y + bit` for each
+    /// set bit in `mask` (ascending `y`), returning whether any matched.
+    fn replace_column(
+        &mut self,
+        x: i32,
+        z: i32,
+        base_y: i32,
+        mut mask: u16,
+        height_independent: bool,
+        mut pick: impl FnMut(BlockState, i32) -> Option<BlockState>,
+    ) -> bool
+    where
+        Self: Sized,
+    {
+        let _ = height_independent;
+        let mut placed = false;
+        while mask != 0 {
+            let ly = mask.trailing_zeros() as i32;
+            mask &= mask - 1;
+            let wy = base_y + ly;
+            if let Some(next) = pick(self.block(x, wy, z), wy) {
+                self.set_block(x, wy, z, next);
+                placed = true;
+            }
+        }
+        placed
+    }
+    /// Reads the block states at `base_y + bit` for each set bit in `mask`
+    /// into `out[bit]`.
+    fn read_column(&self, x: i32, z: i32, base_y: i32, mut mask: u16, out: &mut [BlockState; 16]) {
+        while mask != 0 {
+            let ly = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            out[ly] = self.block(x, base_y + ly as i32, z);
+        }
+    }
+    /// Whether any of the six face-adjacent neighbours of `(x, y, z)` is air.
+    fn touches_air(&self, x: i32, y: i32, z: i32) -> bool {
+        crate::block::Direction::ALL.iter().any(|d| {
+            let [dx, dy, dz] = d.offset();
+            self.block(x + dx, y + dy, z + dz).data().is_air()
+        })
+    }
 }
 
 struct Seeded<'a, L>(&'a mut L, i64);
@@ -166,6 +213,27 @@ impl<L: FeatureWorld> FeatureWorld for Seeded<'_, L> {
     }
     fn generation(&self) -> Bounds {
         self.0.generation()
+    }
+    fn any_ocean_floor_at_least(&self, x0: i32, x1: i32, z0: i32, z1: i32, min_y: i32) -> bool {
+        self.0.any_ocean_floor_at_least(x0, x1, z0, z1, min_y)
+    }
+    fn replace_column(
+        &mut self,
+        x: i32,
+        z: i32,
+        base_y: i32,
+        mask: u16,
+        height_independent: bool,
+        pick: impl FnMut(BlockState, i32) -> Option<BlockState>,
+    ) -> bool {
+        self.0
+            .replace_column(x, z, base_y, mask, height_independent, pick)
+    }
+    fn read_column(&self, x: i32, z: i32, base_y: i32, mask: u16, out: &mut [BlockState; 16]) {
+        self.0.read_column(x, z, base_y, mask, out);
+    }
+    fn touches_air(&self, x: i32, y: i32, z: i32) -> bool {
+        self.0.touches_air(x, y, z)
     }
 }
 

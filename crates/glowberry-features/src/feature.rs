@@ -386,7 +386,7 @@ impl Feature {
             Self::Overlay(layers) => layers.iter().fold(false, |any, layer| {
                 layer.place(level, random, pos, in_biome) | any
             }),
-            Self::Ore(ore) => ore.place(level, random, pos),
+            Self::Ore(ore) => ore.place::<true>(level, random, pos),
             Self::Tree(tree) => tree.place(level, random, pos),
             Self::Fallen(fallen) => fallen.place(level, random, pos),
             Self::Mushroom(mushroom) => mushroom.place(level, random, pos),
@@ -399,7 +399,7 @@ impl Feature {
             Self::MonsterRoom => MonsterRoom.place(level, random, pos),
             Self::SculkVein(vein) => vein.place(level, random, pos),
             Self::SculkPatch(patch) => patch.place(level, random, pos),
-            Self::Geode(geode) => geode.place(level, random, pos),
+            Self::Geode(geode) => geode.place::<true>(level, random, pos),
             Self::Fossil(fossil) => fossil.place(level, random, pos),
             Self::Template(template) => template.place(level, random, pos),
             Self::Iceberg(iceberg) => iceberg.place(level, random, pos),

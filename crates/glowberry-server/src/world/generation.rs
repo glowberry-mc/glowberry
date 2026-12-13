@@ -1816,6 +1816,137 @@ impl FeatureWorld for Region<'_> {
         }
         biomes
     }
+
+    fn any_ocean_floor_at_least(&self, x0: i32, x1: i32, z0: i32, z1: i32, min_y: i32) -> bool {
+        if x0 >= x1 || z0 >= z1 {
+            return false;
+        }
+        if min_y <= self.bounds.min_y {
+            return true;
+        }
+        let cx0 = x0 >> 4;
+        let cx1 = (x1 - 1) >> 4;
+        let cz0 = z0 >> 4;
+        let cz1 = (z1 - 1) >> 4;
+        for cx in cx0..=cx1 {
+            let ux = (cx - self.centre.x + 1) as u32;
+            if ux >= 3 {
+                continue;
+            }
+            let lx0 = if cx == cx0 { (x0 & 15) as usize } else { 0 };
+            let lx1 = if cx == cx1 {
+                ((x1 - 1) & 15) as usize + 1
+            } else {
+                16
+            };
+            for cz in cz0..=cz1 {
+                let uz = (cz - self.centre.z + 1) as u32;
+                if uz >= 3 {
+                    continue;
+                }
+                let Some(chunk) = &self.chunks[(uz * 3 + ux) as usize] else {
+                    continue;
+                };
+                let lz0 = if cz == cz0 { (z0 & 15) as usize } else { 0 };
+                let lz1 = if cz == cz1 {
+                    ((z1 - 1) & 15) as usize + 1
+                } else {
+                    16
+                };
+                if chunk.any_worldgen_ocean_floor_at_least(lx0, lx1, lz0, lz1, min_y) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn replace_column(
+        &mut self,
+        x: i32,
+        z: i32,
+        base_y: i32,
+        mask: u16,
+        height_independent: bool,
+        pick: impl FnMut(BlockState, i32) -> Option<BlockState>,
+    ) -> bool {
+        let Some((slot, local_x, local_z)) = self.locate(x, z) else {
+            return false;
+        };
+        let Some(chunk) = &mut self.chunks[slot] else {
+            return false;
+        };
+        let (matched, changed) = chunk.replace_column(
+            local_x,
+            local_z,
+            base_y,
+            mask,
+            height_independent,
+            pick,
+            |chunk, wy, _old, state| {
+                if let Some((id, data)) = default_data(state) {
+                    let pos = LocalPos::from_block(BlockPos::new(x, wy, z)).unwrap();
+                    let nbt = with_metadata([x, wy, z], id, data).with("keepPacked", 0i8);
+                    chunk.set_block_entity(pos, BlockEntityData::from_nbt(Box::new(nbt)));
+                } else if !chunk.block_entities.is_empty() {
+                    let pos = LocalPos::from_block(BlockPos::new(x, wy, z)).unwrap();
+                    chunk.remove_block_entity(pos);
+                }
+            },
+        );
+        if matched || changed {
+            self.written[slot] = true;
+        }
+        matched
+    }
+
+    fn read_column(&self, x: i32, z: i32, base_y: i32, mask: u16, out: &mut [BlockState; 16]) {
+        let Some((slot, local_x, local_z)) = self.locate(x, z) else {
+            let mut m = mask;
+            while m != 0 {
+                let k = m.trailing_zeros() as usize;
+                m &= m - 1;
+                out[k] = BlockState::AIR;
+            }
+            return;
+        };
+        let Some(chunk) = &self.chunks[slot] else {
+            let mut m = mask;
+            while m != 0 {
+                let k = m.trailing_zeros() as usize;
+                m &= m - 1;
+                out[k] = BlockState::AIR;
+            }
+            return;
+        };
+        chunk.read_column(local_x, local_z, base_y, mask, out);
+    }
+
+    #[inline]
+    fn touches_air(&self, x: i32, y: i32, z: i32) -> bool {
+        let lx = (x & 15) as usize;
+        let lz = (z & 15) as usize;
+        if (1..=14).contains(&lx)
+            && (1..=14).contains(&lz)
+            && y > self.bounds.min_y
+            && y < self.bounds.max_y
+            && let Some((slot, _, _)) = self.locate(x, z)
+            && let Some(chunk) = &self.chunks[slot]
+        {
+            return chunk.block(lx, y - 1, lz).data().is_air()
+                || chunk.block(lx, y + 1, lz).data().is_air()
+                || chunk.block(lx, y, lz - 1).data().is_air()
+                || chunk.block(lx, y, lz + 1).data().is_air()
+                || chunk.block(lx - 1, y, lz).data().is_air()
+                || chunk.block(lx + 1, y, lz).data().is_air();
+        }
+        self.block(x, y - 1, z).data().is_air()
+            || self.block(x, y + 1, z).data().is_air()
+            || self.block(x, y, z - 1).data().is_air()
+            || self.block(x, y, z + 1).data().is_air()
+            || self.block(x - 1, y, z).data().is_air()
+            || self.block(x + 1, y, z).data().is_air()
+    }
 }
 
 #[cfg(test)]

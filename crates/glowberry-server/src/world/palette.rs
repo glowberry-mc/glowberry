@@ -522,6 +522,144 @@ impl<T: Entry> Container<T> {
         old
     }
 
+    /// Reads entries at `(ly << 8) | col_xz` for each set bit `ly` in `sec_mask`
+    /// (`0..16`), calling `visit(ly, entry)`.
+    #[inline]
+    pub fn read_column_bits(
+        &self,
+        col_xz: usize,
+        mut sec_mask: u16,
+        mut visit: impl FnMut(usize, T),
+    ) {
+        match self {
+            Self::Uniform(entry) => {
+                let entry = *entry;
+                while sec_mask != 0 {
+                    let ly = sec_mask.trailing_zeros() as usize;
+                    sec_mask &= sec_mask - 1;
+                    visit(ly, entry);
+                }
+            }
+            Self::Packed(packed) => {
+                let bits = packed.bits;
+                if bits == 4 && !packed.is_global() {
+                    let words = &packed.words;
+                    let palette = &packed.palette;
+                    while sec_mask != 0 {
+                        let ly = sec_mask.trailing_zeros() as usize;
+                        sec_mask &= sec_mask - 1;
+                        let idx = (ly << 8) | col_xz;
+                        let raw = (words[idx >> 4] >> ((idx & 15) << 2)) & 0xF;
+                        visit(ly, palette[raw as usize]);
+                    }
+                } else {
+                    while sec_mask != 0 {
+                        let ly = sec_mask.trailing_zeros() as usize;
+                        sec_mask &= sec_mask - 1;
+                        visit(ly, packed.get((ly << 8) | col_xz));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Replaces entries at `(ly << 8) | col_xz` for each set bit `ly` in
+    /// `sec_mask` (`0..16`, ascending), caching palette lookups across the
+    /// column and skipping non-matching uniform sections in one check.
+    pub fn replace_column_bits(
+        &mut self,
+        col_xz: usize,
+        sec_base_y: i32,
+        mut sec_mask: u16,
+        height_independent: bool,
+        mut pick: impl FnMut(T, i32) -> Option<T>,
+        mut on_change: impl FnMut(usize, T, T),
+    ) -> bool {
+        if let Self::Uniform(old) = *self {
+            if height_independent {
+                let Some(next) = pick(old, sec_base_y + sec_mask.trailing_zeros() as i32) else {
+                    return false;
+                };
+                if next == old {
+                    return true;
+                }
+                let mut packed = Box::new(Packed::new(bits_for::<T>(2), vec![old, next]));
+                while sec_mask != 0 {
+                    let ly = sec_mask.trailing_zeros() as usize;
+                    sec_mask &= sec_mask - 1;
+                    packed.set_raw((ly << 8) | col_xz, 1);
+                    on_change(ly, old, next);
+                }
+                *self = Self::Packed(packed);
+                return true;
+            }
+            let mut matched = false;
+            while sec_mask != 0 {
+                let ly = sec_mask.trailing_zeros() as usize;
+                sec_mask &= sec_mask - 1;
+                let Some(next) = pick(old, sec_base_y + ly as i32) else {
+                    continue;
+                };
+                matched = true;
+                if next == old {
+                    continue;
+                }
+                let mut packed = Box::new(Packed::new(bits_for::<T>(2), vec![old, next]));
+                packed.set_raw((ly << 8) | col_xz, 1);
+                on_change(ly, old, next);
+                *self = Self::Packed(packed);
+                if sec_mask != 0 {
+                    self.replace_column_bits(col_xz, sec_base_y, sec_mask, false, pick, on_change);
+                }
+                return true;
+            }
+            return matched;
+        }
+
+        let Self::Packed(packed) = self else {
+            unreachable!()
+        };
+        let mut matched = false;
+        let mut cached: Option<(T, u64)> = None;
+        while sec_mask != 0 {
+            let ly = sec_mask.trailing_zeros() as usize;
+            sec_mask &= sec_mask - 1;
+            let idx = (ly << 8) | col_xz;
+            let (word, shift) = packed.slot(idx);
+            let bits = packed.bits;
+            let raw = (packed.words[word] >> shift) & ((1u64 << bits) - 1);
+            let old = if packed.is_global() {
+                T::from_id(raw as u16)
+            } else {
+                packed.palette[raw as usize]
+            };
+            let Some(next) = pick(old, sec_base_y + ly as i32) else {
+                continue;
+            };
+            matched = true;
+            if next == old {
+                continue;
+            }
+            packed.compacted = false;
+            let value = match cached {
+                Some((state, v)) if state == next => v,
+                _ => {
+                    let v = packed.value_for(next);
+                    cached = Some((next, v));
+                    v
+                }
+            };
+            if packed.bits == bits {
+                let mask = ((1u64 << bits) - 1) << shift;
+                packed.words[word] = (packed.words[word] & !mask) | (value << shift);
+            } else {
+                packed.set_raw(idx, value);
+            }
+            on_change(ly, old, next);
+        }
+        matched
+    }
+
     /// Whether `f` holds for any entry the palette can hold. A local palette
     /// may still list an entry nothing uses any more.
     pub fn any_state(&self, mut f: impl FnMut(T) -> bool) -> bool {

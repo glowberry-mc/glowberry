@@ -408,6 +408,7 @@ pub fn take_up(chunk: &mut Chunk) {
                 *map = saved;
             }
         }
+        proto.max_ocean_floor = proto.heightmaps[1].max_height();
         if let Some(sections) = chunk
             .retained
             .as_ref()
