@@ -434,7 +434,15 @@ impl World {
             thunder_level,
             players_read: Vec::new(),
             maps: Maps::new(
-                self.io.files().expect("inline IO").last_map_id()?,
+                self.io
+                    .files()
+                    .expect("inline IO")
+                    .last_map_id()
+                    .unwrap_or_else(|error| {
+                        // As natively: exhaust the id space rather than risk a collision.
+                        tracing::warn!(%error, "cannot read map ids, disabling map extension");
+                        i32::MAX
+                    }),
                 self.io.requests(),
             ),
             files: self.io.requests(),
