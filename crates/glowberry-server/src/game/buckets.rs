@@ -265,7 +265,7 @@ fn bucket_sound(
     name: &str,
 ) {
     let sound = SoundEventId::from_name(name).expect("vanilla bucket sound");
-    level.effects.push(Effect::Sound {
+    level.emit(Effect::Sound {
         except: Some(player),
         sound: Sound {
             sound,

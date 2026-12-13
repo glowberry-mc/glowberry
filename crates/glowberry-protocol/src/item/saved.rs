@@ -198,6 +198,26 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
                 data: CompoundData::new(data),
             })
         }
+        "bees" => Component::Other(ComponentValue::List(
+            tag.as_list()?
+                .iter()
+                .map(|bee| {
+                    use ComponentValue as V;
+                    let bee = bee.as_compound()?;
+                    let mut data = bee.compound("entity_data")?.clone();
+                    let kind = registry_id("minecraft:entity_type", data.remove("id")?.as_str()?)?;
+                    Some(V::Record(
+                        [
+                            V::VarInt(kind),
+                            V::Nbt(Tag::compound(data)),
+                            V::VarInt(bee.int("ticks_in_hive")?),
+                            V::VarInt(bee.int("min_ticks_in_hive")?),
+                        ]
+                        .into(),
+                    ))
+                })
+                .collect::<Option<_>>()?,
+        )),
         "container" => {
             let mut slots: Vec<Option<ItemStack>> = Vec::new();
             for entry in tag.as_list()? {

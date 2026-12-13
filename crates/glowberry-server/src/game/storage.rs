@@ -42,6 +42,17 @@ impl Game {
             return;
         }
         let Some(stack) = stack else { return };
+        if tags::block::BEEHIVES.contains(block.0) {
+            if let Some(bees) = stack
+                .to_nbt(|_| {})
+                .and_then(|mut nbt| nbt.compound_mut("components")?.remove("minecraft:bees"))
+            {
+                let data = super::mobs::bees::hive_data(pos).with("bees", bees);
+                self.world
+                    .set_block_entity(pos, BlockEntityData::Unmodelled(Box::new(data)));
+            }
+            return;
+        }
         let mut metadata = crate::block_entity::container_metadata(stack);
         if metadata.is_empty() {
             return;
@@ -245,7 +256,8 @@ impl Game {
             if transition && !sounded {
                 let sound = SoundEventId::from_name(if opening { open } else { close }).unwrap();
                 let pitch = 0.9 + self.rng.next_f32() * 0.1;
-                self.apply_effects([Effect::Sound {
+                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                level.emit(Effect::Sound {
                     except: None,
                     sound: Sound {
                         sound,
@@ -255,7 +267,9 @@ impl Game {
                         pitch,
                         seed: 0,
                     },
-                }]);
+                });
+                let effects = level.effects;
+                self.apply_effects(effects);
                 sounded = true;
             }
             if kind == StorageKind::ShulkerBox {

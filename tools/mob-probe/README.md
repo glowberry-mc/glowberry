@@ -530,3 +530,29 @@ passengers' flags and the motion used for the charge.
 
 Two scenarios still await scoreboards (#90). The replay skips `friends` and
 `team`, which switch friendly fire off and on for players on the same team.
+
+## Bees
+
+The `bees` mode follows a worker from a nest to a poppy and back. It
+records position, flower memory, nectar, crop visits and the hive clocks
+each tick. The test compares the exit position and the first stationary
+ticks, then synchronises at re-entry to check every occupant tick and
+the next delivery. The random flight paths differ. It also checks four
+bees competing for three places, and sting damage and poison on each
+difficulty.
+
+To compare random rolls independently of navigation, the probe holds
+a worker over fresh wheat for 240 ticks on each of 128 seeds, then holds
+a visitor at the flower on 64 seeds. The test compares the sorted growth
+counts and times to gather nectar. Another 128 trials measure how long
+a bee lives after stinging. Run with the spawn probe to include
+rain, darkness, blocked entrances, smoke and harvesting.
+
+```sh
+work="$(mktemp -d)"
+tools/mob-probe/run.sh "$work/flight" bees
+tools/spawn-probe/run.sh bee-spawns > "$work/spawns.txt"
+GLOWBERRY_BEE_TRACE="$work/flight/mobs.txt" \
+  GLOWBERRY_BEE_SPAWNS="$work/spawns.txt" \
+  cargo test -p glowberry-server --lib mobs::bees -- --nocapture
+```

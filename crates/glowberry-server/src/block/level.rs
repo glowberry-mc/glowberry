@@ -272,6 +272,13 @@ pub enum Effect {
         entity_id: i32,
         pos: BlockPos,
     },
+    HarvestHive {
+        pos: BlockPos,
+        entity_id: i32,
+        hand: Hand,
+        shear: bool,
+        smoked: bool,
+    },
     ChangeHeldItem {
         entity_id: i32,
         hand: Hand,
@@ -958,7 +965,7 @@ impl<'a> BlockWorld<'a> {
 
     /// Remember where the request occurred among the writes. The game
     /// delivers the queued sounds and level events after block updates.
-    fn emit(&mut self, effect: Effect) {
+    pub(crate) fn emit(&mut self, effect: Effect) {
         #[cfg(test)]
         if let Some(world) = self.world.world_mut()
             && let Some(trace) = &mut world.trace

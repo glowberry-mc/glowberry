@@ -8,6 +8,7 @@ mod amethyst;
 mod attached;
 mod attachments;
 mod cauldron;
+pub(crate) mod hive;
 pub use cauldron::{CAULDRON, CauldronExchange};
 mod composter;
 mod connecting;
@@ -21,6 +22,7 @@ pub use fire::burning_at;
 pub(crate) mod gravity;
 pub(crate) mod ice;
 mod plants;
+pub(crate) use plants::bee_growth;
 pub mod portal;
 mod rails;
 pub(in crate::block) mod redstone;
@@ -138,6 +140,7 @@ impl Rules {
         }
         rules.register_container(id("composter"), &composter::CONTAINER);
         cauldron::register_exchanges(&mut rules);
+        hive::register(&mut rules);
         rules
     }
 }
@@ -167,6 +170,7 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
     let state = block.default_state();
     let ends = |suffix: &str| name.ends_with(suffix);
     Some(match name {
+        "beehive" | "bee_nest" => &hive::HIVE,
         "end_portal_frame" => &end_portal::FRAME,
         "jack_o_lantern" | "sea_lantern" | "moving_piston" => {
             return None;

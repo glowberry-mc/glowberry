@@ -153,7 +153,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "winter-data",
+            boolean live = List.of("bee-spawns", "bees", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "winter-data",
                 "winter-review", "villager-restock").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -171,6 +171,8 @@ public final class MobProbe {
                     case "riding" -> riding(server.overworld());
                     case "jockeys" -> jockeys(server.overworld());
                     case "combat" -> combat(server.overworld());
+                    case "bee-spawns" -> nestSpawns(server.overworld());
+                    case "bees" -> bees(server.overworld());
                     case "flat" -> flat(server.overworld(), args);
                     case "normal" -> normal(server.overworld(), args);
                     case "survey" -> survey(server.overworld(), args);
@@ -628,6 +630,274 @@ public final class MobProbe {
         var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
         mob.save(output);
         return output.buildResult();
+    }
+
+    static void forceOrigin(ServerLevel world) throws Exception {
+        world.setChunkForced(0, 0, true);
+        var tasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
+        tasks.setAccessible(true);
+        var clock = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
+        clock.setAccessible(true);
+        var poll = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
+        poll.setAccessible(true);
+        long deadline = System.nanoTime() + 90_000_000_000L;
+        while (!world.areEntitiesActuallyLoadedAndTicking(new ChunkPos(0, 0))) {
+            tasks.invoke(world.getServer());
+            clock.setInt(world.getServer(), clock.getInt(world.getServer()) + 1);
+            for (int i = 0; i < 256 && (boolean)poll.invoke(world.getServer()); i++) {}
+            for (int task = 0; task < 64 && world.getChunkSource().pollTask(); task++) {}
+            world.tick(() -> true);
+            if (System.nanoTime() >= deadline) throw new IllegalStateException("Fixture chunk never started ticking");
+        }
+    }
+
+    static final String NEST = "setblock 8 81 4 bee_nest[facing=south,honey_level=5]{bees:[{entity_data:{id:'minecraft:bee',HasNectar:1b},ticks_in_hive:601,min_ticks_in_hive:600}]}";
+    static final net.minecraft.world.phys.AABB PLOT = new net.minecraft.world.phys.AABB(-30, 0, -30, 40, 120, 40);
+
+    static void nestSpawns(ServerLevel world) throws Exception {
+        placements(new String[]{"placements", "bee"});
+        int packs = 0;
+        var attribute = net.minecraft.world.attribute.EnvironmentAttributes.NATURAL_MOB_SPAWNS;
+        for (var biome : world.registryAccess().lookupOrThrow(Registries.BIOME).listElements().toList()) {
+            var entry = biome.value().getAttributes().get(attribute);
+            if (entry == null) continue;
+            for (var row : entry.applyModifier(net.minecraft.world.level.biome.MobSpawnSettings.EMPTY)
+                    .getMobsToSpawn(MobCategory.CREATURE).unwrap())
+                if (row.value().type() == EntityTypes.BEE) packs++;
+        }
+        dump.println("packs " + packs);
+        var server = world.getServer();
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        world.getGameRules().set(GameRules.ADVANCE_TIME, false, server);
+        forceOrigin(world);
+        var h = new BlockPos(8,81,4);
+        for (String scenario : List.of("day", "blocked", "night", "rain")) {
+            server.getCommands().performPrefixedCommand(source, "time set " + (scenario.equals("night") ? "midnight" : "noon"));
+            world.setRainLevel(scenario.equals("rain") ? 1 : 0);
+            world.setBlockAndUpdate(h.south(), (scenario.equals("blocked") ? Blocks.GLASS : Blocks.AIR).defaultBlockState());
+            world.setBlockAndUpdate(h, Blocks.AIR.defaultBlockState());
+            server.getCommands().performPrefixedCommand(source, NEST.replace("honey_level=5","honey_level=4").replace("601","598"));
+            for (int t = 1; t <= 10; t++) {
+                if (t == 7) {
+                    world.setBlockAndUpdate(h.south(), Blocks.AIR.defaultBlockState());
+                    world.setRainLevel(0);
+                    server.getCommands().performPrefixedCommand(source, "time set noon");
+                }
+                world.tick(() -> true);
+                var occupants = world.getBlockEntity(h).saveWithoutMetadata(world.registryAccess()).getListOrEmpty("bees");
+                var outside = world.getEntitiesOfClass(Mob.class, PLOT);
+                dump.printf("exit %s %d %d %d %d", scenario,t,
+                    occupants.isEmpty() ? -1 : occupants.getCompoundOrEmpty(0).getIntOr("ticks_in_hive", -1),
+                    outside.size(),world.getBlockState(h).getValue(BlockStateProperties.LEVEL_HONEY));
+                for (var bee : outside) dump.printf(" %.5f %.5f %.5f",bee.getX(),bee.getY(),bee.getZ());
+                dump.println();
+                if (!outside.isEmpty()) { outside.forEach(Entity::discard); break; }
+            }
+        }
+        for (int hour : new int[]{11999,12000,12541,12542,12543,13000,23000,23459,23460,23461,23999}) {
+            server.getCommands().performPrefixedCommand(source, "time set " + hour);
+            world.setBlockAndUpdate(h, Blocks.AIR.defaultBlockState());
+            server.getCommands().performPrefixedCommand(source, NEST);
+            world.tick(() -> true);
+            var outside = world.getEntitiesOfClass(Mob.class, PLOT);
+            dump.printf("daylight %d %d%n", hour, outside.size());
+            outside.forEach(Entity::discard);
+        }
+        server.getCommands().performPrefixedCommand(source, "time set noon");
+        var player = anchor(world,0,8.5,81,7.5,false);
+        player.setGameMode(GameType.SURVIVAL);
+        for (var cover : List.of(Blocks.AIR, Blocks.STONE, Blocks.GLASS)) {
+            for (int depth = 0; depth <= 6; depth++) {
+                for (int y = 1; y <= 6; ++y) world.setBlockAndUpdate(h.below(y), Blocks.AIR.defaultBlockState());
+                if (depth > 0) world.setBlockAndUpdate(h.below(depth), Blocks.CAMPFIRE.defaultBlockState());
+                if (depth >= 2) world.setBlockAndUpdate(h.below(), cover.defaultBlockState());
+                world.setBlockAndUpdate(h, Blocks.AIR.defaultBlockState());
+                server.getCommands().performPrefixedCommand(source, NEST);
+                var held = new ItemStack(Items.GLASS_BOTTLE);
+                player.setItemInHand(InteractionHand.MAIN_HAND,held);
+                world.getBlockState(h).useItemOn(held,world,player,InteractionHand.MAIN_HAND,
+                    new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(h),net.minecraft.core.Direction.SOUTH,h,false));
+                var outside = world.getEntitiesOfClass(Mob.class, PLOT);
+                dump.printf("harvest %s %d %s %d %s %d %b%n", BuiltInRegistries.BLOCK.getKey(cover).getPath(), depth,
+                    net.minecraft.world.level.block.CampfireBlock.isSmokeyPos(world, h), outside.size(),
+                    player.getMainHandItem().getItem(), world.getBlockState(h).getValue(BlockStateProperties.LEVEL_HONEY),
+                    outside.stream().anyMatch(bee -> bee.getTarget() == player));
+                outside.forEach(Entity::discard);
+            }
+        }
+        for (String block : List.of("bee_nest", "beehive")) {
+            for (String method : List.of("plain", "smoke", "silk", "shears", "glass_bottle")) {
+                world.setBlockAndUpdate(h, Blocks.AIR.defaultBlockState());
+                world.setBlockAndUpdate(h.below(), (method.equals("smoke") ? Blocks.CAMPFIRE : Blocks.AIR).defaultBlockState());
+                server.getCommands().performPrefixedCommand(source, NEST.replace("bee_nest", block).replace("601", "0"));
+                if (method.equals("shears") || method.equals("glass_bottle")) {
+                    server.getCommands().performPrefixedCommand(source, "setblock 7 81 4 dispenser[facing=east]{Items:[{Slot:0b,id:'minecraft:" + method + "',count:1}]}");
+                    world.setBlockAndUpdate(h.west(2), Blocks.REDSTONE_BLOCK.defaultBlockState());
+                    for (int tick = 0; tick < 5; ++tick) world.tick(() -> true);
+                    world.setBlockAndUpdate(h.west(2), Blocks.AIR.defaultBlockState());
+                } else {
+                    var axe = new ItemStack(Items.DIAMOND_AXE);
+                    if (method.equals("silk")) axe.enchant(world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT)
+                        .getOrThrow(net.minecraft.world.item.enchantment.Enchantments.SILK_TOUCH), 1);
+                    player.setItemInHand(InteractionHand.MAIN_HAND, axe);
+                    player.gameMode.destroyBlock(h);
+                }
+                var outside = world.getEntitiesOfClass(Mob.class, PLOT);
+                dump.printf("remove %s %s %d %b %d %d", block, method, outside.size(),
+                    outside.stream().anyMatch(bee -> bee.getTarget() == player),
+                    outside.isEmpty() ? -1 : saveMob(world, outside.getFirst()).getIntOr("CannotEnterHiveTicks", 0),
+                    world.getBlockState(h).getOptionalValue(BlockStateProperties.LEVEL_HONEY).orElse(-1));
+                for (var drop : world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, PLOT)) {
+                    dump.printf(" %s %d", drop.getItem().getItem(), drop.getItem().getCount());
+                    drop.discard();
+                }
+                dump.println();
+                outside.forEach(Entity::discard);
+                world.setBlockAndUpdate(h.west(), Blocks.AIR.defaultBlockState());
+                world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, PLOT).forEach(Entity::discard);
+            }
+        }
+        world.setBlockAndUpdate(new BlockPos(8, 79, 8), Blocks.DIRT.defaultBlockState());
+        for (int seed = 0; seed < 64; ++seed) {
+            server.getCommands().performPrefixedCommand(source, "fill 4 80 4 12 103 12 air");
+            world.getRandom().setSeed(seed);
+            server.getCommands().performPrefixedCommand(source, "place feature minecraft:super_birch_bees 8 80 8");
+            for (var at : BlockPos.betweenClosed(7, 80, 7, 9, 99, 9)) {
+                if (!world.getBlockState(at).is(Blocks.BEE_NEST)) continue;
+                var occupants = world.getBlockEntity(at).saveWithoutMetadata(world.registryAccess()).getListOrEmpty("bees");
+                dump.printf("tree %d %s %d", seed, world.getBlockState(at).getValue(BlockStateProperties.HORIZONTAL_FACING), occupants.size());
+                for (int i = 0; i < occupants.size(); ++i) {
+                    var bee = occupants.getCompoundOrEmpty(i);
+                    dump.printf(" %d %d", bee.getIntOr("ticks_in_hive", -1), bee.getIntOr("min_ticks_in_hive", -1));
+                }
+                dump.println();
+            }
+        }
+    }
+
+    static void bees(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        var rules = world.getGameRules();
+        rules.set(GameRules.SPAWN_MOBS, false, server);
+        rules.set(GameRules.RANDOM_TICK_SPEED, 0, server);
+        rules.set(GameRules.ADVANCE_WEATHER, false, server);
+        rules.set(GameRules.ADVANCE_TIME, false, server);
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        server.getCommands().performPrefixedCommand(source, "time set noon");
+        forceOrigin(world);
+        var h = new BlockPos(8, 81, 4);
+        for (int x = 4; x <= 12; ++x) for (int z = 3; z <= 14; ++z) {
+            world.setBlockAndUpdate(new BlockPos(x,79,z), Blocks.FARMLAND.defaultBlockState());
+            world.setBlockAndUpdate(new BlockPos(x,80,z), Blocks.WHEAT.defaultBlockState());
+        }
+        world.setBlockAndUpdate(new BlockPos(8,79,9), Blocks.DIRT.defaultBlockState());
+        world.setBlockAndUpdate(new BlockPos(8,80,9), Blocks.POPPY.defaultBlockState());
+        world.getRandom().setSeed(42);
+        server.getCommands().performPrefixedCommand(source,
+            "setblock 8 81 4 bee_nest[facing=south]{bees:[{entity_data:{id:'minecraft:bee'},ticks_in_hive:598,min_ticks_in_hive:600}]}");
+        int last = 0;
+        for (int t = 0; t <= 3600; t++) {
+            if (t > 0) world.tick(() -> true);
+            var outside = world.getEntitiesOfClass(Mob.class, PLOT);
+            var data = world.getBlockEntity(h).saveWithoutMetadata(world.registryAccess());
+            var bees = data.getListOrEmpty("bees");
+            var first = bees.getCompoundOrEmpty(0);
+            dump.printf("hive %d %d %d %d %d %d%n", t, bees.size(), outside.size(),
+                first.getIntOr("ticks_in_hive", -1), first.getIntOr("min_ticks_in_hive", -1),
+                world.getBlockState(h).getValue(BlockStateProperties.LEVEL_HONEY));
+            for (var bee : outside) {
+                if (last == 0) bee.getRandom().setSeed(42);
+                var saved = saveMob(world, bee);
+                dump.printf("flight %d %.5f %.5f %.5f %b %b %d%n", t, bee.getX(), bee.getY(), bee.getZ(),
+                    saved.contains("flower_pos"), saved.getBooleanOr("HasNectar",false), saved.getIntOr("CropsGrownSincePollination",0));
+            }
+            last = outside.size();
+            if (world.getBlockState(h).getValue(BlockStateProperties.LEVEL_HONEY) > 0) break;
+        }
+        world.getEntitiesOfClass(Mob.class, PLOT).forEach(Entity::discard);
+        for (var difficulty : Difficulty.values()) {
+            server.setDifficulty(difficulty, true);
+            var attacker = placeMob(world, EntityTypes.BEE.create(world, EntitySpawnReason.COMMAND), 2.5, 80, 2.5);
+            var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 3.5, 80, 2.5);
+            attacker.doHurtTarget(world, pig);
+            var poison = pig.getEffect(MobEffects.POISON);
+            dump.printf("sting %s %.1f %d %b%n", difficulty, pig.getHealth(), poison == null ? 0 : poison.getDuration(),
+                saveMob(world, attacker).getBooleanOr("HasStung", false));
+            attacker.discard();
+            pig.discard();
+        }
+        for (int seed = 0; seed < 128; ++seed) {
+            var attacker = placeMob(world, EntityTypes.BEE.create(world, EntitySpawnReason.COMMAND), 2.5, 80, 2.5);
+            var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 3.5, 80, 2.5);
+            attacker.doHurtTarget(world, pig);
+            pig.discard();
+            attacker.getRandom().setSeed(seed);
+            int elapsed = 0;
+            while (attacker.isAlive() && elapsed < 1500) {
+                attacker.setPos(2.5, 80, 2.5);
+                attacker.setDeltaMovement(Vec3.ZERO);
+                world.tickNonPassenger(attacker);
+                elapsed++;
+            }
+            dump.printf("lifespan %d %d%n", seed, elapsed);
+            attacker.discard();
+        }
+        var crop = new BlockPos(8,80,8);
+        for (int seed = 0; seed < 128; seed++) {
+            var worker = EntityTypes.BEE.create(world, EntitySpawnReason.COMMAND);
+            var tag = new CompoundTag();
+            tag.putBoolean("HasNectar",true);
+            tag.putIntArray("hive_pos",new int[]{8,81,4});
+            worker.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), tag));
+            placeMob(world, worker, 8.5, 81, 8.5);
+            worker.getRandom().setSeed(seed);
+            int count = 0;
+            for (int tick = 1; tick <= 240; tick++) {
+                worker.setPos(8.5,81,8.5);
+                worker.setDeltaMovement(Vec3.ZERO);
+                world.tickNonPassenger(worker);
+                var state = world.getBlockState(crop);
+                if (state != Blocks.WHEAT.defaultBlockState()) {
+                    dump.printf("crop %d %d %d%n", seed,tick,state.getValue(BlockStateProperties.AGE_7));
+                    count++;
+                    world.setBlockAndUpdate(crop, Blocks.WHEAT.defaultBlockState());
+                }
+            }
+            dump.printf("visits %d %d %d%n",seed,count,saveMob(world,worker).getIntOr("CropsGrownSincePollination",0));
+            worker.discard();
+        }
+        // Start on the flower to compare hover durations without aligning path choices.
+        for (int seed = 0; seed < 64; ++seed) {
+            var visitor = EntityTypes.BEE.create(world, EntitySpawnReason.COMMAND);
+            var tag = new CompoundTag();
+            tag.putIntArray("flower_pos", new int[]{8, 80, 9});
+            visitor.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), tag));
+            placeMob(world, visitor, 8.5, 80.6, 9.5);
+            visitor.getRandom().setSeed(seed);
+            for (int tick = 1; tick <= 1200; ++tick) {
+                visitor.setPos(8.5, 80.6, 9.5);
+                visitor.setDeltaMovement(Vec3.ZERO);
+                world.tickNonPassenger(visitor);
+                if (visitor.hasNectar() || tick == 1200) {
+                    dump.printf("hover %d %d%n", seed, tick);
+                    break;
+                }
+            }
+            visitor.discard();
+        }
+        // Four bees compete for one nest. Night keeps the early arrivals inside.
+        server.getCommands().performPrefixedCommand(source, "time set midnight");
+        world.setBlockAndUpdate(h, Blocks.AIR.defaultBlockState());
+        server.getCommands().performPrefixedCommand(source,"setblock 8 81 4 bee_nest[facing=south]");
+        for (int i=0; i<4; i++) server.getCommands().performPrefixedCommand(source,
+            "summon bee 8.5 81.25 5.5 {hive_pos:[I;8,81,4]}");
+        for (int t=1;t<=20;t++) {
+            world.tick(() -> true);
+            var bees = world.getBlockEntity(h).saveWithoutMetadata(world.registryAccess()).getListOrEmpty("bees");
+            dump.printf("capacity %d %d %d %d%n", t, bees.size(), world.getEntitiesOfClass(Mob.class, PLOT).size(),
+                bees.getCompoundOrEmpty(0).getIntOr("min_ticks_in_hive",-1));
+        }
     }
 
     static void villagerRestock(ServerLevel world) {

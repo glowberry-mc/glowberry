@@ -6,6 +6,7 @@ use crate::enchantments::{self as enchanting, Context as EnchantContext};
 use glowberry_data::enchantments::ValueKind;
 pub(super) mod hostile;
 pub(super) use hostile::mob_damage;
+pub(super) mod bees;
 mod blaze;
 mod cube;
 mod enderman;
@@ -346,6 +347,11 @@ impl Game {
         if self.entities.mob(slot).type_id.name() == crate::entity::mob::vanilla::ghast::NAME {
             self.fly_ghast(slot);
         }
+        if self.entities.mob(slot).type_id.name() == crate::entity::mob::vanilla::bee::NAME
+            && self.fly_bee(slot, target)
+        {
+            return;
+        }
         // Anything that moved the mob before this, such as a teleport, has
         // already refiled it.
         let before = self.entities.mob(slot).pos;
@@ -659,7 +665,7 @@ impl Game {
         if player_attack || reflected_ghast_shot || (potion && attacker.is_some()) {
             mob.player_damage_ticks = 100;
         }
-        if mob.ty.hostile.is_none() {
+        if mob.ty.hostile.is_none() && !mob.ty.hooks.flying {
             mob.flee();
         }
         // A blast pushes with its own impulse, so only direct hits knock back here.
@@ -835,10 +841,10 @@ impl Game {
             .hooks
             .sound
             .map_or_else(|| mob.ty.sounds.get(action), |select| select(mob, action));
+        if sound.is_empty() {
+            return;
+        }
         let volume = if matches!(mob.ty.hooks.attack, Some(AttackGoal::Hop(_))) {
-            if sound.is_empty() {
-                return;
-            }
             0.4 * cubes::size(mob) as f32
         } else {
             volume

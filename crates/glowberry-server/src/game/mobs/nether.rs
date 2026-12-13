@@ -64,6 +64,9 @@ impl Game {
             return;
         }
         match self.entities.mob(slot).type_id.name() {
+            crate::entity::mob::vanilla::bee::NAME => {
+                self.anger_bees(self.entities.mob(slot).pos, player, 16.0)
+            }
             ZOMBIFIED => {
                 self.start_zombified_anger(slot, player);
                 self.alert_zombified_neighbours(slot, player);

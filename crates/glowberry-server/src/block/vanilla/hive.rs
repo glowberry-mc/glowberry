@@ -1,0 +1,119 @@
+//! A harvest empties the block immediately. The game handles any disturbed bees.
+
+use glowberry_data::{
+    BlockState, ItemId, block,
+    property::{Direction, FACING, HONEY_LEVEL, LIT},
+    tags,
+};
+use glowberry_protocol::{
+    item::ItemStack,
+    packets::block::{BlockHit, BlockPos, Hand},
+};
+
+use crate::block::{
+    Actor, Behaviour, BlockWorld, CauldronExchange, Effect, HeldItemChange, Rules, flags, relative,
+};
+
+pub(super) static HIVE: Behaviour = Behaviour {
+    interact_item,
+    ..super::HORIZONTAL_AWAY
+};
+
+pub(super) fn register(rules: &mut Rules) {
+    let bottle = ItemId::from_name("minecraft:glass_bottle").unwrap();
+    let honey = ItemId::from_name("minecraft:honey_bottle").unwrap();
+    for block in [block::BEEHIVE, block::BEE_NEST] {
+        for facing in [
+            Direction::North,
+            Direction::South,
+            Direction::West,
+            Direction::East,
+        ] {
+            let next = block.with(FACING, facing).unwrap();
+            rules.register_cauldron_exchange(
+                next.with(HONEY_LEVEL, 5).unwrap(),
+                bottle,
+                CauldronExchange {
+                    next,
+                    result: ItemStack::new(honey, 1, None),
+                    sound: "minecraft:item.bottle.fill",
+                    accepts: |_| true,
+                    blocked_underwater: false,
+                },
+            );
+        }
+    }
+}
+
+fn interact_item(
+    level: &mut BlockWorld<'_>,
+    BlockHit { pos, .. }: BlockHit,
+    state: BlockState,
+    actor: &Actor<'_>,
+    hand: Hand,
+    item: &ItemStack,
+) -> bool {
+    if item.is_empty() {
+        return false;
+    }
+    let shear = item.item().name() == "minecraft:shears";
+    let next = if shear && state.get(HONEY_LEVEL) == Some(5) {
+        shear_combs(level, pos);
+        state.with(HONEY_LEVEL, 0).unwrap()
+    } else if let Some(row) = level.rules.cauldron_exchange(state, item.item())
+        && (row.accepts)(item)
+    {
+        level.effects.push(Effect::ChangeHeldItem {
+            entity_id: actor.entity_id,
+            hand,
+            change: HeldItemChange::Exchange {
+                result: row.result.clone(),
+                duplicate_in_creative: true,
+            },
+        });
+        level.play_sound(None, pos, row.sound, 1.0, 1.0);
+        row.next
+    } else {
+        return false;
+    };
+    let smoked = smoked(level, pos);
+    level.set_block(pos, next, flags::DEFAULT);
+    level.effects.push(Effect::HarvestHive {
+        pos,
+        entity_id: actor.entity_id,
+        hand,
+        shear,
+        smoked,
+    });
+    true
+}
+
+pub(super) fn shear_combs(level: &mut BlockWorld<'_>, pos: BlockPos) {
+    level.play_sound(None, pos, "minecraft:block.beehive.shear", 1.0, 1.0);
+    level.effects.push(Effect::DropItem {
+        pos,
+        stack: ItemStack::new(ItemId::from_name("minecraft:honeycomb").unwrap(), 3, None),
+    });
+}
+
+pub(crate) fn smoked(level: &BlockWorld<'_>, mut pos: BlockPos) -> bool {
+    let lit = |state: BlockState| {
+        tags::block::CAMPFIRES.contains(state.block().0) && state.get(LIT) == Some(true)
+    };
+    for _ in 0..5 {
+        pos = relative(pos, Direction::Down);
+        let state = level.block(pos);
+        if lit(state) {
+            return true;
+        }
+        // A cover directly over the fire still lets the smoke through.
+        if state.data().collision.boxes().iter().any(|bounds| {
+            [0, 2]
+                .into_iter()
+                .all(|axis| bounds.max[axis] > 6.0 / 16.0 && bounds.min[axis] < 10.0 / 16.0)
+        }) {
+            return lit(level.block(relative(pos, Direction::Down)));
+        }
+    }
+    false
+}

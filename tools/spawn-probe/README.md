@@ -153,3 +153,21 @@ chicken mounts, skeleton riders, baby strider riders and zombified piglin
 riders. The replay compares independent samples using the observed baby
 count for the chicken rolls. The random streams differ, so individual
 spawns cannot be matched tick for tick.
+
+## Bees
+
+`bee-spawns` checks the creature packs in every biome, samples occupied
+nests in generated birches and records a worker leaving a south-facing
+nest. It repeats the exit with glass in front, at night and in rain.
+It also records the effects of harvesting over lit campfires at six depths
+with three kinds of cover, using dispensers and breaking both kinds of
+hive with and without Silk Touch.
+
+```sh
+work="$(mktemp -d)"
+tools/spawn-probe/run.sh bee-spawns > "$work/spawns.txt"
+GLOWBERRY_BEE_SPAWNS="$work/spawns.txt" \
+  cargo test -p glowberry-server --lib mobs::bees
+```
+
+See the [mob probe](../mob-probe/README.md#bees) for flight and pollination.

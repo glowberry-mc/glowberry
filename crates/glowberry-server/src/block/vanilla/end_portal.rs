@@ -44,7 +44,7 @@ fn fill_frame(
                 level.set_block(at, block::END_PORTAL, flags::SEND);
             }
         }
-        level.effects.push(Effect::Event {
+        level.emit(Effect::Event {
             except: None,
             event: LevelEvent {
                 event: LevelEvent::END_PORTAL_OPEN,

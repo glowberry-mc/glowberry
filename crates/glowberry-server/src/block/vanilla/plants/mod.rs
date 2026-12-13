@@ -107,6 +107,7 @@ mod blossom;
 mod chorus;
 mod columns;
 mod crops;
+pub(crate) use crops::bee_growth;
 mod dripleaf;
 mod faces;
 mod plot;

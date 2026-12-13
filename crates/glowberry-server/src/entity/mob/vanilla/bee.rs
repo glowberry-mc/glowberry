@@ -1,0 +1,195 @@
+//! Bees use the two navigation words for the hive and flower instead of a
+//! ground route. Anger shares the sparse, saved grudge of the other neutral mobs.
+
+use super::*;
+use glowberry_anvil::Difficulty;
+
+pub const NAME: &str = "minecraft:bee";
+pub const NECTAR: u8 = 8;
+pub const STUNG: u8 = 4;
+pub const ROLLING: u8 = 2;
+const HOME: u8 = 16;
+const FLOWER: u8 = 32;
+
+pub(super) static BEE: MobType = MobType {
+    translation: "entity.minecraft.bee",
+    max_health: 10.0,
+    width: 0.55_f32 as f64,
+    height: 0.5,
+    eye_height: 0.3_f32 as f64,
+    speed: 0.3_f32 as f64,
+    navigation: &navigation::FARM_GROUND,
+    follow_range: 16.0,
+    panic_speed: 0.0,
+    tempt_speed: 1.25,
+    breeding: Some(Breeding {
+        baby_width: 0.275_f32 as f64,
+        baby_height: 0.25,
+        baby_eye_height: 0.15_f32 as f64,
+        follow_speed: 1.0,
+        offspring: inherit_appearance,
+        eating_sound: None,
+    }),
+    hostile: None,
+    natural_spawn: None,
+    food: Some(tags::item::BEE_FOOD),
+    tempt_item: None,
+    tracking_range: 160.0,
+    riding: &Riding::ANIMAL,
+    fall_damage: false,
+    descent_scale: None,
+    appearance: None,
+    voice: None,
+    initial_state: [0; 5],
+    loot: None,
+    sounds: &MobSounds {
+        ambient: "",
+        hurt: "minecraft:entity.bee.hurt",
+        death: "minecraft:entity.bee.death",
+        step: "",
+    },
+    hooks: MobHooks {
+        flying: true,
+        metadata: Some(|mob, values| {
+            values.push((
+                18,
+                EntityData::Byte(mob.state[0] & (NECTAR | STUNG | ROLLING)),
+            ));
+            values.push((
+                19,
+                EntityData::VarLong(nether::anger(mob).map_or(-1, |(_, end)| end)),
+            ));
+        }),
+        read_field: Some(read),
+        write_fields: Some(write),
+        hit_effect: Some(|difficulty| match difficulty {
+            Difficulty::Normal => Some(("minecraft:poison", 200)),
+            Difficulty::Hard => Some(("minecraft:poison", 360)),
+            _ => None,
+        }),
+        ..MobHooks::DEFAULT
+    },
+};
+
+pub fn has(mob: &Mob, mask: u8) -> bool {
+    mob.state[0] & mask != 0
+}
+
+pub fn set(mob: &mut Mob, mask: u8, value: bool) {
+    mob.sync.dirty |= has(mob, mask) != value;
+    mob.state[0] = (mob.state[0] & !mask) | if value { mask } else { 0 };
+}
+
+/// Flight and ground navigation are mutually exclusive. The two presence bits
+/// distinguish a missing position from the block at the origin.
+pub fn home(mob: &Mob) -> Option<BlockPos> {
+    has(mob, HOME).then(|| BlockPos::from_packed(mob.nav_replan_at))
+}
+
+pub fn set_home(mob: &mut Mob, pos: Option<BlockPos>) {
+    set(mob, HOME, pos.is_some());
+    mob.nav_replan_at = pos.map_or(0, |p| p.packed());
+}
+
+pub fn flower(mob: &Mob) -> Option<BlockPos> {
+    has(mob, FLOWER).then(|| BlockPos::from_packed(mob.nav_pending_target))
+}
+
+pub fn set_flower(mob: &mut Mob, pos: Option<BlockPos>) {
+    set(mob, FLOWER, pos.is_some());
+    mob.nav_pending_target = pos.map_or(0, |p| p.packed());
+}
+
+/// The goal timer counts hovering ticks, then time since the sting if stung.
+/// Breeding uses the other half of the shared goal memory.
+#[derive(Default)]
+pub struct Flight {
+    pub elapsed: u16,
+    pub crops: u8,
+    pub search_delay: u8,
+    pub progress: u16,
+    pub excluded: u16,
+    pub stuck: u8,
+}
+
+impl Flight {
+    pub fn of(mob: &Mob) -> Self {
+        let [_, lo, hi, crops, search_delay] = mob.state;
+        let [a, b, c, d, stuck] = mob.goals.0;
+        Self {
+            elapsed: u16::from_ne_bytes([lo, hi]),
+            crops,
+            search_delay,
+            progress: u16::from_ne_bytes([a, b]),
+            excluded: u16::from_ne_bytes([c, d]),
+            stuck,
+        }
+    }
+
+    pub fn stalled(&mut self, mob: &Mob) -> bool {
+        if mob.vel.iter().any(|speed| speed.abs() > 0.01) {
+            self.stuck = 0;
+            return false;
+        }
+        self.stuck += 1;
+        if self.stuck < 60 {
+            return false;
+        }
+        self.stuck = 0;
+        self.search_delay = 40;
+        true
+    }
+
+    pub fn store(self, mob: &mut Mob) {
+        let [lo, hi] = self.elapsed.to_ne_bytes();
+        mob.state = [mob.state[0], lo, hi, self.crops, self.search_delay];
+        let [a, b] = self.progress.to_ne_bytes();
+        let [c, d] = self.excluded.to_ne_bytes();
+        mob.goals.0 = [a, b, c, d, self.stuck];
+    }
+}
+
+pub fn position(tag: &Tag) -> Option<BlockPos> {
+    let &[x, y, z] = tag.as_int_array()? else {
+        return None;
+    };
+    Some(BlockPos::new(x, y, z))
+}
+
+pub fn coordinates(pos: BlockPos) -> Tag {
+    Tag::int_array([pos.x, pos.y, pos.z])
+}
+
+fn read(mob: &mut Mob, key: &str, value: &Tag) -> bool {
+    let mut flight = Flight::of(mob);
+    let count = || value.as_int().unwrap_or(0).clamp(0, i32::from(u16::MAX)) as u16;
+    match key {
+        "HasNectar" => set(mob, NECTAR, value.as_bool() == Some(true)),
+        "HasStung" => set(mob, STUNG, value.as_bool() == Some(true)),
+        "TicksSincePollination" => flight.elapsed = count(),
+        "CannotEnterHiveTicks" => flight.excluded = count(),
+        "CropsGrownSincePollination" => flight.crops = count().min(255) as u8,
+        "hive_pos" => set_home(mob, position(value)),
+        "flower_pos" => set_flower(mob, position(value)),
+        "anger_end_time" => return *value == Tag::Long(-1),
+        _ => return false,
+    }
+    flight.store(mob);
+    true
+}
+
+fn write(mob: &Mob, nbt: &mut Compound) {
+    let flight = Flight::of(mob);
+    nbt.insert("HasNectar", has(mob, NECTAR));
+    nbt.insert("HasStung", has(mob, STUNG));
+    nbt.insert("TicksSincePollination", i32::from(flight.elapsed));
+    nbt.insert("CannotEnterHiveTicks", i32::from(flight.excluded));
+    nbt.insert("CropsGrownSincePollination", i32::from(flight.crops));
+    nbt.insert("anger_end_time", -1_i64);
+    if let Some(pos) = home(mob) {
+        nbt.insert("hive_pos", coordinates(pos));
+    }
+    if let Some(pos) = flower(mob) {
+        nbt.insert("flower_pos", coordinates(pos));
+    }
+}

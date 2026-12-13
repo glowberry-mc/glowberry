@@ -16,6 +16,7 @@ use super::buckets::{select, wait_for, wait_for_spawn};
 pub(super) enum Mode {
     Farm,
     Interact,
+    Bees,
     Growth,
     Trees,
     Spread,
@@ -27,6 +28,7 @@ pub(super) async fn handle(bot: Client, event: Event, mode: Mode) -> eyre::Resul
     match event {
         Event::Init => {
             let result = match mode {
+                Mode::Bees => bees(&bot).await,
                 Mode::Farm => farm(&bot).await,
                 Mode::Interact => interact(&bot).await,
                 Mode::Growth => grow(&bot).await,
@@ -71,6 +73,119 @@ fn click(bot: &Client, pos: BlockPos, direction: Direction, seq: u32) {
         },
         seq,
     });
+}
+
+async fn bees(bot: &Client) -> eyre::Result<()> {
+    use azalea::{
+        ecs::query::With,
+        entity::metadata::{Bee, BeeAngerEndTime, HasNectar, Item, ItemItem},
+    };
+
+    wait_for_spawn(bot).await?;
+    let hive = BlockPos::new(42, -60, 40);
+    let dust = BlockPos::new(44, -60, 40);
+    let world = bot.world()?;
+    let signal = |amount: &str| {
+        world
+            .read()
+            .get_block_state(dust)
+            .is_some_and(|state| state.to_trait().get_property("power") == Some(amount))
+    };
+    let bee = || bot.nearest_entity_by::<(), With<Bee>>(|_| true);
+    bot.write_command_packet("tp @s 40.5 -60 40.5");
+    wait_for(bot, "Bee plot did not load", || {
+        Ok(bot.position()?.x == 40.5 && world.read().get_block_state(dust).is_some())
+    })
+    .await?;
+    for command in [
+        "gamerule spawn_mobs false",
+        "difficulty normal",
+        "time set noon",
+        "weather clear",
+        "setblock 42 -60 43 poppy",
+        "setblock 43 -60 40 comparator[facing=west]",
+        "setblock 44 -60 40 redstone_wire",
+        r#"setblock 42 -60 40 beehive[facing=south]{bees:[{entity_data:{id:"minecraft:bee"},ticks_in_hive:598,min_ticks_in_hive:600}]}"#,
+    ] {
+        bot.write_command_packet(command);
+    }
+    wait_for(bot, "No bee left the hive", || Ok(bee()?.is_some())).await?;
+    let worker = bee()?.ok_or_else(|| eyre::eyre!("Bee left tracking range"))?;
+    // Allow for the initial search and flight as well as the 400 ticks of hovering.
+    let mut visited = false;
+    for _ in 0..420 {
+        let pos = worker.position()?;
+        visited |= (pos.x - 42.5).abs() < 0.5 && (pos.z - 43.5).abs() < 0.5;
+        if worker.component::<HasNectar>()?.0 {
+            break;
+        }
+        bot.wait_ticks(2).await;
+    }
+    eyre::ensure!(visited, "Bee did not visit the poppy");
+    eyre::ensure!(
+        worker.component::<HasNectar>()?.0,
+        "Bee did not gather nectar"
+    );
+    wait_for(bot, "Bee did not return", || Ok(bee()?.is_none())).await?;
+
+    // Start the next delivery just before its exit, skipping the two minute stay.
+    bot.write_command_packet(r#"setblock 42 -60 40 beehive[facing=south,honey_level=4]{bees:[{entity_data:{id:"minecraft:bee",HasNectar:1b},ticks_in_hive:2390,min_ticks_in_hive:2400}]}"#);
+    wait_for(bot, "Comparator missed the delivery", || Ok(signal("5"))).await?;
+    bot.write_command_packet("kill @e[type=bee]");
+    bot.write_command_packet("setblock 42 -62 40 campfire");
+    let full = r#"setblock 42 -60 40 beehive[facing=south,honey_level=5]{bees:[{entity_data:{id:"minecraft:bee"},ticks_in_hive:0,min_ticks_in_hive:600}]}"#;
+    bot.write_command_packet(full);
+    bot.write_command_packet("give @s glass_bottle 2");
+    bot.write_command_packet("give @s shears");
+    wait_for(bot, "Previous bee remained", || Ok(bee()?.is_none())).await?;
+    select(bot, "minecraft:glass_bottle").await?;
+    click(bot, hive, Direction::West, 1);
+    wait_for(bot, "Smoked hive did not fill a bottle", || {
+        Ok(signal("0") && count_item(bot, "minecraft:honey_bottle")? == 1)
+    })
+    .await?;
+    eyre::ensure!(bee()?.is_none(), "Smoke failed to keep the bees inside");
+
+    bot.write_command_packet(full);
+    wait_for(bot, "Hive did not refill", || Ok(signal("5"))).await?;
+    select(bot, "minecraft:shears").await?;
+    click(bot, hive, Direction::West, 2);
+    wait_for(bot, "Shears did not empty the hive", || Ok(signal("0"))).await?;
+    // Combs scatter and can land on the other side of the hive.
+    let mut destination = None;
+    wait_for(bot, "Missing combs", || {
+        if count_item(bot, "minecraft:honeycomb")? == 3 {
+            return Ok(true);
+        }
+        if let Some(drop) = bot.nearest_entity_by::<&ItemItem, With<Item>>(|stack: &ItemItem| {
+            stack.0.kind().to_string() == "minecraft:honeycomb"
+        })? && let Ok(at) = drop.position()
+            && destination != Some(at)
+        {
+            bot.write_command_packet(&format!("tp @s {} {} {}", at.x, at.y, at.z));
+            destination = Some(at);
+        }
+        Ok(false)
+    })
+    .await?;
+    bot.write_command_packet("tp @s 39.5 -60 40.5");
+    bot.write_command_packet("setblock 42 -62 40 dirt");
+    bot.write_command_packet(full);
+    wait_for(bot, "Comparator did not recover", || Ok(signal("5"))).await?;
+    select(bot, "minecraft:glass_bottle").await?;
+    click(bot, hive, Direction::West, 3);
+    wait_for(bot, "Unsmoked harvest did not anger a bee", || {
+        Ok(
+            bee()?.is_some_and(|b| b.component::<BeeAngerEndTime>().is_ok_and(|end| end.0 > 0))
+                && count_item(bot, "minecraft:honey_bottle")? == 2
+                && signal("0"),
+        )
+    })
+    .await?;
+    println!(
+        "Bee pollinated and returned, comparator read 5, collected two bottles and three combs. Only the unsmoked harvest angered a bee."
+    );
+    Ok(())
 }
 
 async fn farm(bot: &Client) -> eyre::Result<()> {

@@ -12,6 +12,7 @@
 //! With `--smelt` it places and fuels a furnace, then collects an ingot and XP.
 //! With `--storage` it checks shulker drops and the same ender inventory in two dimensions.
 //! With `--hopper` it checks furnace automation, dropped items and redstone locking.
+//! With `--bees` it checks pollination, hive comparators, smoke and harvesting.
 //! With `--farm` it tills and waters a plot, grows wheat and composts seeds.
 //! With `--trees` it grows an oak, a 2x2 spruce and a huge crimson fungus.
 //! With `--spread` it grows grass and falls through a tilting dripleaf.
@@ -143,6 +144,7 @@ async fn main() -> AppExit {
             "--bucket" => state.bucket = true,
             "--cauldron" => state.cauldron = true,
             "--plants" => state.plants = true,
+            "--bees" => state.farm = Some(farm::Mode::Bees),
             "--farm" => state.farm = Some(farm::Mode::Farm),
             "--interact" => state.farm = Some(farm::Mode::Interact),
             "--growth" => state.farm = Some(farm::Mode::Growth),

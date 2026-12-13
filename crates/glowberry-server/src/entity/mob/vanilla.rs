@@ -37,6 +37,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(spider::CAVE_SPIDER_NAME, &spider::CAVE_SPIDER);
     registry.register(enderman::NAME, &enderman::ENDERMAN);
     registry.register("minecraft:endermite", &endermite::ENDERMITE);
+    registry.register(bee::NAME, &bee::BEE);
 }
 
 macro_rules! sounds {
@@ -50,6 +51,7 @@ macro_rules! sounds {
     };
 }
 
+pub(crate) mod bee;
 pub(crate) mod blaze;
 pub(crate) mod creeper;
 pub(crate) mod cube;

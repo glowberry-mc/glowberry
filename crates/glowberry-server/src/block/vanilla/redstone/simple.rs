@@ -82,7 +82,7 @@ pub fn prime(level: &mut BlockWorld<'_>, pos: BlockPos) -> bool {
     level.effects.push(Effect::PrimeTnt { pos, angle });
     // The hiss comes from the entity, which starts at the block's floor.
     if let Some(sound) = SoundEventId::from_name("minecraft:entity.tnt.primed") {
-        level.effects.push(Effect::Sound {
+        level.emit(Effect::Sound {
             except: None,
             sound: Sound {
                 sound,
