@@ -359,6 +359,28 @@ pub struct BlockData {
     /// Signal source and analogue output bits, then the piston push reaction.
     redstone: u8,
     instrument: u8,
+    fuel: u8,
+}
+
+/// Spread to adjacent air, consumption by fire and ignition by lava are
+/// independent registrations. Lava can still throw sparks above a wet
+/// block, but the block itself neither feeds nor catches fire.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FireProperties {
+    pub encouragement: u8,
+    pub flammability: u8,
+    pub lava_fuel: bool,
+}
+
+impl BlockState {
+    pub fn fire_properties(self) -> FireProperties {
+        let mut fuel = FUELS[usize::from(self.block().data().fuel)];
+        if self.data().fluid.is_water() {
+            fuel.encouragement = 0;
+            fuel.flammability = 0;
+        }
+        fuel
+    }
 }
 
 impl BlockData {

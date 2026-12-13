@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 use glowberry_anvil::{RuleDef, RuleValue, gamerules::find_rule};
 use glowberry_protocol::packets::{block::BlockPos, play::GameMode};
 
-use super::{Game, Player};
+use super::{Game, Player, redstone::Present};
 use crate::{block::BlockWorld, world::chunk::ChunkPos};
 
 impl Game {
@@ -13,7 +13,7 @@ impl Game {
         let RuleValue::Int(speed) = self.world.game_rules().get(*SPEED) else {
             unreachable!("integer gamerule");
         };
-        if speed <= 0 {
+        if speed <= 0 && !self.world.is_thundering() {
             return;
         }
 
@@ -39,7 +39,19 @@ impl Game {
     }
 
     pub(super) fn random_tick_chunk(&mut self, pos: ChunkPos, speed: i32) {
-        if self.world.is_raining() && self.world.loaded(pos).is_some() {
+        if self.world.is_raining()
+            && let Some(chunk) = self.world.loaded(pos)
+        {
+            if self.world.is_thundering() && self.rng.below(100_000) == 0 {
+                let (x, z) = (self.rng.below(16), self.rng.below(16));
+                let y = chunk.height(2, x as usize, z as usize);
+                let at = BlockPos::new(pos.x * 16 + x as i32, y, pos.z * 16 + z as i32);
+                if self.world.precipitation_at_surface(at)
+                    == Some(crate::block::Precipitation::Rain)
+                {
+                    self.strike(at);
+                }
+            }
             self.tick_precipitation(pos, speed);
         }
         let Some(chunk) = self.world.loaded(pos) else {
@@ -59,8 +71,13 @@ impl Game {
                 );
                 let state = self.world.block(at);
                 if state.data().takes_random_ticks() {
+                    let view = Present {
+                        players: &self.players,
+                        entities: &self.entities,
+                    };
                     let mut level =
-                        BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                        BlockWorld::new(&mut self.world, &self.rules, &mut self.changes)
+                            .with_entities(&view);
                     (self.rules.behaviour(state).random_tick)(&mut level, at, state, &mut self.rng);
                     let effects = level.effects;
                     self.apply_effects(effects);

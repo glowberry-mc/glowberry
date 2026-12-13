@@ -262,7 +262,7 @@ pub enum Effect {
         block_entity: Option<Box<Compound>>,
     },
     /// The TNT block that stood at `pos` was set off and becomes an entity.
-    PrimeTnt { pos: BlockPos },
+    PrimeTnt { pos: BlockPos, angle: f64 },
     /// A dispenser or dropper at `pos` let an item out of its `facing` side.
     Dispense {
         pos: BlockPos,
@@ -278,6 +278,8 @@ pub trait EntityView {
     /// How many entities' boxes meet `area`. With `living`, only players
     /// and mobs count.
     fn count_in(&self, area: &Aabb, living: bool) -> u32;
+    /// A non-spectator strictly inside the radius from the block's lower corner.
+    fn player_near(&self, pos: BlockPos, radius: i32) -> bool;
 }
 
 /// Somewhere blocks live: the world, or a scratch area in tests.
@@ -431,6 +433,24 @@ impl<'a> BlockWorld<'a> {
     /// remembers nothing.
     pub fn settle_wire(&mut self, pos: BlockPos, before: (u32, u32), changed: bool) {
         self.changes.wires.settle(pos, before, changed);
+    }
+
+    pub(crate) fn block_random(&mut self) -> Option<&mut glowberry_terrain::random::Legacy> {
+        self.world.world_mut().map(|world| &mut world.block_random)
+    }
+
+    /// A negative radius permits fire even with no players. Zero stops it.
+    pub fn can_spread_fire(&self, pos: BlockPos) -> bool {
+        let radius = self.world().map_or(0, |world| {
+            world
+                .game_rules()
+                .get_int("minecraft:fire_spread_radius_around_player", 128)
+        });
+        radius < 0
+            || radius > 0
+                && self
+                    .entities
+                    .is_some_and(|view| view.player_near(pos, radius))
     }
 
     pub fn entities_in(&self, area: &Aabb, living: bool) -> u32 {

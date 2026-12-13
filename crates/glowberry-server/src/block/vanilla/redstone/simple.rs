@@ -73,7 +73,13 @@ pub fn prime(level: &mut BlockWorld<'_>, pos: BlockPos) -> bool {
     if !explodes {
         return false;
     }
-    level.effects.push(Effect::PrimeTnt { pos });
+    // The initial hop is drawn during the block tick, before the next
+    // neighbour burns, even though the entity joins after the batch.
+    use glowberry_terrain::random::Rng;
+    let angle = level
+        .block_random()
+        .map_or(0.0, |random| random.next_double() * std::f64::consts::TAU);
+    level.effects.push(Effect::PrimeTnt { pos, angle });
     // The hiss comes from the entity, which starts at the block's floor.
     if let Some(sound) = SoundEventId::from_name("minecraft:entity.tnt.primed") {
         level.effects.push(Effect::Sound {

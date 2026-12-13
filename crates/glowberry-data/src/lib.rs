@@ -20,8 +20,8 @@ pub mod villagers;
 pub use bake::{IMAGE, name_translation};
 pub use block_data::{
     Aabb, BlockData, BlockEntityTypeId, BlockId, BlockStateData, EntityTypeId, EquipmentSlot,
-    FluidId, FluidState, Instrument, ItemData, ItemId, MeleeData, PistonResponse, ShapeId,
-    SoundEventId, SoundGroup, SoundGroupId, ToolBlocks, ToolData, ToolRule,
+    FireProperties, FluidId, FluidState, Instrument, ItemData, ItemId, MeleeData, PistonResponse,
+    ShapeId, SoundEventId, SoundGroup, SoundGroupId, ToolBlocks, ToolData, ToolRule,
 };
 pub use mining::{
     MiningModifiers, destroy_progress_per_tick, destroy_progress_with_attributes, mining_time_ticks,
@@ -128,6 +128,7 @@ pub struct BiomeClimate {
     pub temperature: f32,
     pub frozen: bool,
     pub precipitation: bool,
+    pub increased_fire_burnout: bool,
 }
 
 impl BiomeClimate {
@@ -262,6 +263,7 @@ pub struct DimensionType {
     pub coordinate_scale: f64,
     pub logical_height: i32,
     pub has_fixed_time: bool,
+    pub infiniburn: TagKey,
 }
 
 include!(concat!(env!("OUT_DIR"), "/generated.rs"));

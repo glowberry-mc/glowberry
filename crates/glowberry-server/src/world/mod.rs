@@ -172,6 +172,8 @@ pub(crate) enum Traced {
     Level(glowberry_protocol::packets::block::LevelEvent),
     #[cfg(test)]
     Explosion([f64; 3], f32),
+    #[cfg(test)]
+    Scheduled(BlockPos, u16, u32, i8),
     #[cfg(feature = "block-updates")]
     Executed(scheduled::BlockEvent),
 }
@@ -344,6 +346,8 @@ pub struct World {
     /// Chance in what blocks do by themselves, such as which slot a
     /// dispenser fires.
     pub(crate) rng: crate::rng::Rng,
+    /// Shared by fire, lava and primed TNT, including the delays drawn as new fires appear.
+    pub(crate) block_random: glowberry_terrain::random::Legacy,
     light: Relighter,
     /// Requested but still waiting on IO, generation or lighting.
     loading: HashSet<ChunkPos>,
@@ -666,6 +670,9 @@ impl World {
             sign_editors: HashMap::new(),
             container_changes: Vec::new(),
             rng: crate::rng::Rng::new(),
+            block_random: glowberry_terrain::random::Legacy::new(
+                crate::host::entropy().unwrap_or(0) as i64,
+            ),
             light: Relighter::new(dimension.height()),
             loading: HashSet::new(),
             arrived: 0,
@@ -790,7 +797,6 @@ impl World {
         self.dimension == Dimension::Overworld && self.state().weather.raining
     }
 
-    #[cfg(test)]
     pub fn is_thundering(&self) -> bool {
         self.dimension == Dimension::Overworld && self.state().weather.thundering
     }
@@ -1243,6 +1249,14 @@ impl World {
             rest,
             data: Box::new(data),
         });
+    }
+
+    #[cfg(test)]
+    pub fn add_test_chunk(&mut self, pos: ChunkPos, biome: u16) {
+        let mut chunk = Chunk::empty_in(self.height);
+        chunk.fill_biome(biome);
+        self.chunks.insert(pos, Box::new(chunk));
+        self.light.chunk_loaded(pos.x, pos.z);
     }
 
     /// A chunk that is already loaded, without asking for it to load.

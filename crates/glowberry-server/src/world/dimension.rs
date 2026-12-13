@@ -55,7 +55,7 @@ impl Dimension {
         world.join("dimensions/minecraft").join(name)
     }
 
-    const fn settings(self) -> DimensionType {
+    pub(crate) const fn settings(self) -> DimensionType {
         match self {
             Self::Overworld => OVERWORLD_TYPE,
             Self::Nether => THE_NETHER_TYPE,

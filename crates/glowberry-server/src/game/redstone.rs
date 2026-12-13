@@ -54,6 +54,17 @@ pub(super) struct Present<'a> {
 }
 
 impl EntityView for Present<'_> {
+    fn player_near(&self, pos: BlockPos, radius: i32) -> bool {
+        self.players.iter().any(|player| {
+            let [x, y, z] = player.position;
+            player.game_mode != GameMode::Spectator
+                && (x - f64::from(pos.x)).powi(2)
+                    + (y - f64::from(pos.y)).powi(2)
+                    + (z - f64::from(pos.z)).powi(2)
+                    < f64::from(radius).powi(2)
+        })
+    }
+
     fn count_in(&self, area: &Aabb, living: bool) -> u32 {
         let players = self
             .players
@@ -166,6 +177,16 @@ impl super::Game {
                     spread(step[2] * speed),
                 ];
                 self.spawn_item(position, velocity, stack, 0, None);
+            }
+            Dispense::Shoot(ammunition) if ammunition.item().name() == "minecraft:fire_charge" => {
+                position =
+                    std::array::from_fn(|i| f64::from([pos.x, pos.y, pos.z][i]) + 0.5 + step[i]);
+                // A dispenser gives the charge its full launch velocity.
+                // A blaze starts it at just the acceleration power.
+                let velocity =
+                    step.map(|v| v + 0.11485 * (self.rng.next_f64() - self.rng.next_f64()));
+                let slot = self.launch_small_fireball((0, 0), position, velocity);
+                self.entities.fireball_mut(slot).velocity = velocity;
             }
             Dispense::Shoot(ammunition) => {
                 use projectile::Thrown;

@@ -135,8 +135,8 @@ impl Game {
         owner: (i32, u128),
         position: [f64; 3],
         direction: [f64; 3],
-    ) {
-        self.launch_fireball(owner, position, direction, None);
+    ) -> Slot {
+        self.launch_fireball(owner, position, direction, None)
     }
 
     pub(super) fn launch_large_fireball(
@@ -155,13 +155,13 @@ impl Game {
         position: [f64; 3],
         direction: [f64; 3],
         power: Option<i8>,
-    ) {
+    ) -> Slot {
         let mut fireball = Fireball::new(crate::host::uuid().as_u128(), position, direction);
         fireball.explosion_power = power;
         fireball.id = self.next_entity_id;
         self.next_entity_id += 1;
         (fireball.owner_id, fireball.owner) = owner;
-        self.entities.add_fireball(fireball);
+        self.entities.add_fireball(fireball)
     }
 
     pub(super) fn deflect_fireball(&mut self, index: usize, id: i32) -> bool {

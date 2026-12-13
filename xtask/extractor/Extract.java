@@ -41,7 +41,9 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.NaturalSpawner;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.EntityBlock;
+import net.minecraft.world.level.block.FireBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.PowderSnowBlock;
 import net.minecraft.world.level.block.ScaffoldingBlock;
@@ -76,7 +78,7 @@ public final class Extract {
 
     record BlockData(int id, String name, float destroySpeed, float explosionResistance,
                      float friction, float speedFactor, float jumpFactor, int blockEntity,
-                     int item, int soundGroup) {}
+                     int item, int soundGroup, int encouragement, int flammability, boolean lavaFuel) {}
 
     record ItemData(int id, String name, int maxStackSize, int block) {}
 
@@ -182,6 +184,18 @@ public final class Extract {
             .toList();
     }
 
+    // Vanilla registers fire odds at bootstrap. Query the two state lookups
+    // on the dry default, then let the server exclude waterlogged states.
+    private static int fireOdds(String lookup, BlockState state) {
+        try {
+            var method = FireBlock.class.getDeclaredMethod(lookup, BlockState.class);
+            method.setAccessible(true);
+            return (int) method.invoke(Blocks.FIRE, state);
+        } catch (ReflectiveOperationException failure) {
+            throw new IllegalStateException("Cannot read registered fire odds", failure);
+        }
+    }
+
     private static BlockData block(Block block, HolderGetter<BlockSoundSet> soundSets,
                                    Map<SoundGroup, Integer> soundGroupIds, List<SoundGroup> soundGroups) {
         var state = block.defaultBlockState();
@@ -192,7 +206,8 @@ public final class Extract {
             BuiltInRegistries.BLOCK.getId(block), BuiltInRegistries.BLOCK.getKey(block).toString(),
             state.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO), block.getExplosionResistance(),
             block.getFriction(), block.getSpeedFactor(), block.getJumpFactor(),
-            blockEntityType(state), BuiltInRegistries.ITEM.getId(block.asItem()), soundGroup);
+            blockEntityType(state), BuiltInRegistries.ITEM.getId(block.asItem()), soundGroup,
+            fireOdds("getIgniteOdds", state), fireOdds("getBurnOdds", state), state.ignitedByLava());
     }
 
     private static int soundGroupId(BlockSoundSet sound, Map<SoundGroup, Integer> ids,

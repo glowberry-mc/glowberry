@@ -189,6 +189,7 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
         "nether_portal" => &NETHER_PORTAL,
         _ if name.starts_with("potted_") => return None,
         "fire" => &fire::FIRE,
+        "lava" => &fire::LAVA,
         "soul_fire" => &fire::SOUL_FIRE,
         "torch" | "soul_torch" | "copper_torch" | "redstone_torch" => &TORCH,
         "cauldron" | "water_cauldron" | "lava_cauldron" | "powder_snow_cauldron" => {

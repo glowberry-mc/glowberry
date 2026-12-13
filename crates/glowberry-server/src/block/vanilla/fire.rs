@@ -1,126 +1,31 @@
-//! Shape and support of fire, how it burns out and how it lights a portal
-//! frame. Spread is a separate mechanic.
+//! Fire's age and shape are block properties. The only outstanding work
+//! is the next scheduled tick, even on an eternal substrate.
 
 use glowberry_data::{
-    BlockState, TagKey, block,
-    property::{AGE, Direction, WATERLOGGED},
+    BiomeClimate, BlockState, block,
+    property::{AGE, Direction},
     tags,
 };
 use glowberry_protocol::packets::block::BlockPos;
+use glowberry_terrain::random::Rng;
 
 use super::{
     Behaviour, BlockWorld, has,
     plants::{LIVE, face_name, holds, reshape_unsupported},
     portal::light_frame,
+    redstone::prime,
     set,
 };
-use crate::block::{NEIGHBOUR_ORDER, NeighbourChange, Support, flags, relative};
+use crate::block::{
+    DirectionExt, HORIZONTAL, NEIGHBOUR_ORDER, NeighbourChange, Precipitation, Support, flags,
+    relative,
+};
 
-/// Fire with nothing to feed on dies at this age, and any fire at the last.
-const STARVED_AGE: u8 = 4;
 const LAST_AGE: u8 = 15;
-
-const SOUL_BASE: TagKey = tags::block::SOUL_FIRE_BASE_BLOCKS;
-/// What fire burns on for ever: netherrack and magma.
-const INFINIBURN: TagKey = tags::block::INFINIBURN_OVERWORLD;
+const SOUL_BASE: glowberry_data::TagKey = tags::block::SOUL_FIRE_BASE_BLOCKS;
 
 fn flammable(state: BlockState) -> bool {
-    if state.get(WATERLOGGED) == Some(true) {
-        return false;
-    }
-    const TAGS: [TagKey; 7] = [
-        tags::block::LOGS_THAT_BURN,
-        tags::block::LEAVES,
-        tags::block::SMALL_FLOWERS,
-        tags::block::WOOL,
-        tags::block::WOOL_CARPETS,
-        tags::block::WOOL_SLABS,
-        tags::block::WOOL_STAIRS,
-    ];
-    let name = state
-        .block()
-        .name()
-        .strip_prefix("minecraft:")
-        .unwrap_or("");
-    if TAGS.iter().any(|&tag| has(tag, state)) {
-        return true;
-    }
-    let wooden = !name.starts_with("crimson_")
-        && !name.starts_with("warped_")
-        && ["_planks", "_fence", "_fence_gate", "_shelf"]
-            .into_iter()
-            .any(|suffix| name.ends_with(suffix) && name != "nether_brick_fence")
-        || [
-            "oak",
-            "spruce",
-            "birch",
-            "jungle",
-            "acacia",
-            "cherry",
-            "dark_oak",
-            "pale_oak",
-            "poplar",
-            "mangrove",
-            "bamboo",
-            "bamboo_mosaic",
-        ]
-        .into_iter()
-        .any(|wood| matches!(name.strip_prefix(wood), Some("_slab" | "_stairs")));
-    wooden
-        || matches!(
-            name,
-            "azalea"
-                | "bamboo"
-                | "bamboo_block"
-                | "bamboo_mosaic"
-                | "bee_nest"
-                | "beehive"
-                | "big_dripleaf"
-                | "big_dripleaf_stem"
-                | "bookshelf"
-                | "bush"
-                | "cactus_flower"
-                | "cave_vines"
-                | "cave_vines_plant"
-                | "coal_block"
-                | "composter"
-                | "dead_bush"
-                | "dried_kelp_block"
-                | "fern"
-                | "firefly_bush"
-                | "flowering_azalea"
-                | "glow_lichen"
-                | "hanging_roots"
-                | "hay_block"
-                | "large_fern"
-                | "leaf_litter"
-                | "lectern"
-                | "lilac"
-                | "mangrove_roots"
-                | "pale_hanging_moss"
-                | "pale_moss_block"
-                | "pale_moss_carpet"
-                | "peony"
-                | "pink_petals"
-                | "pitcher_plant"
-                | "red_shrub"
-                | "rose_bush"
-                | "scaffolding"
-                | "short_dry_grass"
-                | "short_grass"
-                | "small_dripleaf"
-                | "spore_blossom"
-                | "straw_bed"
-                | "stripped_bamboo_block"
-                | "sunflower"
-                | "sweet_berry_bush"
-                | "tall_dry_grass"
-                | "tall_grass"
-                | "target"
-                | "tnt"
-                | "vine"
-                | "wildflowers"
-        )
+    state.fire_properties().encouragement != 0
 }
 
 fn supported(level: &BlockWorld<'_>, pos: BlockPos, _: BlockState) -> bool {
@@ -168,54 +73,212 @@ pub fn burning_at(level: &BlockWorld<'_>, pos: BlockPos) -> Option<BlockState> {
     (!fire.data().is_air()).then_some(fire)
 }
 
-/// A position and age scattered into a number, for fire's irregular ticks.
-fn scatter(pos: BlockPos, age: u8) -> u32 {
-    let mixed = (pos.x as u32).wrapping_mul(0x9E37_79B1)
-        ^ (pos.y as u32).wrapping_mul(0x85EB_CA6B)
-        ^ (pos.z as u32).wrapping_mul(0xC2B2_AE35)
-        ^ u32::from(age).wrapping_mul(0x27D4_EB2F);
-    mixed ^ (mixed >> 15)
+fn roll(level: &mut BlockWorld<'_>, bound: i32) -> i32 {
+    level
+        .block_random()
+        .map_or(0, |random| random.next_int_below(bound))
+}
+
+fn schedule(level: &mut BlockWorld<'_>, pos: BlockPos) {
+    let delay = 30 + roll(level, 10) as u32;
+    level.schedule_tick_as(pos, block::FIRE.block(), delay, 0);
+}
+
+fn rain(level: &BlockWorld<'_>, pos: BlockPos) -> bool {
+    level.world().is_some_and(|world| {
+        world.rains_at(pos) && world.precipitation_at_surface(pos) == Some(Precipitation::Rain)
+    })
+}
+
+fn exposed(level: &BlockWorld<'_>, pos: BlockPos) -> bool {
+    rain(level, pos)
+        || HORIZONTAL
+            .into_iter()
+            .any(|side| rain(level, relative(pos, side)))
+}
+
+fn kindle(level: &mut BlockWorld<'_>, pos: BlockPos, age: u8) {
+    let next = (age + roll(level, 5) as u8 / 4).min(LAST_AGE);
+    let fire = burning_at(level, pos).unwrap_or(block::FIRE);
+    level.set_block(pos, set(fire, AGE, next), flags::DEFAULT);
+}
+
+/// These rolls interleave with placement delays, including for neighbours
+/// the fire destroys completely. Changing face order changes the next fire.
+fn consume(level: &mut BlockWorld<'_>, pos: BlockPos, age: u8, humid: bool) {
+    use Direction::*;
+    for face in [East, West, Down, Up, North, South] {
+        let at = relative(pos, face);
+        let fuel = level.block(at);
+        let odds = if face.is_horizontal() { 300 } else { 250 };
+        if roll(level, odds - if humid { 50 } else { 0 })
+            >= i32::from(fuel.fire_properties().flammability)
+        {
+            continue;
+        }
+        if roll(level, i32::from(age) + 10) < 5 && !rain(level, at) {
+            kindle(level, at, age);
+        } else {
+            level.set_block(at, block::AIR, flags::DEFAULT);
+        }
+        if fuel.block() == block::TNT.block() {
+            prime(level, at);
+        }
+    }
+}
+
+/// Air can catch from any of its six faces. The strongest encouragement
+/// counts once, with a longer shot for each layer above the first.
+fn spread(level: &mut BlockWorld<'_>, pos: BlockPos, age: u8, humid: bool, difficulty: i32) {
+    for x in pos.x - 1..=pos.x + 1 {
+        for z in pos.z - 1..=pos.z + 1 {
+            for dy in -1..=4 {
+                let at = BlockPos::new(x, pos.y + dy, z);
+                if at == pos || !air(level, at) {
+                    continue;
+                }
+                let fuel = NEIGHBOUR_ORDER
+                    .into_iter()
+                    .map(|face| {
+                        level
+                            .block(relative(at, face))
+                            .fire_properties()
+                            .encouragement
+                    })
+                    .max()
+                    .unwrap();
+                if fuel == 0 {
+                    continue;
+                }
+                let chance = (i32::from(fuel) + 40 + difficulty * 7) / (i32::from(age) + 30);
+                let chance = if humid { chance / 2 } else { chance };
+                if chance > 0 && roll(level, 100 * dy.max(1)) <= chance && !exposed(level, at) {
+                    kindle(level, at, age);
+                }
+            }
+        }
+    }
+}
+
+fn tick(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+    schedule(level, pos);
+    if !level.can_spread_fire(pos) {
+        return;
+    }
+    let base = level.block(relative(pos, Direction::Down));
+    let world = level.world().unwrap();
+    let eternal = has(world.dimension().settings().infiniburn, base);
+    let difficulty = world.difficulty() as i32;
+    let age = state.get(AGE).unwrap();
+    if !supported(level, pos, state)
+        || !eternal
+            && exposed(level, pos)
+            && level.block_random().unwrap().next_float() < 0.2 + f32::from(age) * 0.03
+    {
+        level.set_block(pos, block::AIR, flags::DEFAULT);
+        return;
+    }
+    // Spread and burnout use the age at the start of the tick.
+    if roll(level, 3) == 2 && age < LAST_AGE {
+        level.set_block(pos, set(state, AGE, age + 1), flags::NO_RESHAPE);
+    }
+    if !eternal {
+        if !NEIGHBOUR_ORDER
+            .into_iter()
+            .any(|face| flammable(level.block(relative(pos, face))))
+        {
+            if age > 3 || !holds(level, pos, Direction::Down, Support::Full) {
+                level.set_block(pos, block::AIR, flags::DEFAULT);
+            }
+            return;
+        }
+        if age == LAST_AGE && roll(level, 4) == 0 && !flammable(base) {
+            level.set_block(pos, block::AIR, flags::DEFAULT);
+            return;
+        }
+    }
+    let humid = BiomeClimate::get(level.blocks().biome([pos.x, pos.y, pos.z]))
+        .is_some_and(|climate| climate.increased_fire_burnout);
+    consume(level, pos, age, humid);
+    spread(level, pos, age, humid, difficulty);
 }
 
 pub(super) static FIRE: Behaviour = Behaviour {
     supported,
     reshape,
     on_write: |level, pos, state, old| {
-        let age = state.get(AGE).unwrap_or(0);
-        // Only a new fire lights a frame, not one that has been burning.
         if old.block() != state.block() && light_frame(level, pos) {
             return;
         }
         if !supported(level, pos, state) {
             level.set_block(pos, block::AIR, flags::DEFAULT);
-            return;
         }
-        // Vanilla's fire ticks every 30 to 39 ticks and ages by one on a
-        // third of them. This one ages on every tick and ticks a third as
-        // often, which burns as long on average without a random source.
-        level.schedule_tick(pos, 3 * (30 + scatter(pos, age) % 10));
+        // An age or shape write also draws a delay. The queue keeps
+        // the original deadline when one is already pending.
+        schedule(level, pos);
     },
-    scheduled_tick: |level, pos, state| {
-        let base = level.block(relative(pos, Direction::Down));
-        if !supported(level, pos, state) {
-            level.set_block(pos, block::AIR, flags::DEFAULT);
+    scheduled_tick: tick,
+    ..LIVE
+};
+
+/// Void air also marks unloaded chunks. Never try to light them.
+fn air(level: &BlockWorld<'_>, pos: BlockPos) -> bool {
+    let state = level.block(pos);
+    state != block::VOID_AIR && state.data().is_air()
+}
+
+fn lava(level: &mut BlockWorld<'_>, pos: BlockPos) {
+    if !level.can_spread_fire(pos) {
+        return;
+    }
+    let offset = |level: &mut BlockWorld<'_>, from: BlockPos| {
+        BlockPos::new(
+            from.x + roll(level, 3) - 1,
+            from.y,
+            from.z + roll(level, 3) - 1,
+        )
+    };
+    let rise = roll(level, 3);
+    if rise == 0 {
+        // Three independent sparks. The shape comes from the fuel position,
+        // even though the spark lands one block higher.
+        for _ in 0..3 {
+            let fuel = offset(level, pos);
+            let state = level.block(fuel);
+            if state == block::VOID_AIR {
+                return;
+            }
+            let target = relative(fuel, Direction::Up);
+            if state.fire_properties().lava_fuel && air(level, target) {
+                let fire = burning_at(level, fuel).unwrap_or(block::FIRE);
+                level.set_block(target, fire, flags::DEFAULT);
+            }
+        }
+        return;
+    }
+
+    // One rising spark can travel up to two blocks.
+    let mut at = pos;
+    for _ in 0..rise {
+        at = offset(level, relative(at, Direction::Up));
+        let state = level.block(at);
+        if state == block::VOID_AIR || has(tags::block::BLOCKS_LAVA_FIRE_SPREAD, state) {
             return;
         }
-        if has(INFINIBURN, base) {
+        if state.data().is_air()
+            && NEIGHBOUR_ORDER
+                .into_iter()
+                .any(|face| level.block(relative(at, face)).fire_properties().lava_fuel)
+        {
+            let fire = burning_at(level, at).unwrap_or(block::FIRE);
+            level.set_block(at, fire, flags::DEFAULT);
             return;
         }
-        let age = state.get(AGE).unwrap_or(0);
-        let fed = NEIGHBOUR_ORDER
-            .into_iter()
-            .any(|face| flammable(level.block(relative(pos, face))));
-        if age >= LAST_AGE || !fed && age >= STARVED_AGE {
-            level.set_block(pos, block::AIR, flags::DEFAULT);
-            return;
-        }
-        // Clients don't draw a fire's age, so nobody is told. Writing it
-        // asks for the next tick.
-        level.set_block(pos, set(state, AGE, age + 1), flags::NO_RESHAPE);
-    },
+    }
+}
+
+pub(super) static LAVA: Behaviour = Behaviour {
+    random_tick: |level, pos, _, _| lava(level, pos),
     ..LIVE
 };
 

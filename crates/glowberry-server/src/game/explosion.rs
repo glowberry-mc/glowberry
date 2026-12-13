@@ -366,7 +366,7 @@ impl Game {
         if state.block() == block::TNT.block() {
             // TNT caught in a blast goes off itself instead of dropping.
             self.blast_write(pos, block::AIR, effects);
-            self.prime_tnt(pos, true);
+            self.chain_tnt(pos);
             return;
         }
         let entity = self.world.remove_block_entity(pos);

@@ -1,5 +1,5 @@
 use super::*;
-use crate::game::mobs::SummonError;
+use crate::game::{lightning::NAME as LIGHTNING, mobs::SummonError};
 
 pub(super) fn register(commands: &mut Dispatcher) {
     commands.register(
@@ -20,6 +20,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
 
 fn suggest_types(game: &Game, _: usize, prefix: &str) -> Vec<Suggestion> {
     game.summonable_types()
+        .chain([LIGHTNING])
         .filter(|name| {
             name.starts_with(prefix)
                 || name
@@ -37,9 +38,12 @@ fn summon(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), C
     let Some(Argument::String(kind)) = context.get("entity") else {
         unreachable!("summon needs an entity type");
     };
-    let kind = game
-        .summonable_name(kind)
-        .ok_or_else(|| CommandError::new("commands.summon.failed"))?;
+    let kind = match kind.as_ref() {
+        "lightning_bolt" | LIGHTNING => LIGHTNING,
+        _ => game
+            .summonable_name(kind)
+            .ok_or_else(|| CommandError::new("commands.summon.failed"))?,
+    };
     let player = &game.players[source];
     let pos = match context.get("pos") {
         Some(Argument::Position(coords)) => coords.position(
@@ -61,13 +65,19 @@ fn summon(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), C
         Some(Argument::NbtCompound(nbt)) => nbt.clone(),
         _ => Default::default(),
     };
-    let slot = game.summon(kind, pos, nbt).map_err(|error| {
-        CommandError::new(match error {
-            SummonError::InvalidData => "commands.summon.failed",
-            SummonError::DuplicateUuid => "commands.summon.failed.uuid",
-        })
-    })?;
-    let name = entity_display_name(&game.entities, slot);
+    let name = if kind == LIGHTNING {
+        let [x, y, z] = pos.map(|v| v.floor() as i32);
+        game.strike(glowberry_protocol::packets::block::BlockPos::new(x, y, z));
+        Text::translate("entity.minecraft.lightning_bolt", [])
+    } else {
+        let slot = game.summon(kind, pos, nbt).map_err(|error| {
+            CommandError::new(match error {
+                SummonError::InvalidData => "commands.summon.failed",
+                SummonError::DuplicateUuid => "commands.summon.failed.uuid",
+            })
+        })?;
+        entity_display_name(&game.entities, slot)
+    };
     feedback(
         game,
         source,

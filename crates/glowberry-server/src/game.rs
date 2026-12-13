@@ -72,6 +72,8 @@ mod eyes;
 mod falling_blocks;
 #[cfg(test)]
 mod farm_tests;
+#[cfg(test)]
+mod fire_tests;
 mod fireballs;
 mod food;
 mod furnaces;
@@ -80,6 +82,7 @@ mod furnaces;
 mod guest;
 mod hoppers;
 mod items;
+mod lightning;
 pub(crate) mod mobs;
 mod orbs;
 mod pearls;
@@ -255,6 +258,7 @@ struct Game {
     autosave: bool,
     /// Everything in the world that isn't a player or a block.
     entities: Entities,
+    bolts: Vec<lightning::Bolt>,
     pathfinder: crate::entity::mob::navigation::SearchScratch,
     explosion: explosion::Scratch,
     spawning: spawning::Cycle,
@@ -628,6 +632,7 @@ impl Game {
             changes: Changes::default(),
             autosave: true,
             entities,
+            bolts: Vec::new(),
             pathfinder: Default::default(),
             explosion: Default::default(),
             rng: Rng::new(),
@@ -2233,6 +2238,7 @@ impl Game {
         self.run_random_ticks();
         self.run_block_events();
         self.tick_entities();
+        self.tick_lightning();
         for i in 0..self.players.len() {
             if self.players[i].credits_pending {
                 continue;

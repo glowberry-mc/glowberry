@@ -41,6 +41,7 @@ pub(super) struct Parked {
     entities: Entities,
     entity_chunks: HashMap<ChunkPos, EntityChunkState>,
     changes: Changes,
+    bolts: Vec<super::lightning::Bolt>,
     pathfinder: SearchScratch,
     views_changed: bool,
     /// The tick it was last seen with a player or a chunk.
@@ -82,6 +83,7 @@ impl Game {
                     players: Vec::new(),
                     entity_chunks: HashMap::new(),
                     changes: Changes::default(),
+                    bolts: Vec::new(),
                     pathfinder: SearchScratch::default(),
                     views_changed: false,
                     last_used: self.ticks,
@@ -95,6 +97,7 @@ impl Game {
         std::mem::swap(&mut self.entities, &mut parked.entities);
         std::mem::swap(&mut self.entity_chunks, &mut parked.entity_chunks);
         std::mem::swap(&mut self.changes, &mut parked.changes);
+        std::mem::swap(&mut self.bolts, &mut parked.bolts);
         std::mem::swap(&mut self.pathfinder, &mut parked.pathfinder);
         std::mem::swap(&mut self.views_changed, &mut parked.views_changed);
     }
