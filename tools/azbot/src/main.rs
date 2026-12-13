@@ -13,6 +13,7 @@
 //! With `--hopper` it checks furnace automation, dropped items and redstone locking.
 //! With `--farm` it tills and waters a plot, grows wheat and composts seeds.
 //! With `--trees` it grows an oak, a 2x2 spruce and a huge crimson fungus.
+//! With `--spread` it grows grass and falls through a tilting dripleaf.
 //! With `--growth` it grows a pumpkin and picks sweet and glow berries.
 //! With `--gravity` it checks falling sand, torch drops and leaf decay.
 //! With `--suffocate` it checks in-wall damage inside stone and safety inside glass.
@@ -121,6 +122,7 @@ async fn main() -> AppExit {
             "--farm" => state.farm = Some(farm::Mode::Farm),
             "--growth" => state.farm = Some(farm::Mode::Growth),
             "--trees" => state.farm = Some(farm::Mode::Trees),
+            "--spread" => state.farm = Some(farm::Mode::Spread),
             "--gravity" => state.gravity = true,
             "--suffocate" => state.suffocate = true,
             "--redstone" => state.redstone = true,

@@ -7,7 +7,7 @@ use glowberry_data::{
 use glowberry_protocol::packets::block::BlockPos;
 
 use super::{
-    Behaviour, BlockWorld, LIVE, Placing, below, break_unsupported, face_name,
+    Behaviour, BlockWorld, LIVE, Placing, below, break_unsupported, crowded, face_name, flags,
     schedule_unsupported, schedule_water, set, unless, waterlog,
 };
 use crate::block::{DirectionExt, NEIGHBOUR_ORDER, Support, relative};
@@ -78,7 +78,106 @@ fn has_vacant_face(state: BlockState) -> bool {
         .any(|face| state.get_str(face_name(face)) == Some("false"))
 }
 
+fn attach(state: BlockState, face: Direction) -> BlockState {
+    state.with_str(face_name(face), "true").unwrap()
+}
+
+pub(super) fn spread(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    vine: BlockState,
+    seed: i64,
+    allowed: bool,
+) {
+    use glowberry_protocol::packets::block::DIRECTIONS_3D;
+    let mut random = glowberry_features::random::FeatureRandom::new(seed);
+    if !allowed || random.below(4) != 0 {
+        return;
+    }
+    let dir = DIRECTIONS_3D[random.below(6) as usize];
+    let next = relative(pos, dir);
+    if dir.is_horizontal() && !has_face(vine, dir) {
+        if crowded(level, pos, vine.block()) {
+            return;
+        }
+        if !level.block(next).data().is_air() {
+            if wall_attaches(level, pos, dir) {
+                level.set_block(pos, attach(vine, dir), flags::SEND);
+            }
+            return;
+        }
+        let sides = [dir.clockwise(), dir.counter_clockwise()];
+        // Stay on the same wall if possible, otherwise wrap around its end.
+        for face in sides {
+            if has_face(vine, face) && wall_attaches(level, next, face) {
+                level.set_block(next, attach(block::VINE, face), flags::SEND);
+                return;
+            }
+        }
+        for face in sides {
+            let corner = relative(next, face);
+            if has_face(vine, face)
+                && level.block(corner).data().is_air()
+                && wall_attaches(level, corner, dir.opposite())
+            {
+                level.set_block(corner, attach(block::VINE, dir.opposite()), flags::SEND);
+                return;
+            }
+        }
+        if random.next_f32() < 0.05 && wall_attaches(level, next, Direction::Up) {
+            level.set_block(next, attach(block::VINE, Direction::Up), flags::SEND);
+        }
+        return;
+    }
+    let up = dir == Direction::Up && next.y <= level.max_y();
+    if up && wall_attaches(level, pos, dir) {
+        level.set_block(pos, attach(vine, dir), flags::SEND);
+        return;
+    }
+    let climb = up && level.block(next).data().is_air();
+    let at = if climb {
+        if crowded(level, pos, vine.block()) {
+            return;
+        }
+        next
+    } else {
+        relative(pos, Direction::Down)
+    };
+    let old = level.block(at);
+    let mut grown = if old.data().is_air() {
+        block::VINE
+    } else if old.block() == block::VINE.block() {
+        old
+    } else {
+        return;
+    };
+    // A descending curtain can inherit faces from the vine above. Each
+    // climbing face needs support at the new height.
+    for face in [
+        Direction::North,
+        Direction::East,
+        Direction::South,
+        Direction::West,
+    ] {
+        if random.next_bool() != climb
+            && has_face(vine, face)
+            && (!climb || wall_attaches(level, at, face))
+        {
+            grown = attach(grown, face);
+        }
+    }
+    if grown != old && any_faces(grown) {
+        level.set_block(at, grown, flags::SEND);
+    }
+}
+
 static VINE: Behaviour = Behaviour {
+    random_tick: |level, pos, state, rng| {
+        let allowed = level
+            .world()
+            .is_none_or(|world| world.game_rules().get_bool("minecraft:spread_vines", true));
+        spread(level, pos, state, rng.next_u64() as i64, allowed);
+    },
     placement: |context, block| add_face(context, block, vine_attaches),
     replaceable: |_, state| has_vacant_face(state),
     supported: |level, pos, state| {
@@ -130,6 +229,7 @@ static MULTIFACE: Behaviour = Behaviour {
 };
 
 static HANGING_MOSS: Behaviour = Behaviour {
+    use_item: super::feed_plant,
     supported: |level, pos, state| {
         level.block(relative(pos, Direction::Up)).block() == state.block()
             || wall_attaches(level, pos, Direction::Up)

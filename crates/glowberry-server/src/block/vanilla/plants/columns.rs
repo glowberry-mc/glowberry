@@ -391,9 +391,8 @@ pub(super) fn family(name: &str) -> Option<&'static Behaviour> {
         "kelp_plant" => &KELP_BODY,
         "cave_vines" => &super::berries::VINE,
         "cave_vines_plant" => &super::berries::VINE_BODY,
-        "weeping_vines" | "weeping_vines_plant" | "twisting_vines" | "twisting_vines_plant" => {
-            &GROWING_COLUMN
-        }
+        "weeping_vines" | "twisting_vines" => &NETHER_TIP,
+        "weeping_vines_plant" | "twisting_vines_plant" => &NETHER_STEM,
         "sugar_cane" => &SUGAR_CANE,
         "cactus" => &CACTUS,
         "cactus_flower" => &CACTUS_FLOWER,
@@ -401,4 +400,58 @@ pub(super) fn family(name: &str) -> Option<&'static Behaviour> {
         "bamboo_sapling" => &BAMBOO_SAPLING,
         _ => return None,
     })
+}
+
+static NETHER_STEM: Behaviour = Behaviour {
+    use_item: super::feed_plant,
+    ..GROWING_COLUMN
+};
+
+static NETHER_TIP: Behaviour = Behaviour {
+    random_tick: |level, pos, state, rng| {
+        if state.get(AGE).unwrap() < 25 && rng.next_f32() < 0.1 {
+            extend_vine(level, pos, state, 1);
+        }
+    },
+    ..NETHER_STEM
+};
+
+pub(super) fn grow_vine(
+    level: &mut BlockWorld<'_>,
+    mut pos: BlockPos,
+    state: BlockState,
+    random: &mut glowberry_features::random::FeatureRandom,
+) -> bool {
+    let column = Column::of(state);
+    while level.block(pos) == column.stem {
+        pos = relative(pos, column.growth());
+    }
+    let tip = level.block(pos);
+    if tip.block() != column.tip.block() {
+        return false;
+    }
+    let mut gain = 0;
+    let mut chance = 1.0;
+    while random.next_f64() < chance {
+        gain += 1;
+        chance *= 0.826;
+    }
+    extend_vine(level, pos, tip, gain)
+}
+
+fn extend_vine(
+    level: &mut BlockWorld<'_>,
+    mut pos: BlockPos,
+    mut tip: BlockState,
+    gain: usize,
+) -> bool {
+    let direction = Column::of(tip).growth();
+    for i in 0..gain {
+        pos = relative(pos, direction);
+        tip = set(tip, AGE, (tip.get(AGE).unwrap() + 1).min(25));
+        if !level.block(pos).data().is_air() || !level.set_block(pos, tip, flags::DEFAULT) {
+            return i != 0;
+        }
+    }
+    true
 }

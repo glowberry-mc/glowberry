@@ -58,6 +58,10 @@ pub struct Behaviour {
     pub precipitation: Option<Precipitate>,
     /// A living entity landed here. Arguments are fall distance and hitbox volume.
     pub landed: Option<fn(&mut BlockWorld<'_>, BlockPos, f64, f64)>,
+    /// A grounded entity has its feet in this block, at this height above the base.
+    pub stood_on: Option<fn(&mut BlockWorld<'_>, BlockPos, BlockState, f64)>,
+    /// A projectile struck this block's collision shape.
+    pub projectile_hit: Option<fn(&mut BlockWorld<'_>, BlockPos, BlockState)>,
     /// An effect entities get from touching a block's interior.
     pub interior_effect: Option<fn(BlockState) -> Option<InsideEffect>>,
     /// Another block took this one's place, given the state that went and
@@ -166,6 +170,8 @@ impl Behaviour {
         random_tick: |_, _, _, _| {},
         precipitation: None,
         landed: None,
+        stood_on: None,
+        projectile_hit: None,
         interior_effect: None,
     };
 }

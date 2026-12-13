@@ -391,6 +391,18 @@ impl Entities {
         }
     }
 
+    pub fn on_ground(&self, slot: Slot) -> bool {
+        match slot.pool() {
+            ITEMS => self.item(slot).on_ground,
+            ORBS => self.orb(slot).on_ground,
+            ARROWS => self.arrow(slot).on_ground,
+            FALLING_BLOCKS => self.falling_block(slot).on_ground,
+            TNT => self.tnt(slot).on_ground,
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS | EYES => false,
+            _ => self.mob(slot).on_ground,
+        }
+    }
+
     /// The entity's box, unless it is on its way out.
     pub fn bounds(&self, slot: Slot) -> Option<Aabb> {
         let cube = |pos: [f64; 3], half: f64| Aabb {

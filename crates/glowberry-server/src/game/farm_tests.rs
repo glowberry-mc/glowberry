@@ -67,6 +67,33 @@ fn tick_soil(game: &mut Game) {
     game.apply_effects(effects);
 }
 
+#[test]
+fn spread_vines_only_stops_wall_vines() {
+    let (_dir, mut game) = farm();
+    let below = BlockPos::new(P.x, P.y - 1, P.z);
+    let rule = find_rule("spread_vines").unwrap();
+    game.world.set_game_rule(rule, RuleValue::Bool(false));
+    edit(&mut game, BlockPos::new(P.x, P.y, P.z - 1), block::STONE);
+    edit(&mut game, P, block::VINE.with_str("north", "true").unwrap());
+    for _ in 0..512 {
+        tick_soil(&mut game);
+    }
+    assert_eq!(game.world.block(below), block::AIR);
+    game.world.set_game_rule(rule, RuleValue::Bool(true));
+    for _ in 0..512 {
+        tick_soil(&mut game);
+    }
+    assert_eq!(game.world.block(below).block(), block::VINE.block());
+
+    game.world.set_game_rule(rule, RuleValue::Bool(false));
+    edit(&mut game, below, block::NETHERRACK);
+    edit(&mut game, P, block::TWISTING_VINES);
+    for _ in 0..128 {
+        tick_soil(&mut game);
+    }
+    assert_eq!(game.world.block(TOP).block(), block::TWISTING_VINES.block());
+}
+
 fn click(level: &mut BlockWorld<'_>, pos: BlockPos, item: &ItemStack) -> UseResult {
     let mut actor = builder(pos, item);
     actor.creative = false;

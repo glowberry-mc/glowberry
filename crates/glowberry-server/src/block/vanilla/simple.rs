@@ -185,6 +185,7 @@ fn wilt(level: &BlockWorld<'_>, update: NeighbourChange) -> BlockState {
 
 /// Flowers and grass need soil below.
 pub static VEGETATION: Behaviour = Behaviour {
+    use_item: super::plants::feed_plant,
     supported: |level, pos, _| on_soil(level, pos, tags::block::SUPPORTS_VEGETATION),
     reshape: wilt,
     ..Behaviour::DEFAULT

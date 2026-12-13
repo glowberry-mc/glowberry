@@ -140,3 +140,46 @@ trial count. Each seed from zero gets one random tick on a fresh plot.
 Only ticks that spread are listed, as `seed,x,z`. The replay requires the
 same new mushroom on the same tick, including the cut-off between light
 12 and 13 and the limit of five mushrooms in the neighbourhood.
+
+The mangrove detector plot also checks the case where no trunk replaces
+the propagule. Clearing its cell alone must leave the lamp undisturbed.
+
+## Spreading and surface plants
+
+Use a fresh directory. The replay skips this trace when
+`GLOWBERRY_SPREAD_TRACE` is unset.
+
+```sh
+work="$(mktemp -d)"
+tools/farm-probe/run.sh "$work" spread
+GLOWBERRY_SPREAD_TRACE="$work/spread.txt" cargo test -p glowberry-server matches_vanilla_spread_trace
+```
+
+Each `trial` line gives the number of seeds, light above the source, sky
+darkening, the `spread_vines` rule and the starting cells. After `|` each
+change gives its seed and relative cell. Each seed gets one random tick
+on the original plot. The replay checks every resulting state for grass,
+mycelium, nylium and ordinary vines. The plots vary the height and cover
+of the dirt, time of day, block light, supports and nearby vines.
+
+For cave, twisting and weeping vines the replay compares counts of whole
+columns, including the new tip's age and berries. The `shrub` plots record
+bone meal use and growth in each horizontal direction with zero, two or
+four sides blocked. These counts allow five standard errors for the
+difference between two samples of 8,192 trials.
+
+The `biome` line applies to the following `grow` plots. They use the tree
+format above with an extra field after the layout for bone meal acceptance
+and any dropped items. In a `surface` plot the ground is level with the
+clicked block. The replay compares every changed block, including the
+flowers picked for each biome, and the pending ticks on grass plots. In
+a pale garden, newly placed closed eyeblossoms get a tick.
+
+A `tilt` line gives the tick when power arrives (negative for no power)
+and whether a projectile hit the leaf. The remaining entries give the
+tick, state and any sounds or block events sent to the player. The probe
+follows the leaf for 125 ticks. A `bloom` line records the time of day,
+whether the tick was scheduled, the original state and the resulting
+state and sounds. The `chain` plots compare the positions and order of
+nearby eyeblossom ticks and the range of delays at each distance over
+256 seeds. A potted flower provides the control.

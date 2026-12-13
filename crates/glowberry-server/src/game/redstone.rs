@@ -82,10 +82,12 @@ impl super::Game {
             .players
             .iter()
             .filter(|player| player.game_mode != GameMode::Spectator)
-            .map(Player::hitbox);
-        let entities = (0..view.entities.len())
-            .filter_map(|index| view.entities.bounds(view.entities.at(index)));
-        for bounds in players.chain(entities) {
+            .map(|player| (player.hitbox(), player.on_ground));
+        let entities = (0..view.entities.len()).filter_map(|index| {
+            let slot = view.entities.at(index);
+            Some((view.entities.bounds(slot)?, view.entities.on_ground(slot)))
+        });
+        for (bounds, grounded) in players.chain(entities) {
             let span = |axis: usize| {
                 (bounds.min[axis] + 1e-5).floor() as i32..=(bounds.max[axis] - 1e-5).floor() as i32
             };
@@ -97,6 +99,12 @@ impl super::Game {
                     for z in span(2) {
                         let pos = BlockPos::new(x, y, z);
                         let state = level.block(pos);
+                        if y == feet
+                            && grounded
+                            && let Some(stand) = level.behaviour(state).stood_on
+                        {
+                            stand(&mut level, pos, state, bounds.min[1] - f64::from(y));
+                        }
                         if y == feet && is_plate(state) {
                             stepped_on(&mut level, pos, state);
                         } else if is_tripwire(state) {
@@ -128,11 +136,14 @@ impl super::Game {
     /// Projectiles pulse the target for a duration matching their type.
     pub(super) fn hit_target_block(&mut self, pos: BlockPos, point: [f64; 3], duration: u32) {
         let state = self.world.block(pos);
-        if !is_target(state) {
+        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        if let Some(hit) = level.behaviour(state).projectile_hit {
+            hit(&mut level, pos, state);
+        } else if is_target(state) {
+            hit_target(&mut level, pos, state, point, duration);
+        } else {
             return;
         }
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-        hit_target(&mut level, pos, state, point, duration);
         let effects = level.effects;
         self.apply_effects(effects);
     }

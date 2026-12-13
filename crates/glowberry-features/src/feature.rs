@@ -49,7 +49,52 @@ pub struct Placed {
     pub feature: Feature,
 }
 
+/// The flowers bone meal can grow on grass, shared between biomes.
+pub struct Flowers {
+    choices: Box<[Feature]>,
+    by_biome: Box<[Box<[usize]>]>,
+}
+
+impl Flowers {
+    pub fn pick(&self, biome: u16, random: &mut FeatureRandom) -> Option<&Feature> {
+        let candidates = self.by_biome.get(usize::from(biome))?;
+        if candidates.is_empty() {
+            return None;
+        }
+        let pick = random.below(candidates.len() as i32);
+        Some(&self.choices[candidates[pick as usize]])
+    }
+}
+
 impl Worldgen {
+    /// Follow the biome's placed features back to the tagged configurations.
+    /// A dose uses the block provider directly, without the decoration filters.
+    pub fn flowers(&self) -> Flowers {
+        let tagged = self.0["bone_meal_flowers"].as_array().unwrap();
+        let registry = glowberry_data::SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
+        let by_biome = registry
+            .entries
+            .iter()
+            .map(|&name| {
+                self.0["biome"][name]["features"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|step| step.as_array().unwrap())
+                    .filter_map(|placed| {
+                        let feature = &self.0["placed_feature"][placed.as_str()?]["feature"];
+                        tagged.iter().position(|id| id == feature)
+                    })
+                    .collect()
+            })
+            .collect();
+        let choices = tagged
+            .iter()
+            .map(|id| Feature::parse(id, &self.registries()))
+            .collect();
+        Flowers { choices, by_biome }
+    }
+
     /// A configured feature without the placement filters used by decoration.
     pub fn configured_feature(&self, id: &str) -> Feature {
         Feature::parse(&Value::String(id.to_owned()), &self.registries())
@@ -126,7 +171,10 @@ impl Placed {
 #[derive(Debug)]
 pub enum Feature {
     NoOp,
-    SimpleBlock(StateProvider),
+    SimpleBlock {
+        provider: StateProvider,
+        schedule_tick: bool,
+    },
     /// Tries each entry's chance in turn, else the default.
     RandomSelector(Box<[(f32, Placed)]>, Box<Placed>),
     SimpleRandomSelector(Box<[Placed]>),
@@ -184,7 +232,10 @@ impl Feature {
         };
         match json["type"].as_str().expect("a feature type") {
             "minecraft:no_op" => Self::NoOp,
-            "minecraft:simple_block" => Self::SimpleBlock(registries.provider(&json["to_place"])),
+            "minecraft:simple_block" => Self::SimpleBlock {
+                provider: registries.provider(&json["to_place"]),
+                schedule_tick: json["schedule_tick"] == true,
+            },
             "minecraft:random_selector" => Self::RandomSelector(
                 json["features"]
                     .as_array()
@@ -294,7 +345,18 @@ impl Feature {
     ) -> bool {
         match self {
             Self::NoOp => true,
-            Self::SimpleBlock(provider) => simple_block(provider, level, random, pos),
+            Self::SimpleBlock {
+                provider,
+                schedule_tick,
+            } => {
+                let placed = simple_block(provider, level, random, pos);
+                if placed && *schedule_tick {
+                    let [x, y, z] = pos;
+                    let block = level.block(x, y, z).block();
+                    level.schedule_block_tick(x, y, z, block);
+                }
+                placed
+            }
             Self::RandomSelector(entries, default) => {
                 for (chance, entry) in entries {
                     if random.next_f32() < *chance {

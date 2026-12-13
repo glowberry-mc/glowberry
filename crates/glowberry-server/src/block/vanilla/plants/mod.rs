@@ -21,6 +21,28 @@ pub(super) const LIVE: Behaviour = Behaviour {
     ..Behaviour::DEFAULT
 };
 
+fn offset(pos: BlockPos, x: i32, y: i32, z: i32) -> BlockPos {
+    BlockPos::new(pos.x + x, pos.y + y, pos.z + z)
+}
+
+// Mushrooms and climbing vines share the same local density limit.
+fn crowded(level: &BlockWorld<'_>, pos: BlockPos, kind: BlockId) -> bool {
+    let mut count = 0;
+    for y in -1..=1 {
+        for z in -4..=4 {
+            for x in -4..=4 {
+                if level.block(offset(pos, x, y, z)).block() == kind {
+                    count += 1;
+                    if count == 5 {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 fn below(level: &BlockWorld<'_>, pos: BlockPos) -> BlockState {
     level.block(relative(pos, Direction::Down))
 }
@@ -71,9 +93,16 @@ macro_rules! tag {
 }
 
 mod berries;
+mod blossom;
 mod columns;
 mod crops;
+mod dripleaf;
 mod faces;
+mod plot;
+mod surface;
+pub(in crate::block::vanilla) use surface::fertilise as feed_plant;
+#[cfg(test)]
+mod tests;
 mod trees;
 pub(in crate::block) use trees::SAPLING;
 pub(super) use trees::fertilise;
@@ -477,6 +506,7 @@ static FROGSPAWN: Behaviour = Behaviour {
 };
 
 static SMALL_DRIPLEAF: Behaviour = Behaviour {
+    use_item: feed_plant,
     placement: |context, block| {
         super::tall::room_above(context).then(|| {
             waterlog(
@@ -522,6 +552,11 @@ fn big_dripleaf(state: BlockState) -> bool {
 }
 
 static BIG_DRIPLEAF: Behaviour = Behaviour {
+    scheduled_tick: dripleaf::tick,
+    neighbour_changed: dripleaf::power,
+    stood_on: Some(dripleaf::stand),
+    projectile_hit: Some(dripleaf::hit),
+    use_item: feed_plant,
     placement: |context, block| {
         let base = below(context.level, context.pos());
         let facing = if big_dripleaf(base) {
@@ -560,6 +595,7 @@ static BIG_DRIPLEAF: Behaviour = Behaviour {
 };
 
 static BIG_DRIPLEAF_STEM: Behaviour = Behaviour {
+    use_item: feed_plant,
     supported: |level, pos, state| {
         let base = below(level, pos);
         (base.block() == state.block() || tag!(SUPPORTS_BIG_DRIPLEAF, base))
@@ -717,6 +753,11 @@ pub(super) fn family(name: &str) -> Option<&'static Behaviour> {
         return Some(behaviour);
     }
     Some(match name {
+        "grass_block" | "mycelium" => &surface::TURF,
+        "crimson_nylium" | "warped_nylium" => &surface::NYLIUM,
+        "rooted_dirt" | "netherrack" | "moss_block" | "pale_moss_block" => &surface::GROUND,
+        "open_eyeblossom" | "closed_eyeblossom" => &blossom::FLOWER,
+        "potted_open_eyeblossom" | "potted_closed_eyeblossom" => &blossom::POTTED,
         "wheat" | "carrots" | "potatoes" | "beetroots" | "torchflower_crop" => &CROP,
         "melon_stem" | "pumpkin_stem" => &STEM,
         "sweet_berry_bush" => &berries::BUSH,

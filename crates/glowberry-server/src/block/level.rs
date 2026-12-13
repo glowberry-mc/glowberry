@@ -272,6 +272,9 @@ pub trait EntityView {
 pub trait Blocks {
     /// The block at `pos`: void air outside the world or loaded chunks.
     fn block(&self, pos: BlockPos) -> BlockState;
+    fn biome(&self, pos: [i32; 3]) -> u16 {
+        self.world().map_or(0, |world| world.biome(pos))
+    }
     /// Light before any daylight or weather adjustment.
     fn brightness(&self, _pos: BlockPos) -> u8 {
         15
