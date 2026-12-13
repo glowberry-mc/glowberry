@@ -536,6 +536,7 @@ impl MobFlags {
     const SILENT: u8 = 2;
     const AGGRESSIVE: u8 = 4;
     const CLIMBING: u8 = 8;
+    const IN_BUSH: u8 = 16;
 
     pub fn new(invulnerable: bool, silent: bool) -> Self {
         Self((u8::from(invulnerable) * Self::INVULNERABLE) | (u8::from(silent) * Self::SILENT))
@@ -998,6 +999,11 @@ impl Mob {
             || (self.ticks.wrapping_add(1).wrapping_add(self.id as u32)).is_multiple_of(2)
     }
 
+    pub fn touch_bush(&mut self) {
+        self.fall = 0.0;
+        self.flags.0 |= MobFlags::IN_BUSH;
+    }
+
     /// Use the same surface for the hop goal and the movement it requests.
     pub(crate) fn travel_fluid(&self, terrain: &dyn Terrain) -> Option<TravelFluid> {
         let [x, y, z] = self.pos;
@@ -1130,6 +1136,15 @@ impl Mob {
         } else {
             physics::collide
         };
+        // Bush contact affects the next move, including fresh steering,
+        // then cancels the momentum carried into the following tick.
+        let caught = self.flags.0 & MobFlags::IN_BUSH != 0;
+        if caught {
+            self.flags.0 &= !MobFlags::IN_BUSH;
+            self.vel[0] *= f64::from(0.8_f32);
+            self.vel[1] *= 0.75;
+            self.vel[2] *= f64::from(0.8_f32);
+        }
         let mut moved = collide(terrain, &b, self.vel);
         let blocked = moved.collided[0] || moved.collided[2];
         if blocked && on_ground && self.health > 0.0 && !self.no_ai {
@@ -1151,7 +1166,7 @@ impl Mob {
         self.on_ground = moved.landed(self.vel[1]);
         for axis in 0..3 {
             self.pos[axis] += moved.delta[axis];
-            if moved.collided[axis] {
+            if caught || moved.collided[axis] {
                 self.vel[axis] = 0.0;
             }
         }

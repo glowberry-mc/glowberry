@@ -33,6 +33,8 @@ pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
 
 async fn check_columns(bot: &Client) -> eyre::Result<()> {
     wait_for_spawn(bot).await?;
+    // Let the bot place both segments before the kelp can grow into the upper cell.
+    bot.write_command_packet("gamerule random_tick_speed 0");
     // Each plot is outside spawn protection and the other modes' build spots.
     bot.write_command_packet("tp @s 40.5 -60 40.5");
     wait_for(bot, "Could not teleport to the plant plots", || {

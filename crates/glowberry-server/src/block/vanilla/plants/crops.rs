@@ -2,12 +2,15 @@
 
 use glowberry_data::{
     BlockState, block,
-    property::{AGE, DOUBLE_BLOCK_HALF, Direction, MOISTURE, TallHalf},
+    property::{AGE, DOUBLE_BLOCK_HALF, Direction, FACING, MOISTURE, TallHalf},
 };
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 
 use super::{BlockWorld, flags, has, relative, set, upper};
-use crate::{block::UseResult, rng::Rng};
+use crate::{
+    block::{HORIZONTAL, UseResult},
+    rng::Rng,
+};
 
 /// Count the field in quarter points so a neighbour is worth exactly
 /// a quarter of the soil directly below the plant.
@@ -98,6 +101,48 @@ pub(super) fn tick(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState,
     }
 }
 
+pub(super) fn stem_tick(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    stem: BlockState,
+    rng: &mut Rng,
+) {
+    if level.brightness(pos) < 9 || rng.below(growth_interval(level, pos, stem)) != 0 {
+        return;
+    }
+    if stem.get(AGE) == Some(7) {
+        fruit(level, pos, stem, rng.below(4));
+    } else {
+        super::grow_one(level, pos, stem);
+    }
+}
+
+// A failed direction costs the whole attempt, even if another side is clear.
+fn fruit(level: &mut BlockWorld<'_>, pos: BlockPos, stem: BlockState, side: u32) {
+    let facing = HORIZONTAL[side as usize];
+    let at = relative(pos, facing);
+    if !level.block(at).data().is_air() {
+        return;
+    }
+    let soil = super::below(level, at);
+    let (produce, attached, valid) = if stem.block() == block::MELON_STEM.block() {
+        (
+            block::MELON,
+            block::ATTACHED_MELON_STEM,
+            tag!(SUPPORTS_MELON_STEM_FRUIT, soil),
+        )
+    } else {
+        (
+            block::PUMPKIN,
+            block::ATTACHED_PUMPKIN_STEM,
+            tag!(SUPPORTS_PUMPKIN_STEM_FRUIT, soil),
+        )
+    };
+    if valid && level.set_block(at, produce, flags::DEFAULT) && level.block(pos) == stem {
+        level.set_block(pos, set(attached, FACING, facing), flags::DEFAULT);
+    }
+}
+
 pub(super) fn fertilise(
     level: &mut BlockWorld<'_>,
     clicked: BlockPos,
@@ -129,6 +174,18 @@ pub(super) fn fertilise(
         }
     };
     advance(level, pos, plant, gain);
-    level.level_event(None, 1505, clicked, 0);
-    Some(UseResult::Consumed)
+    // Reaching maturity with bone meal gives the stem a random tick immediately.
+    if (plant.block() == block::MELON_STEM.block() || plant.block() == block::PUMPKIN_STEM.block())
+        && level.block(pos).get(AGE) == Some(7)
+        && level.brightness(pos) >= 9
+    {
+        let stem = level.block(pos);
+        let interval = growth_interval(level, pos, stem);
+        let rng = &mut level.world_mut()?.rng;
+        if rng.below(interval) == 0 {
+            let side = rng.below(4);
+            fruit(level, pos, stem, side);
+        }
+    }
+    Some(super::meal_used(level, clicked))
 }

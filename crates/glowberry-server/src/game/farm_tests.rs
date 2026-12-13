@@ -30,6 +30,8 @@ use crate::{
     world::{World, chunk::ChunkPos},
 };
 
+mod growth;
+
 const P: BlockPos = BlockPos::new(8, 80, 8);
 const TOP: BlockPos = BlockPos::new(8, 81, 8);
 const FEET: [f64; 3] = [8.5, 80.9375, 8.5];
@@ -308,15 +310,14 @@ fn state(id: &str) -> BlockState {
 // changes height. The level supplies its usual random source for item use.
 struct Plot<'a> {
     world: &'a mut World,
-    light: u8,
-    cells: [BlockState; 27],
+    light: [u8; 2],
+    // A 3 by 3 field, with room for a bamboo stalk and two new segments.
+    cells: [BlockState; 9 * 20],
 }
 
 fn plot_index(pos: BlockPos) -> Option<usize> {
-    let (x, y, z) = (pos.x - P.x + 1, pos.y - P.y + 1, pos.z - P.z + 1);
-    [x, y, z]
-        .into_iter()
-        .all(|i| (0..3).contains(&i))
+    let (x, y, z) = (pos.x - P.x + 1, pos.y - P.y + 16, pos.z - P.z + 1);
+    ((0..3).contains(&x) && (0..20).contains(&y) && (0..3).contains(&z))
         .then_some((9 * y + 3 * z + x) as usize)
 }
 
@@ -325,8 +326,8 @@ impl Blocks for Plot<'_> {
         plot_index(pos).map_or(block::AIR, |i| self.cells[i])
     }
 
-    fn brightness(&self, _: BlockPos) -> u8 {
-        self.light
+    fn brightness(&self, pos: BlockPos) -> u8 {
+        self.light[usize::from(pos.y > P.y)]
     }
 
     fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState> {
@@ -372,8 +373,8 @@ fn growth(game: &mut Game, f: &[&str], case: &str) {
         .unwrap();
     let mut plot = Plot {
         world: &mut game.world,
-        light: f[6].parse().unwrap(),
-        cells: [block::AIR; 27],
+        light: [f[6].parse().unwrap(); 2],
+        cells: [block::AIR; 9 * 20],
     };
     for x in -1..=1 {
         for z in -1..=1 {

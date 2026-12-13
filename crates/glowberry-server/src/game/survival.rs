@@ -1098,7 +1098,7 @@ impl Game {
         }) else {
             return false;
         };
-        if attack.cause.is_some() || kind.is_explosion() {
+        if attack.cause.is_some() || kind.is_explosion() || kind == DamageKind::BerryBush {
             player.add_exhaustion(0.1);
         }
         let mut motion = attack.push;

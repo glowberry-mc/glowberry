@@ -369,7 +369,7 @@ impl Game {
         if self.entities.mob(slot).type_id.name() == crate::entity::mob::vanilla::frostbite::NAME {
             self.frostbite_pickup(slot);
         }
-        self.tick_mob_cauldron(slot);
+        self.tick_mob_contact(slot, before);
         self.bubble_particles(result.bubble_surfaces);
         if result.growth_particle {
             self.send_growth_particle(slot);

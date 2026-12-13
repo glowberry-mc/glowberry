@@ -135,16 +135,16 @@ fn a_pig_burns_in_lava_and_spends_one_water_level_to_put_the_fire_out() {
     game.summon("minecraft:pig", [3.5, -59.75, 4.5], Compound::new())
         .unwrap();
     let slot = game.entities.mob_slots().next().unwrap();
-    game.tick_mob_cauldron(slot);
+    game.tick_mob_contact(slot, game.entities.mob(slot).pos);
     let pig = game.entities.mob(slot);
     assert_eq!(pig.health, pig.ty.max_health - 4.0);
     assert_eq!(pig.fire, 300);
 
     set(&mut game, block::WATER_CAULDRON.with(LEVEL, 2).unwrap());
-    game.tick_mob_cauldron(slot);
+    game.tick_mob_contact(slot, game.entities.mob(slot).pos);
     assert_eq!(game.entities.mob(slot).fire, 0);
     assert_eq!(game.world.block(pos), block::WATER_CAULDRON);
-    game.tick_mob_cauldron(slot);
+    game.tick_mob_contact(slot, game.entities.mob(slot).pos);
     assert_eq!(game.world.block(pos), block::WATER_CAULDRON);
 }
 
@@ -214,7 +214,7 @@ fn powder_snow_collects_snow_and_leaves_water_after_extinguishing() {
         .unwrap();
     let slot = game.entities.mob_slots().next().unwrap();
     game.entities.mob_mut(slot).fire = 100;
-    game.tick_mob_cauldron(slot);
+    game.tick_mob_contact(slot, game.entities.mob(slot).pos);
     assert_eq!(game.entities.mob(slot).fire, 0);
     assert_eq!(
         game.world.block(pos),
@@ -503,7 +503,7 @@ fn a_straddling_burning_mob_spends_a_level_in_both_cauldrons() {
         .unwrap();
     let pig = game.entities.mob_slots().next().unwrap();
     game.entities.mob_mut(pig).fire = 100;
-    game.tick_mob_cauldron(pig);
+    game.tick_mob_contact(pig, game.entities.mob(pig).pos);
     assert_eq!(game.entities.mob(pig).fire, 0);
     for pos in positions {
         assert_eq!(game.world.block(pos), full.with(LEVEL, 2).unwrap());

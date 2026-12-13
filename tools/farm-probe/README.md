@@ -39,3 +39,38 @@ difference between two sampled proportions. The normal server tests also
 exercise rain in different biomes, falling players and mobs, and
 a hopper line with a blocked output. The [redstone probe](../redstone-probe/README.md)
 checks hopper and comparator updates in order during a composting cycle.
+
+## Stems, berries and columns
+
+Use a fresh directory for the second set of plots.
+
+```sh
+work="$(mktemp -d)"
+tools/farm-probe/run.sh "$work" growth
+GLOWBERRY_GROWTH_TRACE="$work/growth.txt" cargo test -p glowberry-server matches_vanilla_growth_trace
+```
+
+Each `tick`, `meal` or `pick` line starts with the trial count, light at the
+plant and above it, and the plant's own light emission. The next fields give
+the initial cells as `x,y,z,state` relative to the clicked plant. After
+`|` each outcome gives the bone meal cost, any changed cells as
+`index:state` in fixture order (starting at zero), then each dropped stack
+and its size. The count after `=` is the number of trials with that outcome.
+The clicks use a survival player, so a ripe bush or a vine with berries can
+take a bone meal click as a harvest. The `loot` lines measure breaking each
+plant with an empty hand separately.
+
+The plots include jungle logs and soul sand, wet, crowded and obstructed
+stem plots, every cane and cactus age, bamboo crowns and the height limit,
+kelp in flowing and still water, and cave vines with and without berries.
+The shaded plots distinguish light at the stem from light above a bush or
+bamboo. New stems have 65,536 loot rolls to cover the rare three-seed drop.
+New kelp and cave vine tips get 262,144 random ticks each.
+
+The `contact` lines give the block state, requested and actual horizontal
+movement of a pig, health lost and the three components of its next move.
+The replay checks damage and the change in speed against an air control.
+The [support probe](../block-support-probe/README.md) checks what happens
+when the fruit or support goes. The ordinary Rust tests also run a planted
+chunk with random tick speed zero and then positive, and check the light
+around a vine before and after picking its berries.

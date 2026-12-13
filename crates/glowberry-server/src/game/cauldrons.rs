@@ -1,4 +1,4 @@
-//! Cauldron contents touch entities without acting like flowing fluids.
+//! Contact with block interiors, including cauldron contents and berry bushes.
 
 use std::sync::LazyLock;
 
@@ -29,15 +29,23 @@ const CONTACT_INSET: f64 = 1.0e-5;
 type LowerWater = fn(&mut BlockWorld<'_>, BlockPos);
 
 #[derive(Default)]
-struct CauldronContact {
+struct BlockContact {
     water: SmallVec<[(BlockPos, LowerWater); 4]>,
     lava: bool,
+    bush: bool,
+    prickly: bool,
+}
+
+impl BlockContact {
+    fn scratches(&self, movement: [f64; 3]) -> bool {
+        self.prickly && (movement[0].abs() >= 0.003 || movement[2].abs() >= 0.003)
+    }
 }
 
 impl Game {
-    fn cauldron_contact(&self, bounds: Aabb, burning: bool) -> CauldronContact {
-        let mut contact = CauldronContact::default();
-        self.scan_cauldron_contact(bounds, burning, &mut contact, |shape| {
+    fn block_contact(&self, bounds: Aabb, burning: bool) -> BlockContact {
+        let mut contact = BlockContact::default();
+        self.scan_block_contact(bounds, burning, &mut contact, |shape| {
             (0..3).all(|axis| {
                 bounds.min[axis] + CONTACT_INSET < shape.max[axis]
                     && bounds.max[axis] - CONTACT_INSET > shape.min[axis]
@@ -46,11 +54,11 @@ impl Game {
         contact
     }
 
-    fn scan_cauldron_contact(
+    fn scan_block_contact(
         &self,
         bounds: Aabb,
         burning: bool,
-        contact: &mut CauldronContact,
+        contact: &mut BlockContact,
         overlaps: impl Fn(Aabb) -> bool,
     ) {
         let min = bounds.min.map(|v| (v + CONTACT_INSET).floor() as i32);
@@ -80,6 +88,10 @@ impl Game {
                     }
                     match effect.action {
                         InsideAction::Lava => contact.lava = true,
+                        InsideAction::BerryBush { prickly } => {
+                            contact.bush = true;
+                            contact.prickly |= prickly;
+                        }
                         InsideAction::Extinguish(lower) => {
                             if !contact.water.iter().any(|&(at, _)| at == pos) {
                                 contact.water.push((pos, lower));
@@ -91,21 +103,16 @@ impl Game {
         }
     }
 
-    fn swept_cauldron_contact(
-        &self,
-        bounds: Aabb,
-        from: [f64; 3],
-        to: [f64; 3],
-    ) -> CauldronContact {
+    fn swept_block_contact(&self, bounds: Aabb, from: [f64; 3], to: [f64; 3]) -> BlockContact {
         let motion: [f64; 3] = std::array::from_fn(|axis| to[axis] - from[axis]);
         // Scan one short stretch at a time so a long diagonal does not visit
         // the entire box between its two ends.
         let steps = motion.into_iter().map(f64::abs).fold(0.0, f64::max).ceil() as u32;
         if steps == 0 {
-            return self.cauldron_contact(bounds, true);
+            return self.block_contact(bounds, true);
         }
         let path = Ray::between(from, to);
-        let mut contact = CauldronContact::default();
+        let mut contact = BlockContact::default();
         for step in 0..steps {
             let start = 1.0 - f64::from(step) / f64::from(steps);
             let end = 1.0 - f64::from(step + 1) / f64::from(steps);
@@ -117,7 +124,7 @@ impl Game {
                     bounds.max[axis] - (motion[axis] * start).min(motion[axis] * end)
                 }),
             };
-            self.scan_cauldron_contact(span, true, &mut contact, |shape| {
+            self.scan_block_contact(span, true, &mut contact, |shape| {
                 path.intersects(&Aabb {
                     min: std::array::from_fn(|axis| {
                         shape.min[axis] - (bounds.max[axis] - to[axis]) + CONTACT_INSET
@@ -131,7 +138,7 @@ impl Game {
         contact
     }
 
-    fn use_cauldron_water(&mut self, contact: CauldronContact, player: Option<usize>) {
+    fn use_cauldron_water(&mut self, contact: BlockContact, player: Option<usize>) {
         for (at, lower) in contact.water {
             if player.is_some_and(|index| self.spawn_protects(index, at)) {
                 continue;
@@ -159,19 +166,28 @@ impl Game {
         self.entity_sound_from("minecraft:entity.generic.burn", pos, 0.4, pitch, category);
     }
 
-    pub(super) fn tick_player_cauldron(&mut self, index: usize) {
+    pub(super) fn tick_player_contact(&mut self, index: usize) {
         let player = &self.players[index];
         if player.vitals.is_dead() || player.game_mode == GameMode::Spectator {
             return;
         }
         let burning = player.projectile_fire > 0;
         let pos = player.position;
-        let contact = self.cauldron_contact(player.hitbox(), burning);
+        let contact = self.block_contact(player.hitbox(), burning);
+        let invulnerable = player.game_mode.is_invulnerable();
+        // The client already slowed its movement before reporting its position.
+        if contact.bush {
+            let moved = player.known_movement;
+            self.players[index].vitals.fall_distance = 0.0;
+            if contact.scratches(moved) {
+                self.hurt(index, DamageKind::BerryBush, 1.0);
+            }
+        }
         if !contact.water.is_empty() {
             self.use_cauldron_water(contact, Some(index));
             self.players[index].projectile_fire = 0;
             self.cauldron_extinguish_sound(pos, 7);
-        } else if contact.lava && !player.game_mode.is_invulnerable() {
+        } else if contact.lava && !invulnerable {
             self.set_player_alight(index, LAVA_FIRE_TICKS);
             if self.hurt_from(index, DamageKind::Lava, 4.0, None) {
                 self.cauldron_lava_sound(pos, 7);
@@ -182,21 +198,35 @@ impl Game {
         }
     }
 
-    pub(super) fn tick_mob_cauldron(&mut self, slot: Slot) {
+    pub(super) fn tick_mob_contact(&mut self, slot: Slot, before: [f64; 3]) {
         let mob = self.entities.mob(slot);
         if mob.health <= 0.0 {
             return;
         }
         let (pos, silent) = (mob.pos, mob.flags.silent());
         let category = if mob.ty.hostile.is_some() { 5 } else { 6 };
-        let contact = self.cauldron_contact(mob.bbox(), mob.fire > 0);
+        let contact = self.block_contact(mob.bbox(), mob.fire > 0);
+        let fire_immune = mob.ty.hooks.fire_immune;
+        if contact.bush {
+            self.entities.mob_mut(slot).touch_bush();
+            if contact.scratches(std::array::from_fn(|i| pos[i] - before[i])) {
+                self.damage_mob(
+                    slot,
+                    1.0,
+                    DamageKind::BerryBush.registry_name(),
+                    None,
+                    0,
+                    false,
+                );
+            }
+        }
         if !contact.water.is_empty() {
             self.use_cauldron_water(contact, None);
             let mob = self.entities.mob_mut(slot);
             mob.fire = 0;
             mob.sync.dirty = true;
             self.cauldron_extinguish_sound(pos, category);
-        } else if contact.lava && !mob.ty.hooks.fire_immune {
+        } else if contact.lava && !fire_immune {
             self.entities.mob_mut(slot).ignite(LAVA_FIRE_TICKS);
             if self.damage_mob(slot, 4.0, DamageKind::Lava.registry_name(), None, 0, false)
                 && !silent
@@ -218,9 +248,9 @@ impl Game {
         let burning = arrow.fire > 0;
         let pos = arrow.pos;
         let contact = if burning {
-            self.swept_cauldron_contact(arrow.hitbox(), before, pos)
+            self.swept_block_contact(arrow.hitbox(), before, pos)
         } else {
-            self.cauldron_contact(arrow.hitbox(), false)
+            self.block_contact(arrow.hitbox(), false)
         };
         let fire = if !contact.water.is_empty() {
             self.use_cauldron_water(contact, None);
@@ -297,7 +327,7 @@ impl Game {
         fireproof: impl FnOnce(&Self) -> bool,
     ) -> (i16, Option<(&'static str, f32)>) {
         let burning = fire > 0;
-        let contact = self.cauldron_contact(bounds, burning);
+        let contact = self.block_contact(bounds, burning);
         if !contact.water.is_empty() {
             self.use_cauldron_water(contact, None);
             self.cauldron_extinguish_sound(pos, 6);

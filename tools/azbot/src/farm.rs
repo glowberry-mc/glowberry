@@ -12,21 +12,50 @@ use azalea::{
 
 use super::buckets::{select, wait_for, wait_for_spawn};
 
-pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
+pub(super) async fn handle(bot: Client, event: Event, growth: bool) -> eyre::Result<()> {
+    let mode = if growth { "growth" } else { "farm" };
     match event {
-        Event::Init => match farm(&bot).await {
+        Event::Init => match if growth {
+            grow(&bot).await
+        } else {
+            farm(&bot).await
+        } {
             Ok(()) => std::process::exit(0),
             Err(error) => {
-                eprintln!("[{}] farm test failed: {error}", bot.username());
+                eprintln!("[{}] {mode} test failed: {error}", bot.username());
                 std::process::exit(1);
             }
         },
         Event::Death(_) | Event::Disconnect(_) | Event::ConnectionFailed(_) => {
-            eprintln!("[{}] farm test failed: {event:?}", bot.username());
+            eprintln!("[{}] {mode} test failed: {event:?}", bot.username());
             std::process::exit(1);
         }
         _ => Ok(()),
     }
+}
+
+fn count_item(bot: &Client, item: &str) -> eyre::Result<i32> {
+    Ok(bot
+        .menu()?
+        .slots()
+        .into_iter()
+        .filter(|s| s.kind().to_string() == item)
+        .map(|s| s.count())
+        .sum())
+}
+
+fn click(bot: &Client, pos: BlockPos, direction: Direction, seq: u32) {
+    bot.write_packet(ServerboundUseItemOn {
+        hand: InteractionHand::MainHand,
+        block_hit: BlockHit {
+            block_pos: pos,
+            direction,
+            location: pos.center(),
+            inside: false,
+            world_border: false,
+        },
+        seq,
+    });
 }
 
 async fn farm(bot: &Client) -> eyre::Result<()> {
@@ -45,29 +74,9 @@ async fn farm(bot: &Client) -> eyre::Result<()> {
             .parse::<u8>()
             .ok()
     };
-    let count = |item: &str| -> eyre::Result<i32> {
-        Ok(bot
-            .menu()?
-            .slots()
-            .into_iter()
-            .filter(|s| s.kind().to_string() == item)
-            .map(|s| s.count())
-            .sum())
-    };
+    let count = |item| count_item(bot, item);
     let mut sequence = 1..;
-    let use_on = |pos: BlockPos, seq| {
-        bot.write_packet(ServerboundUseItemOn {
-            hand: InteractionHand::MainHand,
-            block_hit: BlockHit {
-                block_pos: pos,
-                direction: Direction::Up,
-                location: pos.center(),
-                inside: false,
-                world_border: false,
-            },
-            seq,
-        });
-    };
+    let use_on = |pos, seq| click(bot, pos, Direction::Up, seq);
     bot.write_command_packet("tp @s 40.5 -60 40.5");
     wait_for(bot, "Plot did not load", || {
         Ok(bot.position()?.x >= 40.0 && kind(soil).is_some())
@@ -173,6 +182,154 @@ async fn farm(bot: &Client) -> eyre::Result<()> {
     println!(
         "[{}] composted {used} seeds and collected one bone meal",
         bot.username()
+    );
+    Ok(())
+}
+
+async fn grow(bot: &Client) -> eyre::Result<()> {
+    wait_for_spawn(bot).await?;
+    let soil = BlockPos::new(42, -61, 40);
+    let stem = BlockPos::new(42, -60, 40);
+    let bush = BlockPos::new(40, -60, 42);
+    let vine = BlockPos::new(42, -59, 42);
+    let world = bot.world()?;
+    let kind = |pos| world.read().get_block_state(pos).map(BlockKind::from);
+    let property = |pos, name: &str| {
+        world
+            .read()
+            .get_block_state(pos)?
+            .to_trait()
+            .get_property(name)
+    };
+    let mut sequence = 1..;
+    let mut use_on = |pos, face| click(bot, pos, face, sequence.next().unwrap());
+    let meal = "minecraft:bone_meal";
+    let sweet = "minecraft:sweet_berries";
+    let glow = "minecraft:glow_berries";
+    bot.write_command_packet("tp @s 40.5 -60 40.5");
+    wait_for(bot, "Plot did not load", || {
+        Ok(bot.position()?.x >= 40.0 && kind(soil).is_some())
+    })
+    .await?;
+    for command in [
+        "gamerule random_tick_speed 0",
+        "fill 41 -61 39 43 -61 41 farmland[moisture=7]",
+        "setblock 44 -61 40 water",
+        "give @s pumpkin_seeds",
+        "give @s bone_meal 10",
+        "give @s stick",
+    ] {
+        bot.write_command_packet(command);
+    }
+    select(bot, "minecraft:pumpkin_seeds").await?;
+    use_on(soil, Direction::Up);
+    wait_for(bot, "Seed did not plant", || {
+        Ok(kind(stem) == Some(BlockKind::PumpkinStem)
+            && property(stem, "age") == Some("0")
+            && count_item(bot, "minecraft:pumpkin_seeds")? == 0)
+    })
+    .await?;
+    select(bot, meal).await?;
+    while let Some(age) = property(stem, "age") {
+        if age == "7" {
+            break;
+        }
+        let before = count_item(bot, meal)?;
+        use_on(stem, Direction::Up);
+        wait_for(bot, "Bone meal did not grow the stem", || {
+            Ok(property(stem, "age") != Some(age) && count_item(bot, meal)? == before - 1)
+        })
+        .await?;
+    }
+    // Bone meal gives a newly mature stem one fruit attempt. Further
+    // attempts need natural ticks, even with all four sides clear.
+    if kind(stem) == Some(BlockKind::PumpkinStem) {
+        bot.write_command_packet("gamerule random_tick_speed 4096");
+        // Give a slow test server time to tick the field under load.
+        for _ in 0..200 {
+            if kind(stem) == Some(BlockKind::AttachedPumpkinStem) {
+                break;
+            }
+            bot.wait_ticks(2).await;
+        }
+        bot.write_command_packet("gamerule random_tick_speed 0");
+    }
+    wait_for(bot, "No pumpkin on the side the stem faces", || {
+        let (dx, dz) = match property(stem, "facing") {
+            Some("north") => (0, -1),
+            Some("south") => (0, 1),
+            Some("west") => (-1, 0),
+            Some("east") => (1, 0),
+            _ => return Ok(false),
+        };
+        let fruit = BlockPos::new(stem.x + dx, stem.y, stem.z + dz);
+        Ok(kind(stem) == Some(BlockKind::AttachedPumpkinStem)
+            && kind(fruit) == Some(BlockKind::Pumpkin))
+    })
+    .await?;
+    println!(
+        "[{}] pumpkin attached facing {}",
+        bot.username(),
+        property(stem, "facing").unwrap()
+    );
+
+    for command in [
+        "setblock 42 -58 42 stone",
+        "give @s sweet_berries",
+        "give @s glow_berries",
+    ] {
+        bot.write_command_packet(command);
+    }
+    select(bot, sweet).await?;
+    use_on(BlockPos::new(40, -61, 42), Direction::Up);
+    select(bot, glow).await?;
+    use_on(BlockPos::new(42, -58, 42), Direction::Down);
+    wait_for(bot, "Berries did not plant", || {
+        Ok(kind(bush) == Some(BlockKind::SweetBerryBush)
+            && property(bush, "age") == Some("0")
+            && kind(vine) == Some(BlockKind::CaveVines)
+            && property(vine, "berries") == Some("false")
+            && count_item(bot, sweet)? == 0
+            && count_item(bot, glow)? == 0)
+    })
+    .await?;
+    select(bot, meal).await?;
+    for (at, name, value) in [
+        (bush, "age", "1"),
+        (bush, "age", "2"),
+        (bush, "age", "3"),
+        (vine, "berries", "true"),
+    ] {
+        let before = count_item(bot, meal)?;
+        use_on(at, Direction::Up);
+        wait_for(bot, "Bone meal did not grow berries", || {
+            Ok(property(at, name) == Some(value) && count_item(bot, meal)? == before - 1)
+        })
+        .await?;
+    }
+    select(bot, "minecraft:stick").await?;
+    use_on(bush, Direction::Up);
+    use_on(vine, Direction::Up);
+    wait_for(bot, "Harvest did not reset the bush and vine", || {
+        Ok(property(bush, "age") == Some("1") && property(vine, "berries") == Some("false"))
+    })
+    .await?;
+    bot.write_command_packet("tp @s 40.5 -60 42.5");
+    wait_for(bot, "Missing sweet berries", || {
+        Ok((2..=3).contains(&count_item(bot, sweet)?))
+    })
+    .await?;
+    bot.write_command_packet("tp @s 42.5 -60 42.5");
+    wait_for(
+        bot,
+        "Missing glow berry",
+        || Ok(count_item(bot, glow)? == 1),
+    )
+    .await?;
+    println!(
+        "[{}] picked {} sweet berries and one glow berry",
+        bot.username(),
+        count_item(bot, sweet)?
     );
     Ok(())
 }
