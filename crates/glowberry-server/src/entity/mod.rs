@@ -82,7 +82,12 @@ pub const FIREBALLS: usize = 5;
 pub const LARGE_FIREBALLS: usize = 6;
 pub const EYES: usize = 7;
 pub const ICE_BALLS: usize = 8;
-const FIRST_MOB: usize = 9;
+pub const SNOWBALLS: usize = 9;
+pub const EGGS: usize = 10;
+pub const BOTTLES: usize = 11;
+pub const PEARLS: usize = 12;
+pub const WIND_CHARGES: usize = 13;
+const FIRST_MOB: usize = WIND_CHARGES + 1;
 
 struct Pool<T> {
     entries: Vec<Option<T>>,
@@ -132,7 +137,7 @@ pub struct Entities {
     tnt: Pool<PrimedTnt>,
     fireballs: Pool<Fireball>,
     large_fireballs: Pool<Fireball>,
-    ice_balls: Pool<Fireball>,
+    thrown: [Pool<Fireball>; FIRST_MOB - ICE_BALLS],
     eyes: Pool<Eye>,
     mobs: Vec<Pool<Mob>>,
     order: Vec<Slot>,
@@ -223,7 +228,7 @@ impl Entities {
         match slot.pool() {
             LARGE_FIREBALLS => self.large_fireballs.get(slot),
             FIREBALLS => self.fireballs.get(slot),
-            ICE_BALLS => self.ice_balls.get(slot),
+            pool @ ICE_BALLS..=WIND_CHARGES => self.thrown[pool - ICE_BALLS].get(slot),
             _ => unreachable!("ball projectile slot"),
         }
     }
@@ -232,7 +237,7 @@ impl Entities {
         match slot.pool() {
             LARGE_FIREBALLS => self.large_fireballs.get_mut(slot),
             FIREBALLS => self.fireballs.get_mut(slot),
-            ICE_BALLS => self.ice_balls.get_mut(slot),
+            pool @ ICE_BALLS..=WIND_CHARGES => self.thrown[pool - ICE_BALLS].get_mut(slot),
             _ => unreachable!("ball projectile slot"),
         }
     }
@@ -327,10 +332,27 @@ impl Entities {
         self.insert(slot, id, pos)
     }
 
+    pub fn player_pearls(&self) -> impl Iterator<Item = &Fireball> {
+        self.thrown[PEARLS - ICE_BALLS]
+            .entries
+            .iter()
+            .flatten()
+            .filter(|p| p.player_pearl && !p.removed)
+    }
+
+    pub fn discard_pearls(&mut self, owner: u128) {
+        for pearl in self.thrown[PEARLS - ICE_BALLS].entries.iter_mut().flatten() {
+            if pearl.player_pearl && pearl.owner == owner {
+                pearl.removed = true;
+            }
+        }
+    }
+
     pub fn add_fireball(&mut self, entity: Fireball) -> Slot {
         let (id, pos) = (entity.id, entity.pos);
-        let slot = if entity.ice_ball {
-            self.ice_balls.add(ICE_BALLS, entity)
+        let slot = if let Some(kind) = entity.thrown {
+            let pool = kind.projectile().pool;
+            self.thrown[pool - ICE_BALLS].add(pool, entity)
         } else if entity.explosion_power.is_some() {
             self.large_fireballs.add(LARGE_FIREBALLS, entity)
         } else {
@@ -376,9 +398,10 @@ impl Entities {
                 let entity = self.tnt(slot);
                 (!entity.removed).then(|| StoredEntity::Tnt(entity.clone()))
             }
-            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS => {
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
                 let entity = self.fireball(slot);
-                (!entity.removed).then(|| StoredEntity::Fireball(entity.clone()))
+                (!entity.removed && !entity.player_pearl)
+                    .then(|| StoredEntity::Fireball(entity.clone()))
             }
             EYES => {
                 let eye = self.eye(slot);
@@ -398,7 +421,7 @@ impl Entities {
             ARROWS => self.arrow(slot).on_ground,
             FALLING_BLOCKS => self.falling_block(slot).on_ground,
             TNT => self.tnt(slot).on_ground,
-            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS | EYES => false,
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES | EYES => false,
             _ => self.mob(slot).on_ground,
         }
     }
@@ -430,7 +453,7 @@ impl Entities {
                 let entity = self.tnt(slot);
                 (!entity.removed).then(|| entity.bounds())
             }
-            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS => {
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
                 let entity = self.fireball(slot);
                 (!entity.removed).then(|| entity.hitbox())
             }
@@ -479,7 +502,7 @@ impl Entities {
                 let entity = self.tnt(slot);
                 (entity.id, entity.uuid, entity.pos)
             }
-            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS => {
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
                 let entity = self.fireball(slot);
                 (entity.id, entity.uuid, entity.pos)
             }
@@ -502,7 +525,7 @@ impl Entities {
             ARROWS => (arrow::NAME, &self.arrow(slot).extra),
             FALLING_BLOCKS => (falling_block::NAME, &self.falling_block(slot).extra),
             TNT => (tnt::NAME, &self.tnt(slot).extra),
-            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS => {
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
                 let ball = self.fireball(slot);
                 (ball.name(), &ball.extra)
             }
@@ -522,7 +545,7 @@ impl Entities {
             ARROWS => self.arrow(slot).removed,
             FALLING_BLOCKS => self.falling_block(slot).removed,
             TNT => self.tnt(slot).removed,
-            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS => self.fireball(slot).removed,
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => self.fireball(slot).removed,
             EYES => self.eye(slot).expired(),
             _ => self.mob(slot).death_ticks >= 20,
         }
@@ -554,7 +577,7 @@ impl Entities {
                 TNT => self.tnt.remove(slot),
                 FIREBALLS => self.fireballs.remove(slot),
                 LARGE_FIREBALLS => self.large_fireballs.remove(slot),
-                ICE_BALLS => self.ice_balls.remove(slot),
+                pool @ ICE_BALLS..=WIND_CHARGES => self.thrown[pool - ICE_BALLS].remove(slot),
                 EYES => self.eyes.remove(slot),
                 pool => self.mobs[pool - FIRST_MOB].remove(slot),
             }
@@ -593,7 +616,9 @@ impl Entities {
                 ARROWS => &mut self.arrow_mut(slot).pos,
                 FALLING_BLOCKS => &mut self.falling_block_mut(slot).pos,
                 TNT => &mut self.tnt_mut(slot).pos,
-                FIREBALLS | LARGE_FIREBALLS | ICE_BALLS => &mut self.fireball_mut(slot).pos,
+                FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
+                    &mut self.fireball_mut(slot).pos
+                }
                 EYES => continue,
                 _ => &mut self.mob_mut(slot).pos,
             };

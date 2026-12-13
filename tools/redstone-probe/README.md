@@ -106,3 +106,20 @@ the open), so keep the daylight case on top and its detectors uncovered.
 with the actions made just before it, and writes `vanilla-bench.txt`.
 `cargo xtask redstone-bench` runs it on the heavy circuits in `bench.txt`,
 times Glowberry on the same circuits and prints both.
+
+## Wind charges
+
+The wind layouts fire a charge at a door, a button wired to a lamp, a
+trapdoor and a bell. The comparison includes sounds, block events and
+the button's release tick. The dispenser layout records the smoke, click
+or launch sound and the entities that leave the five dispensers. The
+[velocity probe](../velocity-probe/README.md#thrown-items) measures their
+random spread. To replay just these circuits, run the following.
+
+```sh
+work="$(mktemp -d)"
+awk '/^case / {keep = $2 ~ /^wind_/ || $2 == "thrown_dispensers"} keep' tools/redstone-probe/layouts.txt > "$work/wind.txt"
+tools/redstone-probe/run.sh "$work" "$work/wind.txt"
+GLOWBERRY_REDSTONE_LAYOUTS="$work/wind.txt" GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
+  cargo test -p glowberry-server matches_vanilla_redstone_traces
+```

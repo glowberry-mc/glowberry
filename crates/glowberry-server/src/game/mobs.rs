@@ -31,7 +31,7 @@ use super::{Game, Player, projectiles::HitSource};
 use crate::{
     entity::{
         ARROWS, EYES, Entities, FALLING_BLOCKS, FIREBALLS, ICE_BALLS, ITEMS, LARGE_FIREBALLS, ORBS,
-        Slot, TNT, falling_block,
+        Slot, TNT, WIND_CHARGES, falling_block,
         item::BLOCK_DROP_DELAY,
         mob::{
             AttackGoal, Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Target,
@@ -190,7 +190,7 @@ impl Game {
                 }
                 FALLING_BLOCKS => self.tick_falling_block(slot),
                 TNT => self.tick_tnt(slot),
-                FIREBALLS | LARGE_FIREBALLS | ICE_BALLS => self.tick_fireball(slot),
+                FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => self.tick_fireball(slot),
                 EYES => self.tick_eye(slot),
                 _ => self.tick_mob(slot, shade),
             }
@@ -223,6 +223,10 @@ impl Game {
             {
                 let mob = self.entities.mob_mut(slot);
                 let action = before_tick(mob);
+                if matches!(action, Some(MobAction::Discard)) {
+                    mob.death_ticks = 20;
+                    return;
+                }
                 if matches!(
                     action,
                     Some(
@@ -561,12 +565,18 @@ impl Game {
         looting: u8,
         bypass: bool,
     ) -> bool {
+        // A harmless thrown hit still starts the hurt animation and knocks the victim back.
+        if amount == 0.0 && source != "minecraft:thrown" {
+            return false;
+        }
         let arrow = source == "minecraft:arrow";
         let player_attack = source == "minecraft:player_attack"
-            || arrow
-                && attack
-                    .cause
-                    .is_some_and(|(id, _)| self.players.iter().any(|p| p.entity_id == id));
+            || matches!(
+                source,
+                "minecraft:arrow" | "minecraft:thrown" | "minecraft:wind_charge"
+            ) && attack
+                .cause
+                .is_some_and(|(id, _)| self.players.iter().any(|p| p.entity_id == id));
         let attacker = attack
             .cause
             .and_then(|(id, _)| self.players.iter().find(|p| p.entity_id == id));

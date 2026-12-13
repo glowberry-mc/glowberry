@@ -95,11 +95,12 @@ impl Game {
         self.persist_entities(false, |world, _, pos| world.has_entity_chunk(pos));
     }
 
-    pub(super) fn unload_entities(&mut self) {
+    pub(super) fn unload_entities(&mut self, pearls: &[crate::world::View]) {
         // An in-flight load may already have read this position. Wait for
         // it before saving anything that has crossed over into that chunk.
         self.persist_entities(true, |world, players, pos| {
             !world.is_loading(pos)
+                && !pearls.iter().any(|v| v.contains(pos))
                 && (!world.has_entity_chunk(pos) || !players.iter().any(|p| p.view.contains(pos)))
         });
     }
@@ -1230,7 +1231,7 @@ pub(super) mod tests {
         game.tick_entities();
         assert!(game.entities.item(slot).pos[0] > 16.0);
         assert!(game.world.loaded(EAST).is_none());
-        game.unload_entities();
+        game.unload_entities(&[]);
         game.world.unload_unless(|_| false);
         assert_eq!(game.entities.len(), 0);
         assert!(game.entities.orb_slots().next().is_none());

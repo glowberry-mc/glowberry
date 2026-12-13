@@ -33,7 +33,81 @@ pub const ICE_BALL: ProjectileType = ProjectileType {
     pool: super::ICE_BALLS,
 };
 
-pub const TYPES: &[ProjectileType] = &[ARROW, SMALL_FIREBALL, LARGE_FIREBALL, ICE_BALL];
+pub const SNOWBALL: ProjectileType = ProjectileType {
+    name: "minecraft:snowball",
+    pool: super::SNOWBALLS,
+};
+pub const EGG: ProjectileType = ProjectileType {
+    name: "minecraft:egg",
+    pool: super::EGGS,
+};
+pub const BOTTLE: ProjectileType = ProjectileType {
+    name: "minecraft:experience_bottle",
+    pool: super::BOTTLES,
+};
+pub const PEARL: ProjectileType = ProjectileType {
+    name: "minecraft:ender_pearl",
+    pool: super::PEARLS,
+};
+pub const WIND: ProjectileType = ProjectileType {
+    name: "minecraft:wind_charge",
+    pool: super::WIND_CHARGES,
+};
+
+pub const TYPES: &[ProjectileType] = &[
+    ARROW,
+    SMALL_FIREBALL,
+    LARGE_FIREBALL,
+    ICE_BALL,
+    SNOWBALL,
+    EGG,
+    BOTTLE,
+    PEARL,
+    WIND,
+];
+
+/// The carried item is implicit except for coloured eggs and component patches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Thrown {
+    Ice,
+    Snow,
+    Egg(glowberry_data::ItemId),
+    Bottle,
+    Pearl,
+    Wind,
+}
+
+impl Thrown {
+    pub fn from_item(item: glowberry_data::ItemId) -> Option<Self> {
+        Some(match item.name() {
+            fireball::ICE_NAME => Self::Ice,
+            "minecraft:snowball" => Self::Snow,
+            "minecraft:egg" | "minecraft:blue_egg" | "minecraft:brown_egg" => Self::Egg(item),
+            "minecraft:experience_bottle" => Self::Bottle,
+            "minecraft:ender_pearl" => Self::Pearl,
+            "minecraft:wind_charge" => Self::Wind,
+            _ => return None,
+        })
+    }
+
+    pub fn projectile(self) -> &'static ProjectileType {
+        match self {
+            Self::Ice => &ICE_BALL,
+            Self::Snow => &SNOWBALL,
+            Self::Egg(_) => &EGG,
+            Self::Bottle => &BOTTLE,
+            Self::Pearl => &PEARL,
+            Self::Wind => &WIND,
+        }
+    }
+
+    pub fn item(self) -> glowberry_data::ItemId {
+        match self {
+            Self::Egg(item) => item,
+            _ => glowberry_data::ItemId::from_name(self.projectile().name).unwrap(),
+        }
+    }
+}
 
 pub struct Flight {
     pub gravity: f64,

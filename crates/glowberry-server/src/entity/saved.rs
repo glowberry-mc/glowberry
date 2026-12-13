@@ -102,7 +102,7 @@ impl StoredEntity {
             {
                 Some(Self::Arrow(read_arrow(nbt, base)))
             }
-            fireball::SMALL_NAME | fireball::LARGE_NAME | fireball::ICE_NAME => {
+            name if projectile::TYPES.iter().any(|ty| ty.name == name) => {
                 Some(Self::Fireball(read_fireball(nbt, base, name)))
             }
             eye::NAME => read_eye(nbt, base).map(Self::Eye),
@@ -615,7 +615,16 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
     entity.owner = read_uuid(nbt, "Owner").unwrap_or(0);
     entity.left_owner = nbt.bool("LeftOwner").unwrap_or(false);
     entity.has_been_shot = nbt.bool("HasBeenShot").unwrap_or(false);
-    entity.ice_ball = name == fireball::ICE_NAME;
+    entity.thrown = glowberry_data::ItemId::from_name(name).and_then(projectile::Thrown::from_item);
+    if matches!(entity.thrown, Some(projectile::Thrown::Egg(_)))
+        && let Some(egg @ projectile::Thrown::Egg(_)) = nbt
+            .compound("Item")
+            .and_then(|item| item.str("id"))
+            .and_then(glowberry_data::ItemId::from_name)
+            .and_then(projectile::Thrown::from_item)
+    {
+        entity.thrown = Some(egg);
+    }
     entity.explosion_power =
         (name == fireball::LARGE_NAME).then(|| nbt.byte("ExplosionPower").unwrap_or(1));
     let saved = SavedFields::read(
@@ -624,6 +633,7 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
             "Owner",
             "LeftOwner",
             "HasBeenShot",
+            "ender_pearl_dimension",
             "acceleration_power",
             "ExplosionPower",
         ],
@@ -634,7 +644,15 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
     entity
 }
 
-fn write_fireball(entity: Fireball) -> Compound {
+pub(crate) fn read_pearl(nbt: &Compound) -> Option<Fireball> {
+    let name = nbt.str("id")?;
+    if name != projectile::PEARL.name {
+        return None;
+    }
+    Some(read_fireball(nbt, Base::read(nbt)?, name))
+}
+
+pub(crate) fn write_fireball(entity: Fireball) -> Compound {
     let mut nbt = Base {
         uuid: entity.uuid,
         pos: entity.pos,
@@ -651,7 +669,7 @@ fn write_fireball(entity: Fireball) -> Compound {
         },
     );
     nbt.remove("Health");
-    if !entity.ice_ball {
+    if matches!(entity.thrown, None | Some(projectile::Thrown::Wind)) {
         nbt.insert("acceleration_power", entity.power);
     }
     if let Some(power) = entity.explosion_power {
@@ -665,14 +683,14 @@ fn write_fireball(entity: Fireball) -> Compound {
         nbt.insert("LeftOwner", true);
     }
     // A ball saves the stack it is drawn as.
-    if !nbt.contains("Item") {
+    if entity.thrown != Some(projectile::Thrown::Wind) && !nbt.contains("Item") {
         nbt.insert(
             "Item",
             Compound::new()
                 .with(
                     "id",
-                    if entity.ice_ball {
-                        fireball::ICE_NAME
+                    if let Some(kind) = entity.thrown {
+                        kind.item().name()
                     } else {
                         "minecraft:fire_charge"
                     },

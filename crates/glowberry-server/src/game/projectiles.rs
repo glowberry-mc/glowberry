@@ -14,7 +14,7 @@ use super::{Game, Player, items::position_sync, ray::Ray};
 use crate::{
     enchantments::{self as enchanting, Context as EnchantContext},
     entity::{
-        ARROWS, Entities, ICE_BALLS, Slot,
+        ARROWS, Entities, ICE_BALLS, Slot, WIND_CHARGES,
         arrow::{self, Arrow, FLIGHT, Pickup},
         intersects,
         mob::block_at,
@@ -83,7 +83,7 @@ impl Game {
                 arrow.weapon = shot.weapon;
                 self.entities.add_arrow(arrow);
             }
-            ICE_BALLS => {
+            ICE_BALLS..=WIND_CHARGES => {
                 let velocity =
                     projectile::launch(shot.direction, shot.speed, shot.spread, &mut self.rng);
                 let mut ball = crate::entity::fireball::Fireball::new(
@@ -91,7 +91,11 @@ impl Game {
                     shot.position,
                     shot.direction,
                 );
-                ball.ice_ball = true;
+                ball.thrown = projectile::Thrown::from_item(shot.ammunition.item());
+                ball.player_pearl = ty.pool == crate::entity::PEARLS && shot.owner.0 != 0;
+                if ty.pool == WIND_CHARGES {
+                    ball.power = 0.0;
+                }
                 ball.id = self.next_entity_id;
                 self.next_entity_id += 1;
                 (ball.owner_id, ball.owner) = shot.owner;
@@ -101,7 +105,7 @@ impl Game {
                     && let Some(stack) = shot.ammunition.to_nbt(|component| {
                         tracing::warn!(
                             component = component.name(),
-                            "ice ball component has no saved form"
+                            "projectile component has no saved form"
                         );
                     })
                 {

@@ -27,3 +27,5 @@ again.
   patterns and banner patterns as registry holders.
 - `0009-send-sign-side-after-lines.patch` puts the sign side after the four
   lines in the serverbound edit packet.
+- `0010-decode-cooldown-groups.patch` reads the namespaced cooldown group
+  sent when throwing a pearl or wind charge.

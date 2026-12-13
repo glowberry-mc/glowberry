@@ -52,7 +52,7 @@ pub(super) static ANCHOR: Behaviour = Behaviour {
 
 /// Levers flip on each click.
 pub static LEVER: Behaviour = Behaviour {
-    interact: pull_lever,
+    interact: |level, pos, state, _| pull_lever(level, pos, state),
     after_replacement: redstone::switch_removed,
     power: |_, _, state, _| redstone::switch_power(state),
     strong_power: |_, _, state, towards| redstone::switch_strong_power(state, towards),
@@ -61,7 +61,7 @@ pub static LEVER: Behaviour = Behaviour {
 
 /// Buttons press on a click and pop back out after a while.
 pub static BUTTON: Behaviour = Behaviour {
-    interact: press_button,
+    interact: |level, pos, state, actor| press_button(level, pos, state, Some(actor.entity_id)),
     scheduled_tick: release_button,
     after_replacement: redstone::switch_removed,
     power: |_, _, state, _| redstone::switch_power(state),
@@ -69,7 +69,7 @@ pub static BUTTON: Behaviour = Behaviour {
     ..MOUNTED_BASE
 };
 
-fn pull_lever(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, _: &Actor<'_>) -> bool {
+pub(super) fn pull_lever(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
     let Some(powered) = state.get(POWERED) else {
         return false;
     };
@@ -108,11 +108,11 @@ fn button_sound(state: BlockState, on: bool) -> String {
     format!("minecraft:block.{set}.{click}")
 }
 
-fn press_button(
+pub(super) fn press_button(
     level: &mut BlockWorld<'_>,
     pos: BlockPos,
     state: BlockState,
-    actor: &Actor<'_>,
+    except: Option<i32>,
 ) -> bool {
     match state.get(POWERED) {
         // Already in: the click is taken, nothing changes.
@@ -124,7 +124,7 @@ fn press_button(
             level.schedule_tick(pos, press_ticks(state));
             // The presser's client plays the click itself.
             let sound = button_sound(state, true);
-            level.play_sound(Some(actor.entity_id), pos, &sound, 1.0, 1.0);
+            level.play_sound(except, pos, &sound, 1.0, 1.0);
             true
         }
         None => false,

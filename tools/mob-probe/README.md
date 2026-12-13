@@ -389,3 +389,18 @@ used up before that tick's check.
   `max_last` and `min_count` load extreme `LastRestock` and
   `RestocksToday` values. Both refill once and raise the four-use offer's
   demand from 10 to 14 at tick 13,000.
+
+## Thrown items
+
+Launch each projectile at a blaze and a pig by hand and from a dispenser.
+The trace records the collision tick and position, health, knockback, the
+thrower's position and both bottle events. Run from the repository root.
+
+```sh
+work="$(mktemp -d)"
+tools/mob-probe/run.sh "$work" impacts
+GLOWBERRY_THROW_TRACE="$work" cargo test -p glowberry-server impacts_match_vanilla
+```
+
+The [spawn probe](../spawn-probe/README.md#pearls-and-special-spawns) uses
+the same fixture to count chicks, endermites and experience.

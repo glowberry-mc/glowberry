@@ -32,6 +32,7 @@ use crate::{
 #[allow(dead_code)] // Shared with future non-griefing blast sources.
 pub(super) enum Interaction {
     Keep,
+    Wind,
     RespawnBlock { water: bool },
     Mob,
     Tnt,
@@ -121,8 +122,9 @@ impl Game {
         }
         let rules = self.world.game_rules();
         let griefing = rules.get_bool("minecraft:mob_griefing", true);
+        let wind = matches!(blast.interaction, Interaction::Wind);
         let decay = match blast.interaction {
-            Interaction::Keep => None,
+            Interaction::Keep | Interaction::Wind => None,
             Interaction::RespawnBlock { .. } => {
                 Some(rules.get_bool("minecraft:block_explosion_drop_decay", true))
             }
@@ -136,19 +138,32 @@ impl Game {
         let mut scratch = std::mem::take(&mut self.explosion);
         blast.trace_blocks(&self.world, || self.rng.next_f32(), &mut scratch.reached);
         let block_count = scratch.reached.len() as i32;
-        self.blast_entities(&blast, griefing || decay.is_some(), &mut scratch.victims);
+        self.blast_entities(
+            &blast,
+            wind || griefing || decay.is_some(),
+            &mut scratch.victims,
+        );
 
-        if decay.is_some() || blast.fire {
+        if decay.is_some() || blast.fire || wind {
             scratch.positions.extend(scratch.reached.drain());
         } else {
             scratch.reached.clear();
         }
-        if let Some(decay) = decay {
-            let radius = decay.then_some(blast.power);
+        if decay.is_some() || wind {
             for end in (1..scratch.positions.len()).rev() {
                 let other = self.rng.below(end as u32 + 1) as usize;
                 scratch.positions.swap(end, other);
             }
+        }
+        if wind {
+            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            for &pos in &scratch.positions {
+                crate::block::wind_burst(&mut level, pos);
+            }
+            let effects = level.effects;
+            self.apply_effects(effects);
+        } else if let Some(decay) = decay {
+            let radius = decay.then_some(blast.power);
             for &pos in &scratch.positions {
                 self.blast_block(
                     pos,
@@ -175,6 +190,7 @@ impl Game {
         if blast.power < 1.0e-5 {
             return;
         }
+        let wind = matches!(blast.interaction, Interaction::Wind);
         let cause = blast.source.and_then(|source| source.cause_id);
         let kind = if matches!(blast.interaction, Interaction::RespawnBlock { .. }) {
             DamageKind::BadRespawn
@@ -208,7 +224,9 @@ impl Game {
                     let impact =
                         blast.impact(&self.world, pos, ITEM_HEIGHT * 0.85, item.bbox(), 0.0);
                     let item = self.entities.item_mut(slot);
-                    item.removed = item.saved.hurt(impact.damage) == Some(true);
+                    if !wind {
+                        item.removed = item.saved.hurt(impact.damage) == Some(true);
+                    }
                     push(&mut item.vel, impact.impulse);
                     item.sync.urgent = true;
                 }
@@ -225,7 +243,7 @@ impl Game {
                     };
                     let impact = blast.impact(&self.world, pos, 0.5 * 0.85_f32 as f64, bounds, 0.0);
                     let orb = self.entities.orb_mut(slot);
-                    if orb.saved.hurt(impact.damage) == Some(true) {
+                    if !wind && orb.saved.hurt(impact.damage) == Some(true) {
                         orb.count = 0;
                     }
                     push(&mut orb.velocity, impact.impulse);
@@ -263,14 +281,16 @@ impl Game {
                         mob.bbox(),
                         resistance,
                     );
-                    self.damage_mob(
-                        slot,
-                        impact.damage,
-                        kind.registry_name(),
-                        attacker,
-                        0,
-                        false,
-                    );
+                    if !wind {
+                        self.damage_mob(
+                            slot,
+                            impact.damage,
+                            kind.registry_name(),
+                            attacker,
+                            0,
+                            false,
+                        );
+                    }
                     let mob = self.entities.mob_mut(slot);
                     push(&mut mob.vel, impact.impulse);
                     mob.sync.mark_urgent();
@@ -309,12 +329,19 @@ impl Game {
             );
             let can_be_pushed = player.game_mode != GameMode::Creative || !player.flying;
             let entity_id = player.entity_id;
-            self.hurt_from(
-                index,
-                kind,
-                mob_damage(impact.damage, self.world.difficulty()),
-                attacker,
-            );
+            if wind {
+                if can_be_pushed && impact.impulse != [0.0; 3] {
+                    self.players[index].wind_origin = Some(player.position[1]);
+                    self.players[index].wind_grace = 40;
+                }
+            } else {
+                self.hurt_from(
+                    index,
+                    kind,
+                    mob_damage(impact.damage, self.world.difficulty()),
+                    attacker,
+                );
+            }
             if can_be_pushed {
                 self.players[index].send(&AddEntityMotion {
                     entity_id,
@@ -439,7 +466,10 @@ impl Game {
     fn send_explosion(&self, blast: &Explosion, block_count: i32, destroys_blocks: bool) {
         let particles = StaticRegistry::get("minecraft:particle_type").unwrap();
         let particle = |name| particles.id_of(name).unwrap() as i32;
-        let particle_id = particle(if blast.power >= 2.0 && destroys_blocks {
+        let wind = matches!(blast.interaction, Interaction::Wind);
+        let particle_id = particle(if wind {
+            "minecraft:gust_emitter_small"
+        } else if blast.power >= 2.0 && destroys_blocks {
             "minecraft:explosion_emitter"
         } else {
             "minecraft:explosion"
@@ -449,14 +479,22 @@ impl Game {
             power: blast.power,
             block_count,
             particle_id: Some(particle_id),
-            sound: blast
-                .source
-                .is_none_or(|source| !source.silent)
-                .then(|| SoundEventId::from_name("minecraft:entity.generic.explode").unwrap()),
-            block_particles: &[
-                (particle("minecraft:poof"), 0.5),
-                (particle("minecraft:smoke"), 1.0),
-            ],
+            sound: blast.source.is_none_or(|source| !source.silent).then(|| {
+                SoundEventId::from_name(if wind {
+                    "minecraft:entity.wind_charge.wind_burst"
+                } else {
+                    "minecraft:entity.generic.explode"
+                })
+                .unwrap()
+            }),
+            block_particles: if wind {
+                &[]
+            } else {
+                &[
+                    (particle("minecraft:poof"), 0.5),
+                    (particle("minecraft:smoke"), 1.0),
+                ]
+            },
         };
         let mut shared = None;
         for player in &self.players {
@@ -486,6 +524,7 @@ fn trace(
     world: &dyn Blocks,
     centre: [f64; 3],
     power: f32,
+    wind: bool,
     mut random: impl FnMut() -> f32,
     reached: &mut HashSet<BlockPos>,
 ) {
@@ -515,7 +554,16 @@ fn trace(
                         {
                             break;
                         }
-                        resistance = resistance_loss(world.block(pos));
+                        let state = world.block(pos);
+                        resistance = if wind {
+                            if tags::block::BLOCKS_WIND_CHARGE_EXPLOSIONS.contains(state.block().0)
+                            {
+                                break;
+                            }
+                            0.0
+                        } else {
+                            resistance_loss(state)
+                        };
                         previous = Some(pos);
                     }
                     energy -= resistance;
@@ -546,7 +594,7 @@ struct Impact {
 }
 
 impl Explosion {
-    fn trace_blocks(
+    pub(super) fn trace_blocks(
         &self,
         world: &dyn Blocks,
         random: impl FnMut() -> f32,
@@ -555,7 +603,14 @@ impl Explosion {
         // Water flowing into an anchor stops every ray at its origin.
         // The blast still strikes entities and sends its packet.
         if !matches!(self.interaction, Interaction::RespawnBlock { water: true }) {
-            trace(world, self.centre, self.power, random, reached);
+            trace(
+                world,
+                self.centre,
+                self.power,
+                matches!(self.interaction, Interaction::Wind),
+                random,
+                reached,
+            );
         }
     }
 
@@ -572,14 +627,20 @@ impl Explosion {
         resistance: f64,
     ) -> Impact {
         let impact = (1.0 - self.distance(pos)) * f64::from(exposure(world, bounds, self.centre));
+        let strength = if matches!(self.interaction, Interaction::Wind) {
+            f64::from(1.22_f32)
+        } else {
+            1.0
+        };
         let eye = [pos[0], pos[1] + eye_height, pos[2]];
         let direction = std::array::from_fn(|axis| eye[axis] - self.centre[axis]);
         let length = distance_squared(direction, [0.0; 3]).sqrt();
         let impulse = if length < 1.0e-5 {
             [0.0; 3]
         } else {
-            direction
-                .map(|component| component / length * impact * (1.0 - resistance.clamp(0.0, 1.0)))
+            direction.map(|component| {
+                component / length * impact * (1.0 - resistance.clamp(0.0, 1.0)) * strength
+            })
         };
         Impact {
             damage: ((impact * impact + impact) * 0.5 * 7.0 * f64::from(self.power * 2.0) + 1.0)
@@ -722,6 +783,7 @@ mod tests {
                 terrain,
                 [8.5, 80.0, 8.5],
                 power,
+                false,
                 || rng.next_f32(),
                 &mut reached,
             );
@@ -802,6 +864,7 @@ mod tests {
             &world,
             [9.5, 240.6, 8.5],
             6.0,
+            false,
             || rng.next_f32(),
             &mut reached,
         );

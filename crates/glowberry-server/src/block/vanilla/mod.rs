@@ -632,3 +632,64 @@ pub(super) fn toggle_open(
     level.play_sound(Some(actor.entity_id), pos, &sound, 1.0, 1.0);
     true
 }
+
+/// Unlike a click, a gust has no player to exclude from sound broadcasts.
+pub(crate) fn wind_burst(level: &mut BlockWorld<'_>, pos: BlockPos) {
+    use glowberry_data::property::{LIT, POWERED, TallHalf};
+    let state = level.block(pos);
+    let rules = level.rules;
+    if rules.is(state, &BUTTON) {
+        usable::press_button(level, pos, state, None);
+    } else if rules.is(state, &LEVER) {
+        usable::pull_lever(level, pos, state);
+    } else if rules.is(state, &BELL) {
+        let facing = state.get(FACING).unwrap_or(Direction::North);
+        let direction = match facing {
+            Direction::South => 3,
+            Direction::West => 4,
+            Direction::East => 5,
+            _ => 2,
+        };
+        level.queue_block_event(pos, 1, direction);
+        level.play_sound(None, pos, "minecraft:block.bell.use", 2.0, 1.0);
+    } else if let Some(open) = state.get(OPEN) {
+        if !opens_by_hand(state) || state.get(POWERED) == Some(true) {
+            return;
+        }
+        let kind =
+            if rules.is(state, &DOOR) && state.get(DOUBLE_BLOCK_HALF) == Some(TallHalf::Lower) {
+                "door"
+            } else if rules.is(state, &TRAPDOOR) {
+                "trapdoor"
+            } else if rules.is(state, &FENCE_GATE) {
+                "fence_gate"
+            } else {
+                return;
+            };
+        level.set_block(pos, set(state, OPEN, !open), flags::SEND);
+        level.play_sound(
+            None,
+            pos,
+            &redstone::swing_sound(state, kind, !open),
+            1.0,
+            1.0,
+        );
+    } else if state.get(LIT) == Some(true)
+        && (has(tags::block::CANDLES, state)
+            || has(tags::block::CANDLE_CAKES, state)
+            || has(tags::block::CAMPFIRES, state))
+    {
+        level.set_block(pos, set(state, LIT, false), flags::DEFAULT);
+        level.play_sound(
+            None,
+            pos,
+            if has(tags::block::CAMPFIRES, state) {
+                "minecraft:block.fire.extinguish"
+            } else {
+                "minecraft:block.candle.extinguish"
+            },
+            1.0,
+            1.0,
+        );
+    }
+}

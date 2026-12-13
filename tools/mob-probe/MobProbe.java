@@ -160,6 +160,7 @@ public final class MobProbe {
                     case "ghast" -> ghast(server.overworld());
                     case "strider" -> strider(server.getLevel(Level.NETHER));
                     case "path" -> pathRecompute(server.overworld());
+                    case "impacts", "throw-spawns" -> impacts(server.overworld(), args[0].equals("throw-spawns"));
                     case "frostbite" -> frostbite(server.overworld());
                     case "winter-data" -> winterData(server.overworld());
                     case "winter-review" -> winterReview(server.overworld());
@@ -1789,6 +1790,125 @@ public final class MobProbe {
                     nbt.getStringOr("variant", "-"), nbt.getStringOr("sound_variant", "-"));
             }
         }
+    }
+
+    static void impacts(ServerLevel world, boolean spawns) throws Exception {
+        var server = world.getServer();
+        server.setDifficulty(Difficulty.NORMAL, true);
+        world.setChunkForced(0, 0, true);
+        var tasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
+        tasks.setAccessible(true);
+        var clock = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
+        clock.setAccessible(true);
+        var poll = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
+        poll.setAccessible(true);
+        long deadline = System.nanoTime() + 90_000_000_000L;
+        while (!world.areEntitiesActuallyLoadedAndTicking(new ChunkPos(0, 0))) {
+            tasks.invoke(world.getServer());
+            clock.setInt(world.getServer(), clock.getInt(world.getServer()) + 1);
+            for (int i = 0; i < 256 && (boolean)poll.invoke(world.getServer()); i++) {}
+            for (int task = 0; task < 64 && world.getChunkSource().pollTask(); task++) {}
+            world.tick(() -> true);
+            if (System.nanoTime() >= deadline) throw new IllegalStateException("Fixture chunk never started ticking");
+        }
+        var profile = new GameProfile(UUID.randomUUID(), "Throw");
+        var player = new ServerPlayer(server, world, profile, ClientInformation.createDefault());
+        var connection = new Connection(PacketFlow.SERVERBOUND) {
+            @Override public <T extends net.minecraft.network.PacketListener> void setupInboundProtocol(
+                    net.minecraft.network.ProtocolInfo<T> protocol, T listener) {}
+            @Override public void send(net.minecraft.network.protocol.Packet<?> packet,
+                    io.netty.channel.ChannelFutureListener listener, boolean flush) {
+                if (!spawns && packet instanceof net.minecraft.network.protocol.game.ClientboundLevelEventPacket event
+                        && (event.getType() == 2002 || event.getType() == 1053))
+                    dump.printf("event %d %d%n", event.getType(), event.getData());
+            }
+            @Override public boolean isConnected() { return true; }
+            @Override public void flushChannel() {}
+        };
+        server.getPlayerList().placeNewPlayer(connection, player, CommonListenerCookie.createInitial(profile, false));
+        player.setGameMode(GameType.CREATIVE);
+        player.setPos(8.5, 100, 4.5);
+        player.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
+        var area = player.getBoundingBox().inflate(12);
+        var floor = new BlockPos(8, 99, 8);
+        world.setBlockAndUpdate(floor, Blocks.STONE.defaultBlockState());
+        if (!spawns) {
+            var pos = new BlockPos(2, 100, 2);
+            var state = Blocks.DISPENSER.defaultBlockState().setValue(BlockStateProperties.FACING, net.minecraft.core.Direction.SOUTH);
+            world.setBlockAndUpdate(pos, state);
+            var box = (net.minecraft.world.level.block.entity.DispenserBlockEntity)world.getBlockEntity(pos);
+            for (boolean dispensed : new boolean[]{false, true}) {
+                for (var item : List.of(Items.SNOWBALL, Items.EGG, Items.ENDER_PEARL, Items.EXPERIENCE_BOTTLE, Items.WIND_CHARGE)) {
+                    if (dispensed && item == Items.ENDER_PEARL) continue;
+                    for (var type : List.of(EntityTypes.BLAZE, EntityTypes.PIG)) {
+                        var victim = placeMob(world, type.create(world, EntitySpawnReason.COMMAND), 8.5, 100, 8.5);
+                        victim.setOnGround(true);
+                        player.setPos(8.5, 100, 4.5);
+                        Entity shot;
+                        if (dispensed) {
+                            box.setItem(0, new ItemStack(item, 3));
+                            state.tick(world, pos, world.getRandom());
+                            shot = world.getEntities(player, area, e -> e != victim).getFirst();
+                        } else {
+                            shot = throwItem(world, player, item);
+                        }
+                        shot.setPos(8.5, 100.5, 5.5);
+                        shot.setDeltaMovement(0, 0, 1.5);
+                        int ticks = 0;
+                        while (!shot.isRemoved() && ticks++ < 4) world.tickNonPassenger(shot);
+                        dump.printf("%s %s %s %d %s %s %s %s %s%n", dispensed ? "dispenser" : "hit",
+                            BuiltInRegistries.ITEM.getKey(item).getPath(),
+                            BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath(), ticks, shot.getZ(), victim.getHealth(),
+                            victim.getDeltaMovement().y, victim.getDeltaMovement().z, player.getZ());
+                        world.getEntities(player, area).forEach(Entity::discard);
+                    }
+                }
+            }
+            server.getPlayerList().remove(player);
+            return;
+        }
+        for (var item : List.of(Items.EGG, Items.BLUE_EGG, Items.BROWN_EGG, Items.EXPERIENCE_BOTTLE, Items.ENDER_PEARL)) {
+            int singles = 0, fours = 0, minimum = 100, maximum = 0;
+            String variant = "-";
+            int trials = 2048;
+            for (int i = 0; i < trials; i++) {
+                player.setPos(8.5, 100, 4.5);
+                var shot = throwItem(world, player, item);
+                shot.setPos(8.5, 100.5, 8.5);
+                shot.setDeltaMovement(0, -1, 0);
+                world.tickNonPassenger(shot);
+                int count = 0;
+                for (var entity : world.getEntities(player, area)) {
+                    if (entity.getType() == EntityTypes.CHICKEN) {
+                        var nbt = saveMob(world, (Mob)entity);
+                        variant = nbt.getStringOr("variant", "-") + "/" + nbt.getIntOr("Age", 0);
+                        count++;
+                    } else if (entity.getType() == EntityTypes.ENDERMITE) {
+                        var nbt = saveMob(world, (Mob)entity);
+                        variant = nbt.getIntOr("Lifetime", -1) + "/" + entity.getZ();
+                        count++;
+                    } else if (entity instanceof net.minecraft.world.entity.ExperienceOrb orb) {
+                        count += orb.getValue();
+                    }
+                    entity.discard();
+                }
+                if (count == 1) singles++;
+                if (count == 4) fours++;
+                minimum = Math.min(minimum, count);
+                maximum = Math.max(maximum, count);
+            }
+            dump.printf("spawns %s %d %d %d %d %d %s%n", BuiltInRegistries.ITEM.getKey(item).getPath(),
+                trials, singles, fours, minimum, maximum, variant);
+        }
+        server.getPlayerList().remove(player);
+    }
+
+    static Entity throwItem(ServerLevel world, ServerPlayer player, net.minecraft.world.item.Item item) {
+        var stack = new ItemStack(item, 3);
+        player.setItemInHand(InteractionHand.MAIN_HAND, stack);
+        player.gameMode.useItem(player, world, stack, InteractionHand.MAIN_HAND);
+        while (player.getCooldowns().isOnCooldown(stack)) player.getCooldowns().tick();
+        return world.getEntities(player, player.getBoundingBox().inflate(2)).getFirst();
     }
 
     static void frostbite(ServerLevel world) throws Exception {

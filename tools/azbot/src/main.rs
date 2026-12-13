@@ -24,6 +24,7 @@
 //! With `--breed` it breeds two cows and checks the calf and experience.
 //! With `--path` it leads a cow around a wall with wheat.
 //! With `--zombie` it checks pursuit, melee, experience and daylight burning.
+//! With `--throw` it checks snowballs, eggs, experience bottles, pearls and wind charges.
 //! With `--creeper` it checks swelling, blast damage, the crater and defusing.
 //! With `--skeleton` it takes an arrow hit and kills a skeleton with a bow.
 //! With `--signs` it writes both sides of a sign and reads a signed book on a lectern.
@@ -85,6 +86,7 @@ mod spawning;
 mod spider;
 mod strider;
 mod suffocate;
+mod throw;
 mod timber;
 mod villager;
 mod villager_breed;
@@ -144,6 +146,7 @@ async fn main() -> AppExit {
             "--workstations" => state.workstations = Some(Default::default()),
             "--enchant" => state.enchant = true,
             "--sleep" => state.sleep = true,
+            "--throw" => state.throw = true,
             "--nether" => state.nether = true,
             "--end" => state.end = true,
             "--end-eye" => {
@@ -213,6 +216,7 @@ pub struct State {
     enchant: bool,
     enchant_wire: enchant::Wire,
     sleep: bool,
+    throw: bool,
     nether: bool,
     end: bool,
     end_eye: bool,
@@ -310,6 +314,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.enderman {
         return enderman::handle(bot, event).await;
+    }
+    if state.throw {
+        return throw::handle(bot, event).await;
     }
     if state.sleep {
         return sleep::handle(bot, event).await;

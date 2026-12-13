@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Usage: run.sh seeds <seed>... | trace <seed> | respawn <directory> | surface-scan <directory> [seed|flooded] | placements <entity>... | winter-data | slimes | score <x,z>... <continents> <ridges>
+# Usage: run.sh seeds <seed>... | trace <seed> | respawn <directory> | pearls <directory> | throw-spawns | surface-scan <directory> [seed|flooded] | placements <entity>... | winter-data | slimes | score <x,z>... <continents> <ridges>
 set -euo pipefail
 here="$(dirname "$0")"
+if [ "${1:-}" = pearls ]; then
+    exec "$here/../run-java.sh" "$here/RespawnProbe.java" "${2:?Pass a fresh output directory}" pearls
+fi
 if [ "${1:-}" = respawn ]; then
     work="${2:?Pass a fresh output directory}"
     if [ -e "$work/worlds" ]; then
@@ -49,7 +52,7 @@ PYTHON
     fi
     exec "$here/../run-java.sh" "$here/SurfaceScan.java" "$work" "${@:3}"
 fi
-if [ "${1:-}" = placements ] || [ "${1:-}" = winter-data ] || [ "${1:-}" = slimes ]; then
+if [ "${1:-}" = throw-spawns ] || [ "${1:-}" = placements ] || [ "${1:-}" = winter-data ] || [ "${1:-}" = slimes ]; then
     work="$(mktemp -d)"
     trap 'rm -rf -- "$work"' EXIT
     "$here/../mob-probe/run.sh" "$work" "$@" >&2

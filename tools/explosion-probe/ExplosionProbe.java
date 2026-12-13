@@ -58,6 +58,11 @@ public final class ExplosionProbe {
             initialise.setAccessible(true);
             initialise.invoke(server);
             var world = server.overworld();
+            if (args.length > 0 && args[0].equals("wind")) {
+                wind(world);
+                server.close();
+                System.exit(0);
+            }
             crater(world, false, 3, 80);
             crater(world, false, 6, 112);
             crater(world, true, 3, 144);
@@ -224,5 +229,67 @@ public final class ExplosionProbe {
         ClientboundSetEntityDataPacket.STREAM_CODEC.encode(buffer, new ClientboundSetEntityDataPacket(7, data));
         System.out.println("creeper metadata " + ByteBufUtil.hexDump(buffer));
         buffer.release();
+    }
+    static void wind(ServerLevel world) throws Exception {
+        world.setChunkForced(0, 0, true);
+        var tasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
+        tasks.setAccessible(true);
+        var clock = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
+        clock.setAccessible(true);
+        var poll = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
+        poll.setAccessible(true);
+        long deadline = System.nanoTime() + 90_000_000_000L;
+        while (!world.areEntitiesActuallyLoadedAndTicking(new net.minecraft.world.level.ChunkPos(0, 0))) {
+            tasks.invoke(world.getServer());
+            clock.setInt(world.getServer(), clock.getInt(world.getServer()) + 1);
+            for (int i = 0; i < 256 && (boolean)poll.invoke(world.getServer()); i++) {}
+            for (int i = 0; i < 64 && world.getChunkSource().pollTask(); i++) {}
+            world.tick(() -> true);
+            if (System.nanoTime() >= deadline) throw new IllegalStateException("Chunk never started ticking");
+        }
+        try (var out = new PrintWriter("wind.txt")) {
+            var profile = new GameProfile(UUID.randomUUID(), "Wind");
+            var player = new ServerPlayer(world.getServer(), world, profile, ClientInformation.createDefault());
+            var pushes = new java.util.ArrayList<Vec3>();
+            var blasts = new java.util.ArrayList<ClientboundExplodePacket>();
+            player.connection = new ServerGamePacketListenerImpl(world.getServer(), new Connection(PacketFlow.SERVERBOUND),
+                    player, CommonListenerCookie.createInitial(profile, false)) {
+                @Override public void send(Packet<?> packet) {
+                    if (packet instanceof ClientboundExplodePacket blast) blasts.add(blast);
+                    if (packet instanceof net.minecraft.network.protocol.game.ClientboundAddEntityMotionPacket movement)
+                        pushes.add(movement.impulse());
+                }
+            };
+            player.setPos(8.5, 100, 8.5);
+            world.addNewPlayer(player);
+            player.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
+            player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+            world.setBlockAndUpdate(new BlockPos(8, 99, 8), Blocks.STONE.defaultBlockState());
+            for (double distance : new double[] {0, 0.5, 1, 1.5, 2, 2.4, 2.5, 3}) {
+                player.setPos(8.5 + distance, 100, 8.5);
+                player.setDeltaMovement(Vec3.ZERO);
+                var shot = EntityTypes.WIND_CHARGE.create(world, EntitySpawnReason.COMMAND);
+                shot.setOwner(player);
+                shot.setPos(8.5, 100.9, 8.5);
+                shot.setDeltaMovement(0, -1.5, 0);
+                world.getRandom().setSeed(42);
+                world.addFreshEntity(shot);
+                world.tickNonPassenger(shot);
+                var blast = blasts.removeLast();
+                if (distance == 0) out.printf("effects %s %s%n", net.minecraft.core.registries.BuiltInRegistries.PARTICLE_TYPE
+                        .getKey(blast.explosionParticle().orElseThrow().getType()), blast.explosionSound().orElseThrow().value().location());
+                var impulse = pushes.isEmpty() ? player.getDeltaMovement() : pushes.removeLast();
+                out.printf("wind %s %s %s %s %s %s %d%n", distance, blast.center().y, blast.radius(),
+                    impulse.x, impulse.y, player.getHealth(), blast.blockCount());
+                if (distance <= 1.0) {
+                    double landing = 100 - distance * 6;
+                    player.setPos(8.5 + distance, landing, 8.5);
+                    player.causeFallDamage(12, 1, world.damageSources().fall());
+                    out.printf("fall %s %s%n", landing, player.getHealth());
+                    player.setHealth(20);
+                    player.setInvulnerableTime(0);
+                }
+            }
+        }
     }
 }
