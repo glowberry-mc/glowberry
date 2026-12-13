@@ -196,7 +196,7 @@ impl Lattices {
             self.min_y + layer as i32 * 8,
             self.origin[1] + cz as i32 * 4,
         ];
-        let v = graph.sample_with(self.plan.inputs[slot], p, Mode::Volume, &self.memo);
+        let v = graph.sample_volume(self.plan.inputs[slot], p, &self.memo);
         self.values[idx].set(v);
         // Re-read in case evaluating `input` touched another corner in `col`.
         self.computed[col].set(self.computed[col].get() | bit);
@@ -215,6 +215,228 @@ impl Lattices {
         let z = ((p[2] - self.origin[1]) / 4) as usize;
         let y = ((p[1] - Self::BOTTOM) / 8) as usize - self.first_layer;
         Some(self.get_corner(graph, usize::from(slot), x, z, y))
+    }
+
+    /// Interpolates every block in `out` when no mask is active.
+    pub(crate) fn fill_column_all(
+        &self,
+        graph: &Graph,
+        id: NodeId,
+        [x, z]: [i32; 2],
+        start: usize,
+        out: &mut [f32],
+    ) -> bool {
+        let slot = self.plan.slots[id as usize];
+        if slot == Self::NONE {
+            return false;
+        }
+        let slot = usize::from(slot);
+        let (lx, lz) = (x - self.origin[0], z - self.origin[1]);
+        let (cx, cz) = ((lx / 4) as usize, (lz / 4) as usize);
+        let (tx, tz) = ((lx % 4) as f32 * 0.25, (lz % 4) as f32 * 0.25);
+        let layers = self.layers;
+        let base_col = slot * Self::COLS;
+        let col00 = base_col + cz * Self::XZ + cx;
+        let col10 = col00 + 1;
+        let col01 = col00 + Self::XZ;
+        let col11 = col01 + 1;
+        let off00 = col00 * layers;
+        let off10 = col10 * layers;
+        let off01 = col01 * layers;
+        let off11 = col11 * layers;
+
+        let first_cell = start / 8 - self.first_layer;
+        let skip = start % 8;
+        let last_cell = (start + out.len() - 1) / 8 - self.first_layer;
+        let needed_bits = ((1u64 << (last_cell - first_cell + 2)) - 1) << first_cell;
+        let ready = self.computed[col00].get()
+            & self.computed[col10].get()
+            & self.computed[col01].get()
+            & self.computed[col11].get();
+        if ready & needed_bits != needed_bits {
+            for layer in first_cell..=last_cell + 1 {
+                if (ready >> layer) & 1 == 0 {
+                    self.get_corner(graph, slot, cx, cz, layer);
+                    self.get_corner(graph, slot, cx + 1, cz, layer);
+                    self.get_corner(graph, slot, cx, cz + 1, layer);
+                    self.get_corner(graph, slot, cx + 1, cz + 1, layer);
+                }
+            }
+        }
+
+        let values = &self.values;
+        let layer_val = |l: usize| {
+            let c00 = values[off00 + l].get();
+            let c10 = values[off10 + l].get();
+            let c01 = values[off01 + l].get();
+            let c11 = values[off11 + l].get();
+            weighted(tz, weighted(tx, c00, c10), weighted(tx, c01, c11))
+        };
+
+        let mut floor = layer_val(first_cell);
+        if skip == 0 && out.len().is_multiple_of(8) {
+            for (k, blocks) in out.as_chunks_mut::<8>().0.iter_mut().enumerate() {
+                let ceiling = layer_val(first_cell + k + 1);
+                let diff = ceiling - floor;
+                blocks[0] = floor;
+                blocks[1] = floor + 0.125 * diff;
+                blocks[2] = floor + 0.25 * diff;
+                blocks[3] = floor + 0.375 * diff;
+                blocks[4] = floor + 0.5 * diff;
+                blocks[5] = floor + 0.625 * diff;
+                blocks[6] = floor + 0.75 * diff;
+                blocks[7] = floor + 0.875 * diff;
+                floor = ceiling;
+            }
+            return true;
+        }
+        let mut cell = first_cell;
+        let mut s = skip;
+        let mut rest = out;
+        while !rest.is_empty() {
+            let take = (8 - s).min(rest.len());
+            let (blocks, next_rest) = rest.split_at_mut(take);
+            let ceiling = layer_val(cell + 1);
+            let diff = ceiling - floor;
+            for (i, value) in blocks.iter_mut().enumerate() {
+                *value = floor + ((s + i) as f32 * 0.125) * diff;
+            }
+            floor = ceiling;
+            rest = next_rest;
+            cell += 1;
+            s = 0;
+        }
+        true
+    }
+
+    /// Classifies blocks where an `Upscale` node falls outside `[min, max)` on
+    /// masked positions, short-circuiting any 8-block cell whose eight corners
+    /// are all strictly inside `[min, max)`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn range_choice_out_mask(
+        &self,
+        graph: &Graph,
+        id: NodeId,
+        [x, z]: [i32; 2],
+        start: usize,
+        mask: &[bool],
+        min: f32,
+        max: f32,
+        out_mask: &mut [bool],
+    ) -> Option<(usize, usize)> {
+        let slot = self.plan.slots[id as usize];
+        if slot == Self::NONE {
+            return None;
+        }
+        let slot = usize::from(slot);
+        let (lx, lz) = (x - self.origin[0], z - self.origin[1]);
+        let (cx, cz) = ((lx / 4) as usize, (lz / 4) as usize);
+        let (tx, tz) = ((lx % 4) as f32 * 0.25, (lz % 4) as f32 * 0.25);
+        let layers = self.layers;
+        let base_col = slot * Self::COLS;
+        let col00 = base_col + cz * Self::XZ + cx;
+        let col10 = col00 + 1;
+        let col01 = col00 + Self::XZ;
+        let col11 = col01 + 1;
+        let off00 = col00 * layers;
+        let off10 = col10 * layers;
+        let off01 = col01 * layers;
+        let off11 = col11 * layers;
+
+        let mut cell = start / 8 - self.first_layer;
+        let mut skip = start % 8;
+        let last_cell = (start + mask.len() - 1) / 8 - self.first_layer;
+        let needed_bits = ((1u64 << (last_cell - cell + 2)) - 1) << cell;
+        let all_ready = (self.computed[col00].get()
+            & self.computed[col10].get()
+            & self.computed[col01].get()
+            & self.computed[col11].get())
+            & needed_bits
+            == needed_bits;
+
+        let safe_min = min + 1.0;
+        let safe_max = max - 1.0e-6;
+        let values = &self.values;
+        let mut out_first = usize::MAX;
+        let mut out_end = 0usize;
+        let mut offset = 0usize;
+        while offset < mask.len() {
+            let take = (8 - skip).min(mask.len() - offset);
+            let cell_mask = &mask[offset..offset + take];
+            let any_wanted = if take == 8 {
+                cell_mask[0]
+                    | cell_mask[1]
+                    | cell_mask[2]
+                    | cell_mask[3]
+                    | cell_mask[4]
+                    | cell_mask[5]
+                    | cell_mask[6]
+                    | cell_mask[7]
+            } else {
+                cell_mask.iter().any(|&w| w)
+            };
+            if any_wanted {
+                let (a00, a10, a01, a11, b00, b10, b01, b11) = if all_ready {
+                    (
+                        values[off00 + cell].get(),
+                        values[off10 + cell].get(),
+                        values[off01 + cell].get(),
+                        values[off11 + cell].get(),
+                        values[off00 + cell + 1].get(),
+                        values[off10 + cell + 1].get(),
+                        values[off01 + cell + 1].get(),
+                        values[off11 + cell + 1].get(),
+                    )
+                } else {
+                    (
+                        self.get_corner(graph, slot, cx, cz, cell),
+                        self.get_corner(graph, slot, cx + 1, cz, cell),
+                        self.get_corner(graph, slot, cx, cz + 1, cell),
+                        self.get_corner(graph, slot, cx + 1, cz + 1, cell),
+                        self.get_corner(graph, slot, cx, cz, cell + 1),
+                        self.get_corner(graph, slot, cx + 1, cz, cell + 1),
+                        self.get_corner(graph, slot, cx, cz + 1, cell + 1),
+                        self.get_corner(graph, slot, cx + 1, cz + 1, cell + 1),
+                    )
+                };
+                let lo = a00
+                    .min(a10)
+                    .min(a01)
+                    .min(a11)
+                    .min(b00)
+                    .min(b10)
+                    .min(b01)
+                    .min(b11);
+                let hi = a00
+                    .max(a10)
+                    .max(a01)
+                    .max(a11)
+                    .max(b00)
+                    .max(b10)
+                    .max(b01)
+                    .max(b11);
+                if !(lo >= safe_min && hi < safe_max) {
+                    let floor = weighted(tz, weighted(tx, a00, a10), weighted(tx, a01, a11));
+                    let ceiling = weighted(tz, weighted(tx, b00, b10), weighted(tx, b01, b11));
+                    let diff = ceiling - floor;
+                    for (i, &req) in cell_mask.iter().enumerate() {
+                        if req {
+                            let v = floor + ((skip + i) as f32 * 0.125) * diff;
+                            if !(v >= min && v < max) {
+                                let pos = offset + i;
+                                out_mask[pos] = true;
+                                out_first = out_first.min(pos);
+                                out_end = pos + 1;
+                            }
+                        }
+                    }
+                }
+            }
+            offset += take;
+            cell += 1;
+            skip = 0;
+        }
+        Some((out_first, out_end))
     }
 
     /// Interpolates just the heights the current branch of the density
@@ -263,7 +485,19 @@ impl Lattices {
             let take = (8 - skip).min(out.len());
             let (blocks, rest_out) = out.split_at_mut(take);
             let (cell_mask, rest_mask) = mask.split_at(take);
-            if cell_mask.iter().any(|&w| w) {
+            let any_wanted = if take == 8 {
+                cell_mask[0]
+                    | cell_mask[1]
+                    | cell_mask[2]
+                    | cell_mask[3]
+                    | cell_mask[4]
+                    | cell_mask[5]
+                    | cell_mask[6]
+                    | cell_mask[7]
+            } else {
+                cell_mask.iter().any(|&w| w)
+            };
+            if any_wanted {
                 let floor = match prev_floor {
                     Some((j, val)) if j == cell => val,
                     _ => {
@@ -355,7 +589,7 @@ type PointValue = ([i32; 3], f32);
 
 impl Memo {
     const NONE: u32 = u32::MAX;
-    const PER_NODE: usize = 16;
+    const PER_NODE: usize = 32;
     const EMPTY: (i32, i32, f32) = (i32::MIN, i32::MIN, 0.0);
     const NO_POINT: PointValue = ([i32::MIN; 3], 0.0);
 
@@ -401,6 +635,10 @@ impl Memo {
         self.points.iter().for_each(|s| s.set(Self::NO_POINT));
     }
 
+    pub(crate) fn matches_graph(&self, graph: &Graph) -> bool {
+        self.first.len() == graph.nodes.len()
+    }
+
     #[inline(always)]
     fn point(&self, id: NodeId) -> Option<&std::cell::Cell<PointValue>> {
         let slot = self.point_slot[id as usize];
@@ -413,8 +651,10 @@ impl Memo {
         if first == Self::NONE {
             return None;
         }
-        let column =
-            (((x >> 2) & 3) | (((z >> 2) & 3) << 2)) ^ (((x >> 4) & 1) * 5) ^ (((z >> 4) & 1) * 10);
+        let column = ((((x >> 2) & 3) | (((z >> 2) & 3) << 2))
+            ^ (((x >> 4) & 1) * 5)
+            ^ (((z >> 4) & 1) * 10))
+            | ((((x >> 4) ^ (z >> 4)) & 1) << 4);
         Some(&self.slots[first as usize + column as usize])
     }
 }
@@ -1260,6 +1500,163 @@ impl Graph {
     /// must only ever be used with the one `mode`.
     pub fn sample_with(&self, id: NodeId, p: [i32; 3], mode: Mode, memo: &Memo) -> f32 {
         self.eval(id, p, mode, Some(memo))
+    }
+
+    /// Specialised `Mode::Volume` evaluation with an always-present [`Memo`],
+    /// avoiding `Option` and `Mode` checks in the hot lattice-corner path.
+    #[inline]
+    pub(crate) fn sample_volume(&self, id: NodeId, p: [i32; 3], memo: &Memo) -> f32 {
+        self.eval_volume(id, p, memo)
+    }
+
+    #[inline(always)]
+    fn eval_volume(&self, id: NodeId, p: [i32; 3], memo: &Memo) -> f32 {
+        if let Some(slot) = memo.slot(id, p) {
+            let (x, z, v) = slot.get();
+            if x == p[0] && z == p[2] {
+                return v;
+            }
+            let v = self.compute_volume(id, p, memo);
+            slot.set((p[0], p[2], v));
+            return v;
+        }
+        self.compute_volume(id, p, memo)
+    }
+
+    fn compute_volume(&self, id: NodeId, p: [i32; 3], memo: &Memo) -> f32 {
+        let [x, y, z] = p;
+        match &self.nodes[id as usize] {
+            Node::Constant(c) => *c,
+            Node::Gradient(g) => g.at(g.axis.pick(p)),
+            Node::Noise {
+                noise,
+                xz_scale,
+                y_scale,
+                shift,
+            } => {
+                if shift.is_none() {
+                    return self.noises[*noise as usize].sample_scaled(p, *xz_scale, *y_scale);
+                }
+                let [sx, sz] = shift.unwrap();
+                let nx = f64::from(x) * xz_scale + f64::from(self.eval_volume(sx, p, memo));
+                let ny = f64::from(y) * y_scale;
+                let nz = f64::from(z) * xz_scale + f64::from(self.eval_volume(sz, p, memo));
+                self.noises[*noise as usize].sample(nx, ny, nz)
+            }
+            Node::ShiftA(noise) => {
+                self.noises[*noise as usize].sample(f64::from(x) * 0.25, 0.0, f64::from(z) * 0.25)
+                    * 4.0
+            }
+            Node::ShiftB(noise) => {
+                self.noises[*noise as usize].sample(f64::from(z) * 0.25, f64::from(x) * 0.25, 0.0)
+                    * 4.0
+            }
+            Node::Blended(b) => self.blended[*b as usize].sample(x, y, z),
+            Node::Binary(op, a, b) => {
+                let a = self.eval_volume(*a, p, memo);
+                match op {
+                    Binary::Mul if a == 0.0 => return 0.0,
+                    Binary::Min if a < self.bounds[*b as usize].0 => return a,
+                    Binary::Max if a > self.bounds[*b as usize].1 => return a,
+                    _ => {}
+                }
+                op.apply(a, self.eval_volume(*b, p, memo))
+            }
+            Node::MulConst(a, c) => self.eval_volume(*a, p, memo) * c,
+            Node::Unary(op, a) => op.apply(self.eval_volume(*a, p, memo)),
+            Node::Clamp(a, min, max) => self.eval_volume(*a, p, memo).clamp(*min, *max),
+            Node::Lerp {
+                alpha,
+                first,
+                second,
+            } => {
+                let t = self.eval_volume(*alpha, p, memo);
+                lerp_exact(
+                    t,
+                    || self.eval_volume(*first, p, memo),
+                    || self.eval_volume(*second, p, memo),
+                )
+            }
+            Node::RangeChoice {
+                input,
+                min,
+                max,
+                inside,
+                outside,
+            } => {
+                let v = self.eval_volume(*input, p, memo);
+                let pick = if v >= *min && v < *max {
+                    inside
+                } else {
+                    outside
+                };
+                self.eval_volume(*pick, p, memo)
+            }
+            Node::IntervalSelect {
+                input,
+                thresholds,
+                functions,
+            } => {
+                let v = self.eval_volume(*input, p, memo);
+                let index = thresholds.iter().take_while(|&&t| v >= t).count();
+                self.eval_volume(functions[index], p, memo)
+            }
+            Node::Spline(spline) => self.spline_volume(spline, p, memo),
+            Node::Upscale { input, cells } => {
+                self.interpolate(id, *input, p, *cells, Mode::Volume, Some(memo))
+            }
+            Node::Cache(a) => match memo.point(id) {
+                Some(cell) if cell.get().0 == p => cell.get().1,
+                Some(cell) => {
+                    let v = self.eval_volume(*a, p, memo);
+                    cell.set((p, v));
+                    v
+                }
+                None => self.eval_volume(*a, p, memo),
+            },
+            Node::FindTopSurface {
+                density,
+                upper,
+                lower,
+                cell,
+            } => {
+                let top = self.eval_volume(*upper, p, memo).floor() as i32;
+                let mut y = top.div_euclid(*cell) * cell;
+                while y >= *lower {
+                    if self.eval_volume(*density, [x, y, z], memo) > 0.0 {
+                        return y as f32;
+                    }
+                    y -= cell;
+                }
+                *lower as f32
+            }
+        }
+    }
+
+    fn spline_volume(&self, spline: &Spline, p: [i32; 3], memo: &Memo) -> f32 {
+        let x = self.eval_volume(spline.coordinate, p, memo);
+        let value = |i: usize| match &spline.values[i] {
+            SplineValue::Constant(c) => *c,
+            SplineValue::Spline(s) => self.spline_volume(s, p, memo),
+        };
+        let locations = &spline.locations;
+        let last = locations.len() - 1;
+        let at = locations.iter().rposition(|&l| l <= x);
+        match at {
+            None => value(0) + spline.derivatives[0] * (x - locations[0]),
+            Some(i) if i == last => value(last) + spline.derivatives[last] * (x - locations[last]),
+            Some(i) => {
+                let (l0, l1) = (locations[i], locations[i + 1]);
+                let (v0, v1) = (value(i), value(i + 1));
+                let (d0, d1) = (spline.derivatives[i], spline.derivatives[i + 1]);
+                let span = l1 - l0;
+                let t = (x - l0) / span;
+                let rise = v1 - v0;
+                let a = d0 * span - rise;
+                let b = -d1 * span + rise;
+                (v0 + t * rise) + (t * (1.0 - t)) * (a + t * (b - a))
+            }
+        }
     }
 
     #[inline]

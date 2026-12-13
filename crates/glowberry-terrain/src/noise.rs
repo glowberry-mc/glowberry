@@ -198,10 +198,9 @@ impl Gradient {
         )
     }
 
-    /// The noise within one cell, fading along y by the unsmeared fraction.
-    #[inline]
-    #[allow(clippy::too_many_arguments)]
-    fn sample_cell(&self, ix: i32, iy: i32, iz: i32, x: f32, y: f32, z: f32, fade_y: f32) -> f32 {
+    /// Looks up the eight gradient indices (low-x and high-x four-tuples) for a cell.
+    #[inline(always)]
+    fn cell_hashes(&self, ix: i32, iy: i32, iz: i32) -> ([usize; 4], [usize; 4]) {
         let lat = &self.lattice;
         let ix = (ix & 255) as usize;
         let a = i32::from(lat[ix]);
@@ -229,9 +228,240 @@ impl Gradient {
             usize::from(lat[ba_z + 1] & 15),
             usize::from(lat[bb_z + 1] & 15),
         ];
+        (hl, hh)
+    }
 
+    /// The noise within one cell, fading along y by the unsmeared fraction.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn sample_cell(&self, ix: i32, iy: i32, iz: i32, x: f32, y: f32, z: f32, fade_y: f32) -> f32 {
+        let (hl, hh) = self.cell_hashes(ix, iy, iz);
         cell_interp(hl, hh, x, y, z, fade_y)
     }
+
+    /// Evaluates two wrapped gradient noises together using 8-lane AVX2.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    #[inline]
+    #[allow(unsafe_code, clippy::too_many_arguments)]
+    pub(crate) unsafe fn sample_wrapped_pair_avx2(
+        &self,
+        xa: f64,
+        ya: f64,
+        za: f64,
+        other: &Self,
+        xb: f64,
+        yb: f64,
+        zb: f64,
+    ) -> (f32, f32) {
+        use std::arch::x86_64::*;
+
+        let va = _mm256_set_pd(
+            0.0,
+            za + self.offset[2],
+            ya + self.offset[1],
+            xa + self.offset[0],
+        );
+        let vb = _mm256_set_pd(
+            0.0,
+            zb + other.offset[2],
+            yb + other.offset[1],
+            xb + other.offset[0],
+        );
+        let fla = _mm256_floor_pd(va);
+        let flb = _mm256_floor_pd(vb);
+        let fraca = _mm256_sub_pd(va, fla);
+        let fracb = _mm256_sub_pd(vb, flb);
+        let idxa = _mm256_cvttpd_epi32(fla);
+        let idxb = _mm256_cvttpd_epi32(flb);
+        let mut ia = [0i32; 4];
+        let mut ib = [0i32; 4];
+        // SAFETY: local 4-element arrays match 128-bit store widths.
+        unsafe {
+            _mm_storeu_si128(ia.as_mut_ptr().cast(), idxa);
+            _mm_storeu_si128(ib.as_mut_ptr().cast(), idxb);
+        }
+        let (hl_a, hh_a) = self.cell_hashes(ia[0], ia[1], ia[2]);
+        let (hl_b, hh_b) = other.cell_hashes(ib[0], ib[1], ib[2]);
+        let tfa = _mm256_cvtpd_ps(fraca);
+        let tfb = _mm256_cvtpd_ps(fracb);
+        let t = _mm256_insertf128_ps::<1>(_mm256_castps128_ps256(tfa), tfb);
+        cell_interp_pair_avx2(hl_a, hh_a, hl_b, hh_b, t, t)
+    }
+
+    /// Evaluates two smeared wrapped gradient noises together using 8-lane AVX2.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    #[inline]
+    #[allow(unsafe_code, clippy::too_many_arguments)]
+    pub(crate) unsafe fn sample_smeared_wrapped_pair_avx2(
+        &self,
+        xa: f64,
+        ya: f64,
+        za: f64,
+        y_step_a: f64,
+        y_cap_a: f64,
+        other: &Self,
+        xb: f64,
+        yb: f64,
+        zb: f64,
+        y_step_b: f64,
+        y_cap_b: f64,
+    ) -> (f32, f32) {
+        use std::arch::x86_64::*;
+
+        let va = _mm256_set_pd(
+            0.0,
+            za + self.offset[2],
+            ya + self.offset[1],
+            xa + self.offset[0],
+        );
+        let vb = _mm256_set_pd(
+            0.0,
+            zb + other.offset[2],
+            yb + other.offset[1],
+            xb + other.offset[0],
+        );
+        let fla = _mm256_floor_pd(va);
+        let flb = _mm256_floor_pd(vb);
+        let fraca = _mm256_sub_pd(va, fla);
+        let fracb = _mm256_sub_pd(vb, flb);
+        let idxa = _mm256_cvttpd_epi32(fla);
+        let idxb = _mm256_cvttpd_epi32(flb);
+        let mut ia = [0i32; 4];
+        let mut ib = [0i32; 4];
+        let mut fa = [0.0f64; 4];
+        let mut fb = [0.0f64; 4];
+        // SAFETY: local 4-element arrays match 128-bit and 256-bit store widths.
+        unsafe {
+            _mm_storeu_si128(ia.as_mut_ptr().cast(), idxa);
+            _mm_storeu_si128(ib.as_mut_ptr().cast(), idxb);
+            _mm256_storeu_pd(fa.as_mut_ptr(), fraca);
+            _mm256_storeu_pd(fb.as_mut_ptr(), fracb);
+        }
+        let tya = fa[1];
+        let tyb = fb[1];
+        let snap_a = {
+            let capped = if y_cap_a >= 0.0 && y_cap_a < tya {
+                y_cap_a
+            } else {
+                tya
+            };
+            floor(capped / y_step_a + 1.0e-7) * y_step_a
+        };
+        let snap_b = {
+            let capped = if y_cap_b >= 0.0 && y_cap_b < tyb {
+                y_cap_b
+            } else {
+                tyb
+            };
+            floor(capped / y_step_b + 1.0e-7) * y_step_b
+        };
+        let (hl_a, hh_a) = self.cell_hashes(ia[0], ia[1], ia[2]);
+        let (hl_b, hh_b) = other.cell_hashes(ib[0], ib[1], ib[2]);
+        let t_fade = _mm256_insertf128_ps::<1>(
+            _mm256_castps128_ps256(_mm256_cvtpd_ps(fraca)),
+            _mm256_cvtpd_ps(fracb),
+        );
+        let t_grad = _mm256_set_ps(
+            0.0,
+            fb[2] as f32,
+            (tyb - snap_b) as f32,
+            fb[0] as f32,
+            0.0,
+            fa[2] as f32,
+            (tya - snap_a) as f32,
+            fa[0] as f32,
+        );
+        cell_interp_pair_avx2(hl_a, hh_a, hl_b, hh_b, t_grad, t_fade)
+    }
+}
+
+/// Evaluates two independent 3D Perlin cells side-by-side in 8-lane AVX2
+/// without FMA, preserving exact IEEE-754 single-precision rounding order.
+/// `t_grad` holds `[xa, ya, za, 0, xb, yb, zb, 0]` for gradient dot products
+/// and `t_fade` holds `[xa, fade_ya, za, 0, xb, fade_yb, zb, 0]` for fade.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+#[allow(unsafe_code, clippy::too_many_arguments)]
+fn cell_interp_pair_avx2(
+    hl_a: [usize; 4],
+    hh_a: [usize; 4],
+    hl_b: [usize; 4],
+    hh_b: [usize; 4],
+    t_grad: std::arch::x86_64::__m256,
+    t_fade: std::arch::x86_64::__m256,
+) -> (f32, f32) {
+    use std::arch::x86_64::*;
+
+    #[target_feature(enable = "avx2")]
+    #[inline]
+    unsafe fn load8(ha: usize, hb: usize) -> __m256 {
+        // SAFETY: `GRADIENTS` is 16-byte aligned with 16 entries and indices are masked to 0..16.
+        let lo = unsafe { _mm_load_ps(GRADIENTS.0[ha & 15].as_ptr()) };
+        let hi = unsafe { _mm_load_ps(GRADIENTS.0[hb & 15].as_ptr()) };
+        _mm256_insertf128_ps::<1>(_mm256_castps128_ps256(lo), hi)
+    }
+
+    #[target_feature(enable = "avx2")]
+    #[inline]
+    unsafe fn dots8(ha: [usize; 4], hb: [usize; 4], xs: __m256, ys: __m256, zs: __m256) -> __m256 {
+        // SAFETY: Caller has AVX2 enabled and gradient indices are masked inside `load8`.
+        let (r0, r1, r2, r3) = unsafe {
+            (
+                load8(ha[0], hb[0]),
+                load8(ha[1], hb[1]),
+                load8(ha[2], hb[2]),
+                load8(ha[3], hb[3]),
+            )
+        };
+        let t0 = _mm256_unpacklo_ps(r0, r1);
+        let t1 = _mm256_unpacklo_ps(r2, r3);
+        let t2 = _mm256_unpackhi_ps(r0, r1);
+        let t3 = _mm256_unpackhi_ps(r2, r3);
+        let gx = _mm256_shuffle_ps::<0x44>(t0, t1);
+        let gy = _mm256_shuffle_ps::<0xEE>(t0, t1);
+        let gz = _mm256_shuffle_ps::<0x44>(t2, t3);
+        let xy = _mm256_add_ps(_mm256_mul_ps(gx, xs), _mm256_mul_ps(gy, ys));
+        _mm256_add_ps(xy, _mm256_mul_ps(gz, zs))
+    }
+
+    let t2 = _mm256_mul_ps(t_fade, t_fade);
+    let t3 = _mm256_mul_ps(t2, t_fade);
+    let poly = _mm256_add_ps(
+        _mm256_mul_ps(
+            t_fade,
+            _mm256_sub_ps(
+                _mm256_mul_ps(t_fade, _mm256_set1_ps(6.0)),
+                _mm256_set1_ps(15.0),
+            ),
+        ),
+        _mm256_set1_ps(10.0),
+    );
+    let f = _mm256_mul_ps(t3, poly);
+    let u = _mm256_shuffle_ps::<0x00>(f, f);
+    let v = _mm256_shuffle_ps::<0x55>(f, f);
+    let w = _mm256_shuffle_ps::<0xAA>(f, f);
+
+    let t1 = _mm256_sub_ps(t_grad, _mm256_set1_ps(1.0));
+    let xs_lo = _mm256_shuffle_ps::<0x00>(t_grad, t_grad);
+    let xs_hi = _mm256_shuffle_ps::<0x00>(t1, t1);
+    let y_pair = _mm256_shuffle_ps::<0x55>(t_grad, t1);
+    let ys = _mm256_shuffle_ps::<0x88>(y_pair, y_pair);
+    let zs = _mm256_shuffle_ps::<0xAA>(t_grad, t1);
+    // SAFETY: Caller has AVX2 enabled.
+    let low = unsafe { dots8(hl_a, hl_b, xs_lo, ys, zs) };
+    let high = unsafe { dots8(hh_a, hh_b, xs_hi, ys, zs) };
+    let d = _mm256_add_ps(low, _mm256_mul_ps(u, _mm256_sub_ps(high, low)));
+    let even = _mm256_shuffle_ps::<0x08>(d, d);
+    let odd = _mm256_shuffle_ps::<0x0D>(d, d);
+    let yz = _mm256_add_ps(even, _mm256_mul_ps(v, _mm256_sub_ps(odd, even)));
+    let y1 = _mm256_shuffle_ps::<0x55>(yz, yz);
+    let res = _mm256_add_ps(yz, _mm256_mul_ps(w, _mm256_sub_ps(y1, yz)));
+    let a = _mm256_cvtss_f32(res);
+    let b = _mm_cvtss_f32(_mm256_extractf128_ps::<1>(res));
+    (a, b)
 }
 
 /// Evaluates all eight gradient dot products and the trilinear fade in four-wide
@@ -645,6 +875,70 @@ impl PairedGradientNoise {
     }
 
     fn sample_both(&self, [x, y, z]: [f64; 3], [sx, sy, sz]: [f64; 3]) -> f32 {
+        #[cfg(target_arch = "x86_64")]
+        if !self.stacked && std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: Runtime check above guarantees AVX2 support.
+            #[allow(unsafe_code)]
+            return unsafe { self.sample_both_avx2([x, y, z], [sx, sy, sz]) };
+        }
+        self.sample_both_scalar([x, y, z], [sx, sy, sz])
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    #[allow(unsafe_code)]
+    unsafe fn sample_both_avx2(&self, [x, y, z]: [f64; 3], [sx, sy, sz]: [f64; 3]) -> f32 {
+        let mut total = 0.0f32;
+        let max_freq = self.octaves.last().map_or(0.0, |o| o.frequency);
+        let max_coord = x
+            .abs()
+            .max(y.abs())
+            .max(z.abs())
+            .max(sx.abs())
+            .max(sy.abs())
+            .max(sz.abs());
+        let no_wrap = max_coord * max_freq <= 8_388_608.0;
+        if no_wrap {
+            for octave in &self.octaves {
+                let f = octave.frequency;
+                // SAFETY: Caller verified AVX2.
+                let (a, b) = unsafe {
+                    octave.first.sample_wrapped_pair_avx2(
+                        x * f,
+                        y * f,
+                        z * f,
+                        &octave.second,
+                        sx * f,
+                        sy * f,
+                        sz * f,
+                    )
+                };
+                total += octave.amplitude * a;
+                total += octave.amplitude * b;
+            }
+        } else {
+            for octave in &self.octaves {
+                let f = octave.frequency;
+                // SAFETY: Caller verified AVX2.
+                let (a, b) = unsafe {
+                    octave.first.sample_wrapped_pair_avx2(
+                        wrap(x * f),
+                        wrap(y * f),
+                        wrap(z * f),
+                        &octave.second,
+                        wrap(sx * f),
+                        wrap(sy * f),
+                        wrap(sz * f),
+                    )
+                };
+                total += octave.amplitude * a;
+                total += octave.amplitude * b;
+            }
+        }
+        total
+    }
+
+    fn sample_both_scalar(&self, [x, y, z]: [f64; 3], [sx, sy, sz]: [f64; 3]) -> f32 {
         let mut total = 0.0f32;
         // Octaves are sorted lowest frequency first, so the last octave has the
         // largest frequency. When its scaled coordinates stay within `wrap`'s

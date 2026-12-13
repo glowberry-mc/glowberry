@@ -53,6 +53,26 @@ impl ChunkBiomes {
             box_hint: None,
             memo: Memo::new(generator.graph()),
         };
+        this.populate(generator, chunk_x, chunk_z);
+        this
+    }
+
+    /// Reuses existing allocations for another chunk on the same generator graph.
+    pub fn reset(&mut self, generator: &Generator, chunk_x: i32, chunk_z: i32) {
+        self.origin = [chunk_x * SIDE - 1, chunk_z * SIDE - 1];
+        self.entries.fill(UNKNOWN);
+        self.shared.fill(UNKNOWN);
+        self.columns = [None; (RING * RING) as usize];
+        self.box_hint = None;
+        if self.memo.matches_graph(generator.graph()) {
+            self.memo.clear();
+        } else {
+            self.memo = Memo::new(generator.graph());
+        }
+        self.populate(generator, chunk_x, chunk_z);
+    }
+
+    fn populate(&mut self, generator: &Generator, chunk_x: i32, chunk_z: i32) {
         let biomes = generator.biomes();
         let mut last = None;
         for section in 0..QUARTS_Y / SIDE {
@@ -60,18 +80,17 @@ impl ChunkBiomes {
                 for y in 0..SIDE {
                     for z in 0..SIDE {
                         let q = [chunk_x * SIDE + x, section * SIDE + y, chunk_z * SIDE + z];
-                        let entry = if let Some(col) = this.column_data(generator, q[0], q[2]) {
+                        let entry = if let Some(col) = self.column_data(generator, q[0], q[2]) {
                             col.nearest_entry(biomes, q[1], &mut last)
                         } else {
-                            generator.biome_entry(q, &mut last, &this.memo)
+                            generator.biome_entry(q, &mut last, &self.memo)
                         };
-                        let index = this.index(q);
-                        this.entries[index] = entry;
+                        let index = self.index(q);
+                        self.entries[index] = entry;
                     }
                 }
             }
         }
-        this
     }
 
     #[inline]
@@ -381,6 +400,85 @@ pub fn zoom_section(
         }
     }
     let mut out = Box::new([0u16; 4096]);
+    // Iterate by 5x5x5 zoom cell (at most 4x4x4 blocks each). Because `origin` is a
+    // multiple of 16, `(origin[axis] - 2) & 3 == 2`, so cell 0 spans local coords
+    // 0..2, cells 1..4 span 4 coords each, and cell 4 spans 14..16.
+    const CELL_SPAN: [(usize, usize, usize); 5] =
+        [(0, 2, 2), (2, 6, 0), (6, 10, 0), (10, 14, 0), (14, 16, 0)];
+    let aligned = origin.iter().all(|&v| (v & 3) == 0);
+    if aligned {
+        const CORNER_OFFSETS: [usize; 8] = [0, 6, 36, 42, 1, 7, 37, 43];
+        const CORNER_BITS: [[f64; 3]; 8] = [
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 1.0, 1.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 0.0, 1.0],
+            [1.0, 1.0, 0.0],
+            [1.0, 1.0, 1.0],
+        ];
+        for (cy, &(y_lo, y_hi, wy0)) in CELL_SPAN.iter().enumerate() {
+            for (cz, &(z_lo, z_hi, wz0)) in CELL_SPAN.iter().enumerate() {
+                for (cx, &(x_lo, x_hi, wx0)) in CELL_SPAN.iter().enumerate() {
+                    let corner = (cy * 6 + cz) * 6 + cx;
+                    if shared_cell[(cy * 5 + cz) * 5 + cx] {
+                        let b = biomes[corner];
+                        for y in y_lo..y_hi {
+                            let y_off = y << 8;
+                            for z in z_lo..z_hi {
+                                let row = y_off | (z << 4);
+                                out[row + x_lo..row + x_hi].fill(b);
+                            }
+                        }
+                        continue;
+                    }
+                    // Preload the eight corners' jitters and biomes once for the cell.
+                    let mut cj = [[0.0f64; 3]; 8];
+                    let mut cb = [0u16; 8];
+                    for c in 0..8 {
+                        let idx = corner + CORNER_OFFSETS[c];
+                        cj[c] = jitters[idx];
+                        cb[c] = biomes[idx];
+                    }
+                    for y in y_lo..y_hi {
+                        let fy = ((wy0 + (y - y_lo)) as f64) * 0.25;
+                        let mut dy2 = [0.0f64; 8];
+                        for c in 0..8 {
+                            let dy = (fy - CORNER_BITS[c][1]) + cj[c][1];
+                            dy2[c] = dy * dy;
+                        }
+                        let y_off = y << 8;
+                        for z in z_lo..z_hi {
+                            let fz = ((wz0 + (z - z_lo)) as f64) * 0.25;
+                            let mut dz2_dy2 = [0.0f64; 8];
+                            for c in 0..8 {
+                                let dz = (fz - CORNER_BITS[c][2]) + cj[c][2];
+                                // Summed z first, then y, matching `nearest`.
+                                dz2_dy2[c] = dz * dz + dy2[c];
+                            }
+                            let row = y_off | (z << 4);
+                            for x in x_lo..x_hi {
+                                let fx = ((wx0 + (x - x_lo)) as f64) * 0.25;
+                                let mut best_d = f64::INFINITY;
+                                let mut best_b = cb[0];
+                                for c in 0..8 {
+                                    let dx = (fx - CORNER_BITS[c][0]) + cj[c][0];
+                                    let d = dz2_dy2[c] + dx * dx;
+                                    if d < best_d {
+                                        best_d = d;
+                                        best_b = cb[c];
+                                    }
+                                }
+                                out[row + x] = best_b;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return crate::BlockBiomes::Mixed(out);
+    }
     for (i, biome) in out.iter_mut().enumerate() {
         let (x, z, y) = (i & 15, i >> 4 & 15, i >> 8);
         let p = [

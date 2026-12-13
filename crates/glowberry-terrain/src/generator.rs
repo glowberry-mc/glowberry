@@ -234,6 +234,7 @@ pub struct Scratch {
     density: Option<(Lattices, Memos)>,
     buffers: column::Buffers,
     aquifer: AquiferScratch,
+    biomes: Option<ChunkBiomes>,
     sections: Option<Vec<Section>>,
 }
 
@@ -626,8 +627,9 @@ impl Generator {
         self.base_height_with(&mut Scratch::default(), x, z, fluid)
     }
 
-    /// As [`Self::base_height`], reusing `scratch` and scanning top-down so
-    /// underground aquifer cells below the surface are never evaluated.
+    /// As [`Self::base_height`], reusing `scratch` and scanning top-down in
+    /// 32-block bands so underground density lattices and aquifer cells below
+    /// the surface are never evaluated.
     pub fn base_height_with(&self, scratch: &mut Scratch, x: i32, z: i32, fluid: bool) -> i32 {
         let (chunk_x, chunk_z) = (x >> 4, z >> 4);
         let (lattices, memos) = Scratch::density_for(
@@ -644,12 +646,6 @@ impl Generator {
             x,
             z,
         };
-        let mut densities = [0.0; column::LEN];
-        pass.eval(
-            self.router.final_density,
-            &mut densities,
-            &mut scratch.buffers,
-        );
         let mut aquifer = AquiferSampler::with_scratch(
             &self.graph,
             &memos.point,
@@ -661,13 +657,28 @@ impl Generator {
             std::mem::take(&mut scratch.aquifer),
         );
         let mut lookup = aquifer.column(x, z);
+        const BAND: usize = 32;
+        let mut densities = [0.0f32; BAND];
         let mut result = MIN_Y;
-        for (y, &density) in (MIN_Y..MIN_Y + HEIGHT).zip(densities.iter()).rev() {
-            let substance = lookup(y, density).0;
-            if substance == Substance::Solid || (fluid && substance != Substance::Air) {
-                result = y + 1;
-                break;
+        let mut band_top = MIN_Y + HEIGHT;
+        'bands: while band_top > MIN_Y {
+            let band_bottom = (band_top - BAND as i32).max(MIN_Y);
+            let len = (band_top - band_bottom) as usize;
+            pass.eval_from(
+                self.router.final_density,
+                band_bottom,
+                &mut densities[..len],
+                &mut scratch.buffers,
+            );
+            for (offset, &density) in densities[..len].iter().enumerate().rev() {
+                let y = band_bottom + offset as i32;
+                let substance = lookup(y, density).0;
+                if substance == Substance::Solid || (fluid && substance != Substance::Air) {
+                    result = y + 1;
+                    break 'bands;
+                }
             }
+            band_top = band_bottom;
         }
         drop(lookup);
         scratch.aquifer = aquifer.into_scratch();
@@ -695,7 +706,13 @@ impl Generator {
         density: Option<&crate::StructureDensity>,
         carve: impl FnOnce(&mut Chunk, &mut Carving<'_>),
     ) -> Chunk {
-        let mut biomes = ChunkBiomes::new(self, chunk_x, chunk_z);
+        let mut biomes = match scratch.biomes.take() {
+            Some(mut cached) => {
+                cached.reset(self, chunk_x, chunk_z);
+                cached
+            }
+            None => ChunkBiomes::new(self, chunk_x, chunk_z),
+        };
         let mut sections = scratch.sections.take().unwrap_or_else(|| {
             vec![
                 Section {
@@ -757,6 +774,7 @@ impl Generator {
         );
         if stage != Stage::Surface {
             scratch.aquifer = aquifer.into_scratch();
+            scratch.biomes = Some(biomes);
             return Chunk::new(sections, fluid_updates);
         }
         self.surface(
@@ -785,6 +803,7 @@ impl Generator {
         };
         carve(&mut chunk, &mut carving);
         scratch.aquifer = carving.aquifer.into_scratch();
+        scratch.biomes = Some(biomes);
         chunk
     }
 
