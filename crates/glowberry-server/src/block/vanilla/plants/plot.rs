@@ -61,7 +61,7 @@ impl<'a, 'w> Plot<'a, 'w> {
         }
         let BlockPos { x, y, z } = plants[0];
         if feature.place(&mut self, random, [x, y, z], &|_, _| true) {
-            self.publish();
+            self.publish(plants);
         }
     }
 
@@ -84,7 +84,7 @@ impl<'a, 'w> Plot<'a, 'w> {
         state
     }
 
-    fn publish(self) {
+    pub(super) fn publish(self, cleared: &[BlockPos]) {
         if self.missing.get() {
             return;
         }
@@ -97,8 +97,17 @@ impl<'a, 'w> Plot<'a, 'w> {
             RIPPLE_BUDGET
         };
         for pos in self.order {
-            self.level
-                .write(pos, self.blocks[&pos], flags::DEFAULT, budget);
+            let state = self.blocks[&pos];
+            // A mangrove can leave the propagule's cell empty. Clearing the
+            // seedling sends the state but only actual tree blocks notify.
+            let flags = if cleared.contains(&pos)
+                && state == self.level.fluid_left_behind(self.level.block(pos))
+            {
+                flags::SEND
+            } else {
+                flags::DEFAULT
+            };
+            self.level.write(pos, state, flags, budget);
         }
         if !self.entities.is_empty()
             && let Some(world) = self.level.world_mut()
@@ -211,7 +220,7 @@ impl FeatureWorld for Plot<'_, '_> {
 
     fn biome(&self, x: i32, y: i32, z: i32) -> u16 {
         self.require_chunk(BlockPos::new(x, y, z));
-        self.level.world().map_or(0, |w| w.biome([x, y, z]))
+        self.level.blocks().biome([x, y, z])
     }
 
     fn sea_level(&self) -> i32 {

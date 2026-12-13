@@ -1,7 +1,6 @@
 //! Live growth. The farm probe separates acceptance, the chance to advance
 //! and the configured feature's own space and soil checks.
 
-mod plot;
 #[cfg(test)]
 mod tests;
 
@@ -15,8 +14,8 @@ use glowberry_features::{Worldgen, feature::Feature, random::FeatureRandom};
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 
 use super::{
-    Behaviour, BlockWorld, UseResult, below, flags, grow_one, has, meal_used, relative, set,
-    survives,
+    Behaviour, BlockWorld, UseResult, below, crowded, flags, grow_one, has, meal_used, offset,
+    plot, relative, set, survives,
 };
 use crate::rng::Rng;
 
@@ -25,10 +24,6 @@ pub(in crate::block) static SAPLING: Behaviour = Behaviour {
     use_item: fertilise,
     ..super::super::VEGETATION
 };
-
-fn offset(pos: BlockPos, x: i32, y: i32, z: i32) -> BlockPos {
-    BlockPos::new(pos.x + x, pos.y + y, pos.z + z)
-}
 
 fn square(origin: BlockPos) -> [BlockPos; 4] {
     [
@@ -212,21 +207,8 @@ fn advance(level: &mut BlockWorld<'_>, pos: BlockPos, plant: BlockState, seed: i
 /// when the previous candidate can support another mushroom.
 pub(super) fn spread(level: &mut BlockWorld<'_>, pos: BlockPos, plant: BlockState, seed: i64) {
     let mut random = FeatureRandom::new(seed);
-    if random.below(25) != 0 {
+    if random.below(25) != 0 || crowded(level, pos, plant.block()) {
         return;
-    }
-    let mut count = 0;
-    for y in -1..=1 {
-        for z in -4..=4 {
-            for x in -4..=4 {
-                if level.block(offset(pos, x, y, z)).block() == plant.block() {
-                    count += 1;
-                    if count == 5 {
-                        return;
-                    }
-                }
-            }
-        }
     }
     let mut from = pos;
     for step in 0..5 {

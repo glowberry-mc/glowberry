@@ -17,6 +17,7 @@ pub(super) enum Mode {
     Farm,
     Growth,
     Trees,
+    Spread,
 }
 
 pub(super) async fn handle(bot: Client, event: Event, mode: Mode) -> eyre::Result<()> {
@@ -26,6 +27,7 @@ pub(super) async fn handle(bot: Client, event: Event, mode: Mode) -> eyre::Resul
                 Mode::Farm => farm(&bot).await,
                 Mode::Growth => grow(&bot).await,
                 Mode::Trees => trees(&bot).await,
+                Mode::Spread => spread(&bot).await,
             };
             if let Err(error) = result {
                 eprintln!("[{}] {mode:?} test failed: {error}", bot.username());
@@ -423,5 +425,96 @@ async fn trees(bot: &Client) -> eyre::Result<()> {
             bot.username()
         );
     }
+    Ok(())
+}
+
+async fn spread(bot: &Client) -> eyre::Result<()> {
+    wait_for_spawn(bot).await?;
+    let world = bot.world()?;
+    let kind = |p| world.read().get_block_state(p).map(BlockKind::from);
+    let centre = BlockPos::new(42, -59, 40);
+    let plot = || (41..=43).flat_map(|x| (39..=41).map(move |z| BlockPos::new(x, -59, z)));
+    bot.write_command_packet("tp @s 40.5 -60 40.5");
+    wait_for(bot, "Plot did not load", || {
+        Ok(bot.position()?.x >= 40.0 && kind(centre).is_some())
+    })
+    .await?;
+    // The flat world's grass is two blocks below this isolated patch.
+    for command in [
+        "time set noon",
+        "gamerule random_tick_speed 0",
+        "fill 41 -59 39 43 -59 41 dirt",
+        "setblock 42 -59 40 grass_block",
+        "give @s bone_meal",
+    ] {
+        bot.write_command_packet(command);
+    }
+    wait_for(
+        bot,
+        "Expected grass surrounded by eight dirt blocks",
+        || {
+            Ok(kind(centre) == Some(BlockKind::GrassBlock)
+                && plot()
+                    .filter(|&at| kind(at) == Some(BlockKind::Dirt))
+                    .count()
+                    == 8)
+        },
+    )
+    .await?;
+    bot.write_command_packet("gamerule random_tick_speed 1024");
+    wait_for(bot, "Grass did not spread to dirt", || {
+        Ok(plot().any(|at| at != centre && kind(at) == Some(BlockKind::GrassBlock)))
+    })
+    .await?;
+    bot.write_command_packet("gamerule random_tick_speed 0");
+    select(bot, "minecraft:bone_meal").await?;
+    click(bot, centre, Direction::Up, 1);
+    let plants = || {
+        plot()
+            .filter(|at| {
+                kind(BlockPos::new(at.x, at.y + 1, at.z)).is_some_and(|k| k != BlockKind::Air)
+            })
+            .count()
+    };
+    wait_for(bot, "Bone meal did not grow plants", || {
+        Ok(plants() > 0 && count_item(bot, "minecraft:bone_meal")? == 0)
+    })
+    .await?;
+    println!(
+        "[{}] grass spread to dirt and one bone meal grew plants on {} blocks",
+        bot.username(),
+        plants()
+    );
+
+    let leaf = BlockPos::new(38, -60, 40);
+    let tilt = || {
+        world
+            .read()
+            .get_block_state(leaf)?
+            .to_trait()
+            .get_property("tilt")
+    };
+    bot.write_command_packet("setblock 38 -61 40 clay");
+    bot.write_command_packet("setblock 38 -60 40 big_dripleaf");
+    wait_for(
+        bot,
+        "Dripleaf did not appear",
+        || Ok(tilt() == Some("none")),
+    )
+    .await?;
+    bot.write_command_packet("tp @s 38.5 -58.5 40.5");
+    for stage in ["unstable", "partial", "full"] {
+        wait_for(bot, "Dripleaf did not tilt", || Ok(tilt() == Some(stage))).await?;
+        println!(
+            "[{}] dripleaf {stage} at y {}",
+            bot.username(),
+            bot.position()?.y
+        );
+    }
+    wait_for(bot, "Bot did not fall through the leaf onto clay", || {
+        Ok(tilt() == Some("full") && bot.position()?.y == -60.0)
+    })
+    .await?;
+    println!("[{}] fell through the leaf to y -60", bot.username());
     Ok(())
 }

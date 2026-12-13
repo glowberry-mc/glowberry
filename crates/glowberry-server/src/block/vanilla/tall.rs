@@ -184,6 +184,7 @@ pub static DOOR: Behaviour = Behaviour {
 
 /// Tall grass, large ferns and the tall flowers.
 pub static DOUBLE_PLANT: Behaviour = Behaviour {
+    use_item: super::plants::feed_plant,
     placement: |context, block| room_above(context).then(|| block.default_state()),
     supported: |level, pos, state| match half(state) {
         TallHalf::Lower => (VEGETATION.supported)(level, pos, state),

@@ -214,7 +214,7 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
         _ if ends("_candle") => &CANDLE,
         "amethyst_cluster" => &AMETHYST,
         _ if ends("_amethyst_bud") => &AMETHYST,
-        "grass_block" | "podzol" | "mycelium" => &SNOWY,
+        "podzol" => &SNOWY,
         "lever" => &LEVER,
         "grindstone" => &GRINDSTONE,
         "iron_bars" => &PANE,
@@ -406,8 +406,6 @@ fn is_small_plant(name: &str) -> bool {
             | "oxeye_daisy"
             | "cornflower"
             | "lily_of_the_valley"
-            | "open_eyeblossom"
-            | "closed_eyeblossom"
             | "short_grass"
             | "fern"
             | "bush"

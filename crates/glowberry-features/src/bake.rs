@@ -148,6 +148,10 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         let entries = collect(source, &format!("worldgen/{registry}"))?;
         root.insert(registry.into(), Value::Object(entries));
     }
+    // This feature tag belongs to world generation and is never sent to the client.
+    let flowers =
+        source.json("data/minecraft/tags/worldgen/feature/can_spawn_from_bone_meal.json")?;
+    root.insert("bone_meal_flowers".into(), flowers["values"].clone());
     // Only the processor lists features name: the rest belong to structures.
     let mut processors = collect(source, "worldgen/processor_list")?;
     let named: HashSet<&str> = root["feature"]

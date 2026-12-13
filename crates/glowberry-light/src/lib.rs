@@ -21,6 +21,16 @@ pub use engine::{LightWorld, LitChunk, Relighter};
 pub use layer::SectionLight;
 pub use occlusion::lights_alike;
 
+/// Whether a block above an opaque surface cuts off all light at its base.
+pub fn covers_surface(above: glowberry_data::BlockState) -> bool {
+    above.data().light_block == 15
+        || occlusion::shared_face_is_closed(
+            above,
+            glowberry_data::block::AIR,
+            engine::Direction::Down,
+        )
+}
+
 /// Light's two channels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Channel {

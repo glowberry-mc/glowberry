@@ -290,7 +290,10 @@ fn single_block_features_require_support() {
         ("spore_blossom", "air,water,stone", false),
         ("spore_blossom", "air,lava,stone", true),
     ] {
-        let configured = Feature::SimpleBlock(StateProvider::Simple(block.parse().unwrap()));
+        let configured = Feature::SimpleBlock {
+            provider: StateProvider::Simple(block.parse().unwrap()),
+            schedule_tick: false,
+        };
         let mut level = Layered::new(&format!("air*128,{ground}"), "minecraft:swamp");
         let mut random = FeatureRandom::new(1);
         let pos = [0, 65, 0];
@@ -313,7 +316,10 @@ fn single_block_features_require_support() {
 #[test]
 fn small_mushrooms_survive_on_sturdy_ground_in_bright_light() {
     for block in ["brown_mushroom", "red_mushroom"] {
-        let mushroom = Feature::SimpleBlock(StateProvider::Simple(block.parse().unwrap()));
+        let mushroom = Feature::SimpleBlock {
+            provider: StateProvider::Simple(block.parse().unwrap()),
+            schedule_tick: false,
+        };
         for (ground, brightness, grows) in [
             ("grass_block", 12, true),
             ("grass_block", 13, true),
