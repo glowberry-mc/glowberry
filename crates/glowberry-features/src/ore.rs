@@ -118,7 +118,7 @@ impl Default for SmallAxis {
 }
 
 impl SmallAxis {
-    fn fill(&mut self, low: i32, high: i32, middle: f64, radius: f64) {
+    fn fill(&mut self, low: i32, high: i32, middle: f64, radius: f64, pad: bool) {
         let count = (high - low + 1).max(0) as usize;
         if count <= self.inline.len() {
             self.len = count;
@@ -126,7 +126,9 @@ impl SmallAxis {
                 let off = (f64::from(cell) + 0.5 - middle) / radius;
                 *slot = off * off;
             }
-            self.inline[count..].fill(1.0);
+            if pad {
+                self.inline[count..].fill(1.0);
+            }
         } else {
             self.len = usize::MAX;
             self.overflow.clear();
@@ -190,7 +192,7 @@ impl Blob {
             let (middle, r) = (self.centre[axis], self.radius);
             let (low, high) = ((middle - r).floor() as i32, (middle + r).floor() as i32);
             lows[axis] = low;
-            squares.fill(low, high, middle, r);
+            squares.fill(low, high, middle, r, false);
         }
         // Rounded addition never decreases, so a row whose x and y part
         // already reaches 1 holds nothing, and the blocks a row holds are
@@ -237,7 +239,7 @@ impl Blob {
             let (middle, r) = (self.centre[axis], self.radius);
             let (lo, hi) = ((middle - r).floor() as i32, (middle + r).floor() as i32);
             lows[axis] = lo;
-            squares.fill(lo, hi, middle, r);
+            squares.fill(lo, hi, middle, r, axis == 2);
         }
         let xs = squares[0].as_slice();
         let ys = squares[1].as_slice();
@@ -255,45 +257,104 @@ impl Blob {
         if squares[2].len <= 12 {
             let z_inline = &squares[2].inline;
             let z_len = squares[2].len;
-            for (ix, &dx) in xs.iter().enumerate() {
-                let lx = lx0 + ix;
-                let row_cols = &mut cols[lx * width..(lx + 1) * width];
-                let mut row_zmask = 0u32;
-                for (iy, &dy) in ys_clipped.iter().enumerate() {
-                    let flat = dx + dy;
-                    if flat >= 1.0 {
-                        continue;
-                    }
-                    // `z_inline` is padded with `1.0` past `z_len`, and `flat >= 0.0`,
-                    // so padded lanes are always `>= 1.0`. Computing a fixed-width
-                    // bitmask avoids unpredictable `while` branches on `start`/`end`.
-                    let mut zmask = 0u32;
-                    for (i, &dz) in z_inline[..8].iter().enumerate() {
-                        zmask |= u32::from(flat + dz < 1.0) << i;
-                    }
-                    if z_len > 8 {
-                        for (i, &dz) in z_inline[8..12].iter().enumerate() {
-                            zmask |= u32::from(flat + dz < 1.0) << (8 + i);
+            if z_len <= 4 {
+                let z4: [f64; 4] = [z_inline[0], z_inline[1], z_inline[2], z_inline[3]];
+                for (ix, &dx) in xs.iter().enumerate() {
+                    let mut acc = [0u16; 4];
+                    for (iy, &dy) in ys_clipped.iter().enumerate() {
+                        let flat = dx + dy;
+                        if flat >= 1.0 {
+                            continue;
+                        }
+                        let y_bit = 1u16 << (y_shift0 + iy as u32);
+                        for i in 0..4 {
+                            if flat + z4[i] < 1.0 {
+                                acc[i] |= y_bit;
+                            }
                         }
                     }
-                    if zmask == 0 {
-                        continue;
+                    let mut row_mask = 0u32;
+                    let lx = lx0 + ix;
+                    let row_cols = &mut cols[lx * width + lz0..lx * width + lz0 + z_len];
+                    for i in 0..z_len {
+                        let m = acc[i];
+                        if m != 0 {
+                            row_cols[i] |= m;
+                            row_mask |= 1u32 << i;
+                        }
                     }
-                    let start = zmask.trailing_zeros() as usize;
-                    let end = 32 - zmask.leading_zeros() as usize;
-                    let y_bit = 1u16 << (y_shift0 + iy as u32);
-                    for cell in &mut row_cols[lz0 + start..lz0 + end] {
-                        *cell |= y_bit;
+                    if row_mask != 0 {
+                        x_bounds.0 = x_bounds.0.min(lx);
+                        x_bounds.1 = x_bounds.1.max(lx);
+                        z_bounds.0 = z_bounds.0.min(lz0 + row_mask.trailing_zeros() as usize);
+                        z_bounds.1 = z_bounds.1.max(lz0 + 31 - row_mask.leading_zeros() as usize);
                     }
-                    row_zmask |= zmask;
                 }
-                if row_zmask != 0 {
-                    x_bounds.0 = x_bounds.0.min(lx);
-                    x_bounds.1 = x_bounds.1.max(lx);
-                    z_bounds.0 = z_bounds.0.min(lz0 + row_zmask.trailing_zeros() as usize);
-                    z_bounds.1 = z_bounds
-                        .1
-                        .max(lz0 + 31 - row_zmask.leading_zeros() as usize);
+            } else if z_len <= 8 {
+                let z8: [f64; 8] = z_inline[..8].try_into().unwrap();
+                for (ix, &dx) in xs.iter().enumerate() {
+                    let mut acc = [0u16; 8];
+                    for (iy, &dy) in ys_clipped.iter().enumerate() {
+                        let flat = dx + dy;
+                        if flat >= 1.0 {
+                            continue;
+                        }
+                        let y_bit = 1u16 << (y_shift0 + iy as u32);
+                        for i in 0..8 {
+                            if flat + z8[i] < 1.0 {
+                                acc[i] |= y_bit;
+                            }
+                        }
+                    }
+                    let mut row_mask = 0u32;
+                    let lx = lx0 + ix;
+                    let row_cols = &mut cols[lx * width + lz0..lx * width + lz0 + z_len];
+                    for i in 0..z_len {
+                        let m = acc[i];
+                        if m != 0 {
+                            row_cols[i] |= m;
+                            row_mask |= 1u32 << i;
+                        }
+                    }
+                    if row_mask != 0 {
+                        x_bounds.0 = x_bounds.0.min(lx);
+                        x_bounds.1 = x_bounds.1.max(lx);
+                        z_bounds.0 = z_bounds.0.min(lz0 + row_mask.trailing_zeros() as usize);
+                        z_bounds.1 = z_bounds.1.max(lz0 + 31 - row_mask.leading_zeros() as usize);
+                    }
+                }
+            } else {
+                let z12: [f64; 12] = z_inline[..12].try_into().unwrap();
+                for (ix, &dx) in xs.iter().enumerate() {
+                    let mut acc = [0u16; 12];
+                    for (iy, &dy) in ys_clipped.iter().enumerate() {
+                        let flat = dx + dy;
+                        if flat >= 1.0 {
+                            continue;
+                        }
+                        let y_bit = 1u16 << (y_shift0 + iy as u32);
+                        for i in 0..12 {
+                            if flat + z12[i] < 1.0 {
+                                acc[i] |= y_bit;
+                            }
+                        }
+                    }
+                    let mut row_mask = 0u32;
+                    let lx = lx0 + ix;
+                    let row_cols = &mut cols[lx * width + lz0..lx * width + lz0 + z_len];
+                    for i in 0..z_len {
+                        let m = acc[i];
+                        if m != 0 {
+                            row_cols[i] |= m;
+                            row_mask |= 1u32 << i;
+                        }
+                    }
+                    if row_mask != 0 {
+                        x_bounds.0 = x_bounds.0.min(lx);
+                        x_bounds.1 = x_bounds.1.max(lx);
+                        z_bounds.0 = z_bounds.0.min(lz0 + row_mask.trailing_zeros() as usize);
+                        z_bounds.1 = z_bounds.1.max(lz0 + 31 - row_mask.leading_zeros() as usize);
+                    }
                 }
             }
             return;

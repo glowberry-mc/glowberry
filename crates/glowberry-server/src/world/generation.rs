@@ -1910,6 +1910,7 @@ impl FeatureWorld for Region<'_> {
         let Some(chunk) = &mut self.chunks[slot] else {
             return false;
         };
+        let mut last_non_entity = BlockState::AIR;
         let (matched, changed) = chunk.replace_column(
             local_x,
             local_z,
@@ -1918,11 +1919,16 @@ impl FeatureWorld for Region<'_> {
             height_independent,
             pick,
             |chunk, wy, _old, state| {
-                if let Some((id, data)) = default_data(state) {
-                    let pos = LocalPos::from_block(BlockPos::new(x, wy, z)).unwrap();
-                    let nbt = with_metadata([x, wy, z], id, data).with("keepPacked", 0i8);
-                    chunk.set_block_entity(pos, BlockEntityData::from_nbt(Box::new(nbt)));
-                } else if !chunk.block_entities.is_empty() {
+                if state != last_non_entity {
+                    if let Some((id, data)) = default_data(state) {
+                        let pos = LocalPos::from_block(BlockPos::new(x, wy, z)).unwrap();
+                        let nbt = with_metadata([x, wy, z], id, data).with("keepPacked", 0i8);
+                        chunk.set_block_entity(pos, BlockEntityData::from_nbt(Box::new(nbt)));
+                        return;
+                    }
+                    last_non_entity = state;
+                }
+                if !chunk.block_entities.is_empty() {
                     let pos = LocalPos::from_block(BlockPos::new(x, wy, z)).unwrap();
                     chunk.remove_block_entity(pos);
                 }

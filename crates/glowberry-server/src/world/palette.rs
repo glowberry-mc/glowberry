@@ -621,6 +621,65 @@ impl<T: Entry> Container<T> {
         };
         let mut matched = false;
         let mut cached: Option<(T, u64)> = None;
+        let mut last_pick: Option<(T, Option<T>)> = None;
+
+        // Specialise 4-bit paletted sections (most underground ore sections):
+        // `shift = (col_xz & 15) * 4` is constant across the whole column and
+        // `word = (ly << 4) | (col_xz >> 4)`.
+        if packed.bits == 4 && !packed.is_global() {
+            let shift = (col_xz & 15) as u32 * 4;
+            let row_base = col_xz >> 4;
+            let slot_mask = 0xFu64 << shift;
+            while sec_mask != 0 {
+                let ly = sec_mask.trailing_zeros() as usize;
+                sec_mask &= sec_mask - 1;
+                let word = (ly << 4) | row_base;
+                let raw = ((packed.words[word] >> shift) & 0xF) as usize;
+                let old = packed.palette[raw];
+                let picked = if height_independent
+                    && let Some((prev, res)) = last_pick
+                    && prev == old
+                {
+                    res
+                } else {
+                    let res = pick(old, sec_base_y + ly as i32);
+                    if height_independent {
+                        last_pick = Some((old, res));
+                    }
+                    res
+                };
+                let Some(next) = picked else {
+                    continue;
+                };
+                matched = true;
+                if next == old {
+                    continue;
+                }
+                packed.compacted = false;
+                let value = match cached {
+                    Some((state, v)) if state == next => v,
+                    _ => {
+                        let v = packed.value_for(next);
+                        cached = Some((next, v));
+                        v
+                    }
+                };
+                if packed.bits == 4 {
+                    packed.words[word] = (packed.words[word] & !slot_mask) | (value << shift);
+                } else {
+                    // Palette grew from 4 to 5 bits; finish this entry and any
+                    // remaining bits through the general path.
+                    packed.set_raw((ly << 8) | col_xz, value);
+                    on_change(ly, old, next);
+                    break;
+                }
+                on_change(ly, old, next);
+            }
+            if sec_mask == 0 {
+                return matched;
+            }
+        }
+
         while sec_mask != 0 {
             let ly = sec_mask.trailing_zeros() as usize;
             sec_mask &= sec_mask - 1;
@@ -633,7 +692,19 @@ impl<T: Entry> Container<T> {
             } else {
                 packed.palette[raw as usize]
             };
-            let Some(next) = pick(old, sec_base_y + ly as i32) else {
+            let picked = if height_independent
+                && let Some((prev, res)) = last_pick
+                && prev == old
+            {
+                res
+            } else {
+                let res = pick(old, sec_base_y + ly as i32);
+                if height_independent {
+                    last_pick = Some((old, res));
+                }
+                res
+            };
+            let Some(next) = picked else {
                 continue;
             };
             matched = true;

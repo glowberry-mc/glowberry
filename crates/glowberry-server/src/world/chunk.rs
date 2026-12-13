@@ -747,10 +747,21 @@ impl Chunk {
 
         let mut matched = false;
         let mut changed = false;
-        let mut height_updates = [(0i32, [false; 4], [false; 4]); 16];
-        let mut height_update_len = 0usize;
-        let mut id_changes = [(0i32, BlockState::AIR, BlockState::AIR); 16];
-        let mut id_change_len = 0usize;
+        let mut height_updates = smallvec::SmallVec::<[(i32, [bool; 4], [bool; 4]); 4]>::new();
+        let mut id_changes = smallvec::SmallVec::<[(i32, BlockState, BlockState); 8]>::new();
+
+        #[derive(Clone, Copy)]
+        struct MetaDelta {
+            old: BlockState,
+            new: BlockState,
+            d_non_air: i16,
+            d_fluids: i16,
+            d_random: i16,
+            flags_differ: bool,
+            old_flags: [bool; 4],
+            new_flags: [bool; 4],
+        }
+        let mut last_meta: Option<MetaDelta> = None;
 
         for (sec_idx, sec_mask) in [(sec0, sec0_mask), (sec0 + 1, sec1_mask)] {
             if sec_mask == 0 {
@@ -769,25 +780,40 @@ impl Chunk {
                 &mut pick,
                 |ly, old, new| {
                     changed = true;
-                    let old_data = old.data();
-                    let new_data = new.data();
-                    let old_solid = !old_data.is_air();
-                    let new_solid = !new_data.is_air();
-                    non_air = non_air + u16::from(new_solid) - u16::from(old_solid);
-                    fluids = fluids + u16::from(new_solid && !new_data.fluid.is_empty())
-                        - u16::from(old_solid && !old_data.fluid.is_empty());
-                    random_blocks = random_blocks + u16::from(new_data.takes_random_ticks())
-                        - u16::from(old_data.takes_random_ticks());
+                    let delta = match last_meta {
+                        Some(m) if m.old == old && m.new == new => m,
+                        _ => {
+                            let old_data = old.data();
+                            let new_data = new.data();
+                            let old_solid = !old_data.is_air();
+                            let new_solid = !new_data.is_air();
+                            let old_flags = heightmap_flags(old_data);
+                            let new_flags = heightmap_flags(new_data);
+                            let m = MetaDelta {
+                                old,
+                                new,
+                                d_non_air: i16::from(new_solid) - i16::from(old_solid),
+                                d_fluids: i16::from(new_solid && !new_data.fluid.is_empty())
+                                    - i16::from(old_solid && !old_data.fluid.is_empty()),
+                                d_random: i16::from(new_data.takes_random_ticks())
+                                    - i16::from(old_data.takes_random_ticks()),
+                                flags_differ: old_flags != new_flags,
+                                old_flags,
+                                new_flags,
+                            };
+                            last_meta = Some(m);
+                            m
+                        }
+                    };
+                    non_air = non_air.wrapping_add_signed(delta.d_non_air);
+                    fluids = fluids.wrapping_add_signed(delta.d_fluids);
+                    random_blocks = random_blocks.wrapping_add_signed(delta.d_random);
                     let wy = sec_base_y + ly as i32;
-                    let old_flags = heightmap_flags(old_data);
-                    let new_flags = heightmap_flags(new_data);
-                    if old_flags != new_flags {
-                        height_updates[height_update_len] = (wy, old_flags, new_flags);
-                        height_update_len += 1;
+                    if delta.flags_differ {
+                        height_updates.push((wy, delta.old_flags, delta.new_flags));
                     }
                     if old.block() != new.block() {
-                        id_changes[id_change_len] = (wy, old, new);
-                        id_change_len += 1;
+                        id_changes.push((wy, old, new));
                     }
                 },
             );
@@ -798,10 +824,10 @@ impl Chunk {
         }
         if changed {
             self.dirty = true;
-            for &(wy, old_flags, new_flags) in &height_updates[..height_update_len] {
+            for &(wy, old_flags, new_flags) in &height_updates {
                 self.update_heightmaps(x, wy, z, old_flags, new_flags);
             }
-            for &(wy, old, new) in &id_changes[..id_change_len] {
+            for &(wy, old, new) in &id_changes {
                 on_block_change(self, wy, old, new);
             }
         }
