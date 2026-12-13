@@ -1404,6 +1404,51 @@ mod tests {
     }
 
     #[test]
+    fn direct_packing_matches_individual_counts_and_disk_words() {
+        use glowberry_data::block;
+
+        // Multiples of 65 below 4096 all collide in the row packer's cache.
+        let mut choices = [0u16; 16];
+        for (i, id) in choices.iter_mut().enumerate() {
+            *id = i as u16 * 65;
+        }
+        choices[2] = block::WATER.0;
+        choices[3] = block::GRASS_BLOCK.0;
+        let mut seed = 42u32;
+        for distinct in 2..=16 {
+            for uniform_rows in [true, false] {
+                let mut states = [0; ENTRIES];
+                for row in states.as_chunks_mut::<16>().0 {
+                    for id in &mut *row {
+                        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                        *id = choices[(seed >> 16) as usize % distinct];
+                    }
+                    if uniform_rows || seed & 0x10000 == 0 {
+                        let first = row[0];
+                        row.fill(first);
+                    }
+                }
+
+                let (blocks, non_air, fluids, random) = Blocks::from_states_counted(&states);
+                let mut counts = [0u16; 3];
+                for id in states {
+                    let data = BlockState(id).data();
+                    counts[0] += u16::from(!data.is_air());
+                    counts[1] += u16::from(!data.fluid.is_empty());
+                    counts[2] += u16::from(data.takes_random_ticks());
+                }
+                assert_eq!([non_air, fluids, random], counts);
+                let (palette, indices) = compact(states.into_iter().map(BlockState));
+                let words = pack(indices.into_iter(), 4);
+                blocks.for_disk(|saved, data| {
+                    assert_eq!(saved, palette);
+                    assert_eq!(data, Some(words.as_ref()));
+                });
+            }
+        }
+    }
+
+    #[test]
     fn counted_packing_handles_highest_state_first() {
         for rest in [0u16, 1] {
             let mut states = [rest; ENTRIES];
