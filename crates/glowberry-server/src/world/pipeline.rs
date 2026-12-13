@@ -55,15 +55,19 @@ struct Slot {
     /// Whether decoration advanced its stage or wrote to it since it was
     /// generated or read from storage. Writes include block entities and ticks.
     written: bool,
+    /// Monotonic update stamp so viewless burst sweeps keep the newest border
+    /// partials first.
+    touched: u64,
 }
 
 impl Slot {
     /// A partial chunk read back from disk or the write queue.
-    fn stored(chunk: Box<Chunk>, stage: Stage) -> Self {
+    fn stored(chunk: Box<Chunk>, stage: Stage, touched: u64) -> Self {
         Self {
             chunk: Some(chunk),
             stage,
             written: false,
+            touched,
         }
     }
 }
@@ -73,6 +77,10 @@ impl Slot {
 const SWEEP: Duration = Duration::from_secs(1);
 /// Global limit on partials retained solely for future requests.
 const PARTIAL_CACHE: usize = 64;
+/// Bounded partial cache held briefly between consecutive viewless bursts
+/// (such as offline pregeneration strips) so shared border chunks are not
+/// evicted and rebuilt across every strip boundary.
+const VIEWLESS_PARTIAL_CACHE: usize = 384;
 
 pub struct Pipeline {
     pool: Pool,
@@ -90,6 +98,8 @@ pub struct Pipeline {
     check_finished: Vec<ChunkPos>,
     jobs: usize,
     last_sweep: Instant,
+    idle_since: Option<Instant>,
+    touch: u64,
     sweep_now: bool,
     was_busy: bool,
     /// Only the untimed verification pass orders overlapping decorations.
@@ -133,10 +143,17 @@ impl Pipeline {
             check_finished: Vec::new(),
             jobs: 0,
             last_sweep: Instant::now(),
+            idle_since: None,
+            touch: 0,
             sweep_now: false,
             was_busy: false,
             ordered: false,
         }
+    }
+
+    fn next_touch(&mut self) -> u64 {
+        self.touch += 1;
+        self.touch
     }
 
     /// Drops queued work for views that have moved or gone away. Workers
@@ -179,6 +196,13 @@ impl Pipeline {
     /// Whether the pipeline has work under way.
     pub fn is_busy(&self) -> bool {
         !self.wanted.is_empty() || self.jobs > 0
+    }
+
+    /// Whether the pipeline still holds idle partials waiting for their brief
+    /// viewless retention window to expire.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn has_retained_partials(&self) -> bool {
+        self.idle_since.is_some() && !self.slots.is_empty()
     }
 
     #[cfg(feature = "embedded")]
@@ -257,10 +281,12 @@ impl Pipeline {
         match done {
             Done::Terrain(pos, chunk) => {
                 self.queued.remove(&pos);
+                let touched = self.next_touch();
                 let slot = Slot {
                     chunk: Some(chunk),
                     stage: Stage::Terrain,
                     written: false,
+                    touched,
                 };
                 self.slots.insert(pos, slot);
                 self.check_centres_around(pos, 1);
@@ -282,6 +308,7 @@ impl Pipeline {
         region: [Option<Box<Chunk>>; 9],
         written: Option<[bool; 9]>,
     ) {
+        let touched = self.next_touch();
         for (index, (pos, chunk)) in around(centre, 1).zip(region).enumerate() {
             let Some(chunk) = chunk else { continue };
             let slot = self
@@ -289,6 +316,7 @@ impl Pipeline {
                 .get_mut(&pos)
                 .expect("a lent chunk keeps its slot");
             slot.chunk = Some(chunk);
+            slot.touched = touched;
             if let Some(written) = written {
                 slot.written |= written[index] || pos == centre;
                 if pos == centre {
@@ -336,13 +364,22 @@ impl Pipeline {
     /// player views. Saves evicted partials whose terrain cannot be rebuilt.
     pub fn sweep(&mut self) -> Vec<(ChunkPos, Box<Chunk>, Stage)> {
         let busy = self.is_busy();
+        if busy {
+            self.idle_since = None;
+        } else {
+            self.idle_since.get_or_insert_with(Instant::now);
+        }
         let became_idle = std::mem::replace(&mut self.was_busy, busy) && !busy;
-        if !std::mem::take(&mut self.sweep_now) && !became_idle && self.last_sweep.elapsed() < SWEEP
-        {
+        let forced = std::mem::take(&mut self.sweep_now);
+        if !forced && !became_idle && self.last_sweep.elapsed() < SWEEP {
             return Vec::new();
         }
         self.last_sweep = Instant::now();
+        let retain_viewless = self.views.is_empty()
+            && !forced
+            && self.idle_since.is_none_or(|since| since.elapsed() < SWEEP);
         let mut keep = Vec::new();
+        let mut keep_viewless = Vec::new();
         let mut discard = Vec::new();
         for (&pos, slot) in &self.slots {
             if slot.chunk.is_none() || self.needed(pos, 2) {
@@ -355,6 +392,8 @@ impl Pipeline {
                 .min()
             {
                 keep.push((distance, !slot.written, pos.x, pos.z));
+            } else if retain_viewless {
+                keep_viewless.push((Reverse(slot.touched), pos.x, pos.z));
             } else {
                 discard.push(pos);
             }
@@ -365,6 +404,14 @@ impl Pipeline {
                 keep[PARTIAL_CACHE..]
                     .iter()
                     .map(|&(_, _, x, z)| ChunkPos { x, z }),
+            );
+        }
+        if keep_viewless.len() > VIEWLESS_PARTIAL_CACHE {
+            keep_viewless.select_nth_unstable(VIEWLESS_PARTIAL_CACHE);
+            discard.extend(
+                keep_viewless[VIEWLESS_PARTIAL_CACHE..]
+                    .iter()
+                    .map(|&(_, x, z)| ChunkPos { x, z }),
             );
         }
         self.finished.retain(|&pos| needed(&self.wanted, pos, 2));
@@ -477,7 +524,8 @@ impl Pipeline {
                 true
             }
             Stored::Partial(chunk, stage) => {
-                self.slots.insert(pos, Slot::stored(chunk, stage));
+                let touched = self.next_touch();
+                self.slots.insert(pos, Slot::stored(chunk, stage, touched));
                 if stage == Stage::Decorated {
                     self.check_finished.extend(around(pos, 1).rev());
                 }
@@ -567,6 +615,7 @@ mod tests {
                     chunk: Some(Box::new(Chunk::empty())),
                     stage,
                     written: pos == neighbour,
+                    touched: 0,
                 },
             );
         }
@@ -598,6 +647,7 @@ mod tests {
                     } else {
                         Stage::Decorated
                     },
+                    0,
                 ),
             );
         }
@@ -629,6 +679,7 @@ mod tests {
                     chunk: Some(Box::new(Chunk::empty())),
                     stage: Stage::Terrain,
                     written: true,
+                    touched: 0,
                 },
             );
         }

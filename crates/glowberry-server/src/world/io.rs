@@ -677,7 +677,7 @@ impl Worker {
                     Ok(request) => request,
                     Err(_) => break,
                 }
-            } else if self.is_generating() {
+            } else if self.is_generating() || self.has_retained_partials() {
                 // Wake now and then to let go of partial chunks.
                 match requests.recv_timeout(SWEEP_WAKE) {
                     Ok(request) => request,
@@ -852,6 +852,14 @@ impl Worker {
             return true;
         }
         matches!(&self.generation, Generation::Staged(pipeline) if pipeline.is_busy())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn has_retained_partials(&self) -> bool {
+        matches!(
+            &self.generation,
+            Generation::Staged(pipeline) if pipeline.has_retained_partials()
+        )
     }
 
     /// Whether the copies are over their limit with one next in line to be
@@ -2021,6 +2029,7 @@ mod tests {
         let world = TestWorld::new();
         let (mut worker, requests, _) = world.worker();
         generate(&mut worker, &requests, ORIGIN);
+        worker.stop_generating(&requests);
         let pos = ChunkPos { x: 2, z: -2 };
         let Some(Pending {
             chunk: pending,
