@@ -166,6 +166,7 @@ enum Origin<'a> {
     Block(&'a Breaking<'a>),
     Fishing { open: bool, biome: &'static str },
     Barter,
+    Reward,
 }
 
 struct Context<'a> {
@@ -211,6 +212,21 @@ pub fn fishing(
     roll_table(table, &context, &mut CarverRandom::new(seed), &mut |drop| {
         split(drop, &mut |stack| stacks.push(stack))
     });
+    stacks
+}
+
+pub fn advancement(id: &str, luck: f32, rng: &mut Rng) -> Vec<ItemStack> {
+    let mut stacks = Vec::new();
+    if let Some(table) = named_table(id) {
+        let context = Context {
+            tool: &ItemStack::EMPTY,
+            luck,
+            origin: Origin::Reward,
+        };
+        roll_table(table, &context, rng, &mut |drop| {
+            split(drop, &mut |stack| stacks.push(stack))
+        });
+    }
     stacks
 }
 
@@ -514,7 +530,7 @@ fn test<R: LootRandom>(condition: LootCondition, context: &Context<'_>, rng: &mu
         }
         LootCondition::EntityPresent => match context.origin {
             Origin::Block(b) => b.breaker,
-            Origin::Fishing { .. } => true,
+            Origin::Fishing { .. } | Origin::Reward => true,
             Origin::Barter => false,
         },
         LootCondition::MatchTool(matcher) => matches_tool(&matcher, context.tool),

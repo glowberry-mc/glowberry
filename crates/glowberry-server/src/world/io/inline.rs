@@ -93,9 +93,15 @@ impl Io {
                         conn,
                         data: files.player(uuid),
                         rest: files.rest(uuid),
+                        advancements: files.advancements(uuid),
                     };
                 }
-                Request::SavePlayer { uuid, data, rest } => files.save_player(uuid, *data, rest),
+                Request::SavePlayer {
+                    uuid,
+                    data,
+                    rest,
+                    advancements,
+                } => files.save_player(uuid, *data, rest, *advancements),
                 other => driver.deferred.push_back(other),
             }
         }
@@ -274,9 +280,15 @@ impl RegionStorage {
                     conn,
                     data,
                     rest: files.rest(uuid),
+                    advancements: files.advancements(uuid),
                 }));
             }
-            Request::SavePlayer { uuid, data, rest } => files.save_player(uuid, *data, rest),
+            Request::SavePlayer {
+                uuid,
+                data,
+                rest,
+                advancements,
+            } => files.save_player(uuid, *data, rest, *advancements),
             other => return Some(other),
         }
         None

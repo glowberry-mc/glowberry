@@ -382,7 +382,10 @@ fn placement_matches_vanilla() {
                 diff.push(format!("{pos:?} vanilla {} ours {}", show(a), show(b)));
             }
         }
-        let done = matches!(result, UseResult::Done | UseResult::Placed(_));
+        let done = matches!(
+            result,
+            UseResult::Done | UseResult::DefaultAction | UseResult::Placed(_)
+        );
         if done != scenario.done && scenario.broken.is_none() {
             diff.push(format!("vanilla done {}, ours {result:?}", scenario.done));
         }
@@ -834,7 +837,7 @@ fn doors_and_gates_swing_on_a_click_unless_iron_or_sneaking() {
     ]);
     let side = [0.5, 0.5, 0.0];
     let result = LOOKING_SOUTH.click(&mut store, "", at(0, 1, 0), Direction::North, side);
-    assert_eq!(result, UseResult::Done);
+    assert_eq!(result, UseResult::DefaultAction);
     assert_eq!(
         store.block(at(0, 0, 0)),
         state("oak_door[half=lower,open=true]")
@@ -913,7 +916,7 @@ fn levers_flip_buttons_spring_back_and_chests_take_the_click() {
     // The held block isn't placed against a chest unless the player sneaks.
     let top = [0.5, 1.0, 0.5];
     let result = LOOKING_SOUTH.click(&mut store, "stone", at(4, 0, 0), Direction::Up, top);
-    assert_eq!(result, UseResult::Done);
+    assert_eq!(result, UseResult::DefaultAction);
     assert_eq!(store.block(at(4, 1, 0)), block::AIR);
     let sneaking = Player {
         sneaking: true,

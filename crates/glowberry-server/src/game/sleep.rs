@@ -293,6 +293,7 @@ impl Game {
             &mut player.rest.beds
         };
         *count = count.saturating_add(1);
+        self.trigger(index, "minecraft:slept_in_bed", Default::default());
         self.send_sleep(index);
         self.sleep_progress(false);
     }

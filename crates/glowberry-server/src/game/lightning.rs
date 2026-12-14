@@ -31,7 +31,6 @@ mod criteria;
 #[cfg(test)]
 mod tests;
 mod traps;
-pub(super) use criteria::Earned;
 
 pub(super) const NAME: &str = "minecraft:lightning_bolt";
 

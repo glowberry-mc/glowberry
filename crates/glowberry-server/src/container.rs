@@ -1239,6 +1239,13 @@ impl<S: BlockEntityStore> MenuSlots for StorageView<'_, S> {
         if self.kind == StorageKind::EnderChest && slot < n {
             self.inventory.ender.as_mut().expect("open ender chest")[slot] = stack;
         } else if slot < menu_slots(self.kind) {
+            if self.kind == StorageKind::BrewingStand
+                && slot < 3
+                && crate::potion::base(self.get(slot)).is_some()
+                && !crate::inventory::same_stack(self.get(slot), &stack)
+            {
+                self.inventory.took_potion = true;
+            }
             self.store.set_storage_slot(self.primary, slot, stack);
         } else if slot < n {
             let sec = self.secondary.expect("double chest has secondary");

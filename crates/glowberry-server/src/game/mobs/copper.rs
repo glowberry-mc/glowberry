@@ -176,9 +176,9 @@ impl Game {
         } else {
             return;
         };
-        if self.summon(NAME, [x, y, z], tag).is_err() {
+        let Ok(golem) = self.summon(NAME, [x, y, z], tag) else {
             return;
-        }
+        };
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
         if source(replace) {
             level.set_block(top, block::AIR, flags::DEFAULT);
@@ -187,6 +187,9 @@ impl Game {
         level.play_sound(None, pos, "minecraft:entity.copper_golem.spawn", 1., 1.);
         let effects = level.effects;
         self.apply_effects(effects);
+        if source(replace) {
+            self.summon_criteria(golem);
+        }
     }
 
     /// The deadline is absolute level time. A waxed golem has no clock,

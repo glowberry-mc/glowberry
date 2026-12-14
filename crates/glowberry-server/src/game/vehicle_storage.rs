@@ -98,6 +98,22 @@ impl Game {
     }
 
     pub(super) fn open_vehicle(&mut self, index: usize, slot: Slot) {
+        if let Some(table) = self
+            .entities
+            .cargo(slot)
+            .data()
+            .and_then(|nbt| nbt.str("LootTable"))
+            .map(str::to_owned)
+        {
+            self.trigger(
+                index,
+                "minecraft:player_generates_container_loot",
+                super::advancements::Event {
+                    loot: Some(&table),
+                    ..Default::default()
+                },
+            );
+        }
         self.unpack_vehicle(slot, self.players[index].effects.luck());
         self.close_open_container(index, false);
         let (id, _, pos) = self.entities.identity(slot);

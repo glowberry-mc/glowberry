@@ -71,8 +71,10 @@ pub enum UseResult {
     Ignored,
     /// The click was refused.
     Refused,
-    /// The block reacted, as doors and levers do.
+    /// The block reacted to an item.
     Done,
+    /// The block handled the click without the item, as doors and levers do.
+    DefaultAction,
     /// Keep the actual target. Placing a block can also reshape its support.
     Placed(BlockPos),
     /// Using a tool costs one point of durability.
@@ -96,10 +98,11 @@ pub fn use_item_on(
     let holding = !actor.main_hand.is_empty() || !actor.off_hand.is_empty();
     if !(actor.sneaking && holding) {
         let state = level.block(hit.pos);
-        if (level.rules.behaviour(state).interact_item)(level, hit, state, actor, hand, item)
-            || (level.rules.interact(state))(level, hit.pos, state, actor)
-        {
+        if (level.rules.behaviour(state).interact_item)(level, hit, state, actor, hand, item) {
             return UseResult::Done;
+        }
+        if (level.rules.interact(state))(level, hit.pos, state, actor) {
+            return UseResult::DefaultAction;
         }
     }
     if item.is_empty() {

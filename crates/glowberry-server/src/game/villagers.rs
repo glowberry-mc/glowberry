@@ -296,6 +296,14 @@ impl Game {
     /// One trade with offer `offer`: the villager counts the use, gains its
     /// experience, may level up, and drops experience for the player.
     fn settle_trade(&mut self, index: usize, slot: Slot, offer: usize) {
+        self.trigger(
+            index,
+            "minecraft:villager_trade",
+            super::advancements::Event {
+                mob: Some(slot),
+                ..Default::default()
+            },
+        );
         let uuid = self.players[index].uuid.as_u128();
         let mut orb = 3 + self.rng.below(4) as i32;
         let mob = self.entities.mob_mut(slot);

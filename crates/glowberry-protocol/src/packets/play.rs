@@ -99,6 +99,7 @@ pub enum Serverbound {
     /// `recipe_book_seen_recipe`: the player looked at a highlighted entry,
     /// by display id.
     RecipeBookSeenRecipe(i32),
+    SeenAdvancements(Option<String>),
     ModList,
     CustomPayload {
         channel: String,
@@ -308,6 +309,11 @@ impl Serverbound {
             serverbound::RECIPE_BOOK_CHANGE_SETTINGS => {
                 Self::RecipeBookChangeSettings(RecipeBookChangeSettings::read(&mut r)?)
             }
+            serverbound::SEEN_ADVANCEMENTS => Self::SeenAdvancements(match r.varint()? {
+                0 => Some(r.string(32767)?.to_owned()),
+                1 => None,
+                _ => return Err(DecodeError::Invalid("invalid advancement action")),
+            }),
             serverbound::RECIPE_BOOK_SEEN_RECIPE => Self::RecipeBookSeenRecipe(r.varint()?),
             serverbound::CUSTOM_PAYLOAD => match read_payload(&mut r)? {
                 Payload::ModList => Self::ModList,
@@ -925,53 +931,6 @@ impl Clientbound for AddEntity {
         out.put_u8(pack_angle(self.yaw));
         out.put_u8(pack_angle(self.head_yaw));
         out.put_varint(self.data);
-    }
-}
-
-/// Announces a completed single-criterion advancement. The server has
-/// no advancement tree yet, so this entry can stand on its own.
-pub struct CompletedAdvancement {
-    pub id: &'static str,
-    pub criterion: &'static str,
-    pub title: &'static str,
-    pub description: &'static str,
-    pub icon: glowberry_data::ItemId,
-    pub timestamp_ms: u64,
-}
-
-impl Clientbound for CompletedAdvancement {
-    const ID: i32 = clientbound::UPDATE_ADVANCEMENTS;
-
-    fn write(&self, out: &mut BytesMut) {
-        out.put_bool(false); // retain previous progress
-        out.put_varint(1);
-        out.put_string(self.id);
-        out.put_bool(false); // no parent
-        out.put_bool(true); // display
-        Text::translate(self.title, []).to_nbt().write_network(out);
-        Text::translate(self.description, [])
-            .to_nbt()
-            .write_network(out);
-        out.put_varint(i32::from(self.icon.0));
-        out.put_varint(1);
-        out.put_varint(0); // no component overrides
-        out.put_varint(0);
-        out.put_varint(0); // task
-        out.put_u32(2); // show toast
-        out.put_varint(1);
-        out.put_varint(1);
-        out.put_string(self.criterion);
-        out.put_bool(true); // sends telemetry
-        out.put_f32(0.0);
-        out.put_f32(0.0);
-        out.put_varint(0); // removals
-        out.put_varint(1);
-        out.put_string(self.id);
-        out.put_varint(1);
-        out.put_string(self.criterion);
-        out.put_bool(true);
-        out.put_u64(self.timestamp_ms);
-        out.put_bool(true);
     }
 }
 

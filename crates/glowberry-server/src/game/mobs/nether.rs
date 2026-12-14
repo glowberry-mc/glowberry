@@ -622,6 +622,7 @@ impl Game {
         let item = self.entities.item_mut(item_slot);
         let taken = item.stack.with_count(count);
         let item_entity_id = item.id;
+        let thrower = item.thrower;
         item.stack = item.stack.with_count(item.stack.count() - count);
         item.removed = item.stack.is_empty();
         item.sync.stack_changed = !item.removed;
@@ -633,6 +634,21 @@ impl Game {
                 amount: count,
             }),
         );
+        if let Some(index) = self
+            .players
+            .iter()
+            .position(|p| Some(p.uuid.as_u128()) == thrower)
+        {
+            self.trigger(
+                index,
+                "minecraft:thrown_item_picked_up_by_entity",
+                crate::game::advancements::Event {
+                    mob: Some(slot),
+                    item: Some(&taken),
+                    ..Default::default()
+                },
+            );
+        }
         self.admire_piglin_item(slot, taken);
         Some(Target {
             feet: self.entities.mob(slot).pos,

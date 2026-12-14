@@ -175,8 +175,17 @@ impl Game {
     }
 
     pub(super) fn finish_bucket(&mut self, index: usize, hand: Hand, result: ItemStack) {
-        let player = &mut self.players[index];
-        exchange(&mut player.inventory, hand, result);
+        if !result.is_empty() && result.item().name().ends_with("_bucket") {
+            self.trigger(
+                index,
+                "minecraft:filled_bucket",
+                super::advancements::Event {
+                    item: Some(&result),
+                    ..Default::default()
+                },
+            );
+        }
+        exchange(&mut self.players[index].inventory, hand, result);
         self.finish_item_exchange(index, hand);
     }
 

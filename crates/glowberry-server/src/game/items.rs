@@ -153,6 +153,21 @@ impl Game {
                 continue;
             }
             let item_id = item.id;
+            if let Some(mob) = item
+                .thrower
+                .and_then(|uuid| self.entities.find_mob_by_uuid(uuid))
+            {
+                let stack = item.stack.clone();
+                self.trigger(
+                    index,
+                    "minecraft:thrown_item_picked_up_by_player",
+                    super::advancements::Event {
+                        mob: Some(mob),
+                        item: Some(&stack),
+                        ..Default::default()
+                    },
+                );
+            }
             // The item flies to the player for everyone who sees it.
             let body = encode(&play::TakeItemEntity {
                 item_entity_id: item_id,

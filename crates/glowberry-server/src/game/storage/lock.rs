@@ -79,7 +79,7 @@ fn selection(value: &Tag, test: impl Fn(&str) -> bool) -> bool {
     }
 }
 
-fn member(registry: &str, expected: &Tag, actual: &str) -> bool {
+pub(in crate::game) fn member(registry: &str, expected: &Tag, actual: &str) -> bool {
     let actual = qualified(actual);
     selection(expected, |id| {
         let Some(name) = id.strip_prefix('#') else {
@@ -94,7 +94,7 @@ fn member(registry: &str, expected: &Tag, actual: &str) -> bool {
     })
 }
 
-fn range(value: &Tag, actual: impl Into<f64>) -> bool {
+pub(in crate::game) fn range(value: &Tag, actual: impl Into<f64>) -> bool {
     let actual = actual.into();
     if let Some(exact) = value.as_double() {
         return exact == actual;

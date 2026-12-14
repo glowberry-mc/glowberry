@@ -38,10 +38,7 @@ pub fn hit(
     state: BlockState,
     point: [f64; 3],
     ticks: u32,
-) {
-    if level.has_tick(pos, state.block()) {
-        return;
-    }
+) -> u8 {
     let off_centre: [f64; 3] = std::array::from_fn(|axis| {
         (point[axis] - f64::from([pos.x, pos.y, pos.z][axis]) - 0.5).abs()
     });
@@ -57,6 +54,10 @@ pub fn hit(
     let power = (15.0 * ((0.5 - miss) / 0.5).clamp(0.0, 1.0))
         .ceil()
         .max(1.0) as u8;
-    level.set_block(pos, set(state, POWER, power), flags::DEFAULT);
-    level.schedule_tick(pos, ticks);
+    // A second projectile scores its own hit without changing the pulse.
+    if !level.has_tick(pos, state.block()) {
+        level.set_block(pos, set(state, POWER, power), flags::DEFAULT);
+        level.schedule_tick(pos, ticks);
+    }
+    power
 }

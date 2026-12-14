@@ -174,7 +174,8 @@ impl super::Game {
         point: [f64; 3],
         duration: u32,
         burning: bool,
-    ) {
+    ) -> Option<u8> {
+        let mut score = None;
         let state = self.world.block(pos);
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
         if burning && crate::block::interactions::lightable(state) {
@@ -183,12 +184,13 @@ impl super::Game {
         } else if let Some(hit) = level.behaviour(state).projectile_hit {
             hit(&mut level, pos, state);
         } else if is_target(state) {
-            hit_target(&mut level, pos, state, point, duration);
+            score = Some(hit_target(&mut level, pos, state, point, duration));
         } else {
-            return;
+            return None;
         }
         let effects = level.effects;
         self.apply_effects(effects);
+        score
     }
 
     /// Sends what a dispenser or dropper let go of on its way.

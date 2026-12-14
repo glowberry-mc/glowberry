@@ -5,6 +5,7 @@
 //! the image's fingerprint covers. A layout change and its baker change land
 //! together.
 
+pub mod advancements;
 mod book;
 pub mod brewing;
 pub(crate) mod gameplay;
@@ -32,6 +33,7 @@ pub struct DataRoot {
     /// without vanilla's data pack: `SYNCED_REGISTRIES`' entries in order,
     /// one registry after another.
     pub registry_nbt: Span<Span<u8>>,
+    advancements: Section<advancements::Root>,
     pub(crate) book: Section<recipe_book::BookRoot>,
     pub(crate) crafting: Section<recipes::CraftingRoot>,
     brewing: Section<brewing::Root>,
@@ -83,7 +85,8 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     let crafting = out.try_section(|out| recipes::crafting(&files, out))?;
     let brewing = out.try_section(|out| brewing::bake(source, &files, out))?;
     let cooking = out.try_section(|out| recipes::cooking(source, &files, out))?;
-    let book = out.try_section(|out| recipe_book::bake(source, &files, out))?;
+    let book = out.try_section(|out| recipe_book::bake(&files, out))?;
+    let advancements = out.try_section(|out| advancements::bake(source, out))?;
     let (trades, trade_values) = out.try_section_pair(|records, values| {
         Ok((
             gameplay::villagers::bake_trades(source, records, values)?,
@@ -105,6 +108,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         brewing,
         cooking,
         book,
+        advancements,
         enchantments,
         enchanting_table,
         trades,

@@ -995,6 +995,7 @@ impl MenuSlots for PlayerSlots {
 }
 
 pub struct Inventory {
+    pub(crate) took_potion: bool,
     inner: PlayerSlots,
     /// The saved list stays in the player file until the first open.
     pub(crate) ender: Option<Box<[ItemStack; crate::block_entity::STORAGE_SLOTS]>>,
@@ -1007,6 +1008,7 @@ impl Inventory {
     pub fn new() -> Self {
         Self {
             ender: None,
+            took_potion: false,
             inner: PlayerSlots {
                 slots: std::array::from_fn(|_| ItemStack::EMPTY),
                 selected: 0,
@@ -1038,11 +1040,8 @@ impl Inventory {
         &mut self.inner.book
     }
 
-    /// Unlocks from whatever entered the inventory since the last check.
-    pub fn check_unlocks(&mut self) {
-        self.inner
-            .book
-            .check_inventory(&self.inner.slots[ARMOUR.start..SLOT_COUNT]);
+    pub fn watched_slots(&self) -> &[ItemStack] {
+        &self.inner.slots[ARMOUR.start..SLOT_COUNT]
     }
 
     /// Recomputes the 2x2 result, after the book was placed into the grid

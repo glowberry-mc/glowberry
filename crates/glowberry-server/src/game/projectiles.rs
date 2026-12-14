@@ -386,7 +386,7 @@ impl Game {
                 || arrow
                     .pierced
                     .as_ref()
-                    .is_some_and(|hits| hits.contains(&id))
+                    .is_some_and(|hits| hits.iter().any(|hit| hit.id == id))
                 || !intersects(&area, &bounds)
             {
                 return;
@@ -487,7 +487,9 @@ impl Game {
                     }),
                 );
             }
-            self.hit_target_block(pos, stop, 20, burning);
+            if let Some(score) = self.hit_target_block(pos, stop, 20, burning) {
+                self.target_criteria(slot, stop, score);
+            }
         } else {
             arrow.pos = end;
         }
@@ -536,7 +538,10 @@ impl Game {
                 arrow.removed = true;
                 return false;
             }
-            hit.push(target_id);
+            hit.push(arrow::Pierced {
+                id: target_id,
+                killed: None,
+            });
         }
         let id = arrow.id;
         let [x, _, z] = arrow.velocity;
@@ -649,6 +654,12 @@ impl Game {
                 if let Kind::Spectral { duration } = self.entities.arrow(slot).kind {
                     let glow = crate::effects::EffectId::named("minecraft:glowing").unwrap();
                     self.add_effect(living, crate::effects::Effect::new(glow, duration, 0, true));
+                }
+                if living.health(self) <= 0.
+                    && let Some((id, _, _, true)) = owner
+                    && let Some(index) = self.players.iter().position(|p| p.entity_id == id)
+                {
+                    self.arrow_criteria(index, slot, living.entity_type(self));
                 }
                 for effect in crate::potion::scaled(&ammunition) {
                     self.add_effect(living, effect);

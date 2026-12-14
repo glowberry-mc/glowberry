@@ -1,9 +1,6 @@
-//! Recipe book packets and the unlocks that need the world.
+//! Recipe book packets, placement and furnace output.
 
-use glowberry_data::{
-    Aabb,
-    recipe_book::{BookDisplay, BookMenu, book_recipe, book_recipe_at},
-};
+use glowberry_data::recipe_book::{BookDisplay, BookMenu, book_recipe, book_recipe_at};
 use glowberry_protocol::{
     encode,
     packets::{
@@ -14,22 +11,7 @@ use glowberry_protocol::{
 };
 
 use super::{Game, Player};
-use crate::{container::BlockEntityStore, recipe_book::Placed, world::World};
-
-/// Whether the hitbox, shrunk a hair as vanilla's block checks shrink it,
-/// overlaps a water block. Waterlogged blocks don't count: the unlocks ask
-/// for the water block itself.
-pub(super) fn touches_water(world: &World, hitbox: Aabb) -> bool {
-    const INSET: f64 = 1.0e-5f32 as f64;
-    let low = hitbox.min.map(|v| (v + INSET).floor() as i32);
-    let high = hitbox.max.map(|v| (v - INSET).floor() as i32);
-    (low[0]..=high[0]).any(|x| {
-        (low[1]..=high[1]).any(|y| {
-            (low[2]..=high[2])
-                .any(|z| world.block(BlockPos::new(x, y, z)).block().name() == "minecraft:water")
-        })
-    })
-}
+use crate::{container::BlockEntityStore, recipe_book::Placed};
 
 impl Game {
     /// A click on a recipe in the book: fill the open grid from the

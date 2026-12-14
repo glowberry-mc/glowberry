@@ -1,5 +1,5 @@
 //! Recipes a player can learn, their encoded book entries, placement
-//! patterns and unlock triggers. Recipe indices refer to the sorted book;
+//! patterns. Recipe indices refer to the sorted book;
 //! display ids are separate and the client echoes them back.
 
 use std::{ops::Range, sync::OnceLock};
@@ -7,7 +7,6 @@ use std::{ops::Range, sync::OnceLock};
 use glowberry_bake::View;
 
 use crate::{
-    ItemId,
     bake::{
         content,
         recipe_book::{BookRecord, BookRoot},
@@ -132,36 +131,10 @@ pub fn recipe_count() -> usize {
     book.recipes.len() + book.other.len()
 }
 
-/// Recipes that having `item` in the inventory unlocks.
-pub fn unlocked_by_item(item: ItemId) -> &'static [u16] {
-    let book = book();
-    let item = usize::from(item.0);
-    let starts = book.slice(book.unlocks.starts);
-    match starts.get(item..=item + 1) {
-        Some(&[start, end]) => &book.slice(book.unlocks.by_item)[start as usize..end as usize],
-        _ => &[],
-    }
-}
-
-pub fn unlocked_on_tick() -> &'static [u16] {
-    let book = book();
-    book.slice(book.unlocks.on_tick)
-}
-
-pub fn unlocked_in_water() -> &'static [u16] {
-    let book = book();
-    book.slice(book.unlocks.in_water)
-}
-
-pub fn unlocked_with_occupied() -> impl Iterator<Item = (u8, u16)> {
-    let book = book();
-    book.slice(book.unlocks.occupied)
-        .iter()
-        .map(|trigger| (trigger.min, trigger.recipe))
-}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ItemId;
 
     #[test]
     fn displays_and_recipes_point_at_each_other() {
@@ -182,15 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn unlocks_follow_the_recipe_advancements() {
-        let oak_log = ItemId::from_name("minecraft:oak_log").unwrap();
-        let planks = book_recipe("minecraft:oak_planks").unwrap();
-        assert!(unlocked_by_item(oak_log).contains(&planks));
-        let table = book_recipe("minecraft:crafting_table").unwrap();
-        assert_eq!(unlocked_on_tick(), &[table]);
-        assert_eq!(unlocked_in_water().len(), 11);
-        let chest = book_recipe("minecraft:chest").unwrap();
-        assert_eq!(unlocked_with_occupied().collect::<Vec<_>>(), [(10, chest)]);
+    fn special_recipes_are_not_learnable() {
         // Special recipes never go in a book.
         assert_eq!(book_recipe("minecraft:repair_item"), None);
         assert_eq!(book_recipe("minecraft:firework_rocket"), None);

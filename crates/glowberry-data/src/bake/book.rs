@@ -233,7 +233,6 @@ pub enum Menu {
 
 /// A learnable recipe, ready to write out.
 pub struct Recipe {
-    pub id: String,
     pub notify: bool,
     pub group: String,
     pub category: &'static str,
@@ -264,7 +263,6 @@ pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Result<Option<Recipe>,
     };
     let station = |out: &mut Vec<u8>, item: &str| ids.item_display(out, item);
     let mut recipe = Recipe {
-        id: id.to_owned(),
         notify,
         group,
         category: crafting_category,

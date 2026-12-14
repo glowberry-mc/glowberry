@@ -1,0 +1,209 @@
+import com.mojang.authlib.GameProfile;
+import io.netty.buffer.ByteBufUtil;
+import io.netty.buffer.Unpooled;
+import java.io.PrintWriter;
+import java.nio.file.Path;
+import java.util.Optional;
+import java.util.UUID;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.gametest.framework.GameTestServer;
+import net.minecraft.network.Connection;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.*;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.server.level.ClientInformation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.packs.repository.ServerPacksSource;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.LightningBolt;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.storage.LevelStorageSource;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+
+/** A real survival player, a recording connection and a second process on the same save. */
+public final class AdvancementProbe {
+    public static void main(String[] args) {
+        try {
+            SharedConstants.tryDetectVersion();
+            Bootstrap.bootStrap();
+            var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("probe");
+            var packs = ServerPacksSource.createPackRepository(storage);
+            var server = GameTestServer.create(Thread.currentThread(), storage, packs, Optional.empty(), false, 1);
+            var initialise = GameTestServer.class.getDeclaredMethod("initServer");
+            initialise.setAccessible(true);
+            initialise.invoke(server);
+            try (var out = new PrintWriter(args[0] + ".tsv")) {
+                new AdvancementProbe(out, server.overworld()).run(args[0].equals("restart"));
+            }
+            server.close();
+        } catch (Throwable failure) {
+            failure.printStackTrace();
+            System.exit(1);
+        }
+        System.exit(0);
+    }
+
+    private final PrintWriter out;
+    private final ServerLevel world;
+    private final ServerPlayer player;
+    private String action = "join";
+
+    private AdvancementProbe(PrintWriter out, ServerLevel world) {
+        this.out = out;
+        this.world = world;
+        var server = world.getServer();
+        var profile = new GameProfile(new UUID(0, 81), "Probe");
+        player = new ServerPlayer(server, world, profile, ClientInformation.createDefault());
+        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), world.registryAccess());
+        var connection = new Connection(PacketFlow.SERVERBOUND) {
+            @Override public <T extends net.minecraft.network.PacketListener> void setupInboundProtocol(
+                net.minecraft.network.ProtocolInfo<T> protocol, T listener) {}
+            @Override public void flushChannel() {}
+            @Override public boolean isConnected() { return true; }
+            @Override public void send(Packet<?> packet, io.netty.channel.ChannelFutureListener listener, boolean flush) {
+                buffer.clear();
+                if (packet instanceof ClientboundUpdateAdvancementsPacket update) {
+                    ClientboundUpdateAdvancementsPacket.STREAM_CODEC.encode(buffer, update);
+                    out.println(action + "\tupdate\t" + ByteBufUtil.hexDump(buffer));
+                    for (var a : update.added()) {
+                        var display = a.advancement().value().display();
+                        out.printf("%s\tadd\t%s\t%s\t%s\t%b%n", action, a.advancement().id(), a.x(), a.y(),
+                            display.isPresent() && display.get().showToast());
+                    }
+                    for (var id : update.removed()) out.println(action + "\tremove\t" + id);
+                    update.progress().forEach((id, progress) ->
+                        out.printf("%s\tprogress\t%s\t%b\t%b%n", action, id, progress.isDone(), update.showAdvancements()));
+                } else if (packet instanceof ClientboundSystemChatPacket chat && !chat.overlay()) {
+                    out.println(action + "\tchat\t" + chat.content().toString().replace("\n", " "));
+                } else if (packet instanceof ClientboundRecipeBookAddPacket add) {
+                    for (var entry : add.entries())
+                        out.printf("%s\tbook\t%d\t%b%n", action, entry.contents().id().index(), entry.notification());
+                }
+            }
+        };
+        server.getPlayerList().placeNewPlayer(connection, player, CommonListenerCookie.createInitial(profile, false));
+        player.setGameMode(GameType.SURVIVAL);
+        player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+    }
+
+    private void command(String command) {
+        var server = world.getServer();
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), command);
+    }
+
+    private void tick() {
+        player.inventoryMenu.broadcastChanges();
+        // The standalone player has no entity tick loop to advance its age.
+        player.tickCount++;
+        player.tick();
+        player.doTick();
+        out.flush();
+    }
+
+    private void biome(String name) {
+        command("fillbiome 0 136 0 15 147 15 " + name);
+        var id = world.getBiome(player.blockPosition()).unwrapKey().orElseThrow().identifier();
+        out.println(action + "\tbiome\t" + id);
+        for (int i = 0; i < 24; i++) tick();
+    }
+
+    private void run(boolean restart) throws Exception {
+        world.setChunkForced(0, 0, true);
+        var poll = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
+        poll.setAccessible(true);
+        long deadline = System.nanoTime() + 90_000_000_000L;
+        while (!world.areEntitiesActuallyLoadedAndTicking(new net.minecraft.world.level.ChunkPos(0, 0))) {
+            for (int i = 0; i < 256 && (boolean) poll.invoke(world.getServer()); i++) {}
+            for (int i = 0; i < 64 && world.getChunkSource().pollTask(); i++) {}
+            world.tick(() -> true);
+            if (System.nanoTime() >= deadline) throw new IllegalStateException("Chunk never started ticking");
+        }
+        world.getServer().setDifficulty(net.minecraft.world.Difficulty.EASY, true);
+        player.tickCount = 1;
+        command("fill 0 139 0 15 139 15 stone");
+        player.setPos(4.5, 140, 4.5);
+        tick();
+        action = "biome";
+        biome("plains");
+        action = "log";
+        player.addItem(new ItemStack(Items.OAK_LOG));
+        tick();
+        if (!restart) {
+            action = "craft";
+            player.getInventory().clearContent();
+            for (int i = 1; i <= 4; i++) player.inventoryMenu.getSlot(i).set(new ItemStack(Items.OAK_PLANKS));
+            player.inventoryMenu.clicked(0, 0, ContainerInput.QUICK_MOVE, player);
+            tick();
+            action = "kill";
+            var zombie = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
+            zombie.setPos(4, 140, 5);
+            world.addFreshEntity(zombie);
+            zombie.hurtServer(world, player.damageSources().playerAttack(player), 100);
+            tick();
+            zombie.discard();
+            action = "desert";
+            biome("desert");
+            action = "sleep";
+            player.setPos(4.5, 140, 4.5);
+            command("time set midnight");
+            world.updateSkyBrightness();
+
+            var head = new BlockPos(5, 140, 4);
+            var part = net.minecraft.world.level.block.state.properties.BlockStateProperties.BED_PART;
+            var bed = Blocks.BED.red().defaultBlockState();
+            world.setBlock(head, bed.setValue(part, net.minecraft.world.level.block.state.properties.BedPart.HEAD), net.minecraft.world.level.block.Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+            world.setBlock(head.south(), bed, net.minecraft.world.level.block.Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+            world.getBlockState(head).useWithoutItem(world, player,
+                new BlockHitResult(Vec3.atCenterOf(head), Direction.UP, head, false));
+            if (!player.isSleeping()) throw new IllegalStateException("Bed was refused");
+            for (int t = 0; t < 105; t++) tick();
+            player.stopSleepInBed(true, true);
+            action = "lightning";
+            player.setPos(1.5,140,7.5);
+            command("gamerule minecraft:fire_spread_radius_around_player 0");
+            var villager = EntityTypes.VILLAGER.create(world, EntitySpawnReason.COMMAND);
+            villager.setPos(3, 140, 7);
+            world.addFreshEntity(villager);
+            var bolt = new LightningBolt(EntityTypes.LIGHTNING_BOLT, world);
+            bolt.setPos(10.5, 140, 7.5);
+            for (int i = 0; !bolt.isRemoved() && i < 100; i++) bolt.tick();
+            tick();
+            action = "channel";
+            var direct = new LightningBolt(EntityTypes.LIGHTNING_BOLT, world);
+            direct.setPos(villager.position());
+            direct.setCause(player);
+            for (int i = 0; !direct.isRemoved() && i < 100; i++) direct.tick();
+            tick();
+            player.tickCount = 1;
+            for (String scope : new String[]{"only story/mine_stone", "from story/iron_tools", "until story/smelt_iron",
+                    "through story/obtain_armor", "only story/shiny_gear diamond_boots", "everything"}) {
+                for (String verb : new String[]{"grant", "revoke"}) {
+                    action = verb + " " + scope;
+                    command("advancement " + verb + " Probe " + scope);
+                    tick();
+                }
+            }
+            action = "restore";
+            command("advancement grant Probe only story/root");
+            command("recipe take Probe oak_planks");
+            command("recipe give Probe oak_planks");
+            tick();
+            action = "take";
+            command("recipe take Probe oak_planks");
+            tick();
+        }
+        world.getServer().getPlayerList().remove(player);
+    }
+}

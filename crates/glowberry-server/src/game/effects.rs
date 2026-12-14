@@ -166,6 +166,9 @@ impl Game {
         };
         self.status_packet(target, Change::Updated(packet));
         self.effect_metadata_changed(target);
+        if let Living::Player(index) = target {
+            self.trigger(index, "minecraft:effects_changed", Default::default());
+        }
         true
     }
 

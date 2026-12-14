@@ -109,7 +109,7 @@ pub(super) fn merge(dest: &Path, mods: &[(&str, PathBuf)]) -> Result<Vec<u8>> {
             .any(|prefix| relative.starts_with(prefix));
             let supported = [
                 "recipe/",
-                "advancement/recipes/",
+                "advancement/",
                 "loot_table/chests/",
                 "predicate/",
             ]
