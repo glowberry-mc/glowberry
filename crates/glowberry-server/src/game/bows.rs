@@ -251,10 +251,11 @@ impl Game {
         let shield = super::combat::can_block(bow);
         let spear = bow.item().spear();
         let item = bow.item().name();
+        let spyglass = item == "minecraft:spyglass";
         let loaded = item == CROSSBOW && !charged(bow).is_empty();
         let trident = item == TRIDENT;
         let usable = !trident || self.can_use_trident(index, bow);
-        if !shield && spear.is_none() && !matches!(item, "minecraft:bow" | CROSSBOW | TRIDENT) {
+        if !shield && !spyglass && spear.is_none() && !matches!(item, "minecraft:bow" | CROSSBOW | TRIDENT) {
             if self.start_eating(index, packet.hand, slot) {
                 self.acknowledge(index, packet.sequence);
             } else {
@@ -278,6 +279,7 @@ impl Game {
             || spear.is_some() && packet.hand != Hand::Main
             || !usable
             || !shield
+                && !spyglass
                 && !trident
                 && !loaded
                 && spear.is_none()
@@ -516,6 +518,9 @@ impl Game {
             !draw.still_held(player) || self.ticks.saturating_sub(draw.start) >= 72000
         }) {
             self.cancel_bow(index);
+        }
+        if self.players[index].draw.is_some() {
+            self.using_item_criteria(index);
         }
         if self.players[index].draw.as_ref().is_some_and(|draw| {
             draw.eat_ticks

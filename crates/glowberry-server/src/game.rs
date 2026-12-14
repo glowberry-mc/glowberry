@@ -53,6 +53,7 @@ use crate::{
     },
 };
 
+mod advancements;
 #[cfg(feature = "block-updates")]
 pub mod block_updates;
 mod boats;
@@ -307,7 +308,7 @@ struct Player {
     /// Ticks until a portal takes the player again.
     portal_cooldown: u32,
     seen_credits: bool,
-    storm_progress: lightning::Earned,
+    progress: Box<advancements::Progress>,
     credits_pending: bool,
     sleep: sleep::Sleep,
     rest: player_data::Rest,
@@ -355,7 +356,7 @@ struct Player {
     /// Absolute deadlines shared between hands.
     pearl_ready: u64,
     wind_ready: u64,
-    wind_origin: Option<f64>,
+    wind_origin: Option<survival::WindOrigin>,
     wind_grace: u8,
     arrows_stuck: u8,
     arrow_decay: u16,
@@ -793,7 +794,7 @@ impl Game {
                 continue;
             }
             let joining = self.joining.swap_remove(index);
-            self.join_with_stats(joining, read.data, read.rest);
+            self.join_with_stats(joining, read.data, read.rest, *read.advancements);
         }
     }
 
@@ -831,7 +832,7 @@ impl Game {
 
     #[cfg(test)]
     fn join(&mut self, joining: Joining, read: Result<Option<PlayerData>, String>) {
-        self.join_with_stats(joining, read, Default::default());
+        self.join_with_stats(joining, read, Default::default(), Default::default());
     }
 
     fn join_with_stats(
@@ -839,6 +840,7 @@ impl Game {
         joining: Joining,
         read: Result<Option<PlayerData>, String>,
         rest: player_data::Rest,
+        advancements: crate::advancements::Saved,
     ) {
         // Several logins may have passed the early check before any finished.
         if self.online() >= self.shared.config.max_players
@@ -940,7 +942,7 @@ impl Game {
             portal_cooldown: 0,
             seen_credits: data.as_ref().is_some_and(PlayerData::seen_credits),
             credits_pending: false,
-            storm_progress: Default::default(),
+            progress: Box::new(advancements::Progress::new(advancements)),
             sleep: sleep::Sleep::default(),
             rest,
             keep_alive_sent: Instant::now(),
@@ -1068,9 +1070,6 @@ impl Game {
         player.chunks.update(player.view);
         let Player { inventory, out, .. } = &mut player;
         inventory.send_all(&mut Player::sink(out));
-        // Vanilla's inventory listener sees every slot as it starts up.
-        inventory.check_unlocks();
-        inventory.recipe_book_mut().flush(&mut Player::sink(out));
         player.sync_vitals();
         player.send(&player.experience.packet());
         if player.vitals.is_dead() {
@@ -1095,6 +1094,7 @@ impl Game {
         self.restore_pearls(&mut player);
         let index = self.add_player(player);
         self.restore_vehicle(index);
+        self.tick_advancements(index, true);
         self.shared.online.store(self.online(), Ordering::Relaxed);
         if !guest_join
             .is_some_and(|(conn, uuid, name)| self.guest_player_join(conn, uuid, &name, first_join))
@@ -1146,6 +1146,7 @@ impl Game {
         let Some(pos) = enchanted_at else { return };
         drop(send);
         player.send(&player.experience.packet());
+        self.trigger(index, "minecraft:enchanted_item", Default::default());
         let pitch = 0.9 + self.rng.next_f32() * 0.1;
         self.entity_sound_from(
             "minecraft:block.enchantment_table.use",
@@ -1362,6 +1363,9 @@ impl Game {
     fn return_menu_items(&mut self, index: usize) {
         self.close_open_container(index, false);
         self.players[index].inventory.close();
+        // A disconnect can arrive between a click and the next player tick.
+        self.inventory_criteria(index);
+        self.flush_book(index);
         self.throw_from_inventory(index);
     }
 
@@ -1441,8 +1445,12 @@ impl Game {
             snapshot.data.insert("RootVehicle", tree);
             root
         });
-        self.world
-            .save_player(player.uuid.as_u128(), snapshot, player.rest);
+        self.world.save_player(
+            player.uuid.as_u128(),
+            snapshot,
+            player.rest,
+            Box::new(player.progress.saved.clone()),
+        );
         root
     }
 
@@ -1771,6 +1779,7 @@ impl Game {
                 if let Some(used) = workstation_use {
                     self.finish_workstation(index, used);
                 }
+                self.menu_criteria(index);
                 self.finish_trades(index);
                 self.throw_from_inventory(index);
             }
@@ -1795,6 +1804,7 @@ impl Game {
             play::Serverbound::RecipeBookChangeSettings(packet) => {
                 self.change_book_settings(index, packet);
             }
+            play::Serverbound::SeenAdvancements(tab) => self.select_tab(index, tab.as_deref()),
             play::Serverbound::RecipeBookSeenRecipe(display) => self.seen_recipe(index, display),
             play::Serverbound::SetCarriedItem(slot) => {
                 let old = player.inventory.selected();
@@ -2040,11 +2050,13 @@ impl Game {
         let powder_bucket = item.item().name() == "minecraft:powder_snow_bucket";
         let mut placed = None;
         let mut placed_stack = None;
+        let mut interaction = None;
         let mut consumed = false;
         let mut pass = false;
         let mut wore_tool = false;
         if can_use && !handled {
             let obstacles: Vec<Aabb> = players.iter().map(Player::hitbox).collect();
+            let before = world.block(pos);
             let mut level = BlockWorld::new(world, rules, changes);
             let result = block::use_item_on(&mut level, &actor, item, packet.hand, hit, &obstacles);
             if let UseResult::Placed(at) = result {
@@ -2062,13 +2074,16 @@ impl Game {
                     );
                 }
             }
+            if !matches!(result, UseResult::Ignored | UseResult::Refused) {
+                interaction = Some((before, result));
+            }
             consumed = result == UseResult::Consumed;
             pass = result == UseResult::Ignored;
             wore_tool = result == UseResult::WoreTool;
             effects_out = level.effects;
             // Vanilla checks the top of the world twice over, and says so twice.
-            let placing =
-                result != UseResult::Done && is_placement_attempt(item, world.mob_registry());
+            let placing = !matches!(result, UseResult::Done | UseResult::DefaultAction)
+                && is_placement_attempt(item, world.mob_registry());
             let face = hit.face;
             if placing && face == Direction::Up && pos.y >= max_y {
                 messages.extend([too_high(), too_high()]);
@@ -2087,6 +2102,10 @@ impl Game {
                 pos,
                 state: world.block(pos),
             });
+        }
+        if let Some((before, result)) = interaction {
+            let held = item.clone();
+            self.block_criteria(index, pos, before, &held, result);
         }
         if wore_tool {
             self.damage_held_item(index, packet.hand == Hand::Off, 1);
@@ -2442,6 +2461,9 @@ impl Game {
                 self.throw_from_inventory(i);
             }
         }
+        for index in 0..self.players.len() {
+            self.tick_advancements(index, false);
+        }
         // Then each player's own bookkeeping: acks, recipe unlocks and
         // inventory changes. Unlocks go out before the slots that caused
         // them, as vanilla's slot listener runs first.
@@ -2451,18 +2473,12 @@ impl Game {
                 player.send(&BlockChangedAck(sequence));
             }
             player.send_map_markers(world);
-            let hitbox = player.hitbox();
             let Player {
                 inventory,
                 open_container,
                 out,
                 ..
             } = player;
-            inventory
-                .recipe_book_mut()
-                .tick(|| recipes::touches_water(world, hitbox));
-            inventory.check_unlocks();
-            inventory.recipe_book_mut().flush(&mut Player::sink(out));
             if let Some(container) = open_container.as_mut() {
                 if let Some(id) = container.vehicle_id() {
                     if let Some(slot) = self.entities.by_id(id) {

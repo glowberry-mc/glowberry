@@ -70,6 +70,7 @@ use std::{
 
 use azalea::{ClientInformation, WalkDirection, core::position::ChunkPos, prelude::*};
 
+mod advancements;
 mod aquatic;
 mod boat;
 mod brew;
@@ -146,6 +147,8 @@ async fn main() -> AppExit {
             "--special-crafting" => state.special_crafting = true,
             "--brew" => state.brew = true,
             "--smelt" => state.smelt = true,
+            "--advancements" => state.advancements = Some(false),
+            "--advancements-restart" => state.advancements = Some(true),
             "--storage" => state.storage = Some(storage::Visit::Store),
             "--storage-restart" => state.storage = Some(storage::Visit::Restart),
             "--hopper" => state.hopper = true,
@@ -243,6 +246,7 @@ pub struct State {
     smelt: bool,
     hopper: bool,
     storage: Option<storage::Visit>,
+    advancements: Option<bool>,
     aquatic: bool,
     bucket: bool,
     copper: bool,
@@ -459,6 +463,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.bucket {
         return buckets::handle(bot, event).await;
+    }
+    if let Some(restart) = state.advancements {
+        return advancements::handle(bot, event, state.book, restart).await;
     }
     if let Some(visit) = state.storage {
         return storage::handle(bot, event, visit).await;

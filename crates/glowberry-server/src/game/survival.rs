@@ -237,6 +237,13 @@ impl Player {
     }
 }
 
+/// Both effects cap fall damage, but only a charge counts for Who Needs Rockets.
+#[derive(Clone, Copy)]
+pub(super) enum WindOrigin {
+    Charge(f64),
+    Smash(f64),
+}
+
 impl Game {
     /// Puts a player in a game mode. Returns false if they were already in it.
     pub(super) fn set_game_mode(&mut self, index: usize, mode: GameMode) -> bool {
@@ -748,6 +755,14 @@ impl Game {
         if amount == 0 {
             return;
         }
+        self.trigger(
+            index,
+            "minecraft:item_durability_changed",
+            super::advancements::Event {
+                item: Some(&tool),
+                ..Default::default()
+            },
+        );
         let damage = damage.saturating_add(amount);
         let player = &mut self.players[index];
         if damage >= max {
@@ -1025,6 +1040,9 @@ impl Game {
             }
         }
 
+        // A safe landing in water ends the drop without dealing damage.
+        let water_landing = (in_water && player.vitals.fall_distance > 0.0)
+            .then_some(player.vitals.fall_distance - delta[1].min(0.0));
         let slow_falling = player.effects.level("minecraft:slow_falling") > 0 && delta[1] <= 0.0;
         let levitating = player.effects.level("minecraft:levitation") > 0;
         // A bush cancels the distance before this move, even if the packet
@@ -1047,9 +1065,14 @@ impl Game {
         );
         // A wind jump only costs the height lost below the point of the burst.
         // Ground packets can still be in flight when the impulse goes out.
+        let wind = player.wind_origin;
+        let fall = landed.or(water_landing);
         let landed = if player.on_ground && (!was_on_ground || landed.is_some()) {
             let origin = player.wind_origin.take();
-            landed.map(|d| origin.map_or(d, |y| d.min((y - to[1]).max(0.0))))
+            landed.map(|d| match origin {
+                Some(WindOrigin::Charge(y) | WindOrigin::Smash(y)) => d.min((y - to[1]).max(0.0)),
+                None => d,
+            })
         } else {
             landed
         };
@@ -1061,6 +1084,28 @@ impl Game {
         {
             let bounds = player.hitbox();
             self.land_on_block(bounds, distance, true);
+        }
+        if let Some(height) = fall {
+            let start = [to[0], to[1] + height, to[2]];
+            self.trigger(
+                index,
+                "minecraft:fall_from_height",
+                super::advancements::Event {
+                    start: Some(start),
+                    ..Default::default()
+                },
+            );
+            if matches!(wind, Some(WindOrigin::Charge(_))) {
+                self.trigger(
+                    index,
+                    "minecraft:fall_after_explosion",
+                    super::advancements::Event {
+                        start: Some(start),
+                        entity: Some("minecraft:wind_charge"),
+                        ..Default::default()
+                    },
+                );
+            }
         }
         if let Some(distance) = landed {
             let [x, y, z] = to;
@@ -1229,6 +1274,18 @@ impl Game {
             None
         };
         let blocked = self.blocked(index, kind, amount, attack);
+        if blocked > 0. {
+            self.trigger(
+                index,
+                "minecraft:entity_hurt_player",
+                super::advancements::Event {
+                    damage: Some(kind.registry_name()),
+                    blocked: true,
+                    dealt: amount,
+                    ..Default::default()
+                },
+            );
+        }
         if blocked > 0. && blocked == amount {
             return false;
         }
@@ -1401,6 +1458,18 @@ impl Game {
         {
             self.player_thorns(index, id);
         }
+        if let Some((id, _)) = attack.cause
+            && let Some(source) = self.players.iter().position(|p| p.entity_id == id)
+        {
+            self.attack_criteria(
+                source,
+                None,
+                kind.registry_name(),
+                attack.direct,
+                amount,
+                self.players[index].vitals.is_dead(),
+            );
+        }
         if self.players[index].vitals.is_dead() {
             // An arrow kill names what the shooter holds now, not the bow.
             let named = (!matches!(
@@ -1430,6 +1499,9 @@ impl Game {
 
     /// Send the death screen and the announcement before dropping the inventory.
     fn die(&mut self, index: usize, attacker: Option<i32>, weapon: Option<&ItemStack>) {
+        if attacker.is_some() {
+            self.trigger(index, "minecraft:entity_killed_player", Default::default());
+        }
         self.dismount(index);
         self.release_leads(self.players[index].entity_id);
         self.cut_line(index);

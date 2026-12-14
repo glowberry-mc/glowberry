@@ -364,7 +364,8 @@ impl Game {
                     && can_be_pushed
                     && impact.impulse != [0.0; 3]
                 {
-                    self.players[index].wind_origin = Some(player.position[1]);
+                    self.players[index].wind_origin =
+                        Some(super::survival::WindOrigin::Charge(player.position[1]));
                     self.players[index].wind_grace = 40;
                 }
             } else {

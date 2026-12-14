@@ -824,6 +824,14 @@ impl Game {
                 .iter()
                 .position(|player| player.entity_id == attacker)
         }) {
+            self.attack_criteria(
+                index,
+                Some(slot),
+                source,
+                attack.direct,
+                amount,
+                hurt.killed,
+            );
             if !hurt.killed {
                 self.anger_from_hit(slot, index);
             }
@@ -849,12 +857,25 @@ impl Game {
         let Some(slot) = self.reachable_mob(index, id, 6.0) else {
             return;
         };
+        let held = self.players[index]
+            .inventory
+            .slot(super::bows::hand_slot(&self.players[index], hand))
+            .clone();
         if self.lead_interaction(index, slot, hand)
             || self.riding_interaction(index, slot, hand)
             || self.take_from_golem(index, slot, hand)
             || self.offer_piglin_ingot(slot, index, hand)
             || self.use_villager(index, slot, hand == Hand::Main)
         {
+            self.trigger(
+                index,
+                "minecraft:player_interacted_with_entity",
+                super::advancements::Event {
+                    item: Some(&held),
+                    mob: Some(slot),
+                    ..Default::default()
+                },
+            );
             return;
         }
         let player = &self.players[index];
@@ -915,6 +936,15 @@ impl Game {
         if interaction.consume && self.players[index].game_mode != GameMode::Creative {
             self.players[index].inventory.consume(off_hand, 1);
         }
+        self.trigger(
+            index,
+            "minecraft:player_interacted_with_entity",
+            super::advancements::Event {
+                item: Some(&held),
+                mob: Some(slot),
+                ..Default::default()
+            },
+        );
         self.damage_held_item(index, off_hand, interaction.tool_damage);
     }
 

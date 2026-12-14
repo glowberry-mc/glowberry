@@ -276,7 +276,18 @@ impl Game {
     ) -> Option<ItemStack> {
         let creative = self.players[index].game_mode == GameMode::Creative;
         let honey = state.get_str("honey_level").unwrap_or("0");
-        let occupied = data.list("bees").is_some_and(|list| !list.is_empty());
+        let occupants = data.list("bees").map_or(0, <[Tag]>::len);
+        self.trigger(
+            index,
+            "minecraft:bee_nest_destroyed",
+            crate::game::advancements::Event {
+                item: Some(tool),
+                state: Some(state),
+                count: Some(occupants as i32),
+                ..Default::default()
+            },
+        );
+        let occupied = occupants != 0;
         if creative || crate::loot::enchantment_level(tool, "minecraft:silk_touch") > 0 {
             if creative && !occupied && honey == "0" {
                 return None;

@@ -65,6 +65,14 @@ impl Game {
         stack: &ItemStack,
     ) {
         let Some(meal) = meal(stack) else { return };
+        self.trigger(
+            index,
+            "minecraft:consume_item",
+            super::advancements::Event {
+                item: Some(stack),
+                ..Default::default()
+            },
+        );
         let player = &mut self.players[index];
         player.vitals.eat(meal.nutrition, meal.saturation);
         let position = player.position;

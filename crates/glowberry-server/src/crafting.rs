@@ -355,6 +355,7 @@ pub fn consume_grid(
     let Some(craft) = find(side, side, grid) else {
         return;
     };
+    book.crafted(craft.recipe.id(), grid);
     if let Some(index) = glowberry_data::recipe_book::book_recipe(craft.recipe.id()) {
         book.award(index);
     }

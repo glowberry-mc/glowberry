@@ -160,6 +160,7 @@ pub enum Request {
         uuid: u128,
         data: Box<PlayerData>,
         rest: Rest,
+        advancements: Box<crate::advancements::Saved>,
     },
     /// A worldgen job finished.
     Generated(Done),
@@ -399,6 +400,7 @@ pub enum Loaded {
 pub struct PlayerRead {
     pub conn: u64,
     pub rest: Rest,
+    pub advancements: Box<crate::advancements::Saved>,
     /// `None` for a player with no file. An error means the file is there
     /// but can't be read, so it must not be overwritten.
     pub data: Result<Option<PlayerData>, String>,
@@ -1069,12 +1071,25 @@ impl Worker {
             Request::LoadPlayer { conn, uuid } => {
                 let data = PlayerData::read(&self.world, uuid).map_err(|e| e.to_string());
                 let rest = Rest::read(&self.world, uuid);
-                let _ = self
-                    .loaded
-                    .send(Loaded::Player(PlayerRead { conn, data, rest }));
+                let advancements = Box::new(crate::advancements::Saved::read(&self.world, uuid));
+                let _ = self.loaded.send(Loaded::Player(PlayerRead {
+                    conn,
+                    data,
+                    rest,
+                    advancements,
+                }));
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Request::SavePlayer { uuid, data, rest } => {
+            Request::SavePlayer {
+                uuid,
+                data,
+                rest,
+                advancements,
+            } => {
+                if let Err(e) = advancements.write(&self.world, uuid) {
+                    self.failed = true;
+                    error!(uuid=%uuid::Uuid::from_u128(uuid),"saving advancements: {e}");
+                }
                 if let Err(e) = rest.write(&self.world, uuid) {
                     self.failed = true;
                     error!(uuid = %uuid::Uuid::from_u128(uuid), "saving player statistics: {e}");

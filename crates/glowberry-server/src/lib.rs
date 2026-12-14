@@ -1,6 +1,7 @@
 //! Glowberry: a Minecraft Java Edition server.
 
 mod admin;
+mod advancements;
 #[cfg(not(target_arch = "wasm32"))]
 mod auth;
 mod block;

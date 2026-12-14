@@ -96,13 +96,17 @@ pub(super) fn shear_combs(level: &mut BlockWorld<'_>, pos: BlockPos) {
     });
 }
 
-pub(crate) fn smoked(level: &BlockWorld<'_>, mut pos: BlockPos) -> bool {
+pub(crate) fn smoked(level: &BlockWorld<'_>, pos: BlockPos) -> bool {
+    smoke_from(pos, |at| level.block(at))
+}
+
+pub(crate) fn smoke_from(mut pos: BlockPos, block: impl Fn(BlockPos) -> BlockState) -> bool {
     let lit = |state: BlockState| {
         tags::block::CAMPFIRES.contains(state.block().0) && state.get(LIT) == Some(true)
     };
     for _ in 0..5 {
         pos = relative(pos, Direction::Down);
-        let state = level.block(pos);
+        let state = block(pos);
         if lit(state) {
             return true;
         }
@@ -112,7 +116,7 @@ pub(crate) fn smoked(level: &BlockWorld<'_>, mut pos: BlockPos) -> bool {
                 .into_iter()
                 .all(|axis| bounds.max[axis] > 6.0 / 16.0 && bounds.min[axis] < 10.0 / 16.0)
         }) {
-            return lit(level.block(relative(pos, Direction::Down)));
+            return lit(block(relative(pos, Direction::Down)));
         }
     }
     false

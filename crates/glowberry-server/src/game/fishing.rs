@@ -131,6 +131,14 @@ impl Game {
             let distance = length_squared([x - pos[0], y - pos[1], z - pos[2]]).sqrt();
             pull[1] += 0.08 * distance.sqrt();
             for stack in stacks {
+                self.trigger(
+                    index,
+                    "minecraft:fishing_rod_hooked",
+                    super::advancements::Event {
+                        item: Some(&stack),
+                        ..Default::default()
+                    },
+                );
                 self.spawn_item(pos, pull, stack, 0, None);
                 let xp = self.entities.bobber_mut(slot).random.between(1, 6);
                 self.add_experience_orb([x, y + 0.5, z + 0.5], xp);

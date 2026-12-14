@@ -285,9 +285,16 @@ fn replay(input: &str) {
                 while !game.bolts.is_empty() {
                     game.tick_lightning();
                 }
-                let progress = &game.players[0].storm_progress;
+                let done = |id| {
+                    game.players[0]
+                        .progress
+                        .done(glowberry_data::advancements::find(id).unwrap())
+                };
                 assert_eq!(
-                    (progress.surge, progress.channelled),
+                    (
+                        done("minecraft:adventure/lightning_rod_with_villager_no_fire"),
+                        done("minecraft:adventure/very_very_frightening")
+                    ),
                     (f[2] == "true", f[3] == "true")
                 );
                 game.entities.remove_where(|_, _| true);
@@ -478,7 +485,9 @@ fn only_the_first_completion_announces_an_advancement() {
         RuleValue::Bool(false),
     );
     game.channelled_villager(game.players[1].entity_id);
-    assert!(game.players[1].storm_progress.channelled);
+    assert!(game.players[1].progress.done(
+        glowberry_data::advancements::find("minecraft:adventure/very_very_frightening").unwrap()
+    ));
     assert_eq!(announcements(), 0);
     game.shutdown();
 }

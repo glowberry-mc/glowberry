@@ -1248,6 +1248,33 @@ impl World {
         generator.biome_at_quart(x, y, z)
     }
 
+    pub fn inside_structure(&self, pos: BlockPos, id: &str) -> bool {
+        let Some(roots) = self
+            .loaded(ChunkPos::of_block(pos))
+            .and_then(storage::structure_references)
+            .and_then(|refs| refs.long_array(id))
+        else {
+            return false;
+        };
+        roots.iter().any(|&key| {
+            let root = ChunkPos {
+                x: key as i32,
+                z: (key >> 32) as i32,
+            };
+            self.loaded(root)
+                .and_then(|chunk| storage::structure_start(chunk, id))
+                .and_then(|start| start.list("Children"))
+                .is_some_and(|pieces| {
+                    pieces
+                        .iter()
+                        .filter_map(|piece| {
+                            glowberry_structures::Bounds::from_nbt(piece.as_compound()?)
+                        })
+                        .any(|bounds| bounds.contains([pos.x, pos.y, pos.z]))
+                })
+        })
+    }
+
     pub fn spawn_override(
         &self,
         pos: BlockPos,
@@ -1330,10 +1357,17 @@ impl World {
     }
 
     /// Queues a player's file to be written on the IO thread.
-    pub fn save_player(&self, uuid: u128, data: PlayerData, rest: crate::player_data::Rest) {
+    pub fn save_player(
+        &self,
+        uuid: u128,
+        data: PlayerData,
+        rest: crate::player_data::Rest,
+        advancements: Box<crate::advancements::Saved>,
+    ) {
         self.send_file_request(Request::SavePlayer {
             uuid,
             rest,
+            advancements,
             data: Box::new(data),
         });
     }

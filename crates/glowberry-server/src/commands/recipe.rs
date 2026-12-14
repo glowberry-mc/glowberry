@@ -94,7 +94,7 @@ fn change(
         let book: &mut RecipeBook = inventory.recipe_book_mut();
         if giving {
             changed += recipes.iter().map(|&r| book.award(r)).sum::<usize>();
-            book.flush(&mut Player::sink(out));
+            game.flush_book(index);
         } else {
             let removed: Vec<u16> = recipes.iter().flat_map(|&r| book.take(r)).collect();
             changed += removed.len();

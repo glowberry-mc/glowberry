@@ -9,7 +9,7 @@ pub(super) fn smith(inputs: &[ItemStack; 3]) -> Option<ItemStack> {
     let items = inputs
         .each_ref()
         .map(|stack| (!stack.is_empty()).then(|| stack.item()));
-    match find_smithing_recipe(items)? {
+    match find_smithing_recipe(items)?.1 {
         SmithingResult::Transform(item, count) => {
             Some(ItemStack::new(item, count, base.patch().cloned()))
         }

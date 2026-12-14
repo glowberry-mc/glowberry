@@ -278,7 +278,7 @@ pub enum SmithingResult {
     Trim(u16),
 }
 
-fn smithing() -> impl Iterator<Item = ([Ingredient; 3], SmithingResult)> {
+fn smithing() -> impl Iterator<Item = ([Ingredient; 3], u16, SmithingResult)> {
     let book = crate::recipe_book::book();
     let records = book.slice(book.recipes);
     book.slice(book.stations.smithing)
@@ -290,24 +290,24 @@ fn smithing() -> impl Iterator<Item = ([Ingredient; 3], SmithingResult)> {
                 0 => SmithingResult::Trim(output.id),
                 count => SmithingResult::Transform(ItemId(output.id), i32::from(count)),
             };
-            (inputs, result)
+            (inputs, output.recipe, result)
         })
 }
 
 pub fn smithing_accepts(slot: usize, item: ItemId) -> bool {
-    smithing().any(|(inputs, _)| {
+    smithing().any(|(inputs, _, _)| {
         inputs
             .get(slot)
             .is_some_and(|input| input.matches(Some(item)))
     })
 }
 
-pub fn find_smithing_recipe(items: [Option<ItemId>; 3]) -> Option<SmithingResult> {
-    smithing().find_map(|(inputs, result)| {
+pub fn find_smithing_recipe(items: [Option<ItemId>; 3]) -> Option<(u16, SmithingResult)> {
+    smithing().find_map(|(inputs, recipe, result)| {
         inputs
             .into_iter()
             .zip(items)
             .all(|(ingredient, item)| ingredient.matches(item))
-            .then_some(result)
+            .then_some((recipe, result))
     })
 }

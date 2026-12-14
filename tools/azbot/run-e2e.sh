@@ -27,7 +27,7 @@ case "$mode" in
     walk-seed-42) level=normal; args=() ;;
     nether) level=normal; structures=false ;;
     piglin|ghast|strider|spawning) level=normal ;;
-    survival|craft|special-crafting|brew|smelt|bucket|aquatic|hopper|storage|copper|cauldron|plants|bees|farm|interact|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|mob|path|zombie|creeper|skeleton|slime|spider|enderman|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
+    advancements|survival|craft|special-crafting|brew|smelt|bucket|aquatic|hopper|storage|copper|cauldron|plants|bees|farm|interact|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|mob|path|zombie|creeper|skeleton|slime|spider|enderman|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
     *) echo "Unknown bot mode: $mode" >&2; exit 2 ;;
 esac
 
@@ -144,7 +144,7 @@ settings.write_bytes(gzip.compress(data.replace(old, string(b"minecraft:snowy_pl
 PYTHON
     fi
     run_visit "${args[@]}"
-    if [[ ( $mode == storage || $mode == village || $mode == boat ) && $status == 0 ]]; then
+    if [[ ( $mode == advancements || $mode == storage || $mode == village || $mode == boat ) && $status == 0 ]]; then
         mv server.log first-server.log
         run_visit "--$mode-restart"
     fi
@@ -192,6 +192,10 @@ case "$mode" in
     village)
         grep -Fq 'one farmer claimed the composter' bot.txt
         grep -Fq 'unloaded claim survived and map points to the village' bot.txt
+        ;;
+    advancements)
+        grep -Fq 'advancement granted and revoked' bot.txt
+        grep -Fq 'saved progress and recipe removal survived restart' bot.txt
         ;;
     storage)
         if [[ $(grep -Fc 'found 7 diamonds in the Nether ender chest' bot.txt) != 2 ]]; then

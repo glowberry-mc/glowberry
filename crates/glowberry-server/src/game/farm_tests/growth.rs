@@ -301,7 +301,7 @@ fn picking_glow_berries_removes_the_light_but_keeps_the_vine() {
     let meal = ItemStack::new(ItemId::from_name("bone_meal").unwrap(), 1, None);
     for (held, result, light) in [
         (&meal, UseResult::Consumed, 14),
-        (&ItemStack::EMPTY, UseResult::Done, 0),
+        (&ItemStack::EMPTY, UseResult::DefaultAction, 0),
     ] {
         let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
         assert_eq!(click(&mut level, P, held), result);

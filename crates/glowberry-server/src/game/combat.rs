@@ -611,7 +611,7 @@ impl Game {
         };
         let player = &mut self.players[index];
         player.vitals.fall_distance = 0.0;
-        player.wind_origin = Some(player.position[1]);
+        player.wind_origin = Some(super::survival::WindOrigin::Smash(player.position[1]));
         player.wind_grace = 40;
         player.send(&play::SetEntityMotion {
             entity_id: player.entity_id,

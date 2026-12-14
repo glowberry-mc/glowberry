@@ -81,6 +81,14 @@ impl Kind {
     }
 }
 
+/// Only piercing arrows allocate a hit list. A kill retains the victim's
+/// type even if the body leaves the world before the arrow hits again.
+#[derive(Clone, Copy)]
+pub struct Pierced {
+    pub id: i32,
+    pub killed: Option<glowberry_data::EntityTypeId>,
+}
+
 #[derive(Clone)]
 pub struct Arrow {
     pub kind: Kind,
@@ -93,7 +101,7 @@ pub struct Arrow {
     pub stack: ItemStack,
     pub weapon: ItemStack,
     pub extra: Option<Arc<Compound>>,
-    pub pierced: Option<Arc<smallvec::SmallVec<[i32; 4]>>>,
+    pub pierced: Option<Arc<smallvec::SmallVec<[Pierced; 4]>>>,
     pub rotation: [f32; 2],
     pub id: i32,
     pub owner_id: i32,

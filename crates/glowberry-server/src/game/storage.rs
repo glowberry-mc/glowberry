@@ -190,6 +190,23 @@ impl Game {
             }
             for at in halves() {
                 if self.world.block_entity(at).is_some() {
+                    if let Some(table) = self
+                        .world
+                        .block_entity(at)
+                        .and_then(|entity| entity.as_storage())
+                        .and_then(|s| s.extra.as_deref())
+                        .and_then(|nbt| nbt.str("LootTable"))
+                        .map(str::to_owned)
+                    {
+                        self.trigger(
+                            index,
+                            "minecraft:player_generates_container_loot",
+                            super::advancements::Event {
+                                loot: Some(&table),
+                                ..Default::default()
+                            },
+                        );
+                    }
                     self.world
                         .roll_container_loot(at, self.players[index].effects.luck());
                 } else {

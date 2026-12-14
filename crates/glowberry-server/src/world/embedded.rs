@@ -204,9 +204,28 @@ impl Files {
             .map(Vec::as_slice)))
     }
 
-    pub(super) fn save_player(&self, uuid: u128, player: PlayerData, rest: Rest) {
+    pub(super) fn advancements(&self, uuid: u128) -> Box<crate::advancements::Saved> {
+        use crate::advancements::Saved;
+        Box::new(Saved::decode(Ok(self
+            .store()
+            .files
+            .get(&Saved::path(uuid))
+            .map(Vec::as_slice))))
+    }
+    pub(super) fn save_player(
+        &self,
+        uuid: u128,
+        player: PlayerData,
+        rest: Rest,
+        advancements: crate::advancements::Saved,
+    ) {
         self.write(player_path(uuid), player.data);
         let mut store = self.store();
+        if let Some(bytes) = advancements.encode() {
+            store
+                .files
+                .insert(crate::advancements::Saved::path(uuid), bytes);
+        }
         let path = Rest::path(uuid);
         match rest.merge(store.files.get(&path).map(Vec::as_slice)) {
             Ok(Some(bytes)) => {

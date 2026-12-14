@@ -276,6 +276,7 @@ impl Game {
         player.controls.reported = false;
         let vehicle = self.vehicle(index).expect("supported mount");
         self.position_player(index, vehicle);
+        self.trigger(index, "minecraft:started_riding", Default::default());
     }
 
     fn vehicle(&self, index: usize) -> Option<Vehicle> {

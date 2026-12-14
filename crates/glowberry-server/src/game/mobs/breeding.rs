@@ -35,6 +35,16 @@ impl Game {
             .eating_sound
             .filter(|_| !mob.flags.silent())
             .map(|play| play(mob));
+        let food = ItemStack::new(item, 1, None);
+        self.trigger(
+            player,
+            "minecraft:player_interacted_with_entity",
+            crate::game::advancements::Event {
+                mob: Some(slot),
+                item: Some(&food),
+                ..Default::default()
+            },
+        );
         let player = &mut self.players[player];
         if player.game_mode != GameMode::Creative {
             if item.name() == "minecraft:tropical_fish_bucket" {
@@ -217,6 +227,21 @@ impl Game {
             .expect("registered breeding behaviour")
             .offspring;
         initialise(&mut child, parent, mate, &mut self.rng);
+        let breeder = [parent, mate].into_iter().find_map(|adult| {
+            let uuid = saved::read_uuid(adult.extra.as_deref()?, "LoveCause")?;
+            self.players.iter().position(|p| p.uuid.as_u128() == uuid)
+        });
+        if let Some(index) = breeder {
+            self.trigger(
+                index,
+                "minecraft:bred_animals",
+                crate::game::advancements::Event {
+                    parents: Some([first, second]),
+                    entity: Some(child.type_id.name()),
+                    ..Default::default()
+                },
+            );
+        }
         for slot in [first, second] {
             let parent = self.entities.mob_mut(slot);
             parent.set_age(BREEDING_COOLDOWN);

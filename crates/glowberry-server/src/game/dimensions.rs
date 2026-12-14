@@ -308,6 +308,8 @@ impl Game {
         rotation: impl Into<Option<[f32; 2]>>,
         keep_velocity: bool,
     ) -> usize {
+        let from = self.dimension();
+        let origin = self.players[index].position;
         let mut player = self.take_player(index, dimension);
         player.credits_pending = false;
         let level = self.commands.permission(&self.shared, player.uuid);
@@ -371,7 +373,9 @@ impl Game {
         player.send(&player.experience.packet());
 
         self.pair_with_others(&player);
-        self.add_player(player)
+        let index = self.add_player(player);
+        self.dimension_criteria(index, from, origin);
+        index
     }
 
     /// Joins and dimension transfers change both the chunk views and the

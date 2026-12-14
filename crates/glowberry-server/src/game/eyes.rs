@@ -69,6 +69,14 @@ impl Game {
         player.inventory.consume(packet.hand == Hand::Off, 1);
         let pitch = 0.33 + 0.17 * self.rng.next_f32();
         self.entity_sound("minecraft:entity.ender_eye.launch", pos, 1.0, pitch);
+        self.trigger(
+            index,
+            "minecraft:used_ender_eye",
+            super::advancements::Event {
+                position: Some([target.x, target.y, target.z].map(f64::from)),
+                ..Default::default()
+            },
+        );
     }
 
     pub(super) fn tick_eye(&mut self, slot: Slot) {

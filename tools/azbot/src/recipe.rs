@@ -102,7 +102,7 @@ async fn place_recipe(bot: &Client, display: u32, shift: bool) -> eyre::Result<(
 }
 
 /// The display id and flags of the known crafting entry making `item`.
-fn display_for(book: &Book, item: ItemKind) -> Option<(u32, u8)> {
+pub(super) fn display_for(book: &Book, item: ItemKind) -> Option<(u32, u8)> {
     let heard = book.lock().expect("recipe book log");
     heard.entries.values().find_map(|entry| {
         let result = match &entry.contents.display {
@@ -126,7 +126,7 @@ fn slot(bot: &Client, index: usize) -> eyre::Result<String> {
     })
 }
 
-async fn wait_for(
+pub(super) async fn wait_for(
     bot: &Client,
     what: &str,
     mut done: impl FnMut() -> eyre::Result<bool>,
@@ -151,7 +151,7 @@ pub async fn handle(
         Event::Spawn => {
             let result = match dump {
                 Some(path) => dump_book(&bot, &book, &path).await,
-                None => run(&bot, &book).await,
+                None => run(&bot, &book, false).await,
             };
             if let Err(err) = result {
                 if let Ok(menu) = bot.menu() {
@@ -177,7 +177,7 @@ pub async fn handle(
     }
 }
 
-async fn run(bot: &Client, book: &Book) -> eyre::Result<()> {
+pub(super) async fn run(bot: &Client, book: &Book, pickup: bool) -> eyre::Result<()> {
     let name = bot.username();
     bot.wait_ticks(10).await;
     eyre::ensure!(
@@ -191,7 +191,13 @@ async fn run(bot: &Client, book: &Book) -> eyre::Result<()> {
         "crafting table came with flags {table_flags}, not highlight alone"
     );
 
-    bot.write_command_packet("give @s oak_log 1");
+    if pickup {
+        bot.write_command_packet(
+            r#"summon item ~ ~ ~ {PickupDelay:0s,Item:{id:"minecraft:oak_log",count:1}}"#,
+        );
+    } else {
+        bot.write_command_packet("give @s oak_log 1");
+    }
     wait_for(bot, "a log did not unlock oak planks", || {
         Ok(display_for(book, ItemKind::OakPlanks).is_some())
     })

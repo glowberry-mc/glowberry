@@ -96,7 +96,7 @@ impl Game {
         let speed =
             |velocity: [f64; 3]| look.iter().zip(velocity).map(|(d, v)| d * v).sum::<f64>() * 20.0;
         let forward = speed(self.combat_velocity(Living::Player(index)));
-        let mut contact = false;
+        let mut contact = 0;
         for victim in hits {
             let id = victim.id(self);
             let (damage, push, eject) = if let Some(tick) = active {
@@ -163,7 +163,7 @@ impl Game {
                 }
             }
             if landed || push || eject {
-                contact = true;
+                contact += 1;
                 if landed {
                     self.after_attack(index, victim, &weapon, health);
                 } else {
@@ -186,7 +186,15 @@ impl Game {
                 }
             }
         }
-        if contact {
+        if contact > 0 {
+            self.trigger(
+                index,
+                "minecraft:spear_mobs",
+                crate::game::advancements::Event {
+                    count: Some(contact),
+                    ..Default::default()
+                },
+            );
             let p = &self.players[index];
             if active.is_some() {
                 self.broadcast_in(

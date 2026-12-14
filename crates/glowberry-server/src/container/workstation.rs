@@ -481,7 +481,21 @@ impl MenuSlots for View<'_> {
                 return station.craft(1, "minecraft:ui.stonecutter.take_result");
             }
             StationKind::Loom => return station.craft(2, "minecraft:ui.loom.take_result"),
-            StationKind::Smithing => return station.craft(3, "minecraft:block.smithing_table.use"),
+            StationKind::Smithing => {
+                let items = station
+                    .inputs
+                    .each_ref()
+                    .map(|s| (!s.is_empty()).then(|| s.item()));
+                if let Some((recipe, _)) = recipes::find_smithing_recipe(items) {
+                    let book = self.inventory.recipe_book_mut();
+                    book.crafted(
+                        glowberry_data::recipe_book::book_recipe_at(recipe).id(),
+                        &station.inputs,
+                    );
+                    book.award(recipe);
+                }
+                return station.craft(3, "minecraft:block.smithing_table.use");
+            }
             StationKind::Enchanting | StationKind::Beacon => return,
         });
         station.inputs[0] = ItemStack::EMPTY;

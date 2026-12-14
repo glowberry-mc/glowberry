@@ -250,7 +250,7 @@ Normal startup and `glowberry bake` exec the selected binary before checking any
 
 Vanilla block, item and registry ids are unchanged. The build script resolves merged tags for networked registries into the usual static tables. Recipes, their displays and unlocks, supported loot and worldgen data go into the same content images as vanilla's. Bakers read the embedded mod ZIP above the verified jar or `GLOWBERRY_DATA_DIR`. Paths are keyed by full namespace and id, and display ids follow the sorted recipe list.
 
-A mod puts its resources under `data/<namespace>/` in its crate. Recipes, recipe advancements, chest loot tables and predicates belong in the mod's namespace. Tags may use the mod's own namespace or `minecraft`. Block loot overrides use the vanilla namespace. The worldgen bakers accept carvers, features, placed features, noise settings, noises, density functions and material rules and conditions. Existing vanilla definitions can reference mod resources. Custom blocks, items, biomes and structures require further registry or client work.
+A mod puts its resources under `data/<namespace>/` in its crate. Recipes, advancements, chest loot tables and predicates belong in the mod's namespace. Tags may use the mod's own namespace or `minecraft`. Block loot overrides use the vanilla namespace. The worldgen bakers accept carvers, features, placed features, noise settings, noises, density functions and material rules and conditions. Existing vanilla definitions can reference mod resources. Custom blocks, items, biomes and structures require further registry or client work.
 
 The merged source id covers both layers. The mod set has its own image directory under `cache/<version>/mods-<key>/`, so switching between mod sets and stock keeps each one's images available. Pack reporting recognises overrides of baked mod resources.
 
@@ -334,8 +334,9 @@ Discovery rejects symbolic links in directory packs. The ZIP reader supports sto
 | A world whose `enabled_features` is more than `minecraft:vanilla` | Startup error |
 | A filter that might hide world generation resources | Startup error. Broad patterns are treated conservatively |
 | Vanilla crafting serializers, `minecraft:stonecutting`, `minecraft:smithing_transform` and `minecraft:smithing_trim` under `data/<namespace>/recipe/` | Baked in pack order at startup. Later definitions of an id take priority |
+| Advancements under `data/<namespace>/advancement/` | Baked at startup with the recipes. Only implemented gameplay events fire. Function rewards need function support |
 | Other changes to vanilla resources that Glowberry cannot apply yet | Warning per file, or once for an unsupported filter section |
-| New resources of a kind Glowberry doesn't load yet (functions, advancements, predicates) | One line per pack with counts per kind |
+| New resources of a kind Glowberry doesn't load yet (functions and predicates) | One line per pack with counts per kind |
 | Pre-1.21 directory names such as `recipes/` or `tags/blocks/` | One line per pack. Vanilla skips these directories too |
 
 The refusal and reporting policy lives in `packs::policy`. The build bakes a sorted table of hashes of vanilla's and the mods' resource paths for the report to consult when it scans a pack, or a pack that overrides a mod's recipe would look like a new resource.

@@ -458,6 +458,16 @@ impl Selector {
         }
     }
 
+    pub fn select_players(&self, game: &Game, source: usize) -> Vec<ConnId> {
+        self.select_entities(game, Origin::Player(&game.players[source]))
+            .into_iter()
+            .filter_map(|target| match target {
+                Target::Player(conn) => Some(conn),
+                Target::Entity(..) => None,
+            })
+            .collect()
+    }
+
     pub fn select_entities(&self, game: &Game, source: Origin<'_>) -> Vec<Target> {
         // An explicit origin or distance (even 0..) limits the search to this dimension.
         let local = matches!(self, Self::Query(q) if q.source_only || q.distance.is_some()

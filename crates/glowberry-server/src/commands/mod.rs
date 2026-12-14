@@ -2,6 +2,7 @@
 //! graph for the server. Only the visible nodes are sent to each client.
 
 mod admin;
+mod advancement;
 mod arguments;
 mod data;
 mod effects;

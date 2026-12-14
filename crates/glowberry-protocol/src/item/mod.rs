@@ -210,7 +210,7 @@ impl ItemStack {
         Ok(Self { item, count, patch })
     }
 
-    fn write_template(&self, out: &mut impl BufMut) {
+    pub(crate) fn write_template(&self, out: &mut impl BufMut) {
         out.put_varint(i32::from(self.item.0));
         out.put_varint(self.count);
         ComponentPatch::encode(self.patch.as_deref(), out, StackCodec::Trusted);
