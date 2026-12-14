@@ -150,14 +150,14 @@ impl Game {
         }
     }
 
-    // A charge samples both players' movement this tick. Its wear is visible
-    // at the next inventory update, and its damage at this health update.
+    // Each player's spear and health update run together, in join order, so
+    // a hit on a player who joined later shows this tick and a hit on one who
+    // joined earlier shows the next, as in vanilla. Wear shows at the next
+    // inventory update.
     pub(super) fn finish_combat_tick(&mut self) {
         for i in 0..self.players.len() {
             self.tick_spear(i);
-        }
-        for player in &mut self.players {
-            player.sync_vitals();
+            self.players[i].sync_vitals();
         }
     }
 
