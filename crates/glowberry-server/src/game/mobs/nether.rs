@@ -296,7 +296,7 @@ impl Game {
             }
         }
         use crate::entity::mob::vanilla::frostbite;
-        if kind == frostbite::NAME
+        if replacement.ty.hooks.preferred_weapons.is_some()
             && mob
                 .extra
                 .as_ref()

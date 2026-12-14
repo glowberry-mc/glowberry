@@ -16,6 +16,8 @@ mod frostbite;
 mod ghast;
 mod ranged;
 mod spider;
+#[cfg(test)]
+mod variants;
 
 use bytes::Bytes;
 use glowberry_data::{
@@ -424,7 +426,7 @@ impl Game {
         let mob = self.entities.mob(slot);
         let powder = super::effects::in_powder_snow(&self.world, mob.bbox());
         self.tick_mob_freezing(slot, powder);
-        if self.tick_ice_conversion(slot, powder) {
+        if self.tick_zombie_conversion(slot, powder) {
             return;
         }
         let mob = self.entities.mob(slot);
@@ -449,8 +451,8 @@ impl Game {
         if self.entities.mob(slot).villager().is_some() {
             self.pick_up_villager_items(slot);
         }
-        if self.entities.mob(slot).type_id.name() == crate::entity::mob::vanilla::frostbite::NAME {
-            self.frostbite_pickup(slot);
+        if let Some(preferred) = self.entities.mob(slot).ty.hooks.preferred_weapons {
+            self.pick_up_equipment(slot, preferred);
         }
         if result.flop {
             self.flop(slot);
@@ -934,10 +936,8 @@ impl Game {
         if let Some(kind) = interaction.convert_to {
             self.convert_mob(slot, kind, false);
         }
-        if let Some((stack, rolls)) = interaction.drops {
-            for _ in 0..rolls {
-                self.mob_drop(pos, stack.clone());
-            }
+        for stack in interaction.drops {
+            self.mob_drop(pos, stack);
         }
         if !silent {
             self.entity_sound_from(interaction.sound, pos, 1.0, interaction.pitch, source);
@@ -1534,7 +1534,7 @@ mod tests {
     }
 
     #[test]
-    fn zombie_uses_vanilla_aggressive_baby_and_freezing_metadata() {
+    fn zombie_uses_vanilla_aggressive_baby_and_conversion_metadata() {
         let mut zombie = Mob::new(test_type("zombie"), 0, [0.0; 3]);
         zombie.id = 1;
         zombie.set_age(-24_000);
@@ -1542,13 +1542,18 @@ mod tests {
         assert_eq!(
             &metadata(&zombie, false)[..],
             &[
-                102, 1, 15, 0, 4, 0, 0, 0, 1, 1, 0xac, 2, 9, 3, 0x41, 0xa0, 0, 0, 16, 8, 1, 19, 8,
-                0, 0xff,
+                102, 1, 15, 0, 4, 0, 0, 0, 1, 1, 0xac, 2, 9, 3, 0x41, 0xa0, 0, 0, 16, 8, 1, 18, 8,
+                0, 19, 8, 0, 0xff,
             ]
         );
-        use crate::entity::mob::vanilla::zombie::{FREEZING_EXPOSURE, load_countdown};
+        use crate::entity::mob::vanilla::zombie::{
+            DROWNING_EXPOSURE, FREEZING_EXPOSURE, load_countdown, set_conversion_progress,
+        };
         load_countdown(&mut zombie, FREEZING_EXPOSURE, 300);
-        assert!(metadata(&zombie, false).ends_with(&[19, 8, 1, 0xff]));
+        assert!(metadata(&zombie, false).ends_with(&[18, 8, 0, 19, 8, 1, 0xff]));
+        set_conversion_progress(&mut zombie, FREEZING_EXPOSURE, 0);
+        load_countdown(&mut zombie, DROWNING_EXPOSURE, 300);
+        assert!(metadata(&zombie, false).ends_with(&[18, 8, 1, 19, 8, 0, 0xff]));
     }
 
     #[test]

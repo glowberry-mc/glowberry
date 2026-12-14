@@ -65,7 +65,7 @@ pub(super) static BEE: MobType = MobType {
         }),
         read_field: Some(read),
         write_fields: Some(write),
-        hit_effect: Some(|difficulty| match difficulty {
+        hit_effect: Some(|_, difficulty, _| match difficulty {
             Difficulty::Normal => Some(("minecraft:poison", 200)),
             Difficulty::Hard => Some(("minecraft:poison", 360)),
             _ => None,

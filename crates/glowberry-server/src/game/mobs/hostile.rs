@@ -175,8 +175,13 @@ impl Game {
             .hits_collision(&self.world)
         };
         let now = self.world.game_time();
-        let valid =
-            |player: &Player| attackable(player) && super::nether::may_target(mob, player, now);
+        let valid = |player: &Player| {
+            attackable(player)
+                && super::nether::may_target(mob, player, now)
+                && (!mob.ty.hooks.aquatic_hunter
+                    || (12542..23460).contains(&self.world.day_time().rem_euclid(24000))
+                    || physics::in_water(&self.world, player.position))
+        };
         let mut sight = None;
         let mut target = (mob.goal_target != 0)
             .then(|| {
@@ -454,11 +459,16 @@ impl Game {
         let source = (mob.id, mob.pos);
         let damage = (damage + mob.effects.attack_modifier()).max(0.0);
         let difficulty = self.world.difficulty();
-        let hit_effect = mob
-            .ty
-            .hooks
-            .hit_effect
-            .and_then(|effect| effect(difficulty));
+        let hit_effect = mob.ty.hooks.hit_effect.and_then(|effect| {
+            effect(
+                mob,
+                difficulty,
+                self.world
+                    .regional_difficulty(crate::world::chunk::ChunkPos::containing(
+                        mob.pos[0], mob.pos[2],
+                    )),
+            )
+        });
         let hurt = match victim {
             Living::Player(index) => {
                 self.hurt_from(index, mob.ty.hooks.melee_kind, damage, Some(source))

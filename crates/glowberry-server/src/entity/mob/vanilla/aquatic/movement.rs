@@ -6,7 +6,7 @@ use crate::block::relative;
 use glowberry_protocol::packets::block::DIRECTIONS_3D;
 use navigation::{Destinations, Edges, Navigation, Step, View};
 
-pub(super) struct Water {
+pub(in crate::entity::mob::vanilla) struct Water {
     pub amphibious: bool,
 }
 
@@ -20,7 +20,7 @@ fn open(view: &View<'_>, pos: BlockPos) -> bool {
 
 impl Navigation for Water {
     fn can_plan(&self, terrain: &dyn Terrain, mob: &Mob) -> bool {
-        !species(mob).jet
+        !mob.ty.hooks.swimmer.is_some_and(|kind| kind.jet)
             && (physics::in_water(terrain, mob.pos) || self.amphibious && mob.on_ground)
     }
 

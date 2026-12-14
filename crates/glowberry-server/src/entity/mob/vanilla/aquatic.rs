@@ -4,6 +4,7 @@
 mod bucket;
 pub use bucket::{catch, release};
 mod movement;
+pub(super) const AMPHIBIOUS: movement::Water = movement::Water { amphibious: true };
 use super::*;
 
 pub const PLAY_DEAD_MEMORY: &str = "minecraft:play_dead_ticks";

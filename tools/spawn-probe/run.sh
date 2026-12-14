@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: run.sh seeds <seed>... | trace <seed> | respawn <directory> | pearls <directory> | water-spawns | bee-spawns | throw-spawns | surface-scan <directory> [seed|flooded] | placements <entity>... | winter-data | jockeys | slimes | score <x,z>... <continents> <ridges>
+# Usage: run.sh seeds <seed>... | trace <seed> | respawn <directory> | pearls <directory> | water-spawns | bee-spawns | throw-spawns | surface-scan <directory> [seed|flooded] | placements <entity>... | variant-spawns | winter-data | jockeys | slimes | score <x,z>... <continents> <ridges>
 set -euo pipefail
 here="$(dirname "$0")"
 if [ "${1:-}" = pearls ] || [ "${1:-}" = cart ]; then
@@ -52,7 +52,7 @@ PYTHON
     fi
     exec "$here/../run-java.sh" "$here/SurfaceScan.java" "$work" "${@:3}"
 fi
-if [ "${1:-}" = water-spawns ] || [ "${1:-}" = jockeys ] || [ "${1:-}" = bee-spawns ] || [ "${1:-}" = throw-spawns ] || [ "${1:-}" = placements ] || [ "${1:-}" = winter-data ] || [ "${1:-}" = slimes ]; then
+if [ "${1:-}" = variant-spawns ] || [ "${1:-}" = water-spawns ] || [ "${1:-}" = jockeys ] || [ "${1:-}" = bee-spawns ] || [ "${1:-}" = throw-spawns ] || [ "${1:-}" = placements ] || [ "${1:-}" = winter-data ] || [ "${1:-}" = slimes ]; then
     work="$(mktemp -d)"
     trap 'rm -rf -- "$work"' EXIT
     "$here/../mob-probe/run.sh" "$work" "$@" >&2

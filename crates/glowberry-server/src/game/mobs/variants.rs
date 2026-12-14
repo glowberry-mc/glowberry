@@ -1,0 +1,349 @@
+use super::*;
+use crate::{
+    entity::{ARROWS, mob::test_type},
+    game::entity_chunks::tests::{TestWorld, join_probe, load, open_game},
+};
+use glowberry_anvil::Difficulty;
+use glowberry_data::{ItemId, block};
+use glowberry_protocol::packets::block::BlockPos;
+
+fn trident() -> Compound {
+    Compound::new().with(
+        "equipment",
+        Compound::new().with(
+            "mainhand",
+            Compound::new()
+                .with("id", "minecraft:trident")
+                .with("count", 1_i32),
+        ),
+    )
+}
+
+#[test]
+fn zombie_variants_keep_their_name_and_gear_through_both_water_conversions() {
+    let dir = TestWorld(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+    let mut game = open_game(&dir.0);
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    for y in 80..83 {
+        game.world.set_block(BlockPos::new(4, y, 4), block::WATER);
+    }
+    let mut slot = game
+        .summon(
+            "minecraft:husk",
+            [4.5, 80., 4.5],
+            trident().with("CustomName", "Reef"),
+        )
+        .unwrap();
+    for expected in ["minecraft:zombie", "minecraft:drowned"] {
+        for tick in 1..=901 {
+            assert_eq!(
+                game.tick_zombie_conversion(slot, false),
+                tick == 901,
+                "{expected} {tick}"
+            );
+            if tick == 665 {
+                let saved = StoredEntity::Mob(game.entities.mob(slot).clone())
+                    .into_nbt()
+                    .unwrap();
+                assert_eq!(saved.int("DrownedConversionTime"), Some(235));
+                let StoredEntity::Mob(restored) = StoredEntity::read_counting(
+                    saved,
+                    game.world.mob_registry(),
+                    &mut Default::default(),
+                )
+                .unwrap() else {
+                    panic!("dormant conversion")
+                };
+                let id = game.entities.mob(slot).id;
+                *game.entities.mob_mut(slot) = restored;
+                game.entities.mob_mut(slot).id = id;
+            }
+        }
+        slot = game
+            .entities
+            .mob_slots()
+            .find(|&s| game.entities.mob(s).type_id.name() == expected)
+            .unwrap();
+        let mob = game.entities.mob(slot);
+        assert_eq!(mob.equipment("mainhand").item().name(), "minecraft:trident");
+        assert_eq!(mob.extra.as_ref().unwrap().str("CustomName"), Some("Reef"));
+    }
+    game.world.shutdown();
+}
+
+#[test]
+fn zombie_variants_replay_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_ZOMBIE_VARIANTS") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let dir = TestWorld(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+    let mut game = open_game(&dir.0);
+    game.world.set_difficulty(Difficulty::Normal);
+    game.world.set_day_time(18000);
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    let feet = [10.5, 90., 2.5];
+    let _packets = join_probe(&mut game, feet);
+    game.players[0].game_mode = GameMode::Survival;
+    game.players[0].spawn_protection = 0;
+    let husk = game
+        .summon("minecraft:husk", [9.5, 90., 2.5], Compound::new())
+        .unwrap();
+    assert!(game.strike_living(husk, super::super::effects::Living::Player(0), 3.0));
+    let hunger = game.players[0].effects.iter().next().unwrap();
+    assert!(trace.contains(&format!(
+        "hunger [effect.minecraft.hunger, Duration: {}]",
+        hunger.duration
+    )));
+    let mut ruins = 0;
+    for line in trace.lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        match fields[..] {
+            ["stats", name, health, speed, range, width, height, eye] => {
+                let mob = Mob::new(test_type(name), 1, [0.; 3]);
+                let [w, h, e] = mob.dimensions();
+                for (value, saved) in [mob.health as f64, mob.speed(), mob.follow_range(), w, h, e]
+                    .into_iter()
+                    .zip([health, speed, range, width, height, eye])
+                {
+                    assert!(
+                        (value - saved.parse::<f64>().unwrap()).abs() < 0.00001,
+                        "{line} {value}"
+                    );
+                }
+            }
+            ["sun", name, burns] => {
+                let mob = Mob::new(test_type(name), 1, [0.; 3]);
+                assert_eq!(
+                    mob.ty.hostile.as_ref().unwrap().burns_in_daylight,
+                    burns == "true"
+                );
+            }
+            ["water", name, tick, exposure, countdown, removed] if name != "minecraft:drowned" => {
+                let mut mob = Mob::new(test_type(name), 1, [0.; 3]);
+                let mut done = false;
+                for _ in 0..tick.parse::<usize>().unwrap() {
+                    done = vanilla::zombie::tick_conversion(&mut mob, 600, true);
+                }
+                assert_eq!(done, removed == "true");
+                if !done {
+                    let data = StoredEntity::Mob(mob).into_nbt().unwrap();
+                    assert_eq!(data.int("InWaterTime"), exposure.parse().ok());
+                    assert_eq!(data.int("DrownedConversionTime"), countdown.parse().ok());
+                }
+            }
+            ["loot", name, ..] => {
+                let mob = Mob::new(test_type(name), 1, [0.; 3]);
+                let mut rng = crate::rng::Rng::seeded(42);
+                let mut maxima = std::collections::BTreeMap::new();
+                for _ in 0..64 {
+                    for stack in loot::mob_drops(&mob, 0, &mut rng) {
+                        let max = maxima.entry(stack.item().name()).or_insert(0);
+                        *max = (*max).max(stack.count());
+                    }
+                }
+                assert_eq!(maxima.len(), 2);
+                for (key, count) in maxima {
+                    assert!(
+                        line.contains(&format!("{}={count}", key.trim_start_matches("minecraft:")))
+                    );
+                }
+            }
+            ["shear", ..] => {
+                let mut mob = Mob::new(test_type("minecraft:bogged"), 1, [0.; 3]);
+                let shear = mob.ty.hooks.interact.unwrap();
+                let result = shear(
+                    &mut mob,
+                    ItemId::from_name("minecraft:shears").unwrap(),
+                    &mut crate::rng::Rng::seeded(1),
+                )
+                .unwrap();
+                assert_eq!(
+                    result.drops.len(),
+                    trace
+                        .lines()
+                        .filter(|row| row.starts_with("mushroom "))
+                        .count()
+                );
+                let data = StoredEntity::Mob(mob).into_nbt().unwrap();
+                assert_eq!(data.bool("sheared"), Some(line.contains("sheared:1b")));
+            }
+            ["ruin", hex] => {
+                let bytes: Vec<_> = (0..hex.len())
+                    .step_by(2)
+                    .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                    .collect();
+                let data = glowberry_nbt::read_disk_compound_slice(
+                    &mut &bytes[..],
+                    glowberry_nbt::Limits::unlimited(),
+                )
+                .unwrap();
+                let entry = StoredEntity::read_counting(
+                    data,
+                    game.world.mob_registry(),
+                    &mut Default::default(),
+                )
+                .unwrap();
+                let id = game.next_entity_id;
+                game.next_entity_id += 1;
+                let root = game.install_entity(entry, id);
+                let rider = game
+                    .entities
+                    .links
+                    .riders(id)
+                    .next()
+                    .and_then(|child| game.entities.by_id(child))
+                    .unwrap_or(root);
+                let mob = game.entities.mob(rider);
+                assert_eq!(mob.type_id.name(), "minecraft:drowned");
+                let chunk = ChunkPos::containing(mob.pos[0], mob.pos[2]);
+                load(&mut game, chunk);
+                game.tick_mob(rider, 11);
+                assert!(game.entities.mob(rider).ticks > 0);
+                ruins += 1;
+            }
+            _ => {}
+        }
+    }
+    assert!(ruins > 0);
+    for (label, difficulty) in [("NORMAL", Difficulty::Normal), ("HARD", Difficulty::Hard)] {
+        game.world.set_difficulty(difficulty);
+        for name in ["minecraft:bogged", "minecraft:parched", "minecraft:drowned"] {
+            let gear = if name == "minecraft:drowned" {
+                trident()
+            } else {
+                Compound::new()
+            };
+            let slot = game.summon(name, [2.5, 90., 2.5], gear).unwrap();
+            let ranged = game
+                .entities
+                .mob(slot)
+                .ty
+                .hostile
+                .as_ref()
+                .unwrap()
+                .ranged
+                .as_ref()
+                .unwrap();
+            let prefix = format!("shot {label} {name} ");
+            let mut shots = trace.lines().filter_map(|line| line.strip_prefix(&prefix));
+            for tick in 1..=150 {
+                let before = game.entities.len();
+                game.ranged_goal(
+                    slot,
+                    0,
+                    ranged,
+                    Hand::Main,
+                    true,
+                    Target {
+                        feet,
+                        eyes: None,
+                        pursuit: None,
+                    },
+                );
+                if game.entities.len() == before {
+                    continue;
+                }
+                let shot = shots.next().expect("extra projectile");
+                assert!(
+                    shot.starts_with(&format!("{tick} ")),
+                    "{name} {tick} {shot}"
+                );
+                let arrow = game.entities.at(before);
+                assert_eq!(arrow.pool(), ARROWS);
+                let stack = &game.entities.arrow(arrow).stack;
+                assert!(shot.contains(stack.item().name()));
+                if name != "minecraft:drowned" {
+                    let effects = crate::potion::scaled(stack);
+                    let effect = &effects[0];
+                    assert!(
+                        shot.contains(effect.id.name())
+                            && shot.contains(&format!("duration:{}", effect.duration))
+                    );
+                }
+            }
+            assert_eq!(shots.next(), None);
+        }
+    }
+    game.world.shutdown();
+}
+
+#[test]
+fn zombie_variants_shear_once_even_after_reload() {
+    let mut mob = Mob::new(test_type("minecraft:bogged"), 42, [0.; 3]);
+    let shear = mob.ty.hooks.interact.unwrap();
+    let shears = ItemId::from_name("minecraft:shears").unwrap();
+    let mut rng = crate::rng::Rng::seeded(42);
+    let result = shear(&mut mob, shears, &mut rng).unwrap();
+    assert_eq!(result.drops.len(), 2);
+    assert!(result.drops.iter().all(|item| matches!(
+        item.item().name(),
+        "minecraft:red_mushroom" | "minecraft:brown_mushroom"
+    )));
+    let data = StoredEntity::Mob(mob).into_nbt().unwrap();
+    let StoredEntity::Mob(mut mob) = StoredEntity::read_counting(
+        data,
+        &crate::entity::mob::MobRegistry::vanilla(),
+        &mut Default::default(),
+    )
+    .unwrap() else {
+        panic!()
+    };
+    assert!(shear(&mut mob, shears, &mut rng).is_none());
+}
+
+#[test]
+fn zombie_variants_pursue_a_submerged_target() {
+    let Some(path) = std::env::var_os("GLOWBERRY_ZOMBIE_VARIANTS") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let dir = TestWorld(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+    let mut game = open_game(&dir.0);
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    game.world.set_difficulty(Difficulty::Normal);
+    game.world.set_day_time(6000);
+    for x in 1..=14 {
+        for z in 1..=5 {
+            for y in 69..=76 {
+                game.world.set_block(
+                    BlockPos::new(x, y, z),
+                    if y == 69 { block::STONE } else { block::WATER },
+                );
+            }
+        }
+    }
+    let _packets = join_probe(&mut game, [11.5, 74., 3.5]);
+    game.players[0].game_mode = GameMode::Survival;
+    game.players[0].spawn_protection = 0;
+    let slot = game
+        .summon("minecraft:drowned", [2.5, 71., 3.5], Compound::new())
+        .unwrap();
+    game.entities.mob_mut(slot).goal_target = game.players[0].entity_id;
+    for tick in 1..=80 {
+        game.tick_mob(slot, 0);
+        if tick % 20 != 0 {
+            continue;
+        }
+        let [x, y, _] = game.entities.mob(slot).pos;
+        let mut samples = Vec::new();
+        for row in trace.lines() {
+            let mut fields = row.split_whitespace();
+            if fields.next() == Some("swim")
+                && fields.nth(1).unwrap().parse::<i32>().unwrap() == tick
+            {
+                samples.push([
+                    fields.next().unwrap().parse::<f64>().unwrap(),
+                    fields.next().unwrap().parse::<f64>().unwrap(),
+                ]);
+            }
+        }
+        samples.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let [expected_x, expected_y] = samples[samples.len() / 2];
+        assert!(
+            (x - expected_x).abs() < 0.6 && (y - expected_y).abs() < 1.0,
+            "tick {tick}: {x}, {y} expected {expected_x}, {expected_y}"
+        );
+    }
+    game.world.shutdown();
+}

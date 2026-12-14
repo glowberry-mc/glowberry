@@ -61,12 +61,17 @@ pub(super) const ZOMBIE: MobType = MobType {
     descent_scale: None,
     appearance: None,
     voice: None,
-    initial_state: [1, 0, 0, 0, 0],
+    initial_state: [1, 0, 1, 0, 0],
     loot: None,
     sounds: &sounds!("zombie"),
     hooks: MobHooks {
+        water_conversion: Some(("minecraft:drowned", 1040)),
         metadata: Some(|mob, values| {
             values.push((16, EntityData::Bool(mob.age < 0)));
+            values.push((
+                glowberry_protocol::packets::play::ZOMBIE_DROWNING_CONVERSION,
+                EntityData::Bool(conversion_progress(mob, DROWNING_EXPOSURE) > DROWNING_EXPOSURE),
+            ));
             values.push((
                 glowberry_protocol::packets::play::ZOMBIE_FREEZING_CONVERSION,
                 EntityData::Bool(conversion_progress(mob, FREEZING_EXPOSURE) > FREEZING_EXPOSURE),
@@ -82,23 +87,31 @@ pub(super) const ZOMBIE: MobType = MobType {
                 true
             }
             "CanBreakDoors" => *value == Tag::Byte(0),
-            "DrownedConversionTime" | "InWaterTime" => *value == Tag::Int(-1),
-            "FreezingTime" => {
-                if conversion_progress(mob, FREEZING_EXPOSURE) <= FREEZING_EXPOSURE {
-                    let ticks = value.as_int().unwrap_or(-1);
-                    set_conversion_progress(
-                        mob,
-                        FREEZING_EXPOSURE,
-                        ticks
-                            .saturating_add(1)
-                            .clamp(0, i32::from(FREEZING_EXPOSURE)) as u16,
-                    );
+            "DrownedConversionTime" | "FrostbiteConversionTime" => {
+                let exposure = if key == "DrownedConversionTime" {
+                    DROWNING_EXPOSURE
+                } else {
+                    FREEZING_EXPOSURE
+                };
+                if let Some(ticks) = value.as_int().filter(|&ticks| ticks >= 0) {
+                    load_countdown(mob, exposure, ticks);
                 }
                 true
             }
-            "FrostbiteConversionTime" => {
-                if let Some(ticks) = value.as_int().filter(|&ticks| ticks >= 0) {
-                    load_countdown(mob, FREEZING_EXPOSURE, ticks);
+            "InWaterTime" | "FreezingTime" => {
+                let exposure = if key == "InWaterTime" {
+                    DROWNING_EXPOSURE
+                } else {
+                    FREEZING_EXPOSURE
+                };
+                // Either field may come first in the compound. A countdown takes precedence.
+                if conversion_progress(mob, exposure) <= exposure {
+                    let ticks = value.as_int().unwrap_or(-1);
+                    set_conversion_progress(
+                        mob,
+                        exposure,
+                        ticks.saturating_add(1).clamp(0, i32::from(exposure)) as u16,
+                    );
                 }
                 true
             }
@@ -107,8 +120,13 @@ pub(super) const ZOMBIE: MobType = MobType {
         write_fields: Some(|mob, nbt| {
             nbt.insert("IsBaby", mob.age < 0);
             nbt.insert("CanBreakDoors", false);
-            nbt.insert("DrownedConversionTime", -1_i32);
-            nbt.insert("InWaterTime", -1_i32);
+            save_conversion(
+                mob,
+                DROWNING_EXPOSURE,
+                "InWaterTime",
+                "DrownedConversionTime",
+                nbt,
+            );
             save_conversion(
                 mob,
                 FREEZING_EXPOSURE,
@@ -172,3 +190,198 @@ pub fn tick_conversion(mob: &mut Mob, exposure: u16, afflicted: bool) -> bool {
     set_conversion_progress(mob, exposure, next);
     false
 }
+
+pub(super) static HUSK: MobType = MobType {
+    translation: "entity.minecraft.husk",
+    riding: &Riding {
+        jockey: Some(Jockey::Husk),
+        height: |_| 2.0125,
+        ..UNDEAD_RIDER
+    },
+    hostile: Some(Hostile {
+        burns_in_daylight: false,
+        ..ZOMBIE.hostile.unwrap()
+    }),
+    natural_spawn: Some(NaturalSpawn::Exposed { baby_chance: 0.05 }),
+    sounds: &sounds!("husk"),
+    hooks: MobHooks {
+        water_conversion: Some(("minecraft:zombie", 1041)),
+        generated: Some(|mob, _, rng| {
+            use std::sync::{Arc, OnceLock};
+            static SWORD: OnceLock<Arc<Compound>> = OnceLock::new();
+            static SHOVEL: OnceLock<Arc<Compound>> = OnceLock::new();
+            static SPEAR: OnceLock<Arc<Compound>> = OnceLock::new();
+            if rng.next_f32() < 0.01 {
+                match rng.below(4) {
+                    0 => nether::equip_mainhand(mob, &SWORD, "minecraft:iron_sword"),
+                    1 => nether::equip_mainhand(mob, &SPEAR, "minecraft:iron_spear"),
+                    _ => nether::equip_mainhand(mob, &SHOVEL, "minecraft:iron_shovel"),
+                }
+            }
+        }),
+        hit_effect: Some(|mob, _, regional| {
+            mob.equipment("mainhand")
+                .is_empty()
+                .then_some(("minecraft:hunger", 140 * regional as i32))
+        }),
+        ..ZOMBIE.hooks
+    },
+    ..ZOMBIE
+};
+
+pub(super) static DROWNED: MobType = MobType {
+    translation: "entity.minecraft.drowned",
+    riding: &Riding {
+        jockey: Some(Jockey::Drowned),
+        height: |_| 2.0125,
+        ..UNDEAD_RIDER
+    },
+    natural_spawn: Some(NaturalSpawn::Submerged { baby_chance: 0.05 }),
+    navigation: &aquatic::AMPHIBIOUS,
+    initial_state: [0; 5],
+    sounds: &sounds!("drowned"),
+    hostile: Some(Hostile {
+        ranged: Some(hostile::Ranged {
+            weapon: "minecraft:trident",
+            projectile: &crate::entity::projectile::TRIDENT,
+            ammunition: |held| held.with_count(1),
+            range: 10.0,
+            speed: 1.0,
+            draw: 40,
+            intervals: [40; 2],
+            velocity: 1.6,
+            aim_lift: 0.2_f32 as f64,
+            base_damage: |_, _| 8.0,
+            spread: |difficulty| f32::from(14 - difficulty as u8 * 4),
+            sound: "minecraft:entity.drowned.shoot",
+        }),
+        loot: Some(Loot {
+            rare: &[],
+            player_bonus: Some(|level, rng| {
+                farm_stack(
+                    "copper_ingot",
+                    i32::from(rng.next_f32() < 0.11 + 0.02 * f32::from(level)),
+                )
+            }),
+            cooked: None,
+            ..ZOMBIE.hostile.unwrap().loot.unwrap()
+        }),
+        ..ZOMBIE.hostile.unwrap()
+    }),
+    hooks: MobHooks {
+        aquatic_hunter: true,
+        preferred_weapons: Some(tags::item::DROWNED_PREFERRED_WEAPONS),
+        metadata: Some(|mob, values| values.push((16, EntityData::Bool(mob.age < 0)))),
+        read_field: Some(|mob, key, tag| match key {
+            "CanPickUpLoot" => {
+                frostbite::set_pickup(mob, tag.as_bool() == Some(true));
+                true
+            }
+            "IsBaby" | "CanBreakDoors" => ZOMBIE.hooks.read_field.unwrap()(mob, key, tag),
+            _ => false,
+        }),
+        write_fields: Some(|mob, data| {
+            data.insert("IsBaby", mob.age < 0);
+            data.insert("CanPickUpLoot", frostbite::picks_up_loot(mob));
+        }),
+        generated: Some(|mob, _, rng| {
+            use std::sync::{Arc, OnceLock};
+            static SETS: [OnceLock<Arc<Compound>>; 6] = [const { OnceLock::new() }; 6];
+            let hand = if rng.next_f32() <= 0.9 {
+                0
+            } else if rng.below(16) < 10 {
+                1
+            } else {
+                2
+            };
+            let shell = rng.next_f32() < 0.03;
+            if hand == 0 && !shell {
+                return;
+            }
+            let set = SETS[hand + 3 * usize::from(shell)].get_or_init(|| {
+                let mut gear = Compound::new();
+                let mut data = Compound::new();
+                let item = |id: &'static str| Compound::new().with("id", id).with("count", 1_i32);
+                if hand != 0 {
+                    gear.insert(
+                        "mainhand",
+                        item(if hand == 1 {
+                            "minecraft:trident"
+                        } else {
+                            "minecraft:fishing_rod"
+                        }),
+                    );
+                }
+                if shell {
+                    gear.insert("offhand", item("minecraft:nautilus_shell"));
+                    data.insert("drop_chances", Compound::new().with("offhand", 2.0_f32));
+                }
+                Arc::new(data.with("equipment", gear))
+            });
+            mob.extra = Some(Arc::clone(set));
+        }),
+        ..MobHooks::DEFAULT
+    },
+    ..ZOMBIE
+};
+
+// These mounts take their destination from the first passenger.
+const MOUNT: MobType = MobType {
+    follow_range: 16.0,
+    natural_spawn: None,
+    initial_state: [0; 5],
+    hostile: Some(Hostile {
+        melee: None,
+        ranged: None,
+        burns_in_daylight: false,
+        baby: None,
+        armour: 0.0,
+        loot: None,
+        ..ZOMBIE.hostile.unwrap()
+    }),
+    hooks: MobHooks::DEFAULT,
+    ..ZOMBIE
+};
+
+pub(super) static CAMEL: MobType = MobType {
+    translation: "entity.minecraft.camel_husk",
+    max_health: 32.0,
+    width: 1.7_f32 as f64,
+    height: 2.375,
+    eye_height: 2.275_f32 as f64,
+    speed: 0.09_f32 as f64,
+    sounds: &sounds!("camel_husk"),
+    riding: &Riding {
+        follows_rider: true,
+        back: -0.5,
+        rear_seat: Some(1.2),
+        ..Riding::DEFAULT
+    },
+    hooks: MobHooks {
+        write_fields: Some(|_, nbt| {
+            nbt.insert("Tame", true);
+        }),
+        ..MobHooks::DEFAULT
+    },
+    ..MOUNT
+};
+
+pub(super) static NAUTILUS: MobType = MobType {
+    translation: "entity.minecraft.zombie_nautilus",
+    max_health: 15.0,
+    width: 0.875,
+    height: 0.95_f32 as f64,
+    eye_height: 0.2751_f32 as f64,
+    speed: 1.1_f32 as f64,
+    sounds: &sounds!("zombie_nautilus"),
+    riding: &Riding {
+        follows_rider: true,
+        ..Riding::DEFAULT
+    },
+    navigation: &aquatic::AMPHIBIOUS,
+    hooks: MobHooks {
+        aquatic_hunter: true,
+        ..MobHooks::DEFAULT
+    },
+    ..MOUNT
+};

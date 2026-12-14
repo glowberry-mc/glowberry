@@ -27,7 +27,7 @@ case "$mode" in
     walk-seed-42) level=normal; args=() ;;
     nether) level=normal; structures=false ;;
     piglin|ghast|strider|spawning) level=normal ;;
-    advancements|survival|craft|special-crafting|maps|brew|smelt|bucket|aquatic|hopper|storage|copper|cauldron|plants|bees|farm|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|mob|path|zombie|creeper|skeleton|slime|spider|enderman|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
+    advancements|survival|craft|special-crafting|maps|brew|smelt|bucket|aquatic|hopper|storage|copper|cauldron|plants|bees|farm|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|mob|path|zombie|zombie-variants|creeper|skeleton|slime|spider|enderman|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
     *) echo "Unknown bot mode: $mode" >&2; exit 2 ;;
 esac
 

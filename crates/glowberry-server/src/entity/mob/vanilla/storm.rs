@@ -25,7 +25,7 @@ pub(super) static MUSHROOM_COW: MobType = MobType {
             };
             Some(MobInteraction {
                 convert_to: Some("minecraft:cow"),
-                drops: Some((crate::loot::farm_stack(mushroom, 1), 5)),
+                drops: smallvec::smallvec![crate::loot::farm_stack(mushroom, 1); 5],
                 sound: "minecraft:entity.mooshroom.shear",
                 pitch: 1.,
                 tool_damage: 1,

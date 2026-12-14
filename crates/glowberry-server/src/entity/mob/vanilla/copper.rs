@@ -205,7 +205,7 @@ fn interact(mob: &mut Mob, item: ItemId, _: &mut Rng) -> Option<MobInteraction> 
     };
     Some(MobInteraction {
         convert_to: None,
-        drops: None,
+        drops: SmallVec::new(),
         sound,
         pitch: 1.0,
         tool_damage: u16::from(!wax),

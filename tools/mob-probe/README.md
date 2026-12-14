@@ -864,3 +864,24 @@ effect levels and durations, dropped items and total XP including merged orbs.
 The boots carry Curse of Vanishing. The combat recording covers named weapons
 and assisted falls, and the sleep tests check the last death location after
 respawning from each dimension.
+
+## Zombie variants
+
+Use a fresh directory outside the checkout. The script also places a
+cold ocean ruin with the structure probe and appends its saved entity trees
+to the combat recording.
+
+```sh
+tools/mob-probe/run.sh "$ref" zombie-variants
+GLOWBERRY_ZOMBIE_VARIANTS="$ref/mobs.txt" cargo test -p glowberry-server --lib zombie_variants
+```
+
+The water columns keep a named mob with a trident submerged until conversion.
+The archers and thrower hold their positions eight blocks from a target for
+150 ticks on Normal and Hard. The recording keeps launch ticks, speed and
+ammunition NBT. The bogged is sheared once, then separate kills sample common
+drops. Sixteen swimmers start below a submerged target. Their routes vary,
+so use the positions to compare pursuit and ascent over the whole run.
+The last plot exposes each type to the midday sky. The ruin uses seed 3 at
+chunk (3, 5) with 33 blocks of water above gravel. Its saved mobs go through
+the entity decoder and take a live tick in the replay.

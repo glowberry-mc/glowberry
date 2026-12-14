@@ -324,7 +324,11 @@ impl Game {
                     self.world.max_y(),
                 );
             }
-            Some(NaturalSpawn::Monster { .. }) => {}
+            Some(
+                NaturalSpawn::Monster { .. }
+                | NaturalSpawn::Exposed { .. }
+                | NaturalSpawn::Submerged { .. },
+            ) => {}
             _ => return true,
         }
         let shade = current_shade(&self.world);

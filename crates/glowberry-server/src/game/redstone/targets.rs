@@ -105,10 +105,8 @@ impl Game {
                 if let Some(kind) = result.convert_to {
                     self.convert_mob(slot, kind, false);
                 }
-                if let Some((drop, n)) = result.drops {
-                    for _ in 0..n {
-                        self.mob_drop([pos[0], pos[1] + height, pos[2]], drop.clone());
-                    }
+                for drop in result.drops {
+                    self.mob_drop([pos[0], pos[1] + height, pos[2]], drop);
                 }
                 return true;
             }
