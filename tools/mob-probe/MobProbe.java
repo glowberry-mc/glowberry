@@ -806,7 +806,7 @@ public final class MobProbe {
         var server = world.getServer();
         var source = server.createCommandSourceStack().withSuppressedOutput();
         java.util.function.Consumer<String> run = command -> server.getCommands().performPrefixedCommand(source, command);
-        for (String farm : List.of("open", "box", "hole", "tree")) {
+        for (String farm : List.of("open", "box", "hole", "wall", "tree")) {
             for (int y = 80; y <= 110; y++) run.accept("fill -8 " + y + " -8 23 " + y + " 23 air");
             run.accept("fill -8 79 -8 23 79 23 grass_block");
             int[][] flowers = switch (farm) {
@@ -821,6 +821,11 @@ public final class MobProbe {
                     run.accept("setblock 8 81 7 air");
                     yield new int[][] {{6,10}, {10,10}, {8,11}};
                 }
+                case "wall" -> {
+                    run.accept("fill 0 80 7 15 86 7 glass");
+                    run.accept("setblock 8 81 7 air");
+                    yield new int[][] {{6,11}, {10,11}, {8,12}};
+                }
                 case "tree" -> {
                     run.accept("setblock 8 79 8 dirt");
                     world.getRandom().setSeed(1);
@@ -830,7 +835,8 @@ public final class MobProbe {
                 default -> throw new IllegalArgumentException(farm);
             };
             if (!farm.equals("tree")) {
-                run.accept("setblock 8 80 " + (farm.equals("hole") ? 3 : 4) + " beehive[facing=south]");
+                int z = farm.equals("hole") || farm.equals("wall") ? 3 : 4;
+                run.accept("setblock 8 80 " + z + " beehive[facing=south]");
             }
             for (var p : flowers) run.accept("setblock " + p[0] + " 80 " + p[1] + " poppy keep");
             BlockPos hive = null;
@@ -998,6 +1004,49 @@ public final class MobProbe {
             dump.printf("find %d %d %d %b%n", offset[0], offset[1], offset[2], found);
             worker.discard();
         }
+        // The diagonals are closer in a straight line. A step back puts
+        // the central flower out of range, leaving a tie on either side.
+        for (int x : new int[]{6, 10}) {
+            world.setBlockAndUpdate(new BlockPos(x,79,8), Blocks.DIRT.defaultBlockState());
+            world.setBlockAndUpdate(new BlockPos(x,80,8), Blocks.POPPY.defaultBlockState());
+        }
+        for (int z : new int[]{4, 3}) {
+            var worker = placeMob(world, EntityTypes.BEE.create(world, EntitySpawnReason.COMMAND), 8.5, 82.25, z + 0.5);
+            int[] choice = null;
+            for (int t = 0; t < 200 && choice == null; t++) {
+                worker.setPos(8.5, 82.25, z + 0.5);
+                worker.setDeltaMovement(Vec3.ZERO);
+                world.tickNonPassenger(worker);
+                choice = saveMob(world, worker).getIntArray("flower_pos").orElse(null);
+            }
+            if (choice == null) throw new IllegalStateException("No flower found at z=" + z);
+            dump.printf("choice %d %d %d%n", z, choice[0], choice[2]);
+            worker.discard();
+        }
+        for (int x : new int[]{6, 10}) world.setBlockAndUpdate(new BlockPos(x,80,8), Blocks.AIR.defaultBlockState());
+        // Keep the same flower behind glass and change only the opening.
+        // Record the search clock as soon as the worker picks the flower.
+        world.setBlockAndUpdate(new BlockPos(8,80,9), Blocks.AIR.defaultBlockState());
+        world.setBlockAndUpdate(new BlockPos(6,79,11), Blocks.DIRT.defaultBlockState());
+        world.setBlockAndUpdate(new BlockPos(6,80,11), Blocks.POPPY.defaultBlockState());
+        server.getCommands().performPrefixedCommand(source, "fill 0 80 7 15 86 7 glass");
+        for (boolean gap : new boolean[]{false, true}) {
+            if (gap) world.setBlockAndUpdate(new BlockPos(8,81,7), Blocks.AIR.defaultBlockState());
+            var worker = placeMob(world, EntityTypes.BEE.create(world, EntitySpawnReason.COMMAND), 6.5, 80.6, 6.725);
+            int clock = -1;
+            for (int t = 0; t < 200 && clock == -1; t++) {
+                worker.setPos(6.5, 80.6, 6.725);
+                worker.setDeltaMovement(Vec3.ZERO);
+                world.tickNonPassenger(worker);
+                var saved = saveMob(world, worker);
+                if (saved.contains("flower_pos")) clock = saved.getIntOr("TicksSincePollination", -1);
+            }
+            dump.printf("route %b %d%n", gap, clock);
+            worker.discard();
+        }
+        server.getCommands().performPrefixedCommand(source, "fill 0 80 7 15 86 7 air");
+        world.setBlockAndUpdate(new BlockPos(6,80,11), Blocks.AIR.defaultBlockState());
+        world.setBlockAndUpdate(new BlockPos(8,80,9), Blocks.POPPY.defaultBlockState());
         // Start on the flower to compare hover durations without aligning path choices.
         for (int seed = 0; seed < 64; ++seed) {
             var visitor = EntityTypes.BEE.create(world, EntitySpawnReason.COMMAND);
@@ -1030,16 +1079,36 @@ public final class MobProbe {
                 bees.getCompoundOrEmpty(0).getIntOr("min_ticks_in_hive",-1));
         }
 
-        // Hold a returning worker below a solid floor. Remove the floor after
-        // the first attempt to separate its search delay from the flight time.
         world.getEntitiesOfClass(Mob.class, area).forEach(Entity::discard);
         world.setBlockAndUpdate(h, Blocks.AIR.defaultBlockState());
-        server.getCommands().performPrefixedCommand(source, "fill -8 83 -12 24 83 20 glass");
-        server.getCommands().performPrefixedCommand(source, "setblock 8 84 3 beehive[facing=south]");
-        var carrier = EntityTypes.BEE.create(world, EntitySpawnReason.COMMAND);
+        // Approach an elevated hive from underneath, behind and beside it.
+        // Reset the occupants for each distance.
         var home = new CompoundTag();
         home.putIntArray("hive_pos", new int[]{8, 84, 3});
         home.putBoolean("HasNectar", true);
+        for (double[] offset : new double[][] {{0,-1.75,0}, {0,-2,0}, {0,-1.75,1}, {0,0,-1.5}, {1.95,0,0}, {2,0,0}}) {
+            server.getCommands().performPrefixedCommand(source, "setblock 8 84 3 beehive[facing=south]");
+            var worker = EntityTypes.BEE.create(world, EntitySpawnReason.COMMAND);
+            worker.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), home));
+            placeMob(world, worker, 8.5 + offset[0], 84.5 + offset[1], 3.5 + offset[2]);
+            world.tickNonPassenger(worker);
+            dump.printf("entry %.2f %.2f %.2f %b%n", offset[0], offset[1], offset[2], worker.isRemoved());
+            worker.discard();
+            world.setBlockAndUpdate(new BlockPos(8, 84, 3), Blocks.AIR.defaultBlockState());
+        }
+
+        // Hold a returning worker below a solid floor. Remove the floor after
+        // the first attempt to separate its search delay from the flight time.
+        // Consecutive workers update their goals on alternate ticks.
+        for (int i = 0; i < 2; i++) blockedHive(world, home);
+    }
+
+    static void blockedHive(ServerLevel world, CompoundTag home) {
+        var server = world.getServer();
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        server.getCommands().performPrefixedCommand(source, "fill -8 83 -12 24 83 20 glass");
+        server.getCommands().performPrefixedCommand(source, "setblock 8 84 3 beehive[facing=south]");
+        var carrier = EntityTypes.BEE.create(world, EntitySpawnReason.COMMAND);
         carrier.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), home));
         placeMob(world, carrier, 8.5, 82.25, 4.5);
         int forgot = 0;
@@ -1053,7 +1122,8 @@ public final class MobProbe {
                     server.getCommands().performPrefixedCommand(source, "fill -8 83 -12 24 83 20 air");
                 }
             } else if (forgot != 0) {
-                dump.printf("blocked %d %d%n", forgot, t);
+                dump.printf("blocked %d %d %d%n", forgot, t, carrier.getId() & 1);
+                carrier.discard();
                 return;
             }
         }

@@ -1,7 +1,7 @@
-//! A bee fits in one air cell. Diagonals need both adjoining
-//! cells clear so a turn cannot cut through the frame of an opening.
+//! A bee fits in one air cell. A diagonal needs every adjoining cell
+//! clear so a turn cannot cut through the frame of an opening.
 
-use super::{Mob, Rng, Terrain, block_at, home};
+use super::{Flight, Mob, Rng, Terrain, block_at, flower, home};
 use crate::block::{DirectionExt, relative};
 use crate::entity::mob::navigation::{Destinations, Edges, Navigation, View};
 use glowberry_data::{block, tags};
@@ -37,19 +37,37 @@ impl Navigation for Air {
 
     fn edges(&self, view: &mut View<'_>, _: &Mob, from: BlockPos) -> Edges {
         let mut edges = Edges::new();
+        // Prefer open air to skimming the floor. The last step onto a
+        // flower can still descend to ground level.
+        let mut add = |at| {
+            if !open(view, at) {
+                return false;
+            }
+            let below = BlockPos::new(at.x, at.y - 1, at.z);
+            edges.push((at, if open(view, below) { 0.0 } else { 1.0 }));
+            true
+        };
         let mut free = [false; 6];
-        for (index, face) in DIRECTIONS_3D.into_iter().enumerate() {
+        let mut diagonal = [[false; 6]; 6];
+        for (i, face) in DIRECTIONS_3D.into_iter().enumerate() {
             let side = relative(from, face);
-            if !open(view, side) {
+            if !add(side) {
                 continue;
             }
-            free[index] = true;
-            edges.push((side, 0.0));
-            for (&other, &clear) in DIRECTIONS_3D.iter().zip(&free[..index]) {
-                if clear && face.opposite() != other {
-                    let corner = relative(side, other);
-                    if open(view, corner) {
-                        edges.push((corner, 0.0));
+            free[i] = true;
+            for (j, &other) in DIRECTIONS_3D[..i].iter().enumerate() {
+                if !free[j] || face.opposite() == other {
+                    continue;
+                }
+                let corner = relative(side, other);
+                if !add(corner) {
+                    continue;
+                }
+                diagonal[i][j] = true;
+                // A climb across a diagonal needs all three edges clear.
+                for (k, &third) in DIRECTIONS_3D[..j].iter().enumerate() {
+                    if diagonal[i][k] && diagonal[j][k] {
+                        add(relative(corner, third));
                     }
                 }
             }
@@ -57,10 +75,12 @@ impl Navigation for Air {
         edges
     }
 
-    fn waypoint(&self, _: &dyn Terrain, mob: &Mob, node: BlockPos) -> [f64; 3] {
-        let mut point = [node.x, node.y, node.z].map(|v| f64::from(v) + 0.5);
-        point[1] -= mob.dimensions()[1] * 0.5;
-        point
+    fn waypoint(&self, _: &dyn Terrain, _: &Mob, node: BlockPos) -> [f64; 3] {
+        [
+            f64::from(node.x) + 0.5,
+            f64::from(node.y),
+            f64::from(node.z) + 0.5,
+        ]
     }
 
     fn sample(&self, view: &mut View<'_>, mob: &Mob, rng: &mut Rng, _: bool) -> Destinations {
@@ -76,16 +96,41 @@ impl Navigation for Air {
                 forward = [f64::from(dx), f64::from(dz)];
             }
         }
-        let mut fallback = Destinations::new();
+        // Distant memories guide the next few legs of the search. Only
+        // a fresh local sighting starts the timed pollination attempt.
+        let flight = Flight::of(mob);
+        let remembered = flower(mob).filter(|_| (600..3600).contains(&flight.elapsed));
+        // A worker can turn back as it pulls away from a blocked flower.
+        // The ordinary search delay is at most 60 ticks.
+        if (600..3600).contains(&flight.elapsed) && flight.search_delay > 60 {
+            forward = [0.0, 0.0];
+        }
+        if let Some(plant) = remembered {
+            forward = [f64::from(plant.x - start.x), f64::from(plant.z - start.z)];
+        }
+        let mut fallback = None;
+        let mut near_surface = None;
         for _ in 0..10 {
-            let dx = rng.between(-8, 8) as i32;
-            let dz = rng.between(-8, 8) as i32;
-            if f64::from(dx) * forward[0] + f64::from(dz) * forward[1] < 0.0 {
+            let dx = rng.between(-8, 7) as i32;
+            let dz = rng.between(-8, 7) as i32;
+            let along = f64::from(dx) * forward[0] + f64::from(dz) * forward[1];
+            let across = f64::from(dx) * forward[1] - f64::from(dz) * forward[0];
+            if along < 0.0 || (remembered.is_some() && along < across.abs()) {
                 continue;
             }
             let mut at = BlockPos::new(start.x + dx, start.y, start.z + dz);
-            let dy = rng.between(-6, 4) as i32;
-            // Keep the endpoint on this side of a floor or ceiling.
+            let dy = rng.between(-6, 3) as i32;
+            // A wall can draw a worker towards the air above it. Keep the
+            // first ordinary landing point as a fallback.
+            if dy >= 0 && !open(view, at) {
+                for _ in 0..8 {
+                    at.y += 1;
+                    if open(view, at) {
+                        break;
+                    }
+                }
+            }
+            let raised = at.y > start.y;
             for _ in 0..dy.abs() {
                 let next = BlockPos::new(at.x, at.y + dy.signum(), at.z);
                 if !open(view, next) {
@@ -96,15 +141,17 @@ impl Navigation for Air {
             if !open(view, at) {
                 continue;
             }
-            // Prefer targets near the surface, especially under a canopy.
-            if (1..=5).any(|depth| !open(view, BlockPos::new(at.x, at.y - depth, at.z))) {
+            if raised {
                 return smallvec![at];
             }
-            if fallback.is_empty() {
-                fallback.push(at);
+            fallback.get_or_insert(at);
+            if near_surface.is_none()
+                && (1..=5).any(|depth| !open(view, BlockPos::new(at.x, at.y - depth, at.z)))
+            {
+                near_surface = Some(at);
             }
         }
-        fallback
+        near_surface.or(fallback).into_iter().collect()
     }
 
     fn step_height(&self) -> f64 {

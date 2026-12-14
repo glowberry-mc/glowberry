@@ -80,6 +80,13 @@ fn tick(game: &mut Game) {
     game.tick_block_entities();
 }
 
+fn generated_nest(world: &World) -> BlockPos {
+    nearest(world, BlockPos::new(8, 80, 8), 24, is_hive, |p| {
+        Some(distance_squared([8., 80., 8.], centre(p)))
+    })
+    .unwrap()
+}
+
 #[test]
 fn a_generated_nest_and_its_forager_survive_separate_saves() {
     let (dir, mut game) = plot();
@@ -88,7 +95,7 @@ fn a_generated_nest_and_its_forager_survive_separate_saves() {
     game.world.set_block(BlockPos::new(8, 79, 8), blocks::DIRT);
     let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
     level.grow_test_tree(BlockPos::new(8, 80, 8), &tree, 0);
-    let pos = nearest(&game.world, [8., 80., 8.], 24, is_hive, |_| true).unwrap();
+    let pos = generated_nest(&game.world);
     let before = hive::occupants(&game.world, pos).to_vec();
     assert!((2..=3).contains(&before.len()));
     game.shutdown_entities();
@@ -556,7 +563,7 @@ fn matches_vanilla_nest_population() {
         let f: Vec<_> = line.split_ascii_whitespace().collect();
         let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
         level.grow_test_tree(BlockPos::new(8, 80, 8), &tree, f[1].parse().unwrap());
-        let pos = nearest(&game.world, [8., 80., 8.], 24, is_hive, |_| true).unwrap();
+        let pos = generated_nest(&game.world);
         assert_eq!(game.world.block(pos).get_str("facing"), Some(f[2]));
         for pair in f[4..].as_chunks::<2>().0 {
             reference.push(pair[0].parse::<i32>().unwrap());
@@ -684,6 +691,30 @@ fn matches_vanilla_bee_cycle() {
                     fields[3].parse::<i32>().unwrap()
                 );
             }
+            "entry" => {
+                game.discard_entities_for_trace();
+                let home = BlockPos::new(8, 84, 3);
+                game.world.set_block(
+                    home,
+                    blocks::BEEHIVE.with(FACING, Direction::South).unwrap(),
+                );
+                stock(&mut game, home, false, &[]);
+                let mut pos = centre(home);
+                for (axis, field) in pos.iter_mut().zip(&fields[1..4]) {
+                    *axis += field.parse::<f64>().unwrap();
+                }
+                game.summon(
+                    bee::NAME,
+                    pos,
+                    Compound::new()
+                        .with("hive_pos", bee::coordinates(home))
+                        .with("HasNectar", true),
+                )
+                .unwrap();
+                tick(&mut game);
+                let entered = !hive::occupants(&game.world, home).is_empty();
+                assert_eq!(entered, fields[4].parse::<bool>().unwrap(), "{line}");
+            }
             "capacity" => {
                 if fields[1] == "1" {
                     game.discard_entities_for_trace();
@@ -711,6 +742,93 @@ fn matches_vanilla_bee_cycle() {
 }
 
 #[test]
+fn matches_vanilla_flower_search() {
+    let Some(path) = std::env::var_os("GLOWBERRY_BEE_TRACE") else {
+        return;
+    };
+    let text = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game) = plot();
+    fill(&mut game, blocks::BEE_NEST, 0, false, &[]);
+    for x in 0..16 {
+        for z in 0..16 {
+            game.world
+                .set_block(BlockPos::new(x, 79, z), blocks::GRASS_BLOCK);
+        }
+    }
+    game.world.set_block(FLOWER, blocks::POPPY);
+    // Hold the worker still so only flower discovery advances.
+    let search = |game: &mut Game, pos| {
+        let slot = game.summon(bee::NAME, pos, Compound::new()).unwrap();
+        let mut result = None;
+        for _ in 0..200 {
+            let worker = game.entities.mob_mut(slot);
+            worker.pos = pos;
+            worker.vel = [0.; 3];
+            game.tick_entities();
+            let worker = game.entities.mob(slot);
+            if let Some(plant) = bee::flower(worker) {
+                result = Some((plant, Flight::of(worker).elapsed));
+                break;
+            }
+        }
+        game.discard_entities_for_trace();
+        result
+    };
+    let mut counts = [0; 3];
+    for line in text.lines() {
+        let mut fields = line.split_ascii_whitespace();
+        let Some(case) = fields.next() else { continue };
+        match case {
+            "find" => {
+                let mut offset = || fields.next().unwrap().parse::<f64>().unwrap();
+                let pos = [8.5 - offset(), 80.25 + offset(), 9.5 - offset()];
+                let found = search(&mut game, pos).map(|(p, _)| p);
+                let expected = (fields.next() == Some("true")).then_some(FLOWER);
+                assert_eq!(found, expected, "{line}");
+                counts[0] += 1;
+            }
+            "choice" => {
+                for x in [6, 10] {
+                    game.world.set_block(BlockPos::new(x, 80, 8), blocks::POPPY);
+                }
+                let mut numbers = fields.map(|s| s.parse::<i32>().unwrap());
+                let z = f64::from(numbers.next().unwrap()) + 0.5;
+                let expected = BlockPos::new(numbers.next().unwrap(), 80, numbers.next().unwrap());
+                let found = search(&mut game, [8.5, 82.25, z]).map(|(p, _)| p);
+                assert_eq!(found, Some(expected), "{line}");
+                counts[1] += 1;
+            }
+            "route" => {
+                let gap = fields.next() == Some("true");
+                for x in [6, 10] {
+                    game.world.set_block(BlockPos::new(x, 80, 8), blocks::AIR);
+                }
+                game.world.set_block(FLOWER, blocks::AIR);
+                let behind = BlockPos::new(6, 80, 11);
+                game.world.set_block(behind, blocks::POPPY);
+                for x in 0..16 {
+                    for y in 80..=86 {
+                        let hole = gap && (x, y) == (8, 81);
+                        game.world.set_block(
+                            BlockPos::new(x, y, 7),
+                            if hole { blocks::AIR } else { blocks::GLASS },
+                        );
+                    }
+                }
+                let expected = match fields.next().unwrap() {
+                    "-1" => None,
+                    clock => Some((behind, clock.parse().unwrap())),
+                };
+                assert_eq!(search(&mut game, [6.5, 80.6, 6.725]), expected, "{line}");
+                counts[2] += 1;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(counts, [5, 2, 2]);
+}
+
+#[test]
 fn matches_vanilla_bee_distributions() {
     let Some(path) = std::env::var_os("GLOWBERRY_BEE_TRACE") else {
         return;
@@ -723,27 +841,6 @@ fn matches_vanilla_bee_distributions() {
     game.world.set_block(BlockPos::new(8, 79, 9), blocks::DIRT);
     game.world.set_block(FLOWER, blocks::POPPY);
     let crop = BlockPos::new(8, 80, 8);
-    let mut searches = 0;
-    for line in text.lines().filter(|line| line.starts_with("find ")) {
-        let f: Vec<_> = line.split_ascii_whitespace().collect();
-        let offset = |i: usize| f[i].parse::<f64>().unwrap();
-        let pos = [8.5 - offset(1), 80.25 + offset(2), 9.5 - offset(3)];
-        let slot = game.summon(bee::NAME, pos, Compound::new()).unwrap();
-        for _ in 0..200 {
-            let worker = game.entities.mob_mut(slot);
-            worker.pos = pos;
-            worker.vel = [0.; 3];
-            game.tick_entities();
-            if bee::flower(game.entities.mob(slot)).is_some() {
-                break;
-            }
-        }
-        let found = bee::flower(game.entities.mob(slot)) == Some(FLOWER);
-        assert_eq!(found, f[4].parse::<bool>().unwrap(), "{line}");
-        game.discard_entities_for_trace();
-        searches += 1;
-    }
-    assert_eq!(searches, 5);
     for (trial, runs, limit, tolerance) in [
         ("visits", 128, 240, 0.9),
         ("pitcher", 64, 600, 0.0),
@@ -957,7 +1054,7 @@ fn matches_vanilla_bee_farms() {
         return;
     };
     let text = std::fs::read_to_string(path).unwrap();
-    let mut plots = 0;
+    let mut plots = Vec::new();
     for section in text.split("plot ").skip(1) {
         let mut lines = section.lines();
         let name = lines.next().unwrap();
@@ -993,9 +1090,9 @@ fn matches_vanilla_bee_farms() {
             }
         }
         observed.compare(reference, name);
-        plots += 1;
+        plots.push(name);
     }
-    assert_eq!(plots, 4);
+    assert_eq!(plots, ["open", "box", "hole", "wall", "tree"]);
 }
 
 #[test]
@@ -1013,43 +1110,50 @@ fn an_unreachable_hive_is_forgotten_before_the_worker_searches_again() {
             }
         }
     };
-    floor(&mut game, blocks::GLASS);
-    let pos = [8.5, 82.25, 4.5];
-    let slot = game
-        .summon(
-            bee::NAME,
-            pos,
-            Compound::new()
-                .with("hive_pos", bee::coordinates(home))
-                .with("HasNectar", true),
-        )
-        .unwrap();
-    // Remove the obstacle after the first attempt. Holding the bee at
-    // the same place separates the search delay from the flight time.
-    let mut forgot = None;
-    let mut found = None;
-    for t in 1..=600 {
-        let worker = game.entities.mob_mut(slot);
-        worker.pos = pos;
-        worker.vel = [0.; 3];
-        tick(&mut game);
-        let worker = game.entities.mob(slot);
-        if bee::home(worker).is_none() {
-            if forgot.is_none() {
-                assert!(worker.path_doorway().is_none());
-                forgot = Some(t);
-                floor(&mut game, blocks::AIR);
-            }
-        } else if forgot.is_some() {
-            found = Some(t);
-            break;
-        }
-    }
-    let timings = format!("blocked {} {}", forgot.unwrap(), found.unwrap());
     let trace =
         std::env::var_os("GLOWBERRY_BEE_TRACE").map(|path| std::fs::read_to_string(path).unwrap());
-    let expected = trace.as_deref().map_or("blocked 1 201", |text| {
-        text.lines().find(|l| l.starts_with("blocked ")).unwrap()
-    });
-    assert_eq!(timings, expected);
+    // The first attempt runs immediately. The retry waits for this
+    // worker's next goal update, staggered by entity id.
+    for _ in 0..2 {
+        floor(&mut game, blocks::GLASS);
+        let pos = [8.5, 82.25, 4.5];
+        let slot = game
+            .summon(
+                bee::NAME,
+                pos,
+                Compound::new()
+                    .with("hive_pos", bee::coordinates(home))
+                    .with("HasNectar", true),
+            )
+            .unwrap();
+        // Remove the obstacle after the first attempt. Holding the bee at
+        // the same place separates the search delay from the flight time.
+        let mut forgot = None;
+        let mut found = None;
+        for t in 1..=600 {
+            let worker = game.entities.mob_mut(slot);
+            worker.pos = pos;
+            worker.vel = [0.; 3];
+            tick(&mut game);
+            let worker = game.entities.mob(slot);
+            if bee::home(worker).is_none() {
+                if forgot.is_none() {
+                    assert!(!worker.has_path());
+                    forgot = Some(t);
+                    floor(&mut game, blocks::AIR);
+                }
+            } else if forgot.is_some() {
+                found = Some(t);
+                break;
+            }
+        }
+        let phase = game.entities.mob(slot).id & 1;
+        assert_eq!(forgot, Some(1));
+        assert_eq!(found, Some(202 - phase));
+        if let Some(text) = &trace {
+            let timings = format!("blocked {} {} {phase}", forgot.unwrap(), found.unwrap());
+            assert!(text.lines().any(|line| line == timings), "{timings}");
+        }
+        game.discard_entities_for_trace();
+    }
 }

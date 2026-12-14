@@ -332,7 +332,7 @@ pub struct World {
     #[cfg(not(target_arch = "wasm32"))]
     dir: PathBuf,
     chunks: Chunks,
-    /// Furnaces, brewing stands, hoppers and occupied hives share insertion order.
+    /// Furnaces, brewing stands, hoppers, campfires and occupied hives share insertion order.
     inventory_tickers: Vec<BlockPos>,
     ticking_inventories: bool,
     inventories_pending: bool,

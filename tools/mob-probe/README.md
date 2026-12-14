@@ -542,10 +542,17 @@ each tick. The test compares the exit position and the first stationary
 ticks, then synchronises at re-entry to check every occupant tick and
 the next delivery. The random flight paths differ. It also checks four
 bees competing for three places, sting damage and poison on each
-difficulty, and how soon a worker forgets and searches again for a
-hive above a solid floor. The probe removes the floor as soon as the
-bee forgets the hive. It reports an error if the first worker never
-delivers nectar.
+difficulty, entry from different sides at the two-block boundary and
+how soon a worker forgets and searches again for a hive above a solid
+floor. The probe removes the floor as soon as the bee forgets the hive.
+Two consecutive workers cover both goal update ticks. The final field
+of each `blocked` line is the low bit of the entity id.
+It reports an error if the first worker never delivers nectar. The
+`choice` lines record which of three flowers a stationary worker picks
+on either side of the central flower's search boundary. The `route`
+lines give the worker's pollination clock when it spots a flower
+behind glass, or `-1` if it never spots it. The second run opens
+a one-block gap.
 
 To compare random rolls independently of navigation, the probe holds
 a worker over fresh wheat for 240 ticks on each of 128 seeds and over
@@ -557,8 +564,9 @@ a bee lives after stinging. Run with the spawn probe to include
 rain, darkness, blocked entrances, smoke and harvesting.
 
 The `bee-farms` mode records an open plot, a glass box with flowers inside,
-a glass room with a single one-block opening and flowers outside, and a
-nest in a `super_birch_bees` tree. Each has three workers at fixed noon.
+a glass room with a single one-block opening and flowers outside, a
+16-block wide, seven-block high glass wall with a one-block opening and
+a nest in a `super_birch_bees` tree. Each has three workers at fixed noon.
 The replay uses the recorded block states, including the canopy. Each
 side runs 12 trials of 12,000 ticks per plot. A `trip` line gives the
 entry tick and the returning worker's age in ticks. Workers overtake
