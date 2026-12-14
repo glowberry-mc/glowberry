@@ -473,13 +473,19 @@ fn a_bed_occupied_by_a_sleeper_can_still_be_claimed_by_a_child() {
 
 #[test]
 fn offers_match_vanilla_sequences() {
-    compare_offers("GLOWBERRY_TRADE_TRACE", false);
+    compare_offers("GLOWBERRY_TRADE_TRACE", 42, None, 65 * 8);
 }
 
 #[test]
 fn maps_match_vanilla_sequences() {
-    compare_offers("GLOWBERRY_TRADE_MAPS", true);
-    compare_offers("GLOWBERRY_TRADE_FLAT", true);
+    compare_offers("GLOWBERRY_TRADE_MAPS", 42, Some("minecraft:desert"), 10);
+    compare_offers("GLOWBERRY_TRADE_FLAT", 42, Some("minecraft:desert"), 10);
+    compare_offers(
+        "GLOWBERRY_TRADE_REPEAT",
+        3_667_843_499_152_960_800,
+        Some("minecraft:savanna"),
+        5,
+    );
 }
 
 fn finish_draws(game: &mut Game) {
@@ -495,7 +501,7 @@ fn finish_draws(game: &mut Game) {
     }
 }
 
-fn compare_offers(variable: &str, maps: bool) {
+fn compare_offers(variable: &str, seed: i64, cartographer: Option<&str>, expected_draws: usize) {
     use glowberry_terrain::random::Rng as _;
     let Some(dir) = std::env::var_os(variable) else {
         return;
@@ -505,9 +511,9 @@ fn compare_offers(variable: &str, maps: bool) {
     let slot = summon(&mut game, FIRST, 0);
     let config = crate::config::Config {
         world: _world.0.join("trades"),
-        seed: Some(42),
-        generate_structures: maps,
-        level_type: if variable == "GLOWBERRY_TRADE_MAPS" {
+        seed: Some(seed),
+        generate_structures: cartographer.is_some(),
+        level_type: if matches!(variable, "GLOWBERRY_TRADE_MAPS" | "GLOWBERRY_TRADE_REPEAT") {
             crate::config::LevelType::Normal
         } else {
             crate::config::LevelType::Flat
@@ -515,10 +521,10 @@ fn compare_offers(variable: &str, maps: bool) {
         ..Default::default()
     };
     game.world = crate::world::World::open(&config).unwrap();
-    if maps {
+    if let Some(kind) = cartographer {
         let v = game.entities.mob_mut(slot).villager_mut().unwrap();
         v.finalized = false;
-        v.settle_kind("minecraft:desert");
+        v.settle_kind(kind);
     }
     let mut draws = 0;
     let mut mismatches = Vec::new();
@@ -557,7 +563,7 @@ fn compare_offers(variable: &str, maps: bool) {
                 if saved.compound("Offers") != Some(&expected) {
                     mismatches.push(name);
                 }
-                if maps {
+                if cartographer.is_some() {
                     let types =
                         glowberry_data::StaticRegistry::get("minecraft:map_decoration_type")
                             .unwrap();
@@ -602,7 +608,7 @@ fn compare_offers(variable: &str, maps: bool) {
         }
     }
     assert!(mismatches.is_empty(), "{mismatches:?}");
-    assert_eq!(draws, if maps { 10 } else { 65 * 8 });
+    assert_eq!(draws, expected_draws);
     assert_eq!(markers, expected_markers);
 }
 
@@ -722,6 +728,111 @@ fn a_cartographer_opens_one_complete_menu_when_the_search_finishes() {
             .iter()
             .any(|offer| offer.sell.item().name() == "minecraft:plains_village_map")
     );
+}
+
+#[test]
+fn a_loading_destination_does_not_block_another_trade_sequence() {
+    let (_dir, mut game) = village();
+    let destination = ChunkPos { x: 9, z: 11 };
+    assert!(game.world.chunk(destination).is_none());
+    let first = summon(&mut game, FIRST, 0);
+    let second = summon(&mut game, SECOND, 0);
+    for (slot, level) in [(first, 2), (second, 5)] {
+        let mob = game.entities.mob_mut(slot);
+        let trader = mob.id;
+        let v = mob.villager_mut().unwrap();
+        v.set_profession("minecraft:cartographer");
+        v.finalized = false;
+        v.settle_kind("minecraft:desert");
+        v.level = level;
+        v.add_level_offers(
+            &mut game.world,
+            &mut game.trade_draws,
+            trader,
+            JOB_SITE,
+            level,
+        );
+    }
+    // Hold back chunk installation. The mansion search can still finish.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while game
+        .entities
+        .mob(second)
+        .villager()
+        .unwrap()
+        .offers
+        .is_none()
+        || !game
+            .trade_draws
+            .iter()
+            .any(|draw| draw.load_view().is_some())
+    {
+        assert!(std::time::Instant::now() < deadline);
+        game.finish_map_trades();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(
+        game.entities
+            .mob(first)
+            .villager()
+            .unwrap()
+            .offers
+            .is_none()
+    );
+    assert!(
+        game.trade_draws[0]
+            .load_view()
+            .unwrap()
+            .contains(destination)
+    );
+    finish_draws(&mut game);
+    assert_eq!(
+        game.entities
+            .mob(first)
+            .villager()
+            .unwrap()
+            .offers
+            .as_ref()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn only_a_trade_can_start_a_level_up_and_a_save_can_resume_it() {
+    let (_dir, mut game) = village();
+    let slot = summon(&mut game, FIRST, 0);
+    let _packets = join_probe(&mut game, SECOND);
+    let v = game.entities.mob_mut(slot).villager_mut().unwrap();
+    v.finalized = false;
+    v.settle_kind("minecraft:desert");
+    v.set_profession("minecraft:cartographer");
+    v.xp = 10;
+    assert!(game.use_villager(0, slot, true));
+    game.close_open_container(0, false);
+    assert!(game.use_villager(0, slot, true));
+    assert!(game.trade_draws.is_empty());
+
+    let sequence = "minecraft:trade_set/cartographer/level_2";
+    let before = game.world.sequence(sequence).state();
+    game.settle_trade(0, slot, 0);
+    assert_eq!(game.trade_draws.len(), 1);
+    game.close_open_container(0, false);
+    let saved = game.entities.snapshot(slot).unwrap().into_nbt().unwrap();
+    game.entities.remove_where(|_, current| current == slot);
+    game.finish_map_trades();
+    assert!(game.trade_draws.is_empty());
+    assert_eq!(game.world.sequence(sequence).state(), before);
+
+    let slot = game.summon("minecraft:villager", FIRST, saved).unwrap();
+    assert!(game.use_villager(0, slot, true));
+    finish_draws(&mut game);
+    let v = game.entities.mob(slot).villager().unwrap();
+    assert_eq!(v.level, 2);
+    assert!(!v.pending_level);
+    assert_eq!(v.offers.as_ref().unwrap().len(), 4);
+    assert_ne!(game.world.sequence(sequence).state(), before);
 }
 
 #[test]

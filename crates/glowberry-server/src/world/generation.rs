@@ -1486,7 +1486,9 @@ fn work(generator: &dyn Staged, mut worker: WorkerGuard, done: &Sender<Request>)
     while let Some(job) = worker.next(&mut scratch, &mut save_scratch, &mut relighter, IDLE) {
         match job {
             Job::Locate(search) => {
-                let _ = search.reply.send(generator.locate(search.query));
+                if let Some(request) = search.run(generator) {
+                    let _ = done.send(request);
+                }
             }
             Job::EncodeSave(save) => {
                 let ss = SaveScratch::for_scheme(&mut save_scratch, save.compression);

@@ -2326,8 +2326,8 @@ impl Game {
     /// have been installed.
     fn tick_dimension(&mut self) {
         self.install_entities();
+        self.finish_map_trades();
         if self.dimension() == Dimension::Overworld {
-            self.finish_map_trades();
             self.skip_night();
             let step = self.world.step_time_and_weather();
             self.apply_time_weather(step);
@@ -2446,13 +2446,23 @@ impl Game {
     /// and the next chunks of a save under way.
     fn finish_dimension_tick(&mut self) {
         if std::mem::take(&mut self.views_changed) {
-            // Updating player views cancels pending loads outside them. Keep the
-            // chunks a pearl is waiting for, even if the last player just left.
+            // Updating player views cancels pending loads outside them. Keep
+            // the chunks needed by pearls and cartographers too.
             let pearls = self
                 .entities
                 .player_pearls()
                 .map(|p| pearls::Ticket::new(p).load_view());
-            let views = self.players.iter().map(|player| player.view).chain(pearls);
+            let maps = self
+                .trade_draws
+                .iter()
+                .filter(|draw| draw.dimension == self.dimension())
+                .filter_map(|draw| draw.load_view());
+            let views = self
+                .players
+                .iter()
+                .map(|player| player.view)
+                .chain(pearls)
+                .chain(maps);
             self.world.set_views(views.collect());
         }
         for i in 0..self.players.len() {

@@ -21,7 +21,8 @@ level=flat
 structures=true
 args=("--$mode")
 case "$mode" in
-    sleep|throw|fish|storm|combat|ride|minecart) ;;
+    sleep|throw|fish|combat|ride|minecart) ;;
+    storm) structures=false ;;
     walk-flat) args=() ;;
     walk-seed-42) level=normal; args=() ;;
     nether) level=normal; structures=false ;;
@@ -122,9 +123,10 @@ JSON
         export GLOWBERRY_VIEW_DISTANCE=3
     fi
     if [[ $mode == storm ]]; then
-        # Keep the spawn chunk in plains for lightning. Generate the
-        # adjacent snow plot with the same layers in snowy plains.
+        # Keep spawn in plains for lightning. With structures on, decorating
+        # it would also save the snow plot before the biome changes.
         GLOWBERRY_WORLD="$work/world" GLOWBERRY_LEVEL_TYPE=flat GLOWBERRY_SEED=42 \
+            GLOWBERRY_GENERATE_STRUCTURES="$structures" \
             "$server" pregen 0 0 0 0 > pregen.log 2>&1
         python3 - <<'PYTHON'
 import gzip

@@ -1,26 +1,20 @@
 //! Map ids belong to the level. Only the IO worker handles pixels, even
 //! when a player extends a map from another dimension.
 
-use std::{collections::VecDeque, sync::mpsc::Sender};
+use std::{
+    collections::VecDeque,
+    sync::{
+        Arc,
+        mpsc::{Receiver, Sender, TryRecvError, channel},
+    },
+    task::Poll,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{fs, io, path::Path};
 
 use glowberry_nbt::{Compound, Tag};
 #[cfg(not(target_arch = "wasm32"))]
 use glowberry_nbt::{Limits, read_gzip_file, write_gzip_file};
-
-use super::{FastSet, LevelFile, Request};
-
-pub(super) const DIRECTORY: &str = "data/minecraft/maps";
-const CACHE_SIZE: usize = 128;
-
-use std::{
-    sync::{
-        Arc,
-        mpsc::{Receiver, TryRecvError, channel},
-    },
-    task::Poll,
-};
 
 use glowberry_data::villagers::MapTarget;
 use glowberry_protocol::packets::{
@@ -29,22 +23,22 @@ use glowberry_protocol::packets::{
 };
 use glowberry_structures::Structures;
 
-use super::{World, chunk::ChunkPos, storage};
+use super::{FastSet, LevelFile, Request, World, chunk::ChunkPos, storage};
 
-/// A search resumes after the last candidate when its reference has been
-/// spent. Limit the number of region reads as well as the grid search.
-const MAX_STARTS: u8 = 64;
+pub(super) const DIRECTORY: &str = "data/minecraft/maps";
+const CACHE_SIZE: usize = 128;
 
+/// A search resumes at the next grid cell after a spent reference.
 #[derive(Clone, Copy)]
 pub(super) struct Query {
     from: ChunkPos,
-    target: MapTarget,
+    pub target: MapTarget,
     checked: usize,
+    pub assemble: Option<ChunkPos>,
 }
 
 pub(super) struct Candidate {
     pub pos: ChunkPos,
-    pub id: &'static str,
     pub starts: Vec<Arc<glowberry_structures::Start>>,
     checked: usize,
 }
@@ -55,16 +49,29 @@ impl Query {
         structures: &Structures,
         terrain: &impl glowberry_structures::Terrain,
     ) -> Option<Candidate> {
-        let (id, at) = structures.exploration_target(
+        if let Some(pos) = self.assemble {
+            let starts = structures.starts_in(terrain, (pos.x, pos.z));
+            // A different member of the weighted set can win this cell.
+            if starts
+                .iter()
+                .any(|s| self.target.structures.contains(&s.id()))
+            {
+                return Some(Candidate {
+                    pos,
+                    starts,
+                    checked: self.checked,
+                });
+            }
+        }
+        let (x, z) = structures.exploration_candidate(
             terrain,
             (self.from.x, self.from.z),
             self.target,
             &mut self.checked,
         )?;
         Some(Candidate {
-            id,
-            pos: ChunkPos { x: at.0, z: at.1 },
-            starts: structures.starts_in(terrain, at),
+            pos: ChunkPos { x, z },
+            starts: Vec::new(),
             checked: self.checked,
         })
     }
@@ -73,6 +80,31 @@ impl Query {
 pub(super) struct Locate {
     pub query: Query,
     pub reply: Sender<Option<Candidate>>,
+}
+
+impl Locate {
+    /// Send the cheap biome match to IO first. A repeat map can skip
+    /// dozens of saved villages without waiting a game tick for each one.
+    pub fn run(mut self: Box<Self>, generator: &dyn super::generation::Staged) -> Option<Request> {
+        let found = generator.locate(self.query);
+        if let Some(candidate) = &found
+            && candidate.starts.is_empty()
+        {
+            self.query.checked = candidate.checked;
+            self.query.assemble = None;
+            return Some(Request::InspectMap(self, candidate.pos));
+        }
+        let _ = self.reply.send(found);
+        None
+    }
+
+    pub fn saved(self, pos: ChunkPos) {
+        let _ = self.reply.send(Some(Candidate {
+            pos,
+            starts: Vec::new(),
+            checked: self.query.checked,
+        }));
+    }
 }
 
 pub(super) enum Reference {
@@ -84,14 +116,23 @@ pub(super) enum Reference {
 
 enum Waiting {
     Searching(Receiver<Option<Candidate>>),
-    Saving(Receiver<Reference>, ChunkPos, &'static str),
-    Loading(ChunkPos, &'static str),
+    Saving(Receiver<Reference>, ChunkPos),
+    Loading(ChunkPos),
 }
 
 pub(crate) struct Search {
     query: Query,
-    attempts: u8,
     waiting: Waiting,
+}
+
+impl Search {
+    /// Keep an in-flight destination when an unrelated player's view moves.
+    pub fn load_view(&self) -> Option<super::View> {
+        match self.waiting {
+            Waiting::Loading(center) => Some(super::View { center, radius: 1 }),
+            _ => None,
+        }
+    }
 }
 
 impl World {
@@ -114,10 +155,10 @@ impl World {
             from: ChunkPos::of_block(origin),
             target,
             checked: 0,
+            assemble: None,
         };
         Search {
             query,
-            attempts: 0,
             waiting: self.locate(query),
         }
     }
@@ -126,48 +167,43 @@ impl World {
     /// and stamps unloaded ones in queue order, before any later load.
     pub(crate) fn poll_map(&mut self, search: &mut Search) -> Poll<Option<Compound>> {
         let target = search.query.target;
-        let (pos, id) = match &search.waiting {
+        let pos = match &search.waiting {
             Waiting::Searching(result) => {
                 let candidate = match result.try_recv() {
                     Ok(Some(found)) => found,
                     Ok(None) | Err(TryRecvError::Disconnected) => return Poll::Ready(None),
                     Err(TryRecvError::Empty) => return Poll::Pending,
                 };
-                let Candidate {
-                    pos, id, checked, ..
-                } = candidate;
-                search.query.checked = checked;
-                search.attempts += 1;
+                let pos = candidate.pos;
+                search.query.checked = candidate.checked;
                 if self.loaded(pos).is_none() && !self.is_loading(pos) {
                     let (reply, result) = channel();
-                    self.io.send(Request::MapReference(
-                        Box::new(candidate),
-                        target.skip_known,
-                        reply,
-                    ));
-                    search.waiting = Waiting::Saving(result, pos, id);
+                    self.io
+                        .send(Request::MapReference(Box::new(candidate), target, reply));
+                    search.waiting = Waiting::Saving(result, pos);
                     return Poll::Pending;
                 }
-                (pos, id)
+                pos
             }
-            Waiting::Saving(result, pos, id) => match result.try_recv() {
+            Waiting::Saving(result, pos) => match result.try_recv() {
                 Err(TryRecvError::Empty) => return Poll::Pending,
                 Err(TryRecvError::Disconnected) => return Poll::Ready(None),
                 Ok(Reference::Available) => return Poll::Ready(self.exploration_map(*pos, target)),
                 Ok(Reference::Taken) => return self.next_candidate(search),
-                Ok(Reference::Load) => (*pos, *id),
+                Ok(Reference::Load) => *pos,
             },
-            Waiting::Loading(pos, id) => (*pos, *id),
+            Waiting::Loading(pos) => *pos,
         };
         let Some(chunk) = self.chunk(pos) else {
-            search.waiting = Waiting::Loading(pos, id);
+            search.waiting = Waiting::Loading(pos);
             return Poll::Pending;
         };
-        if !storage::structure_start(chunk, id)
-            .is_some_and(|start| usable(start, id, target.skip_known))
-        {
+        let Some(&id) = target.structures.iter().find(|id| {
+            storage::structure_start(chunk, id)
+                .is_some_and(|start| usable(start, id, target.skip_known))
+        }) else {
             return self.next_candidate(search);
-        }
+        };
         if target.skip_known {
             storage::reference_for_map(self.chunks.get_mut(&pos).unwrap(), id);
         }
@@ -175,9 +211,6 @@ impl World {
     }
 
     fn next_candidate(&self, search: &mut Search) -> Poll<Option<Compound>> {
-        if search.attempts >= MAX_STARTS {
-            return Poll::Ready(None);
-        }
         search.waiting = self.locate(search.query);
         Poll::Pending
     }

@@ -18,7 +18,7 @@ use crate::{
     dyes::{DYES, mix},
     effects::EffectId,
     enchantments,
-    world::{MapSearch, World},
+    world::{Dimension, MapSearch, View, World},
 };
 
 impl EnchantRandom for Xoroshiro {
@@ -35,6 +35,7 @@ impl EnchantRandom for Xoroshiro {
 /// draw from the very same set, so later customers must wait their turn.
 pub(crate) struct Draw {
     pub trader: i32,
+    pub dimension: Dimension,
     pub customer: Option<i32>,
     pub missed: i32,
     profession: u8,
@@ -42,6 +43,7 @@ pub(crate) struct Draw {
     origin: BlockPos,
     level: i32,
     set: &'static TradeSet,
+    sequence: Option<Xoroshiro>,
     left: Vec<&'static Trade>,
     offers: Vec<Offer>,
     waiting: Option<(&'static Trade, MapSearch)>,
@@ -69,6 +71,7 @@ impl Villager {
         }
         let mut draw = Draw {
             trader,
+            dimension: world.dimension(),
             customer: None,
             missed: 0,
             profession: self.profession,
@@ -76,13 +79,13 @@ impl Villager {
             origin,
             level,
             set,
+            sequence: None,
             left: set.trades.to_vec(),
             offers: Vec::new(),
             waiting: None,
         };
-        let queued =
-            world.searches_maps() && queue.iter().any(|other| other.set.sequence == set.sequence);
-        if queued || !draw.advance(world) {
+        if queue.iter().any(|other| other.blocks(&draw)) || !draw.advance(world) {
+            self.pending_level = level > self.level;
             queue.push_back(draw);
         } else {
             draw.finish(self);
@@ -91,6 +94,14 @@ impl Villager {
 }
 
 impl Draw {
+    pub fn blocks(&self, next: &Self) -> bool {
+        self.set.sequence.is_some() && self.set.sequence == next.set.sequence
+    }
+
+    pub fn load_view(&self) -> Option<View> {
+        self.waiting.as_ref()?.1.load_view()
+    }
+
     pub fn still_valid(&self, villager: &Villager) -> bool {
         villager.profession == self.profession
             && villager.kind_name() == self.kind
@@ -107,6 +118,7 @@ impl Draw {
                 .wrapping_sub(offer.max_uses.wrapping_mul(self.missed));
         }
         villager.level = self.level;
+        villager.pending_level = false;
         match &mut villager.offers {
             Some(existing) => existing.extend(self.offers),
             None => villager.offers = Some(self.offers),
@@ -125,9 +137,15 @@ impl Draw {
         self.waiting = None;
         let maps = world.searches_maps();
         let next = if let Some(id) = self.set.sequence {
-            let mut rng = world.sequence(id);
+            // Only publish a completed draw. A save, unload or job change
+            // during the search leaves the next trader at the same roll.
+            let mut rng = self.sequence.take().unwrap_or_else(|| world.sequence(id));
             let next = self.roll(&mut rng, map, maps);
-            world.store_sequence(id, rng);
+            if next.is_some() {
+                self.sequence = Some(rng);
+            } else {
+                world.store_sequence(id, rng);
+            }
             next
         } else {
             self.roll(&mut world.rng, map, maps)

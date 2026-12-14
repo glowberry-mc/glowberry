@@ -76,7 +76,7 @@ impl Game {
                 draw.customer.get_or_insert(entity_id);
                 return true;
             }
-        } else if villager.can_level_up() {
+        } else if villager.pending_level && villager.can_level_up() {
             // A save or unload may have interrupted the previous level-up.
             villager.add_level_offers(
                 &mut self.world,
@@ -124,25 +124,41 @@ impl Game {
     /// A draw can outlive its menu, villager or job. Only update the original
     /// customer, and recheck reach before opening a delayed first menu.
     pub(super) fn finish_map_trades(&mut self) {
-        let Some(draw) = self.trade_draws.front_mut() else {
-            return;
-        };
-        let Some(slot) = self
-            .entities
-            .by_id(draw.trader)
-            .filter(|&slot| Entities::is_mob(slot))
-            .filter(|&slot| {
-                let mob = self.entities.mob(slot);
-                mob.health > 0.0 && mob.villager().is_some_and(|v| draw.still_valid(v))
-            })
-        else {
-            self.trade_draws.pop_front();
-            return;
-        };
-        if !draw.advance(&mut self.world) {
-            return;
+        let mut index = 0;
+        while let Some(draw) = self.trade_draws.get(index) {
+            if draw.dimension != self.dimension() {
+                index += 1;
+                continue;
+            }
+            let Some(slot) = self
+                .entities
+                .by_id(draw.trader)
+                .filter(|&slot| Entities::is_mob(slot))
+                .filter(|&slot| {
+                    let mob = self.entities.mob(slot);
+                    mob.health > 0.0 && mob.villager().is_some_and(|v| draw.still_valid(v))
+                })
+            else {
+                self.trade_draws.remove(index);
+                continue;
+            };
+            // Only draws sharing a named sequence have to wait for each other.
+            if self
+                .trade_draws
+                .iter()
+                .take(index)
+                .any(|earlier| earlier.blocks(draw))
+                || !self.trade_draws[index].advance(&mut self.world)
+            {
+                index += 1;
+                continue;
+            }
+            self.finish_draw(index, slot);
         }
-        let draw = self.trade_draws.pop_front().unwrap();
+    }
+
+    fn finish_draw(&mut self, index: usize, slot: Slot) {
+        let draw = self.trade_draws.remove(index).unwrap();
         let waiting = draw.customer;
         let mob = self.entities.mob_mut(slot);
         let villager = mob.villager_mut().unwrap();
