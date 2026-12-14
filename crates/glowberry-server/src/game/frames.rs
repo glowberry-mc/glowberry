@@ -57,7 +57,7 @@ impl Game {
         } else {
             "item_frame"
         };
-        self.entity_sound_from(&format!("minecraft:entity.{kind}.{action}"), pos, 1., 1., 4);
+        self.entity_sound_from(&format!("minecraft:entity.{kind}.{action}"), pos, 1., 1., 6);
     }
 
     pub(super) fn place_frame(

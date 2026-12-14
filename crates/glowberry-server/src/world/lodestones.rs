@@ -16,6 +16,9 @@ pub(crate) struct Lodestones {
     imported: bool,
     pending: Option<BlockPos>,
     missing: Option<BlockPos>,
+    /// A target whose chunk could not be read. It keeps pointing, as on a
+    /// read error, but isn't read again every tick.
+    unreadable: Option<BlockPos>,
 }
 
 fn key(packed: i64) -> (i32, i32, i64) {
@@ -57,7 +60,8 @@ impl Lodestones {
         match found {
             Some(true) => self.set(pos, true),
             Some(false) => self.missing = Some(pos),
-            None => {} // Never erase a target on a read error.
+            // Never erase a target on a read error, and don't retry it.
+            None => self.unreadable = Some(pos),
         }
     }
 
@@ -128,6 +132,9 @@ impl super::World {
         }
         // A vanilla save may have a valid target we have never visited.
         // Check one unknown target at a time without generating terrain.
+        if self.lodestones.unreadable == Some(pos) {
+            return false;
+        }
         if self.lodestones.pending.is_none() {
             self.lodestones.pending = Some(pos);
             self.io.send(super::Request::CheckLodestone(pos));

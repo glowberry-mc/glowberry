@@ -235,6 +235,7 @@ pub fn advancement(id: &str, luck: f32, rng: &mut Rng) -> Vec<ItemStack> {
             tool: &ItemStack::EMPTY,
             luck,
             origin: Origin::Reward,
+            biome: None,
         };
         roll_table(table, &context, rng, &mut |drop| {
             split(drop, &mut |stack| stacks.push(stack))
