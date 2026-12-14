@@ -59,6 +59,45 @@ impl SavedFields {
     }
 }
 
+/// Only a snapshot or an incoming tree owns its children. The live pools
+/// store ids so riding does not displace a mob's species-specific state.
+pub struct MobTree {
+    pub mob: Mob,
+    pub passengers: Vec<MobTree>,
+}
+
+impl MobTree {
+    fn read(nbt: &Compound, mobs: &MobRegistry, depth: usize) -> Option<Self> {
+        // Keep excessively deep or partially unsupported trees intact on disk.
+        if depth >= 32 {
+            return None;
+        }
+        let ty = mobs.get(EntityTypeId::from_name(nbt.str("id")?)?)?;
+        let mob = read_mob(nbt, Base::read(nbt)?, ty);
+        let mut passengers = Vec::new();
+        if nbt.contains("Passengers") {
+            for child in nbt.list("Passengers")? {
+                passengers.push(Self::read(child.as_compound()?, mobs, depth + 1)?);
+            }
+        }
+        Some(Self { mob, passengers })
+    }
+
+    fn into_nbt(self) -> Compound {
+        let mut nbt = write_mob(self.mob);
+        if !self.passengers.is_empty() {
+            nbt.insert(
+                "Passengers",
+                self.passengers
+                    .into_iter()
+                    .map(|child| Tag::compound(child.into_nbt()))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        nbt
+    }
+}
+
 pub enum StoredEntity {
     Item(DroppedItem),
     Orb(Orb),
@@ -69,6 +108,7 @@ pub enum StoredEntity {
     Cloud(Cloud),
     Eye(Eye),
     Mob(Mob),
+    Tree(Box<MobTree>),
     Raw(Arc<[u8]>),
 }
 
@@ -78,23 +118,6 @@ impl StoredEntity {
         mobs: &MobRegistry,
         counts: &mut Counts,
     ) -> glowberry_anvil::Result<Self> {
-        // Only a single skeleton on a skeleton horse has live riding
-        // behaviour. Keep every other passenger tree intact as before.
-        use super::mob::vanilla::storm;
-        if nbt.str("id") == Some(storm::HORSE)
-            && let Some([tag]) = nbt.list("Passengers")
-            && let Some(rider) = tag.as_compound()
-            && rider.str("id") == Some("minecraft:skeleton")
-            && let Some(Self::Mob(rider)) = Self::read_live(rider, mobs)
-            && let Some(base) = Base::read(&nbt)
-            && let Some(ty) = EntityTypeId::from_name(storm::HORSE).and_then(|id| mobs.get(id))
-        {
-            let mut root = nbt;
-            root.remove("Passengers");
-            let mut horse = read_mob(&root, base, ty);
-            horse.data = Some(Box::new(storm::Passenger(Some(rider))));
-            return Ok(Self::Mob(horse));
-        }
         if let Some(entity) = Self::read_live(&nbt, mobs) {
             return Ok(entity);
         }
@@ -105,7 +128,7 @@ impl StoredEntity {
 
     fn read_live(nbt: &Compound, mobs: &MobRegistry) -> Option<Self> {
         if nbt.contains("Passengers") {
-            return None;
+            return Some(Self::Tree(Box::new(MobTree::read(nbt, mobs, 0)?)));
         }
         let name = nbt.str("id")?;
         let base = Base::read(nbt)?;
@@ -144,6 +167,7 @@ impl StoredEntity {
             Self::Cloud(entity) => Ok(write_cloud(entity)),
             Self::Eye(entity) => Ok(write_eye(entity)),
             Self::Mob(mob) => Ok(write_mob(mob)),
+            Self::Tree(tree) => Ok(tree.into_nbt()),
             Self::Raw(bytes) => Ok(glowberry_nbt::read_disk_compound_slice(
                 &mut &bytes[..],
                 Limits::unlimited(),
@@ -177,9 +201,25 @@ pub fn summoned(
     nbt: &mut Compound,
     mobs: &MobRegistry,
 ) -> Option<StoredEntity> {
+    fill_summon(nbt, pos, uuid, 0)?;
+    nbt.insert("id", kind);
+    StoredEntity::read_live(nbt, mobs)
+}
+
+fn fill_summon(nbt: &mut Compound, pos: [f64; 3], uuid: u128, depth: usize) -> Option<()> {
+    if depth >= 32 {
+        return None;
+    }
+    if let Some(Tag::List(children)) = nbt.get_mut("Passengers") {
+        for child in children.iter_mut() {
+            let child = child.as_compound_mut()?;
+            let name = EntityTypeId::from_name(child.str("id")?)?.name();
+            child.insert("id", name);
+            fill_summon(child, pos, crate::host::uuid().as_u128(), depth + 1)?;
+        }
+    }
     let uuid = read_uuid(nbt, "UUID").unwrap_or(uuid);
     nbt.insert("UUID", uuid_words(uuid));
-    nbt.insert("id", kind);
     nbt.insert("Pos", pos.map(Tag::Double).to_vec());
     if !nbt.contains("Motion") {
         nbt.insert("Motion", vec![Tag::Double(0.0); 3]);
@@ -187,7 +227,7 @@ pub fn summoned(
     if !nbt.contains("Rotation") {
         nbt.insert("Rotation", vec![Tag::Float(0.0); 2]);
     }
-    StoredEntity::read_live(nbt, mobs)
+    Some(())
 }
 
 struct Base {
@@ -861,13 +901,12 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
         .filter(|n| n.is_finite())
         .unwrap_or(0.0);
     mob.fire = nbt.short("Fire").unwrap_or(0);
-    mob.no_gravity = nbt.bool("NoGravity").unwrap_or(false);
     mob.no_ai = nbt.bool("NoAI").unwrap_or(false);
     mob.flags = super::mob::MobFlags::new(
         nbt.bool("Invulnerable").unwrap_or(false),
         nbt.bool("Silent").unwrap_or(false),
     );
-    mob.age_locked = nbt.bool("AgeLocked").unwrap_or(false);
+    mob.flags.load(nbt);
     if mob.ty.hostile.is_none() || mob.ty.breeding.is_some() {
         mob.age = nbt.int("Age").unwrap_or(0);
     }
@@ -881,7 +920,7 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
             "id" | "UUID" | "Pos" | "Motion" | "Rotation" | "OnGround" | "Health" | "HurtTime"
             | "DeathTime" | "Air" | "fall_distance" | "Fire" | "TicksFrozen" | "Invulnerable"
             | "NoGravity" | "AbsorptionAmount" | "active_effects" | "NoAI" | "Silent" | "Age"
-            | "AgeLocked" => true,
+            | "AgeLocked" | "Passengers" => true,
             "InLove" if mob.ty.breeding.is_some() => true,
             "CanPickUpLoot" => {
                 // Older Glowberry villager saves always wrote false and included
@@ -953,7 +992,7 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
     mob
 }
 
-fn write_mob(mut mob: Mob) -> Compound {
+fn write_mob(mob: Mob) -> Compound {
     let mut nbt = Base {
         uuid: mob.uuid.as_u128(),
         pos: mob.pos,
@@ -979,7 +1018,7 @@ fn write_mob(mut mob: Mob) -> Compound {
     nbt.insert("DeathTime", i16::from(mob.death_ticks));
     if mob.ty.hostile.is_none() || mob.ty.breeding.is_some() {
         nbt.insert("Age", mob.age);
-        nbt.insert("AgeLocked", mob.age_locked);
+        nbt.insert("AgeLocked", mob.flags.age_locked());
         nbt.insert("ForcedAge", 0_i32);
         if mob.villager().is_none() {
             nbt.insert("InLove", mob.goals.in_love());
@@ -987,7 +1026,7 @@ fn write_mob(mut mob: Mob) -> Compound {
     }
     for (key, value) in [
         ("NoAI", mob.no_ai),
-        ("NoGravity", mob.no_gravity),
+        ("NoGravity", mob.flags.no_gravity()),
         ("Silent", mob.flags.silent()),
     ] {
         if value {
@@ -1031,12 +1070,6 @@ fn write_mob(mut mob: Mob) -> Compound {
             }
         }
         *entries = attrs.into_boxed_slice();
-    }
-    if let Some(rider) = mob
-        .data_mut::<super::mob::vanilla::storm::Passenger>()
-        .and_then(|p| p.0.take())
-    {
-        nbt.insert("Passengers", vec![Tag::compound(write_mob(rider))]);
     }
     nbt
 }
@@ -1262,6 +1295,30 @@ mod tests {
     }
 
     #[test]
+    fn one_unknown_passenger_keeps_the_whole_tree_dormant() {
+        let registry = MobRegistry::vanilla();
+        let mob = |name, uuid| {
+            let mut data = Compound::new();
+            summoned(name, [0.; 3], uuid, &mut data, &registry).unwrap();
+            data
+        };
+        let unknown = mob("minecraft:pig", 3)
+            .with("id", "example:unknown")
+            .with("custom", 42);
+        let root = mob("minecraft:cow", 1).with(
+            "Passengers",
+            vec![
+                Tag::compound(mob("minecraft:chicken", 2)),
+                Tag::compound(unknown),
+            ],
+        );
+        let stored =
+            StoredEntity::read_counting(root.clone(), &registry, &mut Counts::default()).unwrap();
+        assert!(matches!(stored, StoredEntity::Raw(_)));
+        assert_eq!(stored.into_nbt().unwrap(), root);
+    }
+
+    #[test]
     fn dormant_mobs_count_as_in_the_vanilla_spawn_probe() {
         use glowberry_data::spawns::Category;
         let mobs = MobRegistry::vanilla();
@@ -1350,7 +1407,7 @@ mod tests {
                     match &entry {
                         StoredEntity::Item(_) => items += 1,
                         StoredEntity::Orb(_) => orbs += 1,
-                        StoredEntity::Mob(_) => mobs += 1,
+                        StoredEntity::Mob(_) | StoredEntity::Tree(_) => mobs += 1,
                         StoredEntity::Arrow(_)
                         | StoredEntity::FallingBlock(_)
                         | StoredEntity::Fireball(_)

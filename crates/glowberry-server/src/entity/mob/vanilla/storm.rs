@@ -5,14 +5,6 @@ use hostile::{Despawn, Hostile, PlayerTargeting};
 
 pub const MOOSHROOM: &str = "minecraft:mooshroom";
 pub const WITCH: &str = "minecraft:witch";
-#[derive(Clone)]
-pub struct Riding(pub i32);
-#[derive(Clone)]
-pub struct MountedBy(pub i32);
-/// Between the game thread and the saved entity tree.
-#[derive(Clone)]
-pub struct Passenger(pub Option<Mob>);
-
 pub const HORSE: &str = "minecraft:skeleton_horse";
 
 pub(super) static MUSHROOM_COW: MobType = MobType {

@@ -1392,6 +1392,8 @@ impl Game {
 
     /// Send the death screen and the announcement before dropping the inventory.
     fn die(&mut self, index: usize, attacker: Option<i32>, weapon: Option<&ItemStack>) {
+        self.dismount(index);
+        self.release_leads(self.players[index].entity_id);
         self.cut_line(index);
         let index = if self.guest.is_some() {
             let conn = self.players[index].conn;

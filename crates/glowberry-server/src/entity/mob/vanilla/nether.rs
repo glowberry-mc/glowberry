@@ -122,7 +122,7 @@ fn equip_spear(mob: &mut Mob) {
     equip_mainhand(mob, &SPEAR, "minecraft:golden_spear");
 }
 
-fn equip_mainhand(mob: &mut Mob, shared: &OnceLock<Arc<Compound>>, name: &str) {
+pub(crate) fn equip_mainhand(mob: &mut Mob, shared: &OnceLock<Arc<Compound>>, name: &str) {
     let default = shared.get_or_init(|| {
         Arc::new(Compound::new().with(
             "equipment",

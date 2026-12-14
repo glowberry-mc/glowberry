@@ -1,0 +1,448 @@
+//! The saved leash belongs to the mob. A knot is a shared, temporary
+//! endpoint, rebuilt from the fence coordinates when its chunk arrives.
+use super::{BlockPos, Game, GameMode, Hand, Player, encode, play};
+use crate::{
+    entity::{
+        Entities, Slot,
+        mob::{Mob, Pursuit, Target},
+        riding::{Knot, Lead, LeadTarget},
+    },
+    loot,
+    world::chunk::ChunkPos,
+};
+use glowberry_data::{EntityTypeId, tags};
+
+fn centre(pos: BlockPos) -> [f64; 3] {
+    [pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5)
+}
+
+pub(super) fn leashable(mob: &Mob) -> bool {
+    matches!(
+        mob.type_id.name(),
+        "minecraft:pig"
+            | "minecraft:cow"
+            | "minecraft:mooshroom"
+            | "minecraft:chicken"
+            | "minecraft:sheep"
+            | "minecraft:strider"
+            | "minecraft:hoglin"
+            | "minecraft:zoglin"
+            | "minecraft:skeleton_horse"
+    )
+}
+
+fn squared(delta: [f64; 3]) -> f64 {
+    delta.into_iter().map(|d| d * d).sum()
+}
+
+fn between(from: [f64; 3], to: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|i| to[i] - from[i])
+}
+
+pub(super) fn within_reach(mut delta: [f64; 3], height_difference: f64) -> bool {
+    delta[1] += height_difference * 0.5;
+    squared(delta) <= 144.
+}
+
+pub(super) fn pull(mob: &mut Mob, mut delta: [f64; 3], holder_height: f64) {
+    // The elastic force acts at the front of the mob, not at its feet.
+    let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
+    let [width, height, _] = mob.dimensions();
+    delta[0] += width * 0.5 * sin;
+    delta[1] += (holder_height - height) * 0.5;
+    delta[2] -= width * 0.5 * cos;
+    let distance = squared(delta).sqrt();
+    if distance > 6. {
+        let tension = (distance - 6.) * 0.24 / distance;
+        delta[1] *= 0.25;
+        for (velocity, axis) in mob.vel.iter_mut().zip(delta) {
+            *velocity += axis * tension;
+        }
+        mob.fall = 0.;
+    }
+}
+
+impl Game {
+    fn knot(&mut self, pos: BlockPos) -> i32 {
+        if let Some(knot) = self.entities.links.knots.iter().find(|k| k.pos == pos) {
+            return knot.id;
+        }
+        let id = self.next_entity_id;
+        self.next_entity_id += 1;
+        self.entities.links.knots.push(Knot {
+            id,
+            pos,
+            uuid: crate::host::uuid(),
+        });
+        id
+    }
+
+    fn attach(&mut self, slot: Slot, holder: i32, target: LeadTarget) {
+        let mob = self.entities.mob_mut(slot);
+        let id = mob.id;
+        mob.flags.set_leashed(true);
+        if let Some(link) = self.entities.links.leads.iter_mut().find(|l| l.mob == id) {
+            link.holder = holder;
+            link.target = target;
+            link.unresolved_ticks = 0;
+        } else {
+            self.entities.links.leads.push(Lead {
+                mob: id,
+                holder,
+                unresolved_ticks: 0,
+                target,
+            });
+        }
+        self.send_link(id, holder);
+    }
+
+    fn send_link(&self, entity: i32, holder: i32) {
+        let packet = encode(&play::SetEntityLink { entity, holder });
+        for viewer in &self.players {
+            if viewer.tracking.contains(&entity) && knows(&self.entities, viewer, holder) {
+                viewer.send_bytes(packet.clone());
+            }
+        }
+    }
+
+    fn detach(&mut self, index: usize, drop: bool) {
+        let link = self.entities.links.leads.remove(index);
+        let Some(slot) = self.entities.by_id(link.mob) else {
+            return;
+        };
+        let mob = self.entities.mob_mut(slot);
+        let pos = mob.pos;
+        mob.flags.set_leashed(false);
+        self.send_link(link.mob, 0);
+        if drop
+            && self
+                .world
+                .game_rules()
+                .get_bool("minecraft:entity_drops", true)
+        {
+            self.mob_drop(pos, loot::farm_stack("lead", 1));
+        }
+    }
+
+    pub(super) fn release_leads(&mut self, id: i32) {
+        for i in (0..self.entities.links.leads.len()).rev() {
+            let link = self.entities.links.leads[i];
+            if link.mob == id || link.holder == id {
+                self.detach(i, true);
+            }
+        }
+    }
+
+    pub(super) fn lead_interaction(&mut self, index: usize, slot: Slot, hand: Hand) -> bool {
+        let mob = self.entities.mob(slot);
+        let p = &self.players[index];
+        let held = match hand {
+            Hand::Main => p.inventory.main_hand(),
+            Hand::Off => p.inventory.off_hand(),
+        };
+        let creative = p.game_mode == GameMode::Creative;
+        let id = p.entity_id;
+        if let Some(i) = self
+            .entities
+            .links
+            .leads
+            .iter()
+            .position(|l| l.mob == mob.id)
+        {
+            let shears = held.item().name() == "minecraft:shears";
+            if self.entities.links.leads[i].holder == id || shears {
+                self.detach(i, !creative);
+                if shears {
+                    self.damage_held_item(index, hand == Hand::Off, 1);
+                }
+                return true;
+            }
+            return false;
+        }
+        if held.item().name() != "minecraft:lead" || !leashable(mob) || mob.vehicle != 0 {
+            return false;
+        }
+        self.attach(slot, id, LeadTarget::Entity(p.uuid));
+        if !creative {
+            self.players[index].inventory.consume(hand == Hand::Off, 1);
+        }
+        true
+    }
+
+    pub(super) fn tie_fence(&mut self, index: usize, pos: BlockPos) -> bool {
+        if self.entities.links.leads.is_empty()
+            || !tags::block::FENCES.contains(self.world.block(pos).block().0)
+        {
+            return false;
+        }
+        let id = self.players[index].entity_id;
+        let mut tied = false;
+        for i in 0..self.entities.links.leads.len() {
+            let link = self.entities.links.leads[i];
+            if link.holder == id
+                && let Some(slot) = self.entities.by_id(link.mob)
+                && squared(between(self.entities.mob(slot).pos, centre(pos))) <= 144.
+            {
+                let knot = self.knot(pos);
+                self.attach(slot, knot, LeadTarget::Fence(pos));
+                tied = true;
+            }
+        }
+        if tied {
+            self.entity_sound("minecraft:entity.leash_knot.place", centre(pos), 1., 1.);
+        }
+        tied
+    }
+
+    pub(super) fn use_knot(&mut self, index: usize, id: i32, attack: bool) -> bool {
+        let Some(pos) = self
+            .entities
+            .links
+            .knots
+            .iter()
+            .find(|k| k.id == id)
+            .map(|k| k.pos)
+        else {
+            return false;
+        };
+        let p = &self.players[index];
+        if p.game_mode == GameMode::Spectator
+            || p.vitals.is_dead()
+            || !p.tracking.contains(&id)
+            || !p.actor().can_reach(pos)
+            || self.spawn_protects(index, pos)
+        {
+            return true;
+        }
+        let owner = p.entity_id;
+        let uuid = p.uuid;
+        let creative = p.game_mode == GameMode::Creative;
+        let cut = attack || p.inventory.main_hand().item().name() == "minecraft:shears";
+        if !cut && self.tie_fence(index, pos) {
+            return true;
+        }
+        let mut changed = false;
+        for i in (0..self.entities.links.leads.len()).rev() {
+            let link = self.entities.links.leads[i];
+            if link.holder != id {
+                continue;
+            }
+            if cut {
+                self.detach(i, !creative);
+            } else if let Some(slot) = self.entities.by_id(link.mob) {
+                self.attach(slot, owner, LeadTarget::Entity(uuid));
+            }
+            changed = true;
+        }
+        if changed && cut && !attack {
+            self.damage_held_item(index, false, 1);
+        }
+        true
+    }
+
+    fn holder_position(&self, id: i32) -> Option<[f64; 3]> {
+        if let Some(slot) = self.entities.by_id(id) {
+            return Some(self.entities.identity(slot).2);
+        }
+        if let Some(p) = self.players.iter().find(|p| p.entity_id == id) {
+            return Some(p.position);
+        }
+        self.entities
+            .links
+            .knots
+            .iter()
+            .find(|k| k.id == id)
+            .map(|k| centre(k.pos))
+    }
+
+    pub(super) fn tick_leads(&mut self) {
+        for i in (0..self.entities.links.leads.len()).rev() {
+            let link = self.entities.links.leads[i];
+            let Some(slot) = self.entities.by_id(link.mob) else {
+                continue;
+            };
+            let mob = self.entities.mob(slot);
+            if mob.health <= 0. || mob.vehicle != 0 {
+                self.detach(i, true);
+                continue;
+            }
+            let holder = match link.target {
+                LeadTarget::Fence(pos) => {
+                    if !self.world.has_entity_chunk(ChunkPos::of_block(pos)) {
+                        continue;
+                    }
+                    if !tags::block::FENCES.contains(self.world.block(pos).block().0) {
+                        self.detach(i, true);
+                        continue;
+                    }
+                    self.knot(pos)
+                }
+                LeadTarget::Entity(_)
+                    if link.holder != 0 && self.holder_position(link.holder).is_some() =>
+                {
+                    link.holder
+                }
+                LeadTarget::Entity(uuid) => {
+                    let found = self
+                        .players
+                        .iter()
+                        .find(|p| p.uuid == uuid)
+                        .map(|p| p.entity_id)
+                        .or_else(|| {
+                            self.entities
+                                .find_mob_by_uuid(uuid.as_u128())
+                                .map(|s| self.entities.mob(s).id)
+                        });
+                    let Some(id) = found else {
+                        // Give a neighbouring chunk time to arrive, even
+                        // when the other endpoint unloaded after a long ride.
+                        let pending = &mut self.entities.links.leads[i].unresolved_ticks;
+                        *pending += 1;
+                        if *pending >= 100 {
+                            self.detach(i, true);
+                        }
+                        continue;
+                    };
+                    id
+                }
+            };
+            if holder != link.holder {
+                self.entities.links.leads[i].holder = holder;
+                self.entities.links.leads[i].unresolved_ticks = 0;
+                self.send_link(link.mob, holder);
+            }
+            let Some(pos) = self.holder_position(holder) else {
+                continue;
+            };
+            let height = if let Some(target) = self.entities.by_id(holder) {
+                self.entities.mob(target).dimensions()[1]
+            } else if matches!(link.target, LeadTarget::Fence(_)) {
+                0.
+            } else {
+                1.8
+            };
+            let mob = self.entities.mob_mut(slot);
+            let delta = between(mob.pos, pos);
+            if !within_reach(delta, height - mob.dimensions()[1]) {
+                self.detach(i, true);
+            } else if squared(delta) > 25. {
+                pull(mob, delta, height);
+            }
+        }
+        for i in (0..self.entities.links.knots.len()).rev() {
+            let knot = &self.entities.links.knots[i];
+            if !self
+                .entities
+                .links
+                .leads
+                .iter()
+                .any(|l| l.holder == knot.id)
+            {
+                let knot = self.entities.links.knots.swap_remove(i);
+                self.entity_sound(
+                    "minecraft:entity.leash_knot.break",
+                    centre(knot.pos),
+                    1.,
+                    1.,
+                );
+                self.untrack_entities(&[knot.id]);
+            }
+        }
+    }
+
+    pub(super) fn lead_target(&self, slot: Slot) -> Option<Target> {
+        let mob = self.entities.mob(slot);
+        if !mob.flags.leashed() || mob.no_ai {
+            return None;
+        }
+        let link = self.entities.links.leads.iter().find(|l| l.mob == mob.id)?;
+        let feet = self.holder_position(link.holder)?;
+        let pursuit = if squared(between(mob.pos, feet)) > 36. {
+            Pursuit::Hold
+        } else {
+            Pursuit::Visit {
+                speed: 1.,
+                close: 2.,
+            }
+        };
+        Some(Target {
+            feet,
+            eyes: None,
+            pursuit: Some(pursuit),
+        })
+    }
+
+    pub(super) fn sync_knots(&mut self) {
+        for knot in &self.entities.links.knots {
+            let mut packet = None;
+            for player in &mut self.players {
+                if !player.tracking.contains(&knot.id)
+                    && knot_visible(knot, player)
+                    && player.out.can_send_bulk()
+                {
+                    player.tracking.insert(knot.id);
+                    let body = packet.get_or_insert_with(|| {
+                        encode(&play::AddEntity {
+                            entity_id: knot.id,
+                            uuid: knot.uuid,
+                            kind: i32::from(
+                                EntityTypeId::from_name("minecraft:leash_knot").unwrap().0,
+                            ),
+                            position: centre(knot.pos),
+                            yaw: 0.,
+                            pitch: 0.,
+                            head_yaw: 0.,
+                            data: 0,
+                            velocity: [0.; 3],
+                        })
+                    });
+                    player.send_bytes(body.clone());
+                    pair_links(&self.entities, player, knot.id);
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn knot_visible(knot: &Knot, player: &Player) -> bool {
+    player.chunks.sent.contains(&ChunkPos::of_block(knot.pos))
+        && squared(between(player.position, centre(knot.pos))) <= 64. * 64.
+}
+
+fn knows(entities: &Entities, p: &Player, id: i32) -> bool {
+    p.tracking.contains(&id)
+        || (entities.by_id(id).is_none() && !entities.links.knots.iter().any(|k| k.id == id))
+}
+
+/// Either end can enter view first, even on different ticks when the
+/// connection's bulk queue fills up.
+pub(super) fn pair_links(entities: &Entities, p: &Player, id: i32) {
+    for lead in &entities.links.leads {
+        if (lead.mob == id || lead.holder == id)
+            && lead.holder != 0
+            && p.tracking.contains(&lead.mob)
+            && knows(entities, p, lead.holder)
+        {
+            p.send(&play::SetEntityLink {
+                entity: lead.mob,
+                holder: lead.holder,
+            });
+        }
+    }
+    for vehicle in [Some(id), entities.links.vehicle(id)].into_iter().flatten() {
+        if !p.tracking.contains(&vehicle) {
+            continue;
+        }
+        let passengers: smallvec::SmallVec<[_; 2]> = entities
+            .links
+            .riders(vehicle)
+            .filter(|&child| knows(entities, p, child))
+            .collect();
+        if !passengers.is_empty() {
+            p.send(&play::SetPassengers {
+                vehicle,
+                passengers: &passengers,
+            });
+        }
+    }
+}

@@ -336,8 +336,8 @@ fn replay_vanilla_combat() {
         else {
             panic!("invalid setup {setup:?}")
         };
-        // Keep the vanilla recordings for passengers (#20) and scoreboards (#90).
-        if team == "true" || riding == "true" || passenger == "true" {
+        // Scoreboards (#90) supply the friendly fire setting.
+        if team == "true" {
             continue;
         }
         let (_dir, mut game, mut clients) = arena();
@@ -364,6 +364,13 @@ fn replay_vanilla_combat() {
         let mob = game.entities.mob_mut(slot_mob);
         mob.on_ground = true;
         let mob_id = mob.id;
+        if riding == "true" {
+            // The mount has an impulse, but its seat has not moved yet.
+            mob.vel[2] = 0.6;
+            game.entities.links.board(mob_id, game.players[0].entity_id);
+        } else if passenger == "true" {
+            game.entities.links.board(mob_id, game.players[1].entity_id);
+        }
         let a = &mut game.players[0];
         a.tracking.insert(mob_id);
         a.inventory.set_slot(36, stack(weapon));
@@ -443,8 +450,8 @@ fn replay_vanilla_combat() {
                 velocity,
                 left,
                 right,
-                _mounted,
-                _ridden,
+                mounted,
+                ridden,
                 action,
                 forward,
                 target,
@@ -509,7 +516,7 @@ fn replay_vanilla_combat() {
                         game.tick_player_use(i);
                         let p = &mut game.players[i];
                         p.known_movement = vector(speed).map(|v| v / 20.);
-                        p.on_ground = true;
+                        p.on_ground = game.entities.links.vehicle(p.entity_id).is_none();
                         slots(p);
                     }
                     game.finish_combat_tick();
@@ -536,6 +543,8 @@ fn replay_vanilla_combat() {
                 (b.draw.is_some(), using),
                 (b.combat.disabled.is_some(), disabled),
                 (a.sprinting, sprinting),
+                (game.entities.links.vehicle(attacker).is_some(), mounted),
+                (game.entities.links.vehicle(defender).is_some(), ridden),
             ] {
                 assert_eq!(value, expected == "true", "{name} {tick}");
             }

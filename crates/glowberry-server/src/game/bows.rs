@@ -121,6 +121,14 @@ impl Game {
         let player = &self.players[index];
         let slot = hand_slot(player, packet.hand);
         let bow = player.inventory.slot(slot);
+        if matches!(
+            bow.item().name(),
+            "minecraft:carrot_on_a_stick" | "minecraft:warped_fungus_on_a_stick"
+        ) {
+            self.acknowledge(index, packet.sequence);
+            self.boost(index, packet.hand, slot);
+            return;
+        }
         if bow.item().name() == "minecraft:written_book" {
             self.acknowledge(index, packet.sequence);
             self.open_book(index, slot, packet.hand);

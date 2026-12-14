@@ -245,6 +245,15 @@ fn floor_top(state: BlockState) -> Option<f64> {
 }
 
 fn stand_near(terrain: &dyn Terrain, pos: BlockPos, safe: bool) -> Option<[f64; 3]> {
+    landing(terrain, pos, safe, 1.8)
+}
+
+pub(super) fn landing(
+    terrain: &dyn Terrain,
+    pos: BlockPos,
+    safe: bool,
+    height: f32,
+) -> Option<[f64; 3]> {
     let here = terrain.block(pos);
     let below = terrain.block(relative(pos, Direction::Down));
     let floor = floor_top(here).or_else(|| {
@@ -267,7 +276,7 @@ fn stand_near(terrain: &dyn Terrain, pos: BlockPos, safe: bool) -> Option<[f64; 
         f64::from(pos.y) + floor,
         f64::from(pos.z) + 0.5,
     ];
-    let body = bounding_box(position, 1.8);
+    let body = bounding_box(position, height);
     let border = super::WORLD_BORDER;
     let within_border = [0, 2]
         .into_iter()

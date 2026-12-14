@@ -84,7 +84,11 @@ impl Game {
                             StoredEntity::Mob(mut mob) => {
                                 self.prepare_loaded_bastion_mob(&mut mob);
                                 mob.id = id;
-                                self.add_loaded_mob(mob);
+                                self.entities.add_mob(mob, self.world.mob_registry());
+                                state.saved_live = true;
+                            }
+                            StoredEntity::Tree(tree) => {
+                                self.install_tree(*tree, id);
                                 state.saved_live = true;
                             }
                             StoredEntity::Raw(bytes) => state.raw.push((id, bytes)),
@@ -129,7 +133,7 @@ impl Game {
                 .push((id, entry));
         };
         let gone = self.entities.remove_where(|entities, slot| {
-            let (id, _, pos) = entities.identity(slot);
+            let (id, _, pos) = entities.identity(entities.root(slot));
             if !selected(entities, ChunkPos::containing(pos[0], pos[2])) {
                 return false;
             }

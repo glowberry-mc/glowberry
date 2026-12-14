@@ -84,6 +84,7 @@ mod furnaces;
 mod guest;
 mod hoppers;
 mod items;
+mod leads;
 mod lightning;
 pub(crate) mod mobs;
 mod orbs;
@@ -98,6 +99,7 @@ mod ray;
 mod recipes;
 mod redstone;
 mod respawn;
+mod riding;
 mod sleep;
 mod spawners;
 mod spawning;
@@ -319,6 +321,7 @@ struct Player {
     data: Option<PlayerData>,
     /// Holding the sneak key.
     sneaking: bool,
+    controls: riding::Controls,
     stance: survival::Stance,
     sprinting: bool,
     flying: bool,
@@ -897,6 +900,7 @@ impl Game {
             inventory,
             data,
             sneaking: false,
+            controls: Default::default(),
             stance: survival::Stance::Standing,
             sprinting: false,
             flying: match game_mode {
@@ -1698,7 +1702,11 @@ impl Game {
             }
             play::Serverbound::PlayerAction(action) => self.player_action(index, action),
             play::Serverbound::UseItemOn(packet) => self.use_item_on(index, packet),
-            play::Serverbound::Attack(id) => self.attack(index, id),
+            play::Serverbound::Attack(id) => {
+                if !self.use_knot(index, id, true) {
+                    self.attack(index, id);
+                }
+            }
             play::Serverbound::Punch => {
                 player.last_attack = Some(self.ticks);
                 self.swing(index, Hand::Main);
@@ -1715,11 +1723,21 @@ impl Game {
             play::Serverbound::PickItemFromBlock(packet) => self.pick_block(index, packet),
             // Only players are entities so far, and nothing picks a player.
             play::Serverbound::PickItemFromEntity(_) => {}
-            play::Serverbound::PlayerInput(input) => player.sneaking = input.shift(),
+            play::Serverbound::MoveVehicle(report, ground) => {
+                self.move_vehicle(index, report, ground)
+            }
+            play::Serverbound::PlayerInput(input) => {
+                player.sneaking = input.shift();
+                player.controls.input = input;
+                if input.shift() {
+                    self.dismount(index);
+                }
+            }
             play::Serverbound::PlayerAbilities { flying } => {
                 player.flying = flying && player.may_fly();
             }
             play::Serverbound::PlayerCommand(command) => match command {
+                play::PlayerCommand::Jump(strength) => self.charge_jump(index, strength),
                 play::PlayerCommand::LeaveBed => self.wake_player(index),
                 play::PlayerCommand::StartSprinting => self.set_sprinting(index, true),
                 play::PlayerCommand::StopSprinting => self.set_sprinting(index, false),
@@ -1746,6 +1764,7 @@ impl Game {
         rotation: [f32; 2],
         relative: [bool; 5],
     ) {
+        self.unseat(self.players[index].entity_id);
         if self.players[index].sleep.bed.is_some() {
             self.leave_bed(index);
             self.sleep_progress(true);
@@ -1885,6 +1904,9 @@ impl Game {
             (index, false)
         };
 
+        if can_use && !handled && self.tie_fence(index, pos) {
+            return;
+        }
         let Game {
             players,
             world,
@@ -2073,6 +2095,17 @@ impl Game {
         if player.awaiting_teleport.is_some() || player.sleep.bed.is_some() {
             return;
         }
+        if self.entities.links.vehicle(player.entity_id).is_some() {
+            if let Some([yaw, pitch]) = movement.rotation
+                && yaw.is_finite()
+                && pitch.is_finite()
+            {
+                player.yaw = yaw;
+                player.pitch = pitch.clamp(-90., 90.);
+                player.moved = true;
+            }
+            return;
+        }
         let (from, was_on_ground) = (player.position, player.on_ground);
         if let Some(position) = movement.position {
             if position.iter().any(|v| !v.is_finite() || v.abs() > 3.0e7) {
@@ -2108,8 +2141,11 @@ impl Game {
         if !player.vitals.is_dead() && player.game_mode != GameMode::Spectator {
             self.moved(index, from, was_on_ground);
         }
-        let player = &mut self.players[index];
+        self.update_view_centre(index);
+    }
 
+    fn update_view_centre(&mut self, index: usize) {
+        let player = &mut self.players[index];
         let center = ChunkPos::containing(player.position[0], player.position[2]);
         if center != player.view.center {
             let view = View {
@@ -2224,7 +2260,9 @@ impl Game {
         self.spawn_natural_mobs();
         self.run_random_ticks();
         self.run_block_events();
+        self.tick_leads();
         self.tick_entities();
+        self.position_players();
         self.tick_lightning();
         for i in 0..self.players.len() {
             if self.players[i].credits_pending {

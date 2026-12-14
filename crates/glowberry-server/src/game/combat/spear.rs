@@ -2,7 +2,6 @@
 //! use repeats the same sweep, with a separate contact timer per victim.
 use super::super::ray::Ray;
 use super::*;
-use crate::entity::mob::vanilla::storm;
 use glowberry_data::Spear;
 
 impl Game {
@@ -74,7 +73,11 @@ impl Game {
             [spear.margin; 3],
         );
         let mut hits = self.nearby(index, area);
+        let vehicle = self.entities.links.vehicle(player.entity_id);
         hits.retain(|target| {
+            if vehicle == Some(target.id(self)) {
+                return false;
+            }
             let bounds = inflate(target.bounds(self), [spear.margin; 3]);
             if !ray.intersects(&bounds) {
                 return false;
@@ -153,20 +156,11 @@ impl Game {
                         .knockback([x, z], strength, &mut self.rng);
                 }
             }
-            if eject
-                && let Living::Mob(slot) = victim
-                && let Some(vehicle) = self.entities.mob(slot).data::<storm::Riding>().map(|r| r.0)
-                && let Some(mount) = self.entities.by_id(vehicle)
-            {
-                self.entities.mob_mut(mount).data = None;
-                self.entities.mob_mut(slot).data = None;
-                self.broadcast_entity(
-                    vehicle,
-                    encode(&play::SetPassengers {
-                        vehicle,
-                        passengers: &[],
-                    }),
-                );
+            if eject {
+                match victim {
+                    Living::Player(i) => self.dismount(i),
+                    Living::Mob(_) => self.unseat(id),
+                }
             }
             if landed || push || eject {
                 contact = true;

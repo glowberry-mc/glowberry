@@ -168,6 +168,8 @@ public final class MobProbe {
             try (var file = new PrintWriter(Files.newBufferedWriter(Path.of("mobs.txt")))) {
                 dump = file;
                 switch (args[0]) {
+                    case "riding" -> riding(server.overworld());
+                    case "jockeys" -> jockeys(server.overworld());
                     case "combat" -> combat(server.overworld());
                     case "flat" -> flat(server.overworld(), args);
                     case "normal" -> normal(server.overworld(), args);
@@ -839,6 +841,170 @@ public final class MobProbe {
                 offer.getIntOr("specialPrice", 0));
         }
         dump.println();
+    }
+
+    static void riding(ServerLevel world) throws Exception {
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, world.getServer());
+        loadArena(world);
+        var player = anchor(world, 700, 8.5, 100, 8.5, false);
+        player.setGameMode(GameType.SURVIVAL);
+        var hand = InteractionHand.MAIN_HAND;
+        for (int x = 3; x < 15; ++x) for (int z = 3; z < 16; ++z) {
+            world.setBlockAndUpdate(new BlockPos(x, 99, z), Blocks.STONE.defaultBlockState());
+        }
+        // Vehicle travel is local to the controlling client. Query the
+        // resulting speed on the server after each mounted tick.
+        var speed = LivingEntity.class.getDeclaredMethod("getRiddenSpeed", net.minecraft.world.entity.player.Player.class);
+        speed.setAccessible(true);
+        for (var type : List.of(EntityTypes.PIG, EntityTypes.STRIDER, EntityTypes.SKELETON_HORSE,
+                EntityTypes.CHICKEN, EntityTypes.SPIDER, EntityTypes.COW, EntityTypes.ZOMBIE,
+                EntityTypes.VILLAGER, EntityTypes.HOGLIN, EntityTypes.SLIME, EntityTypes.SHEEP,
+                EntityTypes.MOOSHROOM, EntityTypes.ZOGLIN, EntityTypes.ZOMBIFIED_PIGLIN,
+                EntityTypes.PIGLIN, EntityTypes.FROSTBITE, EntityTypes.SKELETON, EntityTypes.ENDERMAN,
+                EntityTypes.CREEPER, EntityTypes.WITCH, EntityTypes.CAVE_SPIDER, EntityTypes.GHAST)) {
+            var name = BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath();
+            var mob = type.create(world, EntitySpawnReason.COMMAND);
+            mob.setPos(8.5, 100, 8.5);
+            mob.setYRot(0);
+            mob.setYBodyRot(0);
+            if (mob instanceof net.minecraft.world.entity.animal.equine.AbstractHorse horse) {
+                horse.setTamed(true);
+                dump.println("jump " + name + " " + horse.getAttributeValue(Attributes.JUMP_STRENGTH));
+            }
+            dump.println("lead " + name + " " + mob.canBeLeashed() + " " + mob.leashElasticDistance() + " " + mob.leashSnapDistance());
+            player.setItemInHand(hand, new ItemStack(Items.SADDLE));
+            player.interactOn(mob, hand, Vec3.ZERO);
+            player.setItemInHand(hand, ItemStack.EMPTY);
+            player.interactOn(mob, hand, Vec3.ZERO);
+            boolean mounted = player.isPassenger();
+            if (!mounted) player.startRiding(mob, true, false);
+            mob.positionRider(player);
+            dump.println("seat " + name + " " + mounted + " " + vector(player.position().subtract(mob.position())));
+            if (mounted) for (int yaw : new int[]{0, 90, 180, -90, 45}) {
+                mob.setYRot(yaw);
+                player.setYRot(yaw);
+                for (int blocked = 0; blocked < 3; ++blocked) {
+                    for (int h = 0; h < 2; ++h) {
+                        world.setBlockAndUpdate(new BlockPos(7, 100 + h, 8), (blocked >= 1 ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+                        world.setBlockAndUpdate(new BlockPos(9, 100 + h, 8), (blocked >= 2 ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+                    }
+                    dump.println("exit " + name + " " + yaw + " " + blocked + " " + vector(mob.getDismountLocationForPassenger(player)));
+                }
+                for (int x : new int[]{7, 9}) for (int h = 0; h < 2; ++h)
+                    world.setBlockAndUpdate(new BlockPos(x, 100 + h, 8), Blocks.AIR.defaultBlockState());
+            }
+            player.stopRiding();
+            player.setPos(8.5, 100, 8.5);
+            if (!mounted || type == EntityTypes.SKELETON_HORSE) continue;
+            var stick = new ItemStack(type == EntityTypes.PIG ? Items.CARROT_ON_A_STICK : Items.WARPED_FUNGUS_ON_A_STICK);
+            player.setItemInHand(hand, stick);
+            player.setYRot(0);
+            mob.setYRot(0);
+            player.startRiding(mob, true, false);
+            mob.setOnGround(true);
+            dump.println("start " + name + " " + speed.invoke(mob, player));
+            mob.getRandom().setSeed(42);
+            for (int tick = 0; tick < 520; ++tick) {
+                if (tick == 4 || tick == 5) {
+                    mob.getEntityData().packDirty();
+                    stick.use(world, player, hand);
+                    dump.println("boost " + name + " " + stick.getDamageValue() + " " + Optional.ofNullable(mob.getEntityData().packDirty())
+                        .map(values -> values.getFirst().id() + " " + values.getFirst().value()).orElse("-"));
+                }
+                world.tickNonPassenger(mob);
+                dump.println("drive " + name + " " + tick + " " + speed.invoke(mob, player));
+            }
+            player.stopRiding();
+        }
+        var cow = EntityTypes.COW.create(world, EntitySpawnReason.COMMAND);
+        cow.setPos(15.5, 100, 8.5);
+        cow.setYRot(0);
+        cow.setYBodyRot(0);
+        player.setYRot(0);
+        for (double dx : new double[]{0, 3, 5, 6, 6.01, 7, 8, 9, 10, 11, 11.99, 11.999, 12, 12.01, 13, 14, 16}) {
+            player.setPos(15.5 - dx, 100, 8.5);
+            cow.setLeashedTo(player, false);
+            cow.setDeltaMovement(Vec3.ZERO);
+            cow.setYRot(0);
+            cow.setYBodyRot(0);
+            net.minecraft.world.entity.Leashable.tickLeash(world, cow);
+            dump.println("stretch " + dx + " " + cow.isLeashed() + " " + vector(cow.getDeltaMovement()));
+        }
+        var fence = new BlockPos(16, 100, 8);
+        world.setBlockAndUpdate(fence, Blocks.OAK_FENCE.defaultBlockState());
+        var knot = net.minecraft.world.entity.decoration.LeashFenceKnotEntity.getOrCreateKnot(world, fence);
+        world.addFreshEntity(cow);
+        player.setPos(14.5, 100, 8.5);
+        player.setItemInHand(hand, ItemStack.EMPTY);
+        cow.setLeashedTo(knot, false);
+        player.interactOn(knot, hand, Vec3.ZERO);
+        dump.println("untie " + (cow.getLeashHolder() == player) + " " + cow.isLeashed());
+        var chicken = EntityTypes.CHICKEN.create(world, EntitySpawnReason.COMMAND);
+        chicken.setYRot(0);
+        chicken.setYBodyRot(0);
+        var zombie = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
+        zombie.setBaby(true);
+        chicken.startRiding(cow, true, false);
+        zombie.startRiding(chicken, true, false);
+        cow.positionRider(chicken);
+        chicken.positionRider(zombie);
+        dump.println("positions " + vector(chicken.position()) + " " + vector(zombie.position()));
+        for (var mount : List.of(EntityTypes.SPIDER, EntityTypes.STRIDER, EntityTypes.SKELETON_HORSE, EntityTypes.CHICKEN)) {
+            var vehicle = mount.create(world, EntitySpawnReason.COMMAND);
+            vehicle.setPos(8.5, 100, 8.5);
+            vehicle.setYRot(0);
+            vehicle.setYBodyRot(0);
+            for (var passenger : List.of(EntityTypes.SKELETON, EntityTypes.STRIDER, EntityTypes.ZOMBIFIED_PIGLIN, EntityTypes.ZOMBIE)) {
+                var rider = passenger.create(world, EntitySpawnReason.COMMAND);
+                rider.setBaby(passenger == EntityTypes.STRIDER || passenger == EntityTypes.ZOMBIE);
+                rider.startRiding(vehicle, true, false);
+                vehicle.positionRider(rider);
+                dump.println("offset " + BuiltInRegistries.ENTITY_TYPE.getKey(mount) + " " +
+                    BuiltInRegistries.ENTITY_TYPE.getKey(passenger) + " " + vector(rider.position().subtract(vehicle.position())));
+                rider.stopRiding();
+            }
+        }
+        var group = new CompoundTag();
+        for (var holder : List.<Entity>of(player, net.minecraft.world.entity.decoration.LeashFenceKnotEntity.getOrCreateKnot(world, fence))) {
+            cow.setLeashedTo(holder, false);
+            var data = saveMob(world, cow);
+            var input = TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), data);
+            var restored = net.minecraft.world.entity.EntityType.loadEntityRecursive(input, world, EntitySpawnReason.LOAD, e -> e);
+            var key = holder == player ? "player" : "fence";
+            dump.println("tree " + key + " " + data.get("leash") + " " + restored.getSelfAndPassengers().count());
+            group.put(key, data);
+        }
+        try (var out = new DataOutputStream(Files.newOutputStream(Path.of("riding.nbt")))) {
+            NbtIo.write(group, out);
+        }
+    }
+
+    static void jockeys(ServerLevel world) {
+        var difficulty = new net.minecraft.world.DifficultyInstance(Difficulty.NORMAL, 0, 0, 0);
+        world.getChunk(0, 0);
+        for (var type : List.of(EntityTypes.ZOMBIE, EntityTypes.ZOMBIFIED_PIGLIN, EntityTypes.FROSTBITE,
+                EntityTypes.SPIDER, EntityTypes.STRIDER)) {
+            int samples = 20000, babies = 0, chicken = 0, skeleton = 0, strider = 0, piglin = 0;
+            for (int i = 0; i < samples; ++i) {
+                var mob = type.create(world, EntitySpawnReason.NATURAL);
+                mob.setPos(8.5, 100, 8.5);
+                mob.finalizeSpawn(world, difficulty, EntitySpawnReason.NATURAL, null);
+                if (mob.isBaby()) babies++;
+                if (mob.getVehicle() instanceof Mob mount) {
+                    if (mount.getType() == EntityTypes.CHICKEN) chicken++;
+                    mount.discard();
+                }
+                if (mob.getFirstPassenger() instanceof Mob rider) {
+                    if (rider.getType() == EntityTypes.SKELETON) skeleton++;
+                    if (rider.getType() == EntityTypes.STRIDER) strider++;
+                    if (rider.getType() == EntityTypes.ZOMBIFIED_PIGLIN) piglin++;
+                    rider.discard();
+                }
+                mob.discard();
+            }
+            dump.printf("jockey %s %d %d %d %d %d %d%n", BuiltInRegistries.ENTITY_TYPE.getKey(type),
+                samples, babies, chicken, skeleton, strider, piglin);
+        }
     }
 
     static void strider(ServerLevel world) throws Exception {

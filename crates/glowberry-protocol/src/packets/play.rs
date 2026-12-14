@@ -30,6 +30,7 @@ pub use crate::packets::{entity::*, survival::*};
 pub enum Serverbound {
     AcceptTeleportation(i32),
     MovePlayer(MovePlayer),
+    MoveVehicle(VehiclePosition, bool),
     Chat(String),
     ChatCommand(String),
     CommandSuggestion {
@@ -125,6 +126,16 @@ impl Serverbound {
                 // already set both when issuing the teleport.
                 r.bytes(32)?;
                 Self::AcceptTeleportation(id)
+            }
+            serverbound::MOVE_VEHICLE => {
+                let position = position()?;
+                let rotation = [r.f32()?, r.f32()?];
+                if position.iter().any(|v| !v.is_finite() || v.abs() > 3.0e7)
+                    || rotation.iter().any(|v| !v.is_finite())
+                {
+                    return Err(DecodeError::Invalid("invalid vehicle movement"));
+                }
+                Self::MoveVehicle(VehiclePosition { position, rotation }, r.bool()?)
             }
             serverbound::MOVE_PLAYER_POS => {
                 let position = Some(position()?);
@@ -237,14 +248,16 @@ impl Serverbound {
             serverbound::PLAYER_COMMAND => {
                 // The player's own entity id comes first; vanilla ignores it.
                 r.varint()?;
-                let action = match r.varint()? {
+                let action = r.varint()?;
+                let strength = r.varint()?;
+                let action = match action {
                     0 => PlayerCommand::LeaveBed,
                     1 => PlayerCommand::StartSprinting,
                     2 => PlayerCommand::StopSprinting,
-                    3..=6 => PlayerCommand::Other,
+                    3 => PlayerCommand::Jump(strength.clamp(0, 100) as u8),
+                    4..=6 => PlayerCommand::Other,
                     _ => return Err(DecodeError::Invalid("player command action")),
                 };
-                r.varint()?; // jump strength
                 Self::PlayerCommand(action)
             }
             serverbound::CLIENT_COMMAND => Self::ClientCommand(match r.varint()? {
@@ -321,7 +334,8 @@ pub enum PlayerCommand {
     LeaveBed,
     StartSprinting,
     StopSprinting,
-    /// Mount jumps, a mount's inventory and starting to glide.
+    Jump(u8),
+    /// Ending a jump, opening a mount's inventory and starting to glide.
     Other,
 }
 
@@ -943,6 +957,38 @@ impl Clientbound for CompletedAdvancement {
         out.put_bool(true);
         out.put_u64(self.timestamp_ms);
         out.put_bool(true);
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct VehiclePosition {
+    pub position: [f64; 3],
+    pub rotation: [f32; 2],
+}
+
+impl Clientbound for VehiclePosition {
+    const ID: i32 = clientbound::MOVE_VEHICLE;
+
+    fn write(&self, out: &mut BytesMut) {
+        for coordinate in self.position {
+            out.put_f64(coordinate);
+        }
+        for angle in self.rotation {
+            out.put_f32(angle);
+        }
+    }
+}
+
+pub struct SetEntityLink {
+    pub entity: i32,
+    pub holder: i32,
+}
+
+impl Clientbound for SetEntityLink {
+    const ID: i32 = clientbound::SET_ENTITY_LINK;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_i32(self.entity);
+        out.put_i32(self.holder);
     }
 }
 

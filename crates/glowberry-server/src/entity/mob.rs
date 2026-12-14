@@ -479,12 +479,12 @@ pub struct Mob {
     pub type_id: EntityTypeId,
     pub on_ground: bool,
     pub no_ai: bool,
-    pub no_gravity: bool,
+    /// Zero for a free mob. Players and mobs share one network id space.
+    pub vehicle: i32,
     pub flags: MobFlags,
     pub fire: i16,
     pub frozen_ticks: u8,
     pub age: i32,
-    pub age_locked: bool,
     /// Runtime network id of the mate, adult or player this mob follows.
     pub goal_target: i32,
     pub goals: GoalMemory,
@@ -543,6 +543,34 @@ impl MobFlags {
     const AGGRESSIVE: u8 = 4;
     const CLIMBING: u8 = 8;
     const IN_BUSH: u8 = 16;
+    const NO_GRAVITY: u8 = 32;
+    const AGE_LOCKED: u8 = 64;
+    const LEASHED: u8 = 128;
+
+    pub fn set_leashed(&mut self, attached: bool) {
+        self.0 = (self.0 & !Self::LEASHED) | (u8::from(attached) * Self::LEASHED);
+    }
+
+    pub fn leashed(self) -> bool {
+        self.0 & Self::LEASHED != 0
+    }
+
+    pub fn load(&mut self, nbt: &Compound) {
+        if nbt.bool("NoGravity") == Some(true) {
+            self.0 |= Self::NO_GRAVITY;
+        }
+        if nbt.bool("AgeLocked") == Some(true) {
+            self.0 |= Self::AGE_LOCKED;
+        }
+    }
+
+    pub fn no_gravity(self) -> bool {
+        self.0 & Self::NO_GRAVITY != 0
+    }
+
+    pub fn age_locked(self) -> bool {
+        self.0 & Self::AGE_LOCKED != 0
+    }
 
     pub fn new(invulnerable: bool, silent: bool) -> Self {
         Self((u8::from(invulnerable) * Self::INVULNERABLE) | (u8::from(silent) * Self::SILENT))
@@ -724,12 +752,11 @@ impl Mob {
             air: 300,
             on_ground: false,
             no_ai: false,
-            no_gravity: false,
+            vehicle: 0,
             flags: MobFlags::default(),
             fire: 0,
             frozen_ticks: 0,
             age: 0,
-            age_locked: false,
             goal_target: 0,
             goals: GoalMemory::default(),
             growth_particles: 0,
@@ -823,9 +850,12 @@ impl Mob {
     }
 
     pub fn excluded_from_spawn_caps(&self) -> bool {
-        self.extra
-            .as_deref()
-            .is_some_and(saved::excluded_from_spawn_caps)
+        self.vehicle != 0
+            || self.flags.leashed()
+            || self
+                .extra
+                .as_deref()
+                .is_some_and(saved::excluded_from_spawn_caps)
             || self.ty.hooks.persistent.is_some_and(|holds| holds(self))
     }
 
@@ -907,7 +937,7 @@ impl Mob {
     }
 
     pub fn can_grow(&self) -> bool {
-        self.age < 0 && !self.age_locked
+        self.age < 0 && !self.flags.age_locked()
     }
 
     pub fn feed_baby(&mut self) {
@@ -1041,11 +1071,23 @@ impl Mob {
         })
     }
 
+    #[cfg(test)]
     pub fn tick(
         &mut self,
         terrain: &dyn Terrain,
         target: Option<&Target>,
         step: Option<navigation::Step>,
+        rng: &mut Rng,
+    ) -> MobTick {
+        self.tick_motion(terrain, target, step, None, rng)
+    }
+
+    pub fn tick_motion(
+        &mut self,
+        terrain: &dyn Terrain,
+        target: Option<&Target>,
+        step: Option<navigation::Step>,
+        drive: Option<super::riding::Drive>,
         rng: &mut Rng,
     ) -> MobTick {
         self.ticks = self.ticks.wrapping_add(1);
@@ -1109,6 +1151,14 @@ impl Mob {
         }
         self.sync.dirty |= self.air != before_air;
 
+        if self.vehicle != 0 || matches!(drive, Some(super::riding::Drive::Reported)) {
+            // Riders still age and take environmental damage. Their seat or
+            // the controlling client supplied this tick's movement already.
+            if result.damage.is_none() {
+                self.advance_life(rng, &mut result);
+            }
+            return result;
+        }
         let on_ground = self.on_ground;
         let ground_friction = (fluid.is_none() && on_ground).then(|| {
             terrain
@@ -1124,7 +1174,19 @@ impl Mob {
                 }
             }
         }
-        if !self.ty.hooks.flying && !self.no_ai && self.health > 0.0 {
+        if let Some(super::riding::Drive::Input {
+            forward,
+            sideways,
+            speed,
+        }) = drive
+        {
+            let angle = f64::from(self.yaw).to_radians();
+            let (sin, cos) = angle.sin_cos();
+            let scale =
+                ground_friction.map_or(speed * 0.1, |f| speed * (0.216_000_02 / (f * f * f)));
+            self.vel[0] += f64::from(scale) * (sideways * cos - forward * sin);
+            self.vel[2] += f64::from(scale) * (sideways * sin + forward * cos);
+        } else if !self.ty.hooks.flying && !self.no_ai && self.health > 0.0 {
             self.steer(target, step, eye_height, wet, ground_friction, rng);
         }
         let levitation = self.effects.level("minecraft:levitation");
@@ -1252,7 +1314,7 @@ impl Mob {
             // Lava slows the kick before gravity. Near the surface larger
             // cubes retain more of their vertical speed.
             self.vel[1] *= if shallow { 0.8 } else { 0.5 };
-            if !self.no_gravity {
+            if !self.flags.no_gravity() {
                 self.vel[1] -= if shallow { 0.025 } else { 0.02 };
             }
             if self.health > 0.0 && !self.ty.hooks.fire_immune {
@@ -1268,7 +1330,7 @@ impl Mob {
             };
             if levitation > 0 {
                 self.vel[1] += (0.05 * f64::from(levitation) - self.vel[1]) * 0.2;
-            } else if !self.no_gravity && !self.ty.hooks.flying {
+            } else if !self.flags.no_gravity() && !self.ty.hooks.flying {
                 self.vel[1] -= if wet {
                     0.02
                 } else if slow_falling {

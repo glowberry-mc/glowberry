@@ -263,7 +263,6 @@ impl Game {
         replacement.hurt_ticks = mob.hurt_ticks;
         replacement.flags = mob.flags;
         replacement.set_aggressive(false);
-        replacement.no_gravity = mob.no_gravity;
         replacement.player_damage_ticks = mob.player_damage_ticks;
         replacement.effects = std::mem::take(&mut mob.effects);
         if nausea {

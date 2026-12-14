@@ -5,7 +5,6 @@ use crate::entity::physics;
 use glowberry_data::tags;
 
 pub const NAME: &str = "minecraft:strider";
-const SADDLE: &str = "minecraft:saddle";
 const SPEED: f64 = 0.175_f32 as f64;
 
 pub(super) static STRIDER: MobType = MobType {
@@ -98,33 +97,10 @@ pub fn has_open_column(terrain: &dyn physics::Terrain, at: BlockPos, highest_y: 
         .is_none_or(|state| state.data().is_air())
 }
 
-pub fn put_on_saddle(mob: &mut Mob, stack: &ItemStack) -> Option<ItemStack> {
-    if mob.type_id.name() != NAME
-        || mob.age < 0
-        || stack.item().name() != SADDLE
-        || !mob.equipment("saddle").is_empty()
-    {
-        return None;
-    }
-    let saddle = stack.with_count(1);
-    let nbt = saddle.to_nbt(|_| {})?;
-    let extra = Arc::make_mut(mob.extra.get_or_insert_with(|| Arc::new(Compound::new())));
-    set_saddle_field(extra, "equipment", nbt);
-    set_saddle_field(extra, "drop_chances", 2.0_f32);
-    Some(saddle)
-}
-
-fn set_saddle_field(extra: &mut Compound, key: &str, value: impl Into<Tag>) {
-    if let Some(slots) = extra.compound_mut(key) {
-        slots.insert("saddle", value);
-    } else {
-        extra.insert(key, Compound::new().with("saddle", value));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::entity::riding::put_on_saddle;
 
     struct Shore;
 
@@ -171,7 +147,7 @@ mod tests {
         assert!(
             crate::loot::mob_equipment_drops(&warm, 0.0, &mut rng)
                 .iter()
-                .any(|stack| stack.item().name() == SADDLE)
+                .any(|stack| stack.item().name() == "minecraft:saddle")
         );
     }
 }

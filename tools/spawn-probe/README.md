@@ -137,3 +137,19 @@ the variance. At the usual rates this rejects 1 in 32 or 8% for endermites,
 1 in 12 or 1 in 6 for single chicks and 1 in 16 or 1 in 8 for four chicks
 given a hatch. The [combined replay](../velocity-probe/README.md#thrown-items)
 also runs the flight, impact and wind tests.
+
+## Jockeys
+
+Record the counts in a file outside the repository and replay them with
+
+```sh
+tools/spawn-probe/run.sh jockeys > <file>
+GLOWBERRY_JOCKEY_TRACE=<file> cargo test -p glowberry-server --lib jockey_rates_match_vanilla
+```
+
+The mob probe finalises 20,000 natural spawns of each species separately
+without nearby chickens. Each row gives the type, sample size, baby count,
+chicken mounts, skeleton riders, baby strider riders and zombified piglin
+riders. The replay compares independent samples using the observed baby
+count for the chicken rolls. The random streams differ, so individual
+spawns cannot be matched tick for tick.

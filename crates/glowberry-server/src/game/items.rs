@@ -186,6 +186,11 @@ impl Game {
                 if !entities
                     .by_id(id)
                     .is_some_and(|slot| visible(entities, slot, player_view))
+                    && !entities
+                        .links
+                        .knots
+                        .iter()
+                        .any(|k| k.id == id && super::leads::knot_visible(k, player_view))
                 {
                     gone.push(id);
                 }
@@ -198,6 +203,7 @@ impl Game {
             }
         }
 
+        self.sync_knots();
         for index in 0..self.entities.len() {
             let slot = self.entities.at(index);
             let (id, _, _) = self.entities.identity(slot);
@@ -248,6 +254,9 @@ impl Game {
                     });
                     for packet in packets {
                         player.send_bytes(packet.clone());
+                    }
+                    if slot.is_mob() {
+                        super::leads::pair_links(entities, player, id);
                     }
                 }
             }
