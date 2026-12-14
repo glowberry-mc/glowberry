@@ -57,7 +57,9 @@ jobs:
 
       - name: Install the licence notice generator
         run: |
-          cargo install --locked cargo-about --version 0.9.0 --root "$RUNNER_TEMP/cargo-about"
+          # The binary needs the `cli` feature; without it Cargo builds nothing.
+          cargo install --locked cargo-about --version 0.9.0 --features cli --root "$RUNNER_TEMP/cargo-about"
+          test -x "$RUNNER_TEMP/cargo-about/bin/cargo-about"
           echo "$RUNNER_TEMP/cargo-about/bin" >> "$GITHUB_PATH"
 
       - name: Install CPU emulator
