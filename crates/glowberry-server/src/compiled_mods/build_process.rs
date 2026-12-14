@@ -83,18 +83,21 @@ impl BuildProcess {
                 });
             }
         }
-        let mut cargo = command
-            .spawn()
-            .map_err(|error| format!("starting Cargo for this mod build: {error}"))?;
+        let mut child = command.spawn().map_err(|error| {
+            format!(
+                "starting {} for this mod build: {error}",
+                command.get_program().to_string_lossy()
+            )
+        })?;
         loop {
-            let status = self.check().and_then(|()| cargo.try_wait());
+            let status = self.check().and_then(|()| child.try_wait());
             match status {
                 Ok(Some(status)) => return Ok(status),
                 Ok(None) => thread::sleep(POLL_INTERVAL),
                 Err(error) => {
-                    let group = Pid::from_child(&cargo);
+                    let group = Pid::from_child(&child);
                     let _ = kill_process_group(group, Signal::KILL);
-                    let _ = cargo.wait();
+                    let _ = child.wait();
                     return Err(error.into());
                 }
             }

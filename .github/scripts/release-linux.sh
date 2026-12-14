@@ -3,7 +3,7 @@ set -euo pipefail
 
 cpu=${1:?expected x86-64 or x86-64-v3}
 case "$cpu" in
-  x86-64) model=Nehalem ;;
+  x86-64) model=core2duo ;;
   x86-64-v3) model=Haswell ;;
   *) exit 2 ;;
 esac
@@ -23,14 +23,27 @@ package() {
 }
 package crates/glowberry-server glowberry
 package tools/glowberry-plugc glowberry-plugc
+python3 .github/scripts/check-release-data.py "target/$target/release/"{glowberry,glowberry-plugc}
 
 archive="glowberry-linux-$cpu.tar.gz"
-tar -czf "$archive" -C "target/$target/release" glowberry glowberry-plugc
+# The compiler has its own workspace and dependency graph.
+{
+    for manifest in crates/glowberry-server/Cargo.toml tools/glowberry-plugc/Cargo.toml; do
+        printf 'Dependencies of %s\n\n' "$manifest"
+        cargo fetch --locked --manifest-path "$manifest"
+        cargo about generate --frozen --fail --target "$target" --manifest-path "$manifest" \
+            --config .github/scripts/about.toml .github/scripts/about.hbs
+    done
+} > target/THIRD-PARTY-NOTICES.txt
+tar -czf "$archive" LICENSE -C target THIRD-PARTY-NOTICES.txt \
+    -C "$target/release" glowberry glowberry-plugc
 test_dir=$(mktemp -d)
 trap 'rm -rf "$test_dir"' EXIT
 tar -xzf "$archive" -C "$test_dir"
 export GLOWBERRY_DATA_DIR="$PWD/data/generated" GLOWBERRY_EULA=true
 cd "$test_dir"
+test -s LICENSE
+test -s THIRD-PARTY-NOTICES.txt
 test -x glowberry
 test -x glowberry-plugc
 qemu-x86_64 -cpu "$model" ./glowberry pregen-bench --threads 1 --warmup-blocks 0 --radius-blocks 16 --json

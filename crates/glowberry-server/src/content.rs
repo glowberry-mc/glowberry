@@ -51,11 +51,10 @@ pub(crate) fn cache_dir() -> PathBuf {
         .join(VERSION_NAME)
 }
 
-pub(super) fn build_source(eula: AcceptedEula) -> Result<JarSource<fs::File>, String> {
+pub(super) fn build_jar(eula: AcceptedEula) -> Result<fs::File, String> {
     let cache = cache_dir();
     let requested = env::var_os("GLOWBERRY_SERVER_JAR");
-    let (file, path) = jar::get(eula, &cache, requested.as_deref().map(Path::new))?;
-    jar::source(&cache, file, &path)
+    jar::get(eula, &cache, requested.as_deref().map(Path::new)).map(|(file, _)| file)
 }
 
 fn mod_zip(linked: &crate::LinkedBuild) -> io::Result<ModZip> {

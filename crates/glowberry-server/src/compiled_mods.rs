@@ -361,8 +361,12 @@ fn mod_key(inputs: [u8; 32], mods: &[Installed]) -> String {
     for entry in mods {
         hash.update(entry.digest);
     }
-    let mut key = String::with_capacity(64);
-    for byte in hash.finalize() {
+    hex(&hash.finalize())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut key = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
         write!(key, "{byte:02x}").unwrap();
     }
     key
@@ -513,7 +517,7 @@ fn build_server(
     }
 
     let merged = stage.join("data");
-    data::vanilla(eula, build_inputs.generated.as_ref(), &merged)?;
+    data::vanilla(eula, &process, build_inputs.generated.as_ref(), &merged)?;
     let overlay = data::merge(&merged, &inputs)?;
     let content_digest: [u8; 20] = Sha256::digest(&overlay)[..20].try_into().unwrap();
 

@@ -1,63 +1,70 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
-    io::{self, Cursor, Read, Write},
+    io::{self, Cursor, Write},
     path::{Path, PathBuf},
 };
 
-use flate2::read::GzDecoder;
-use glowberry_bake::{Source, merge_tags, zip::Archive};
+use glowberry_bake::merge_tags;
+use glowberry_data::{SERVER_JAR_SHA1, SERVER_JAR_SIZE, SERVER_JAR_URL};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
-use super::{Result, content_hash};
+use super::{Result, build_process::BuildProcess, content_hash, hex};
 use crate::content::{self, AcceptedEula};
 
-const RELEASE_FACTS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mod-build-facts.zip.gz"));
+/// Keep the stock tree separate from the staged copy that mods change.
+fn cached_inputs(eula: AcceptedEula, process: &BuildProcess) -> Result<PathBuf> {
+    let cache = content::cache_dir().join("mod-data");
+    let key = Sha256::new()
+        .chain_update(SERVER_JAR_SHA1)
+        .chain_update(glowberry_datagen::EXTRACTOR)
+        .finalize();
+    let inputs = cache.join(hex(&key));
+    if inputs.is_dir() {
+        return Ok(inputs);
+    }
 
-/// Prepare the data tree read by the build scripts. A checkout can supply
-/// datagen output. A release brings the reports and reads the rest from
-/// the same pinned jar the server uses to bake its content.
+    fs::create_dir_all(&cache)?;
+    let stage = tempfile::tempdir_in(&cache)?;
+    let root = stage.path().canonicalize()?;
+    // Java opens a path. Give it a private copy of the verified handle so
+    // replacing the original after verification cannot change what runs.
+    let jar = root.join("server.jar");
+    io::copy(&mut content::build_jar(eula)?, &mut File::create(&jar)?)?;
+    let pin = glowberry_datagen::Pin {
+        url: SERVER_JAR_URL.to_owned(),
+        sha1: hex(&SERVER_JAR_SHA1),
+        size: SERVER_JAR_SIZE,
+    };
+    glowberry_datagen::generate(&jar, &root, pin, |command| process.run(command))?;
+    // Servers sharing a cache may have generated the same inputs concurrently.
+    if let Err(error) = fs::rename(root.join("generated"), &inputs)
+        && !inputs.is_dir()
+    {
+        return Err(error.into());
+    }
+    Ok(inputs)
+}
+
 pub(super) fn vanilla(
     eula: AcceptedEula,
+    process: &BuildProcess,
     generated: Option<&(PathBuf, [u8; 32])>,
     dest: &Path,
 ) -> Result<()> {
-    if let Some((generated, digest)) = generated {
-        for file in files(generated, &[])? {
-            copy(&generated.join(&file), &dest.join(file))?;
-        }
-        if content_hash(dest, &[])? != *digest {
-            return Err(
-                format!("{} changed while preparing the build", generated.display()).into(),
-            );
-        }
-    } else {
-        if RELEASE_FACTS.is_empty() {
-            return Err(
-                "Run cargo xtask datagen in GLOWBERRY_SOURCE or set GLOWBERRY_DATA_DIR.".into(),
-            );
-        }
-        let mut input = Vec::new();
-        GzDecoder::new(RELEASE_FACTS).read_to_end(&mut input)?;
-        let mut archive = Archive::open(Cursor::new(input))?;
-        let files: Vec<_> = archive.names().map(str::to_owned).collect();
-        for name in files {
-            let out = dest.join(&name);
-            fs::create_dir_all(out.parent().unwrap())?;
-            archive.copy(&name, 64 << 20, &mut File::create(out)?)?;
-        }
-
-        let jar = content::build_source(eula)?;
-        for namespace in jar.namespaces()? {
-            let parent = format!("data/{namespace}");
-            for relative in jar.list(&parent)? {
-                let path = format!("{parent}/{relative}");
-                let out = dest.join(&path);
-                fs::create_dir_all(out.parent().unwrap())?;
-                fs::write(out, jar.read(&path)?)?;
-            }
-        }
+    let source = match generated {
+        Some((path, _)) => path.clone(),
+        None => cached_inputs(eula, process)?,
+    };
+    for file in files(&source, &[])? {
+        copy(&source.join(&file), &dest.join(file))?;
+    }
+    if let Some((path, digest)) = generated
+        && content_hash(dest, &[])? != *digest
+    {
+        return Err(format!("{} changed while preparing the build", path.display()).into());
     }
 
     let version = read_json(&dest.join("version.json"))?;
@@ -151,7 +158,10 @@ pub(super) fn merge(dest: &Path, mods: &[(&str, PathBuf)]) -> Result<Vec<u8>> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     for file in content {
         let path = format!("data/{file}");
-        zip.start_file(&path, SimpleFileOptions::default())?;
+        zip.start_file(
+            &path,
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+        )?;
         if let Some(tag) = tags.remove(&file) {
             serde_json::to_writer(&mut zip, &tag)?;
         } else {
