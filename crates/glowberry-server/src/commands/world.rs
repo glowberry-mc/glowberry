@@ -181,7 +181,7 @@ pub(super) fn resolve_block_pos(
     Some(coords.block_pos(pos, yaw, pitch))
 }
 
-fn check_pos_loaded(game: &Game, pos: BlockPos) -> Result<(), CommandError> {
+pub(super) fn check_pos_loaded(game: &Game, pos: BlockPos) -> Result<(), CommandError> {
     if !(game.world.min_y()..=game.world.max_y()).contains(&pos.y) {
         return Err(CommandError::new("argument.pos.outofworld"));
     }

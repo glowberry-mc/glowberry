@@ -71,7 +71,6 @@ pub struct Swimmer {
     pub amphibious: bool,
     pub growth: Growth,
     pub tracking_range: f64,
-    pub cooked: Option<&'static str>,
 }
 
 fn open_water(column: &WaterColumn<'_>) -> bool {
@@ -93,7 +92,6 @@ pub const FISH: Swimmer = Swimmer {
     amphibious: false,
     growth: Growth::Fixed,
     tracking_range: 64.,
-    cooked: None,
 };
 
 const JET: Swimmer = Swimmer {
@@ -133,7 +131,6 @@ pub(super) fn register(registry: &mut MobRegistry) {
     static COD: MobType = swimmer!(
         &Swimmer {
             flop: Some("minecraft:entity.cod.flop"),
-            cooked: Some("minecraft:cooked_cod"),
             bucket: fish_bucket("minecraft:cod_bucket", "minecraft:entity.cod.ambient"),
             ..FISH
         },
@@ -150,7 +147,6 @@ pub(super) fn register(registry: &mut MobRegistry) {
             school: Some(5),
             cluster: 5,
             flop: Some("minecraft:entity.salmon.flop"),
-            cooked: Some("minecraft:cooked_salmon"),
             bucket: fish_bucket("minecraft:salmon_bucket", "minecraft:entity.salmon.ambient"),
             ..FISH
         },
@@ -351,7 +347,6 @@ pub const fn definition(
             _ if larva => [1, 0, 0, 0, 0],
             _ => [0; 5],
         },
-        loot: None,
         hooks: MobHooks {
             swimmer: Some(kind),
             baby_dimensions: if kind.jet {
@@ -368,7 +363,7 @@ pub const fn definition(
             metadata: Some(metadata),
             read_field: Some(read),
             write_fields: Some(write),
-            drops: Some(drops),
+
             generated: Some(|mob, _, _, rng| {
                 let seed = rng.below(i32::MAX);
                 initialise(mob, &mut Rng::seeded(seed as u64));
@@ -646,32 +641,4 @@ fn metadata(mob: &Mob, values: &mut Metadata<'_>) {
         ]),
         _ => {}
     }
-}
-
-fn drops(mob: &Mob, looting: u8, rng: &mut Rng) -> SmallVec<[ItemStack; 4]> {
-    let mut drops = SmallVec::new();
-    let kind = species(mob);
-    if kind.growth == Growth::Fixed {
-        let item = kind
-            .cooked
-            .filter(|_| mob.fire > 0)
-            .unwrap_or_else(|| mob.type_id.name());
-        if let Some(id) = ItemId::from_name(item) {
-            drops.push(ItemStack::new(id, 1, None));
-        }
-        if rng.next_f32() < 0.05 {
-            drops.push(farm_stack("bone_meal", 1));
-        }
-    } else if kind.jet {
-        let count = 1 + rng.below(3) as i32 + (rng.next_f32() * f32::from(looting)).round() as i32;
-        drops.push(farm_stack(
-            if kind.appearance == Darkening {
-                "glow_ink_sac"
-            } else {
-                "ink_sac"
-            },
-            count,
-        ));
-    }
-    drops
 }

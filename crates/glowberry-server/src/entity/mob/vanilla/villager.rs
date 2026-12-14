@@ -29,7 +29,6 @@ pub(super) static VILLAGER: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: [0; 5],
-    loot: None,
     sounds: &MobSounds {
         ambient: "minecraft:entity.villager.ambient",
         hurt: "minecraft:entity.villager.hurt",

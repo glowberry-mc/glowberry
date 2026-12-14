@@ -6,7 +6,6 @@ use super::{BlockPos, Poll, Search, World};
 use crate::{
     block_entity::StorageBlockEntity,
     loot::{Breaking, ChestMaps},
-    rng::Rng,
     world::{Dimension, MenuBlock, View},
 };
 use glowberry_data::{BlockState, SyncedRegistry};
@@ -25,7 +24,6 @@ struct Roll {
     // A broken chest can finish its roll after the block is gone.
     removed: Option<StorageBlockEntity>,
     maps: ChestMaps,
-    initial: Rng,
 }
 
 impl World {
@@ -73,17 +71,14 @@ impl World {
         {
             return;
         }
-        let mut rng = self.rng.clone();
         let roll = Roll {
             pos,
             state: self.block(pos),
             luck,
             removed: None,
             maps: self.chest_maps(pos),
-            initial: rng.clone(),
         };
-        self.roll_chest(roll, &mut rng);
-        self.rng = rng;
+        self.roll_chest(roll);
     }
 
     pub(crate) fn broken_chest(
@@ -91,7 +86,6 @@ impl World {
         pos: BlockPos,
         state: BlockState,
         storage: StorageBlockEntity,
-        rng: &mut Rng,
     ) -> Option<StorageBlockEntity> {
         if storage
             .extra
@@ -107,28 +101,31 @@ impl World {
             luck: 0.,
             removed: Some(storage),
             maps: self.chest_maps(pos),
-            initial: rng.clone(),
         };
-        self.roll_chest(roll, rng)
+        self.roll_chest(roll)
     }
 
-    fn roll_chest(&mut self, mut roll: Roll, rng: &mut Rng) -> Option<StorageBlockEntity> {
+    fn roll_chest(&mut self, mut roll: Roll) -> Option<StorageBlockEntity> {
         let pos = roll.pos;
         let storage = roll
             .removed
             .as_ref()
             .or_else(|| self.block_entity(pos)?.as_storage())?;
+        let id = storage.extra.as_ref()?.str("LootTable")?.to_owned();
+        let mut sequence = self.sequence(&id);
+        let before = sequence.state();
         let items = storage.roll_loot(
             &Breaking {
                 state: roll.state,
                 pos,
                 tool: &ItemStack::EMPTY,
+                metadata: None,
                 breaker: roll.removed.is_none(),
                 luck: roll.luck,
                 explosion_radius: None,
                 block_at: &|at| self.block(at),
             },
-            rng,
+            &mut sequence,
             &mut roll.maps,
         )?;
         if let Some(target) = roll.maps.waiting.take() {
@@ -143,6 +140,9 @@ impl World {
                 search,
             });
             return None;
+        }
+        if sequence.state() != before {
+            self.store_sequence(&id, sequence);
         }
         if let Some(storage) = roll
             .removed
@@ -182,8 +182,7 @@ impl World {
             }
             roll.maps.answers.push(answer);
             let pos = roll.pos;
-            let mut rng = roll.initial.clone();
-            if let Some(storage) = self.roll_chest(roll, &mut rng) {
+            if let Some(storage) = self.roll_chest(roll) {
                 drops.push((pos, storage));
             }
         }

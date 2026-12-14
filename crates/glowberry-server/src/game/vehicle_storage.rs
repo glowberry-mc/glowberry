@@ -80,6 +80,7 @@ impl Game {
             .remove("LootTableSeed")
             .and_then(|tag| tag.as_long())
             .unwrap_or_default();
+        let mut sequence = self.world.sequence(&table);
         loot::fill_container(
             &table,
             seed,
@@ -87,15 +88,19 @@ impl Game {
                 state: self.world.block(pos),
                 pos,
                 tool: &ItemStack::EMPTY,
+                metadata: None,
                 breaker: true,
                 luck,
                 explosion_radius: None,
                 block_at: &|at| self.world.block(at),
             },
-            &mut self.rng,
+            &mut sequence,
             cargo.slots_mut(),
             &mut Default::default(),
         );
+        if seed == 0 {
+            self.world.store_sequence(&table, sequence);
+        }
     }
 
     pub(super) fn open_vehicle(&mut self, index: usize, slot: Slot) {

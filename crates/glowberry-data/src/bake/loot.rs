@@ -12,11 +12,10 @@ use super::book::ns;
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct LootRoot {
-    /// One-based index into blocks, zero for no table.
+    /// One-based index into named, zero for no table.
     pub by_block: Span<u16>,
-    pub blocks: Span<TableRecord>,
     pub named: Span<NamedTable>,
-    pub piglin: TableRecord,
+    inline: Span<TableRecord>,
     destinations: Span<Span<Str>>,
 }
 
@@ -72,11 +71,11 @@ impl LootRecord for PoolRecord {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct NumberRecord {
-    trials: i64,
     first: f32,
     second: f32,
+    trials: u16,
     kind: u8,
-    _padding: [u8; 7],
+    _padding: u8,
 }
 
 impl NumberRecord {
@@ -88,7 +87,7 @@ impl NumberRecord {
         match self.kind {
             Self::CONSTANT => LootNumber::Constant(self.first),
             Self::UNIFORM => LootNumber::Uniform(self.first, self.second),
-            Self::BINOMIAL => LootNumber::Binomial(self.trials, self.first),
+            Self::BINOMIAL => LootNumber::Binomial(self.trials.into(), self.first),
             _ => panic!("unknown loot number kind {}", self.kind),
         }
     }
@@ -105,7 +104,7 @@ pub struct EntryRecord {
     table: Str,
     item: ItemId,
     kind: u8,
-    _padding: u8,
+    inline: u8,
 }
 
 impl EntryRecord {
@@ -133,6 +132,10 @@ impl LootRecord for EntryRecord {
                 let table = image.str(self.table);
                 LootEntry::Table {
                     table: (!table.is_empty()).then_some(table),
+                    inline: self.inline.checked_sub(1).map(|index| {
+                        let loot = crate::loot::loot();
+                        loot.slice(loot.inline)[usize::from(index)].decode(image)
+                    }),
                     weight: self.weight,
                     quality: self.quality,
                     conditions: conditions(),
@@ -146,7 +149,7 @@ impl LootRecord for EntryRecord {
             Self::DYNAMIC => LootEntry::Dynamic {
                 conditions: conditions(),
             },
-            _ => LootEntry::Unsupported,
+            _ => panic!("invalid baked LootEntry {}", self.kind),
         }
     }
 }
@@ -185,6 +188,17 @@ impl ConditionRecord {
     const VEHICLE: u8 = 14;
     const FIRE: u8 = 15;
     const LOOTING: u8 = 16;
+    const SUBJECT: u8 = 17;
+    const SHEEP: u8 = 18;
+    const CHICKEN: u8 = 19;
+    const MOOSHROOM: u8 = 20;
+    const CUBE: u8 = 21;
+    const CAPTAIN: u8 = 22;
+    const SKELETON: u8 = 23;
+    const SMELTS: u8 = 24;
+    const FROG: u8 = 25;
+    const LIGHTNING: u8 = 26;
+    const FIREBALL: u8 = 27;
 }
 
 impl LootRecord for ConditionRecord {
@@ -213,7 +227,18 @@ impl LootRecord for ConditionRecord {
             },
             Self::OPEN_WATER => LootCondition::OpenWater(self.expected != 0),
             Self::PLAYER => LootCondition::KilledByPlayer,
-            Self::VEHICLE => LootCondition::Vehicle(image.str(self.name)),
+            Self::VEHICLE => LootCondition::Vehicle(image.str(self.name), self.expected != 0),
+            Self::SUBJECT => LootCondition::Subject(image.str(self.name)),
+            Self::SHEEP => LootCondition::Sheep(image.str(self.name)),
+            Self::CHICKEN => LootCondition::Chicken(image.str(self.name)),
+            Self::MOOSHROOM => LootCondition::Mooshroom(image.str(self.name)),
+            Self::CUBE => LootCondition::SmallCube(self.expected != 0),
+            Self::CAPTAIN => LootCondition::Captain,
+            Self::SKELETON => LootCondition::SkeletonKiller,
+            Self::SMELTS => LootCondition::Smelts,
+            Self::FROG => LootCondition::Frog(image.str(self.name)),
+            Self::LIGHTNING => LootCondition::Lightning,
+            Self::FIREBALL => LootCondition::Fireball,
             Self::FIRE => LootCondition::OnFire,
             Self::LOOTING => {
                 let chances = image.slice(self.chances);
@@ -229,7 +254,7 @@ impl LootRecord for ConditionRecord {
                 items: self.items.decode(image),
                 enchantments: LootList::new(image, self.enchantments),
             }),
-            _ => LootCondition::Unsupported,
+            _ => panic!("invalid baked LootCondition {}", self.kind),
         }
     }
 }
@@ -299,10 +324,25 @@ pub struct FunctionRecord {
     options: Span<EnchantmentRecord>,
     name: Str,
     properties: Span<Str>,
+    values: Span<NamedNumber>,
     probability: f32,
+    _padding: u32,
     block: BlockId,
     flags: u8,
     kind: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct NamedNumber {
+    name: Str,
+    number: NumberRecord,
+}
+impl LootRecord for NamedNumber {
+    type Value = (&'static str, LootNumber);
+    fn decode(&self, image: &'static Image) -> Self::Value {
+        (image.str(self.name), self.number.decode())
+    }
 }
 
 impl FunctionRecord {
@@ -324,6 +364,11 @@ impl FunctionRecord {
     const DISCARD_UNLOCATED: u8 = 15;
     const LOOTING: u8 = 16;
     const SMELT: u8 = 17;
+    const TRIM: u8 = 18;
+    const INSTRUMENT: u8 = 19;
+    const AMPLIFIER: u8 = 20;
+    const ENCHANTMENTS: u8 = 21;
+    const STEW: u8 = 22;
 }
 
 impl LootRecord for FunctionRecord {
@@ -335,7 +380,12 @@ impl LootRecord for FunctionRecord {
             formula,
         };
         let kind = match self.kind {
-            Self::LOOTING => LootFunctionKind::LootingIncrease(self.count.decode()),
+            Self::LOOTING => LootFunctionKind::LootingIncrease(self.count.decode(), self.high),
+            Self::TRIM => LootFunctionKind::Trim(image.str(self.name)),
+            Self::INSTRUMENT => LootFunctionKind::Instrument(LootList::new(image, self.properties)),
+            Self::AMPLIFIER => LootFunctionKind::Amplifier(self.count.decode()),
+            Self::ENCHANTMENTS => LootFunctionKind::Enchantments(LootList::new(image, self.values)),
+            Self::STEW => LootFunctionKind::Stew(LootList::new(image, self.values)),
             Self::SMELT => LootFunctionKind::Smelt,
             Self::EXPLORATION_MAP => {
                 // Expand the small set of structure tags once, only when a
@@ -399,8 +449,10 @@ impl LootRecord for FunctionRecord {
                 block: self.block,
                 properties: LootList::new(image, self.properties),
             },
-            Self::COPY_COMPONENTS => LootFunctionKind::CopyBlockEntityComponents,
-            _ => LootFunctionKind::Unsupported,
+            Self::COPY_COMPONENTS => {
+                LootFunctionKind::CopyBlockEntityComponents(LootList::new(image, self.properties))
+            }
+            _ => panic!("invalid baked LootFunctionKind {}", self.kind),
         };
         LootFunction {
             conditions: LootList::new(image, self.conditions),
@@ -440,11 +492,8 @@ impl LootRecord for Str {
 
 #[cold]
 pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<LootRoot, Error> {
-    let tables: HashMap<_, _> = source
-        .resources("loot_table/blocks")?
-        .into_iter()
-        .map(|file| (file.id, file.path))
-        .collect();
+    let mut tables = source.resources("loot_table")?;
+    tables.sort_unstable_by(|a, b| a.id.cmp(&b.id));
     let predicates: HashMap<_, _> = source
         .resources("predicate")?
         .into_iter()
@@ -459,62 +508,52 @@ pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<LootRoot, Er
         strings: HashMap::new(),
         enchantment_options: HashMap::new(),
         unsupported: BTreeSet::new(),
+        inline: Vec::new(),
     };
-    let mut by_block = Vec::new();
-    let mut blocks = Vec::new();
+    let mut named = Vec::with_capacity(tables.len());
     let mut indices = HashMap::new();
-    let block_names = StaticRegistry::get("minecraft:block").unwrap().entries;
-    for &name in block_names {
-        // Wall forms share the standing block's table.
-        let file = tables.get(name).or_else(|| {
-            let (namespace, path) = name.split_once(':')?;
-            let standing = path.replacen("wall_", "", 1);
-            tables.get(&format!("{namespace}:{standing}"))
+    for file in tables {
+        let table = source.json(&file.path)?;
+        // The stock sequence id is always the table id. Store it only once.
+        if table["random_sequence"] != file.id {
+            return Err(Error::new(format!(
+                "unexpected random sequence in {}",
+                file.id
+            )));
+        }
+        named.push(NamedTable {
+            name: baker.text(&file.id),
+            table: baker.table(&table)?,
         });
-        let index = match file {
-            Some(file) => {
-                if let Some(&index) = indices.get(file) {
-                    index
-                } else {
-                    blocks.push(baker.table(&source.json(file)?)?);
-                    let index = u16::try_from(blocks.len()).expect("block loot indices fit in u16");
-                    indices.insert(file, index);
-                    index
-                }
-            }
-            None => 0,
-        };
-        by_block.push(index);
-    }
-    let mut tables = Vec::new();
-    for dir in ["chests", "entities", "gameplay", "carve", "harvest", "till"] {
-        for file in source.resources(&format!("loot_table/{dir}"))? {
-            let (namespace, path) = file.id.split_once(':').unwrap();
-            if dir != "gameplay" || path == "fishing" || path.starts_with("fishing/") {
-                tables.push((format!("{namespace}:{dir}/{path}"), file.path));
-            }
+        if let Some((namespace, path)) = file.id.split_once(":blocks/") {
+            indices.insert(
+                format!("{namespace}:{path}"),
+                u16::try_from(named.len()).unwrap(),
+            );
         }
     }
-    tables.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-    let mut named = Vec::with_capacity(tables.len());
-    for (name, path) in tables {
-        named.push(NamedTable {
-            name: baker.text(&name),
-            table: baker.table(&source.json(&path)?)?,
-        });
+    if !baker.unsupported.is_empty() {
+        return Err(Error::new(format!(
+            "unsupported loot definitions: {:?}",
+            baker.unsupported
+        )));
     }
-    let piglin = baker.table(&source.json(&resource_path(
-        "loot_table",
-        "minecraft:gameplay/piglin_bartering",
-    ))?)?;
-    for kind in baker.unsupported {
-        tracing::debug!("loot tables: {kind} is not supported yet");
-    }
+    let by_block: Vec<_> = StaticRegistry::get("minecraft:block")
+        .unwrap()
+        .entries
+        .iter()
+        .map(|&id| {
+            indices
+                .get(id)
+                .or_else(|| indices.get(&id.replacen("wall_", "", 1)))
+                .copied()
+                .unwrap_or_default()
+        })
+        .collect();
     Ok(LootRoot {
+        inline: baker.out.slice(&baker.inline),
         by_block: baker.out.slice(&by_block),
-        blocks: baker.out.slice(&blocks),
         named: baker.out.slice(&named),
-        piglin,
         destinations: baker.out.slice(&baker.destinations),
     })
 }
@@ -537,6 +576,7 @@ struct Baker<'a> {
     strings: HashMap<String, Str>,
     enchantment_options: HashMap<Value, Span<EnchantmentRecord>>,
     unsupported: BTreeSet<String>,
+    inline: Vec<TableRecord>,
 }
 
 impl Baker<'_> {
@@ -563,9 +603,30 @@ impl Baker<'_> {
                 .get("bonus_rolls")
                 .map_or_else(NumberRecord::zeroed, |v| self.number(v)),
             conditions: self.list(pool.get("condition"), Self::condition)?,
-            entries: self.list(pool.get("entries"), Self::entry)?,
+            entries: self.entries(&pool["entries"])?,
             modifiers: self.list(pool.get("modifier"), Self::modifier)?,
         })
+    }
+
+    fn entries(&mut self, entries: &Value) -> Result<Span<EntryRecord>, Error> {
+        let mut records = Vec::new();
+        for entry in many(Some(entries)) {
+            if entry["type"] == "minecraft:tag" && entry["expand"] == true {
+                let tag = entry["items"]
+                    .as_str()
+                    .and_then(|s| s.strip_prefix('#'))
+                    .ok_or_else(|| Error::new("invalid loot tag"))?;
+                for name in self.tags.entries(self.source, "item", tag)?.to_vec() {
+                    let mut item = entry.clone();
+                    item["type"] = "minecraft:item".into();
+                    item["name"] = name.into();
+                    records.push(self.entry(&item)?);
+                }
+            } else {
+                records.push(self.entry(entry)?);
+            }
+        }
+        Ok(self.out.slice_shared(&records))
     }
 
     fn list<T: Pod>(
@@ -599,6 +660,14 @@ impl Baker<'_> {
                 } else {
                     if let Some(name) = entry["value"].as_str() {
                         raw.table = self.text(name);
+                    } else if kind == "minecraft:loot_table" {
+                        let table = self.table(&entry["value"])?;
+                        self.inline.push(table);
+                        raw.inline = self
+                            .inline
+                            .len()
+                            .try_into()
+                            .map_err(|_| Error::new("too many inline loot tables"))?;
                     }
                     EntryRecord::TABLE
                 }
@@ -607,7 +676,7 @@ impl Baker<'_> {
                 raw.children = self.list(entry.get("children"), Self::entry)?;
                 EntryRecord::ALTERNATIVES
             }
-            "minecraft:dynamic" => EntryRecord::DYNAMIC,
+            "minecraft:dynamic" if entry["name"] == "minecraft:sherds" => EntryRecord::DYNAMIC,
             other => {
                 self.unsupported.insert(format!("entry {other}"));
                 EntryRecord::UNSUPPORTED
@@ -710,14 +779,66 @@ impl Baker<'_> {
                 raw.state = self.state(block.get("state"));
                 ConditionRecord::LOCATION_CHECK
             }
+            "minecraft:damage_source_properties" => {
+                let p = &condition["predicate"];
+                if p["source_entity"]["minecraft:entity_type"] == "minecraft:frog" {
+                    raw.name = self.text(
+                        p["source_entity"]["minecraft:components"]["minecraft:frog/variant"]
+                            .as_str()
+                            .unwrap_or(""),
+                    );
+                    ConditionRecord::FROG
+                } else if p["tags"][0]["id"] == "#minecraft:is_lightning" {
+                    ConditionRecord::LIGHTNING
+                } else if p["tags"][0]["id"] == "#minecraft:is_projectile"
+                    && p["direct_entity"]["minecraft:entity_type"] == "minecraft:fireball"
+                {
+                    ConditionRecord::FIREBALL
+                } else {
+                    return Err(Error::new(format!("unknown damage predicate {p}")));
+                }
+            }
             "minecraft:entity_properties" => {
                 let predicate = &condition["predicate"];
                 let hook = &predicate["minecraft:type_specific/fishing_hook"];
-                if condition["entity"] == "this"
-                    && let Some(vehicle) =
-                        predicate["minecraft:vehicle"]["minecraft:entity_type"].as_str()
+                let components = &predicate["minecraft:components"];
+                let cube = &predicate["minecraft:type_specific/cube_mob"]["size"];
+                if condition["entity"] == "attacker"
+                    && predicate["minecraft:entity_type"] == "#minecraft:skeletons"
+                {
+                    ConditionRecord::SKELETON
+                } else if condition["entity"] == "direct_attacker"
+                    && predicate["minecraft:equipment"]["mainhand"]["predicates"]["minecraft:enchantments"]
+                        [0]["enchantments"]
+                        == "#minecraft:smelts_loot"
+                {
+                    ConditionRecord::SMELTS
+                } else if condition["entity"] != "this" {
+                    return Err(Error::new(format!("unknown loot subject {condition}")));
+                } else if let Some(id) = predicate["minecraft:entity_type"].as_str() {
+                    raw.name = self.text(id);
+                    ConditionRecord::SUBJECT
+                } else if let Some(id) = components["minecraft:sheep/color"].as_str()
+                    && predicate["minecraft:type_specific/sheep"]["sheared"] == false
+                {
+                    raw.name = self.text(id);
+                    ConditionRecord::SHEEP
+                } else if let Some(id) = components["minecraft:chicken/variant"].as_str() {
+                    raw.name = self.text(id);
+                    ConditionRecord::CHICKEN
+                } else if let Some(id) = components["minecraft:mooshroom/variant"].as_str() {
+                    raw.name = self.text(id);
+                    ConditionRecord::MOOSHROOM
+                } else if cube == 1 || cube["min"] == 2 {
+                    raw.expected = u8::from(cube == 1);
+                    ConditionRecord::CUBE
+                } else if predicate["minecraft:type_specific/raider"]["is_captain"] == true {
+                    ConditionRecord::CAPTAIN
+                } else if let Some(vehicle) =
+                    predicate["minecraft:vehicle"]["minecraft:entity_type"].as_str()
                 {
                     raw.name = self.text(vehicle);
+                    raw.expected = u8::from(predicate["minecraft:flags"]["is_baby"] == true);
                     ConditionRecord::VEHICLE
                 } else if condition["entity"] == "this"
                     && predicate["minecraft:flags"]["is_on_fire"] == true
@@ -840,7 +961,7 @@ impl Baker<'_> {
             }
             "minecraft:binomial" => {
                 raw.kind = NumberRecord::BINOMIAL;
-                raw.trials = value["n"].as_i64().unwrap();
+                raw.trials = value["n"].as_u64().unwrap().try_into().unwrap();
                 raw.first = value["p"].as_f64().unwrap() as f32;
             }
             other => {
@@ -902,6 +1023,7 @@ impl Baker<'_> {
                 if modifier["enchantment"] == "minecraft:looting" =>
             {
                 raw.count = self.number(&modifier["count"]);
+                raw.high = modifier["limit"].as_i64().unwrap_or(i64::MAX);
                 FunctionRecord::LOOTING
             }
             "minecraft:furnace_smelt" => FunctionRecord::SMELT,
@@ -1022,7 +1144,67 @@ impl Baker<'_> {
             {
                 FunctionRecord::DISCARD_UNLOCATED
             }
-            "minecraft:copy_components" => FunctionRecord::COPY_COMPONENTS,
+            "minecraft:copy_components" if modifier["source"] == "block_entity" => {
+                let fields: Vec<_> = many(modifier.get("include"))
+                    .iter()
+                    .map(|v| self.text(v.as_str().unwrap()))
+                    .collect();
+                raw.properties = self.out.slice_shared(&fields);
+                FunctionRecord::COPY_COMPONENTS
+            }
+            "minecraft:set_components"
+                if modifier["components"]["minecraft:trim"]["material"] == "minecraft:copper" =>
+            {
+                raw.name = self.text(
+                    modifier["components"]["minecraft:trim"]["pattern"]
+                        .as_str()
+                        .unwrap(),
+                );
+                FunctionRecord::TRIM
+            }
+            "minecraft:set_ominous_bottle_amplifier" => {
+                raw.count = self.number(&modifier["amplifier"]);
+                FunctionRecord::AMPLIFIER
+            }
+            "minecraft:set_instrument" => {
+                let tag = modifier["options"]
+                    .as_str()
+                    .and_then(|s| s.strip_prefix('#'))
+                    .ok_or_else(|| Error::new("invalid instrument tag"))?;
+                let names: Vec<_> = self
+                    .tags
+                    .entries(self.source, "instrument", tag)?
+                    .to_vec()
+                    .iter()
+                    .map(|s| self.text(s))
+                    .collect();
+                raw.properties = self.out.slice_shared(&names);
+                FunctionRecord::INSTRUMENT
+            }
+            "minecraft:set_enchantments" => {
+                let values: Vec<_> = modifier["enchantments"]
+                    .as_object()
+                    .unwrap()
+                    .iter()
+                    .map(|(k, v)| NamedNumber {
+                        name: self.text(k),
+                        number: self.number(v),
+                    })
+                    .collect();
+                raw.values = self.out.slice_shared(&values);
+                FunctionRecord::ENCHANTMENTS
+            }
+            "minecraft:set_stew_effect" => {
+                let values: Vec<_> = many(modifier.get("effects"))
+                    .iter()
+                    .map(|v| NamedNumber {
+                        name: self.text(v["type"].as_str().unwrap()),
+                        number: self.number(&v["duration"]),
+                    })
+                    .collect();
+                raw.values = self.out.slice_shared(&values);
+                FunctionRecord::STEW
+            }
             other => {
                 self.unsupported.insert(format!("function {other}"));
                 FunctionRecord::UNSUPPORTED

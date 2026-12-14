@@ -1066,6 +1066,7 @@ fn plant_columns_break_one_segment_per_tick() {
                     pos,
                     state: expected[i],
                     tool: &ItemStack::EMPTY,
+                    metadata: None,
                     breaker: false,
                     luck: 0.0,
                     explosion_radius: None,

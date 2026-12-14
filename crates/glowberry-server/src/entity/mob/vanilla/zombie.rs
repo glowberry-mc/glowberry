@@ -1,5 +1,5 @@
 use super::*;
-use hostile::{Baby, Despawn, Hostile, Loot, Melee, PlayerTargeting};
+use hostile::{Baby, Despawn, Hostile, Melee, PlayerTargeting};
 
 pub(super) const ZOMBIE: MobType = MobType {
     riding: &Riding {
@@ -41,14 +41,6 @@ pub(super) const ZOMBIE: MobType = MobType {
         }),
         armour: 2.0,
         experience: 5,
-        loot: Some(Loot {
-            common: "rotten_flesh",
-            count: (0, 2),
-            secondary: None,
-            player_bonus: None,
-            rare: &["iron_ingot", "carrot", "potato"],
-            cooked: Some(("potato", "baked_potato")),
-        }),
     }),
     natural_spawn: Some(NaturalSpawn::Monster {
         baby_chance: 0.05,
@@ -62,7 +54,6 @@ pub(super) const ZOMBIE: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: [1, 0, 1, 0, 0],
-    loot: None,
     sounds: &sounds!("zombie"),
     hooks: MobHooks {
         generated: Some(|mob, _, difficulty, rng| {
@@ -279,17 +270,6 @@ pub(super) static DROWNED: MobType = MobType {
             spread: |difficulty| f32::from(14 - difficulty as u8 * 4),
             sound: "minecraft:entity.drowned.shoot",
         }),
-        loot: Some(Loot {
-            rare: &[],
-            player_bonus: Some(|level, rng| {
-                farm_stack(
-                    "copper_ingot",
-                    i32::from(rng.next_f32() < 0.11 + 0.02 * f32::from(level)),
-                )
-            }),
-            cooked: None,
-            ..ZOMBIE.hostile.unwrap().loot.unwrap()
-        }),
         ..ZOMBIE.hostile.unwrap()
     }),
     hooks: MobHooks {
@@ -367,7 +347,6 @@ const MOUNT: MobType = MobType {
         baby: None,
         armour: 0.0,
         experience: 0,
-        loot: None,
         ..ZOMBIE.hostile.unwrap()
     }),
     hooks: MobHooks {

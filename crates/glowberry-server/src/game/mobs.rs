@@ -473,8 +473,9 @@ impl Game {
             let mob = self.entities.mob(slot);
             if mob.health > 0.0 {
                 let (pos, silent) = (mob.pos, mob.flags.silent());
-                let drop = drop(mob);
-                self.mob_drop(pos, drop.stack);
+                for stack in loot::entity_roll(&mut self.world, drop.table, mob) {
+                    self.mob_drop(pos, stack);
+                }
                 if !silent {
                     self.entity_sound(drop.sound, pos, 1.0, 1.0);
                 }
@@ -819,13 +820,47 @@ impl Game {
                     .by_id(mob.vehicle)
                     .filter(|&slot| Entities::is_mob(slot))
                     .map(|slot| self.entities.mob(slot).type_id.name());
-                let drops = loot::death_drops(mob, vehicle, looting, &mut self.rng);
+                let attacker = attack
+                    .cause
+                    .and_then(|(id, _)| self.entities.by_id(id))
+                    .filter(|s| s.is_mob())
+                    .map(|s| self.entities.mob(s));
+                let killer = loot::Killer {
+                    skeleton: attacker
+                        .is_some_and(|mob| tags::entity_type::SKELETONS.contains(mob.type_id.0)),
+                    frog: attacker
+                        .filter(|mob| mob.type_id.name() == "minecraft:frog")
+                        .and_then(|mob| mob.ty.variant_name(mob.variant, false)),
+                    lightning: kind.has(tags::damage_type::IS_LIGHTNING),
+                    fireball: reflected_ghast_shot,
+                    player: reflected_ghast_shot,
+                    luck: attack
+                        .cause
+                        .and_then(|(id, _)| self.players.iter().find(|p| p.entity_id == id))
+                        .map_or(0., |p| p.effects.luck()),
+                };
+                let drops = loot::kill(
+                    &mut self.world,
+                    mob,
+                    vehicle,
+                    looting,
+                    killer,
+                    weapon.as_ref().unwrap_or(&ItemStack::EMPTY),
+                );
+                let carried = if victim == vanilla::enderman::NAME
+                    && let Some(state) = vanilla::enderman::carried(mob)
+                {
+                    loot::carried_block_drops(
+                        state,
+                        crate::entity::mob::block_at(pos),
+                        &mut self.rng,
+                    )
+                } else {
+                    Vec::new()
+                };
                 let equipped = loot::mob_equipment_drops(mob, drop_bonus, &mut self.rng);
-                for stack in drops.chain(equipped) {
+                for stack in drops.into_iter().chain(carried).chain(equipped) {
                     self.mob_drop(pos, stack);
-                }
-                if reflected_ghast_shot {
-                    self.mob_drop(pos, loot::farm_stack("music_disc_tears", 1));
                 }
                 self.drop_piglin_inventory(slot, false);
                 let points = loot::mob_experience(self.entities.mob(slot), &mut self.rng);
@@ -925,11 +960,8 @@ impl Game {
             return;
         }
         let mob = self.entities.mob_mut(slot);
-        let Some(interaction) = mob
-            .ty
-            .hooks
-            .interact
-            .and_then(|interact| interact(mob, tool.item(), &mut self.rng))
+        let Some(interaction) =
+            crate::loot::interact(&mut self.world, mob, tool.item(), &mut self.rng)
         else {
             if !tool.is_empty() {
                 self.feed_mob(index, slot, hand == Hand::Off, tool.item());

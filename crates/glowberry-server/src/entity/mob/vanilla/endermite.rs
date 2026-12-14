@@ -26,7 +26,6 @@ pub(super) const SILVERFISH: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: [0; 5],
-    loot: None,
     sounds: &sounds!("silverfish"),
     hooks: MobHooks {
         stroll_speed: Some(1.),
@@ -86,7 +85,6 @@ const fn hostile(damage: f32, experience: i32) -> Hostile {
         baby: None,
         armour: 0.0,
         experience,
-        loot: None,
     }
 }
 

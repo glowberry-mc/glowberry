@@ -12,7 +12,6 @@ pub struct Hostile {
     pub baby: Option<Baby>,
     pub armour: f32,
     pub experience: i32,
-    pub loot: Option<Loot>,
 }
 
 pub struct Despawn {
@@ -79,15 +78,6 @@ pub struct Baby {
     pub dimensions: [f64; 3],
     pub speed_multiplier: f64,
     pub experience_multiplier: f32,
-}
-
-pub struct Loot {
-    pub common: &'static str,
-    pub count: (i32, i32),
-    pub secondary: Option<&'static str>,
-    pub player_bonus: Option<fn(u8, &mut crate::rng::Rng) -> glowberry_protocol::item::ItemStack>,
-    pub rare: &'static [&'static str],
-    pub cooked: Option<(&'static str, &'static str)>,
 }
 
 #[derive(Clone, Copy, Default)]

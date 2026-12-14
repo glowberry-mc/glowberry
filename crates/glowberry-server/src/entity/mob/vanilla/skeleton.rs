@@ -2,16 +2,7 @@ use std::sync::{Arc, OnceLock};
 
 use super::*;
 use crate::entity::{arrow, projectile};
-use hostile::{Despawn, Hostile, Loot, Melee, PlayerTargeting, Ranged};
-
-const LOOT: Loot = Loot {
-    common: "arrow",
-    count: (0, 2),
-    secondary: Some("bone"),
-    player_bonus: None,
-    rare: &[],
-    cooked: None,
-};
+use hostile::{Despawn, Hostile, Melee, PlayerTargeting, Ranged};
 
 const BOW: Ranged = Ranged {
     weapon: "minecraft:bow",
@@ -50,7 +41,6 @@ const HOSTILE: Hostile = Hostile {
     baby: None,
     armour: 0.0,
     experience: 5,
-    loot: Some(LOOT),
 };
 
 pub(super) const SKELETON: MobType = MobType {
@@ -76,7 +66,6 @@ pub(super) const SKELETON: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: [0; 5],
-    loot: None,
     sounds: &sounds!("skeleton"),
     hooks: MobHooks {
         summoned: Some(equip_bow),
@@ -95,16 +84,6 @@ pub(super) static STRAY: MobType = MobType {
         ranged: Some(Ranged {
             ammunition: |_| arrow::slowness_arrow(false, 1),
             ..BOW
-        }),
-        loot: Some(Loot {
-            player_bonus: Some(|looting, rng| {
-                arrow::slowness_arrow(
-                    true,
-                    (rng.below(2) as i32 + (rng.next_f32() * f32::from(looting)).round() as i32)
-                        .min(1),
-                )
-            }),
-            ..LOOT
         }),
         ..HOSTILE
     }),
@@ -140,11 +119,7 @@ fn equip_default_bow(mob: &mut Mob) {
     }
 }
 
-const fn archer(
-    ammunition: fn(&ItemStack) -> ItemStack,
-    bonus: fn(u8, &mut Rng) -> ItemStack,
-    burns: bool,
-) -> Hostile {
+const fn archer(ammunition: fn(&ItemStack) -> ItemStack, burns: bool) -> Hostile {
     Hostile {
         burns_in_daylight: burns,
         ranged: Some(Ranged {
@@ -152,17 +127,8 @@ const fn archer(
             intervals: [70, 50],
             ..BOW
         }),
-        loot: Some(Loot {
-            player_bonus: Some(bonus),
-            ..LOOT
-        }),
         ..HOSTILE
     }
-}
-
-fn tipped(effect: &'static str, looting: u8, rng: &mut Rng) -> ItemStack {
-    let count = (rng.below(2) as i32 + (rng.next_f32() * f32::from(looting)).round() as i32).min(1);
-    arrow::effect_arrow(effect, 0, true, count)
 }
 
 pub(super) static PARCHED: MobType = MobType {
@@ -171,7 +137,6 @@ pub(super) static PARCHED: MobType = MobType {
     natural_spawn: Some(NaturalSpawn::Exposed { baby_chance: 0.0 }),
     hostile: Some(archer(
         |_| arrow::effect_arrow("minecraft:weakness", 600, false, 1),
-        |level, rng| tipped("minecraft:weakness", level, rng),
         false,
     )),
     sounds: &sounds!("parched"),
@@ -183,7 +148,6 @@ pub(super) static BOGGED: MobType = MobType {
     max_health: 16.0,
     hostile: Some(archer(
         |_| arrow::effect_arrow("minecraft:poison", 100, false, 1),
-        |level, rng| tipped("minecraft:poison", level, rng),
         true,
     )),
     sounds: &sounds!("bogged"),
@@ -208,18 +172,7 @@ pub(super) static BOGGED: MobType = MobType {
             mob.sync.dirty = true;
             Some(MobInteraction {
                 convert_to: None,
-                drops: (0..2)
-                    .map(|_| {
-                        farm_stack(
-                            if rng.below(2) == 0 {
-                                "brown_mushroom"
-                            } else {
-                                "red_mushroom"
-                            },
-                            1,
-                        )
-                    })
-                    .collect(),
+                drops: rng.shear(mob),
                 sound: "minecraft:entity.bogged.shear",
                 pitch: 1.0,
                 tool_damage: 1,

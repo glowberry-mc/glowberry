@@ -535,7 +535,7 @@ impl Game {
 
         match data {
             BlockEntityData::Storage(storage) => {
-                if let Some(storage) = self.world.broken_chest(pos, state, storage, &mut self.rng) {
+                if let Some(storage) = self.world.broken_chest(pos, state, storage) {
                     for stack in storage.into_items() {
                         self.spawn_block_drop(pos, stack);
                     }
@@ -607,23 +607,15 @@ impl Game {
         let actor = player.actor();
         // Breaking the block removes its block entity, so take it first to
         // drop what it holds, and put it back if the block stays.
+        let metadata = world.block_entity(pos).and_then(|e| e.metadata()).cloned();
         let block_entity = world.remove_block_entity(pos);
         let mut level = BlockWorld::new(world, rules, changes);
         let broke = block::player_break(&mut level, &actor, pos, predicted);
         let effects = std::mem::take(&mut level.effects);
         drop(level);
         let mut shulker = None;
-        let mut statue_name = None;
         let mut hive_drop = None;
         match (broke, block_entity) {
-            (Some((state, true)), Some(BlockEntityData::Unmodelled(nbt)))
-                if tags::block::COPPER_GOLEM_STATUES.contains(state.block().0) =>
-            {
-                statue_name = nbt
-                    .compound("components")
-                    .and_then(|c| c.get("minecraft:custom_name"))
-                    .cloned();
-            }
             (Some((state, true)), data) if tags::block::BEEHIVES.contains(state.block().0) => {
                 let payload = match data {
                     Some(BlockEntityData::Hive(hive)) => hive.data,
@@ -678,29 +670,27 @@ impl Game {
                 self.spawn_block_drop(pos, stack);
                 return broke;
             }
-            let world = &self.world;
-            let drops = loot::block_drops(
-                &Breaking {
-                    state,
-                    pos,
-                    tool: &tool,
-                    breaker: true,
-                    luck,
-                    explosion_radius: None,
-                    block_at: &|at| world.block(at),
-                },
-                &mut self.rng,
-            );
+            let drops = state.block().loot_id().map_or_else(Vec::new, |id| {
+                loot::sequence(&mut self.world, id, |world, rng| {
+                    loot::block_drops(
+                        &Breaking {
+                            state,
+                            pos,
+                            tool: &tool,
+                            metadata: metadata.as_ref(),
+                            breaker: true,
+                            luck,
+                            explosion_radius: None,
+                            block_at: &|at| world.block(at),
+                        },
+                        rng,
+                    )
+                })
+            });
             for stack in drops {
                 let stack = match &shulker {
                     Some(storage) => storage.pack_shulker(stack),
-                    None => match statue_name.take() {
-                        Some(name) => stack.with_component(
-                            ComponentType::from_name("minecraft:custom_name").unwrap(),
-                            Some(Component::Text(name)),
-                        ),
-                        None => stack,
-                    },
+                    None => stack,
                 };
                 self.spawn_block_drop(pos, stack);
             }
@@ -851,20 +841,23 @@ impl Game {
                     {
                         continue;
                     }
-                    let world = &self.world;
-                    let empty = ItemStack::EMPTY;
-                    let drops = loot::block_drops(
-                        &Breaking {
-                            state,
-                            pos,
-                            tool: &empty,
-                            breaker: false,
-                            luck: 0.0,
-                            explosion_radius: None,
-                            block_at: &|at| world.block(at),
-                        },
-                        &mut self.rng,
-                    );
+                    let drops = state.block().loot_id().map_or_else(Vec::new, |id| {
+                        loot::sequence(&mut self.world, id, |world, rng| {
+                            loot::block_drops(
+                                &Breaking {
+                                    state,
+                                    pos,
+                                    tool: &ItemStack::EMPTY,
+                                    metadata: None,
+                                    breaker: false,
+                                    luck: 0.0,
+                                    explosion_radius: None,
+                                    block_at: &|at| world.block(at),
+                                },
+                                rng,
+                            )
+                        })
+                    });
                     for stack in drops {
                         self.spawn_block_drop(pos, stack);
                     }

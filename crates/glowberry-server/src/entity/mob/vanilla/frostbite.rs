@@ -21,7 +21,6 @@ pub(super) static FROSTBITE: MobType = MobType {
             interval: 30,
             ..ZOMBIE_HOSTILE.melee.unwrap()
         }),
-        loot: None,
         ..ZOMBIE_HOSTILE
     }),
     initial_state: [0, 0, 1, 0, 0],
@@ -63,15 +62,6 @@ pub(super) static FROSTBITE: MobType = MobType {
             if rng.next_f32() > 0.75 {
                 equip_default(mob);
             }
-        }),
-        drops: Some(|_, looting, rng| {
-            let mut count = |max: u32| {
-                rng.below(max + 1) as i32 + (rng.next_f32() * f32::from(looting)).round() as i32
-            };
-            SmallVec::from_iter([
-                farm_stack("rotten_flesh", count(2)),
-                farm_stack("ice_ball", count(3)),
-            ])
         }),
         hit_effect: Some(|_, _, _| Some(("minecraft:freezing", 60))),
         ..MobHooks::DEFAULT

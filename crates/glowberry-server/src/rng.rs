@@ -1,6 +1,5 @@
-//! A small, fast random source for gameplay: drops, item motion and the
-//! like. Vanilla's exact sequences can't be matched (its random sources are
-//! per level and per loot table), so only the distributions follow vanilla.
+//! Fast gameplay randomness for item motion and other unseeded draws.
+//! Named loot rolls use the save's random sequences instead.
 
 /// xoshiro256++, seeded by the operating system or the embedded host.
 #[derive(Clone, Debug)]

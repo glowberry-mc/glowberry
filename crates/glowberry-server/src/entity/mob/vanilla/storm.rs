@@ -14,18 +14,13 @@ pub(super) static MUSHROOM_COW: MobType = MobType {
     natural_spawn: None,
     hooks: MobHooks {
         voice_volume: COW.hooks.voice_volume,
-        interact: Some(|mob, item, _| {
+        interact: Some(|mob, item, rng| {
             if item.name() != "minecraft:shears" || mob.age < 0 {
                 return None;
             }
-            let mushroom = if mob.variant == 0 {
-                "red_mushroom"
-            } else {
-                "brown_mushroom"
-            };
             Some(MobInteraction {
                 convert_to: Some("minecraft:cow"),
-                drops: smallvec::smallvec![crate::loot::farm_stack(mushroom, 1); 5],
+                drops: rng.shear(mob),
                 sound: "minecraft:entity.mooshroom.shear",
                 pitch: 1.,
                 tool_damage: 1,
@@ -72,7 +67,6 @@ pub(super) static WITCH_TYPE: MobType = MobType {
         baby: None,
         armour: 0.0,
         experience: 5,
-        loot: None,
     }),
     sounds: &MobSounds {
         ambient: "minecraft:entity.witch.ambient",
@@ -106,7 +100,6 @@ pub(super) static SKELETON_HORSE: MobType = MobType {
     natural_spawn: None,
     breeding: None,
     food: None,
-    loot: None,
     sounds: &sounds!("skeleton_horse"),
     hooks: MobHooks {
         metadata: Some(|mob, values| {

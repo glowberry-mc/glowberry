@@ -43,7 +43,6 @@ pub(super) static BEE: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: [0; 5],
-    loot: None,
     sounds: &MobSounds {
         ambient: "",
         hurt: "minecraft:entity.bee.hurt",

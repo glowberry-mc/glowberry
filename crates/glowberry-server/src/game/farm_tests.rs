@@ -626,6 +626,7 @@ fn loot(game: &mut Game, f: &[&str], case: &str) {
         state: plant,
         pos: P,
         tool: &ItemStack::EMPTY,
+        metadata: None,
         breaker: true,
         luck: 0.0,
         explosion_radius: None,

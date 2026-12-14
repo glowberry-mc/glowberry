@@ -1,6 +1,5 @@
 use super::*;
-use crate::loot::farm_stack;
-use hostile::{Despawn, Hostile, Loot, Melee, PlayerTargeting};
+use hostile::{Despawn, Hostile, Melee, PlayerTargeting};
 
 pub const SPIDER_NAME: &str = "minecraft:spider";
 pub const CAVE_SPIDER_NAME: &str = "minecraft:cave_spider";
@@ -31,18 +30,6 @@ const HOSTILE: Hostile = Hostile {
     armour: 0.0,
     experience: 5,
     // String, and a spider eye on a player's kill as often none as one.
-    loot: Some(Loot {
-        common: "string",
-        count: (0, 2),
-        secondary: None,
-        player_bonus: Some(|looting, rng| {
-            let count =
-                rng.between(-1, 1) as i32 + (rng.next_f32() * f32::from(looting)).round() as i32;
-            farm_stack("spider_eye", count)
-        }),
-        rare: &[],
-        cooked: None,
-    }),
 };
 
 const HOOKS: MobHooks = MobHooks {
@@ -83,7 +70,6 @@ pub(super) const SPIDER: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: [0; 5],
-    loot: None,
     sounds: &sounds!("spider"),
     hooks: MobHooks {
         stroll_speed: Some(0.8),

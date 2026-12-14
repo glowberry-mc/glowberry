@@ -93,6 +93,7 @@ mod ghast;
 mod glide;
 mod gravity;
 mod hopper;
+mod loot;
 mod maps;
 mod minecart;
 mod nether;
@@ -159,6 +160,8 @@ async fn main() -> AppExit {
             "--smelt" => state.smelt = true,
             "--advancements" => state.advancements = Some(false),
             "--advancements-restart" => state.advancements = Some(true),
+            "--loot" => state.loot = Some(false),
+            "--loot-restart" => state.loot = Some(true),
             "--storage" => state.storage = Some(storage::Visit::Store),
             "--storage-restart" => state.storage = Some(storage::Visit::Restart),
             "--hopper" => state.hopper = true,
@@ -266,6 +269,7 @@ pub struct State {
     smelt: bool,
     hopper: bool,
     storage: Option<storage::Visit>,
+    loot: Option<bool>,
     advancements: Option<bool>,
     aquatic: bool,
     bucket: bool,
@@ -509,6 +513,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if let Some(restart) = state.advancements {
         return advancements::handle(bot, event, state.book, restart).await;
+    }
+    if let Some(restart) = state.loot {
+        return loot::handle(bot, event, restart).await;
     }
     if let Some(visit) = state.storage {
         return storage::handle(bot, event, visit).await;

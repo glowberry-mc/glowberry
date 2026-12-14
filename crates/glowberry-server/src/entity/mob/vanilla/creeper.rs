@@ -1,5 +1,5 @@
 use super::*;
-use hostile::{Despawn, Hostile, Loot, PlayerTargeting};
+use hostile::{Despawn, Hostile, PlayerTargeting};
 
 const POWERED: u8 = 1;
 const IGNITED: u8 = 2;
@@ -35,14 +35,6 @@ pub(super) static CREEPER: MobType = MobType {
         baby: None,
         armour: 0.0,
         experience: 5,
-        loot: Some(Loot {
-            common: "gunpowder",
-            count: (0, 2),
-            secondary: None,
-            player_bonus: None,
-            rare: &[],
-            cooked: None,
-        }),
     }),
     food: None,
     tempt_item: None,
@@ -55,7 +47,6 @@ pub(super) static CREEPER: MobType = MobType {
         let [lo, hi] = DEFAULT_FUSE.to_ne_bytes();
         [lo, hi, 0, 0, DEFAULT_RADIUS as u8]
     },
-    loot: None,
     sounds: &MobSounds {
         ambient: "",
         hurt: "minecraft:entity.creeper.hurt",
@@ -96,6 +87,10 @@ fn set(mob: &mut Mob, flag: u8, value: bool) {
         mob.variant ^= flag;
         mob.sync.dirty = true;
     }
+}
+
+pub fn charged(mob: &Mob) -> bool {
+    mob.type_id.name() == "minecraft:creeper" && has(mob, POWERED)
 }
 
 pub fn charge(mob: &mut Mob) {
@@ -187,7 +182,11 @@ fn landed(mob: &mut Mob, distance: f64) {
     set_swell(mob, ticks.min(fuse(mob).saturating_sub(5)));
 }
 
-fn ignite(mob: &mut Mob, item: ItemId, rng: &mut Rng) -> Option<MobInteraction> {
+fn ignite(
+    mob: &mut Mob,
+    item: ItemId,
+    rng: &mut dyn crate::loot::InteractionRandom,
+) -> Option<MobInteraction> {
     let (sound, tool_damage, consume) = match item.name() {
         "minecraft:flint_and_steel" => ("minecraft:item.flintandsteel.use", 1, false),
         "minecraft:fire_charge" => ("minecraft:item.firecharge.use", 0, true),
@@ -198,7 +197,7 @@ fn ignite(mob: &mut Mob, item: ItemId, rng: &mut Rng) -> Option<MobInteraction> 
         convert_to: None,
         drops: SmallVec::new(),
         sound,
-        pitch: rng.next_f32() * 0.4 + 0.8,
+        pitch: rng.fraction() * 0.4 + 0.8,
         tool_damage,
         consume,
     })

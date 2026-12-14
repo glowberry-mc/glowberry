@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::loot::farm_stack;
 use hostile::{Despawn, Hostile, Melee, PlayerTargeting};
 
 const WITHER: &str = "minecraft:wither";
@@ -41,7 +40,6 @@ pub(super) static WITHER_SKELETON: MobType = MobType {
         baby: None,
         armour: 0.0,
         experience: 5,
-        loot: None,
     }),
     natural_spawn: Some(NaturalSpawn::MONSTER),
     food: None,
@@ -52,7 +50,6 @@ pub(super) static WITHER_SKELETON: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: [0; 5],
-    loot: None,
     sounds: &sounds!("wither_skeleton"),
     hooks: MobHooks {
         summoned: Some(|mob, nbt, _| {
@@ -62,7 +59,7 @@ pub(super) static WITHER_SKELETON: MobType = MobType {
         }),
         generated: Some(|mob, _, _, _| arm(mob)),
         fire_immune: true,
-        drops: Some(drops),
+
         hit_effect: Some(|_, _, _| Some((WITHER, 200))),
         ..MobHooks::DEFAULT
     },
@@ -82,28 +79,6 @@ pub fn arm(mob: &mut Mob) {
         ),
     );
     mob.set_attribute("minecraft:attack_damage", 4.0);
-}
-
-/// Coal (as often nothing as a lump), bones, and rarely its skull when a
-/// player killed it. Looting adds up to one per level to each count.
-fn drops(mob: &Mob, looting: u8, rng: &mut Rng) -> SmallVec<[ItemStack; 4]> {
-    let bonus = |rng: &mut Rng| (rng.next_f32() * f32::from(looting)).round() as i32;
-    let mut stacks = SmallVec::new();
-    let coal = rng.between(-1, 1) as i32 + bonus(rng);
-    stacks.push(farm_stack("coal", coal));
-    let bones = rng.between(0, 2) as i32 + bonus(rng);
-    stacks.push(farm_stack("bone", bones));
-    if mob.player_damage_ticks > 0 {
-        let chance = if looting == 0 {
-            0.025
-        } else {
-            0.035 + f32::from(looting - 1) * 0.01
-        };
-        if rng.next_f32() < chance {
-            stacks.push(farm_stack("wither_skeleton_skull", 1));
-        }
-    }
-    stacks
 }
 
 #[cfg(test)]
@@ -141,12 +116,13 @@ mod tests {
         for _ in 0..4000 {
             mob.player_damage_ticks = 0;
             assert!(
-                drops(&mob, 0, &mut rng)
+                crate::loot::mob_drops(&mob, 0, &mut rng)
+                    .collect::<Vec<_>>()
                     .iter()
                     .all(|stack| stack.item().name() != "minecraft:wither_skeleton_skull")
             );
             mob.player_damage_ticks = 100;
-            let stacks = drops(&mob, 0, &mut rng);
+            let stacks = crate::loot::mob_drops(&mob, 0, &mut rng).collect::<Vec<_>>();
             assert!(stacks.iter().all(|stack| stack.count() >= 0));
             skulls += stacks
                 .iter()

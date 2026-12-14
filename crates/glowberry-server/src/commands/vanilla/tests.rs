@@ -442,3 +442,85 @@ fn kill_without_mob_drops_still_splits_cubes_after_twenty_ticks() {
         game.world.shutdown();
     }
 }
+
+#[test]
+fn replay_vanilla_loot_commands() {
+    let Some(dir) = std::env::var_os("GLOWBERRY_LOOT_TRACE") else {
+        return;
+    };
+    let trace =
+        std::fs::read_to_string(std::path::PathBuf::from(dir).join("commands.tsv")).unwrap();
+    let (_dir, mut game) = operator();
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    execute(&mut game, 0, "setblock 0 140 0 chest");
+    execute(&mut game, 0, "setblock 1 140 0 diamond_ore");
+    execute(
+        &mut game,
+        0,
+        "setblock 2 140 0 decorated_pot[cracked=true]{sherds:{back:{id:'minecraft:angler_pottery_sherd'},front:{id:'minecraft:archer_pottery_sherd'}}}",
+    );
+    for row in trace.lines() {
+        let mut parts = row.split('\t');
+        let command = parts.next().unwrap();
+        execute(&mut game, 0, command);
+        let chest = game
+            .world
+            .block_entity(glowberry_protocol::packets::block::BlockPos::new(0, 140, 0))
+            .unwrap()
+            .as_storage()
+            .unwrap();
+        let actual = chest.items[..4]
+            .iter()
+            .map(|s| format!("{}={}", s.item().name(), s.count()))
+            .collect::<Vec<_>>();
+        assert_eq!(actual, parts.collect::<Vec<_>>(), "{command}");
+    }
+    game.world.shutdown();
+}
+
+#[test]
+fn loot_replaces_player_slots_and_resumes_a_named_sequence() {
+    let (dir, mut game) = operator();
+    let table = "minecraft:gameplay/fishing/fish";
+    let before = game.world.sequence(table).state();
+    execute(
+        &mut game,
+        0,
+        "loot replace entity @s hotbar.2 2 loot gameplay/fishing/fish",
+    );
+    assert!(!game.players[0].inventory.slot(38).is_empty());
+    let after = game.world.sequence(table).state();
+    assert_ne!(after, before);
+    game.world.save_level_files();
+    game.world.shutdown();
+    let game = open_game(dir.path());
+    assert_eq!(game.world.sequence(table).state(), after);
+    game.world.shutdown();
+}
+
+#[test]
+fn loot_unpacks_a_remote_chest_cart_before_replacing_a_slot() {
+    use crate::entity::cart::{Cart, Kind};
+
+    let (_dir, mut game) = operator();
+    game.enter(Dimension::End);
+    let mut cart = Cart::new(Kind::Chest, 42, [0.5, 64., 0.5]);
+    let pending = cart.cargo.data_mut();
+    pending.insert("LootTable", "minecraft:chests/abandoned_mineshaft");
+    pending.insert("LootTableSeed", 42_i64);
+    let slot = game.entities.add_cart(cart);
+    game.enter(Dimension::Overworld);
+    execute(
+        &mut game,
+        0,
+        "loot replace entity @e[type=chest_minecart] container.0 loot charged_creeper/zombie",
+    );
+    assert_eq!(game.dimension(), Dimension::Overworld);
+    game.enter(Dimension::End);
+    let cargo = game.entities.cargo(slot);
+    assert!(!cargo.data().is_some_and(|nbt| nbt.contains("LootTable")));
+    let items = cargo.items.as_ref().unwrap();
+    assert_eq!(items[0].item().name(), "minecraft:zombie_head");
+    assert!(items[1..].iter().any(|stack| !stack.is_empty()));
+    game.world.shutdown();
+}

@@ -328,10 +328,7 @@ fn shipwreck_map_search_and_missing_destination() {
 
 #[test]
 fn breaking_an_unopened_camp_chest_still_locates_its_map() {
-    use crate::{
-        block_entity::{StorageBlockEntity, StorageKind},
-        rng::Rng,
-    };
+    use crate::block_entity::{StorageBlockEntity, StorageKind};
     use glowberry_data::block;
     let Some(dir) = std::env::var_os("GLOWBERRY_MAP_PROBE") else {
         return;
@@ -348,7 +345,6 @@ fn breaking_an_unopened_camp_chest_still_locates_its_map() {
     .unwrap();
     world.add_test_chunk(ChunkPos { x: 0, z: 0 }, 0);
     let pos = BlockPos::new(1, 80, 1);
-    let mut rng = Rng::seeded(1);
     let mut chest = StorageBlockEntity::new(StorageKind::Chest);
     // This seed selects the swamp camp from the common chest table.
     chest.extra = Some(Box::new(
@@ -356,11 +352,7 @@ fn breaking_an_unopened_camp_chest_still_locates_its_map() {
             .with("LootTable", "minecraft:chests/abandoned_camp_common_chest")
             .with("LootTableSeed", 5_i64),
     ));
-    assert!(
-        world
-            .broken_chest(pos, block::CHEST, chest, &mut rng)
-            .is_none()
-    );
+    assert!(world.broken_chest(pos, block::CHEST, chest).is_none());
     let start = std::time::Instant::now();
     let (at, storage) = loop {
         assert!(start.elapsed().as_secs() < 60);
