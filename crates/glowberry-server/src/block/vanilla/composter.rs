@@ -42,18 +42,7 @@ pub(super) static COMPOSTER: Behaviour = Behaviour {
         }
         true
     },
-    interact: |level, pos, state, _| {
-        if state.get(LEVEL) != Some(READY) {
-            return false;
-        }
-        level.set_block(pos, set(state, LEVEL, 0), flags::DEFAULT);
-        level.play_sound(None, pos, "minecraft:block.composter.empty", 1.0, 1.0);
-        level.effects.push(Effect::DropItem {
-            pos: relative(pos, Direction::Up),
-            stack: meal(),
-        });
-        true
-    },
+    interact: |level, pos, state, _| empty(level, pos, state),
     on_write: |level, pos, state, old| {
         if state.get(LEVEL) == Some(FULL) && old != state {
             level.schedule_tick(pos, 20);
@@ -126,4 +115,30 @@ fn add(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, layers: u8)
         level.set_block(pos, set(state, LEVEL, n), flags::DEFAULT);
     }
     level.level_event(None, 1500, pos, i32::from(layers > 0));
+}
+
+pub(crate) fn empty(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
+    if state.get(LEVEL) != Some(READY) {
+        return false;
+    }
+    level.set_block(pos, set(state, LEVEL, 0), flags::DEFAULT);
+    level.play_sound(None, pos, "minecraft:block.composter.empty", 1.0, 1.0);
+    level.effects.push(Effect::DropItem {
+        pos: relative(pos, Direction::Up),
+        stack: meal(),
+    });
+    true
+}
+
+/// The farmer stops attempting seeds once the composter is full.
+pub(crate) fn compost(level: &mut BlockWorld<'_>, pos: BlockPos, item: &ItemStack) -> bool {
+    let state = level.block(pos);
+    let Some(n) = state.get(LEVEL).filter(|&n| n < FULL) else {
+        return false;
+    };
+    let Some(layers) = layers(level, item, n) else {
+        return false;
+    };
+    add(level, pos, state, layers);
+    true
 }

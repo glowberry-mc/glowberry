@@ -519,6 +519,52 @@ impl Structures {
         })
     }
 
+    /// A map searches successive squares of the placement grid. Within
+    /// each perimeter it takes the first usable start in X then Z order.
+    pub fn exploration_target(
+        &self,
+        terrain: &impl Terrain,
+        from: (i32, i32),
+        target: glowberry_data::villagers::MapTarget,
+        mut available: impl FnMut(&str, (i32, i32)) -> bool,
+    ) -> Option<(&'static str, (i32, i32))> {
+        let sets: Vec<_> = self
+            .sets
+            .iter()
+            .filter(|set| {
+                bake::set(usize::from(set.index))
+                    .structures
+                    .iter()
+                    .any(|member| {
+                        target
+                            .structures
+                            .contains(&bake::structure(usize::from(member.structure)).id())
+                    })
+            })
+            .collect();
+        for ring in 0..=target.radius {
+            for set in &sets {
+                let spacing = set.spread.spacing;
+                for x in -ring..=ring {
+                    let mut z = -ring;
+                    while z <= ring {
+                        let cell = (from.0 + x * spacing, from.1 + z * spacing);
+                        let chunk = self.candidate(&set.spread, cell);
+                        if self.passes_frequency_and_exclusion(&set.spread, chunk)
+                            && let Some(start) = self.start_at(terrain, set.index, chunk)
+                            && target.structures.contains(&start.id())
+                            && available(start.id(), chunk)
+                        {
+                            return Some((start.id(), chunk));
+                        }
+                        z += if x.abs() == ring { 1 } else { 2 * ring };
+                    }
+                }
+            }
+        }
+        None
+    }
+
     /// Block coordinates of the closest stronghold in this dimension.
     pub fn nearest_stronghold(&self, terrain: &impl Terrain, from: [i32; 2]) -> Option<[i32; 2]> {
         self.rings

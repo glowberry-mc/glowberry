@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::{Decoded, File, OrderedTags};
 use crate::{
     ItemId, SyncedRegistry,
-    villagers::{Activity, Cost, Modifier, Trade, TradeSet},
+    villagers::{Activity, Cost, MapTarget, Modifier, Trade, TradeSet},
 };
 
 #[repr(C)]
@@ -29,6 +29,7 @@ struct Profession {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct SetRecord {
+    sequence: Str,
     trades: Span<u32>,
     amount: u8,
     padding: [u8; 3],
@@ -59,7 +60,7 @@ struct ModifierRecord {
     kind: u8,
     only_compatible: u8,
     extra_cost: u8,
-    padding: u8,
+    skip_known: u8,
 }
 
 #[repr(C)]
@@ -149,7 +150,19 @@ pub(crate) fn trade_data() -> &'static TradeSets {
                             data.slice(m.names),
                             |name| values.str(*name),
                         )),
-                        6 => Modifier::ExplorationMap,
+                        6 => {
+                            let (decoration, structures) = names
+                                .get(m.names, data.slice(m.names), |name| values.str(*name))
+                                .split_first()
+                                .expect("baked decoration");
+                            Modifier::ExplorationMap(MapTarget {
+                                decoration,
+                                structures,
+                                radius: min,
+                                zoom: max as u8,
+                                skip_known: m.skip_known != 0,
+                            })
+                        }
                         _ => unreachable!("invalid baked trade modifier"),
                     },
                     double_price: r.double_price != 0,
@@ -164,6 +177,7 @@ pub(crate) fn trade_data() -> &'static TradeSets {
                 (
                     values.str(r.name),
                     r.sets.map(|set| TradeSet {
+                        sequence: values.str(set.sequence),
                         amount: set.amount,
                         trades: sets.get(set.trades, data.slice(set.trades), |&id| {
                             &trades[id as usize]
@@ -242,6 +256,7 @@ pub(in crate::bake) fn bake_trades(
                 members.push(id);
             }
             *set = SetRecord {
+                sequence: values.str_shared(file.text(&doc["random_sequence"], "random sequence")?),
                 amount: file.integer(&doc["amount"], "trade set amount")?,
                 trades: out.slice_shared(&members),
                 padding: [0; 3],
@@ -414,7 +429,34 @@ fn modifier(
             raw.names = out.slice_shared(&names);
             5
         }
-        "minecraft:exploration_map" => 6,
+        "minecraft:exploration_map" => {
+            let target = tag_name(file, &entry["destination"], "map destination")?;
+            let mut names = vec![
+                values.str_shared(
+                    entry
+                        .get("decoration")
+                        .map_or(Ok("minecraft:mansion"), |name| {
+                            file.text(name, "map decoration")
+                        })?,
+                ),
+            ];
+            for structure in tags.entries(source, "worldgen/structure", target)? {
+                names.push(values.str_shared(structure));
+            }
+            raw.names = out.slice_shared(&names);
+            let radius = entry
+                .get("search_radius")
+                .map_or(Ok(50), |n| file.integer(n, "search radius"))?;
+            let zoom = entry
+                .get("zoom")
+                .map_or(Ok(2), |n| file.integer(n, "map zoom"))?;
+            if !(0..=100).contains(&radius) || !(0..=4).contains(&zoom) {
+                return Err(file.invalid("map radius or zoom outside supported range"));
+            }
+            raw.bounds = [radius, zoom];
+            raw.skip_known = u8::from(entry["skip_existing_chunks"].as_bool().unwrap_or(true));
+            6
+        }
         // These filters reject results that a modifier left unchanged.
         "minecraft:filtered" => return Ok(None),
         other => return Err(file.invalid(format!("unknown trade modifier {other}"))),

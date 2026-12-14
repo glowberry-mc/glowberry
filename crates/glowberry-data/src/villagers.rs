@@ -9,6 +9,7 @@ use crate::{
 /// The offers a profession adds at one level: `amount` of `trades`, each
 /// picked at most once.
 pub struct TradeSet {
+    pub sequence: &'static str,
     pub amount: u8,
     pub trades: &'static [&'static Trade],
 }
@@ -63,7 +64,16 @@ pub enum Modifier {
     StewEffect(&'static [(&'static str, i32)]),
     RandomPotion(&'static [&'static str]),
     /// A map to the nearest structure of a kind.
-    ExplorationMap,
+    ExplorationMap(MapTarget),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct MapTarget {
+    pub structures: &'static [&'static str],
+    pub decoration: &'static str,
+    pub radius: i32,
+    pub zoom: u8,
+    pub skip_known: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

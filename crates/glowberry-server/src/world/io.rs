@@ -146,6 +146,7 @@ pub enum Request {
     LoadMap(i32),
     /// The dimension's portal blocks, as `portals.dat` should hold them.
     SavePortals(Vec<i32>),
+    SaveClaims(glowberry_nbt::Compound),
     /// Reads a player's file for the connection `conn`.
     LoadPlayer {
         conn: u64,
@@ -190,6 +191,7 @@ pub enum LevelFile {
     Clocks(Box<WorldClocks>),
     Weather(WeatherData),
     Maps(Box<maps::MapSave>),
+    Sequences(glowberry_nbt::Compound),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -198,6 +200,14 @@ impl LevelFile {
     /// place, which takes tens of milliseconds: never on the game thread.
     fn write(&self, world: &Path) -> bool {
         let (name, written) = match self {
+            Self::Sequences(data) => (
+                "random sequences",
+                glowberry_anvil::world_state::write_saved_data(
+                    &world.join(super::sequences::FILE),
+                    data,
+                    glowberry_data::WORLD_VERSION,
+                ),
+            ),
             Self::Maps(maps) => ("maps", maps.write(world)),
             Self::Level(level) => ("level.dat", level.write(world)),
             Self::GameRules(rules) => ("game_rules.dat", rules.write(world)),
@@ -986,6 +996,18 @@ impl Worker {
             #[cfg(not(target_arch = "wasm32"))]
             Request::File(file) => self.failed |= !file.write(&self.world),
             #[cfg(not(target_arch = "wasm32"))]
+            Request::SaveClaims(data) => {
+                let path = self.dimension.folder(&self.world).join(super::claims::FILE);
+                if let Err(error) = glowberry_anvil::world_state::write_saved_data(
+                    &path,
+                    &data,
+                    glowberry_data::WORLD_VERSION,
+                ) {
+                    self.failed = true;
+                    error!(%error, "saving villager claims");
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             Request::SavePortals(blocks) => {
                 self.failed |= !super::portals::write(&self.world, self.dimension, blocks);
             }
@@ -1017,6 +1039,7 @@ impl Worker {
             #[cfg(target_arch = "wasm32")]
             Request::File(_)
             | Request::LoadMap(_)
+            | Request::SaveClaims(_)
             | Request::SavePortals(_)
             | Request::LoadPlayer { .. }
             | Request::SavePlayer { .. } => {

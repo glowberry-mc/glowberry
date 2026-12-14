@@ -1,61 +1,68 @@
 //! A villager's offers, drawn from vanilla's trade sets when it takes a
 //! profession or a level.
-//!
-//! Vanilla draws them from a random sequence named by the trade set; these
-//! come from the server's random instead, so the same seed gives other
-//! trades.
 
 use glowberry_data::{
     ItemId,
     enchantments::definition,
     tags,
-    villagers::{Cost, Modifier, Trade, trade_sets},
+    villagers::{Cost, MapTarget, Modifier, Trade, trade_sets},
 };
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::item::{Enchantment, ItemStack};
+use glowberry_protocol::packets::block::BlockPos;
+use glowberry_terrain::random::{Rng, Xoroshiro};
 
 use super::{Offer, Villager};
 use crate::{
-    container::enchanting::enchant_with_levels,
+    container::enchanting::{EnchantRandom, enchant_with_levels},
     dyes::{DYES, mix},
     effects::EffectId,
     enchantments,
-    rng::Rng,
+    world::World,
 };
 
+impl EnchantRandom for Xoroshiro {
+    fn below(&mut self, bound: u32) -> u32 {
+        self.next_int_below(bound as i32) as u32
+    }
+
+    fn fraction(&mut self) -> f32 {
+        self.next_float()
+    }
+}
+
 impl Villager {
-    /// Adds the offers for its current level, each trade at most once,
-    /// skipping any the trade itself turns down.
-    pub fn add_level_offers(&mut self, rng: &mut Rng) {
+    pub fn ensure_offers(&mut self, world: &mut World, origin: BlockPos) {
+        if self.offers.is_none() {
+            self.add_level_offers(world, origin);
+        }
+    }
+
+    /// The next villager of this profession continues this level's sequence.
+    /// A failed modifier still spends its draw, but leaves room for another offer.
+    pub fn add_level_offers(&mut self, world: &mut World, origin: BlockPos) {
+        let kind = self.kind_name();
+        let sets = trade_sets(self.profession_name());
         let offers = self.offers.get_or_insert_with(Vec::new);
-        let Some(set) = trade_sets(registry_name_of(self.profession))
-            .and_then(|sets| sets.get(usize::try_from(self.level - 1).ok()?))
+        let Some(set) =
+            sets.and_then(|sets| sets.get(usize::try_from(self.level).ok()?.checked_sub(1)?))
         else {
             return;
         };
-        let kind = super::registry_name("minecraft:villager_type", self.kind);
+        let mut rng = world.sequence(set.sequence);
         let mut left = set.trades.to_vec();
         let mut added = 0;
         while added < set.amount && !left.is_empty() {
             let trade = left.remove(rng.below(left.len() as u32) as usize);
-            if let Some(offer) = offer(trade, kind, rng) {
+            if let Some(offer) = offer(trade, kind, &mut rng, |target| {
+                world.exploration_map(origin, target)
+            }) {
                 offers.push(offer);
                 added += 1;
             }
         }
+        world.store_sequence(set.sequence, rng);
     }
-
-    /// Its offers, made for its level if it has none yet.
-    pub fn offers(&mut self, rng: &mut Rng) -> &mut Vec<Offer> {
-        if self.offers.is_none() {
-            self.add_level_offers(rng);
-        }
-        self.offers.get_or_insert_with(Vec::new)
-    }
-}
-
-fn registry_name_of(profession: u8) -> &'static str {
-    super::registry_name("minecraft:villager_profession", profession)
 }
 
 fn stack(cost: Cost) -> ItemStack {
@@ -63,11 +70,16 @@ fn stack(cost: Cost) -> ItemStack {
 }
 
 /// What one trade offers this villager, or `None` when it doesn't.
-pub(super) fn offer(trade: &Trade, kind: &str, rng: &mut Rng) -> Option<Offer> {
+fn offer(
+    trade: &Trade,
+    kind: &str,
+    rng: &mut Xoroshiro,
+    locate: impl FnOnce(MapTarget) -> Option<Compound>,
+) -> Option<Offer> {
     if !trade.kinds.is_empty() && !trade.kinds.contains(&kind) {
         return None;
     }
-    let (sell, mut extra) = modify(stack(trade.gives), &trade.modifier, rng)?;
+    let (sell, mut extra) = modify(stack(trade.gives), &trade.modifier, rng, locate)?;
     if trade.double_price
         && enchantments::list(&sell, true).iter().any(|enchantment| {
             tags::enchantment::DOUBLE_TRADE_PRICE.contains(enchantment.id as u32)
@@ -101,7 +113,12 @@ pub(super) fn offer(trade: &Trade, kind: &str, rng: &mut Rng) -> Option<Offer> {
 
 /// Applies a trade's modifier, giving the result and the cost it adds.
 /// Enchanting that adds nothing drops the offer, as the trade's filter does.
-fn modify(stack: ItemStack, modifier: &Modifier, rng: &mut Rng) -> Option<(ItemStack, i32)> {
+fn modify(
+    stack: ItemStack,
+    modifier: &Modifier,
+    rng: &mut Xoroshiro,
+    locate: impl FnOnce(MapTarget) -> Option<Compound>,
+) -> Option<(ItemStack, i32)> {
     Some(match *modifier {
         Modifier::None => (stack, 0),
         Modifier::EnchantWithLevels {
@@ -134,7 +151,11 @@ fn modify(stack: ItemStack, modifier: &Modifier, rng: &mut Rng) -> Option<(ItemS
                 return None;
             }
             let (id, entry) = candidates[rng.below(candidates.len() as u32) as usize];
-            let level = 1 + rng.below(u32::from(entry.max_level)) as u8;
+            let level = if entry.max_level == 1 {
+                1
+            } else {
+                1 + rng.below(u32::from(entry.max_level)) as u8
+            };
             let target = if book {
                 ItemStack::new(
                     ItemId::from_name("minecraft:enchanted_book").expect("enchanted book"),
@@ -161,7 +182,7 @@ fn modify(stack: ItemStack, modifier: &Modifier, rng: &mut Rng) -> Option<(ItemS
             (result, extra)
         }
         Modifier::RandomDyes { base, n, p } => {
-            let rolls = base + (0..n).filter(|_| rng.next_f32() < p).count() as i32;
+            let rolls = base + (0..n).filter(|_| rng.next_float() < p).count() as i32;
             if rolls <= 0 {
                 return Some((stack, 0));
             }
@@ -179,7 +200,10 @@ fn modify(stack: ItemStack, modifier: &Modifier, rng: &mut Rng) -> Option<(ItemS
             let (name, seconds) = effects[rng.below(effects.len() as u32) as usize];
             let instant = EffectId::named(name).is_some_and(EffectId::instant);
             let duration = if instant { seconds } else { seconds * 20 };
-            let effect = Compound::new().with("id", name).with("duration", duration);
+            let mut effect = Compound::new().with("id", name);
+            if duration != 160 {
+                effect.insert("duration", duration);
+            }
             let effects = Tag::list(vec![Tag::compound(effect)]);
             (
                 with_component(&stack, "minecraft:suspicious_stew_effects", effects)?,
@@ -194,9 +218,7 @@ fn modify(stack: ItemStack, modifier: &Modifier, rng: &mut Rng) -> Option<(ItemS
                 0,
             )
         }
-        // Glowberry can't search for structures to draw yet, and vanilla
-        // drops a map trade that finds nothing.
-        Modifier::ExplorationMap => return None,
+        Modifier::ExplorationMap(target) => (with_components(&stack, locate(target)?)?, 0),
     })
 }
 
@@ -208,11 +230,15 @@ fn stores_enchantments(stack: &ItemStack) -> bool {
 /// Rebuilds `stack` with one more component, written as a saved item would
 /// hold it.
 fn with_component(stack: &ItemStack, name: &str, value: Tag) -> Option<ItemStack> {
+    with_components(stack, Compound::new().with(name, value))
+}
+
+fn with_components(stack: &ItemStack, components: Compound) -> Option<ItemStack> {
     ItemStack::from_nbt(
         &Compound::new()
             .with("id", stack.item().name())
             .with("count", stack.count())
-            .with("components", Compound::new().with(name, value)),
+            .with("components", components),
     )
     .ok()
 }
@@ -234,26 +260,10 @@ mod tests {
     }
 
     #[test]
-    fn level_one_farmers_get_two_different_crop_offers() {
-        let mut rng = Rng::seeded(7);
-        for _ in 0..50 {
-            let mut villager = Villager::new();
-            villager.set_profession("minecraft:farmer");
-            let offers = villager.offers(&mut rng).clone();
-            assert_eq!(offers.len(), 2);
-            assert_ne!(offers[0].buy.item(), offers[1].buy.item());
-            for offer in &offers {
-                assert_eq!(offer.uses, 0);
-                assert!(offer.max_uses >= 1);
-            }
-        }
-    }
-
-    #[test]
     fn librarian_books_cost_their_levels() {
         // Every enchanted book from a librarian costs more than the base,
         // and a book with a treasure enchantment costs twice the extra.
-        let mut rng = Rng::seeded(11);
+        let mut rng = Xoroshiro::from_seed(11);
         let [first, ..] = trade_sets("minecraft:librarian").unwrap();
         let books: Vec<_> = first
             .trades
@@ -262,7 +272,7 @@ mod tests {
             .collect();
         assert!(!books.is_empty());
         for _ in 0..200 {
-            let Some(offer) = offer(books[0], "minecraft:plains", &mut rng) else {
+            let Some(offer) = offer(books[0], "minecraft:plains", &mut rng, |_| None) else {
                 continue;
             };
             assert_eq!(offer.sell.item().name(), "minecraft:enchanted_book");

@@ -248,14 +248,29 @@ when present. Stuck arrows reuse their support check until a block edit or
 chunk change invalidates it.
 
 Villager offers, gossip, remembered places and the brain's timers live in a
-box on the mob. Every `Mob` is 280 B on x86-64, including the 16 B optional
-trait object pointer. A villager's box is 368 B. Its lists use 80 B per
-offer, 32 B per gossip entry and 8 B per door it has left open. Vanilla
-keeps a point of interest record for every bed, bell and job site block in
-its POI files and memory. In Glowberry, a villager without a bed, bell or
-job reads only the sections within 48 blocks whose palette holds one, every
-one or two seconds. A block is claimed while a loaded villager remembers
-it. A search allocates a short candidate list and keeps nothing.
+464 B box on the mob on x86-64. The farm and gossip timers add two 64-bit ticks.
+They allocate no lists. Gossip exchange draws at most ten entries into a
+stack buffer. A villager looking for a bed, bell or job reads only the
+sections within 48 blocks whose palette holds one. The search keeps no
+candidate list between ticks.
+
+Loaded villagers own their reservations through their memories. A villager
+sleeping in the same chunk as its bed can never unload separately from it.
+For each site across a chunk boundary, the dimension saves two packed
+coordinates in `data/glowberry/claims.dat`, the block and the owner's
+entity chunk. Only unloaded owners need those records in memory. Vanilla
+still refused a rival the bed and job after 48,000 ticks with the owner
+unloaded. A bell has 32 places. The sorted array uses 16 B per reservation,
+at most three per villager (one bed, one bell and one confirmed or pending
+job). A village of 20 absent villagers therefore needs at most 960 B of
+records, plus vector capacity, and often none. No unclaimed site costs
+anything. A save briefly collects the live cross-chunk claims too.
+
+Named trade sequences use two 64-bit words each, plus the key and NBT
+framing, only after the first draw. Villagers share a sequence per trade
+set across the level. A map that excludes known destinations remembers the
+target chunk in the level, eight bytes per discovery, without loading the
+destination's terrain.
 
 The IO thread reads entity regions alongside block chunks. The game thread
 installs live entities into their pools in file order. A sparse map keeps

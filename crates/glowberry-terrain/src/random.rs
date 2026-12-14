@@ -187,9 +187,19 @@ pub struct Xoroshiro {
 impl Xoroshiro {
     /// Spreads a 64-bit seed over the 128-bit state.
     pub fn from_seed(seed: i64) -> Self {
+        Self::named(seed, None)
+    }
+
+    /// A named sequence folds the id into both halves before mixing them.
+    pub fn named(seed: i64, name: Option<&str>) -> Self {
         let lo = seed as u64 ^ 0x6a09_e667_f3bc_c909;
         let hi = lo.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        Self::from_state(mix(lo) as i64, mix(hi) as i64)
+        let [a, b] = name.map_or([0; 2], |name| hash::md5(name.as_bytes()));
+        Self::from_state(mix(lo ^ a) as i64, mix(hi ^ b) as i64)
+    }
+
+    pub fn state(self) -> [i64; 2] {
+        [self.lo as i64, self.hi as i64]
     }
 
     pub fn from_state(lo: i64, hi: i64) -> Self {

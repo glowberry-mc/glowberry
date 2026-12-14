@@ -156,6 +156,16 @@ pub fn structure_start<'a>(chunk: &'a Chunk, id: &str) -> Option<&'a Compound> {
         .compound(id)
 }
 
+/// Exploration maps spend the single reference on a saved start.
+pub(super) fn reference_for_map(chunk: &mut Chunk, id: &str) {
+    if let Some(start) = structures_mut(chunk, "starts").compound_mut(id)
+        && start.int("references").unwrap_or(0) == 0
+    {
+        start.insert("references", 1);
+        chunk.dirty = true;
+    }
+}
+
 pub fn structure_references(chunk: &Chunk) -> Option<&Compound> {
     chunk
         .retained

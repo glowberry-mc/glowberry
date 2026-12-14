@@ -146,7 +146,8 @@ impl WeatherData {
     }
 }
 
-fn read_saved_data(path: &Path) -> Result<Option<(Compound, i32)>> {
+/// Reads the data compound and its version from a level saved data file.
+pub fn read_saved_data(path: &Path) -> Result<Option<(Compound, i32)>> {
     let file = match File::open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -164,7 +165,8 @@ fn read_saved_data(path: &Path) -> Result<Option<(Compound, i32)>> {
     Ok(Some((data, data_version)))
 }
 
-fn write_saved_data(path: &Path, data: &Compound, data_version: i32) -> Result<()> {
+/// Writes a versioned level saved data file by atomic rename.
+pub fn write_saved_data(path: &Path, data: &Compound, data_version: i32) -> Result<()> {
     let dir = path.parent().expect("path has parent");
     fs::create_dir_all(dir)?;
     let temp = path.with_extension("dat.tmp");

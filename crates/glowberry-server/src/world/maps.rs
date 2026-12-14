@@ -13,6 +13,110 @@ use super::{FastSet, LevelFile, Request};
 
 pub(super) const DIRECTORY: &str = "data/minecraft/maps";
 const CACHE_SIZE: usize = 128;
+const EXPLORED: &str = "glowberry:explored";
+
+impl super::World {
+    /// A failed search spends neither a map id nor a structure reference.
+    pub(crate) fn exploration_map(
+        &mut self,
+        origin: glowberry_protocol::packets::block::BlockPos,
+        target: glowberry_data::villagers::MapTarget,
+    ) -> Option<Compound> {
+        use super::{Dimension, chunk::ChunkPos, storage};
+
+        if self.dimension != Dimension::Overworld || !self.state().generate_structures {
+            return None;
+        }
+        let from = ChunkPos::of_block(origin);
+        let known = |id: &str, pos: ChunkPos| {
+            target.skip_known
+                && self
+                    .state()
+                    .level
+                    .data
+                    .compound(EXPLORED)
+                    .and_then(|starts| starts.long_array(id))
+                    .is_some_and(|starts| starts.binary_search(&pack(pos)).is_ok())
+        };
+        let saved = |pos: ChunkPos, id: &str| {
+            self.loaded(pos)
+                .and_then(|chunk| storage::structure_start(chunk, id))
+                .is_some_and(|start| {
+                    start.str("id").is_none_or(|saved| saved == id)
+                        && start
+                            .list("Children")
+                            .is_some_and(|pieces| !pieces.is_empty())
+                        && (!target.skip_known || start.int("references").unwrap_or(0) == 0)
+                })
+        };
+        let (structure, pos) = if let Some(generator) = &self.overworld {
+            generator.exploration_target(from, target, |id, pos| {
+                !known(id, pos) && (self.loaded(pos).is_none() || saved(pos, id))
+            })?
+        } else {
+            // Flat worlds only have starts when imported from another world.
+            self.chunks
+                .keys()
+                .filter_map(|pos| {
+                    let id = target
+                        .structures
+                        .iter()
+                        .copied()
+                        .find(|id| saved(pos, id))?;
+                    Some((id, pos))
+                })
+                .min_by_key(|&(_, pos)| {
+                    let dx = i64::from(pos.x) - i64::from(from.x);
+                    let dz = i64::from(pos.z) - i64::from(from.z);
+                    (dx * dx + dz * dz, pos.x, pos.z)
+                })?
+        };
+
+        let (x, z) = (pos.x * 16, pos.z * 16);
+        let span = 128_i32 << target.zoom;
+        let centre = |pos: i32| (pos + 64).div_euclid(span) * span + span / 2 - 64;
+        let map = Header {
+            dimension: self.dimension.id().into(),
+            scale: target.zoom as i8,
+            x: centre(x),
+            z: centre(z),
+            tracking: None,
+            unlimited: Some(1),
+        };
+        let id = self.maps().create(map, false)?;
+        if target.skip_known {
+            if let Some(chunk) = self.chunks.get_mut(&pos) {
+                storage::reference_for_map(chunk, structure);
+            }
+            // A normal world's generator can find the same start again
+            // while its chunk is on disk, or before it has ever loaded.
+            if self.overworld.is_some() {
+                let level = &mut self.state_mut().level.data;
+                if level.compound(EXPLORED).is_none() {
+                    level.insert(EXPLORED, Compound::new());
+                }
+                let explored = level.compound_mut(EXPLORED).unwrap();
+                let mut starts = explored.long_array(structure).unwrap_or_default().to_vec();
+                let key = pack(pos);
+                starts.insert(starts.partition_point(|&p| p < key), key);
+                explored.insert(structure, starts);
+            }
+        }
+        let marker = Compound::new()
+            .with("type", target.decoration)
+            .with("x", f64::from(x))
+            .with("z", f64::from(z))
+            .with("rotation", 180.0_f32);
+        Some(Compound::new().with("minecraft:map_id", id).with(
+            "minecraft:map_decorations",
+            Compound::new().with("+", marker),
+        ))
+    }
+}
+
+fn pack(pos: super::chunk::ChunkPos) -> i64 {
+    i64::from(pos.x as u32) | (i64::from(pos.z) << 32)
+}
 
 pub(crate) struct Maps {
     last: i32,
@@ -62,6 +166,13 @@ impl Maps {
     pub(crate) fn extend(&mut self, source: i32, shift: bool) -> Option<i32> {
         let index = self.headers.iter().position(|(id, _)| *id == source)?;
         let map = self.headers[index].1.as_ref()?.extended()?;
+        // Keep the source for the next craft in the same quick move.
+        let end = self.headers.len() - 1;
+        self.headers.swap(index, end);
+        self.create(map, shift)
+    }
+
+    fn create(&mut self, map: Header, shift: bool) -> Option<i32> {
         let first = self.last.checked_add(1)?;
         // Quick move processes both the moved stack and its copy. Only
         // the first id reaches the player, but both maps persist.
@@ -75,9 +186,6 @@ impl Maps {
             .send(Request::File(LevelFile::Maps(Box::new(save))))
             .ok()?;
         self.last = last;
-        // Keep the source for the next craft in the same quick move.
-        let end = self.headers.len() - 1;
-        self.headers.swap(index, end);
         self.loaded(first, Some(map));
         Some(first)
     }
