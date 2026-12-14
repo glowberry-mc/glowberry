@@ -1750,8 +1750,7 @@ impl Game {
         player.vitals = Vitals::default();
         player.combat = Default::default();
         player.wind_origin = None;
-        player.wind_ready = 0;
-        player.pearl_ready = 0;
+        player.cooldowns = Default::default();
         player.rest.since_rest = 0;
         player.stance = Stance::Standing;
         player.effects = crate::effects::Effects::default();

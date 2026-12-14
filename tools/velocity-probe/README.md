@@ -31,11 +31,18 @@ then start hungry or hurt on each difficulty, with natural regeneration on
 and off. Each tick records health, food, saturation and exhaustion.
 
 The use rows compare duration, interruption, full hunger, held remainders,
-effects, sound packets for both listeners and the cooldown packets.
+effects, sound packets for both listeners and the cooldown packets. The bottle
+cases compare amplifier, duration, particles, icon and sound with an existing
+stronger or weaker omen. A patched potion combines stew and potion effects
+with a final clear, a 36 tick use and a cooldown shared with a patched pearl.
+A wind charge cools independently.
 The last tick of stew and chorus fruit starts with the same random seed.
 Stew identifies the first draw after the shared eating effects. The next
 draw after teleporting marks the end of the attempts. Replay feeds those
-triples to the landing search on a dry and a flooded floor.
+triples to the landing search on a dry floor, at the world border, on a
+flooded floor while riding and above a bedrock roof in the Nether. The replay
+checks the teleport sound against each landing and the bottle disposal sound
+against the centre of the player's block.
 
 ## Player movement and gliding
 

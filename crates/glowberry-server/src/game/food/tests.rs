@@ -107,16 +107,28 @@ fn food_and_use_are_independent_on_patched_stacks() {
     assert!(game.players[0].draw.is_none());
 }
 
+fn coords([x, y, z]: [i32; 3]) -> String {
+    format!("@{x}/{y}/{z}")
+}
+
 fn events(rx: &mut OutboundReceiver, tick: u64, out: &mut Vec<String>) {
     while let Ok(body) = rx.try_recv() {
         let mut reader = Reader::new(&body);
         match reader.varint().unwrap() {
             ids::SOUND => {
                 let id = SoundEventId((reader.varint().unwrap() - 1) as u16);
-                out.push(format!(
-                    "{tick}:{}",
-                    id.name().trim_start_matches("minecraft:")
-                ));
+                let name = id.name().trim_start_matches("minecraft:");
+                let mut event = format!("{tick}:{name}");
+                if matches!(
+                    name,
+                    "item.chorus_fruit.teleport" | "item.ominous_bottle.dispose"
+                ) {
+                    reader.varint().unwrap();
+                    event.push_str(&coords(std::array::from_fn(|_| {
+                        i32::from_be_bytes(reader.bytes(4).unwrap().try_into().unwrap())
+                    })));
+                }
+                out.push(event);
             }
             ids::COOLDOWN => {
                 let group = reader.string(128).unwrap();
@@ -130,21 +142,69 @@ fn events(rx: &mut OutboundReceiver, tick: u64, out: &mut Vec<String>) {
 fn consume(game: &mut Game, rx: &mut [OutboundReceiver; 2], row: &[&str], draws: &mut Vec<f64>) {
     let name = row[1];
     let mut patch = Compound::new();
+    let mut start = START;
+    let expected = [10, 11, 12].map(|i| row[i].parse::<f64>().unwrap());
     let item = match name {
         "full" => "apple",
         "interrupt" => "milk_bucket",
-        "strong" => {
+        "weaker" => "ominous_bottle",
+        "strong" | "stronger" => {
             patch.insert("minecraft:ominous_bottle_amplifier", 4);
             "ominous_bottle"
         }
-        "potion" => {
+        "combined" | "potion" => {
+            if name == "combined" {
+                patch.insert(
+                    "minecraft:suspicious_stew_effects",
+                    vec![Tag::compound(
+                        Compound::new()
+                            .with("id", "minecraft:poison")
+                            .with("duration", 300),
+                    )],
+                );
+                patch.insert(
+                    "minecraft:consumable",
+                    Compound::new()
+                        .with("consume_seconds", 1.8_f32)
+                        .with("sound", "minecraft:entity.generic.eat")
+                        .with(
+                            "on_consume_effects",
+                            vec![Tag::compound(
+                                Compound::new().with("type", "minecraft:clear_all_effects"),
+                            )],
+                        ),
+                );
+                patch.insert("minecraft:use_cooldown", shared());
+            }
             patch.insert(
                 "minecraft:potion_contents",
                 Compound::new().with("potion", "minecraft:swiftness"),
             );
             "potion"
         }
+        "roof" => {
+            let eater = game.players.remove(0);
+            game.enter(crate::world::Dimension::Nether);
+            game.players.push(eater);
+            load(game, ChunkPos { x: 0, z: 0 });
+            start[1] = 128.;
+            floor(game, 0, 110..128, blocks::BEDROCK);
+            "chorus_fruit"
+        }
+        "border" => {
+            let edge = -super::super::WORLD_BORDER as i32;
+            load(game, ChunkPos { x: edge >> 4, z: 0 });
+            floor(game, edge, 90..100, blocks::STONE);
+            start[0] = edge as f64 + 1.5;
+            game.players[1].position[0] = start[0];
+            "chorus_fruit"
+        }
         "blocked" => {
+            game.players[1].position[0] = START[0];
+            let pig = game
+                .summon("minecraft:pig", START, Compound::new())
+                .unwrap();
+            game.board_player(0, game.entities.identity(pig).0);
             for x in 0..16 {
                 for z in 0..16 {
                     game.world
@@ -156,6 +216,18 @@ fn consume(game: &mut Game, rx: &mut [OutboundReceiver; 2], row: &[&str], draws:
         _ => name,
     };
     game.clear_effects(Living::Player(0), None);
+    if matches!(name, "weaker" | "stronger") {
+        let level = if name == "weaker" { 4 } else { 0 };
+        game.add_effect(
+            Living::Player(0),
+            Effect::new(
+                EffectId::named("minecraft:bad_omen").unwrap(),
+                150032,
+                level,
+                true,
+            ),
+        );
+    }
     if matches!(item, "honey_bottle" | "milk_bucket") {
         for effect in ["minecraft:poison", "minecraft:speed"] {
             game.add_effect(
@@ -165,7 +237,7 @@ fn consume(game: &mut Game, rx: &mut [OutboundReceiver; 2], row: &[&str], draws:
         }
     }
     let p = &mut game.players[0];
-    p.position = START;
+    p.position = start;
     p.awaiting_teleport = None;
     p.vitals.food = if name == "mushroom_stew" { 10 } else { 20 };
     p.vitals.saturation = 0.;
@@ -174,8 +246,11 @@ fn consume(game: &mut Game, rx: &mut [OutboundReceiver; 2], row: &[&str], draws:
         let mut offsets = draws.drain(..);
         let to = game.random_landing(0, 16., |_| offsets.next().unwrap());
         assert_eq!(offsets.len(), 0);
-        let expected = [10, 11, 12].map(|i| row[i].parse::<f64>().unwrap());
-        assert_eq!(to.unwrap_or(START), expected);
+        if name == "blocked" {
+            assert!(to.is_none());
+        } else {
+            assert_eq!(to.unwrap_or(start), expected, "{name}");
+        }
     }
     for queue in &mut *rx {
         while queue.try_recv().is_ok() {}
@@ -190,6 +265,9 @@ fn consume(game: &mut Game, rx: &mut [OutboundReceiver; 2], row: &[&str], draws:
             game.release_bow(0);
         }
         game.ticks += 1;
+        if matches!(name, "weaker" | "stronger") {
+            game.tick_player_effects(0);
+        }
         game.tick_player_use(0);
         for i in 0..2 {
             events(&mut rx[i], ticks, &mut packets[i]);
@@ -223,9 +301,56 @@ fn consume(game: &mut Game, rx: &mut [OutboundReceiver; 2], row: &[&str], draws:
         omen.map_or(0, |e| e.duration),
         row[9].parse::<i32>().unwrap()
     );
-    for i in 0..2 {
-        assert_eq!(packets[i].join(","), row[13 + i], "{name} listener {i}");
+    assert_eq!(omen.is_some_and(Effect::visible), row[15] == "true");
+    assert_eq!(
+        omen.is_some_and(|e| e.packet(p.entity_id, false).flags & 4 != 0),
+        row[16] == "true"
+    );
+    assert_eq!(
+        game.entities.links.vehicle(p.entity_id).is_some(),
+        row[17] == "true"
+    );
+    if name == "roof" {
+        assert_eq!(p.position, expected);
     }
+    for i in 0..2 {
+        // Each implementation draws independently during live use. Both sounds
+        // must follow their own landing, down to the packet's eighth of a block.
+        let sound = |pos: [f64; 3]| {
+            format!(
+                "item.chorus_fruit.teleport{}",
+                coords(pos.map(|v| (v * 8.) as i32))
+            )
+        };
+        // The probe reads the packet through vanilla's float sound getters.
+        // At the world border those lose the low bits of the packed coordinate.
+        let recorded = row[13 + i].replace(
+            &sound(expected.map(|v| f64::from(v as f32))),
+            &sound(p.position),
+        );
+        assert_eq!(packets[i].join(","), recorded, "{name} listener {i}");
+    }
+}
+
+fn floor(
+    game: &mut Game,
+    edge: i32,
+    layers: std::ops::Range<i32>,
+    block: glowberry_data::BlockState,
+) {
+    for x in edge..edge + 16 {
+        for z in 0..16 {
+            for y in layers.clone() {
+                game.world.set_block(BlockPos::new(x, y, z), block);
+            }
+        }
+    }
+}
+
+fn shared() -> Compound {
+    Compound::new()
+        .with("seconds", 2_f32)
+        .with("cooldown_group", "probe:shared")
 }
 
 #[test]
@@ -234,13 +359,7 @@ fn hunger_matches_vanilla() {
         return;
     };
     let (_dir, mut game, mut rx) = fixture();
-    for x in 0..16 {
-        for z in 0..16 {
-            for y in 90..100 {
-                game.world.set_block(BlockPos::new(x, y, z), blocks::STONE);
-            }
-        }
-    }
+    floor(&mut game, 0, 90..100, blocks::STONE);
     game.players[0].vitals.food = 10;
     game.players[0].vitals.saturation = 0.;
     let mut difficulty = Difficulty::Normal;
@@ -278,6 +397,27 @@ fn hunger_matches_vanilla() {
             }
             "use" => {
                 consume(&mut game, &mut rx, &row, &mut draws);
+                continue;
+            }
+            "groups" => {
+                let pearl = stack(
+                    "ender_pearl",
+                    Compound::new().with("minecraft:use_cooldown", shared()),
+                );
+                let wind = stack("wind_charge", Compound::new());
+                let (group, ticks) = super::super::cooldowns::settings(&wind);
+                let player = &mut game.players[0];
+                player.start_cooldown(group, ticks);
+                for (i, item) in [pearl, wind, stack("ender_pearl", Compound::new())]
+                    .iter()
+                    .enumerate()
+                {
+                    assert_eq!(player.cooldowns.blocks(item), row[i + 1] == "true");
+                }
+                // The probe waits 22 ticks, then resets the player for one more.
+                for _ in 0..23 {
+                    player.tick_cooldowns();
+                }
                 continue;
             }
             "expiry" => {

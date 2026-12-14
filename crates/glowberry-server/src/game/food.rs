@@ -9,7 +9,7 @@ use glowberry_protocol::{
     item::{Component, ComponentValue as V, ItemStack},
     packets::{
         block::{self, Hand},
-        play::{Cooldown, Sound, SoundSource},
+        play::{Sound, SoundSource},
     },
 };
 
@@ -105,29 +105,16 @@ impl Game {
             _ => None,
         };
         if let Some(level) = omen {
-            let id = EffectId::named("minecraft:bad_omen").unwrap();
-            self.clear_effects(target, Some(id));
-            self.add_effect(target, Effect::new(id, 120_000, level, true));
-            self.entity_sound_from(
-                "minecraft:event.mob_effect.bad_omen",
-                position,
-                1.,
-                1.,
-                SoundSource::Players as i32,
-            );
-        }
-        match component(stack, "minecraft:consumable") {
-            Some(Some(Component::Other(V::Record(values)))) => {
-                if let Some(V::List(effects)) = values.get(4) {
-                    self.patched_actions(index, effects);
-                }
+            let fresh = self.players[index].effects.level("minecraft:bad_omen") == 0;
+            if self.add_effect(target, Effect::bad_omen(level)) && fresh {
+                self.entity_sound_from(
+                    "minecraft:event.mob_effect.bad_omen",
+                    position,
+                    1.,
+                    1.,
+                    SoundSource::Players as i32,
+                );
             }
-            None => {
-                if let Some(item) = default {
-                    self.default_actions(index, item.effects);
-                }
-            }
-            _ => {}
         }
         if let Some(Some(Component::Other(V::List(effects)))) =
             component(stack, "minecraft:suspicious_stew_effects")
@@ -144,23 +131,21 @@ impl Game {
         for effect in crate::potion::scaled(stack) {
             self.apply_potion(target, effect, 1.0, Default::default());
         }
-        let cooldown = match component(stack, "minecraft:use_cooldown") {
-            None => default.map_or(0, |item| item.cooldown),
-            Some(Some(Component::Other(V::Record(fields)))) => match fields.first() {
-                Some(V::Float(seconds)) => (f32::from_bits(*seconds) * 20.) as u16,
-                _ => 0,
-            },
-            _ => 0,
-        };
-        if let Some(ticks) = std::num::NonZeroU16::new(cooldown) {
-            let player = &mut self.players[index];
-            let item = stack.item();
-            player.combat.consume_cooldown = Some((item, ticks));
-            player.send(&Cooldown {
-                item,
-                ticks: cooldown.into(),
-            });
+        match component(stack, "minecraft:consumable") {
+            Some(Some(Component::Other(V::Record(values)))) => {
+                if let Some(V::List(effects)) = values.get(4) {
+                    self.patched_actions(index, effects);
+                }
+            }
+            None => {
+                if let Some(item) = default {
+                    self.default_actions(index, item.effects);
+                }
+            }
+            _ => {}
         }
+        let (group, ticks) = super::cooldowns::settings(stack);
+        self.players[index].start_cooldown(group, ticks);
         self.throw_from_inventory(index);
     }
 
@@ -196,11 +181,7 @@ impl Game {
                     }
                 }
                 (Some("minecraft:remove_effects"), V::RegistryTag(name)) => {
-                    if let Some(tag) = TagKey::lookup("minecraft:mob_effect", name) {
-                        for &id in tag.ids() {
-                            self.clear_effects(target, Some(EffectId(id as u8)));
-                        }
-                    }
+                    self.remove_effect_tag(target, name);
                 }
                 (Some("minecraft:play_sound"), sound) => {
                     self.play_consume_sound(index, sound, None, 1., 1.);
@@ -211,6 +192,14 @@ impl Game {
                     }
                 }
                 _ => {}
+            }
+        }
+    }
+
+    fn remove_effect_tag(&mut self, target: Living, name: &str) {
+        if let Some(tag) = TagKey::lookup("minecraft:mob_effect", name) {
+            for &id in tag.ids() {
+                self.clear_effects(target, Some(EffectId(id as u8)));
             }
         }
     }
@@ -231,13 +220,15 @@ impl Game {
                     self.clear_effects(target, None);
                 }
                 Action::Remove(name) => {
-                    if let Some(id) = EffectId::named(name) {
+                    if let Some(tag) = name.strip_prefix('#') {
+                        self.remove_effect_tag(target, tag);
+                    } else if let Some(id) = EffectId::named(name) {
                         self.clear_effects(target, Some(id));
                     }
                 }
                 Action::Sound(sound) => self.entity_sound_from(
                     sound,
-                    self.players[index].position,
+                    self.players[index].position.map(|v| v.floor() + 0.5),
                     1.,
                     1.,
                     SoundSource::Players as i32,
@@ -251,6 +242,7 @@ impl Game {
         if !diameter.is_finite() || diameter <= 0. {
             return;
         }
+        self.dismount(index);
         let origin = self.players[index].position;
         if let Some(to) = self.random_landing(index, diameter, crate::rng::Rng::next_f64) {
             let player = &mut self.players[index];
@@ -262,7 +254,7 @@ impl Game {
             }
             self.entity_sound_from(
                 "minecraft:item.chorus_fruit.teleport",
-                origin,
+                to,
                 1.,
                 1.,
                 SoundSource::Players as i32,
@@ -280,12 +272,19 @@ impl Game {
         let bounds = self.players[index].hitbox();
         let width = bounds.max[0] - bounds.min[0];
         let height = bounds.max[1] - bounds.min[1];
+        let bottom = self.world.min_y();
+        let top = bottom + self.dimension().logical_height() - 1;
         for _ in 0..16 {
             let mut point = origin.map(|v| v + (draw(&mut self.rng) - 0.5) * f64::from(diameter));
-            point[1] = point[1].clamp(self.world.min_y() as f64, self.world.max_y() as f64);
-            if point[0].abs() > 30_000_000. || point[2].abs() > 30_000_000. {
+            point[1] = point[1].clamp(bottom as f64, top as f64);
+            for axis in [0, 2] {
+                point[axis] = point[axis].clamp(-super::WORLD_BORDER, super::WORLD_BORDER);
+            }
+            // A clamped centre still fails if the player's hitbox crosses the border.
+            if point[0].abs().max(point[2].abs()) + width * 0.5 > super::WORLD_BORDER {
                 continue;
             }
+            // minecraft:consumable_does_not_teleport_to is empty in stock data.
             if let Some(to) = self.teleport_landing(point, width, height, None) {
                 return Some(to);
             }
@@ -347,7 +346,10 @@ impl Game {
         volume: f32,
         pitch: f32,
     ) {
-        let position = self.players[index].position;
+        let mut position = self.players[index].position;
+        if except.is_none() {
+            position = position.map(|v| v.floor() + 0.5);
+        }
         match sound {
             V::VarInt(id) => {
                 let sounds = StaticRegistry::get("minecraft:sound_event").expect("sound events");

@@ -189,7 +189,7 @@ impl Game {
         };
         let id = player.entity_id;
         let hand = draw.hand;
-        let shield = draw.stack.item();
+        let shield = draw.stack.clone();
         let mut broken = false;
         if block.wear > 0 && draw.still_held(player) {
             self.damage_held_item(index, hand == Hand::Off, block.wear);
@@ -225,13 +225,9 @@ impl Game {
                 0
             };
             let disable = (f32::from(disable) * block.disable_scale).round() as u16;
-            if let Some(disable) = NonZeroU16::new(disable) {
-                let p = &mut self.players[index];
-                p.combat.disabled = Some((shield, disable));
-                p.send(&play::Cooldown {
-                    item: shield,
-                    ticks: i32::from(disable.get()),
-                });
+            if disable > 0 {
+                self.players[index]
+                    .start_cooldown(super::super::cooldowns::settings(&shield).0, disable);
                 self.cancel_bow(index);
                 if let Some(sound) = block.disabled_sound {
                     self.entity_sound_from(sound, pos, 0.8, 0.9, 7);

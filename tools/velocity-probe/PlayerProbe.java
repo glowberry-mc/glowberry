@@ -111,7 +111,8 @@ public class PlayerProbe {
             if (packet instanceof ClientboundSoundPacket s) {
                 String id = s.getSound().value().location().getPath();
                 if (!id.equals("entity.player.hurt") && !id.equals("entity.player.splash"))
-                    events.add(useTick + ":" + id);
+                    events.add(useTick + ":" + id + (id.equals("item.chorus_fruit.teleport") || id.equals("item.ominous_bottle.dispose")
+                        ? "@" + (int)(s.getX()*8) + "/" + (int)(s.getY()*8) + "/" + (int)(s.getZ()*8) : ""));
             }
             if (packet instanceof ClientboundCooldownPacket c) events.add(useTick + ":" + c.cooldownGroup() + ":" + c.duration());
             if (packet instanceof ClientboundPlayerPositionPacket p) correction = p;
@@ -293,7 +294,7 @@ public class PlayerProbe {
         server.setDifficulty(Difficulty.NORMAL, true);
         double firstOffset = 0;
         for (String name : List.of("full", "interrupt", "milk_bucket", "honey_bottle", "potion",
-                "mushroom_stew", "ominous_bottle", "strong", "chorus_fruit", "blocked")) {
+                "mushroom_stew", "ominous_bottle", "strong", "weaker", "stronger", "combined", "chorus_fruit", "border", "blocked", "roof")) {
             pilot.reset(8, true);
             p.removeAllEffects();
             if (name.equals("blocked")) {
@@ -306,15 +307,50 @@ public class PlayerProbe {
                 case "honey_bottle" -> Items.HONEY_BOTTLE;
                 case "potion" -> Items.POTION;
                 case "mushroom_stew" -> Items.MUSHROOM_STEW;
-                case "strong", "ominous_bottle" -> Items.OMINOUS_BOTTLE;
+                case "strong", "weaker", "stronger", "ominous_bottle" -> Items.OMINOUS_BOTTLE;
                 default -> Items.CHORUS_FRUIT;
             });
-            if (name.equals("strong")) held.set(DataComponents.OMINOUS_BOTTLE_AMPLIFIER, new OminousBottleAmplifier(4));
+            if (name.equals("weaker") || name.equals("stronger"))
+                p.addEffect(new MobEffectInstance(MobEffects.BAD_OMEN, 150032, name.equals("weaker") ? 4 : 0));
+            if (name.equals("combined")) {
+                var ops = world.registryAccess().createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE);
+                held = ItemStack.CODEC.parse(ops, com.google.gson.JsonParser.parseString("""
+                    {"id":"minecraft:potion","components":{
+                      "minecraft:potion_contents":{"potion":"minecraft:swiftness"},
+                      "minecraft:suspicious_stew_effects":[{"id":"minecraft:poison","duration":300}],
+                      "minecraft:consumable":{"consume_seconds":1.8,"sound":"minecraft:entity.generic.eat","on_consume_effects":[{"type":"minecraft:clear_all_effects"}]},
+                      "minecraft:use_cooldown":{"seconds":2,"cooldown_group":"probe:shared"}}}
+                    """)).getOrThrow();
+            }
+            if (name.equals("border")) {
+                int edge = -29999984;
+                world.getChunk(edge >> 4, 0);
+                for (int x = edge; x < edge + 16; x++) for (int z = 0; z < 16; z++)
+                    for (int y = 90; y < 100; y++) world.setBlock(new BlockPos(x,y,z), Blocks.STONE.defaultBlockState(), 2);
+                p.setPos(edge + 1.5, 100, 8);
+                observer.player.setPos(edge + 1.5, 100, 7);
+            }
+            if (name.equals("blocked")) {
+                observer.reset(7, true);
+                var pig = EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND);
+                pig.setPos(8.5, 100, 8);
+                if (!p.startRiding(pig, true, false)) throw new IllegalStateException("Missing seat");
+            }
+            if (name.equals("roof")) {
+                world = server.getLevel(net.minecraft.world.level.Level.NETHER);
+                world.getChunk(0,0);
+                for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++)
+                    for (int y = 110; y <= 127; y++) world.setBlock(new BlockPos(x,y,z), Blocks.BEDROCK.defaultBlockState(), 2);
+                p.teleportTo(world, 8.5, 128, 8, Set.of(), 0, 0, true);
+                pilot.ack();
+            }
+            if (name.equals("strong") || name.equals("stronger")) held.set(DataComponents.OMINOUS_BOTTLE_AMPLIFIER, new OminousBottleAmplifier(4));
             if (name.equals("potion")) held.set(DataComponents.POTION_CONTENTS, new PotionContents(Potions.SWIFTNESS));
             if (name.equals("milk_bucket") || name.equals("interrupt") || name.equals("honey_bottle")) {
                 p.addEffect(new MobEffectInstance(MobEffects.POISON, 300));
                 p.addEffect(new MobEffectInstance(MobEffects.SPEED, 300));
             }
+            var sharedCooldown = held.get(DataComponents.USE_COOLDOWN);
             p.setItemInHand(InteractionHand.MAIN_HAND, held);
             food.setFoodLevel(name.equals("mushroom_stew") ? 10 : 20);
             food.setSaturation(0);
@@ -330,7 +366,7 @@ public class PlayerProbe {
             }
             // Stew draws the same eating particles and sounds but no teleport offsets.
             if (name.equals("mushroom_stew")) firstOffset = p.getRandom().nextDouble();
-            if (name.equals("blocked") || name.equals("chorus_fruit")) {
+            if (List.of("blocked", "border", "roof", "chorus_fruit").contains(name)) {
                 double after = p.getRandom().nextDouble();
                 var random = new Random(42);
                 double x = random.nextDouble();
@@ -344,18 +380,27 @@ public class PlayerProbe {
             }
             var destination = pilot.correction == null ? p.position() : pilot.correction.change().position();
             var omen = p.getEffect(MobEffects.BAD_OMEN);
-            out.printf("use %s %d %s %d %s %b %b %d %d %s %s %s %s %s%n", name, ticks,
+            out.printf("use %s %d %s %d %s %b %b %d %d %s %s %s %s %s %b %b %b%n", name, ticks,
                 BuiltInRegistries.ITEM.getKey(p.getMainHandItem().getItem()).getPath(),
                 food.getFoodLevel(), food.getSaturationLevel(), p.hasEffect(MobEffects.POISON),
                 p.hasEffect(MobEffects.SPEED), omen == null ? -1 : omen.getAmplifier(),
                 omen == null ? 0 : omen.getDuration(), destination.x, destination.y, destination.z,
-                String.join(",", pilot.events), String.join(",", observer.events));
+                String.join(",", pilot.events), String.join(",", observer.events), omen != null && omen.isVisible(), omen != null && omen.showIcon(), p.isPassenger());
+            if (name.equals("combined")) {
+                var shared = new ItemStack(Items.ENDER_PEARL);
+                shared.set(DataComponents.USE_COOLDOWN, Objects.requireNonNull(sharedCooldown));
+                var timers = p.getCooldowns();
+                var wind = new ItemStack(Items.WIND_CHARGE);
+                timers.addCooldown(wind, 10);
+                out.printf("groups %b %b %b%n", timers.isOnCooldown(shared), timers.isOnCooldown(wind),
+                    timers.isOnCooldown(new ItemStack(Items.ENDER_PEARL)));
+            }
             pilot.ack();
             for (int i = 1; i <= 22; i++) {
                 pilot.useTick = i;
                 pilot.step();
             }
-            if (name.equals("chorus_fruit")) out.println("expiry " + pilot.events.getLast());
+            if (List.of("chorus_fruit", "border", "blocked").contains(name)) out.println("expiry " + pilot.events.getLast());
         }
         server.getPlayerList().remove(p);
         server.getPlayerList().remove(observer.player);

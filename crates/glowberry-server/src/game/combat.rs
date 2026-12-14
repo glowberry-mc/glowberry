@@ -5,12 +5,10 @@ mod spear;
 #[cfg(test)]
 mod tests;
 
-use std::num::NonZeroU16;
-
 pub(super) use blocking::can_block;
 
 use glowberry_data::{
-    Aabb, ItemId, SoundEventId, StaticRegistry,
+    Aabb, SoundEventId, StaticRegistry,
     enchantments::{Action, ValueKind},
     tags,
 };
@@ -45,16 +43,6 @@ pub(super) struct Combat {
     pub attacker_type: u16,
     pub credit: u8,
     pub spin: Option<(u8, ItemStack)>,
-    pub disabled: Option<(ItemId, NonZeroU16)>,
-    // Fits beside the shield cooldown in the existing alignment padding.
-    pub consume_cooldown: Option<(ItemId, NonZeroU16)>,
-}
-
-/// Shield cooldowns tick before player actions, consumables just after use.
-pub(super) fn tick_cooldown(slot: &mut Option<(ItemId, NonZeroU16)>) -> Option<play::Cooldown> {
-    let (item, remaining) = (*slot)?;
-    *slot = NonZeroU16::new(remaining.get() - 1).map(|ticks| (item, ticks));
-    slot.is_none().then_some(play::Cooldown { item, ticks: 0 })
 }
 
 const SPIN_TICKS: u8 = 20;
@@ -234,9 +222,6 @@ impl Game {
         let player = &mut self.players[index];
         let state = &mut player.combat;
         state.credit = state.credit.saturating_sub(1);
-        if let Some(packet) = tick_cooldown(&mut state.disabled) {
-            player.send(&packet);
-        }
     }
 
     // Each player's spear and health update run together, in join order, so
