@@ -108,7 +108,7 @@ fn fire(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
             "minecraft:arrow" | "minecraft:tipped_arrow" | "minecraft:fire_charge"
         ) || kind.is_some_and(|t| t != Thrown::Pearl));
     let launch = if !dropper
-        && let Some(kind) = crate::entity::mob::Species::in_bucket(one.item())
+        && let Some((_, bucket)) = world.mob_registry().bucket(one.item())
         && super::super::interactions::pour_at(level, front, glowberry_data::block::WATER).is_some()
     {
         let empty = crate::loot::farm_stack("bucket", 1);
@@ -123,7 +123,26 @@ fn fire(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
                 item: Dispense::Drop(empty),
             });
         }
-        level.play_sound(None, front, kind.empty_sound(), 1.0, 1.0);
+        level.play_sound(None, front, bucket.empty, 1.0, 1.0);
+        if let Some(sound) = SoundEventId::from_name(bucket.release) {
+            let rng = &mut level.world_mut().unwrap().rng;
+            let pitch = 1.0 + (rng.next_f32() - rng.next_f32()) * 0.2;
+            level.emit(Effect::Sound {
+                except: None,
+                sound: Sound {
+                    sound,
+                    source: 6,
+                    volume: 1.0,
+                    pitch,
+                    seed: 0,
+                    position: [
+                        f64::from(front.x) + 0.5,
+                        f64::from(front.y),
+                        f64::from(front.z) + 0.5,
+                    ],
+                },
+            });
+        }
         level.effects.push(Effect::Dispense {
             pos,
             facing,

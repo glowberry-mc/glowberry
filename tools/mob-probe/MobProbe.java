@@ -153,7 +153,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("copper", "copper-reach", "aquatic", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "winter-data",
+            boolean live = List.of("copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -171,12 +171,13 @@ public final class MobProbe {
                 : GameTestServer.class.getDeclaredMethod("initServer");
             initialise.setAccessible(true);
             initialise.invoke(server);
-            try (var file = new PrintWriter(Files.newBufferedWriter(Path.of("mobs.txt")))) {
+            try (var file = new PrintWriter(Files.newBufferedWriter(Path.of(args[0].equals("aquatic-reload") ? "reload.txt" : "mobs.txt")))) {
                 dump = file;
                 switch (args[0]) {
                     case "boats" -> boats(server.overworld());
                     case "water-spawns" -> waterSpawns(server.overworld());
                     case "aquatic" -> aquatic(server.overworld());
+                    case "aquatic-reload" -> aquaticReload(server.overworld());
                     case "riding" -> riding(server.overworld());
                     case "jockeys" -> jockeys(server.overworld());
                     case "combat" -> combat(server.overworld());
@@ -3086,11 +3087,13 @@ public final class MobProbe {
         EntityTypes.COD, EntityTypes.SALMON, EntityTypes.TROPICAL_FISH, EntityTypes.PUFFERFISH,
         EntityTypes.SQUID, EntityTypes.GLOW_SQUID, EntityTypes.AXOLOTL, EntityTypes.TADPOLE); }
 
-    static void school(ServerLevel world) {
+    static void school(ServerLevel world, ServerPlayer player, String scenario) {
         var at = new BlockPos(8, 80, 8);
         var members = new ArrayList<Mob>();
         for (var type : List.of(EntityTypes.COD, EntityTypes.SALMON, EntityTypes.TROPICAL_FISH)) {
-            for (int seed = 0; seed < 16; seed++) {
+            for (int seed = 0; seed < 64; seed++) {
+                if (scenario.equals("school")) player.setPos(2.5, 80, 2.5);
+                else player.setPos(8.5, 100, 8.5);
                 net.minecraft.world.entity.SpawnGroupData group = null;
                 for (int i = 0; i < 5; i++) {
                     var fish = type.create(world, EntitySpawnReason.NATURAL);
@@ -3101,10 +3104,12 @@ public final class MobProbe {
                     members.add(fish);
                 }
                 for (int t = 1; t <= 100; t++) {
+                    if (scenario.equals("approach") && t == 11) player.setPos(7.5, 80, 7.5);
                     for (var fish : members) world.tickNonPassenger(fish);
                     var leader = members.getFirst();
                     var distance = members.stream().mapToDouble(m -> m.distanceTo(leader)).sum() / 4;
-                    dump.printf("school %s %d %d %.4f %s%n", type, seed, t, distance, vector(leader.position()));
+                    double retreat = members.subList(1, 5).stream().mapToDouble(m -> m.distanceTo(player)).average().orElseThrow();
+                    dump.printf("%s %s %d %d %.4f %s %.4f%n", scenario, type, seed, t, distance, vector(leader.position()), retreat);
                 }
                 members.forEach(Entity::discard);
                 members.clear();
@@ -3112,11 +3117,174 @@ public final class MobProbe {
         }
     }
 
+    static void aquaticLoot(ServerLevel world, ServerPlayer player) {
+        var sword = new ItemStack(Items.DIAMOND_SWORD);
+        sword.enchant(world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.LOOTING), 3);
+        for (var type : waterTypes()) {
+            String name = BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath();
+            world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, PLOT).forEach(Entity::discard);
+            dump.printf("tracking %s %d%n", name, type.clientTrackingRange());
+            for (String trial : List.of("drops", "burning", "looting")) {
+                if (trial.equals("burning") && type != EntityTypes.COD && type != EntityTypes.SALMON) continue;
+                if (trial.equals("looting") && type != EntityTypes.SQUID && type != EntityTypes.GLOW_SQUID) continue;
+                player.setItemInHand(InteractionHand.MAIN_HAND, trial.equals("looting") ? sword : ItemStack.EMPTY);
+                for (int i = 0; i < 2048; i++) {
+                    var subject = type.create(world, EntitySpawnReason.COMMAND);
+                    subject.setPos(8.5, 80, 8.5);
+                    if (trial.equals("burning")) subject.setRemainingFireTicks(100);
+                    subject.hurtServer(world, trial.equals("looting") ? subject.damageSources().playerAttack(player)
+                        : subject.damageSources().generic(), 40);
+                    dump.printf("%s %s %d", trial, name, i);
+                    for (var item : world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, PLOT)) {
+                        dump.printf(" %s %d", item.getItem().getItem(), item.getItem().getCount());
+                        item.discard();
+                    }
+                    dump.println();
+                }
+            }
+        }
+    }
+
+    static void swimTrials(ServerLevel world, ServerPlayer player) {
+        // Keep an escape from turning into a long fall off the edge of the plot.
+        var server = world.getServer();
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        for (int edge : new int[]{-1, 16}) {
+            server.getCommands().performPrefixedCommand(source, "fill " + edge + " 78 0 " + edge + " 85 15 stone");
+            server.getCommands().performPrefixedCommand(source, "fill 0 78 " + edge + " 15 85 " + edge + " stone");
+        }
+        for (var type : waterTypes()) {
+            String name = BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath();
+            for (boolean hit : new boolean[]{false, true}) {
+                if (hit && type != EntityTypes.SQUID && type != EntityTypes.GLOW_SQUID) continue;
+                player.setPos(6.5, hit ? 79 : 100, 8.5);
+                for (int seed = 0; seed < 64; seed++) {
+                    var mob = type.create(world, EntitySpawnReason.COMMAND);
+                    mob.setPos(8.5, 80, 8.5);
+                    mob.getRandom().setSeed(seed * 123L);
+                    if (hit) {
+                        world.tickNonPassenger(mob);
+                        mob.hurtServer(world, mob.damageSources().playerAttack(player), 1);
+                        mob.setDeltaMovement(Vec3.ZERO); // Isolate swimming from the hit impulse.
+                    } else mob.setDeltaMovement(0.15, 0.01, -0.1);
+                    for (int t = 1; t <= 100; t++) {
+                        world.tickNonPassenger(mob);
+                        dump.printf("%s %s %d %d %s %s%n", hit ? "escape" : "roam", name, seed, t,
+                            vector(mob.position()), vector(mob.getDeltaMovement()));
+                    }
+                }
+            }
+        }
+        for (boolean tempt : new boolean[]{false, true}) {
+            player.setPos(1.5, 89, 8.5);
+            player.setItemInHand(InteractionHand.MAIN_HAND, tempt ? new ItemStack(Items.TROPICAL_FISH_BUCKET) : ItemStack.EMPTY);
+            server.getCommands().performPrefixedCommand(source, "fill 11 89 5 14 89 11 " + (tempt ? "air" : "water"));
+            for (int seed = 0; seed < 32; seed++) {
+                var animal = EntityTypes.AXOLOTL.create(world, EntitySpawnReason.COMMAND);
+                animal.setPos(7.5, 89, 8.5);
+                animal.setOnGround(true);
+                animal.getRandom().setSeed(seed * 123L);
+                for (int t = 1; t <= 340; t++) {
+                    world.tickNonPassenger(animal);
+                    dump.printf("land %s %d %d %s %b%n", tempt, seed, t, vector(animal.position()), animal.isInWater());
+                }
+            }
+        }
+        player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+    }
+
+    static void recovery(ServerLevel world, ServerPlayer player) throws Exception {
+        player.setPos(6.5, 80, 8.5);
+        for (int[] trial : new int[][]{{0, 2}, {300, 2}, {2350, 2}, {2500, 2}, {0, 19}, {0, 21}, {0, 30}}) {
+            int remaining = trial[0], distance = trial[1];
+            player.setPos(6.5, 80, 8.5);
+            player.removeAllEffects();
+            player.addEffect(new MobEffectInstance(MobEffects.MINING_FATIGUE, 600));
+            if (remaining > 0) player.addEffect(new MobEffectInstance(MobEffects.REGENERATION, remaining));
+            var hunter = EntityTypes.AXOLOTL.create(world, EntitySpawnReason.COMMAND);
+            var prey = EntityTypes.COD.create(world, EntitySpawnReason.COMMAND);
+            prey.setNoAi(true);
+            prey.setPos(8.7, 80, 8.5);
+            hunter.setPos(8.5, 80, 8.5);
+            world.addFreshEntity(hunter);
+            world.addFreshEntity(prey);
+            for (int t = 0; t < 100 && prey.getHealth() == 3; t++) {
+                hunter.setPos(8.5, 80, 8.5);
+                prey.setPos(8.7, 80, 8.5);
+                world.tickNonPassenger(hunter);
+                world.tickNonPassenger(prey);
+            }
+            if (prey.getHealth() != 1) throw new IllegalStateException("No hunt");
+            player.setPos(8.5 + distance, 80, 8.5);
+            prey.hurtServer(world, prey.damageSources().playerAttack(player), 10);
+            world.tickNonPassenger(hunter);
+            dump.printf("assist %d %d %s%n", remaining, distance, effects(player.getActiveEffects()));
+            prey.discard();
+            hunter.discard();
+        }
+        player.setPos(6.5, 80, 8.5);
+        var holder = EntityTypes.COW.create(world, EntitySpawnReason.COMMAND);
+        holder.setPos(6.5, 80, 8.5);
+        for (boolean own : new boolean[]{true, false}) {
+            var animal = EntityTypes.AXOLOTL.create(world, EntitySpawnReason.COMMAND);
+            animal.setPos(8.5, 80, 8.5);
+            world.addFreshEntity(animal);
+            animal.setLeashedTo(own ? player : holder, true);
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.WATER_BUCKET));
+            player.interactOn(animal, InteractionHand.MAIN_HAND, Vec3.ZERO);
+            var leads = world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, PLOT, e -> e.getItem().is(Items.LEAD));
+            dump.printf("leashed %b %s %d%n", own, player.getMainHandItem().getItem(), leads.size());
+            leads.forEach(Entity::discard);
+            animal.discard();
+        }
+        for (int seed = 0; seed < 64; seed++) {
+            var subject = EntityTypes.AXOLOTL.create(world, EntitySpawnReason.COMMAND);
+            subject.setPos(8.5, 80, 8.5);
+            world.tickNonPassenger(subject);
+            subject.getRandom().setSeed(seed * 179L);
+            subject.hurtServer(world, subject.damageSources().playerAttack(player), 5);
+            for (int t = 0; t < 40; t++) {
+                subject.setPos(8.5, 80, 8.5);
+                world.tickNonPassenger(subject);
+            }
+            if (!waterData(subject).contains("19=true")) continue;
+            world.addFreshEntity(subject);
+            NbtIo.write(saveMob(world, subject), Path.of("playing-dead.nbt"));
+            world.getServer().saveAllChunks(false, true, false);
+            return;
+        }
+        throw new IllegalStateException("No axolotl played dead");
+    }
+
+    static void aquaticReload(ServerLevel world) throws Exception {
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, world.getServer());
+        forceArea(world, 0);
+        var loaded = world.getEntitiesOfClass(Mob.class, PLOT, m -> m.getType() == EntityTypes.AXOLOTL).getFirst();
+        for (int t = 0; t <= 205; t++) {
+            dump.printf("reload %d %s %s%n", t, waterData(loaded), saveMob(world, loaded).getCompoundOrEmpty("Brain"));
+            world.tickNonPassenger(loaded);
+        }
+    }
+
     static void aquatic(ServerLevel world) throws Exception {
         var server = world.getServer();
         world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
         forceArea(world, 0);
-        var client = new CombatClient();
+        var client = new CombatClient() {
+            @Override public void send(net.minecraft.network.protocol.Packet<?> packet,
+                    io.netty.channel.ChannelFutureListener listener, boolean flush) {
+                if (packet instanceof net.minecraft.network.protocol.game.ClientboundGameEventPacket event) {
+                    var buffer = new RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(), world.registryAccess());
+                    try {
+                        event.STREAM_CODEC.encode(buffer, event);
+                        events.add("game:" + io.netty.buffer.ByteBufUtil.hexDump(buffer));
+                    } finally {
+                        buffer.release();
+                    }
+                }
+                super.send(packet, listener, flush);
+            }
+        };
         var player = client.join(world, "Swimmer");
         player.setNoGravity(true);
         player.setPos(8.5, 80, 8.5);
@@ -3148,6 +3316,7 @@ public final class MobProbe {
                 mob.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), saved));
             }
             mob.setCustomName(Component.literal("Bubbles"));
+            dump.printf("named %s %b%n", name, mob.isPersistenceRequired() || mob.requiresCustomPersistence());
             mob.setHealth(2);
             mob.setNoAi(true);
             mob.setSilent(true);
@@ -3186,23 +3355,10 @@ public final class MobProbe {
             }
             dump.flush();
         }
-        for (var type : waterTypes()) {
-            String name = BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath();
-            world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, PLOT).forEach(Entity::discard);
-            dump.printf("tracking %s %d%n", name, type.clientTrackingRange());
-            for (int i = 0; i < 512; i++) {
-                var subject = type.create(world, EntitySpawnReason.COMMAND);
-                subject.setPos(8.5, 80, 8.5);
-                subject.hurtServer(world, subject.damageSources().generic(), 40);
-                dump.printf("drops %s %d", name, i);
-                for (var item : world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, PLOT)) {
-                    dump.printf(" %s %d", item.getItem().getItem(), item.getItem().getCount());
-                    item.discard();
-                }
-                dump.println();
-            }
-        }
-        school(world);
+        aquaticLoot(world, player);
+        for (String scenario : List.of("school", "idle", "approach")) school(world, player, scenario);
+        swimTrials(world, player);
+        player.setPos(2.5, 80, 2.5);
         var hunter = EntityTypes.AXOLOTL.create(world, EntitySpawnReason.COMMAND);
         var prey = EntityTypes.COD.create(world, EntitySpawnReason.COMMAND);
         prey.setNoAi(true);
@@ -3263,9 +3419,34 @@ public final class MobProbe {
             if (t == 50) player.setPos(4.5, 80, 4.5);
             puff.setPos(8.5, 80, 8.5);
             world.tickNonPassenger(puff);
+            client.drain();
             if (t < 50) puff.playerTouch(player);
+            if (t == 2) dump.println("sting " + client.drain());
             dump.printf("puff %d %s %s %s %s%n", t, puff.getBbWidth(), waterData(puff), player.getHealth(), effects(player.getActiveEffects()));
         }
+        puff.setNoAi(true);
+        var data = saveMob(world, puff);
+        data.putInt("PuffState", 2);
+        puff.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), data));
+        world.addFreshEntity(puff);
+        for (double dy : new double[]{-1.3, -1.1, 0, 2.2, 2.4}) {
+            player.removeAllEffects();
+            for (int i = 0; i < 21; i++) {
+                player.setPos(2.5, 80, 2.5);
+                player.tick();
+                player.doTick();
+            }
+            player.setPos(8.5, 80, 8.5);
+            player.setDeltaMovement(Vec3.ZERO);
+            puff.setPos(8.5, 80 + dy, 8.5);
+            player.setHealth(20);
+            client.drain();
+            player.tick();
+            player.doTick();
+            dump.printf("contact %.1f %s %s%n", dy, player.getHealth(), client.drain());
+        }
+        puff.discard();
+        recovery(world, player);
         server.getPlayerList().remove(player);
     }
 

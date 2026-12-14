@@ -2036,7 +2036,8 @@ impl Game {
             wore_tool = result == UseResult::WoreTool;
             effects_out = level.effects;
             // Vanilla checks the top of the world twice over, and says so twice.
-            let placing = result != UseResult::Done && is_placement_attempt(item);
+            let placing =
+                result != UseResult::Done && is_placement_attempt(item, world.mob_registry());
             let face = hit.face;
             if placing && face == Direction::Up && pos.y >= max_y {
                 messages.extend([too_high(), too_high()]);
@@ -2685,12 +2686,12 @@ fn spawn_protection_message(pos: BlockPos) -> Text {
 
 /// Whether the item would have put a block or fluid down: a block item or a
 /// full bucket.
-fn is_placement_attempt(item: &ItemStack) -> bool {
+fn is_placement_attempt(item: &ItemStack, mobs: &crate::entity::mob::MobRegistry) -> bool {
     if item.is_empty() {
         return false;
     }
     let item = item.item();
-    item.placed_block().is_some() || buckets::is_liquid_bucket(item)
+    item.placed_block().is_some() || buckets::is_liquid_bucket(item, mobs)
 }
 
 #[cfg(test)]

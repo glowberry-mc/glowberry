@@ -6,7 +6,9 @@ use crate::block::relative;
 use glowberry_protocol::packets::block::DIRECTIONS_3D;
 use navigation::{Destinations, Edges, Navigation, Step, View};
 
-pub(super) struct Water;
+pub(super) struct Water {
+    pub amphibious: bool,
+}
 
 fn open(view: &View<'_>, pos: BlockPos) -> bool {
     if !view.loaded(pos) {
@@ -18,18 +20,31 @@ fn open(view: &View<'_>, pos: BlockPos) -> bool {
 
 impl Navigation for Water {
     fn can_plan(&self, terrain: &dyn Terrain, mob: &Mob) -> bool {
-        !species(mob).squid() && mob.travel_fluid(terrain).is_some()
+        !species(mob).jet
+            && (physics::in_water(terrain, mob.pos) || self.amphibious && mob.on_ground)
     }
 
     fn start(&self, view: &mut View<'_>, mob: &Mob) -> Option<BlockPos> {
+        if self.amphibious && !physics::in_water(view.terrain, mob.pos) {
+            return navigation::FARM_GROUND.start(view, mob);
+        }
         self.project(view, block_at(mob.pos))
     }
 
     fn project(&self, view: &mut View<'_>, target: BlockPos) -> Option<BlockPos> {
-        open(view, target).then_some(target)
+        if open(view, target) {
+            Some(target)
+        } else if self.amphibious {
+            navigation::FARM_GROUND.project(view, target)
+        } else {
+            None
+        }
     }
 
-    fn edges(&self, view: &mut View<'_>, _: &Mob, from: BlockPos) -> Edges {
+    fn edges(&self, view: &mut View<'_>, mob: &Mob, from: BlockPos) -> Edges {
+        if self.amphibious && !open(view, from) {
+            return navigation::FARM_GROUND.edges(view, mob, from);
+        }
         DIRECTIONS_3D
             .into_iter()
             .filter_map(|face| {
@@ -39,7 +54,10 @@ impl Navigation for Water {
             .collect()
     }
 
-    fn waypoint(&self, _: &dyn Terrain, _: &Mob, at: BlockPos) -> [f64; 3] {
+    fn waypoint(&self, terrain: &dyn Terrain, mob: &Mob, at: BlockPos) -> [f64; 3] {
+        if self.amphibious && !terrain.block(at).data().fluid.is_water() {
+            return navigation::FARM_GROUND.waypoint(terrain, mob, at);
+        }
         [
             f64::from(at.x) + 0.5,
             f64::from(at.y) + 0.25,
@@ -50,11 +68,32 @@ impl Navigation for Water {
     fn sample(&self, view: &mut View<'_>, mob: &Mob, rng: &mut Rng, _: bool) -> Destinations {
         let at = block_at(mob.pos);
         let mut points = Destinations::new();
+        if self.amphibious && !physics::in_water(view.terrain, mob.pos) {
+            // Look for a shore on this level or a short drop below it.
+            let mut best = i32::MAX;
+            for dx in -6..=6 {
+                for dz in -6..=6 {
+                    for dy in -2..=0 {
+                        let distance = dx * dx + dy * dy + dz * dz;
+                        let pos = BlockPos::new(at.x + dx, at.y + dy, at.z + dz);
+                        if distance < best && open(view, pos) {
+                            best = distance;
+                            points.clear();
+                            points.push(pos);
+                        }
+                    }
+                }
+            }
+            if !points.is_empty() {
+                return points;
+            }
+            return navigation::FARM_GROUND.sample(view, mob, rng, false);
+        }
         for _ in 0..10 {
             let pos = BlockPos::new(
-                at.x + rng.between(-6, 6) as i32,
-                at.y + rng.between(-3, 3) as i32,
-                at.z + rng.between(-6, 6) as i32,
+                at.x + rng.between(-10, 10) as i32,
+                at.y + rng.between(-5, 5) as i32,
+                at.z + rng.between(-10, 10) as i32,
             );
             if open(view, pos) {
                 points.push(pos);
@@ -68,11 +107,11 @@ impl Navigation for Water {
     }
 }
 
-impl Species {
-    pub fn steer(self, mob: &mut Mob, step: Option<Step>, wet: bool, rng: &mut Rng) -> bool {
+impl Swimmer {
+    pub fn steer(&self, mob: &mut Mob, step: Option<Step>, wet: bool, rng: &mut Rng) -> bool {
         mob.panic_ticks = mob.panic_ticks.saturating_sub(1);
         if !wet {
-            if mob.on_ground && (self.fish() || self == Tadpole) {
+            if mob.on_ground && self.flop.is_some() {
                 mob.vel[1] += 0.4;
                 mob.vel[0] += rng.between_f64(-0.05, 0.05);
                 mob.vel[2] += rng.between_f64(-0.05, 0.05);
@@ -81,13 +120,20 @@ impl Species {
             }
             return false;
         }
-        if self.squid() || playing_dead(mob) {
+        if self.jet || playing_dead(mob) {
             return false;
         }
-        if self != Axolotl {
+        if !self.amphibious {
             mob.vel[1] += 0.005;
         }
-        let Some(step) = step else { return false };
+        // A fish builds up to cruising speed over several strokes.
+        let stroke = &mut mob.goals.0[2];
+        let Some(step) = step else {
+            *stroke = 0;
+            return false;
+        };
+        *stroke += (255 - *stroke).div_ceil(8);
+        let power = f64::from(*stroke) / 255.;
         let [x, y, z] = std::array::from_fn(|i| step.point[i] - mob.pos[i]);
         let horizontal = x.hypot(z);
         let distance = horizontal.hypot(y);
@@ -98,17 +144,24 @@ impl Species {
         mob.head_yaw = mob.yaw;
         mob.pitch = approach_angle(mob.pitch, -y.atan2(horizontal).to_degrees() as f32, 10.0);
         let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
-        let thrust = step.speed * 0.02;
+        let thrust = step.speed
+            * if self.amphibious {
+                0.048
+            } else if self.growth == Growth::Larva {
+                0.010
+            } else {
+                0.014 * power
+            };
         mob.vel[0] -= sin * thrust * horizontal / distance;
         mob.vel[2] += cos * thrust * horizontal / distance;
         mob.vel[1] += thrust * y / distance;
         false
     }
 
-    pub fn drift(self, mob: &mut Mob, rng: &mut Rng) {
-        if !self.squid() {
+    pub fn drift(&self, terrain: &dyn Terrain, mob: &mut Mob, rng: &mut Rng) {
+        if !self.jet {
             mob.vel = mob.vel.map(|v| v * 0.9);
-            if self != Axolotl {
+            if !self.amphibious {
                 mob.vel[1] -= 0.005;
             }
             return;
@@ -116,25 +169,42 @@ impl Species {
         // Squid alternate a short stroke and a longer glide. The yaw and
         // pitch retain the swimming direction even at the end of the glide.
         let fleeing = mob.panicking();
-        let phase = &mut mob.state[2];
-        if *phase == 0 {
-            *phase = 40 + rng.below(26) as u8;
-            if mob.ticks == 1 || rng.below(2) == 0 || mob.on_ground {
+        if mob.state[2] == 0 {
+            let period = 40 + rng.below(20) as u8;
+            mob.state[2] = period;
+            mob.state[3] = period / 2;
+            if !fleeing && (mob.ticks == 1 || rng.below(3) != 0 || mob.on_ground) {
                 mob.yaw = rng.next_f32() * 360.0;
                 mob.head_yaw = mob.yaw;
                 mob.pitch = (rng.next_f32() - 0.5) * 60.0;
             }
         }
-        *phase -= 1;
-        if (25..32).contains(phase) || fleeing {
+        mob.state[2] -= 1;
+        let remaining = mob.state[2];
+        let glide = mob.state[3];
+        if (glide..glide + glide / 4).contains(&remaining) {
             let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
-            let speed = if fleeing { 0.35 } else { 0.2 };
-            mob.vel = [
-                -sin * speed,
-                -f64::from(mob.pitch).to_radians().sin() * speed,
-                cos * speed,
-            ];
-        } else if *phase < 25 {
+            let pitch = f64::from(mob.pitch).to_radians();
+            let (horizontal, vertical) = if fleeing {
+                let speed = (f64::from(mob.state[4]) / 100.).min(1.);
+                mob.state[4] = (speed * 111.).round() as u8;
+                let rise = -speed * pitch.sin();
+                let [x, y, z] = mob.pos;
+                let ahead = [x, y + rise.signum(), z];
+                // Level off near the surface or the bottom of the pool.
+                (
+                    speed * pitch.cos(),
+                    if terrain.block(block_at(ahead)).data().fluid.is_water() {
+                        rise
+                    } else {
+                        0.
+                    },
+                )
+            } else {
+                (0.19, -0.19 * pitch.sin())
+            };
+            mob.vel = [-sin * horizontal, vertical, cos * horizontal];
+        } else if remaining < glide {
             mob.vel = mob.vel.map(|v| v * 0.9);
         }
     }

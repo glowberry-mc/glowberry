@@ -261,3 +261,11 @@ order, including the rising edge that toggles each bulb. In
 `interact_copper` a player waxes and scrapes copper beside working
 circuits. The replay checks the order of block writes, sounds and level
 events, including both halves of a double chest.
+
+## Aquatic buckets
+
+The `aquatic_buckets` layout at x 3200 powers two dispensers a tick apart.
+One releases a cod into air. A stone block stops the axolotl bucket in the
+other. The replay checks water placement and flow, comparator output, the
+order of sounds and level events, and the tick the cod or dropped bucket
+appears. The cod's random swimming direction is ignored.

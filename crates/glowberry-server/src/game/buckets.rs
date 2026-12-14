@@ -13,7 +13,7 @@ use crate::{
 };
 
 use super::ray;
-use crate::entity::mob::{Species, vanilla::aquatic};
+use crate::entity::mob::{MobRegistry, vanilla::aquatic};
 
 const NEUTRAL_SOUNDS: i32 = 6;
 const PLAYER_SOUNDS: i32 = 7;
@@ -23,16 +23,16 @@ enum Bucket {
     Empty,
     Water,
     Lava,
-    Animal(Species),
+    Animal(aquatic::Bucket),
 }
 
 impl Bucket {
-    fn from_item(item: ItemId) -> Option<Self> {
+    fn from_item(item: ItemId, mobs: &MobRegistry) -> Option<Self> {
         Some(match item.name() {
             "minecraft:bucket" => Self::Empty,
             "minecraft:water_bucket" => Self::Water,
             "minecraft:lava_bucket" => Self::Lava,
-            _ => Self::Animal(Species::in_bucket(item)?),
+            _ => Self::Animal(mobs.bucket(item)?.1),
         })
     }
 
@@ -48,14 +48,14 @@ impl Bucket {
         match self {
             Self::Water => "minecraft:item.bucket.empty",
             Self::Lava => "minecraft:item.bucket.empty_lava",
-            Self::Animal(kind) => kind.empty_sound(),
+            Self::Animal(kind) => kind.empty,
             Self::Empty => unreachable!(),
         }
     }
 }
 
-pub(super) fn is_liquid_bucket(item: ItemId) -> bool {
-    Bucket::from_item(item).is_some_and(|bucket| bucket != Bucket::Empty)
+pub(super) fn is_liquid_bucket(item: ItemId, mobs: &MobRegistry) -> bool {
+    Bucket::from_item(item, mobs).is_some_and(|bucket| bucket != Bucket::Empty)
 }
 
 fn stack(name: &str) -> ItemStack {
@@ -99,7 +99,7 @@ impl Game {
             player.inventory.main_hand()
         };
         let bottle = held.item() == glowberry_data::GLASS_BOTTLE;
-        let bucket = Bucket::from_item(held.item());
+        let bucket = Bucket::from_item(held.item(), self.world.mob_registry());
         let surface_plant = matches!(
             self.rules.item(held.item()),
             block::ItemPlacement::OnWater(_)
@@ -571,7 +571,11 @@ mod tests {
         assert_eq!(
             pour(
                 &mut level,
-                Bucket::Animal(Species::Axolotl),
+                Bucket::from_item(
+                    ItemId::from_name("axolotl_bucket").unwrap(),
+                    &MobRegistry::vanilla()
+                )
+                .unwrap(),
                 slab,
                 Direction::West,
                 true
@@ -596,7 +600,11 @@ mod tests {
         assert_eq!(
             pour(
                 &mut level,
-                Bucket::Animal(Species::Cod),
+                Bucket::from_item(
+                    ItemId::from_name("cod_bucket").unwrap(),
+                    &MobRegistry::vanilla()
+                )
+                .unwrap(),
                 floor,
                 Direction::Up,
                 false

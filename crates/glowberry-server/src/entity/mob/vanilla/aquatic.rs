@@ -6,58 +6,105 @@ pub use bucket::{catch, release};
 mod movement;
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Species {
-    Cod,
-    Salmon,
-    Tropical,
-    Puffer,
-    Squid,
-    Glow,
-    Axolotl,
-    Tadpole,
-}
-use Species::*;
-
+pub const PLAY_DEAD_MEMORY: &str = "minecraft:play_dead_ticks";
 const HUNTING_MEMORY: &str = "minecraft:has_hunting_cooldown";
 pub const HUNTING_DELAY: u16 = 2400;
 
-impl Species {
-    pub const fn fish(self) -> bool {
-        matches!(self, Cod | Salmon | Tropical | Puffer)
-    }
+/// A water spawn tests cheap block and depth predicates before asking for light or biome.
+pub struct WaterColumn<'a> {
+    pub relative_y: i32,
+    pub blocks: [BlockState; 3],
+    pub brightness: &'a dyn Fn() -> u8,
+    pub biome: &'a dyn Fn() -> u16,
+}
 
-    pub const fn squid(self) -> bool {
-        matches!(self, Squid | Glow)
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Bucket {
+    pub item: &'static str,
+    pub fill: &'static str,
+    pub empty: &'static str,
+    pub release: &'static str,
+}
 
-    pub fn school(self) -> Option<u8> {
-        match self {
-            Cod | Tropical => Some(8),
-            Salmon => Some(5),
-            _ => None,
-        }
-    }
+/// The optional synchronised appearance occupies the same four inline bytes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Appearance {
+    Plain,
+    Size,
+    Pattern,
+    Inflation,
+    Darkening,
+    Colour,
+}
+use Appearance::*;
 
-    pub fn cluster(self) -> u8 {
-        match self {
-            Cod | Tropical | Puffer | Tadpole => 8,
-            Salmon => 5,
-            _ => 4,
-        }
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Growth {
+    Fixed,
+    Ageable,
+    Larva,
+}
 
-    pub fn range(self) -> f64 {
-        if self.fish() { 64.0 } else { 128.0 }
-    }
+/// Register the same rules for movement, spawning and bucket interactions.
+/// A new fish can override just the fields that differ from FISH.
+pub struct Swimmer {
+    pub air: i16,
+    pub range: f64,
+    pub cluster: u8,
+    pub spawn: Option<fn(&WaterColumn<'_>) -> bool>,
+    pub school: Option<u8>,
+    pub flop: Option<&'static str>,
+    pub bucket: Option<Bucket>,
+    pub appearance: Appearance,
+    pub jet: bool,
+    pub amphibious: bool,
+    pub growth: Growth,
+    pub tracking_range: f64,
+    pub cooked: Option<&'static str>,
+}
 
-    pub fn air(self) -> i16 {
-        if self == Axolotl { 6000 } else { 300 }
-    }
+fn open_water(column: &WaterColumn<'_>) -> bool {
+    let [below, _, above] = column.blocks;
+    below.data().fluid.is_water() && above == block::WATER
+}
+
+pub const FISH: Swimmer = Swimmer {
+    air: 300,
+    range: 64.,
+    cluster: 8,
+    spawn: Some(|c| open_water(c) && (-13..=0).contains(&c.relative_y)),
+    school: Some(8),
+    flop: None,
+    bucket: None,
+    appearance: Plain,
+    jet: false,
+    amphibious: false,
+    growth: Growth::Fixed,
+    tracking_range: 64.,
+    cooked: None,
+};
+
+const JET: Swimmer = Swimmer {
+    jet: true,
+    growth: Growth::Ageable,
+    tracking_range: 128.,
+    range: 128.,
+    cluster: 4,
+    school: None,
+    ..FISH
+};
+
+const fn fish_bucket(item: &'static str, release: &'static str) -> Option<Bucket> {
+    Some(Bucket {
+        item,
+        fill: "minecraft:item.bucket.fill_fish",
+        empty: "minecraft:item.bucket.empty_fish",
+        release,
+    })
 }
 
 macro_rules! swimmer {
-    ($kind:ident, $name:literal, $sound:literal, $width:expr, $height:expr, $eye:expr, $health:expr) => {
+    ($kind:expr, $name:literal, $sound:literal, $width:expr, $height:expr, $eye:expr, $health:expr) => {
         definition(
             $kind,
             concat!("entity.minecraft.", $name),
@@ -69,10 +116,51 @@ macro_rules! swimmer {
 }
 
 pub(super) fn register(registry: &mut MobRegistry) {
-    static COD: MobType = swimmer!(Cod, "cod", "cod", 0.5, 0.3, 0.195, 3.0);
-    static SALMON: MobType = swimmer!(Salmon, "salmon", "salmon", 0.7, 0.4, 0.26, 3.0);
+    static COD: MobType = swimmer!(
+        &Swimmer {
+            flop: Some("minecraft:entity.cod.flop"),
+            cooked: Some("minecraft:cooked_cod"),
+            bucket: fish_bucket("minecraft:cod_bucket", "minecraft:entity.cod.ambient"),
+            ..FISH
+        },
+        "cod",
+        "cod",
+        0.5,
+        0.3,
+        0.195,
+        3.0
+    );
+    static SALMON: MobType = swimmer!(
+        &Swimmer {
+            appearance: Size,
+            school: Some(5),
+            cluster: 5,
+            flop: Some("minecraft:entity.salmon.flop"),
+            cooked: Some("minecraft:cooked_salmon"),
+            bucket: fish_bucket("minecraft:salmon_bucket", "minecraft:entity.salmon.ambient"),
+            ..FISH
+        },
+        "salmon",
+        "salmon",
+        0.7,
+        0.4,
+        0.26,
+        3.0
+    );
     static TROPICAL: MobType = swimmer!(
-        Tropical,
+        &Swimmer {
+            appearance: Pattern,
+            flop: Some("minecraft:entity.tropical_fish.flop"),
+            bucket: fish_bucket(
+                "minecraft:tropical_fish_bucket",
+                "minecraft:entity.tropical_fish.ambient"
+            ),
+            spawn: Some(|c| open_water(c)
+                && ((-13..=0).contains(&c.relative_y)
+                    || tags::worldgen_biome::ALLOWS_TROPICAL_FISH_SPAWNS_AT_ANY_HEIGHT
+                        .contains((c.biome)()))),
+            ..FISH
+        },
         "tropical_fish",
         "tropical_fish",
         0.5,
@@ -80,11 +168,87 @@ pub(super) fn register(registry: &mut MobRegistry) {
         0.26,
         3.0
     );
-    static PUFFER: MobType = swimmer!(Puffer, "pufferfish", "puffer_fish", 0.7, 0.7, 0.455, 3.0);
-    static SQUID: MobType = swimmer!(Squid, "squid", "squid", 0.8, 0.8, 0.4, 10.0);
-    static GLOW: MobType = swimmer!(Glow, "glow_squid", "glow_squid", 0.8, 0.8, 0.4, 10.0);
-    static AXOLOTL: MobType = swimmer!(Axolotl, "axolotl", "axolotl", 0.75, 0.42, 0.2751, 14.0);
-    static TADPOLE: MobType = swimmer!(Tadpole, "tadpole", "tadpole", 0.4, 0.3, 0.19500001, 6.0);
+    static PUFFER: MobType = swimmer!(
+        &Swimmer {
+            appearance: Inflation,
+            school: None,
+            flop: Some("minecraft:entity.puffer_fish.flop"),
+            bucket: fish_bucket("minecraft:pufferfish_bucket", ""),
+            ..FISH
+        },
+        "pufferfish",
+        "puffer_fish",
+        0.7,
+        0.7,
+        0.455,
+        3.0
+    );
+    static SQUID: MobType = swimmer!(&JET, "squid", "squid", 0.8, 0.8, 0.4, 10.0);
+    static GLOW: MobType = swimmer!(
+        &Swimmer {
+            appearance: Darkening,
+            tracking_range: 160.,
+            spawn: Some(|c| c.relative_y < -32
+                && c.blocks[1] == block::WATER
+                && (c.brightness)() == 0),
+            ..JET
+        },
+        "glow_squid",
+        "glow_squid",
+        0.8,
+        0.8,
+        0.4,
+        10.0
+    );
+    static AXOLOTL: MobType = swimmer!(
+        &Swimmer {
+            air: 6000,
+            range: 128.,
+            cluster: 4,
+            school: None,
+            amphibious: true,
+            growth: Growth::Ageable,
+            tracking_range: 160.,
+            appearance: Colour,
+            spawn: Some(|c| tags::block::AXOLOTLS_SPAWNABLE_ON.contains(c.blocks[0].block().0)),
+            bucket: Some(Bucket {
+                item: "minecraft:axolotl_bucket",
+                fill: "minecraft:item.bucket.fill_axolotl",
+                empty: "minecraft:item.bucket.empty_axolotl",
+                release: "minecraft:entity.axolotl.idle_water"
+            }),
+            ..FISH
+        },
+        "axolotl",
+        "axolotl",
+        0.75,
+        0.42,
+        0.2751,
+        14.0
+    );
+    static TADPOLE: MobType = swimmer!(
+        &Swimmer {
+            range: 128.,
+            growth: Growth::Larva,
+            tracking_range: 160.,
+            school: None,
+            spawn: None,
+            flop: Some("minecraft:entity.tadpole.flop"),
+            bucket: Some(Bucket {
+                item: "minecraft:tadpole_bucket",
+                fill: "minecraft:item.bucket.fill_tadpole",
+                empty: "minecraft:item.bucket.empty_tadpole",
+                release: ""
+            }),
+            ..FISH
+        },
+        "tadpole",
+        "tadpole",
+        0.4,
+        0.3,
+        0.19500001,
+        6.0
+    );
     registry.register("minecraft:cod", &COD);
     registry.register("minecraft:salmon", &SALMON);
     registry.register("minecraft:tropical_fish", &TROPICAL);
@@ -95,14 +259,15 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register("minecraft:tadpole", &TADPOLE);
 }
 
-const fn definition(
-    kind: Species,
+pub const fn definition(
+    kind: &'static Swimmer,
     translation: &'static str,
     sounds: &'static MobSounds,
     [width, height, eyes]: [f32; 3],
     max_health: f32,
 ) -> MobType {
-    let amphibian = matches!(kind, Axolotl);
+    let amphibian = kind.amphibious;
+    let larva = matches!(kind.growth, Growth::Larva);
     MobType {
         translation,
         width: width as f64,
@@ -110,12 +275,12 @@ const fn definition(
         eye_height: eyes as f64,
         max_health,
         sounds,
-        speed: if amphibian || matches!(kind, Tadpole) {
-            1.0
+        speed: if amphibian || larva { 1.0 } else { 0.7 },
+        navigation: if amphibian {
+            &movement::Water { amphibious: true }
         } else {
-            0.7
+            &movement::Water { amphibious: false }
         },
-        navigation: &movement::Water,
         follow_range: 16.0,
         panic_speed: 1.25,
         tempt_speed: 1.0,
@@ -142,7 +307,7 @@ const fn definition(
             None
         },
         hostile: None,
-        natural_spawn: if matches!(kind, Tadpole) {
+        natural_spawn: if kind.spawn.is_none() {
             None
         } else {
             Some(NaturalSpawn::Water(kind))
@@ -153,11 +318,7 @@ const fn definition(
             None
         },
         tempt_item: None,
-        tracking_range: match kind {
-            Squid => 128.0,
-            Glow | Axolotl | Tadpole => 160.0,
-            _ => 64.0,
-        },
+        tracking_range: kind.tracking_range,
         riding: if amphibian {
             &Riding::ANIMAL
         } else {
@@ -167,30 +328,25 @@ const fn definition(
         descent_scale: None,
         appearance: None,
         voice: None,
-        initial_state: match kind {
-            Salmon => [0, 1, 0, 0, 0],
-            Tadpole => [1, 0, 0, 0, 0],
+        initial_state: match kind.appearance {
+            Size => [0, 1, 0, 0, 0],
+            _ if larva => [1, 0, 0, 0, 0],
             _ => [0; 5],
         },
         loot: None,
         hooks: MobHooks {
             swimmer: Some(kind),
-            baby_dimensions: if kind.squid() {
+            baby_dimensions: if kind.jet {
                 Some([0.5, 0.5, 0.25])
             } else {
                 None
             },
-            scale: match kind {
-                Salmon => Some(|m| [0.5, 1.0, 1.5][usize::from(m.state[1])]),
-                Puffer => Some(|m| [0.5, 0.7, 1.0][usize::from(m.state[1])]),
+            scale: match kind.appearance {
+                Size => Some(|m| [0.5, 1.0, 1.5][usize::from(m.state[1])]),
+                Inflation => Some(|m| [0.5, 0.7, 1.0][usize::from(m.state[1])]),
                 _ => None,
             },
-            persistent: Some(|m| {
-                from_bucket(m)
-                    || m.extra
-                        .as_ref()
-                        .is_some_and(|tag| tag.contains("CustomName"))
-            }),
+            persistent: Some(from_bucket),
             metadata: Some(metadata),
             read_field: Some(read),
             write_fields: Some(write),
@@ -204,12 +360,13 @@ const fn definition(
                     initialise(mob, rng);
                 }
             }),
-            sound: Some(|mob, action| match (species(mob), action) {
-                (_, MobSound::Step) | (Puffer | Tadpole, MobSound::Ambient) => "",
-                (Axolotl, MobSound::Ambient) if mob.air < 6000 => {
+            sound: Some(|mob, action| match (species(mob).appearance, action) {
+                (_, MobSound::Ambient) if species(mob).growth == Growth::Larva => "",
+                (_, MobSound::Step) | (Inflation, MobSound::Ambient) => "",
+                (Colour, MobSound::Ambient) if mob.air < 6000 => {
                     "minecraft:entity.axolotl.idle_air"
                 }
-                (Axolotl, MobSound::Ambient) => "minecraft:entity.axolotl.idle_water",
+                (Colour, MobSound::Ambient) => "minecraft:entity.axolotl.idle_water",
                 _ => mob.ty.sounds.get(action),
             }),
             ..MobHooks::DEFAULT
@@ -217,7 +374,7 @@ const fn definition(
     }
 }
 
-fn species(mob: &Mob) -> Species {
+fn species(mob: &Mob) -> &'static Swimmer {
     mob.ty.hooks.swimmer.expect("registered swimmer")
 }
 
@@ -230,15 +387,15 @@ const COMMON: [i32; 22] = [
 ];
 
 fn initialise(mob: &mut Mob, rng: &mut Rng) {
-    match species(mob) {
-        Salmon => {
+    match species(mob).appearance {
+        Size => {
             mob.state[1] = match rng.below(6) {
                 0..=1 => 0,
                 2..=4 => 1,
                 _ => 2,
             }
         }
-        Tropical => {
+        Pattern => {
             let packed = if rng.next_f32() < 0.9 {
                 COMMON[rng.below(COMMON.len() as u32) as usize]
             } else {
@@ -251,7 +408,7 @@ fn initialise(mob: &mut Mob, rng: &mut Rng) {
             };
             set_pattern(mob, packed);
         }
-        Axolotl => mob.variant = rng.below(4) as u8,
+        Colour => mob.variant = rng.below(4) as u8,
         _ => {}
     }
 }
@@ -270,8 +427,32 @@ pub fn from_bucket(mob: &Mob) -> bool {
     mob.state[0] != 0
 }
 
+/// Leaders keep their escape heading beyond the detection radius. A
+/// follower makes a short dash before it can go back to the school.
+pub fn avoid_player(
+    mob: &mut Mob,
+    nearest: Option<(f64, [f64; 3])>,
+    rng: &mut Rng,
+) -> Option<[f64; 3]> {
+    let [_, _, _, time, regroup] = &mut mob.goals.0;
+    let Some((distance, near)) = nearest.filter(|(distance, _)| *distance < 256.) else {
+        *time = 0;
+        return None;
+    };
+    if *time == 0 && distance < 64. {
+        *time = 100;
+        *regroup = if mob.goal_target == 0 {
+            6 + rng.below(14) as u8
+        } else {
+            93
+        };
+    }
+    *time = time.saturating_sub(1);
+    (*time > *regroup || distance < 1.).then_some(near)
+}
+
 pub fn playing_dead(mob: &Mob) -> bool {
-    mob.ty.hooks.swimmer == Some(Axolotl) && (1..200).contains(&mob.state[1])
+    mob.ty.hooks.swimmer.is_some_and(|s| s.amphibious) && (2..=200).contains(&mob.state[1])
 }
 
 pub fn hunting_delay(mob: &Mob) -> u16 {
@@ -292,20 +473,20 @@ pub struct Group {
 impl Group {
     pub fn join(&mut self, mob: &mut Mob, index: u8, rng: &mut FeatureRandom) {
         let kind = species(mob);
-        if kind.school().is_some() {
+        if kind.school.is_some() {
             mob.goal_target = self.leader;
             if self.leader == 0 {
                 self.leader = mob.id;
             }
         }
-        if kind == Tropical {
+        if kind.appearance == Pattern {
             if let Some(packed) = self.colour {
                 set_pattern(mob, packed);
             } else if COMMON.contains(&pattern(mob)) {
                 self.colour = Some(pattern(mob));
             }
         }
-        if kind == Axolotl {
+        if kind.amphibious {
             if index == 0 {
                 self.parents = [mob.variant, rng.below(4) as u8];
             }
@@ -318,24 +499,27 @@ impl Group {
 }
 
 fn read(mob: &mut Mob, key: &str, tag: &Tag) -> bool {
-    match (species(mob), key) {
-        (kind, "FromBucket") if !kind.squid() => {
-            mob.state[0] = u8::from(kind == Tadpole || tag.as_bool() == Some(true))
+    match (species(mob).appearance, key) {
+        (_, "FromBucket") if species(mob).bucket.is_some() => {
+            mob.state[0] =
+                u8::from(species(mob).growth == Growth::Larva || tag.as_bool() == Some(true))
         }
-        (Salmon, "type") => {
+        (Size, "type") => {
             mob.state[1] = match tag.as_str() {
                 Some("small") => 0,
                 Some("large") => 2,
                 _ => 1,
             }
         }
-        (Tropical, "Variant") => set_pattern(mob, tag.as_int().unwrap_or_default()),
-        (Puffer, "PuffState") => mob.state[1] = tag.as_int().unwrap_or_default().clamp(0, 2) as u8,
-        (Glow, "DarkTicksRemaining") => {
+        (Pattern, "Variant") => set_pattern(mob, tag.as_int().unwrap_or_default()),
+        (Inflation, "PuffState") => {
+            mob.state[1] = tag.as_int().unwrap_or_default().clamp(0, 2) as u8
+        }
+        (Darkening, "DarkTicksRemaining") => {
             mob.state[1] = tag.as_int().unwrap_or_default().clamp(0, 100) as u8
         }
-        (Axolotl, "Variant") => mob.variant = tag.as_int().unwrap_or_default().clamp(0, 4) as u8,
-        (Axolotl, "Brain") => {
+        (Colour, "Variant") => mob.variant = tag.as_int().unwrap_or_default().clamp(0, 4) as u8,
+        (Colour, "Brain") => {
             let Some(memories) = tag
                 .as_compound()
                 .and_then(|brain| brain.compound("memories"))
@@ -348,7 +532,16 @@ fn read(mob: &mut Mob, key: &str, tag: &Tag) -> bool {
             {
                 set_hunting_delay(mob, ticks.clamp(0, i64::from(HUNTING_DELAY)) as u16);
             }
-            return memories.iter().all(|(k, _)| k == HUNTING_MEMORY);
+            // Zero is saved for the final tick, before the memory disappears.
+            if let Some(ticks) = memories
+                .compound(PLAY_DEAD_MEMORY)
+                .and_then(|v| v.int("value"))
+            {
+                mob.state[1] = ticks.clamp(0, 200) as u8 + 1;
+            }
+            return memories
+                .iter()
+                .all(|(k, _)| matches!(k, HUNTING_MEMORY | PLAY_DEAD_MEMORY));
         }
         _ => return false,
     }
@@ -357,41 +550,48 @@ fn read(mob: &mut Mob, key: &str, tag: &Tag) -> bool {
 
 fn write(mob: &Mob, nbt: &mut Compound) {
     let kind = species(mob);
-    if !kind.squid() {
+    if kind.bucket.is_some() {
         nbt.insert("FromBucket", from_bucket(mob));
     }
-    match kind {
-        Salmon => {
+    match kind.appearance {
+        Size => {
             nbt.insert(
                 "type",
                 ["small", "medium", "large"][usize::from(mob.state[1])],
             );
         }
-        Tropical => {
+        Pattern => {
             nbt.insert("Variant", pattern(mob));
         }
-        Puffer => {
+        Inflation => {
             nbt.insert("PuffState", i32::from(mob.state[1]));
         }
-        Glow => {
+        Darkening => {
             nbt.insert("DarkTicksRemaining", i32::from(mob.state[1]));
         }
-        Axolotl => {
+        Colour => {
             nbt.insert("Variant", i32::from(mob.variant));
         }
         _ => {}
     }
 }
 
-/// Update only the memory we simulate, after the other saved memories have
-/// been restored. A hunt can end while those other memories are still live.
-pub fn write_hunting_delay(mob: &Mob, nbt: &mut Compound) {
+/// Merge live timers after restoring the unmodelled memories.
+pub fn write_memories(mob: &Mob, nbt: &mut Compound) {
     let Some(memories) = nbt
         .compound_mut("Brain")
         .and_then(|b| b.compound_mut("memories"))
     else {
         return;
     };
+    if let Some(ticks) = mob.state[1].checked_sub(1) {
+        memories.insert(
+            PLAY_DEAD_MEMORY,
+            Compound::new().with("value", i32::from(ticks)),
+        );
+    } else {
+        memories.remove(PLAY_DEAD_MEMORY);
+    }
     let remaining = hunting_delay(mob);
     if remaining == 0 {
         memories.remove(HUNTING_MEMORY);
@@ -407,16 +607,19 @@ pub fn write_hunting_delay(mob: &Mob, nbt: &mut Compound) {
 
 fn metadata(mob: &Mob, values: &mut Metadata<'_>) {
     let kind = species(mob);
-    if kind.fish() || kind == Tadpole {
-        values.push((16, EntityData::Bool(from_bucket(mob) && kind != Tadpole)));
+    if kind.flop.is_some() {
+        values.push((
+            16,
+            EntityData::Bool(from_bucket(mob) && kind.growth == Growth::Fixed),
+        ));
     }
-    match kind {
-        Tropical => values.push((17, EntityData::VarInt(pattern(mob)))),
-        Salmon | Puffer => values.push((17, EntityData::VarInt(i32::from(mob.state[1])))),
-        Glow => values.push((18, EntityData::VarInt(i32::from(mob.state[1])))),
-        Axolotl => values.extend([
+    match kind.appearance {
+        Pattern => values.push((17, EntityData::VarInt(pattern(mob)))),
+        Size | Inflation => values.push((17, EntityData::VarInt(i32::from(mob.state[1])))),
+        Darkening => values.push((18, EntityData::VarInt(i32::from(mob.state[1])))),
+        Colour => values.extend([
             (18, EntityData::VarInt(i32::from(mob.variant))),
-            (19, EntityData::Bool(playing_dead(mob))),
+            (19, EntityData::Bool(mob.ticks > 0 && playing_dead(mob))),
             (20, EntityData::Bool(from_bucket(mob))),
         ]),
         _ => {}
@@ -426,20 +629,21 @@ fn metadata(mob: &Mob, values: &mut Metadata<'_>) {
 fn drops(mob: &Mob, looting: u8, rng: &mut Rng) -> SmallVec<[ItemStack; 4]> {
     let mut drops = SmallVec::new();
     let kind = species(mob);
-    if kind.fish() {
-        let item = match (kind, mob.fire > 0) {
-            (Cod, true) => "cooked_cod",
-            (Salmon, true) => "cooked_salmon",
-            _ => mob.type_id.name().trim_start_matches("minecraft:"),
-        };
-        drops.push(farm_stack(item, 1));
+    if kind.growth == Growth::Fixed {
+        let item = kind
+            .cooked
+            .filter(|_| mob.fire > 0)
+            .unwrap_or_else(|| mob.type_id.name());
+        if let Some(id) = ItemId::from_name(item) {
+            drops.push(ItemStack::new(id, 1, None));
+        }
         if rng.next_f32() < 0.05 {
             drops.push(farm_stack("bone_meal", 1));
         }
-    } else if kind.squid() {
+    } else if kind.jet {
         let count = 1 + rng.below(3) as i32 + (rng.next_f32() * f32::from(looting)).round() as i32;
         drops.push(farm_stack(
-            if kind == Glow {
+            if kind.appearance == Darkening {
                 "glow_ink_sac"
             } else {
                 "ink_sac"

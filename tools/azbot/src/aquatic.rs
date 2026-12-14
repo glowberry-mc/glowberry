@@ -125,20 +125,21 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     round_trip::<Cod>(bot, "cod", None, 1).await?;
     round_trip::<TropicalFish>(bot, "tropical_fish", Some(0x04090300), 2).await?;
 
-    // Keep the hurt targets within reach and the pufferfish outside the
-    // player's hitbox, with a single water cell beside the bank.
+    // Stay within the inflation radius but outside the player's extended
+    // touch box. A sting can knock the bot away before the second stage.
     bot.write_command_packet("fill 6 -61 1 10 -61 2 stone");
     bot.write_command_packet("setblock 8 -61 1 water");
     bot.write_command_packet("tp @s 8.5 -60 -4.5");
     let puff = summoned::<Pufferfish>(bot, "summon pufferfish 8.5 -61 1.5").await?;
     eyre::ensure!(puff.component::<PuffState>()?.0 == 0, "already inflated");
-    bot.write_command_packet("tp @s 8.5 -60 0.5");
+    bot.write_command_packet("tp @s 8.5 -60 -0.5");
     wait_for(bot, "pufferfish did not inflate", || {
         Ok(puff.component::<PuffState>()?.0 == 2)
     })
     .await?;
     println!("Pufferfish inflated on approach");
     bot.write_command_packet("kill @e[type=pufferfish]");
+    bot.write_command_packet("tp @s 8.5 -60 0.5");
     let squid = summoned::<Squid>(bot, "summon squid 8.5 -61 1.5").await?;
     bot.write_packet(ServerboundAttack {
         entity_id: squid.minecraft_id()?,

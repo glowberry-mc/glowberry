@@ -1408,3 +1408,17 @@ case interact_copper 80 36 -2 3 3040 0 3055 15
 18 touch 3053 0 3 iron_axe:sneak
 20 touch 3042 0 3 iron_axe
 22 touch 3054 0 3 iron_axe:sneak
+
+case aquatic_buckets 152 11 -1 3 3200 0 3215 15
+0 3200 -1 0 3215 -1 15 stone
+0 3204 0 4 dispenser[facing=east]
+0 items 3204 0 4 0 cod_bucket 1
+0 3203 0 4 comparator[facing=east]
+0 place 3202 0 4 redstone_wire
+0 3204 0 10 dispenser[facing=east]
+0 items 3204 0 10 0 axolotl_bucket 1
+0 3205 0 10 stone
+0 3203 0 10 comparator[facing=east]
+0 place 3202 0 10 redstone_wire
+3 3204 0 3 redstone_block
+4 3204 0 9 redstone_block

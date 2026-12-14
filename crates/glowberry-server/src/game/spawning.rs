@@ -21,7 +21,7 @@ use crate::{
     entity::{
         intersects,
         mob::{
-            AttackGoal, BABY_AGE, Mob, NaturalSpawn, RegisteredMob, Species,
+            AttackGoal, BABY_AGE, Mob, NaturalSpawn, RegisteredMob, Swimmer,
             vanilla::{aquatic, cube, frostbite},
         },
         physics,
@@ -350,7 +350,7 @@ impl Cycle {
                         NaturalSpawn::Animal { .. } | NaturalSpawn::LavaCreature
                     ) && distance
                         > match kind {
-                            NaturalSpawn::Water(species) => species.range().powi(2),
+                            NaturalSpawn::Water(species) => species.range.powi(2),
                             _ => RANGE * RANGE,
                         })
                     || !world.ground_allows(pos, ty, kind, shade, &mut self.random)
@@ -378,7 +378,7 @@ impl Cycle {
                     NaturalSpawn::Water(species) => {
                         mob.set_generated(
                             biome,
-                            if species.squid() { placed } else { 0 },
+                            if species.jet { placed } else { 0 },
                             &mut individual,
                         );
                         school.join(&mut mob, placed, &mut individual);
@@ -424,7 +424,7 @@ impl Cycle {
                 placed += 1;
                 added += 1;
                 let limit = match kind {
-                    NaturalSpawn::Water(species) => species.cluster(),
+                    NaturalSpawn::Water(species) => species.cluster,
                     NaturalSpawn::Ghast => 1,
                     _ => 4,
                 };
@@ -556,28 +556,23 @@ impl SpawnWorld<'_> {
 }
 
 fn water_spawn(
-    species: Species,
+    species: &Swimmer,
     relative_y: i32,
     [below, at, above]: [glowberry_data::BlockState; 3],
-    brightness: impl FnOnce() -> u8,
-    biome: impl FnOnce() -> u16,
+    brightness: impl Fn() -> u8,
+    biome: impl Fn() -> u16,
 ) -> bool {
     if !at.data().fluid.is_water() || above.blocks_spawn_column() {
         return false;
     }
-    match species {
-        Species::Glow => relative_y < -32 && at == block::WATER && brightness() == 0,
-        Species::Axolotl => tags::block::AXOLOTLS_SPAWNABLE_ON.contains(below.block().0),
-        Species::Tadpole => false,
-        _ => {
-            below.data().fluid.is_water()
-                && above == block::WATER
-                && ((-13..=0).contains(&relative_y)
-                    || (species == Species::Tropical
-                        && tags::worldgen_biome::ALLOWS_TROPICAL_FISH_SPAWNS_AT_ANY_HEIGHT
-                            .contains(biome())))
-        }
-    }
+    species.spawn.is_some_and(|allowed| {
+        allowed(&aquatic::WaterColumn {
+            relative_y,
+            blocks: [below, at, above],
+            brightness: &brightness,
+            biome: &biome,
+        })
+    })
 }
 
 /// The original seed mix overflows at 32 bits before widening, except for

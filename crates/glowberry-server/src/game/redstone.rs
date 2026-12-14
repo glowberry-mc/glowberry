@@ -425,6 +425,11 @@ impl super::Game {
                         }
                         line
                     }
+                    StoredEntity::Mob(mob) => format!(
+                        "n {} {}",
+                        mob.type_id.name().trim_start_matches("minecraft:"),
+                        place(mob.pos)
+                    ),
                     StoredEntity::Arrow(arrow) => format!("n arrow {}", place(arrow.pos)),
                     StoredEntity::Fireball(ball) => format!(
                         "n {} {}",
