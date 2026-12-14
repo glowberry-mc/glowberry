@@ -2,8 +2,8 @@
 # Usage: run.sh seeds <seed>... | trace <seed> | respawn <directory> | pearls <directory> | bee-spawns | throw-spawns | surface-scan <directory> [seed|flooded] | placements <entity>... | winter-data | jockeys | slimes | score <x,z>... <continents> <ridges>
 set -euo pipefail
 here="$(dirname "$0")"
-if [ "${1:-}" = pearls ]; then
-    exec "$here/../run-java.sh" "$here/RespawnProbe.java" "${2:?Pass a fresh output directory}" pearls
+if [ "${1:-}" = pearls ] || [ "${1:-}" = cart ]; then
+    exec "$here/../run-java.sh" "$here/RespawnProbe.java" "${2:?Pass a fresh output directory}" "$1"
 fi
 if [ "${1:-}" = respawn ]; then
     work="${2:?Pass a fresh output directory}"

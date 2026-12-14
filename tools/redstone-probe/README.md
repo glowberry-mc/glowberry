@@ -229,3 +229,20 @@ GLOWBERRY_REDSTONE_TRACE="$work/probe/vanilla.txt" \
   GLOWBERRY_REDSTONE_LAYOUTS="$work/honey.txt" \
   cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
 ```
+
+## Minecarts
+
+The `cart_` layouts cover a loaded chest cart passing a detector with a
+lamp and comparator, a hopper cart between a chest and a block hopper, and
+a TNT cart reaching a powered activator. Dispensers place carts on a rail
+in front of them and one block lower. The `n` rows record each cart
+after the tick, including contents, hopper activation or fuse. The replay
+also compares block changes, events and sounds in order within each tick.
+
+```sh
+work="$(mktemp -d)"
+awk '/^case / {keep=$2 ~ /^cart_/} keep' tools/redstone-probe/layouts.txt > "$work/layouts.txt"
+tools/redstone-probe/run.sh "$work" "$work/layouts.txt"
+GLOWBERRY_REDSTONE_LAYOUTS="$work/layouts.txt" GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
+  cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
+```

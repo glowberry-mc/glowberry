@@ -1,7 +1,7 @@
 //! The game thread's side of redstone: what blocks can't do alone.
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use glowberry_data::{Aabb, property::Direction};
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
@@ -55,6 +55,29 @@ pub(super) struct Present<'a> {
 }
 
 impl EntityView for Present<'_> {
+    fn cart_signal(&self, area: &Aabb) -> Option<u8> {
+        let mut signal = None;
+        let mut container = false;
+        let mut command = false;
+        self.entities.visit_sections(area, |slot| {
+            if slot.pool() != crate::entity::CARTS || command {
+                return;
+            }
+            let cart = self.entities.cart(slot);
+            if cart.removed || !intersects(area, &cart.bounds()) {
+                return;
+            }
+            command = cart.kind == crate::entity::cart::Kind::Command;
+            if command || (!container && cart.kind.storage().is_some()) {
+                signal = Some(cart.signal());
+                container = true;
+            } else {
+                signal.get_or_insert(0);
+            }
+        });
+        signal
+    }
+
     fn player_near(&self, pos: BlockPos, radius: i32) -> bool {
         self.players.iter().any(|player| {
             let [x, y, z] = player.position;
@@ -173,6 +196,18 @@ impl super::Game {
         let step = facing.step().map(f64::from);
         let mut position = dispense_slot(pos, facing);
         match item {
+            Dispense::Cart(at, stack) => {
+                if let Some(mut cart) =
+                    crate::entity::cart::Cart::from_item(&stack, at, self.world.block(at))
+                {
+                    // A dispenser places the axle an eighth of a block past the centre.
+                    for i in [0, 2] {
+                        cart.pos[i] += step[i] * 0.125;
+                    }
+                    cart.sync.base = cart.pos;
+                    self.spawn_cart(cart);
+                }
+            }
             Dispense::Drop(stack) => {
                 position[1] -= if facing.is_horizontal() {
                     0.15625
@@ -276,6 +311,16 @@ impl super::Game {
 impl super::Game {
     /// Summons what a layout asks for, as the probe's `summon` does.
     pub(super) fn summon_for_trace(&mut self, kind: &str, position: [f64; 3], nbt: &str) {
+        if kind.ends_with("minecart") {
+            let data = if nbt.is_empty() {
+                Default::default()
+            } else {
+                super::commands::saved_compound(nbt).unwrap()
+            };
+            self.summon(&format!("minecraft:{kind}"), position, data)
+                .unwrap();
+            return;
+        }
         if matches!(kind, "arrow" | "wind_charge") {
             let motion = &nbt[nbt.find("Motion:[").expect("the projectile's motion") + 8..];
             let mut motion = motion
@@ -385,6 +430,29 @@ impl super::Game {
                         ball.name().trim_start_matches("minecraft:"),
                         place(ball.pos)
                     ),
+                    StoredEntity::Cart(cart) => {
+                        use std::fmt::Write;
+                        let mut line = format!(
+                            "n {} {}",
+                            cart.kind.name().trim_start_matches("minecraft:"),
+                            place(cart.pos)
+                        );
+                        if cart.kind == crate::entity::cart::Kind::Tnt {
+                            write!(line, " fuse={}", cart.fuse).unwrap();
+                        }
+                        if cart.kind == crate::entity::cart::Kind::Hopper {
+                            write!(line, " enabled={}", cart.enabled).unwrap();
+                        }
+                        for (i, stack) in
+                            cart.items.as_deref().unwrap_or_default().iter().enumerate()
+                        {
+                            if !stack.is_empty() {
+                                write!(line, " {i}:{}x{}", stack.item().name(), stack.count())
+                                    .unwrap();
+                            }
+                        }
+                        line
+                    }
                     StoredEntity::Tnt(tnt) => {
                         format!("n tnt {} fuse={}", place(tnt.pos), tnt.fuse)
                     }

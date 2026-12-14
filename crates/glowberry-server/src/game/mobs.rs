@@ -66,6 +66,7 @@ impl Game {
                 tnt::NAME,
                 crate::entity::cloud::NAME,
             ])
+            .chain(crate::entity::cart::KINDS.map(|k| k.name()))
             .chain(projectile::TYPES.iter().map(|ty| ty.name))
     }
 
@@ -75,7 +76,8 @@ impl Game {
         (matches!(
             name,
             saved::ITEM | saved::ORB | falling_block::NAME | tnt::NAME | crate::entity::cloud::NAME
-        ) || projectile::TYPES.iter().any(|ty| ty.name == name)
+        ) || crate::entity::cart::Kind::parse(name).is_some()
+            || projectile::TYPES.iter().any(|ty| ty.name == name)
             || self.world.mob_registry().get(id).is_some())
         .then_some(name)
     }
@@ -207,6 +209,7 @@ impl Game {
                 self.tick_arrow_cauldron(slot, before);
             }
             FALLING_BLOCKS => self.tick_falling_block(slot),
+            crate::entity::CARTS => self.tick_cart(slot),
             TNT => self.tick_tnt(slot),
             FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => self.tick_fireball(slot),
             CLOUDS => self.tick_cloud(slot),
@@ -769,6 +772,10 @@ impl Game {
     }
 
     pub(super) fn interact_mob(&mut self, index: usize, id: i32, hand: Hand) {
+        if let Some(slot) = self.reachable_cart(index, id) {
+            self.interact_cart(index, slot, hand);
+            return;
+        }
         if self.use_knot(index, id, false) {
             return;
         }

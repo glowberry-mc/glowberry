@@ -68,6 +68,10 @@ public final class RespawnProbe {
             var initialise = GameTestServer.class.getDeclaredMethod("initServer");
             initialise.setAccessible(true);
             initialise.invoke(server);
+            if (args.length != 0 && args[0].equals("cart")) {
+                cart(server.overworld());
+                System.exit(0);
+            }
             if (args.length != 0 && args[0].equals("pearls")) {
                 pearls(server.overworld());
                 System.exit(0);
@@ -412,6 +416,40 @@ public final class RespawnProbe {
         var v = player.getDeltaMovement();
         out.printf("%s %s %s %s %s %b %s %s %s %s%n", action, player.getX(), player.getY(), player.getZ(),
             player.getHealth(), pearl.isRemoved(), player.level().dimension().identifier(), v.x, v.y, v.z);
+    }
+
+    static void cart(ServerLevel world) throws Exception {
+        prepare(world);
+        var server = world.getServer();
+        var visitor = player(world, "Visitor", GameType.SURVIVAL);
+        world.addNewPlayer(visitor);
+        world.setBlock(SITE.below(), Blocks.STONE.defaultBlockState(), 2);
+        world.setBlock(SITE, Blocks.RAIL.defaultBlockState(), 2);
+        world.setBlock(SITE.east(2).below(), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
+        var area = new net.minecraft.world.phys.AABB(SITE).inflate(12);
+        try (var out = new PrintWriter("spawner-cart.txt")) {
+            for (var scenario : List.of("near", "far", "disabled", "blocked")) {
+                visitor.setPos(8.5, 160, scenario.equals("far") ? 30 : 5);
+                world.setBlock(SITE.east(2), (scenario.equals("blocked") ? Blocks.STONE : Blocks.AIR).defaultBlockState(), 2);
+                world.getGameRules().set(GameRules.SPAWNER_BLOCKS_WORK, !scenario.equals("disabled"), server);
+                server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                    "summon spawner_minecart 8.5 160 8.5 {Delay:2s,SpawnCount:1s,MaxNearbyEntities:1s,"
+                    + "MinSpawnDelay:3s,MaxSpawnDelay:3s,SpawnData:{entity:{id:'minecraft:pig',Pos:[10.5d,160.0d,8.5d]}}}");
+                var cart = world.getEntities(visitor, area, e -> e.getType() == EntityTypes.SPAWNER_MINECART).getFirst();
+                for (int tick = 1; tick <= 8; tick++) {
+                    world.tickNonPassenger(cart);
+                    var saved = net.minecraft.world.level.storage.TagValueOutput.createWithContext(
+                        net.minecraft.util.ProblemReporter.DISCARDING, world.registryAccess());
+                    cart.saveWithoutId(saved);
+                    var pigs = world.getEntities(visitor, area, e -> e.getType() == EntityTypes.PIG);
+                    out.printf("%s %d %d %d%n", scenario, tick, saved.buildResult().getIntOr("Delay", -1), pigs.size());
+                    for (var pig : pigs) {
+                        if (!pig.position().equals(new Vec3(10.5, 160, 8.5))) throw new AssertionError(pig.position());
+                    }
+                }
+                world.getEntities(visitor, area).forEach(Entity::discard);
+            }
+        }
     }
 
     static void pearls(ServerLevel world) throws Exception {

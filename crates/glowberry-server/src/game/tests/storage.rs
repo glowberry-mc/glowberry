@@ -28,7 +28,7 @@ fn stack(name: &str, count: i32) -> ItemStack {
     ItemStack::new(ItemId::from_name(name).unwrap(), count, None)
 }
 
-fn click(game: &mut Game, player: usize, slot: i16, input: ContainerInput) {
+pub(in crate::game) fn click(game: &mut Game, player: usize, slot: i16, input: ContainerInput) {
     let menu = game.players[player].open_container.as_ref().unwrap();
     game.handle_packet(
         player,

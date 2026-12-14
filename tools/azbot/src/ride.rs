@@ -56,7 +56,7 @@ pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
     Ok(())
 }
 
-fn interact(bot: &Client, mob: &EntityRef) -> eyre::Result<()> {
+pub(super) fn interact(bot: &Client, mob: &EntityRef) -> eyre::Result<()> {
     bot.write_packet(ServerboundInteract {
         entity_id: mob.minecraft_id()?,
         hand: InteractionHand::MainHand,

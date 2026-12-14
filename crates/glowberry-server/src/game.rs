@@ -58,6 +58,7 @@ pub mod block_updates;
 mod bows;
 mod bubbles;
 mod buckets;
+mod carts;
 mod cauldrons;
 mod combat;
 #[path = "commands/mod.rs"]
@@ -1596,6 +1597,28 @@ impl Game {
                 }
                 self.throw_from_inventory(index);
             }
+            play::Serverbound::SetCommandMinecart {
+                entity,
+                command,
+                track_output,
+            } => {
+                if player.game_mode == GameMode::Creative
+                    && self.commands.permission(&self.shared, player.uuid) >= 2
+                    && let Some(slot) = self.reachable_cart(index, entity)
+                {
+                    let cart = self.entities.cart_mut(slot);
+                    if cart.kind == crate::entity::cart::Kind::Command {
+                        let data = cart.data_mut();
+                        data.insert("Command", command);
+                        data.insert("allow_op_features", true);
+                        data.insert("TrackOutput", track_output);
+                        if !track_output {
+                            data.remove("LastOutput");
+                        }
+                        cart.sync.dirty = true;
+                    }
+                }
+            }
             play::Serverbound::SignUpdate { pos, lines, front } => {
                 self.finish_sign(index, pos, front, *lines)
             }
@@ -1614,6 +1637,7 @@ impl Game {
             }
             play::Serverbound::ContainerClick(click) => {
                 let trader_ok = self.trader_in_reach(index);
+                let cart = self.menu_cart(index);
                 let player = &mut self.players[index];
                 let (handled, furnace_output, workstation_use) = if let Some(container) =
                     player.open_container.as_mut()
@@ -1628,18 +1652,28 @@ impl Game {
                         | ContainerKind::Furnace { .. } => {
                             !player.vitals.is_dead()
                                 && player.game_mode != GameMode::Spectator
+                                && (container.cart_id().is_none() || cart.is_some())
                                 && container.still_valid(player.position, &self.world)
                         }
                         ContainerKind::Merchant(_) => trader_ok,
                         _ => true,
                     };
                     if eligible {
-                        let (handled, furnace) = container.click(
-                            &mut player.inventory,
-                            &mut self.world,
-                            &click,
-                            &mut Player::sink(&player.out),
-                        );
+                        let (handled, furnace) = if let Some(slot) = cart {
+                            container.click(
+                                &mut player.inventory,
+                                self.entities.cart_mut(slot),
+                                &click,
+                                &mut Player::sink(&player.out),
+                            )
+                        } else {
+                            container.click(
+                                &mut player.inventory,
+                                &mut self.world,
+                                &click,
+                                &mut Player::sink(&player.out),
+                            )
+                        };
                         if handled {
                             container.update_workstation(
                                 player.enchantment_seed,
@@ -1918,6 +1952,9 @@ impl Game {
             (index, false)
         };
 
+        if can_use && !handled && self.place_cart(index, pos, packet.hand) {
+            return;
+        }
         if can_use && !handled && self.tie_fence(index, pos) {
             return;
         }
@@ -2328,7 +2365,8 @@ impl Game {
             let valid = self.trader_in_reach(i)
                 && self.players[i].open_container.as_ref().is_none_or(|c| {
                     let world = &self.world;
-                    c.still_valid(self.players[i].position, world)
+                    (c.cart_id().is_none() || self.menu_cart(i).is_some())
+                        && c.still_valid(self.players[i].position, world)
                 });
             if !valid {
                 self.close_open_container(i, true);
@@ -2356,8 +2394,18 @@ impl Game {
             inventory.check_unlocks();
             inventory.recipe_book_mut().flush(&mut Player::sink(out));
             if let Some(container) = open_container.as_mut() {
-                container.refresh_map(inventory, world);
-                container.send_changes(inventory, world, &mut Player::sink(out));
+                if let Some(id) = container.cart_id() {
+                    if let Some(slot) = self.entities.by_id(id) {
+                        container.send_changes(
+                            inventory,
+                            self.entities.cart(slot),
+                            &mut Player::sink(out),
+                        );
+                    }
+                } else {
+                    container.refresh_map(inventory, world);
+                    container.send_changes(inventory, world, &mut Player::sink(out));
+                }
             } else {
                 inventory.send_changes(&mut Player::sink(out));
             }
@@ -2591,7 +2639,7 @@ fn is_placement_attempt(item: &ItemStack) -> bool {
 
 #[cfg(test)]
 mod tests {
-    mod storage;
+    pub(super) mod storage;
     mod workstations;
     mod writing;
     use super::*;

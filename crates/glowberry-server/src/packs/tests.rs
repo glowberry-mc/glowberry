@@ -387,6 +387,30 @@ fn generation_tags_and_filters_refuse_an_existing_world() {
 }
 
 #[test]
+fn minecart_experiment_survives_pack_selection() {
+    let server = Server::new("minecart-experiment");
+    let mut saved = level(&["vanilla", "minecart_improvements"], &[]);
+    assert!(!improved_carts(&saved));
+    saved.data.insert(
+        "enabled_features",
+        vec![
+            glowberry_nbt::Tag::string("minecraft:vanilla"),
+            glowberry_nbt::Tag::string("minecraft:minecart_improvements"),
+        ],
+    );
+    assert!(improved_carts(&saved));
+    let (_, lists) = server.open(Some(&saved)).unwrap();
+    let lists = lists.unwrap();
+    assert_eq!(lists.enabled, ["vanilla", "minecart_improvements"]);
+    assert!(
+        !lists
+            .disabled
+            .iter()
+            .any(|id| id == "minecart_improvements")
+    );
+}
+
+#[test]
 fn features_are_normalised_before_selection() {
     let server = Server::new("feature-flags");
     for (name, flag) in [

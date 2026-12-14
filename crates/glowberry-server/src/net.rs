@@ -181,6 +181,7 @@ impl PendingAddresses {
 /// Session lookup slots, timeout and play packet settings shared by all connections.
 #[derive(Clone)]
 struct Logins {
+    improved_carts: bool,
     guest_payloads: bool,
     lookups: Arc<Semaphore>,
     timeout: Duration,
@@ -189,6 +190,7 @@ struct Logins {
 impl Default for Logins {
     fn default() -> Self {
         Self {
+            improved_carts: false,
             guest_payloads: false,
             lookups: Arc::new(Semaphore::new(MAX_SESSION_LOOKUPS)),
             timeout: LOGIN_TIMEOUT,
@@ -200,11 +202,13 @@ pub async fn serve(
     shared: Arc<Shared>,
     events: Sender<Event>,
     guest_payloads: bool,
+    improved_carts: bool,
 ) -> io::Result<()> {
     let listener = TcpListener::bind(shared.config.bind).await?;
     info!("listening on {}", shared.config.bind);
     let next_conn = AtomicU64::new(0);
     let logins = Logins {
+        improved_carts,
         guest_payloads,
         ..Logins::default()
     };
@@ -432,9 +436,10 @@ async fn before_play(
                 }
             };
             conn.max_frame = MAX_FRAME_LEN;
-            let configured = tokio::time::timeout(CONFIG_TIMEOUT, configure(conn))
-                .await
-                .unwrap_or(Err(ConnError::TimedOut));
+            let configured =
+                tokio::time::timeout(CONFIG_TIMEOUT, configure(conn, logins.improved_carts))
+                    .await
+                    .unwrap_or(Err(ConnError::TimedOut));
             profile.client = match configured {
                 Ok(settings) => settings,
                 Err(error) => {
@@ -716,10 +721,14 @@ async fn unexpected(conn: &mut Conn, packet: login::Serverbound) -> ConnError {
 
 /// Offers vanilla's data pack, sends registries (in full if the client lacks
 /// the pack) and tags, and returns the client's settings.
-async fn configure(conn: &mut Conn) -> Result<ClientInformation, ConnError> {
+async fn configure(conn: &mut Conn, improved_carts: bool) -> Result<ClientInformation, ConnError> {
     let core = KnownPack::vanilla_core();
     conn.queue(&config::Brand("glowberry"));
-    conn.queue(&config::UpdateEnabledFeatures(&["minecraft:vanilla"]));
+    conn.queue(&config::UpdateEnabledFeatures(if improved_carts {
+        &["minecraft:vanilla", "minecraft:minecart_improvements"]
+    } else {
+        &["minecraft:vanilla"]
+    }));
     conn.queue(&config::SelectKnownPacks(std::slice::from_ref(&core)));
     conn.flush().await?;
 
@@ -973,6 +982,7 @@ mod tests {
 
     fn logins(lookups: usize, timeout: Duration) -> Logins {
         Logins {
+            improved_carts: false,
             guest_payloads: false,
             lookups: Arc::new(Semaphore::new(lookups)),
             timeout,

@@ -130,6 +130,29 @@ impl BlockEntityStore for World {
     }
 }
 
+/// Cart menus follow the network id. A replacement at the same spot
+/// must never receive clicks from a previous cart's viewer.
+#[derive(Clone, Copy)]
+pub enum StorageSource {
+    Block(MenuBlock),
+    Cart { id: i32, opened_at: BlockPos },
+}
+
+impl From<MenuBlock> for StorageSource {
+    fn from(block: MenuBlock) -> Self {
+        Self::Block(block)
+    }
+}
+
+impl StorageSource {
+    fn pos(self) -> BlockPos {
+        match self {
+            Self::Block(block) => block.pos,
+            Self::Cart { opened_at, .. } => opened_at,
+        }
+    }
+}
+
 /// What kind of container a player currently has open.
 pub enum ContainerKind {
     Lectern {
@@ -151,9 +174,8 @@ pub enum ContainerKind {
     },
     Storage {
         kind: StorageKind,
-        /// The sole block for a single chest or barrel, or the `RIGHT` half
-        /// (slots 0..27) of a double chest.
-        primary: MenuBlock,
+        /// The cart or single block, or the `RIGHT` half of a double chest.
+        primary: StorageSource,
         /// The `LEFT` half (slots 27..54) of a double chest, if paired.
         secondary: Option<MenuBlock>,
         properties: [i16; 4],
@@ -281,7 +303,7 @@ impl OpenContainer {
     pub fn open_storage(
         container_id: i32,
         kind: StorageKind,
-        primary: MenuBlock,
+        primary: impl Into<StorageSource>,
         secondary: Option<MenuBlock>,
         inventory: &Inventory,
         store: &impl BlockEntityStore,
@@ -294,14 +316,21 @@ impl OpenContainer {
             _ if secondary.is_some() => "minecraft:generic_9x6",
             _ => "minecraft:generic_9x3",
         });
-        let title = std::iter::once(primary)
-            .chain(secondary)
+        let primary = primary.into();
+        let title = std::iter::once(primary.pos())
+            .chain(secondary.map(|b| b.pos))
             .filter(|_| kind != StorageKind::EnderChest)
-            .find_map(|block| store.metadata(block.pos)?.get("CustomName"))
+            .find_map(|pos| store.metadata(pos)?.get("CustomName"))
             .map(|name| Text::from_nbt(name.clone()))
             .unwrap_or_else(|| {
                 Text::translate(
-                    if secondary.is_some() {
+                    if matches!(primary, StorageSource::Cart { .. }) {
+                        if kind == StorageKind::Hopper {
+                            "entity.minecraft.hopper_minecart"
+                        } else {
+                            "entity.minecraft.chest_minecart"
+                        }
+                    } else if secondary.is_some() {
                         "container.chestDouble"
                     } else {
                         kind.title()
@@ -330,6 +359,16 @@ impl OpenContainer {
         container
     }
 
+    pub fn cart_id(&self) -> Option<i32> {
+        match self.kind {
+            ContainerKind::Storage {
+                primary: StorageSource::Cart { id, .. },
+                ..
+            } => Some(id),
+            _ => None,
+        }
+    }
+
     pub fn id(&self) -> i32 {
         self.sync.container_id
     }
@@ -349,6 +388,9 @@ impl OpenContainer {
                 secondary,
                 ..
             } => {
+                let StorageSource::Block(primary) = primary else {
+                    return None;
+                };
                 let first = open.close(primary);
                 let second = secondary.and_then(|block| open.close(block));
                 match first {
@@ -426,7 +468,7 @@ impl OpenContainer {
                 properties,
             } => {
                 let view = StorageReadView {
-                    primary: primary.pos,
+                    primary: primary.pos(),
                     secondary: secondary.map(|block| block.pos),
                     store,
                     inventory,
@@ -434,7 +476,7 @@ impl OpenContainer {
                 };
                 self.sync.send_all(&view, &self.carried, send);
                 if *kind == StorageKind::BrewingStand
-                    && let Some(values) = store.brewing(primary.pos)
+                    && let Some(values) = store.brewing(primary.pos())
                 {
                     sync_properties(self.sync.container_id, properties, values, true, send);
                 }
@@ -517,7 +559,7 @@ impl OpenContainer {
                 properties,
             } => {
                 let view = StorageReadView {
-                    primary: primary.pos,
+                    primary: primary.pos(),
                     secondary: secondary.map(|block| block.pos),
                     store,
                     inventory,
@@ -525,7 +567,7 @@ impl OpenContainer {
                 };
                 self.sync.send_changes(&view, &self.carried, send);
                 if *kind == StorageKind::BrewingStand
-                    && let Some(values) = store.brewing(primary.pos)
+                    && let Some(values) = store.brewing(primary.pos())
                 {
                     sync_properties(self.sync.container_id, properties, values, false, send);
                 }
@@ -592,7 +634,7 @@ impl OpenContainer {
                 ..
             } => {
                 let mut view = StorageView {
-                    primary: primary.pos,
+                    primary: primary.pos(),
                     kind: *kind,
                     secondary: secondary.map(|block| block.pos),
                     store,
@@ -772,6 +814,10 @@ impl OpenContainer {
                 secondary,
                 ..
             } => {
+                // The game checks the moving cart and its distance by id.
+                let StorageSource::Block(primary) = primary else {
+                    return true;
+                };
                 // A replacement can have the same menu type with no inventory.
                 // Never accept a click if its destination slots have gone.
                 let valid = |block: MenuBlock, state: BlockState| {

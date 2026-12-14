@@ -307,6 +307,8 @@ pub enum Effect {
 
 /// What blocks may ask about the entities around them.
 pub trait EntityView {
+    /// A detector's search box can contain a cart with no analogue output.
+    fn cart_signal(&self, area: &Aabb) -> Option<u8>;
     /// How many entities' boxes meet `area`. With `living`, only players
     /// and mobs count.
     fn count_in(&self, area: &Aabb, living: bool) -> u32;
@@ -515,6 +517,14 @@ impl<'a> BlockWorld<'a> {
                 && self
                     .entities
                     .is_some_and(|view| view.player_near(pos, radius))
+    }
+
+    pub fn cart_signal(&self, at: BlockPos) -> Option<u8> {
+        let [x, y, z] = [at.x, at.y, at.z].map(f64::from);
+        self.entities?.cart_signal(&Aabb {
+            min: [x + 0.2, y, z + 0.2],
+            max: [x + 0.8, y + 0.8, z + 0.8],
+        })
     }
 
     pub fn entities_in(&self, area: &Aabb, living: bool) -> u32 {

@@ -65,6 +65,12 @@ fn held(items: &[ItemStack]) -> impl Iterator<Item = (i32, u8)> + '_ {
         .map(|stack| (stack.count(), stack.max_stack_size()))
 }
 
+pub fn inventory_signal(slots: &[ItemStack]) -> u8 {
+    let mut fill = Fill::default();
+    fill.add(held(slots), slots.len());
+    fill.signal()
+}
+
 fn container(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> u8 {
     let Some(world) = level.world() else {
         return 0;

@@ -57,11 +57,43 @@ pub(super) fn probe_tag(snbt: &str) -> glowberry_nbt::Compound {
         .unwrap_or_else(|e| panic!("{} in {snbt}", e.key))
 }
 
+/// World edits can run without a player. Commands that need a connection
+/// retain the player-only signature, so a cart never borrows someone's identity.
+#[derive(Clone, Copy)]
+pub(super) enum Sender {
+    Player(usize),
+    Cart([f64; 3]),
+}
+
+impl From<usize> for Sender {
+    fn from(index: usize) -> Self {
+        Self::Player(index)
+    }
+}
+
+impl Sender {
+    fn location(self, game: &Game, context: &Context<'_>) -> ([f64; 3], f32, f32) {
+        match self {
+            Self::Player(i) => {
+                let player = &game.players[i];
+                (
+                    context.origin.unwrap_or(player.position),
+                    player.yaw,
+                    player.pitch,
+                )
+            }
+            Self::Cart(pos) => (pos, 0., 0.),
+        }
+    }
+}
+
+type WorldExecute = fn(&mut Game, Sender, &Context<'_>) -> Result<(), CommandError>;
 type NativeExecute = fn(&mut Game, usize, &Context<'_>) -> Result<(), CommandError>;
 
 #[derive(Clone, Copy)]
 enum Execute {
     Native(NativeExecute),
+    World(WorldExecute),
     #[cfg(feature = "plugins")]
     Plugin {
         slot: usize,
@@ -360,6 +392,23 @@ pub(super) fn sign_command(
     );
 }
 
+pub(super) fn cart_command(game: &mut Game, pos: [f64; 3], input: &str) -> bool {
+    let input = input.strip_prefix('/').unwrap_or(input);
+    let parsed = game.commands.dispatcher.parse(input, 0, 2);
+    let Some(Execute::World(run)) = parsed.execute else {
+        return false;
+    };
+    if parsed.cursor != input.len()
+        || matches!(
+            parsed.context.get("dimension"),
+            Some(Argument::Dimension(d)) if *d != game.dimension()
+        )
+    {
+        return false;
+    }
+    run(game, Sender::Cart(pos), &parsed.context).is_ok()
+}
+
 fn dispatch(game: &mut Game, source: usize, input: &str, level: u8, origin: Option<[f64; 3]>) {
     let mut parsed = game.commands.dispatcher.parse(input, 0, level);
     if let Some(origin) = origin {
@@ -380,9 +429,16 @@ fn dispatch(game: &mut Game, source: usize, input: &str, level: u8, origin: Opti
         .iter()
         .any(|name| parsed.context.has_literal(name));
     let result = match parsed.execute {
-        Some(Execute::Native(_)) if elsewhere && !teleports && parsed.cursor == input.len() => Err(
-            CommandError::new("Only teleport can run in another dimension so far"),
-        ),
+        Some(Execute::Native(_) | Execute::World(_))
+            if elsewhere && !teleports && parsed.cursor == input.len() =>
+        {
+            Err(CommandError::new(
+                "Only teleport can run in another dimension so far",
+            ))
+        }
+        Some(Execute::World(run)) if parsed.cursor == input.len() => {
+            run(game, Sender::Player(source), &parsed.context)
+        }
         Some(Execute::Native(run)) if parsed.cursor == input.len() => {
             run(game, source, &parsed.context)
         }
@@ -586,6 +642,11 @@ impl Builder {
             "a redirect cannot have children"
         );
         self.children.push(child);
+        self
+    }
+
+    fn executes_world(mut self, execute: WorldExecute) -> Self {
+        self.node.execute = Some(Execute::World(execute));
         self
     }
 
@@ -1146,7 +1207,10 @@ pub(super) fn system(player: &Player, text: Text) {
     });
 }
 
-pub(super) fn feedback(game: &Game, source: usize, text: Text) {
+pub(super) fn feedback(game: &Game, source: impl Into<Sender>, text: Text) {
+    let Sender::Player(source) = source.into() else {
+        return;
+    };
     let player = &game.players[source];
     send_feedback(game, player.conn, &display_name(player), text);
 }

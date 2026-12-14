@@ -173,3 +173,15 @@ GLOWBERRY_BEE_SPAWNS="$work/spawns.txt" \
 ```
 
 See the [mob probe](../mob-probe/README.md#bees) for flight and pollination.
+
+## Spawner minecarts
+
+The cart uses a fixed pig position and a single nearby pig fills its cap.
+Each row records the tick, remaining delay and pig count with a player near
+or far, the spawner rule disabled or the destination blocked.
+
+```sh
+work="$(mktemp -d)"
+tools/spawn-probe/run.sh cart "$work"
+GLOWBERRY_SPAWNER_CART_TRACE="$work/spawner-cart.txt" cargo test -p glowberry-server --lib spawner_cart_matches_vanilla
+```

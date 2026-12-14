@@ -9,7 +9,7 @@ use glowberry_protocol::packets::block::BlockPos;
 use super::{Behaviour, BlockWorld, plants::holds, waterlog};
 use crate::block::{DirectionExt, HORIZONTAL, Support, flags, relative};
 
-fn is_rail(state: BlockState) -> bool {
+pub fn is_rail(state: BlockState) -> bool {
     matches!(
         state.block().name(),
         "minecraft:rail"
@@ -19,7 +19,7 @@ fn is_rail(state: BlockState) -> bool {
     )
 }
 
-fn rise(state: BlockState) -> Option<Direction> {
+pub fn rise(state: BlockState) -> Option<Direction> {
     match state.get_str("shape") {
         Some("ascending_north") => Some(Direction::North),
         Some("ascending_south") => Some(Direction::South),
@@ -29,7 +29,7 @@ fn rise(state: BlockState) -> Option<Direction> {
     }
 }
 
-fn ends(state: BlockState) -> [Direction; 2] {
+pub fn ends(state: BlockState) -> [Direction; 2] {
     use Direction::{East, North, South, West};
     match state.get_str("shape") {
         Some("east_west" | "ascending_east" | "ascending_west") => [East, West],
@@ -138,7 +138,9 @@ fn on_place(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, old: B
         return;
     }
     let shape = join(level, pos, state, false, flags::SEND);
-    if shape.block() != block::RAIL.block() {
+    if shape.block() == block::DETECTOR_RAIL.block() {
+        detect(level, pos, shape);
+    } else if shape.block() != block::RAIL.block() {
         // A straight rail then looks at its power.
         level.notify(pos, shape.block());
     }
@@ -260,7 +262,49 @@ fn switch(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
     }
 }
 
+pub fn detect(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+    let occupied = level.cart_signal(pos).is_some();
+    if state.get(POWERED) != Some(occupied) {
+        level.set_block(pos, state.with(POWERED, occupied).unwrap(), flags::DEFAULT);
+        for end in ends(state) {
+            if let Some((at, _)) = end_rail(level, pos, state, end) {
+                level.notify(at, state.block());
+            }
+        }
+        level.notify_neighbours(pos, state.block());
+        level.notify_neighbours(relative(pos, Direction::Down), state.block());
+    }
+    if occupied {
+        level.schedule_tick(pos, 20);
+    }
+    crate::block::redstone::notify_comparators(level, pos);
+}
+
+fn output(state: BlockState) -> u8 {
+    15 * u8::from(state.block() == block::DETECTOR_RAIL.block() && state.get(POWERED) == Some(true))
+}
+
 pub static RAIL: Behaviour = Behaviour {
+    power: |_, _, state, _| output(state),
+    strong_power: |_, _, state, towards| {
+        if towards == Direction::Down {
+            output(state)
+        } else {
+            0
+        }
+    },
+    comparator_output: |level, pos, state| {
+        if output(state) > 0 {
+            level.cart_signal(pos).unwrap_or_default()
+        } else {
+            0
+        }
+    },
+    scheduled_tick: |level, pos, state| {
+        if output(state) > 0 {
+            detect(level, pos, state);
+        }
+    },
     placement: |context, block| {
         let along = if context.look_horizontal().axis() == Axis::X {
             "east_west"

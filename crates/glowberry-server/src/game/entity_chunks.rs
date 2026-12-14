@@ -71,6 +71,10 @@ impl Game {
                 entity.id = id;
                 self.entities.add_falling_block(entity)
             }
+            StoredEntity::Cart(mut cart) => {
+                cart.id = id;
+                self.entities.add_cart(cart)
+            }
             StoredEntity::Tnt(mut entity) => {
                 entity.id = id;
                 self.entities.add_tnt(entity)

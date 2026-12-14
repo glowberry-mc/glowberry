@@ -26,10 +26,10 @@ pub(super) fn register(commands: &mut Dispatcher) {
         literal("setblock").requires(2).then(
             argument("pos", CommandArgument::BlockPos).then(
                 argument("block", CommandArgument::BlockState)
-                    .executes(setblock)
-                    .then(literal("replace").executes(setblock))
-                    .then(literal("destroy").executes(setblock))
-                    .then(literal("keep").executes(setblock)),
+                    .executes_world(setblock)
+                    .then(literal("replace").executes_world(setblock))
+                    .then(literal("destroy").executes_world(setblock))
+                    .then(literal("keep").executes_world(setblock)),
             ),
         ),
     );
@@ -39,14 +39,17 @@ pub(super) fn register(commands: &mut Dispatcher) {
             argument("from", CommandArgument::BlockPos).then(
                 argument("to", CommandArgument::BlockPos).then(
                     argument("block", CommandArgument::BlockState)
-                        .executes(fill)
-                        .then(literal("replace").executes(fill).then(
-                            argument("filter", CommandArgument::BlockPredicate).executes(fill),
-                        ))
-                        .then(literal("keep").executes(fill))
-                        .then(literal("hollow").executes(fill))
-                        .then(literal("outline").executes(fill))
-                        .then(literal("destroy").executes(fill)),
+                        .executes_world(fill)
+                        .then(
+                            literal("replace").executes_world(fill).then(
+                                argument("filter", CommandArgument::BlockPredicate)
+                                    .executes_world(fill),
+                            ),
+                        )
+                        .then(literal("keep").executes_world(fill))
+                        .then(literal("hollow").executes_world(fill))
+                        .then(literal("outline").executes_world(fill))
+                        .then(literal("destroy").executes_world(fill)),
                 ),
             ),
         ),
@@ -54,17 +57,17 @@ pub(super) fn register(commands: &mut Dispatcher) {
 
     let clone_modes = |branch: Builder| {
         branch
-            .executes(clone_blocks)
-            .then(literal("normal").executes(clone_blocks))
-            .then(literal("force").executes(clone_blocks))
-            .then(literal("move").executes(clone_blocks))
+            .executes_world(clone_blocks)
+            .then(literal("normal").executes_world(clone_blocks))
+            .then(literal("force").executes_world(clone_blocks))
+            .then(literal("move").executes_world(clone_blocks))
     };
     commands.register(
         literal("clone").requires(2).then(
             argument("begin", CommandArgument::BlockPos).then(
                 argument("end", CommandArgument::BlockPos).then(
                     argument("destination", CommandArgument::BlockPos)
-                        .executes(clone_blocks)
+                        .executes_world(clone_blocks)
                         .then(clone_modes(literal("replace")))
                         .then(clone_modes(literal("masked")))
                         .then(literal("filtered").then(clone_modes(argument(
@@ -105,17 +108,17 @@ pub(super) fn register(commands: &mut Dispatcher) {
             .requires(2)
             .then(
                 literal("set")
-                    .then(literal("day").executes(time_set))
-                    .then(literal("noon").executes(time_set))
-                    .then(literal("night").executes(time_set))
-                    .then(literal("midnight").executes(time_set))
-                    .then(argument("time", CommandArgument::Time { min: 0 }).executes(time_set)),
+                    .then(literal("day").executes_world(time_set))
+                    .then(literal("noon").executes_world(time_set))
+                    .then(literal("night").executes_world(time_set))
+                    .then(literal("midnight").executes_world(time_set))
+                    .then(
+                        argument("time", CommandArgument::Time { min: 0 }).executes_world(time_set),
+                    ),
             )
-            .then(
-                literal("add").then(
-                    argument("time", CommandArgument::Time { min: i32::MIN }).executes(time_add),
-                ),
-            )
+            .then(literal("add").then(
+                argument("time", CommandArgument::Time { min: i32::MIN }).executes_world(time_add),
+            ))
             .then(
                 literal("query")
                     .then(literal("daytime").executes(time_query))
@@ -127,8 +130,8 @@ pub(super) fn register(commands: &mut Dispatcher) {
 
     let weather_branch = |name: &'static str| {
         literal(name)
-            .executes(weather)
-            .then(argument("duration", CommandArgument::Time { min: 1 }).executes(weather))
+            .executes_world(weather)
+            .then(argument("duration", CommandArgument::Time { min: 1 }).executes_world(weather))
     };
     commands.register(
         literal("weather")
@@ -150,7 +153,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
         gamerule_root = gamerule_root.then(
             literal(rule.name)
                 .executes(gamerule_query)
-                .then(argument("value", value_arg).executes(gamerule_set)),
+                .then(argument("value", value_arg).executes_world(gamerule_set)),
         );
     }
     commands.register(gamerule_root);
@@ -167,19 +170,15 @@ fn sender_block_pos(game: &Game, source: usize) -> BlockPos {
 
 pub(super) fn resolve_block_pos(
     game: &Game,
-    source: usize,
+    source: impl Into<Sender>,
     context: &Context<'_>,
     name: &str,
 ) -> Option<BlockPos> {
     let Some(Argument::Position(coords)) = context.get(name) else {
         return None;
     };
-    let player = &game.players[source];
-    Some(coords.block_pos(
-        context.origin.unwrap_or(player.position),
-        player.yaw,
-        player.pitch,
-    ))
+    let (pos, yaw, pitch) = source.into().location(game, context);
+    Some(coords.block_pos(pos, yaw, pitch))
 }
 
 fn check_pos_loaded(game: &Game, pos: BlockPos) -> Result<(), CommandError> {
@@ -224,7 +223,7 @@ fn box_volume(min: BlockPos, max: BlockPos) -> i64 {
     dx.saturating_mul(dy).saturating_mul(dz)
 }
 
-fn setblock(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn setblock(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let pos = resolve_block_pos(game, source, context, "pos").expect("pos argument");
     let Some(&Argument::BlockState(state, ref nbt)) = context.get("block") else {
         unreachable!()
@@ -274,7 +273,7 @@ fn setblock(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(),
     Ok(())
 }
 
-fn fill(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn fill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let from = resolve_block_pos(game, source, context, "from").expect("from argument");
     let to = resolve_block_pos(game, source, context, "to").expect("to argument");
     let Some(&Argument::BlockState(block_state, _)) = context.get("block") else {
@@ -361,7 +360,11 @@ fn fill(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
     Ok(())
 }
 
-fn clone_blocks(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn clone_blocks(
+    game: &mut Game,
+    source: Sender,
+    context: &Context<'_>,
+) -> Result<(), CommandError> {
     let begin = resolve_block_pos(game, source, context, "begin").expect("begin argument");
     let end = resolve_block_pos(game, source, context, "end").expect("end argument");
     let dest =
@@ -585,7 +588,7 @@ fn spawnpoint(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(
     Ok(())
 }
 
-fn time_set(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn time_set(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let ticks = if let Some(&Argument::Int(ticks)) = context.get("time") {
         i64::from(ticks)
     } else if context.has_literal("day") {
@@ -609,7 +612,7 @@ fn time_set(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(),
     Ok(())
 }
 
-fn time_add(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn time_add(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let Some(&Argument::Int(delta)) = context.get("time") else {
         unreachable!()
     };
@@ -652,7 +655,7 @@ fn time_query(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(
     Ok(())
 }
 
-fn weather(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn weather(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let explicit = match context.get("duration") {
         Some(&Argument::Int(ticks)) => Some(ticks),
         _ => None,
@@ -703,7 +706,11 @@ fn gamerule_query(
     Ok(())
 }
 
-fn gamerule_set(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn gamerule_set(
+    game: &mut Game,
+    source: Sender,
+    context: &Context<'_>,
+) -> Result<(), CommandError> {
     let rule = matched_rule(context);
     let value = match context.get("value") {
         Some(&Argument::Bool(v)) => RuleValue::Bool(v),

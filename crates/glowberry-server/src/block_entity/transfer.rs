@@ -62,7 +62,8 @@ impl HopperContents {
 /// A block with no inventory can still consume an item offered to a face
 /// or provide one to a hopper below. The callback commits the transfer.
 pub type PushOne = fn(&mut BlockWorld<'_>, BlockPos, Direction, &ItemStack) -> bool;
-pub type PullBelow = fn(&mut BlockWorld<'_>, BlockPos, Container) -> bool;
+pub type PullBelow =
+    fn(&mut BlockWorld<'_>, BlockPos, &mut dyn FnMut(&mut World, &ItemStack) -> bool) -> bool;
 
 /// Hooks for a block registered through `Rules::register_container`.
 /// The slot slice gives the order in which a machine sees that face.

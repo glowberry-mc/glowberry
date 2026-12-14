@@ -13,7 +13,7 @@ const CURRENT: Format = (DATA_PACK_VERSION.0 as i32, DATA_PACK_VERSION.1 as i32)
 /// that reaches it must still carry the fields those versions read.
 const LAST_LEGACY_FORMAT: i32 = 81;
 
-/// The only feature flag a Glowberry world has.
+/// The base feature flag.
 pub const VANILLA_FLAG: &str = "vanilla";
 
 /// Feature flags live in the minecraft namespace, which may be implicit.

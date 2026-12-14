@@ -726,6 +726,7 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
         // Keep container effects in order relative to block writes and events.
         let kind = if (case.starts_with("lectern_") && matches!(kind, "s" | "l" | "p"))
             || ((case.starts_with("shulker_")
+                || case.starts_with("cart_")
                 || case.starts_with("brew_")
                 || case.starts_with("interact_")
                 || matches!(case, "trapped_viewers" | "crafter_slots" | "honey"))

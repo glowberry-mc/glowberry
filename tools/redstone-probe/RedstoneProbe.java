@@ -279,6 +279,11 @@ public final class RedstoneProbe {
                 var leftover = new ArrayList<Entity>();
                 for (Entity entity : world.getAllEntities()) if (entity != null) leftover.add(entity);
                 leftover.forEach(Entity::discard);
+                // Discarding a container cart can release its inventory.
+                if (layout.name().startsWith("cart_")) {
+                    world.getEntities((Entity)null, new net.minecraft.world.phys.AABB(2400, 0, 0, 2416, 320, 16),
+                        e -> e instanceof ItemEntity).forEach(Entity::discard);
+                }
             }
         }
         server.close();
@@ -510,6 +515,20 @@ public final class RedstoneProbe {
                 case FallingBlockEntity falling -> " state=" + Block.getId(falling.getBlockState());
                 default -> "";
             };
+            if (layout.name().startsWith("cart_")) {
+                var saved = net.minecraft.world.level.storage.TagValueOutput.createWithContext(
+                    net.minecraft.util.ProblemReporter.DISCARDING, world.registryAccess());
+                entity.saveWithoutId(saved);
+                var nbt = saved.buildResult();
+                if (nbt.contains("fuse")) extra += " fuse=" + nbt.getIntOr("fuse", -1);
+                if (nbt.contains("Enabled")) extra += " enabled=" + nbt.getBooleanOr("Enabled", false);
+                if (entity instanceof net.minecraft.world.Container storage) {
+                    for (int slot = 0; slot < storage.getContainerSize(); slot++) {
+                        var item = storage.getItem(slot);
+                        if (!item.isEmpty()) extra += " " + slot + ":" + item.getItem() + "x" + item.getCount();
+                    }
+                }
+            }
             lines.add("n " + BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).getPath() + " "
                 + entity.getX() + " " + (entity.getY() - layout.y()) + " " + entity.getZ() + extra);
         }

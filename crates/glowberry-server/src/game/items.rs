@@ -232,6 +232,9 @@ impl Game {
                                 .into_iter()
                                 .collect()
                         }
+                        crate::entity::CARTS => super::carts::pairing(entities.cart(slot))
+                            .into_iter()
+                            .collect(),
                         TNT => super::tnt::pairing(entities.tnt(slot))
                             .into_iter()
                             .collect(),
@@ -254,7 +257,7 @@ impl Game {
                     for packet in packets {
                         player.send_bytes(packet.clone());
                     }
-                    if slot.is_mob() {
+                    if crate::entity::riding::Vehicle::of(slot).is_some() {
                         super::leads::pair_links(entities, player, id);
                     }
                 }
@@ -268,6 +271,7 @@ impl Game {
                 ORBS => {}
                 ARROWS => self.sync_arrow(slot, has_viewers),
                 FALLING_BLOCKS => self.sync_falling_block(slot, has_viewers),
+                crate::entity::CARTS => self.sync_cart(slot, has_viewers),
                 TNT => self.sync_tnt(slot, has_viewers),
                 FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
                     self.sync_fireball(slot, has_viewers)
@@ -356,6 +360,11 @@ fn visible(entities: &Entities, slot: Slot, player: &super::Player) -> bool {
         ARROWS => super::projectiles::visible(entities.arrow(slot), player, range),
         FALLING_BLOCKS => {
             super::falling_blocks::visible(entities.falling_block(slot), player, range)
+        }
+        crate::entity::CARTS => {
+            !entities.removed(slot)
+                && (x - player.position[0]).abs() <= range.min(80.)
+                && (z - player.position[2]).abs() <= range.min(80.)
         }
         TNT => super::tnt::visible(entities.tnt(slot), player, range),
         FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {

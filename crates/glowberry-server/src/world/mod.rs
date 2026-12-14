@@ -196,6 +196,7 @@ pub struct TimeWeatherStep {
 /// time, so this travels with the dimension it is in (see
 /// [`World::hand_over`]) and the other dimensions go without.
 struct LevelState {
+    improved_carts: bool,
     level: LevelData,
     /// The data packs found for this world, beyond the baked one.
     packs: crate::packs::Packs,
@@ -530,6 +531,7 @@ impl World {
             mobs.clone(),
         );
         let state = LevelState {
+            improved_carts: crate::packs::improved_carts(&level),
             seed,
             spawn,
             flat,
@@ -582,6 +584,7 @@ impl World {
         let clocks = WorldClocks::new(WORLD_VERSION);
         let weather = WeatherData::new(WORLD_VERSION);
         let state = LevelState {
+            improved_carts: false,
             seed,
             spawn,
             flat: false,
@@ -795,6 +798,17 @@ impl World {
         let clocks = &mut self.state_mut().clocks;
         let next = clocks.overworld_ticks().saturating_add(delta).max(0);
         clocks.set_overworld_ticks(next);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_cart_experiment(&mut self, enabled: bool) {
+        self.state_mut().improved_carts = enabled;
+    }
+
+    pub fn cart_speed_limit(&self) -> Option<f64> {
+        self.state()
+            .improved_carts
+            .then(|| f64::from(self.game_rules().get_int("minecraft:max_minecart_speed", 8)) / 20.)
     }
 
     pub fn game_rules(&self) -> &GameRules {

@@ -420,6 +420,7 @@ impl World {
         let thunder_level = if weather.thundering { 1.0 } else { 0.0 };
         self.time = level.time();
         self.state = Some(Box::new(LevelState {
+            improved_carts: crate::packs::improved_carts(&level),
             seed,
             spawn,
             flat: self.overworld.is_none(),

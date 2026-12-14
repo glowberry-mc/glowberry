@@ -473,7 +473,7 @@ fn colliders(terrain: &dyn Terrain, area: &Aabb) -> SmallVec<[Aabb; 8]> {
 }
 
 /// How far `moving` can go along `axis` before hitting one of `boxes`.
-fn clip(boxes: &[Aabb], moving: &Aabb, axis: usize, mut distance: f64) -> f64 {
+pub(super) fn clip(boxes: &[Aabb], moving: &Aabb, axis: usize, mut distance: f64) -> f64 {
     let others = [(axis + 1) % 3, (axis + 2) % 3];
     for b in boxes {
         let overlaps = others

@@ -6,12 +6,13 @@ pub(super) fn register(commands: &mut Dispatcher) {
         Builder::literal("summon").requires(2).then(
             Builder::argument("entity", CommandArgument::Resource("minecraft:entity_type"))
                 .suggests(suggest_types)
-                .executes(summon)
+                .executes_world(summon)
                 .then(
                     Builder::argument("pos", CommandArgument::Vec3 { auto_center: true })
-                        .executes(summon)
+                        .executes_world(summon)
                         .then(
-                            Builder::argument("nbt", CommandArgument::NbtCompound).executes(summon),
+                            Builder::argument("nbt", CommandArgument::NbtCompound)
+                                .executes_world(summon),
                         ),
                 ),
         ),
@@ -34,7 +35,7 @@ fn suggest_types(game: &Game, _: usize, prefix: &str) -> Vec<Suggestion> {
         .collect()
 }
 
-fn summon(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn summon(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let Some(Argument::String(kind)) = context.get("entity") else {
         unreachable!("summon needs an entity type");
     };
@@ -44,14 +45,10 @@ fn summon(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), C
             .summonable_name(kind)
             .ok_or_else(|| CommandError::new("commands.summon.failed"))?,
     };
-    let player = &game.players[source];
+    let (origin, yaw, pitch) = source.location(game, context);
     let pos = match context.get("pos") {
-        Some(Argument::Position(coords)) => coords.position(
-            context.origin.unwrap_or(player.position),
-            player.yaw,
-            player.pitch,
-        ),
-        _ => context.origin.unwrap_or(player.position),
+        Some(Argument::Position(coords)) => coords.position(origin, yaw, pitch),
+        _ => origin,
     };
     const LIMITS: [f64; 3] = [30_000_000.0, 20_000_000.0, 30_000_000.0];
     if pos
@@ -61,10 +58,15 @@ fn summon(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), C
     {
         return Err(CommandError::new("commands.summon.invalidPosition"));
     }
-    let nbt = match context.get("nbt") {
+    let mut nbt = match context.get("nbt") {
         Some(Argument::NbtCompound(nbt)) => nbt.clone(),
         _ => Default::default(),
     };
+    // The level-two summon command is itself the authorisation. The probe
+    // checks that supplying an explicit false does not override that source.
+    if kind == crate::entity::cart::Kind::Command.name() {
+        nbt.insert("allow_op_features", true);
+    }
     let name = if kind == LIGHTNING {
         game.strike(pos, nbt.bool("visual").unwrap_or(false), None);
         Text::translate("entity.minecraft.lightning_bolt", [])

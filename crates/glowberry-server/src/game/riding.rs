@@ -308,7 +308,9 @@ impl Game {
             return None;
         }
         let id = self.entities.links.riders(mount.id).next()?;
-        let Vehicle::Mob(child) = Vehicle::of(self.entities.by_id(id)?)?;
+        let Vehicle::Mob(child) = Vehicle::of(self.entities.by_id(id)?)? else {
+            return None;
+        };
         let rider = self.entities.mob(child);
         if rider.ty.hostile.is_none() || rider.goal_target == 0 {
             return None;
@@ -395,7 +397,9 @@ impl Game {
         let Some(vehicle) = self.vehicle(index) else {
             return;
         };
-        let Vehicle::Mob(slot) = vehicle;
+        let Vehicle::Mob(slot) = vehicle else {
+            return;
+        };
         let player = &self.players[index];
         let mob = self.entities.mob(slot);
         if player.awaiting_teleport.is_some() || !controls(player, mob) {
@@ -486,7 +490,7 @@ impl Game {
         self.update_view_centre(index);
     }
 
-    fn send_seats(&self, vehicle: i32) {
+    pub(super) fn send_seats(&self, vehicle: i32) {
         let passengers: SmallVec<[_; 2]> = self.entities.links.riders(vehicle).collect();
         self.broadcast_entity(
             vehicle,
@@ -515,6 +519,16 @@ impl Game {
         };
         let p = &self.players[index];
         let at = match vehicle {
+            Vehicle::Cart(slot) => {
+                let cart = self.entities.cart(slot);
+                let [x, y, z] = cart.pos;
+                around(
+                    &self.world,
+                    block_at(cart.pos),
+                    cart.rotation[0] + 90.,
+                    [x, y + 0.7, z],
+                )
+            }
             Vehicle::Mob(slot) => dismount_position(&self.world, self.entities.mob(slot), p.yaw),
         };
         let angles = [p.yaw, p.pitch];
@@ -570,7 +584,11 @@ fn dismount_position(world: &dyn physics::Terrain, mob: &Mob, yaw: f32) -> [f64;
         }
         return fallback;
     }
-    let [dx, dz] = match ((mob.yaw / 90. + 0.5).floor() as i32).rem_euclid(4) {
+    around(world, base, mob.yaw, fallback)
+}
+
+fn around(world: &dyn physics::Terrain, base: BlockPos, yaw: f32, fallback: [f64; 3]) -> [f64; 3] {
+    let [dx, dz] = match ((yaw / 90. + 0.5).floor() as i32).rem_euclid(4) {
         0 => [0, 1],
         1 => [-1, 0],
         2 => [0, -1],
