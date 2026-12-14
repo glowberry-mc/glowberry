@@ -11,6 +11,7 @@ use azalea::{
     protocol::packets::game::{
         ClientboundGamePacket as Packet,
         s_interact::{InteractionHand, ServerboundInteract},
+        s_move_vehicle::ServerboundMoveVehicle,
         s_player_input::ServerboundPlayerInput,
         s_use_item::ServerboundUseItem,
         s_use_item_on::{BlockHit, ServerboundUseItemOn},
@@ -68,11 +69,13 @@ fn interact(bot: &Client, mob: &EntityRef) -> eyre::Result<()> {
 async fn ride(bot: &Client) -> eyre::Result<()> {
     wait_for_spawn(bot).await?;
     bot.write_command_packet("gamerule spawn_mobs false");
-    bot.write_command_packet("tp @s 8.5 -60 1.5 0 0");
+    bot.write_command_packet("gamerule natural_health_regeneration false");
+    bot.write_command_packet("fill 7 -51 0 9 -51 12 stone");
+    bot.write_command_packet("tp @s 8.5 -50 1.5 0 0");
     bot.write_command_packet("give @s saddle");
     bot.write_command_packet("give @s carrot_on_a_stick");
     bot.write_command_packet("give @s lead");
-    let pig = summoned::<Pig>(bot, "summon pig 8.5 -60 3.5 {NoAI:1b}").await?;
+    let pig = summoned::<Pig>(bot, "summon pig 8.5 -50 3.5 {NoAI:1b}").await?;
     let saddle = select(bot, "minecraft:saddle").await?;
     interact(bot, &pig)?;
     wait_for(bot, "pig did not take the saddle", || {
@@ -100,6 +103,22 @@ async fn ride(bot: &Client) -> eyre::Result<()> {
             && pig.position()?.z > 5.5)
     })
     .await?;
+    // Take over from server steering and report the drop off the platform.
+    for y in [-50., -52., -55., -58., -60.] {
+        bot.write_packet(ServerboundMoveVehicle {
+            pos: Vec3::new(8.5, y, 14.5),
+            look_direction: Default::default(),
+            on_ground: y == -60.,
+        });
+        bot.wait_ticks(2).await;
+    }
+    wait_for(
+        bot,
+        "the ten block fall should hurt both pig and rider",
+        || Ok(pig.health()? == 3. && bot.health()? == 13.),
+    )
+    .await?;
+    println!("Reported a ten block fall, leaving the pig on 3 health and the rider on 13");
     bot.write_packet(ServerboundPlayerInput {
         shift: true,
         ..Default::default()

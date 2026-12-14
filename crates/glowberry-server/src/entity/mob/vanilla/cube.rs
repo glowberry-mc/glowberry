@@ -57,6 +57,10 @@ const MAGMA_HOP: Hop = Hop {
 };
 
 pub(super) const SLIME: MobType = MobType {
+    riding: &Riding {
+        height: |mob| mob.dimensions()[1] - 0.015625,
+        ..Riding::DEFAULT
+    },
     translation: "entity.minecraft.slime",
     // Size 1 defaults. The scaled attributes are derived from the size byte.
     max_health: 1.0,
@@ -142,6 +146,7 @@ pub(super) const SLIME: MobType = MobType {
 };
 
 pub(super) const MAGMA_CUBE: MobType = MobType {
+    riding: &Riding::DEFAULT,
     translation: "entity.minecraft.magma_cube",
     hostile: Some(Hostile {
         armour: 3.0,

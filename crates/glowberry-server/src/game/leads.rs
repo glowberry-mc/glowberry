@@ -16,19 +16,9 @@ fn centre(pos: BlockPos) -> [f64; 3] {
     [pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5)
 }
 
-pub(super) fn leashable(mob: &Mob) -> bool {
-    matches!(
-        mob.type_id.name(),
-        "minecraft:pig"
-            | "minecraft:cow"
-            | "minecraft:mooshroom"
-            | "minecraft:chicken"
-            | "minecraft:sheep"
-            | "minecraft:strider"
-            | "minecraft:hoglin"
-            | "minecraft:zoglin"
-            | "minecraft:skeleton_horse"
-    )
+fn knot_position(pos: BlockPos) -> [f64; 3] {
+    let [x, y, z] = centre(pos);
+    [x, y - 0.125, z]
 }
 
 fn squared(delta: [f64; 3]) -> f64 {
@@ -39,9 +29,9 @@ fn between(from: [f64; 3], to: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|i| to[i] - from[i])
 }
 
-pub(super) fn within_reach(mut delta: [f64; 3], height_difference: f64) -> bool {
+pub(super) fn within_reach(mut delta: [f64; 3], height_difference: f64, snap: f64) -> bool {
     delta[1] += height_difference * 0.5;
-    squared(delta) <= 144.
+    squared(delta) <= snap * snap
 }
 
 pub(super) fn pull(mob: &mut Mob, mut delta: [f64; 3], holder_height: f64) {
@@ -52,8 +42,11 @@ pub(super) fn pull(mob: &mut Mob, mut delta: [f64; 3], holder_height: f64) {
     delta[1] += (holder_height - height) * 0.5;
     delta[2] -= width * 0.5 * cos;
     let distance = squared(delta).sqrt();
-    if distance > 6. {
-        let tension = (distance - 6.) * 0.24 / distance;
+    let Some(leash) = mob.ty.riding.leash else {
+        return;
+    };
+    if distance > leash.elastic {
+        let tension = (distance - leash.elastic) * 0.24 / distance;
         delta[1] *= 0.25;
         for (velocity, axis) in mob.vel.iter_mut().zip(delta) {
             *velocity += axis * tension;
@@ -81,18 +74,12 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         let id = mob.id;
         mob.flags.set_leashed(true);
-        if let Some(link) = self.entities.links.leads.iter_mut().find(|l| l.mob == id) {
-            link.holder = holder;
-            link.target = target;
-            link.unresolved_ticks = 0;
-        } else {
-            self.entities.links.leads.push(Lead {
-                mob: id,
-                holder,
-                unresolved_ticks: 0,
-                target,
-            });
-        }
+        self.entities.links.set_lead(Lead {
+            mob: id,
+            holder,
+            unresolved_ticks: 0,
+            target,
+        });
         self.send_link(id, holder);
     }
 
@@ -142,16 +129,12 @@ impl Game {
         };
         let creative = p.game_mode == GameMode::Creative;
         let id = p.entity_id;
-        if let Some(i) = self
-            .entities
-            .links
-            .leads
-            .iter()
-            .position(|l| l.mob == mob.id)
-        {
+        let pos = mob.pos;
+        if let Some(i) = self.entities.links.lead(mob.id) {
             let shears = held.item().name() == "minecraft:shears";
             if self.entities.links.leads[i].holder == id || shears {
                 self.detach(i, !creative);
+                self.entity_sound("minecraft:item.lead.untied", pos, 1., 1.);
                 if shears {
                     self.damage_held_item(index, hand == Hand::Off, 1);
                 }
@@ -159,10 +142,14 @@ impl Game {
             }
             return false;
         }
-        if held.item().name() != "minecraft:lead" || !leashable(mob) || mob.vehicle != 0 {
+        if held.item().name() != "minecraft:lead"
+            || mob.ty.riding.leash.is_none()
+            || mob.vehicle != 0
+        {
             return false;
         }
         self.attach(slot, id, LeadTarget::Entity(p.uuid));
+        self.entity_sound("minecraft:item.lead.tied", pos, 1., 1.);
         if !creative {
             self.players[index].inventory.consume(hand == Hand::Off, 1);
         }
@@ -181,7 +168,8 @@ impl Game {
             let link = self.entities.links.leads[i];
             if link.holder == id
                 && let Some(slot) = self.entities.by_id(link.mob)
-                && squared(between(self.entities.mob(slot).pos, centre(pos))) <= 144.
+                && let Some(leash) = self.entities.mob(slot).ty.riding.leash
+                && squared(between(self.entities.mob(slot).pos, centre(pos))) <= leash.snap.powi(2)
             {
                 let knot = self.knot(pos);
                 self.attach(slot, knot, LeadTarget::Fence(pos));
@@ -189,7 +177,7 @@ impl Game {
             }
         }
         if tied {
-            self.entity_sound("minecraft:entity.leash_knot.place", centre(pos), 1., 1.);
+            self.entity_sound("minecraft:item.lead.tied", knot_position(pos), 1., 1.);
         }
         tied
     }
@@ -221,6 +209,14 @@ impl Game {
         if !cut && self.tie_fence(index, pos) {
             return true;
         }
+        // Punching removes the knot now. Its animals lose their leads on
+        // the next leash tick, with a single sound for the whole group.
+        if attack && !creative {
+            self.entities.links.knots.retain(|k| k.id != id);
+            self.untrack_entities(&[id]);
+            self.entity_sound("minecraft:item.lead.untied", knot_position(pos), 1., 1.);
+            return true;
+        }
         let mut changed = false;
         for i in (0..self.entities.links.leads.len()).rev() {
             let link = self.entities.links.leads[i];
@@ -234,8 +230,16 @@ impl Game {
             }
             changed = true;
         }
-        if changed && cut && !attack {
-            self.damage_held_item(index, false, 1);
+        if changed {
+            let sound = if cut {
+                "minecraft:item.lead.untied"
+            } else {
+                "minecraft:item.lead.tied"
+            };
+            self.entity_sound(sound, knot_position(pos), 1., 1.);
+            if cut && !attack {
+                self.damage_held_item(index, false, 1);
+            }
         }
         true
     }
@@ -252,7 +256,7 @@ impl Game {
             .knots
             .iter()
             .find(|k| k.id == id)
-            .map(|k| centre(k.pos))
+            .map(|k| knot_position(k.pos))
     }
 
     pub(super) fn tick_leads(&mut self) {
@@ -268,6 +272,17 @@ impl Game {
             }
             let holder = match link.target {
                 LeadTarget::Fence(pos) => {
+                    if link.holder != 0
+                        && !self
+                            .entities
+                            .links
+                            .knots
+                            .iter()
+                            .any(|k| k.id == link.holder)
+                    {
+                        self.detach(i, true);
+                        continue;
+                    }
                     if !self.world.has_entity_chunk(ChunkPos::of_block(pos)) {
                         continue;
                     }
@@ -323,9 +338,13 @@ impl Game {
             };
             let mob = self.entities.mob_mut(slot);
             let delta = between(mob.pos, pos);
-            if !within_reach(delta, height - mob.dimensions()[1]) {
+            let Some(leash) = mob.ty.riding.leash else {
+                continue;
+            };
+            if !within_reach(delta, height - mob.dimensions()[1], leash.snap) {
+                self.entity_sound("minecraft:item.lead.break", pos, 1., 1.);
                 self.detach(i, true);
-            } else if squared(delta) > 25. {
+            } else if squared(delta) > (leash.elastic - 1.).powi(2) {
                 pull(mob, delta, height);
             }
         }
@@ -339,12 +358,6 @@ impl Game {
                 .any(|l| l.holder == knot.id)
             {
                 let knot = self.entities.links.knots.swap_remove(i);
-                self.entity_sound(
-                    "minecraft:entity.leash_knot.break",
-                    centre(knot.pos),
-                    1.,
-                    1.,
-                );
                 self.untrack_entities(&[knot.id]);
             }
         }
@@ -355,9 +368,9 @@ impl Game {
         if !mob.flags.leashed() || mob.no_ai {
             return None;
         }
-        let link = self.entities.links.leads.iter().find(|l| l.mob == mob.id)?;
+        let link = self.entities.links.leads[self.entities.links.lead(mob.id)?];
         let feet = self.holder_position(link.holder)?;
-        let pursuit = if squared(between(mob.pos, feet)) > 36. {
+        let pursuit = if squared(between(mob.pos, feet)) > mob.ty.riding.leash?.elastic.powi(2) {
             Pursuit::Hold
         } else {
             Pursuit::Visit {
@@ -388,7 +401,7 @@ impl Game {
                             kind: i32::from(
                                 EntityTypeId::from_name("minecraft:leash_knot").unwrap().0,
                             ),
-                            position: centre(knot.pos),
+                            position: knot_position(knot.pos),
                             yaw: 0.,
                             pitch: 0.,
                             head_yaw: 0.,
@@ -429,7 +442,8 @@ pub(super) fn pair_links(entities: &Entities, p: &Player, id: i32) {
             });
         }
     }
-    for vehicle in [Some(id), entities.links.vehicle(id)].into_iter().flatten() {
+    let parent = entities.by_id(id).and_then(|slot| entities.parent(slot));
+    for vehicle in [Some(id), parent].into_iter().flatten() {
         if !p.tracking.contains(&vehicle) {
             continue;
         }

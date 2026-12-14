@@ -3,7 +3,7 @@
 use super::{
     Entities, Slot,
     mob::Mob,
-    saved::{MobTree, StoredEntity, read_uuid, uuid_words},
+    saved::{EntityTree, StoredEntity, read_uuid, uuid_words},
 };
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
@@ -68,10 +68,25 @@ pub struct Knot {
 }
 
 impl Links {
+    fn seats_of(&self, vehicle: i32) -> std::ops::Range<usize> {
+        let first = self.seats.partition_point(|&(id, _)| id < vehicle);
+        let count = self.seats[first..].partition_point(|&(id, _)| id == vehicle);
+        first..first + count
+    }
+
     pub fn riders(&self, vehicle: i32) -> impl Iterator<Item = i32> + '_ {
-        self.seats
-            .iter()
-            .filter_map(move |&(parent, id)| (parent == vehicle).then_some(id))
+        self.seats[self.seats_of(vehicle)].iter().map(|&(_, id)| id)
+    }
+
+    pub fn lead(&self, mob: i32) -> Option<usize> {
+        self.leads.binary_search_by_key(&mob, |link| link.mob).ok()
+    }
+
+    pub fn set_lead(&mut self, lead: Lead) {
+        match self.leads.binary_search_by_key(&lead.mob, |link| link.mob) {
+            Ok(i) => self.leads[i] = lead,
+            Err(i) => self.leads.insert(i, lead),
+        }
     }
 
     pub fn vehicle(&self, rider: i32) -> Option<i32> {
@@ -82,7 +97,9 @@ impl Links {
 
     pub fn board(&mut self, vehicle: i32, rider: i32) {
         debug_assert!(self.vehicle(rider).is_none());
-        self.seats.push((vehicle, rider));
+        // Insert at the end of this vehicle's range to preserve seat order.
+        let end = self.seats.partition_point(|&(id, _)| id <= vehicle);
+        self.seats.insert(end, (vehicle, rider));
     }
 
     pub fn leave(&mut self, rider: i32) -> Option<i32> {
@@ -91,81 +108,171 @@ impl Links {
     }
 }
 
+/// Only pools that implement the seat and movement rules can be vehicles.
+/// Keep the kind with the slot so callers cannot index the wrong pool.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Vehicle {
+    Mob(Slot),
+}
+
+impl Vehicle {
+    pub fn of(slot: Slot) -> Option<Self> {
+        slot.is_mob().then_some(Self::Mob(slot))
+    }
+
+    pub fn slot(self) -> Slot {
+        match self {
+            Self::Mob(slot) => slot,
+        }
+    }
+
+    pub fn alive(self, entities: &Entities) -> bool {
+        match self {
+            Self::Mob(slot) => entities.mob(slot).health > 0. && !entities.removed(slot),
+        }
+    }
+
+    pub fn seat(self, entities: &Entities, rider: Option<Slot>) -> [f64; 3] {
+        let offset = rider.map_or(0.6, |slot| {
+            match Self::of(slot).expect("supported passenger") {
+                Self::Mob(slot) => {
+                    let mob = entities.mob(slot);
+                    (mob.ty.riding.rider_offset)(mob)
+                }
+            }
+        });
+        match self {
+            Self::Mob(slot) => seat(entities.mob(slot), offset),
+        }
+    }
+}
+
 impl Entities {
-    pub fn mount_mob(&mut self, mount: Slot, rider: Slot) {
-        let vehicle = self.mob(mount).id;
-        let pos = seat(self.mob(mount), Some(self.mob(rider)));
-        let before = self.mob(rider).pos;
-        self.links.board(vehicle, self.mob(rider).id);
-        let mob = self.mob_mut(rider);
-        mob.vehicle = vehicle;
-        mob.pos = pos;
-        mob.sync.base = pos;
-        mob.vel = [0.; 3];
-        mob.fall = 0.;
+    pub fn parent(&self, slot: Slot) -> Option<i32> {
+        let id = match Vehicle::of(slot)? {
+            Vehicle::Mob(slot) => self.mob(slot).vehicle,
+        };
+        (id != 0).then_some(id)
+    }
+
+    pub fn set_parent(&mut self, slot: Slot, id: i32) {
+        match Vehicle::of(slot).expect("supported passenger") {
+            Vehicle::Mob(slot) => self.mob_mut(slot).vehicle = id,
+        }
+    }
+
+    pub fn mount(&mut self, mount: Slot, rider: Slot) {
+        let id = self.identity(mount).0;
+        self.links.board(id, self.identity(rider).0);
+        self.set_parent(rider, id);
+        self.position_rider(Vehicle::of(mount).expect("supported mount"), rider, true);
+    }
+
+    pub fn position_rider(&mut self, vehicle: Vehicle, rider: Slot, initial: bool) {
+        let pos = vehicle.seat(self, Some(rider));
+        let before = self.identity(rider).2;
+        match Vehicle::of(rider).expect("supported passenger") {
+            Vehicle::Mob(slot) => {
+                let mob = self.mob_mut(slot);
+                mob.pos = pos;
+                if initial {
+                    mob.sync.base = pos;
+                }
+                mob.vel = [0.; 3];
+                mob.fall = 0.;
+            }
+        }
         self.refile(rider, before);
     }
 
+    // A passenger counts again as soon as the vehicle goes, even before
+    // the sweep has removed its link. A strider can keep its rider alive.
+    pub fn excluded_from_spawn_caps(&self, slot: Slot) -> bool {
+        self.mob(slot).excluded_from_spawn_caps()
+            || self
+                .parent(slot)
+                .and_then(|id| self.by_id(id))
+                .and_then(Vehicle::of)
+                .is_some_and(|parent| parent.alive(self))
+    }
+
     pub fn root(&self, mut slot: Slot) -> Slot {
-        while slot.is_mob() && self.mob(slot).vehicle != 0 {
-            let Some(parent) = self.by_id(self.mob(slot).vehicle) else {
-                break;
-            };
-            if self.mob(parent).health <= 0. {
+        while let Some(parent) = self
+            .parent(slot)
+            .and_then(|id| self.by_id(id))
+            .and_then(Vehicle::of)
+        {
+            if !parent.alive(self) {
                 break;
             }
-            slot = parent;
+            slot = parent.slot();
         }
         slot
     }
 
-    fn snapshot_tree(&mut self, slot: Slot) -> MobTree {
-        let mut mob = self.mob_mut(slot).save_snapshot();
-        if mob.flags.leashed()
-            && let Some(lead) = self.links.leads.iter().find(|link| link.mob == mob.id)
-        {
-            Arc::make_mut(mob.extra.get_or_insert_with(Default::default))
-                .insert("leash", lead.target.saved());
-        }
-        let mut passengers = Vec::new();
-        for i in 0..self.links.seats.len() {
-            let (parent, child) = self.links.seats[i];
-            // A player is saved with their own file, never in a mob chunk.
-            if parent == mob.id
-                && let Some(slot) = self.by_id(child)
-                && self.mob(slot).health > 0.
-            {
-                passengers.push(self.snapshot_tree(slot));
-            }
-        }
-        MobTree { mob, passengers }
+    pub fn player_count(&self, slot: Slot) -> usize {
+        self.links
+            .riders(self.identity(slot).0)
+            .map(|child| self.by_id(child).map_or(1, |s| self.player_count(s)))
+            .sum()
     }
 
-    pub(super) fn snapshot_mob(&mut self, slot: Slot) -> Option<StoredEntity> {
-        if self.mob(slot).health <= 0. || self.root(slot) != slot {
+    pub fn snapshot_tree(&mut self, slot: Slot) -> Option<EntityTree> {
+        let entity = self.snapshot_single(slot)?;
+        let id = self.identity(slot).0;
+        let mut passengers = Vec::new();
+        for i in self.links.seats_of(id) {
+            // Player ids are absent from the pools and have their own files.
+            if let Some(child) = self.by_id(self.links.seats[i].1)
+                && let Some(tree) = self.snapshot_tree(child)
+            {
+                passengers.push(tree);
+            }
+        }
+        Some(EntityTree { entity, passengers })
+    }
+
+    pub fn snapshot(&mut self, slot: Slot) -> Option<StoredEntity> {
+        if self.root(slot) != slot {
             return None;
         }
-        let tree = self.snapshot_tree(slot);
+        if Vehicle::of(slot).is_none() {
+            return self.snapshot_single(slot);
+        }
+        let tree = self.snapshot_tree(slot)?;
         Some(if tree.passengers.is_empty() {
-            StoredEntity::Mob(tree.mob)
+            tree.entity
         } else {
             StoredEntity::Tree(Box::new(tree))
         })
     }
 
+    pub(super) fn snapshot_mob(&mut self, slot: Slot) -> Option<StoredEntity> {
+        if self.mob(slot).health <= 0. || self.removed(slot) {
+            return None;
+        }
+        let mut mob = self.mob_mut(slot).save_snapshot();
+        if mob.flags.leashed()
+            && let Some(i) = self.links.lead(mob.id)
+        {
+            Arc::make_mut(mob.extra.get_or_insert_with(Default::default))
+                .insert("leash", self.links.leads[i].target.saved());
+        }
+        Some(StoredEntity::Mob(mob))
+    }
+
     pub(super) fn prune_links(&mut self, gone: &[i32]) {
-        self.links.seats.retain(|&(parent, rider)| {
-            if gone.contains(&parent) {
-                if let Some(&slot) = self.by_id.get(&rider) {
-                    self.mobs[slot.pool() - super::FIRST_MOB]
-                        .get_mut(slot)
-                        .vehicle = 0;
-                }
-                false
-            } else {
-                !gone.contains(&rider)
+        for i in 0..self.links.seats.len() {
+            let (parent, rider) = self.links.seats[i];
+            if self.by_id(parent).is_none()
+                && let Some(slot) = self.by_id(rider)
+            {
+                self.set_parent(slot, 0);
             }
-        });
+        }
+        self.links
+            .seats
+            .retain(|&(parent, rider)| self.by_id.contains_key(&parent) && !gone.contains(&rider));
         self.links.leads.retain_mut(|lead| {
             if gone.contains(&lead.holder) {
                 lead.holder = 0;
@@ -176,47 +283,80 @@ impl Entities {
     }
 }
 
-/// Passenger attachment relative to the rider's feet. A player sits 0.6
-/// blocks below the anchor. A baby zombie sits higher than an adult.
-pub fn seat(mount: &Mob, rider: Option<&Mob>) -> [f64; 3] {
+/// Species data is shared by every instance, including those with no links.
+pub struct Riding {
+    pub height: fn(&Mob) -> f64,
+    pub back: f64,
+    pub rider_offset: fn(&Mob) -> f64,
+    pub leash: Option<Leash>,
+    pub saddle: Option<Saddle>,
+    pub jockey: Option<Jockey>,
+    pub follows_rider: bool,
+    pub despawn_when_far: Option<fn(&Mob) -> bool>,
+}
+
+impl Riding {
+    pub const DEFAULT: Self = Self {
+        height: |mob| mob.dimensions()[1],
+        back: 0.,
+        rider_offset: |_| 0.,
+        leash: None,
+        saddle: None,
+        jockey: None,
+        follows_rider: false,
+        despawn_when_far: None,
+    };
+    pub const ANIMAL: Self = Self {
+        leash: Some(Leash {
+            elastic: 6.,
+            snap: 12.,
+        }),
+        ..Self::DEFAULT
+    };
+}
+
+#[derive(Clone, Copy)]
+pub struct Leash {
+    pub elastic: f64,
+    pub snap: f64,
+}
+
+pub struct Saddle {
+    pub sound: &'static str,
+    pub steering: Steering,
+    pub exit: Exit,
+}
+
+pub enum Steering {
+    Jump,
+    Stick {
+        item: &'static str,
+        wear: u16,
+        scale: fn(&Mob) -> f32,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Exit {
+    Around,
+    Side,
+    Ahead,
+}
+
+#[derive(Clone, Copy)]
+pub enum Jockey {
+    BabyZombie,
+    Spider,
+    Strider,
+}
+
+/// The rider's feet sit below the anchor. The player's offset is 0.6.
+pub fn seat(mount: &Mob, offset: f64) -> [f64; 3] {
     let [x, y, z] = mount.pos;
-    let [_, height, _] = mount.dimensions();
-    let (up, back) = match mount.type_id.name() {
-        "minecraft:pig" => (0.86875, 0.),
-        "minecraft:cow" | "minecraft:mooshroom" => (1.36875, 0.),
-        "minecraft:chicken" => (0.7, 0.1),
-        "minecraft:spider" => (height * 0.85, 0.),
-        "minecraft:sheep" => (1.2375, 0.),
-        "minecraft:zombie" | "minecraft:frostbite" | "minecraft:piglin" => (2.0125, 0.),
-        "minecraft:zombified_piglin" => (2., 0.),
-        "minecraft:witch" => (2.2625, 0.),
-        "minecraft:ghast" => (4.0625, 0.),
-        "minecraft:enderman" => (2.80625, 0.),
-        "minecraft:slime" => (height - 0.015625, 0.),
-        "minecraft:skeleton_horse" => (1.31875, 0.),
-        "minecraft:hoglin" | "minecraft:zoglin" => (1.49375, 0.),
-        _ => (height, 0.),
-    };
-    let offset = match rider {
-        None => 0.6,
-        Some(mob) => match mob.type_id.name() {
-            "minecraft:zombie" | "minecraft:zombified_piglin" | "minecraft:frostbite"
-                if mob.age < 0 =>
-            {
-                0.1875
-            }
-            "minecraft:skeleton"
-            | "minecraft:stray"
-            | "minecraft:wither_skeleton"
-            | "minecraft:zombie"
-            | "minecraft:frostbite"
-            | "minecraft:zombified_piglin"
-            | "minecraft:piglin" => 0.7,
-            _ => 0.,
-        },
-    };
+    let rules = mount.ty.riding;
+    let up = (rules.height)(mount);
     let (sin, cos) = f64::from(mount.yaw).to_radians().sin_cos();
-    [x + back * sin, y + up - offset, z - back * cos]
+    [x + rules.back * sin, y + up - offset, z - rules.back * cos]
 }
 
 pub enum Drive {

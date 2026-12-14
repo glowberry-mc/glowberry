@@ -8,7 +8,7 @@ use glowberry_nbt::Compound;
 
 use super::{Game, Player};
 use crate::{
-    entity::{Entities, saved::StoredEntity},
+    entity::{Entities, Slot, saved::StoredEntity},
     world::{World, chunk::ChunkPos, entity_storage::EntityWrite},
 };
 
@@ -40,63 +40,60 @@ impl Game {
                     for entry in read.entries {
                         let id = self.next_entity_id;
                         self.next_entity_id += 1;
-                        match entry {
-                            StoredEntity::Item(mut item) => {
-                                item.id = id;
-                                self.entities.add_item(item);
-                                state.saved_live = true;
-                            }
-                            StoredEntity::Orb(mut orb) => {
-                                orb.id = id;
-                                self.entities.add_orb(orb);
-                                state.saved_live = true;
-                            }
-                            StoredEntity::Arrow(mut arrow) => {
-                                arrow.id = id;
-                                self.entities.add_arrow(arrow);
-                                state.saved_live = true;
-                            }
-                            StoredEntity::FallingBlock(mut entity) => {
-                                entity.id = id;
-                                self.entities.add_falling_block(entity);
-                                state.saved_live = true;
-                            }
-                            StoredEntity::Tnt(mut entity) => {
-                                entity.id = id;
-                                self.entities.add_tnt(entity);
-                                state.saved_live = true;
-                            }
-                            StoredEntity::Fireball(mut entity) => {
-                                entity.id = id;
-                                self.entities.add_fireball(entity);
-                                state.saved_live = true;
-                            }
-                            StoredEntity::Cloud(mut entity) => {
-                                entity.id = id;
-                                self.entities.add_cloud(entity);
-                                state.saved_live = true;
-                            }
-                            StoredEntity::Eye(mut entity) => {
-                                entity.id = id;
-                                self.entities.add_eye(entity);
-                                state.saved_live = true;
-                            }
-                            StoredEntity::Mob(mut mob) => {
-                                self.prepare_loaded_bastion_mob(&mut mob);
-                                mob.id = id;
-                                self.entities.add_mob(mob, self.world.mob_registry());
-                                state.saved_live = true;
-                            }
-                            StoredEntity::Tree(tree) => {
-                                self.install_tree(*tree, id);
-                                state.saved_live = true;
-                            }
-                            StoredEntity::Raw(bytes) => state.raw.push((id, bytes)),
+                        if let StoredEntity::Raw(bytes) = entry {
+                            state.raw.push((id, bytes));
+                        } else {
+                            self.install_entity(entry, id);
+                            state.saved_live = true;
                         }
                     }
                 }
             }
             self.entity_chunks.insert(pos, state);
+        }
+    }
+
+    pub(super) fn install_entity(&mut self, entry: StoredEntity, id: i32) -> Slot {
+        match entry {
+            StoredEntity::Item(mut item) => {
+                item.id = id;
+                self.entities.add_item(item)
+            }
+            StoredEntity::Orb(mut orb) => {
+                orb.id = id;
+                self.entities.add_orb(orb)
+            }
+            StoredEntity::Arrow(mut arrow) => {
+                arrow.id = id;
+                self.entities.add_arrow(arrow)
+            }
+            StoredEntity::FallingBlock(mut entity) => {
+                entity.id = id;
+                self.entities.add_falling_block(entity)
+            }
+            StoredEntity::Tnt(mut entity) => {
+                entity.id = id;
+                self.entities.add_tnt(entity)
+            }
+            StoredEntity::Fireball(mut entity) => {
+                entity.id = id;
+                self.entities.add_fireball(entity)
+            }
+            StoredEntity::Cloud(mut entity) => {
+                entity.id = id;
+                self.entities.add_cloud(entity)
+            }
+            StoredEntity::Eye(mut entity) => {
+                entity.id = id;
+                self.entities.add_eye(entity)
+            }
+            StoredEntity::Mob(mut mob) => {
+                self.prepare_loaded_bastion_mob(&mut mob);
+                mob.id = id;
+                self.entities.add_mob(mob, self.world.mob_registry())
+            }
+            StoredEntity::Tree(tree) => self.install_tree(*tree, id),
+            StoredEntity::Raw(_) => unreachable!("dormant entities stay in the chunk"),
         }
     }
 
@@ -123,6 +120,13 @@ impl Game {
         unload: bool,
         selected: impl Fn(&World, &[Player], &Entities, ChunkPos) -> bool,
     ) {
+        // Player files own these roots through autosave, logout and shutdown.
+        let mut mounted: smallvec::SmallVec<[_; 4]> = self
+            .players
+            .iter()
+            .filter_map(|p| self.player_tree(p).map(|s| self.entities.identity(s).0))
+            .collect();
+        mounted.sort_unstable();
         let world = &self.world;
         let selected = |entities: &Entities, pos| selected(world, &self.players, entities, pos);
         let mut chunks = HashMap::<_, Vec<_>>::new();
@@ -134,7 +138,9 @@ impl Game {
         };
         let gone = self.entities.remove_where(|entities, slot| {
             let (id, _, pos) = entities.identity(entities.root(slot));
-            if !selected(entities, ChunkPos::containing(pos[0], pos[2])) {
+            if mounted.binary_search(&id).is_ok()
+                || !selected(entities, ChunkPos::containing(pos[0], pos[2]))
+            {
                 return false;
             }
             if let Some(entry) = entities.snapshot(slot) {
@@ -287,6 +293,7 @@ pub(super) mod tests {
             food: None,
             tempt_item: None,
             tracking_range: 80.0,
+            riding: &crate::entity::riding::Riding::DEFAULT,
             fall_damage: true,
             descent_scale: None,
             appearance: None,

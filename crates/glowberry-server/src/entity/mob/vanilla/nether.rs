@@ -8,6 +8,10 @@ use hostile::{Baby, Despawn, Hostile, Loot, Melee, PlayerTargeting};
 pub const ZOMBIFIED: &str = "minecraft:zombified_piglin";
 
 pub(super) static ZOMBIFIED_PIGLIN: MobType = MobType {
+    riding: &Riding {
+        height: |_| 2.,
+        ..UNDEAD_RIDER
+    },
     translation: "entity.minecraft.zombified_piglin",
     max_health: 20.0,
     width: 0.6_f32 as f64,
@@ -212,6 +216,10 @@ const TUSKED_HOSTILE: Hostile = Hostile {
 };
 
 pub(super) const HOGLIN_TYPE: MobType = MobType {
+    riding: &Riding {
+        height: |_| 1.49375,
+        ..Riding::ANIMAL
+    },
     translation: "entity.minecraft.hoglin",
     max_health: 40.0,
     width: 1.396_484_375,
@@ -411,6 +419,10 @@ const PIGLIN_HOSTILE: Hostile = Hostile {
 };
 
 pub(super) const PIGLIN_TYPE: MobType = MobType {
+    riding: &Riding {
+        height: |_| 2.0125,
+        ..SKELETON_RIDER
+    },
     translation: "entity.minecraft.piglin",
     max_health: 16.0,
     width: 0.6_f32 as f64,
@@ -607,6 +619,7 @@ pub const BRUTE: &str = "minecraft:piglin_brute";
 pub const BRUTE_HOME: &str = "minecraft:home";
 
 pub(super) static BRUTE_TYPE: MobType = MobType {
+    riding: &Riding::DEFAULT,
     translation: "entity.minecraft.piglin_brute",
     max_health: 50.0,
     follow_range: 12.0,

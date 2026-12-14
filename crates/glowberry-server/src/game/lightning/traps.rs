@@ -74,7 +74,7 @@ impl Game {
                 .with("PersistenceRequired", true);
             if let Ok(rider) = self.summon("minecraft:skeleton", pos, data) {
                 self.entities.mob_mut(rider).spawn_protection = 60;
-                self.entities.mount_mob(mount, rider);
+                self.entities.mount(mount, rider);
             }
         }
         false

@@ -6,6 +6,7 @@ use glowberry_protocol::packets::{
 };
 
 pub(super) static VILLAGER: MobType = MobType {
+    riding: &Riding::DEFAULT,
     translation: "entity.minecraft.villager",
     max_health: 20.0,
     width: 0.6_f32 as f64,

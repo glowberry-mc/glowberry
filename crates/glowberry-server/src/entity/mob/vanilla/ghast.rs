@@ -12,6 +12,10 @@ pub struct Flight {
 }
 
 pub(super) static GHAST: MobType = MobType {
+    riding: &Riding {
+        height: |_| 4.0625,
+        ..Riding::DEFAULT
+    },
     translation: "entity.minecraft.ghast",
     max_health: 10.0,
     width: 4.0,

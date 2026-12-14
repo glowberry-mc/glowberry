@@ -12,6 +12,10 @@ const STARED_AT: u8 = 2;
 pub const SETTLE_TICKS: u16 = 600;
 
 pub(super) static ENDERMAN: MobType = MobType {
+    riding: &Riding {
+        height: |_| 2.80625,
+        ..Riding::DEFAULT
+    },
     translation: "entity.minecraft.enderman",
     max_health: 40.0,
     width: 0.6_f32 as f64,

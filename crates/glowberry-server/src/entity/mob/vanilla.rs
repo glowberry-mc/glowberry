@@ -1,6 +1,7 @@
 //! Vanilla mobs use the same registration and hooks as modded types.
 
 use super::*;
+use crate::entity::riding::{Exit, Jockey, Riding, Saddle, Steering};
 use crate::loot::{farm_stack, sheep_wool};
 use glowberry_data::{TagKey, tags};
 
@@ -65,7 +66,31 @@ mod villager;
 pub(crate) mod wither_skeleton;
 pub(crate) mod zombie;
 
+const UNDEAD_RIDER: Riding = Riding {
+    rider_offset: |mob| if mob.age < 0 { 0.1875 } else { 0.7 },
+    jockey: Some(Jockey::BabyZombie),
+    ..Riding::DEFAULT
+};
+
+const SKELETON_RIDER: Riding = Riding {
+    rider_offset: |_| 0.7,
+    ..Riding::DEFAULT
+};
+
 static PIG: MobType = MobType {
+    riding: &Riding {
+        height: |_| 0.86875,
+        saddle: Some(Saddle {
+            sound: "minecraft:entity.pig.saddle",
+            steering: Steering::Stick {
+                item: "minecraft:carrot_on_a_stick",
+                wear: 7,
+                scale: |_| 0.225,
+            },
+            exit: Exit::Around,
+        }),
+        ..Riding::ANIMAL
+    },
     translation: "entity.minecraft.pig",
     max_health: 10.0,
     // The float width matters when a splash duration lands on half a tick.
@@ -124,6 +149,10 @@ static PIG: MobType = MobType {
 };
 
 const COW: MobType = MobType {
+    riding: &Riding {
+        height: |_| 1.36875,
+        ..Riding::ANIMAL
+    },
     translation: "entity.minecraft.cow",
     max_health: 10.0,
     width: 0.9,
@@ -181,6 +210,10 @@ const COW: MobType = MobType {
 };
 
 static SHEEP: MobType = MobType {
+    riding: &Riding {
+        height: |_| 1.2375,
+        ..Riding::ANIMAL
+    },
     translation: "entity.minecraft.sheep",
     max_health: 8.0,
     width: 0.9,
@@ -233,6 +266,13 @@ static SHEEP: MobType = MobType {
 };
 
 static CHICKEN: MobType = MobType {
+    riding: &Riding {
+        height: |_| 0.7,
+        back: 0.1,
+        follows_rider: true,
+        despawn_when_far: Some(|mob| mob.state[4] != 0),
+        ..Riding::ANIMAL
+    },
     translation: "entity.minecraft.chicken",
     max_health: 4.0,
     width: 0.4,

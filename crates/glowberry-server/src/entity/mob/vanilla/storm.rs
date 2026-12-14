@@ -30,6 +30,10 @@ pub(super) static MUSHROOM_COW: MobType = MobType {
 };
 
 pub(super) static WITCH_TYPE: MobType = MobType {
+    riding: &Riding {
+        height: |_| 2.2625,
+        ..Riding::DEFAULT
+    },
     translation: "entity.minecraft.witch",
     max_health: 26.0,
     height: 1.95_f32 as f64,
@@ -62,6 +66,15 @@ pub(super) static WITCH_TYPE: MobType = MobType {
 };
 
 pub(super) static SKELETON_HORSE: MobType = MobType {
+    riding: &Riding {
+        height: |_| 1.31875,
+        saddle: Some(Saddle {
+            sound: "minecraft:entity.horse.saddle",
+            steering: Steering::Jump,
+            exit: Exit::Side,
+        }),
+        ..Riding::ANIMAL
+    },
     translation: "entity.minecraft.skeleton_horse",
     max_health: 15.0,
     width: 1.3964844_f32 as f64,

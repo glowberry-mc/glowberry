@@ -387,7 +387,6 @@ impl Game {
     }
 
     pub(super) fn remove_player(&mut self, index: usize, was_sleeping: bool) -> Player {
-        self.dismount(index);
         self.release_leads(self.players[index].entity_id);
         self.cut_line(index);
         let player = self.players.remove(index);
@@ -410,6 +409,7 @@ impl Game {
         self.close_open_container(index, false);
         self.throw_from_inventory(index);
         self.cancel_bow(index);
+        self.dismount(index);
         let player = self.remove_player(index, was_sleeping);
         // Those left behind see the player go.
         let gone = encode(&play::RemoveEntities(&[player.entity_id]));

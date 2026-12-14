@@ -1020,16 +1020,25 @@ impl Game {
             let bounds = player.hitbox();
             self.land_on_block(bounds, distance, true);
         }
+        if let Some(distance) = landed {
+            self.hurt_from_landing(index, distance, to);
+        }
         let player = &self.players[index];
-        if let Some(distance) = landed
-            && !player.may_fly()
+        if player.on_ground
+            && crate::entity::mob::block_at(from) != crate::entity::mob::block_at(to)
         {
-            let below = BlockPos::new(
-                to[0].floor() as i32,
-                (to[1] - 0.2).floor() as i32,
-                to[2].floor() as i32,
-            );
-            let floor = self.world.block(below);
+            let boots = player.inventory.slot(8).clone();
+            self.frost_walk(to, &boots);
+        }
+    }
+
+    pub(super) fn hurt_from_landing(&mut self, index: usize, distance: f64, at: [f64; 3]) {
+        let player = &self.players[index];
+        if !player.may_fly() {
+            let [x, y, z] = at;
+            let floor = self
+                .world
+                .block(crate::entity::mob::block_at([x, y - 0.2, z]));
             let multiplier = fall_multiplier(floor, player.crouching());
             let safe_bonus = f64::from(player.effects.level("minecraft:jump_boost"));
             let (kind, damage) = if crate::block::upwards_icicle_tip(floor) {
@@ -1047,13 +1056,6 @@ impl Game {
                 self.players[index].vitals.last_fall_distance = distance;
                 self.hurt(index, kind, damage);
             }
-        }
-        let player = &self.players[index];
-        if player.on_ground
-            && crate::entity::mob::block_at(from) != crate::entity::mob::block_at(to)
-        {
-            let boots = player.inventory.slot(8).clone();
-            self.frost_walk(to, &boots);
         }
     }
 

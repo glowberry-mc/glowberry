@@ -367,9 +367,9 @@ fn replay_vanilla_combat() {
         if riding == "true" {
             // The mount has an impulse, but its seat has not moved yet.
             mob.vel[2] = 0.6;
-            game.entities.links.board(mob_id, game.players[0].entity_id);
+            game.board_player(0, mob_id);
         } else if passenger == "true" {
-            game.entities.links.board(mob_id, game.players[1].entity_id);
+            game.board_player(1, mob_id);
         }
         let a = &mut game.players[0];
         a.tracking.insert(mob_id);

@@ -56,6 +56,11 @@ const HOOKS: MobHooks = MobHooks {
 };
 
 pub(super) const SPIDER: MobType = MobType {
+    riding: &Riding {
+        height: |mob| mob.dimensions()[1] * 0.85,
+        jockey: Some(Jockey::Spider),
+        ..Riding::DEFAULT
+    },
     translation: "entity.minecraft.spider",
     max_health: 16.0,
     width: 1.4_f32 as f64,
@@ -88,6 +93,7 @@ pub(super) const SPIDER: MobType = MobType {
 /// Smaller and weaker, with a poisonous bite from Normal up. Spawning sets
 /// up nothing at all, not even the follow range bonus other mobs roll.
 pub(super) const CAVE_SPIDER: MobType = MobType {
+    riding: &Riding::DEFAULT,
     translation: "entity.minecraft.cave_spider",
     max_health: 12.0,
     width: 0.7_f32 as f64,
