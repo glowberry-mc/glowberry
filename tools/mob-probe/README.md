@@ -533,13 +533,19 @@ Two scenarios still await scoreboards (#90). The replay skips `friends` and
 
 ## Bees
 
+Both bee modes keep a 7x7 area of chunks ticking with grass over dirt.
+A worker that flies beyond its plot can still find its way home.
+
 The `bees` mode follows a worker from a nest to a poppy and back. It
 records position, flower memory, nectar, crop visits and the hive clocks
 each tick. The test compares the exit position and the first stationary
 ticks, then synchronises at re-entry to check every occupant tick and
 the next delivery. The random flight paths differ. It also checks four
-bees competing for three places, and sting damage and poison on each
-difficulty.
+bees competing for three places, sting damage and poison on each
+difficulty, and how soon a worker forgets and searches again for a
+hive above a solid floor. The probe removes the floor as soon as the
+bee forgets the hive. It reports an error if the first worker never
+delivers nectar.
 
 To compare random rolls independently of navigation, the probe holds
 a worker over fresh wheat for 240 ticks on each of 128 seeds and over
@@ -552,13 +558,15 @@ rain, darkness, blocked entrances, smoke and harvesting.
 
 The `bee-farms` mode records an open plot, a glass box with flowers inside,
 a glass room with a single one-block opening and flowers outside, and a
-nest in a `super_birch_bees` tree. Each has three workers at fixed noon,
-with the surrounding nine chunks ticking. The replay uses the recorded
-block states, including the canopy. Each side runs four trials of 12,000
-ticks per plot. Each pair reports the total honey levels delivered and
-the number of entries, including returns without nectar. Honey resets
-after each delivery so a full hive cannot hide the next one. The replay
-compares the sorted counts for each measure across the four trials.
+nest in a `super_birch_bees` tree. Each has three workers at fixed noon.
+The replay uses the recorded block states, including the canopy. Each
+side runs 12 trials of 12,000 ticks per plot. A `trip` line gives the
+entry tick and the returning worker's age in ticks. Workers overtake
+one another, so pairing exits and entries in order can give very
+different times. The replay compares the 10th, 50th and 90th percentiles
+of the trip times. Each `farm` line records the plot, trial, honey
+delivered, returns and greatest distance from the hive. Honey resets
+after each delivery so a full hive cannot hide the next one.
 
 ```sh
 work="$(mktemp -d)"

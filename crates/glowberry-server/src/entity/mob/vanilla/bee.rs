@@ -121,7 +121,8 @@ pub fn set_flower(mob: &mut Mob, pos: Option<BlockPos>) {
     }
 }
 
-/// The goal timer counts hovering ticks, then time since the sting if stung.
+/// During a flower visit, progress counts all ticks and away counts those
+/// outside hovering range. After a sting only the elapsed goal time matters.
 /// Breeding uses the other half of the shared goal memory.
 #[derive(Default)]
 pub struct Flight {
@@ -130,35 +131,21 @@ pub struct Flight {
     pub search_delay: u8,
     pub progress: u16,
     pub excluded: u16,
-    pub stuck: u8,
+    pub away: u8,
 }
 
 impl Flight {
     pub fn of(mob: &Mob) -> Self {
         let [_, lo, hi, crops, search_delay] = mob.state;
-        let [a, b, c, d, stuck] = mob.goals.0;
+        let [a, b, c, d, away] = mob.goals.0;
         Self {
             elapsed: u16::from_ne_bytes([lo, hi]),
             crops,
             search_delay,
             progress: u16::from_ne_bytes([a, b]),
             excluded: u16::from_ne_bytes([c, d]),
-            stuck,
+            away,
         }
-    }
-
-    pub fn stalled(&mut self, mob: &Mob) -> bool {
-        if mob.vel.iter().any(|speed| speed.abs() > 0.01) {
-            self.stuck = 0;
-            return false;
-        }
-        self.stuck += 1;
-        if self.stuck < 60 {
-            return false;
-        }
-        self.stuck = 0;
-        self.search_delay = 40;
-        true
     }
 
     pub fn store(self, mob: &mut Mob) {
@@ -166,7 +153,7 @@ impl Flight {
         mob.state = [mob.state[0], lo, hi, self.crops, self.search_delay];
         let [a, b] = self.progress.to_ne_bytes();
         let [c, d] = self.excluded.to_ne_bytes();
-        mob.goals.0 = [a, b, c, d, self.stuck];
+        mob.goals.0 = [a, b, c, d, self.away];
     }
 }
 
