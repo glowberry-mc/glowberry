@@ -95,7 +95,9 @@ impl Navigation for Water {
         let at = block_at(mob.pos);
         let mut points = Destinations::new();
         if self.amphibious && !physics::in_water(view.terrain, mob.pos) {
-            if mob.ty.hooks.seeks_shore && !view.terrain.bright_outside() {
+            // In darkness most walks stay on land. One water search in four
+            // fits the crossings over 400 ticks, including repeat walks.
+            if mob.ty.hooks.seeks_shore && !view.terrain.bright_outside() && rng.below(4) != 0 {
                 return navigation::FARM_GROUND.sample(view, mob, rng, false);
             }
             // Look for a shore on this level or a short drop below it.

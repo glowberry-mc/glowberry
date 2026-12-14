@@ -4,7 +4,7 @@ use super::{BABY_AGE, FeatureRandom, Mob, SpawnWorld};
 use crate::entity::{
     Slot,
     mob::nether,
-    riding::{Jockey, put_on_saddle},
+    riding::{Jockey, MountedGroup, put_on_saddle},
 };
 use glowberry_data::EntityTypeId;
 use std::sync::{Arc, OnceLock};
@@ -20,7 +20,11 @@ enum Partner {
 
 fn roll(kind: Option<Jockey>, baby: bool, random: &mut FeatureRandom) -> Option<Partner> {
     match kind? {
-        Jockey::BabyZombie | Jockey::Group(_) if baby => {
+        Jockey::BabyZombie
+        | Jockey::Group(MountedGroup {
+            baby_chicken_jockey: true,
+            ..
+        }) if baby => {
             if random.next_f32() < 0.05 {
                 Some(Partner::NearbyChicken)
             } else if random.next_f32() < 0.05 {
@@ -49,7 +53,7 @@ impl SpawnWorld<'_> {
         rider: Slot,
         biome: u16,
         random: &mut FeatureRandom,
-        group: &crate::entity::riding::MountedGroup,
+        group: &MountedGroup,
     ) {
         let registry = self.terrain.mob_registry();
         let mob = self.entities.mob(rider);

@@ -5100,27 +5100,34 @@ public final class MobProbe {
         server.getCommands().performPrefixedCommand(source, "time set midnight");
         server.getPlayerList().remove(player);
         // A three-block deep pool with a level bank at sea level.
-        platform(world, -12, -12, 12, 12, 59);
-        for (var at : BlockPos.betweenClosed(-12, 60, -12, 12, 67, 12)) {
+        platform(world, -24, -24, 24, 24, 59);
+        for (var at : BlockPos.betweenClosed(-24, 60, -24, 24, 70, 24)) {
             var block = at.getY() >= 63 ? Blocks.AIR : at.getX() < 0 ? Blocks.STONE : Blocks.WATER;
             world.setBlock(at, block.defaultBlockState(), Block.UPDATE_CLIENTS);
         }
-        for (var hour : List.of("noon", "midnight")) {
-            server.getCommands().performPrefixedCommand(source, "time set " + hour);
-            world.tick(() -> true);
+        record Shore(String name, String hour, String weather, boolean fromWater) {}
+        for (var c : List.of(
+                new Shore("near-day-land", "noon", "clear", false),
+                new Shore("near-night-water", "midnight", "clear", true),
+                new Shore("near-night-land", "midnight", "clear", false),
+                new Shore("storm-noon-land", "noon", "thunder", false))) {
+            server.getCommands().performPrefixedCommand(source, "time set " + c.hour());
+            server.getCommands().performPrefixedCommand(source, "weather " + c.weather());
+            for (int i = 0; i < 400; i++) { world.tick(() -> true); }
             world.environmentAttributes().invalidateTickCache();
-            int crossed = 0;
-            boolean day = hour.equals("noon");
-            for (int i = 0; i < 32; i++) {
+            var ticks = new ArrayList<Integer>();
+            for (int i = 0; i < 64; i++) {
                 var mob = placeMob(world, EntityTypes.DROWNED.create(world, EntitySpawnReason.COMMAND),
-                    day ? -3.5 : 3.5, day ? 63 : 62, 0.5);
+                    c.fromWater() ? 3.5 : -3.5, c.fromWater() ? 62 : 63, 0.5);
                 for (int t = 0; t < 400; t++) {
                     world.tickNonPassenger(mob);
-                    if (day ? mob.getX() > 0 : mob.getX() < 0) { crossed++; break; }
+                    if (c.fromWater() ? mob.getX() < 0 : mob.getX() > 0) { ticks.add(t); break; }
                 }
                 mob.discard();
             }
-            dump.printf("bank %s %d%n", hour, crossed);
+            java.util.Collections.sort(ticks);
+            dump.printf("shore %s bright=%s crossed=%d/64 median=%s%n", c.name(), world.isBrightOutside(), ticks.size(),
+                ticks.isEmpty() ? "-" : ticks.get(ticks.size() / 2));
         }
         // 2. Hand equipment by difficulty.
         for (var difficulty : List.of(Difficulty.NORMAL, Difficulty.HARD)) {
