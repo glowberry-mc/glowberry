@@ -94,6 +94,24 @@ impl Game {
         .ok_or(SummonError::InvalidData)?;
         let uuid = match &entry {
             StoredEntity::Mob(mob) => mob.uuid.as_u128(),
+            StoredEntity::Tree(tree) => {
+                let mut seen = std::collections::HashSet::new();
+                let mut stack = vec![tree.as_ref()];
+                while let Some(node) = stack.pop() {
+                    let id = node.mob.uuid.as_u128();
+                    if !seen.insert(id)
+                        || self.players.iter().any(|p| p.uuid.as_u128() == id)
+                        || self
+                            .entities
+                            .all_slots()
+                            .any(|slot| self.entities.identity(slot).1 == id)
+                    {
+                        return Err(SummonError::DuplicateUuid);
+                    }
+                    stack.extend(&node.passengers);
+                }
+                tree.mob.uuid.as_u128()
+            }
             StoredEntity::Item(item) => item.uuid,
             StoredEntity::Orb(orb) => orb.uuid,
             StoredEntity::Arrow(arrow) => arrow.uuid,
@@ -113,26 +131,13 @@ impl Game {
         let id = self.next_entity_id;
         self.next_entity_id += 1;
         Ok(match entry {
+            StoredEntity::Tree(mut tree) => {
+                self.prepare_summon_tree(&mut tree, &nbt);
+                self.install_tree(*tree, id)
+            }
             StoredEntity::Mob(mut mob) => {
                 mob.id = id;
-                if matches!(mob.ty.hooks.attack, Some(AttackGoal::Hop(_))) && !nbt.contains("Size")
-                {
-                    let difficulty = self
-                        .world
-                        .spawn_equipment_factor(ChunkPos::containing(pos[0], pos[2]));
-                    let mut random = glowberry_features::random::FeatureRandom::new(uuid as i64);
-                    cubes::roll_size(&mut mob, difficulty, &mut random);
-                }
-                if let Some(summoned) = mob.ty.hooks.summoned {
-                    summoned(&mut mob, &nbt, &mut self.rng);
-                }
-                if mob.type_id.name() == crate::entity::mob::nether::BRUTE {
-                    nether::set_brute_home(&mut mob, self.world.dimension().id());
-                }
-                if let Some(villager) = mob.villager_mut() {
-                    let biome = self.world.biome(pos.map(|v| v.floor() as i32));
-                    villager.settle_kind(crate::entity::mob::villager::biome_name(biome));
-                }
+                self.prepare_summon(&mut mob, &nbt);
                 self.entities.add_mob(mob, self.world.mob_registry())
             }
             StoredEntity::Item(mut item) => {
@@ -174,6 +179,40 @@ impl Game {
         })
     }
 
+    fn prepare_summon_tree(&mut self, tree: &mut saved::MobTree, nbt: &Compound) {
+        self.prepare_summon(&mut tree.mob, nbt);
+        // The decoder has checked every child and kept the original order.
+        for (child, tag) in tree
+            .passengers
+            .iter_mut()
+            .zip(nbt.list("Passengers").unwrap_or_default())
+        {
+            self.prepare_summon_tree(child, tag.as_compound().unwrap());
+        }
+    }
+
+    fn prepare_summon(&mut self, mob: &mut Mob, nbt: &Compound) {
+        let pos = mob.pos;
+        if matches!(mob.ty.hooks.attack, Some(AttackGoal::Hop(_))) && !nbt.contains("Size") {
+            let difficulty = self
+                .world
+                .spawn_equipment_factor(ChunkPos::containing(pos[0], pos[2]));
+            let mut random =
+                glowberry_features::random::FeatureRandom::new(mob.uuid.as_u128() as i64);
+            cubes::roll_size(mob, difficulty, &mut random);
+        }
+        if let Some(summoned) = mob.ty.hooks.summoned {
+            summoned(mob, nbt, &mut self.rng);
+        }
+        if mob.type_id.name() == crate::entity::mob::nether::BRUTE {
+            nether::set_brute_home(mob, self.world.dimension().id());
+        }
+        if let Some(villager) = mob.villager_mut() {
+            let biome = self.world.biome(pos.map(|v| v.floor() as i32));
+            villager.settle_kind(crate::entity::mob::villager::biome_name(biome));
+        }
+    }
+
     pub(super) fn tick_entities(&mut self) {
         for player in &mut self.players {
             player.update_attack_item(self.ticks);
@@ -205,8 +244,33 @@ impl Game {
                 CLOUDS => self.tick_cloud(slot),
                 BOBBERS => self.tick_bobber(slot),
                 EYES => self.tick_eye(slot),
-                _ => self.tick_mob(slot, shade),
+                _ if self.entities.mob(slot).vehicle == 0 => self.tick_tree(slot, shade),
+                _ => {}
             }
+        }
+    }
+
+    fn tick_tree(&mut self, slot: Slot, shade: u8) {
+        self.tick_mob(slot, shade);
+        let id = self.entities.mob(slot).id;
+        let riders: SmallVec<[_; 2]> = self
+            .entities
+            .links
+            .riders(id)
+            .filter_map(|id| self.entities.by_id(id))
+            .collect();
+        for child in riders {
+            let pos = crate::entity::riding::seat(
+                self.entities.mob(slot),
+                Some(self.entities.mob(child)),
+            );
+            let rider = self.entities.mob_mut(child);
+            let before = rider.pos;
+            rider.pos = pos;
+            rider.vel = [0.; 3];
+            rider.fall = 0.;
+            self.entities.refile(child, before);
+            self.tick_tree(child, shade);
         }
     }
 
@@ -333,12 +397,17 @@ impl Game {
         // Anything that moved the mob before this, such as a teleport, has
         // already refiled it.
         let before = self.entities.mob(slot).pos;
-        let mob = self.entities.mob_mut(slot);
-        if mob.ty.hooks.lava_walker {
+        if self.entities.mob(slot).ty.hooks.lava_walker {
+            let mob = self.entities.mob_mut(slot);
             strider::update_temperature(mob, &self.world);
         }
-        let mount = mob.data::<storm::Riding>().map(|riding| riding.0);
-        let step = if mob.ty.hooks.flying || mount.is_some() {
+        let target = self
+            .lead_target(slot)
+            .or_else(|| self.jockey_target(slot))
+            .or(target);
+        let drive = self.drive(slot);
+        let mob = self.entities.mob_mut(slot);
+        let step = if mob.ty.hooks.flying || mob.vehicle != 0 || drive.is_some() {
             None
         } else {
             mob.navigate(
@@ -348,12 +417,9 @@ impl Game {
                 &mut self.rng,
             )
         };
-        let mut result = mob.tick(&self.world, target.as_ref(), step, &mut self.rng);
+        let mut result = mob.tick_motion(&self.world, target.as_ref(), step, drive, &mut self.rng);
         if let Some(AttackGoal::Hop(hop)) = mob.ty.hooks.attack {
             self.cube_landing(slot, hop);
-        }
-        if let Some(horse) = mount {
-            self.follow_mount(slot, horse);
         }
         self.entities.refile(slot, before);
         let mob = self.entities.mob(slot);
@@ -692,19 +758,9 @@ impl Game {
             );
         }
         if hurt.killed {
-            // A save can run before the rider's next movement tick.
-            if let Some(passenger) = self.entities.mob(slot).data::<storm::MountedBy>()
-                && let Some(rider) = self.entities.by_id(passenger.0)
-            {
-                self.entities.mob_mut(rider).data = None;
-                self.broadcast_entity(
-                    id,
-                    encode(&play::SetPassengers {
-                        vehicle: id,
-                        passengers: &[],
-                    }),
-                );
-            }
+            self.eject_riders(id);
+            self.unseat(id);
+            self.release_leads(id);
             let mob = self.entities.mob_mut(slot);
             if mob
                 .ty
@@ -759,10 +815,15 @@ impl Game {
     }
 
     pub(super) fn interact_mob(&mut self, index: usize, id: i32, hand: Hand) {
+        if self.use_knot(index, id, false) {
+            return;
+        }
         let Some(slot) = self.reachable_mob(index, id, 6.0) else {
             return;
         };
-        if self.offer_piglin_ingot(slot, index, hand)
+        if self.lead_interaction(index, slot, hand)
+            || self.riding_interaction(index, slot, hand)
+            || self.offer_piglin_ingot(slot, index, hand)
             || self.use_villager(index, slot, hand == Hand::Main)
         {
             return;
@@ -773,23 +834,6 @@ impl Game {
             Hand::Off => player.inventory.off_hand(),
         };
         let mob = self.entities.mob_mut(slot);
-        if let Some(saddle) = strider::put_on_saddle(mob, tool) {
-            let (pos, silent) = (mob.pos, mob.flags.silent());
-            if player.game_mode != GameMode::Creative {
-                self.players[index].inventory.consume(hand == Hand::Off, 1);
-            }
-            self.broadcast_entity(
-                id,
-                encode(&play::SetEquipment {
-                    entity_id: id,
-                    slots: &[(7, saddle)],
-                }),
-            );
-            if !silent {
-                self.entity_sound("minecraft:entity.strider.saddle", pos, 1.0, 1.0);
-            }
-            return;
-        }
         let Some(interaction) = mob
             .ty
             .hooks
@@ -818,7 +862,7 @@ impl Game {
         self.damage_held_item(index, off_hand, interaction.tool_damage);
     }
 
-    fn mob_drop(&mut self, pos: [f64; 3], stack: ItemStack) {
+    pub(super) fn mob_drop(&mut self, pos: [f64; 3], stack: ItemStack) {
         let vel = [
             self.rng.between_f64(-0.1, 0.1),
             0.2,
@@ -1035,12 +1079,6 @@ pub(super) fn pairing(mob: &Mob) -> SmallVec<[Bytes; 3]> {
             slots: &slots,
         }));
     }
-    if let Some(riding) = mob.data::<storm::Riding>() {
-        packets.push(encode(&play::SetPassengers {
-            vehicle: riding.0,
-            passengers: &[mob.id],
-        }));
-    }
     packets
 }
 
@@ -1054,6 +1092,9 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
     let name = if full { custom_name(mob) } else { None };
     let particles = mob.effects.particles();
     let mut values = Metadata::new();
+    if let Some(duration) = super::riding::boost_duration(mob) {
+        values.push((18, EntityData::VarInt(i32::from(duration))));
+    }
     if full && mob.frozen_ticks > 0 {
         values.push((
             play::ENTITY_TICKS_FROZEN,
@@ -1090,10 +1131,16 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
                 EntityData::Bool(visible_name),
             ),
             (play::ENTITY_SILENT, EntityData::Bool(mob.flags.silent())),
-            (play::ENTITY_NO_GRAVITY, EntityData::Bool(mob.no_gravity)),
+            (
+                play::ENTITY_NO_GRAVITY,
+                EntityData::Bool(mob.flags.no_gravity()),
+            ),
         ]);
         if mob.ty.hostile.is_none() {
-            values.push((play::MOB_AGE_LOCKED, EntityData::Bool(mob.age_locked)));
+            values.push((
+                play::MOB_AGE_LOCKED,
+                EntityData::Bool(mob.flags.age_locked()),
+            ));
         }
         if let Some(write) = mob.ty.hooks.initial_metadata {
             write(mob, &mut values);

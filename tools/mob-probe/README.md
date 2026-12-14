@@ -337,6 +337,28 @@ a block above the base of the exposed lava. Dry speed is 0.11550 against
 `strider_nbt_matches_vanilla_probe`, covering a saddled adult and a baby.
 
 
+## Riding and leads
+
+Use a fresh directory outside the repository. From the repository root run
+
+```sh
+tools/mob-probe/run.sh <directory> riding
+GLOWBERRY_RIDING_TRACE=<directory> cargo test -p glowberry-server --lib riding_matches_vanilla
+```
+
+The probe tries a saddle and an empty hand before forcing a seat for the
+offset measurement. It checks dismounts at five headings with up to two
+blocked exits. The player normally runs vehicle physics, so the probe samples
+the speed the mount supplies each tick. It uses a fixed seed and tries a second
+boost while the first is running. The replay uses the recorded duration and
+checks 520 ticks each for a pig and a strider.
+
+The same run measures a cow's initial pull at increasing distances, takes
+back a lead from a knot and saves and reloads a cow carrying a chicken and a
+baby zombie. `riding.nbt` holds both forms of the tree, one tied to a fence
+across a chunk boundary and one held by a player. See the
+[spawn probe](../spawn-probe/README.md#jockeys) for jockey frequencies.
+
 ## Path recomputation
 
 `tools/mob-probe/run.sh <directory> path` sends a pig across a stone platform
@@ -470,12 +492,11 @@ damage reduction and the item and duration of a cooldown. Named weapons
 are checked on a direct kill and an assisted fall. The two networked bots
 exercise tracking in `tools/azbot/run-e2e.sh combat <server> <bot>`.
 
-Four scenarios are recorded for later work and skipped during replay.
+`ride` records a mounted attacker. The pig has a pending
+velocity but its seat has not moved, so the charge does no damage.
+In `rider` the defender starts on the pig. The first hit at tick 13
+deals 12 damage and dismounts the defender. Each row records both
+passengers' flags and the motion used for the charge.
 
-* For #20, `ride` records a mounted attacker. The pig has a pending
-  velocity but its seat has not moved, so the charge does no damage.
-  In `rider` the defender starts on the pig. The first hit at tick 13
-  deals 12 damage and dismounts the defender. Each row records both
-  passengers' flags and the motion used for the charge.
-* For #90, `friends` and `team` put both players on the same scoreboard
-  team and switch friendly fire off and on respectively.
+Two scenarios still await scoreboards (#90). The replay skips `friends` and
+`team`, which switch friendly fire off and on for players on the same team.

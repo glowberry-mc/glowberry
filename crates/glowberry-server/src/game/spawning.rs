@@ -1,4 +1,5 @@
 //! Natural spawning runs after scheduled ticks and before random block ticks.
+mod jockeys;
 
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasherDefault;
@@ -402,7 +403,8 @@ impl Cycle {
                 }
                 mob.id = *world.next_id;
                 *world.next_id += 1;
-                world.entities.add_mob(mob, world.terrain.mob_registry());
+                let slot = world.entities.add_mob(mob, world.terrain.mob_registry());
+                world.jockey(slot, biome, &mut individual);
                 self.count_local(destination, category as usize, 1);
                 placed += 1;
                 added += 1;

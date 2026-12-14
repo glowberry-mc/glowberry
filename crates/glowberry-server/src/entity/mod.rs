@@ -17,6 +17,7 @@ pub mod mob;
 pub mod orb;
 pub mod physics;
 pub mod projectile;
+pub mod riding;
 pub mod saved;
 pub mod tnt;
 
@@ -150,6 +151,7 @@ pub struct Entities {
     clouds: Pool<Cloud>,
     eyes: Pool<Eye>,
     mobs: Vec<Pool<Mob>>,
+    pub links: riding::Links,
     order: Vec<Slot>,
     sections: HashMap<SectionKey, Vec<Slot>>,
     by_id: HashMap<i32, Slot, BuildHasherDefault<ChunkHasher>>,
@@ -409,10 +411,20 @@ impl Entities {
         self.insert(slot, id, pos)
     }
 
-    pub fn add_mob(&mut self, entity: Mob, mobs: &MobRegistry) -> Slot {
+    pub fn add_mob(&mut self, mut entity: Mob, mobs: &MobRegistry) -> Slot {
         let ty = mobs.get(entity.type_id).expect("registered mob type");
         let pool = usize::from(ty.pool);
         let (id, pos) = (entity.id, entity.pos);
+        let target = riding::LeadTarget::take(&mut entity);
+        entity.flags.set_leashed(target.is_some());
+        if let Some(target) = target {
+            self.links.leads.push(riding::Lead {
+                mob: id,
+                holder: 0,
+                unresolved_ticks: 0,
+                target,
+            });
+        }
         let slot = self.mobs[pool - FIRST_MOB].add(pool, entity);
         self.insert(slot, id, pos)
     }
@@ -460,22 +472,7 @@ impl Entities {
                 let eye = self.eye(slot);
                 (!eye.expired()).then(|| StoredEntity::Eye(eye.clone()))
             }
-            _ => {
-                use mob::vanilla::storm;
-                let mob = self.mob(slot);
-                if mob.health <= 0.0 || mob.data::<storm::Riding>().is_some() {
-                    return None;
-                }
-                let rider = mob.data::<storm::MountedBy>().and_then(|p| self.by_id(p.0));
-                let mut saved = self.mob_mut(slot).save_snapshot();
-                if let Some(slot) = rider
-                    && self.mob(slot).health > 0.0
-                {
-                    let passenger = self.mob_mut(slot).save_snapshot();
-                    saved.data = Some(Box::new(storm::Passenger(Some(passenger))));
-                }
-                Some(StoredEntity::Mob(saved))
-            }
+            _ => self.snapshot_mob(slot),
         }
     }
 
@@ -645,10 +642,25 @@ impl Entities {
     /// Removes matching entities without disturbing the order of survivors.
     pub fn remove_where(&mut self, mut remove: impl FnMut(&mut Self, Slot) -> bool) -> Vec<i32> {
         let mut gone = Vec::new();
+        // Decide and snapshot before removing anything. A passenger can
+        // precede its vehicle in tick order or sit across a chunk edge.
+        for index in 0..self.order.len() {
+            let slot = self.order[index];
+            if remove(self, slot) {
+                gone.push(self.identity(slot).0);
+            }
+        }
+        if gone.is_empty() {
+            return gone;
+        }
+        let mut pending = gone.iter().peekable();
         let mut kept = 0;
         for index in 0..self.order.len() {
             let slot = self.order[index];
-            if !remove(self, slot) {
+            if pending
+                .peek()
+                .is_none_or(|&&id| self.by_id(id) != Some(slot))
+            {
                 self.order[kept] = slot;
                 kept += 1;
                 continue;
@@ -670,9 +682,10 @@ impl Entities {
                 EYES => self.eyes.remove(slot),
                 pool => self.mobs[pool - FIRST_MOB].remove(slot),
             }
-            gone.push(id);
+            pending.next();
         }
         self.order.truncate(kept);
+        self.prune_links(&gone);
         gone
     }
 

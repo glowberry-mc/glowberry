@@ -85,6 +85,7 @@ mod piglin;
 mod plants;
 mod recipe;
 mod redstone;
+mod ride;
 mod signs;
 mod skeleton;
 mod sleep;
@@ -177,6 +178,7 @@ async fn main() -> AppExit {
             "--piglin" => state.piglin = true,
             "--fortress" => state.fortress = true,
             "--ghast" => state.ghast = true,
+            "--ride" => state.ride = true,
             "--strider" => state.strider = true,
             "--recipe" => state.recipe = true,
             "--timber" => state.timber = true,
@@ -252,6 +254,7 @@ pub struct State {
     fortress: bool,
     fortress_hits: fortress::FireballHits,
     ghast: bool,
+    ride: bool,
     strider: bool,
     recipe: bool,
     timber: bool,
@@ -393,6 +396,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.nether {
         return nether::handle(bot, event).await;
+    }
+    if state.ride {
+        return ride::handle(bot, event).await;
     }
     if state.strider {
         return strider::handle(bot, event).await;

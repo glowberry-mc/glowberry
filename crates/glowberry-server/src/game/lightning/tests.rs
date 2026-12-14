@@ -300,8 +300,7 @@ fn replay(input: &str) {
                         .mob_slots()
                         .filter(|&s| {
                             let mob = game.entities.mob(s);
-                            mob.type_id.name() == name
-                                && (name == storm::HORSE || mob.data::<storm::Riding>().is_some())
+                            mob.type_id.name() == name && (name == storm::HORSE || mob.vehicle != 0)
                         })
                         .count() as i32
                 };
@@ -316,10 +315,10 @@ fn replay(input: &str) {
                 if number(1) == 10 {
                     for mount in game.entities.mob_slots() {
                         let horse = game.entities.mob(mount);
-                        let Some(riding) = horse.data::<storm::MountedBy>() else {
+                        let Some(riding) = game.entities.links.riders(horse.id).next() else {
                             continue;
                         };
-                        let rider = game.entities.mob(game.entities.by_id(riding.0).unwrap());
+                        let rider = game.entities.mob(game.entities.by_id(riding).unwrap());
                         let enchanted =
                             |slot| !enchantments::list(&rider.equipment(slot), false).is_empty();
                         writeln!(
@@ -384,27 +383,27 @@ fn trap_riders_survive_a_save_and_reload_once_each() {
     game.entities.remove_where(|_, _| true);
     for record in records {
         assert_eq!(record.list("Passengers").unwrap().len(), 1);
-        let StoredEntity::Mob(mut horse) =
+        let StoredEntity::Tree(tree) =
             StoredEntity::read_counting(record, game.world.mob_registry(), &mut Default::default())
                 .unwrap()
         else {
             panic!("unexpected passenger tree")
         };
-        horse.id = game.next_entity_id;
+        let id = game.next_entity_id;
         game.next_entity_id += 1;
-        game.add_loaded_mob(horse);
+        game.install_tree(*tree, id);
     }
     assert_eq!(game.entities.len(), 8);
     for slot in game.entities.mob_slots() {
         let mob = game.entities.mob(slot);
-        if let Some(rider) = mob.data::<storm::MountedBy>() {
-            let skeleton = game.entities.mob(game.entities.by_id(rider.0).unwrap());
-            assert_eq!(skeleton.data::<storm::Riding>().unwrap().0, mob.id);
+        if let Some(rider) = game.entities.links.riders(mob.id).next() {
+            let skeleton = game.entities.mob(game.entities.by_id(rider).unwrap());
+            assert_eq!(skeleton.vehicle, mob.id);
             for slot in ["head", "mainhand"] {
                 assert!(!enchantments::list(&skeleton.equipment(slot), false).is_empty());
             }
         } else {
-            assert!(mob.data::<storm::Riding>().is_some());
+            assert!(mob.vehicle != 0);
         }
     }
     game.shutdown();

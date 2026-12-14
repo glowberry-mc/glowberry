@@ -387,6 +387,8 @@ impl Game {
     }
 
     pub(super) fn remove_player(&mut self, index: usize, was_sleeping: bool) -> Player {
+        self.dismount(index);
+        self.release_leads(self.players[index].entity_id);
         self.cut_line(index);
         let player = self.players.remove(index);
         self.world
