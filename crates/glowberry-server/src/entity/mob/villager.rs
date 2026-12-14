@@ -42,6 +42,8 @@ pub struct Villager {
     pub food: i32,
     pub inventory: Inventory,
     pub xp: i32,
+    /// A trade earned the next level, but its map search has not finished.
+    pub pending_level: bool,
     pub restocks_today: i32,
     pub last_restock: i64,
     pub last_gossip_decay: i64,
@@ -470,6 +472,7 @@ impl Villager {
         let profession = registry_id("minecraft:villager_profession", name).expect("profession");
         if profession != self.profession {
             self.offers = None;
+            self.pending_level = false;
         }
         self.profession = profession;
     }
@@ -709,6 +712,10 @@ impl Villager {
                 true
             }),
             "Xp" => read_int(value, &mut self.xp),
+            "glowberry:pending_level" => value.as_byte().is_some_and(|pending| {
+                self.pending_level = pending != 0;
+                true
+            }),
             "RestocksToday" => read_int(value, &mut self.restocks_today),
             "LastRestock" => read_long(value, &mut self.last_restock),
             "LastGossipDecay" => read_long(value, &mut self.last_gossip_decay),
@@ -771,6 +778,9 @@ impl Villager {
             ),
         );
         nbt.insert("Xp", self.xp);
+        if self.pending_level {
+            nbt.insert("glowberry:pending_level", true);
+        }
         nbt.insert("LastRestock", self.last_restock);
         nbt.insert("LastGossipDecay", self.last_gossip_decay);
         nbt.insert("RestocksToday", self.restocks_today);

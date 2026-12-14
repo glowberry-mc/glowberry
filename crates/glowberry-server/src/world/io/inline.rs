@@ -116,7 +116,9 @@ impl Io {
             };
             let generator = driver.generator.as_deref().expect("staged terrain");
             if let super::super::generation::Job::Locate(search) = job {
-                let _ = search.reply.send(generator.locate(search.query));
+                if let Some(request) = search.run(generator) {
+                    driver.worker.handle(request);
+                }
                 continue;
             }
             let worker = RefCell::new(&mut driver.worker);

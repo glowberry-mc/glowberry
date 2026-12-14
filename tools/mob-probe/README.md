@@ -413,10 +413,10 @@ resulting `mobs.txt` when running `path_recompute_matches_vanilla_probe`.
 ## Village claims, work and trades
 
 Record each mode in a fresh directory outside the checkout. The worlds use
-26.4 and seed 42. Reusing a world advances the saved random sequences.
+26.4 and seed 42 except for `trade-repeat`. Reusing a world advances the saved random sequences.
 
 ```sh
-for mode in village village-work villager-restock trade-progress trades trade-normal trade-maps trade-rebalance
+for mode in village village-work villager-restock trade-progress trades trade-normal trade-maps trade-repeat trade-rebalance
 do
     tools/mob-probe/run.sh "$out/$mode" "$mode"
 done
@@ -427,6 +427,7 @@ GLOWBERRY_TRADE_PROGRESS="$out/trade-progress" \
 GLOWBERRY_TRADE_TRACE="$out/trades" \
 GLOWBERRY_TRADE_MAPS="$out/trade-normal" \
 GLOWBERRY_TRADE_FLAT="$out/trade-maps" \
+GLOWBERRY_TRADE_REPEAT="$out/trade-repeat" \
 cargo test -p glowberry-server --lib villager
 ```
 
@@ -467,10 +468,22 @@ Set `out` to an absolute path first. Keep the reports and worlds out of Git.
   decoration type, pixel offsets and rotation. The replay checks the
   destination markers and skips the changing player arrows. The village
   starts in the saved flat world each have `references` set to one.
+* `trade-repeat` makes five level two savanna cartographers at the same
+  position in a normal world with seed 3667843499152960800. Their desert
+  village maps point to chunks (288, -147), (-264, 343) and (293, 545).
+  The third is in grid cell 1,042 of the search.
 * `trade-rebalance` runs the 520 draws separately with the optional pack.
   Comparing the saved compounds with `trades` changes all 40 armourer draws
   and 36 librarian draws for this plains fixture. This comparison is
   between two vanilla runs. Glowberry refuses the optional pack.
+
+To time repeat searches, run
+`cargo test --release -p glowberry-server --lib exploration_search_cost -- --ignored --nocapture`.
+Set `GLOWBERRY_MAP_SEEDS` to comma-separated seeds (default 42). Each seed
+gets a fresh normal world. The test requests 40 different destinations
+per map type from chunk (0, 0), restarting at the centre each time. It
+prints microseconds per search, including region IO, with the game loop
+polling every 100 microseconds instead of waiting for the next tick.
 
 ## Villager restocking
 

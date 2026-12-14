@@ -267,20 +267,27 @@ at most three per villager (one bed, one bell and one confirmed or pending
 job). A village of 20 absent villagers therefore needs at most 960 B of
 records, plus vector capacity, and often none. No unclaimed site costs
 anything. A save briefly collects the live cross-chunk claims too. For a
-passenger the owner chunk is the root vehicle's. There is no expiry. If
+passenger the owner chunk is the root vehicle's. A vehicle saved with a
+player goes into the player file instead. Its villagers' claims are
+unavailable while that player is offline. There is no expiry. If
 an external edit deletes that chunk or it stays unreadable, the reservation
 can last until the site itself changes.
 
 Named trade sequences use two 64-bit words each, plus the key and NBT
 framing, only after the first draw. Villagers share a sequence per trade
-set across the level. A pending map trade keeps the remaining choices and
-the offers drawn so far until the search finishes or the trader disappears.
-Each search visits at most 1,024 placement cells and checks at most 64
-matching starts. A worker sends one candidate chunk's starts at a time.
-The IO thread can save a start before its terrain exists. The start's
-vanilla `references` count records the discovery, so no list grows with the
-number of maps sold. The map header cache holds up to 128 entries. Each
-player remembers the last map id sent for each hand, eight bytes in total.
+set across the level. A pending map trade keeps its own two words, the
+remaining choices and the offers drawn so far. Only a completed draw
+advances the shared sequence. A villager saved during a level-up keeps a
+`glowberry:pending_level` flag so it can retry when a customer returns.
+
+A worker visits successive rings up to the trade's radius (40,401 cells
+on a single grid at radius 100). Only one candidate per search is in
+flight. The IO thread checks the saved start's `references` count, so a
+worker can skip a used village after checking its first piece. Only a
+missing chunk needs its starts assembled. The IO thread can save those
+starts before terrain exists. There is no growing list of destinations.
+The map header cache holds up to 128 entries. Each player remembers the
+last map id sent for each hand, eight bytes in total.
 
 The IO thread reads entity regions alongside block chunks. The game thread
 installs live entities into their pools in file order. A sparse map keeps
@@ -638,6 +645,25 @@ A counting allocator over 25 consecutive seed 42 terrain calls measured 288,692 
 - `cargo xtask ram` measures a running server with bots. Use normal terrain and a fixed seed to compare settled RSS after workers retire.
 - `cargo xtask worldgen-bench` measures fresh chunks in memory. The native runs cover the worker pipeline and a deterministic single-threaded traversal. Settled RSS includes the generated chunks after the workers or single-threaded scratch have gone. The WASI run uses flat arrays, omits promotion, shape updates, population, scheduled ticks and structure entities, and hashes only blocks and light. Its linear memory size cannot be compared directly with RSS.
 - [`cargo xtask pregen-bench`](pregen-bench.md) measures a fresh normal world with structures, including lighting and saving. It verifies the saved full chunks after timing. CPU covers the timed square. Directory growth runs from the end of warm-up through shutdown.
+
+### Classic flat with villages
+
+With structures on, the worldgen pool decorates flat chunks with their
+eight neighbours. With structures off the IO thread builds each chunk
+alone. These are medians of three fresh worlds per row from
+`cargo xtask ram --glowberry-only --structures --seed 42`, with three
+worldgen workers. The five bots' views include the village at chunk
+(9, 11). Settled RSS is taken after another 45 seconds. Worker CPU sums
+the Linux scheduler's running time across the worldgen threads for the
+whole run, including lighting. The measurements use the last reading of
+each thread's `schedstat`, sampled every 200 ms until it retired. They
+exclude the game and IO threads.
+
+| Bots | Loaded chunks | Peak RSS (MiB) | Settled RSS (MiB) | Worldgen CPU (ms) | CPU range (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 0 | 14.4 | 14.4 | 0 | 0 |
+| 1 | 385 | 21.9 | 20.9 | 168 | 87 to 305 |
+| 5 | 1,267 | 36.2 | 29.2 | 264 | 259 to 585 |
 
 ### Earlier allocator measurements
 

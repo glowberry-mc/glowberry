@@ -1473,3 +1473,57 @@ fn villager_sequences_survive_a_broken_file_without_overwriting_it() {
     world.shutdown();
     assert_eq!(fs::read(path).unwrap(), b"broken");
 }
+
+/// Time repeated purchases from one origin, including the IO thread's
+/// reference checks. Each purchase starts at ring zero as a player would.
+#[test]
+#[ignore = "times exploration searches on fresh normal worlds"]
+fn exploration_search_cost() {
+    use glowberry_data::villagers::{Modifier, trade_sets};
+    let sets = trade_sets("minecraft:cartographer").unwrap();
+    let mut targets = std::collections::BTreeMap::new();
+    for trade in sets.iter().flat_map(|set| set.trades) {
+        if let Modifier::ExplorationMap(target) = trade.modifier {
+            targets.insert(target.decoration, target);
+        }
+    }
+    let seeds = std::env::var("GLOWBERRY_MAP_SEEDS").unwrap_or_else(|_| "42".into());
+    for seed in seeds.split(',').map(|value| value.parse::<i64>().unwrap()) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut world = World::open(&Config {
+            world: dir.path().to_owned(),
+            seed: Some(seed),
+            level_type: LevelType::Normal,
+            generate_structures: true,
+            ..Config::default()
+        })
+        .unwrap();
+        for (&name, &target) in &targets {
+            let mut seen = std::collections::HashSet::new();
+            let mut times = [0; 40];
+            for time in &mut times {
+                let start = Instant::now();
+                let mut search = world.search_map(here(ORIGIN), target);
+                let map = loop {
+                    if let std::task::Poll::Ready(map) = world.poll_map(&mut search) {
+                        break map.expect("destination within the trade radius");
+                    }
+                    std::thread::sleep(Duration::from_micros(100));
+                };
+                *time = start.elapsed().as_micros();
+                let marker = map
+                    .compound("minecraft:map_decorations")
+                    .unwrap()
+                    .compound("+")
+                    .unwrap();
+                let pos = (
+                    marker.double("x").unwrap() as i32,
+                    marker.double("z").unwrap() as i32,
+                );
+                assert!(seen.insert(pos), "{seed} {name} repeated {pos:?}");
+            }
+            eprintln!("seed {seed} {name} us {times:?}");
+        }
+        world.shutdown();
+    }
+}

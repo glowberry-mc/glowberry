@@ -154,14 +154,18 @@ public final class MobProbe {
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
             boolean live = List.of("bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "winter-data",
-                "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "village-work").contains(args[0]);
+                "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
             boolean fixture = live || netherMobs || List.of("rules", "ghast", "strider").contains(args[0]);
             boolean real = fixture || args[0].equals("normal") || args[0].equals("survey");
-            mapsEnabled = args[0].equals("trade-maps") || args[0].equals("trade-normal");
+            repeatMaps = args[0].equals("trade-repeat");
+            boolean normalMaps = repeatMaps || args[0].equals("trade-normal");
+            mapsEnabled = args[0].equals("trade-maps") || normalMaps;
             rebalance = args[0].equals("trade-rebalance");
-            var server = real ? probeServer(storage, packs, fixture ? 42 : Long.parseLong(args[1]), fixture && !args[0].equals("trade-normal"))
+            // The third desert village lies beyond the first 1,024 grid cells.
+            long fixtureSeed = repeatMaps ? 3667843499152960800L : 42;
+            var server = real ? probeServer(storage, packs, fixture ? fixtureSeed : Long.parseLong(args[1]), fixture && !normalMaps)
                 : GameTestServer.create(Thread.currentThread(), storage, packs, Optional.empty(), false, 1);
             var initialise = real ? MinecraftServer.class.getDeclaredMethod("createLevels")
                 : GameTestServer.class.getDeclaredMethod("initServer");
@@ -201,7 +205,7 @@ public final class MobProbe {
                     case "village-work" -> villageWork(server.overworld());
                     case "trade-progress" -> tradeProgress(server.overworld());
                     case "village" -> village(server.overworld());
-                    case "trades", "trade-rebalance", "trade-maps", "trade-normal" -> trades(server.overworld(), mapsEnabled);
+                    case "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat" -> trades(server.overworld(), mapsEnabled);
                     case "villager-restock" -> villagerRestock(server.overworld());
                     default -> throw new IllegalArgumentException(args[0]);
                 }
@@ -214,7 +218,7 @@ public final class MobProbe {
         System.exit(0);
     }
 
-    static boolean mapsEnabled, rebalance;
+    static boolean mapsEnabled, repeatMaps, rebalance;
 
     static GameTestServer probeServer(LevelStorageSource.LevelStorageAccess storage, PackRepository packs, long seed, boolean flat) throws Exception {
         var configData = WorldDataConfiguration.DEFAULT;
@@ -1182,7 +1186,7 @@ public final class MobProbe {
 
     static Villager villager(ServerLevel world, String job, int level, CompoundTag nbt) {
         var data = new CompoundTag();
-        data.putString("type", mapsEnabled ? "minecraft:desert" : "minecraft:plains");
+        data.putString("type", repeatMaps ? "minecraft:savanna" : mapsEnabled ? "minecraft:desert" : "minecraft:plains");
         data.putString("profession", "minecraft:" + job);
         data.putInt("level", level);
         nbt.put("VillagerData", data);
@@ -1198,8 +1202,10 @@ public final class MobProbe {
                                "fletcher", "leatherworker", "librarian", "mason", "shepherd", "toolsmith", "weaponsmith")) {
             if (maps && !job.equals("cartographer")) continue;
             for (int level = 1; level <= 5; level++) {
+                if (repeatMaps && level != 2) continue;
                 var name = Identifier.parse("trade_set/" + job + "/level_" + level);
-                for (int draw = 0; draw < (maps ? 2 : 8); draw++) {
+                int draws = repeatMaps ? 5 : maps ? 2 : 8;
+                for (int draw = 0; draw < draws; draw++) {
                     var trader = villager(world, job, level, new CompoundTag());
                     var offers = trader.getOffers();
                     var saved = saveMob(world, trader).getCompoundOrEmpty("Offers").getListOrEmpty("Recipes");

@@ -7,7 +7,7 @@
 //! and a second save of the same chunk replaces the queued one in place.
 //!
 //! A chunk that isn't on disk, or is only partly generated, is generated:
-//! flat chunks on the spot, vanilla's terrain in stages by the pipeline
+//! simple flat chunks on the spot, worlds with structures in the pipeline
 //! (see `pipeline.rs` and `generation.rs`), whose workers report back
 //! through this thread's request channel.
 //!
@@ -46,6 +46,7 @@ use glowberry_anvil::{Compression, Compressor};
 mod inline;
 #[cfg(not(feature = "embedded"))]
 pub(super) use glowberry_anvil::RegionStorage;
+use glowberry_data::villagers::MapTarget;
 use glowberry_light::Height;
 #[cfg(feature = "embedded")]
 pub(super) use inline::RegionStorage;
@@ -145,7 +146,8 @@ pub enum Request {
     File(LevelFile),
     LoadMap(i32),
     Locate(Box<maps::Locate>),
-    MapReference(Box<maps::Candidate>, bool, Sender<maps::Reference>),
+    InspectMap(Box<maps::Locate>, ChunkPos),
+    MapReference(Box<maps::Candidate>, MapTarget, Sender<maps::Reference>),
     /// The dimension's portal blocks, as `portals.dat` should hold them.
     SavePortals(Vec<i32>),
     SaveClaims(glowberry_nbt::Compound),
@@ -964,9 +966,30 @@ impl Worker {
                     pipeline.locate(search);
                 }
             }
-            Request::MapReference(candidate, skip_known, reply) => {
+            Request::InspectMap(mut search, pos) => {
+                // Unloaded, spent starts go straight back to the next cell.
+                // A live chunk may have changed since its last save.
+                if self.busy_chunk(pos) {
+                    search.saved(pos);
+                    return;
+                }
+                match self.read_map_chunk(pos) {
+                    Ok(None) => search.query.assemble = Some(pos),
+                    Ok(Some(mut data)) => {
+                        if map_start(&mut data, search.query.target).is_some() {
+                            search.saved(pos);
+                            return;
+                        }
+                    }
+                    Err(error) => error!(?pos, %error, "cannot check map destination"),
+                }
+                if let Generation::Staged(pipeline) = &self.generation {
+                    pipeline.locate(search);
+                }
+            }
+            Request::MapReference(candidate, target, reply) => {
                 let result = self
-                    .map_reference(&candidate, skip_known)
+                    .map_reference(&candidate, target)
                     .unwrap_or_else(|error| {
                         error!(?candidate.pos, %error, "cannot check map destination");
                         maps::Reference::Taken
@@ -1493,32 +1516,38 @@ impl Worker {
         }
     }
 
+    fn busy_chunk(&self, pos: ChunkPos) -> bool {
+        self.pending.contains_key(&pos)
+            || matches!(&self.generation, Generation::Staged(p) if p.has_partial(pos) || p.handed_off(pos))
+    }
+
+    fn read_map_chunk(&mut self, pos: ChunkPos) -> Result<Option<ChunkData>, String> {
+        self.storage
+            .read(pos.x, pos.z)
+            .map_err(|e| e.to_string())?
+            .map(|bytes| storage::read_data(&bytes))
+            .transpose()
+    }
+
     fn map_reference(
         &mut self,
         candidate: &maps::Candidate,
-        skip_known: bool,
+        target: MapTarget,
     ) -> Result<maps::Reference, String> {
         let pos = candidate.pos;
-        if self.pending.contains_key(&pos)
-            || matches!(&self.generation, Generation::Staged(p) if p.has_partial(pos) || p.handed_off(pos))
-        {
-            // Let the owner finish. The game will use the ordinary load path.
+        // Recheck ownership and references after the game thread's turn.
+        if self.busy_chunk(pos) {
             return Ok(maps::Reference::Load);
         }
-        let mut data = match self.storage.read(pos.x, pos.z).map_err(|e| e.to_string())? {
-            Some(bytes) => storage::read_data(&bytes)?,
+        let mut data = match self.read_map_chunk(pos)? {
+            Some(data) => data,
+            None if candidate.starts.is_empty() => return Ok(maps::Reference::Load),
             None => storage::map_chunk(candidate),
         };
-        let Some(start) = data
-            .extra
-            .compound_mut("structures")
-            .and_then(|s| s.compound_mut("starts"))
-            .and_then(|s| s.compound_mut(candidate.id))
-            .filter(|s| maps::usable(s, candidate.id, skip_known))
-        else {
+        let Some(start) = map_start(&mut data, target) else {
             return Ok(maps::Reference::Taken);
         };
-        if skip_known {
+        if target.skip_known {
             start.insert("references", 1);
             data.to_bytes()
                 .and_then(|bytes| write_region(&mut self.storage, pos, &bytes))
@@ -1551,6 +1580,19 @@ impl Worker {
         }
         Ok(())
     }
+}
+
+fn map_start(data: &mut ChunkData, target: MapTarget) -> Option<&mut glowberry_nbt::Compound> {
+    let starts = data
+        .extra
+        .compound_mut("structures")?
+        .compound_mut("starts")?;
+    let id = target.structures.iter().find(|id| {
+        starts
+            .compound(id)
+            .is_some_and(|s| maps::usable(s, id, target.skip_known))
+    })?;
+    starts.compound_mut(id)
 }
 
 fn saved_rooms<'a>(

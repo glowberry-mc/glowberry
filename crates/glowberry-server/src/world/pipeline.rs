@@ -184,7 +184,7 @@ impl Pipeline {
     }
 
     pub(super) fn locate(&self, search: Box<super::maps::Locate>) {
-        self.pool.submit(Job::Locate(search), 0);
+        self.pool.submit(Job::Locate(search), u32::MAX);
     }
 
     pub fn abandon(&mut self) {
