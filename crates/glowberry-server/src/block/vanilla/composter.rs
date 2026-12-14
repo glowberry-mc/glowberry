@@ -32,8 +32,8 @@ pub(super) static COMPOSTER: Behaviour = Behaviour {
         };
         if n < FULL {
             add(level, pos, state, layers);
+            actor.used(level, item);
             if !actor.creative {
-                actor.used(level, item);
                 level.effects.push(Effect::ChangeHeldItem {
                     entity_id: actor.entity_id,
                     hand,

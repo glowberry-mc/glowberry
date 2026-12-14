@@ -59,6 +59,7 @@ fn interact_item(
     }
     let shear = item.item().name() == "minecraft:shears";
     let next = if shear && state.get(HONEY_LEVEL) == Some(5) {
+        actor.used(level, item);
         shear_combs(level, pos);
         state.with(HONEY_LEVEL, 0).unwrap()
     } else if let Some(row) = level.rules.cauldron_exchange(state, item.item())

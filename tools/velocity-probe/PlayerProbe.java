@@ -316,6 +316,20 @@ public class PlayerProbe {
             p.gameMode.useItemOn(p, world, p.getMainHandItem(), InteractionHand.MAIN_HAND,
                 new BlockHitResult(new Vec3(3.5, 101, 9.5), net.minecraft.core.Direction.UP, new BlockPos(3, 100, 9), false));
             dump(out, p, mode.getName() + "_cauldron_fill");
+            var at = new BlockPos(4, 100, 9);
+            var hit = new BlockHitResult(new Vec3(4.5, 101, 9.5), net.minecraft.core.Direction.UP, at, false);
+            world.setBlock(at, Blocks.RESPAWN_ANCHOR.defaultBlockState(), 2);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.GLOWSTONE, 2));
+            p.gameMode.useItemOn(p, world, p.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
+            dump(out, p, mode.getName() + "_anchor");
+            world.setBlock(at, Blocks.COMPOSTER.defaultBlockState(), 2);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.PUMPKIN_PIE, 2));
+            p.gameMode.useItemOn(p, world, p.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
+            dump(out, p, mode.getName() + "_composter");
+            world.setBlock(at, Blocks.BEEHIVE.defaultBlockState().setValue(BeehiveBlock.HONEY_LEVEL, 5), 2);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.SHEARS));
+            p.gameMode.useItemOn(p, world, p.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
+            dump(out, p, mode.getName() + "_hive_shears");
         }
         p.setGameMode(GameType.SURVIVAL);
         var note = new BlockPos(6, 100, 4);
