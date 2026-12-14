@@ -252,7 +252,7 @@ pub struct State {
     end_eye: bool,
     piglin: bool,
     fortress: bool,
-    fortress_hits: fortress::FireballHits,
+    fortress_hits: fortress::Hits,
     ghast: bool,
     ride: bool,
     strider: bool,
