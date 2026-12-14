@@ -9,7 +9,7 @@ use glowberry_data::{
 };
 use glowberry_protocol::{
     item::ItemStack,
-    packets::block::{BlockHit, BlockPos, Hand, Sound},
+    packets::block::{BlockHit, BlockPos, Hand, LevelEvent, Sound},
 };
 
 use super::{Actor, Behaviour, BlockWorld, ItemPlacement, UseResult, flags, has, relative, set};
@@ -377,6 +377,46 @@ impl Bucket {
             _ => Self::Animal(mobs.bucket(item)?.1),
         })
     }
+}
+
+pub(crate) fn pick_up(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+) -> Option<(ItemStack, &'static str)> {
+    let state = level.block(pos);
+    let powder_snow = state == block::POWDER_SNOW;
+    let dry = state
+        .with(WATERLOGGED, false)
+        .filter(|&after| after != state);
+    let water_source = state == block::WATER || crate::block::bubble::drag(state).is_some();
+    let (item, sound) = if water_source || dry.is_some() {
+        ("minecraft:water_bucket", "minecraft:item.bucket.fill")
+    } else if state == block::LAVA {
+        ("minecraft:lava_bucket", "minecraft:item.bucket.fill_lava")
+    } else if powder_snow {
+        (
+            "minecraft:powder_snow_bucket",
+            "minecraft:item.bucket.fill_powder_snow",
+        )
+    } else {
+        return None;
+    };
+    if !level.set_block(pos, dry.unwrap_or(block::AIR), flags::DEFAULT) {
+        return None;
+    }
+    if powder_snow {
+        level.level_event(None, LevelEvent::DESTROY_BLOCK, pos, i32::from(state.id()));
+    } else if let Some(dry) = dry
+        && !(level.rules.behaviour(dry).supported)(level, pos, dry)
+    {
+        level.set_block(pos, block::AIR, flags::DEFAULT);
+        level.level_event(None, LevelEvent::DESTROY_BLOCK, pos, i32::from(dry.id()));
+        level.effects.push(Effect::Drops { pos, state: dry });
+    }
+    Some((
+        ItemStack::new(ItemId::from_name(item).unwrap(), 1, None),
+        sound,
+    ))
 }
 
 /// A blocked pour keeps its contents. Evaporation still empties the bucket

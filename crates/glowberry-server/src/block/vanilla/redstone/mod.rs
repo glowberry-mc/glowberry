@@ -4,7 +4,7 @@
 mod analog;
 mod daylight;
 mod diode;
-mod dispenser;
+pub(crate) mod dispenser;
 mod note;
 mod observer;
 mod openable;

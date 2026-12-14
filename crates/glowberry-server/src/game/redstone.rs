@@ -1,5 +1,7 @@
 //! The game thread's side of redstone: what blocks can't do alone.
 
+mod targets;
+
 #[cfg(test)]
 pub(super) mod tests;
 
@@ -198,6 +200,30 @@ impl super::Game {
         let step = facing.step().map(f64::from);
         let mut position = dispense_slot(pos, facing);
         match item {
+            Dispense::Target(target, slot, stack, next) => {
+                let pulse = crate::block::dispenser::Pulse { pos, facing, slot };
+                let success =
+                    self.dispenser_target(crate::block::relative(pos, facing), target, &stack);
+                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                pulse.resume(&mut level, &stack, target, next, success);
+                let effects = level.effects;
+                self.apply_effects(effects);
+            }
+            Dispense::Boat(kind, at, stack) => {
+                let yaw = match facing {
+                    Direction::East => -90.,
+                    Direction::North => 180.,
+                    Direction::West => 90.,
+                    _ => 0.,
+                };
+                let boat = crate::entity::boat::Boat::new(
+                    kind,
+                    crate::host::uuid().as_u128(),
+                    at,
+                    [yaw, 0.],
+                );
+                self.launch_boat(boat, &stack);
+            }
             Dispense::Release(at, stack) => self.release_bucket(at, &stack),
             Dispense::Cart(at, stack) => {
                 if let Some(mut cart) =
@@ -228,59 +254,39 @@ impl super::Game {
                 ];
                 self.spawn_item(position, velocity, stack, 0, None);
             }
-            Dispense::Shoot(ammunition) if ammunition.item().name() == "minecraft:fire_charge" => {
-                position =
-                    std::array::from_fn(|i| f64::from([pos.x, pos.y, pos.z][i]) + 0.5 + step[i]);
-                // A dispenser gives the charge its full launch velocity.
-                // A blaze starts it at just the acceleration power.
-                let velocity =
-                    step.map(|v| v + 0.11485 * (self.rng.next_f64() - self.rng.next_f64()));
-                let slot = self.launch_small_fireball((0, 0), position, velocity);
-                self.entities.fireball_mut(slot).velocity = velocity;
-            }
             Dispense::Shoot(ammunition) => {
-                use projectile::Thrown;
-                let kind = Thrown::from_item(ammunition.item());
-                let (ty, speed, spread) = if ammunition.item().name() == projectile::ROCKET.name {
-                    // Just outside the face, without the arrow's upward offset.
-                    position = std::array::from_fn(|i| {
-                        f64::from([pos.x, pos.y, pos.z][i]) + 0.5 + step[i] * (0.5 + 1e-5)
-                    });
-                    (&projectile::ROCKET, 0.5, 1.0)
-                } else if let Some(kind) = kind {
-                    let offset = if kind == Thrown::Wind {
-                        1.0
-                    } else {
-                        f64::from(0.7_f32)
-                    };
-                    position = std::array::from_fn(|i| {
-                        f64::from([pos.x, pos.y, pos.z][i]) + 0.5 + step[i] * offset
-                    });
-                    if kind != Thrown::Wind {
-                        position[1] += 0.1;
-                    }
-                    let (speed, spread) = match kind {
-                        Thrown::Wind => (1.0, 6.666_666_5),
-                        Thrown::Bottle | Thrown::Splash | Thrown::Lingering => (1.375, 3.0),
-                        _ => (1.1, 6.0),
-                    };
-                    (kind.projectile(), speed, spread)
+                let Some(launch) = crate::block::dispenser::launch(&ammunition) else {
+                    return;
+                };
+                position = std::array::from_fn(|i| {
+                    f64::from([pos.x, pos.y, pos.z][i])
+                        + 0.5
+                        + step[i] * launch.scale
+                        + launch.offset[i]
+                });
+                if ammunition.item().name() == "minecraft:fire_charge" {
+                    // Unlike a blaze the dispenser starts the charge at full speed.
+                    let velocity =
+                        projectile::launch(step, launch.power, launch.uncertainty, &mut self.rng);
+                    let slot = self.launch_small_fireball((0, 0), position, velocity);
+                    self.entities.fireball_mut(slot).velocity = velocity;
+                    return;
+                }
+                let ty = if ammunition.item().name() == projectile::ROCKET.name {
+                    &projectile::ROCKET
                 } else {
-                    (&projectile::ARROW, 1.1, 6.0)
+                    projectile::Thrown::from_item(ammunition.item())
+                        .map_or(&projectile::ARROW, |kind| kind.projectile())
                 };
                 self.launch_projectile(
                     ty,
                     Shot {
                         owner: (0, 0),
                         position,
-                        direction: if ty.pool == crate::entity::ARROWS {
-                            [step[0], step[1] + 0.1, step[2]]
-                        } else {
-                            step
-                        },
-                        inherited: [0.0; 3],
-                        speed,
-                        spread,
+                        direction: step,
+                        inherited: [0.; 3],
+                        speed: launch.power,
+                        spread: launch.uncertainty,
                         base_damage: 2.0,
                         critical: false,
                         pickup: Pickup::Allowed,
@@ -323,7 +329,7 @@ impl super::Game {
 impl super::Game {
     /// Summons what a layout asks for, as the probe's `summon` does.
     pub(super) fn summon_for_trace(&mut self, kind: &str, position: [f64; 3], nbt: &str) {
-        if kind.ends_with("minecart") {
+        if !matches!(kind, "arrow" | "wind_charge" | "item") {
             let data = if nbt.is_empty() {
                 Default::default()
             } else {
@@ -441,11 +447,20 @@ impl super::Game {
                         mob.type_id.name().trim_start_matches("minecraft:"),
                         place(mob.pos)
                     ),
-                    StoredEntity::Arrow(arrow) => format!("n arrow {}", place(arrow.pos)),
+                    StoredEntity::Arrow(arrow) => format!(
+                        "n {} {}",
+                        arrow.kind.name().trim_start_matches("minecraft:"),
+                        place(arrow.pos)
+                    ),
                     StoredEntity::Fireball(ball) => format!(
                         "n {} {}",
                         ball.name().trim_start_matches("minecraft:"),
                         place(ball.pos)
+                    ),
+                    StoredEntity::Boat(boat) => format!(
+                        "n {} {}",
+                        boat.kind.name().trim_start_matches("minecraft:"),
+                        place(boat.pos)
                     ),
                     StoredEntity::Cart(cart) => {
                         use std::fmt::Write;

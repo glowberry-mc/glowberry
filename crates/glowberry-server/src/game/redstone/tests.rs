@@ -648,6 +648,35 @@ fn run(layouts: &[Layout<'_>]) -> String {
             game.world.trace = None;
             let snapshot = layout.snapshot(&mut previous, |pos| game.world.block(pos).id().into());
             writeln!(out, "{prefix}={snapshot}").unwrap();
+            if layout.name.starts_with("dispense_") {
+                let mut seen = std::collections::HashSet::new();
+                for action in &layout.actions {
+                    let Kind::Items([x, y, z], ..) = action.kind else {
+                        continue;
+                    };
+                    let pos = BlockPos::new(x, layout.y + y, z);
+                    if !seen.insert(pos) {
+                        continue;
+                    }
+                    let storage = game.world.block_entity(pos).unwrap().as_storage().unwrap();
+                    write!(out, "{prefix}d {}", layout.at(pos)).unwrap();
+                    for (i, stack) in storage.items[..storage.kind.slots()].iter().enumerate() {
+                        if !stack.is_empty() {
+                            let damage = stack
+                                .integer_component("minecraft:damage", Some(0))
+                                .unwrap_or_default();
+                            write!(
+                                out,
+                                " {i}={}x{}/{damage}",
+                                stack.item().name().trim_start_matches("minecraft:"),
+                                stack.count()
+                            )
+                            .unwrap();
+                        }
+                    }
+                    out.push('\n');
+                }
+            }
             if layout.name.starts_with("interact_cook") {
                 campfire_trace(&mut out, &prefix, &game, BlockPos::new(1812, layout.y, 4));
             }
@@ -692,7 +721,7 @@ fn entity_summary(case: &str, line: &str) -> String {
         let [x, y, z] = [1, 2, 3].map(|i| fields[i].parse::<f64>().unwrap().floor() as i32);
         return format!("cod {x} {y} {z}");
     }
-    if fields[0] == "arrow" || case == "thrown_dispensers" {
+    if fields[0] == "arrow" || matches!(case, "thrown_dispensers" | "dispense_ammo") {
         // A dispenser's aim is random.
         return fields[0].to_owned();
     }
@@ -739,6 +768,30 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
             }
             rest = parts.join(" ");
         }
+        if case == "dispense_equipment" && kind == "p" && rest.contains(".ambient ") {
+            // Idle chatter can occur independently of the pulse.
+            continue;
+        }
+        if case == "dispense_return" && kind == "d" {
+            // All nine stacks start identical. Any one slot can be chosen.
+            let mut slots: Vec<_> = rest
+                .split_whitespace()
+                .skip(1)
+                .map(|s| s.split_once('=').unwrap().1)
+                .collect();
+            slots.sort_unstable();
+            rest = slots.join(" ");
+        }
+        if case == "dispense_eggs" && kind == "p" {
+            // Farm animals choose a voice variant at spawn.
+            for species in ["cow", "pig"] {
+                if rest.starts_with(&format!("entity.{species}_"))
+                    && let Some((_, tail)) = rest.split_once(".ambient ")
+                {
+                    rest = format!("entity.{species}.ambient {tail}");
+                }
+            }
+        }
         if kind == "p" {
             // Pitch is often random: the sound, place and volume have to match.
             let fields: Vec<&str> = rest.split(' ').collect();
@@ -755,7 +808,9 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
         }
         // Keep container effects in order relative to block writes and events.
         let kind = if (case.starts_with("lectern_") && matches!(kind, "s" | "l" | "p"))
-            || ((case.starts_with("shulker_")
+            || ((case.starts_with("dispense_")
+                || case == "dispensers"
+                || case.starts_with("shulker_")
                 || case.starts_with("cart_")
                 || case.starts_with("brew_")
                 || case.starts_with("interact_")
@@ -790,7 +845,18 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
         let Some(items) = row.get_mut("n") else {
             continue;
         };
-        if name.starts_with("interact_") {
+        if *name == "dispense_animals" {
+            // Shearing gives one to three wool. Keep a missing or excess drop visible.
+            let wool = items
+                .iter()
+                .filter(|item| item.starts_with("item white_wool "))
+                .count();
+            if (1..=3).contains(&wool) {
+                items.retain(|item| !item.starts_with("item white_wool "));
+                items.push("wool".into());
+            }
+        }
+        if name.starts_with("interact_") || name.starts_with("dispense_") {
             items.sort_unstable();
         } else if name.starts_with("cart_") {
             // Container drops split randomly. Compare the total of each item
@@ -833,10 +899,12 @@ fn differences(expected: &str, actual: &str) -> Vec<String> {
             .zip(&got)
             .find(|(want, got)| want != got)
             .map(|(want, got)| {
-                let kind = ["s", "e", "l", "p", "x", "=", "m", "n", "u", "c", "ordered"]
-                    .into_iter()
-                    .find(|kind| want.1.get(kind) != got.1.get(kind))
-                    .unwrap_or("?");
+                let kind = [
+                    "s", "e", "l", "p", "x", "=", "m", "n", "u", "c", "d", "ordered",
+                ]
+                .into_iter()
+                .find(|kind| want.1.get(kind) != got.1.get(kind))
+                .unwrap_or("?");
                 let list = |trace: &BTreeMap<&str, Vec<String>>| {
                     trace.get(kind).cloned().unwrap_or_default()
                 };
@@ -916,6 +984,23 @@ fn a_player_at_protected_spawn_lights_ore_but_cannot_crack_ice() {
         .set_block(pos, glowberry_data::block::BRITTLE_ICE);
     game.tick_player_footing(0);
     assert_eq!(game.world.block(pos), glowberry_data::block::BRITTLE_ICE);
+}
+
+#[test]
+fn two_dispensers_cannot_shear_the_same_sheep_in_one_tick() {
+    let trace = run(&parse(
+        "case dispense_pair 96 5 -1 3
+         0 0 -1 0 15 -1 15 stone
+         0 6 0 8 dispenser[facing=east]
+         0 items 6 0 8 4 shears 1
+         0 8 0 8 dispenser[facing=west]
+         0 items 8 0 8 4 shears 1
+         5 summon sheep 7.5 0 8.5 {NoAI:1b,Color:0b}
+         2 5 0 8 redstone_block
+         2 9 0 8 redstone_block",
+    ));
+    assert!(trace.contains("dispense_pair 5 d 6,0,8 4=shearsx1/1"));
+    assert!(trace.contains("dispense_pair 5 d 8,0,8 4=shearsx1/0"));
 }
 
 #[test]

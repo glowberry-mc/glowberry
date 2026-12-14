@@ -73,7 +73,7 @@ pub(in crate::block) fn tick(
 
 pub(super) fn tool(
     level: &mut BlockWorld<'_>,
-    actor: &Actor<'_>,
+    actor: Option<&Actor<'_>>,
     item: &ItemStack,
     pos: BlockPos,
     state: BlockState,
@@ -99,13 +99,16 @@ pub(super) fn tool(
     };
     level.set_block(pos, state.with_copper_finish(next).unwrap(), flags::DEFAULT);
     if let Some(sound) = axe_sound {
-        level.play_sound(Some(actor.entity_id), pos, sound, 1.0, 1.0);
+        level.play_sound(actor.map(|a| a.entity_id), pos, sound, 1.0, 1.0);
     }
     let (right, left) = resolve_chest_pair(pos, |at| level.block(at));
     let partner = left.map(|left| if pos == right { left } else { right });
     for at in std::iter::once(pos).chain(partner) {
+        if actor.is_none() {
+            level.play_sound(None, pos, "minecraft:item.honeycomb.wax_on", 1.0, 1.0);
+        }
         level.level_event(None, event, at, 0);
-        if axe_sound.is_none() {
+        if axe_sound.is_none() && actor.is_some() {
             // Both wax sounds originate at the clicked half.
             level.play_sound(None, pos, "minecraft:item.honeycomb.wax_on", 1.0, 1.0);
         }

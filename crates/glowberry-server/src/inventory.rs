@@ -745,7 +745,7 @@ pub(crate) fn equipment_slot(stack: &ItemStack) -> Option<EquipmentSlot> {
 }
 
 /// The armour slot a stack goes in, if it is armour a player can wear.
-fn armour_slot(stack: &ItemStack) -> Option<usize> {
+pub(crate) fn armour_slot(stack: &ItemStack) -> Option<usize> {
     match equipment_slot(stack)? {
         EquipmentSlot::Head => Some(5),
         EquipmentSlot::Chest => Some(6),

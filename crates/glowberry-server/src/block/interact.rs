@@ -246,7 +246,7 @@ impl BlockWorld<'_> {
 }
 
 /// Complete a placement once the target and its supported state are known.
-fn place_chosen(
+pub(super) fn place_chosen(
     level: &mut BlockWorld<'_>,
     item: &ItemStack,
     placement: ItemPlacement,

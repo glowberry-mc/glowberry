@@ -1,14 +1,14 @@
 //! Items that use an eye ray, including buckets and water surface plants.
 
-use glowberry_data::{ItemId, SoundEventId, block as blocks, property::WATERLOGGED};
-use glowberry_protocol::packets::{
-    block::{LevelEvent, UseItem},
-    entity::HandSwing,
-};
+use glowberry_data::{ItemId, SoundEventId, property::WATERLOGGED};
+use glowberry_protocol::packets::{block::UseItem, entity::HandSwing};
 
 use super::*;
 use crate::{
-    block::{HeldItemChange, interactions::Bucket},
+    block::{
+        HeldItemChange,
+        interactions::{Bucket, pick_up},
+    },
     entity::mob::{MobRegistry, vanilla::aquatic},
     inventory::{HOTBAR, MAIN, OFF_HAND, same_kind},
 };
@@ -270,40 +270,6 @@ fn exchange_stack(inventory: &mut Inventory, hand: Hand, result: ItemStack, dupl
     }
 }
 
-fn pick_up(level: &mut BlockWorld<'_>, pos: BlockPos) -> Option<(ItemStack, &'static str)> {
-    let state = level.block(pos);
-    let powder_snow = state == blocks::POWDER_SNOW;
-    let dry = state
-        .with(WATERLOGGED, false)
-        .filter(|&after| after != state);
-    let water_source = state == blocks::WATER || block::bubble::drag(state).is_some();
-    let (item, sound) = if water_source || dry.is_some() {
-        ("minecraft:water_bucket", "minecraft:item.bucket.fill")
-    } else if state == blocks::LAVA {
-        ("minecraft:lava_bucket", "minecraft:item.bucket.fill_lava")
-    } else if powder_snow {
-        (
-            "minecraft:powder_snow_bucket",
-            "minecraft:item.bucket.fill_powder_snow",
-        )
-    } else {
-        return None;
-    };
-    if !level.set_block(pos, dry.unwrap_or(blocks::AIR), flags::DEFAULT) {
-        return None;
-    }
-    if powder_snow {
-        level.level_event(None, LevelEvent::DESTROY_BLOCK, pos, i32::from(state.id()));
-    } else if let Some(dry) = dry
-        && !(level.rules.behaviour(dry).supported)(level, pos, dry)
-    {
-        level.set_block(pos, blocks::AIR, flags::DEFAULT);
-        level.level_event(None, LevelEvent::DESTROY_BLOCK, pos, i32::from(dry.id()));
-        level.effects.push(Effect::Drops { pos, state: dry });
-    }
-    Some((stack(item), sound))
-}
-
 /// Returns the placement position, including a container filled in place.
 fn pour(
     level: &mut BlockWorld<'_>,
@@ -325,6 +291,7 @@ fn pour(
 
 #[cfg(test)]
 mod tests {
+    use glowberry_data::block as blocks;
     use glowberry_data::{BlockState, property::LEVEL};
 
     use super::*;

@@ -973,12 +973,12 @@ impl Game {
             };
             let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes)
                 .with_entities(&view);
-            let frost = level.run_block_ticks();
+            let pause = level.run_block_ticks();
             let effects = level.effects;
             self.apply_effects(effects);
-            // Frosted ice thaws by chance, which is the game's to roll.
-            match frost {
-                Some((pos, state)) => self.thaw_frost(pos, state),
+            match pause {
+                Some(block::redstone::TickPause::Thaw(pos, state)) => self.thaw_frost(pos, state),
+                Some(block::redstone::TickPause::Interaction) => continue,
                 None => break,
             }
         }

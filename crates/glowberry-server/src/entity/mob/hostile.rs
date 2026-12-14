@@ -222,6 +222,24 @@ const EQUIPMENT: [&str; 8] = [
 ];
 
 impl Mob {
+    pub fn equip_loot(&mut self, name: &str, stack: &glowberry_protocol::item::ItemStack) {
+        let extra = std::sync::Arc::make_mut(self.extra.get_or_insert_with(Default::default));
+        for name in ["equipment", "drop_chances"] {
+            if extra.compound(name).is_none() {
+                extra.insert(name, glowberry_nbt::Compound::new());
+            }
+        }
+        extra
+            .compound_mut("equipment")
+            .unwrap()
+            .insert(name, stack.to_nbt(|_| {}).unwrap());
+        extra
+            .compound_mut("drop_chances")
+            .unwrap()
+            .insert(name, 2.0_f32);
+        extra.insert("PersistenceRequired", true);
+    }
+
     pub fn equipment(&self, slot: &str) -> glowberry_protocol::item::ItemStack {
         self.extra
             .as_ref()

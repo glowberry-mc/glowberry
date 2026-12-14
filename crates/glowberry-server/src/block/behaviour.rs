@@ -216,6 +216,7 @@ pub enum ItemPlacement {
 pub struct Rules {
     blocks: Vec<BlockRules>,
     items: Vec<ItemPlacement>,
+    pub(super) dispensers: Vec<(ItemId, super::dispenser::Handler)>,
     cauldron_exchanges: HashMap<(BlockState, ItemId), CauldronExchange>,
     containers: Vec<(BlockId, &'static ContainerRules)>,
     pub vanilla: Vanilla,
@@ -238,6 +239,7 @@ impl Rules {
                 block_count
             ],
             items: vec![ItemPlacement::None; item_count],
+            dispensers: Vec::new(),
             cauldron_exchanges: HashMap::new(),
             containers: Vec::new(),
             vanilla,
@@ -300,6 +302,17 @@ impl Rules {
 
     pub fn register_item(&mut self, item: ItemId, placement: ItemPlacement) {
         self.items[usize::from(item.0)] = placement;
+    }
+
+    /// Override an item's dispenser action. Vanilla defaults live in a shared table.
+    pub fn register_dispenser(&mut self, item: ItemId, handler: super::dispenser::Handler) {
+        match self
+            .dispensers
+            .binary_search_by_key(&item.0, |(id, _)| id.0)
+        {
+            Ok(i) => self.dispensers[i].1 = handler,
+            Err(i) => self.dispensers.insert(i, (item, handler)),
+        }
     }
 
     /// Adds or replaces an exchange for a particular cauldron state and held item.

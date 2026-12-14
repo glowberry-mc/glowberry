@@ -139,6 +139,10 @@ impl Rules {
             let item = ItemId(index as u16);
             rules.register_item(item, item_placement(item, blocks.entries.len()));
         }
+        rules.register_dispenser(
+            ItemId::from_name("minecraft:powder_snow_bucket").unwrap(),
+            redstone::dispenser::powder_snow,
+        );
         rules.register_container(id("composter"), &composter::CONTAINER);
         cauldron::register_exchanges(&mut rules);
         hive::register(&mut rules);
@@ -156,7 +160,7 @@ pub(super) fn use_tool(
     if item.item().name() == "minecraft:bone_meal" {
         return plants::underwater(level, hit, state);
     }
-    copper::tool(level, actor, item, hit.pos, state)
+    copper::tool(level, Some(actor), item, hit.pos, state)
         .or_else(|| interactions::tool(level, actor, item, hit, state))
         .or_else(|| portal::ignite(level, actor, item, hit))
 }

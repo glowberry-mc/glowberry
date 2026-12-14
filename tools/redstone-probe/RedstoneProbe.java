@@ -269,6 +269,21 @@ public final class RedstoneProbe {
                             Recorder.line(row.toString());
                         }
                     }
+                    if (layout.name().startsWith("dispense_")) {
+                        var seen = new java.util.HashSet<BlockPos>();
+                        for (Action action : layout.actions()) {
+                            if (!action.kind().equals("cmd") || action.min() == null || !seen.add(action.min())) continue;
+                            var dispenser = (net.minecraft.world.Container) world.getBlockEntity(action.min());
+                            var row = new StringBuilder("d " + Recorder.at(action.min()));
+                            for (int i = 0; i < dispenser.getContainerSize(); i++) {
+                                var stack = dispenser.getItem(i);
+                                if (!stack.isEmpty()) row.append(" ").append(i).append("=")
+                                    .append(BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath())
+                                    .append("x").append(stack.getCount()).append("/").append(stack.getDamageValue());
+                            }
+                            Recorder.line(row.toString());
+                        }
+                    }
                     moving(world, layout);
                     entities(world, layout);
                     Recorder.out = null;
@@ -577,7 +592,7 @@ public final class RedstoneProbe {
                 var pos = position(fields, 2, layout.y());
                 String command = "item replace block " + pos.getX() + " " + pos.getY() + " " + pos.getZ()
                     + " container." + fields[5] + " with " + fields[6] + " " + fields[7];
-                layout.actions().add(new Action(tick, period, "cmd", null, null, null, command));
+                layout.actions().add(new Action(tick, period, "cmd", pos, pos, null, command));
             } else if (fields[1].equals("kill")) {
                 layout.actions().add(new Action(tick, period, "cmd", null, null, null, "kill @e[type=!player]"));
             } else if (fields[1].equals("time")) {

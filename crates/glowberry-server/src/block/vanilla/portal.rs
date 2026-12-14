@@ -207,20 +207,23 @@ pub fn ignite(
     if !level.block(pos).data().is_air() {
         return Some(UseResult::Refused);
     }
-    let fire = fire::burning_at(level, pos);
-    // Fire with nothing to burn on still goes into an empty frame.
-    let lights = || {
-        NEIGHBOUR_ORDER
+    let Some(fire) = ignition_state(level, pos) else {
+        return Some(UseResult::Refused);
+    };
+    level.play_sound(Some(actor.entity_id), pos, sound, 1.0, 1.0);
+    level.set_block(pos, fire, flags::DEFAULT);
+    Some(result)
+}
+
+/// Fire without support can still light an empty frame.
+pub(super) fn ignition_state(level: &BlockWorld<'_>, pos: BlockPos) -> Option<BlockState> {
+    fire::burning_at(level, pos).or_else(|| {
+        (NEIGHBOUR_ORDER
             .iter()
             .any(|&side| is_frame(level, relative(pos, side)))
-            && Frame::unlit(level, pos).is_some()
-    };
-    if fire.is_none() && !lights() {
-        return Some(UseResult::Refused);
-    }
-    level.play_sound(Some(actor.entity_id), pos, sound, 1.0, 1.0);
-    level.set_block(pos, fire.unwrap_or(block::FIRE), flags::DEFAULT);
-    Some(result)
+            && Frame::unlit(level, pos).is_some())
+        .then_some(block::FIRE)
+    })
 }
 
 /// A standing portal: the upright rectangle of its blocks.
