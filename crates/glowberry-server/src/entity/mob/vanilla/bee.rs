@@ -51,7 +51,8 @@ pub(super) static BEE: MobType = MobType {
         step: "",
     },
     hooks: MobHooks {
-        flying: true,
+        flight: Some(FlightGoal::Pollinate),
+        melee_kind: DamageKind::Sting,
         metadata: Some(|mob, values| {
             values.push((
                 18,
@@ -154,7 +155,7 @@ impl Flight {
     pub fn store(self, mob: &mut Mob) {
         let [lo, hi] = self.elapsed.to_ne_bytes();
         mob.state = [mob.state[0], lo, hi, self.crops, self.search_delay];
-        debug_assert!(self.progress < 4096 && self.hovering < 4096);
+        assert!(self.progress < 4096 && self.hovering < 4096);
         let clocks = u32::from(self.progress) | (u32::from(self.hovering) << 12);
         let [a, b, c, _] = clocks.to_le_bytes();
         let [d, e] = self.excluded.to_ne_bytes();

@@ -19,7 +19,6 @@ use crate::{
         physics,
     },
     game::{effects::Living, ray::Ray},
-    vitals::DamageKind,
 };
 
 impl Game {
@@ -457,17 +456,18 @@ impl Game {
         let hurt = match victim {
             Living::Player(index) => self.hurt_from(
                 index,
-                if mob.type_id.name() == crate::entity::mob::vanilla::bee::NAME {
-                    DamageKind::Sting
-                } else {
-                    DamageKind::MobAttack
-                },
+                mob.ty.hooks.melee_kind,
                 mob_damage(damage, difficulty),
                 Some(source),
             ),
-            Living::Mob(slot) => {
-                self.damage_mob(slot, damage, "minecraft:mob_attack", Some(source), 0, false)
-            }
+            Living::Mob(slot) => self.damage_mob(
+                slot,
+                damage,
+                mob.ty.hooks.melee_kind.registry_name(),
+                Some(source),
+                0,
+                false,
+            ),
         };
         if hurt
             && let Some((name, duration)) = hit_effect

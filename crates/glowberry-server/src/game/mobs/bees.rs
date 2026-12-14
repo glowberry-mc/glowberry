@@ -100,18 +100,10 @@ fn approach(mob: &mut Mob, to: [f64; 3], aim: Aim) {
     }
     mob.pitch = approach_angle(mob.pitch, (-dy).atan2(horizontal).to_degrees() as f32, 20.0);
     let acceleration = 0.02 * mob.attribute("minecraft:flying_speed", 0.6);
-    // A bee touching the sill pushes off at its ground speed.
-    let thrust = |speed: f64| {
-        if mob.on_ground {
-            (mob.speed() * speed).powi(2)
-        } else {
-            acceleration * speed
-        }
-    };
-    let (forward, lift) = match aim {
-        Aim::Waypoint(speed) => (thrust(speed), acceleration * speed),
+    let speed = match aim {
+        Aim::Waypoint(speed) => speed,
         // Workers slow to their pollination speed on the final approach.
-        Aim::Flower => (thrust(0.35), acceleration * 0.35),
+        Aim::Flower => 0.35,
         Aim::Hover => {
             // Brake near the hover point. Mob::tick applies air drag.
             let thrust = acceleration * 0.35;
@@ -122,10 +114,17 @@ fn approach(mob: &mut Mob, to: [f64; 3], aim: Aim) {
             return;
         }
     };
+    // From rest on the ground, vanilla moves 0.09 blocks at speed 0.3
+    // and 0.04 at 0.2. Lift and forward thrust follow the same square.
+    let push = if mob.on_ground {
+        (mob.speed() * speed).powi(2)
+    } else {
+        acceleration * speed
+    };
     let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
-    mob.vel[0] -= sin * forward;
-    mob.vel[1] += dy.signum() * lift;
-    mob.vel[2] += cos * forward;
+    mob.vel[0] -= sin * push;
+    mob.vel[1] += dy.signum() * push;
+    mob.vel[2] += cos * push;
 }
 
 impl Game {
@@ -373,7 +372,7 @@ impl Game {
         // A failed local route means the entrance is blocked, even
         // if the worker is still moving. Discard an interrupted flower
         // visit when heading for shelter without nectar.
-        let flying = self.fly_to(slot, destination, 1.25);
+        let flying = self.fly_to(slot, destination, 1.0);
         let mob = self.entities.mob_mut(slot);
         flight.progress = if bee::has(mob, bee::NECTAR) {
             flight.progress + 1
