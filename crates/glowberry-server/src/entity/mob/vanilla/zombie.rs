@@ -213,6 +213,7 @@ pub(super) static HUSK: MobType = MobType {
     translation: "entity.minecraft.husk",
     riding: &Riding {
         jockey: Some(Jockey::Group(&crate::entity::riding::MountedGroup {
+            baby_chicken_jockey: true,
             mount: "minecraft:camel_husk",
             passenger: Some("minecraft:parched"),
             requires: None,
@@ -249,6 +250,7 @@ pub(super) static DROWNED: MobType = MobType {
     translation: "entity.minecraft.drowned",
     riding: &Riding {
         jockey: Some(Jockey::Group(&crate::entity::riding::MountedGroup {
+            baby_chicken_jockey: true,
             mount: "minecraft:zombie_nautilus",
             passenger: None,
             requires: Some("minecraft:trident"),

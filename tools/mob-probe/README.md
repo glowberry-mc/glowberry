@@ -887,7 +887,8 @@ chunk (3, 5) with 33 blocks of water above gravel. Its saved mobs go through
 the entity decoder and take a live tick in the replay.
 
 The group recording samples targeting in clear weather, rain and thunder,
-crossings of a three-block deep pool bank, equipment on Normal and Hard,
+bank crossings by 64 drowned per case over 400 ticks (from land at noon,
+midnight and stormy noon, and from water at midnight), equipment on Normal and Hard,
 player kills with and without a vehicle, and passenger positions at three
 headings. The replay compares hand and mount counts across independent
 samples of 4096 spawns per type and difficulty.

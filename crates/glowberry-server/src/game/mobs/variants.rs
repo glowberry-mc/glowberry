@@ -459,55 +459,79 @@ fn zombie_variants_cross_the_bank() {
     let dir = TestWorld(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
     let mut game = open_game(&dir.0);
     game.world.set_difficulty(Difficulty::Normal);
-    game.rng = crate::rng::Rng::seeded(42);
-    load(&mut game, ChunkPos { x: 0, z: 0 });
-    for x in 0..16 {
-        for z in 0..16 {
-            for y in 59..63 {
-                game.world.set_block(
-                    BlockPos::new(x, y, z),
-                    if y == 59 || x < 8 {
-                        block::STONE
-                    } else {
-                        block::WATER
-                    },
-                );
+    game.rng = crate::rng::Rng::seeded(7);
+    for cx in -2..=1 {
+        for cz in -2..=1 {
+            load(&mut game, ChunkPos { x: cx, z: cz });
+        }
+    }
+    for x in -24..=24 {
+        for z in -24..=24 {
+            game.world.set_block(BlockPos::new(x, 59, z), block::STONE);
+            for y in 60..71 {
+                let state = if y >= 63 {
+                    block::AIR
+                } else if x < 0 {
+                    block::STONE
+                } else {
+                    block::WATER
+                };
+                game.world.set_block(BlockPos::new(x, y, z), state);
             }
         }
     }
-    for line in trace.lines().filter(|s| s.starts_with("bank ")) {
-        let day = line.starts_with("bank noon");
+    let mut rows = 0;
+    for line in trace.lines().filter(|line| line.starts_with("shore ")) {
+        let name = line.split_whitespace().nth(1).unwrap();
+        let (time, storm, to_land) = match name {
+            "near-day-land" => (6000, false, false),
+            "near-night-water" => (18000, false, true),
+            "near-night-land" => (18000, false, false),
+            "storm-noon-land" => (6000, true, false),
+            _ => continue,
+        };
         let expected = line
-            .split_whitespace()
-            .last()
+            .split_once("crossed=")
             .unwrap()
+            .1
+            .split_once("/64")
+            .unwrap()
+            .0
             .parse::<usize>()
             .unwrap();
-        game.world.set_day_time(if day { 6000 } else { 18000 });
+        let start = if to_land {
+            [3.5, 62., 0.5]
+        } else {
+            [-3.5, 63., 0.5]
+        };
+        game.world.set_weather(0, 10000, storm, storm);
+        for _ in 0..105 {
+            game.world.step_time_and_weather();
+        }
+        game.world.set_day_time(time);
         game.world.step_time_and_weather();
         let mut crossed = 0_usize;
-        for _ in 0..32 {
+        for _ in 0..64 {
             let slot = game
-                .summon(
-                    "minecraft:drowned",
-                    if day {
-                        [4.5, 63., 8.5]
-                    } else {
-                        [11.5, 62., 8.5]
-                    },
-                    Compound::new(),
-                )
+                .summon("minecraft:drowned", start, Compound::new())
                 .unwrap();
             for _ in 0..400 {
                 game.tick_mob(slot, game.world.sky_darken());
-                let x = game.entities.mob(slot).pos[0];
-                if (x >= 8.) == day {
+                let px = game.entities.mob(slot).pos[0];
+                if (px < 0.) == to_land {
                     crossed += 1;
                     break;
                 }
             }
+            game.entities.mob_mut(slot).health = 0.;
         }
-        assert!(crossed.abs_diff(expected) <= 8, "{line} crossed {crossed}");
+        rows += 1;
+        // Independent samples of 64. In darkness both outcomes must occur.
+        if matches!(name, "near-night-land" | "storm-noon-land") {
+            assert!((1..64).contains(&crossed), "{line} crossed {crossed}");
+        }
+        assert!(crossed.abs_diff(expected) <= 16, "{line} crossed {crossed}");
     }
+    assert_eq!(rows, 4);
     game.world.shutdown();
 }

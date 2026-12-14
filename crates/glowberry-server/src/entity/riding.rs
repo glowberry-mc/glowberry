@@ -552,6 +552,7 @@ pub enum Jockey {
 }
 
 pub struct MountedGroup {
+    pub baby_chicken_jockey: bool,
     pub mount: &'static str,
     pub passenger: Option<&'static str>,
     pub requires: Option<&'static str>,

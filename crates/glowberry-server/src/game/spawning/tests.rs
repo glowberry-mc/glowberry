@@ -1142,6 +1142,12 @@ fn variant_spawns_equipment_and_mount_rates() {
             split[0][i] += expected.get(hand).copied().unwrap_or_default();
             split[1][i] += observed.get(hand).copied().unwrap_or_default();
         }
+        for key in observed.keys() {
+            assert!(
+                expected.contains_key(key.as_str()),
+                "{line} unexpected {key}"
+            );
+        }
         for (key, count) in expected {
             if key == "air" {
                 continue;
