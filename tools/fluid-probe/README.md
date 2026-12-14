@@ -60,6 +60,9 @@ and pending fluid ticks in scheduling order, including delays.
 On a level channel Nether lava advances every ten ticks through level 7.
 Overworld and End lava advance every 30 ticks through levels 2, 4 and 6.
 A drop four blocks away diverts only the Nether flow on the first tick.
+The channel cases also remove the lava source and let the flow recede,
+or send water towards the lava. Lava that turns to cobblestone on arrival
+leaves no pending tick there.
 The Rust test `saved_fluid_delays_resume_in_each_dimension` saves both
 fluids three ticks after placement and checks when each fires after
 loading the chunk on a different clock.
@@ -68,13 +71,14 @@ Keep `interactions.txt` next to `vanilla.txt`. The player and observer
 visit all three dimensions. The replay compares the final block, held
 item, count and wear, sounds, level events and particle packets. Cases cover
 water and lava buckets, a dry slab, filling and draining a cauldron,
-placing a wet sponge, mining ice over stone, water and air, Silk Touch,
+placing a wet sponge, mining ice over stone, water, air, a waterlogged
+light block, kelp and seagrass, Silk Touch,
 creative mode, and melting ordinary and frosted ice beside glowstone.
 Only the playback seed is ignored when comparing sounds.
 
 ## Water bottles
 
-The same run writes `bottles.txt`. The player tries to fill a glass bottle
+The same run writes `bottles.txt`. In the overworld the player tries to fill a glass bottle
 above water, flowing water, lava, a waterlogged slab, seagrass and solid
 blocks, then uses a water bottle on every face. The replay checks the ray
 hit, resulting block and whether the bottle was used. The last row checks

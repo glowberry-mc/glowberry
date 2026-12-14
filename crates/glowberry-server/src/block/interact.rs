@@ -421,11 +421,8 @@ pub fn player_break(
         id,
     );
     let removed = level.clear_block(pos);
-    if removed
-        && !actor.creative
-        && (state == block::ICE || state.block() == block::FROSTED_ICE.block())
-    {
-        super::vanilla::ice::mined(level, pos, actor.main_hand);
+    if removed && !actor.creative {
+        (level.rules.behaviour(state).after_break)(level, pos, state, actor);
     }
     Some((state, removed))
 }

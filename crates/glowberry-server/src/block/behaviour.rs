@@ -44,6 +44,8 @@ pub struct Behaviour {
     pub attack: fn(&mut BlockWorld<'_>, BlockPos, BlockState),
     /// Runs when a player breaks the block, before its break effect.
     pub before_break: fn(&mut BlockWorld<'_>, BlockPos, BlockState, &Actor<'_>),
+    /// Runs after a non-creative player has successfully removed the block.
+    pub after_break: fn(&mut BlockWorld<'_>, BlockPos, BlockState, &Actor<'_>),
     /// A block state was written by the world, including non-player edits.
     pub on_write: fn(&mut BlockWorld<'_>, BlockPos, BlockState, BlockState),
     /// A direct neighbour notification, before the shape updates.
@@ -157,6 +159,7 @@ impl Behaviour {
         use_item: |_, _, _, _| None,
         attack: |_, _, _| {},
         before_break: |_, _, _, _| {},
+        after_break: |_, _, _, _| {},
         on_write: |_, _, _, _| {},
         neighbour_changed: |_, _, _| {},
         schedule_neighbour_ticks: |_, _| {},

@@ -6,15 +6,13 @@ use glowberry_data::{
     },
     tags,
 };
-use glowberry_protocol::{
-    item::ItemStack,
-    packets::block::{BlockPos, LevelEvent},
-};
+use glowberry_protocol::packets::block::{BlockPos, LevelEvent};
 
 use super::{AMETHYST, Behaviour, BlockWorld, flags, set};
-use crate::block::relative;
+use crate::block::{Actor, relative};
 
 pub static ICE: Behaviour = Behaviour {
+    after_break: mined,
     random_tick: |level, pos, state, _| {
         if level
             .world()
@@ -31,17 +29,25 @@ pub static ICE: Behaviour = Behaviour {
     ..Behaviour::DEFAULT
 };
 
+pub static FROSTED_ICE: Behaviour = Behaviour {
+    after_break: mined,
+    ..Behaviour::DEFAULT
+};
+
 /// Mining clears the ice first. Only supported ice leaves a source behind.
-pub(in crate::block) fn mined(level: &mut BlockWorld<'_>, pos: BlockPos, tool: &ItemStack) {
+fn mined(level: &mut BlockWorld<'_>, pos: BlockPos, _: BlockState, actor: &Actor<'_>) {
     if level.blocks().water_evaporates()
-        || crate::enchantments::list(tool, false)
+        || crate::enchantments::list(actor.main_hand, false)
             .iter()
             .any(|e| tags::enchantment::PREVENTS_ICE_MELTING.contains(e.id as u32))
     {
         return;
     }
     let below = level.block(relative(pos, Direction::Down));
-    if below.data().stops_movement() || !below.data().fluid.is_empty() {
+    if below.data().stops_movement()
+        || below.block() == block::WATER.block()
+        || below.block() == block::LAVA.block()
+    {
         level.set_block(pos, block::WATER, flags::DEFAULT);
     }
 }

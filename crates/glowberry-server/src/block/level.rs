@@ -867,7 +867,7 @@ impl<'a> BlockWorld<'a> {
     }
 
     fn quench_lava(&mut self, pos: BlockPos, state: BlockState, budget: u32) -> bool {
-        let Some(solid) = fluid::quenched(self, pos, state) else {
+        let Some(solid) = fluid::quenched(self.blocks(), pos, state) else {
             return false;
         };
         self.write(pos, solid, flags::DEFAULT, budget);
