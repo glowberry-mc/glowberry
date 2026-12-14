@@ -14,11 +14,20 @@ joins a survival player with a recording connection, fills the biome,
 gives the player an oak log and crafts a table through the inventory
 menu. It opens visible and invisible tabs, closes and reopens the
 screen, selects a non-root and reopens a revoked tab. It kills a zombie,
-visits a desert, sleeps, observes a lightning strike near a villager and
-attributes a second strike to the player.
+fires three crossbows, visits a desert, sleeps, observes a lightning
+strike near a villager and attributes a second strike to the player.
 It grants and revokes each command scope, including a named criterion,
 then takes a recipe. A second login and another log check the saved
 progress and the recipe book independently.
+
+The crossbow steps separate loading, firing and impact. Multishot kills
+two phantoms and a pillager in separate lanes. Firing earns Ol' Betsy
+and the pillager kill earns Who's the Pillager Now? Only the next shot,
+a single Piercing arrow through both phantoms, earns Two Birds, One Arrow.
+A final Piercing shot kills five different types and earns Arbalistic.
+The replay uses stationary targets with the phantom and pillager registry
+ids until those mobs have their own simulation. It runs the usual item
+use, arrow flight, damage and kill checks.
 
 Each visit writes a TSV and a copy of the player's advancement JSON.
 The TSV records the action, packet kind and payload. An `update` row

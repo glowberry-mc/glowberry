@@ -35,7 +35,7 @@ fn item(name: &str) -> ItemStack {
     )
 }
 
-fn enchanted(item: &str, id: &str, level: i32) -> ItemStack {
+pub(in crate::game) fn enchanted(item: &str, id: &str, level: i32) -> ItemStack {
     ItemStack::from_nbt(
         &Compound::new()
             .with("id", format!("minecraft:{item}"))
@@ -50,7 +50,7 @@ fn enchanted(item: &str, id: &str, level: i32) -> ItemStack {
     .unwrap()
 }
 
-fn use_item(game: &mut Game, hand: Hand, pitch: f32) {
+pub(in crate::game) fn use_item(game: &mut Game, hand: Hand, pitch: f32) {
     game.use_equipped_item(
         0,
         UseItem {
@@ -62,7 +62,7 @@ fn use_item(game: &mut Game, hand: Hand, pitch: f32) {
     );
 }
 
-fn release(game: &mut Game, ticks: u64) {
+pub(in crate::game) fn release(game: &mut Game, ticks: u64) {
     game.ticks += ticks;
     game.release_bow(0);
 }
@@ -782,6 +782,29 @@ fn damage_effects_and_channeling_match_vanilla() {
         }
     }
     assert_eq!(hits, 10);
+    game.shutdown();
+}
+
+#[test]
+fn channeling_a_villager_credits_the_thrower() {
+    let (_dir, mut game) = fixture();
+    game.world.set_weather(0, 6000, true, true);
+    for _ in 0..100 {
+        game.world.step_time_and_weather();
+    }
+    game.summon("minecraft:villager", [8.5, 100., 6.5], Compound::new())
+        .unwrap();
+    let slot = launch(
+        &mut game,
+        enchanted("trident", "channeling", 1),
+        ItemStack::EMPTY,
+    );
+    game.entities.arrow_mut(slot).velocity = [0., 0., 2.5];
+    game.tick_arrow(slot);
+    game.tick_lightning();
+    let advancement =
+        glowberry_data::advancements::find("minecraft:adventure/very_very_frightening").unwrap();
+    assert!(game.players[0].progress.done(advancement));
     game.shutdown();
 }
 

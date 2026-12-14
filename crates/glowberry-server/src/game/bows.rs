@@ -10,7 +10,7 @@ use glowberry_protocol::{
     },
 };
 
-use super::{Game, Player, projectiles::Shot};
+use super::{Game, Player, advancements::Event, projectiles::Shot};
 use crate::{
     enchantments::{self as enchanting, Context as EnchantContext},
     entity::{
@@ -255,7 +255,11 @@ impl Game {
         let loaded = item == CROSSBOW && !charged(bow).is_empty();
         let trident = item == TRIDENT;
         let usable = !trident || self.can_use_trident(index, bow);
-        if !shield && !spyglass && spear.is_none() && !matches!(item, "minecraft:bow" | CROSSBOW | TRIDENT) {
+        if !shield
+            && !spyglass
+            && spear.is_none()
+            && !matches!(item, "minecraft:bow" | CROSSBOW | TRIDENT)
+        {
             if self.start_eating(index, packet.hand, slot) {
                 self.acknowledge(index, packet.sequence);
             } else {
@@ -437,6 +441,15 @@ impl Game {
             };
             self.entity_sound_from("minecraft:item.crossbow.shoot", pos, 1.0, pitch, 7);
         }
+        let fired = self.players[index].inventory.slot(slot).clone();
+        self.trigger(
+            index,
+            "minecraft:shot_crossbow",
+            Event {
+                item: Some(&fired),
+                ..Default::default()
+            },
+        );
         self.sync_hands(index);
     }
 
@@ -678,4 +691,4 @@ impl Game {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

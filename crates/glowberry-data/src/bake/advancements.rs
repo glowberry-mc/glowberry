@@ -22,6 +22,8 @@ pub(super) struct Root {
     items: Span<Span<Listener>>,
     tagged_items: Span<Trigger>,
     blocks: Span<Trigger>,
+    biomes: Span<Trigger>,
+    victims: Span<Trigger>,
     recipes: Span<Span<Listener>>,
     predicates: Span<Span<u8>>,
 }
@@ -73,6 +75,29 @@ pub struct Listener {
 
 type Index = BTreeMap<String, Vec<Listener>>;
 
+/// Only a mandatory, single id can rule out a listener. Tags, alternatives
+/// and inverted predicates stay in the generic list. A lone id needs no NBT.
+fn subject_key<'a>(trigger: &str, conditions: &'a serde_json::Value) -> Option<(&'a str, bool)> {
+    let subject = match trigger {
+        "minecraft:location" => &conditions["player"],
+        "minecraft:player_killed_entity" => &conditions["entity"],
+        _ => return None,
+    };
+    if subject["type"] != "minecraft:entity_properties" || subject["entity"] != "this" {
+        return None;
+    }
+    let properties = &subject["predicate"];
+    let mut exact = conditions.as_object()?.len() == 1 && properties.as_object()?.len() == 1;
+    let id = if trigger == "minecraft:location" {
+        let location = &properties["minecraft:location"];
+        exact &= location.as_object()?.len() == 1;
+        location["biomes"].as_str()?
+    } else {
+        properties["minecraft:entity_type"].as_str()?
+    };
+    (!id.starts_with('#')).then_some((id, exact))
+}
+
 pub(super) fn bake(
     source: &dyn Source,
     book: &[&str],
@@ -96,6 +121,8 @@ pub(super) fn bake(
     let mut details = Vec::new();
     let mut tagged_items = Index::new();
     let mut blocks = Index::new();
+    let mut biomes = Index::new();
+    let mut victims = Index::new();
     let mut recipes = vec![Vec::new(); book.len()];
     let recipe = |id: &str| book.binary_search(&ns(id).as_str()).ok();
     let mut items = vec![Vec::new(); StaticRegistry::get("minecraft:item").unwrap().entries.len()];
@@ -161,6 +188,21 @@ pub(super) fn bake(
                     continue;
                 }
             }
+            let listeners = if let Some((id, exact)) = subject_key(&trigger, c) {
+                let index = if trigger == "minecraft:location" {
+                    &mut biomes
+                } else {
+                    &mut victims
+                };
+                let list = index.entry(ns(id)).or_default();
+                if exact {
+                    list.push(listener);
+                    continue;
+                }
+                list
+            } else {
+                triggers.entry(trigger).or_default()
+            };
             if !c.is_null() {
                 let mut bytes = Vec::new();
                 if !c.is_object() {
@@ -170,7 +212,7 @@ pub(super) fn bake(
                 predicates.push(out.slice_shared(&bytes));
                 listener.predicate = predicates.len() as u32;
             }
-            triggers.entry(trigger).or_default().push(listener);
+            listeners.push(listener);
         }
         let end = checked(names.len())?;
         let mut groups = Vec::new();
@@ -283,6 +325,8 @@ pub(super) fn bake(
     let triggers = index(triggers);
     let tagged_items = index(tagged_items);
     let blocks = index(blocks);
+    let biomes = index(biomes);
+    let victims = index(victims);
     let recipes = recipes
         .iter()
         .map(|list| out.slice(list))
@@ -297,6 +341,8 @@ pub(super) fn bake(
             triggers,
             tagged_items,
             blocks,
+            biomes,
+            victims,
             recipes: out.slice(&recipes),
             items: out.slice(&items),
             predicates: out.slice(&predicates),
@@ -490,6 +536,26 @@ pub fn for_recipe(index: u16) -> &'static [Listener] {
 }
 pub fn for_block(id: &str) -> &'static [Listener] {
     lookup(root().blocks, id)
+}
+/// Both lists are in criterion order. Preserve that order for rewards and announcements.
+fn candidates(
+    groups: Span<Trigger>,
+    id: &str,
+    trigger: &str,
+) -> impl Iterator<Item = &'static Listener> {
+    let mut keyed = lookup(groups, id).iter().peekable();
+    let mut generic = listeners(trigger).iter().peekable();
+    std::iter::from_fn(move || match (keyed.peek(), generic.peek()) {
+        (Some(a), Some(b)) if a.criterion < b.criterion => keyed.next(),
+        (_, Some(_)) => generic.next(),
+        _ => keyed.next(),
+    })
+}
+pub fn for_biome(id: &str) -> impl Iterator<Item = &'static Listener> {
+    candidates(root().biomes, id, "minecraft:location")
+}
+pub fn for_kill(id: &str) -> impl Iterator<Item = &'static Listener> {
+    candidates(root().victims, id, "minecraft:player_killed_entity")
 }
 pub fn for_item(item: ItemId) -> impl Iterator<Item = &'static Listener> {
     let r = root();

@@ -63,7 +63,7 @@ pub(in crate::game) fn matches(lock: &Tag, stack: &ItemStack) -> bool {
     })
 }
 
-fn qualified(name: &str) -> Cow<'_, str> {
+pub(in crate::game) fn qualified(name: &str) -> Cow<'_, str> {
     if name.contains(':') {
         name.into()
     } else {

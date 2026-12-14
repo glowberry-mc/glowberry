@@ -56,8 +56,16 @@ impl Effect {
         }
     }
 
+    pub fn ambient(&self) -> bool {
+        self.flags & AMBIENT != 0
+    }
+
+    pub fn visible(&self) -> bool {
+        self.flags & PARTICLES != 0
+    }
+
     pub fn colour(&self) -> Option<i32> {
-        if self.flags & PARTICLES == 0 {
+        if !self.visible() {
             return None;
         }
         Some(match self.id.name() {
@@ -184,10 +192,10 @@ impl Effect {
         if self.duration != 0 {
             nbt.insert("duration", self.duration);
         }
-        if self.flags & AMBIENT != 0 {
+        if self.ambient() {
             nbt.insert("ambient", true);
         }
-        if self.flags & PARTICLES == 0 {
+        if !self.visible() {
             nbt.insert("show_particles", false);
         }
         if let Some(hidden) = &self.hidden {
@@ -353,7 +361,7 @@ impl Effects {
         let registry =
             StaticRegistry::get("minecraft:particle_type").expect("vanilla particle registry");
         self.iter()
-            .filter(|effect| effect.flags & PARTICLES != 0)
+            .filter(|effect| effect.visible())
             .filter_map(|effect| {
                 let colour = match effect.id.name() {
                     name @ ("minecraft:freezing"
@@ -363,7 +371,7 @@ impl Effects {
                     }
                     _ => effect.colour()? as u32,
                 };
-                let alpha = if effect.flags & AMBIENT == 0 { 255 } else { 38 };
+                let alpha = if effect.ambient() { 38 } else { 255 };
                 Some((
                     glowberry_data::EFFECT_PARTICLE,
                     Some((alpha << 24) | colour),
@@ -374,8 +382,8 @@ impl Effects {
 
     pub fn ambient_particles(&self) -> bool {
         self.iter()
-            .filter(|effect| effect.flags & PARTICLES != 0)
-            .all(|effect| effect.flags & AMBIENT != 0)
+            .filter(|effect| effect.visible())
+            .all(Effect::ambient)
     }
 
     pub fn add(&mut self, entity_id: i32, effect: Effect) -> Option<UpdateMobEffect> {
