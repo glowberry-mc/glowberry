@@ -7,10 +7,10 @@ Accept the [Minecraft EULA](https://aka.ms/MinecraftEULA) by setting `eula=true`
 After checking the EULA, Glowberry downloads and verifies Mojang's Minecraft 26.4 server jar in `cache/26.4/server.jar` when it needs to bake content images. It checks the EULA and the images on every start.
 
 - `GLOWBERRY_SERVER_JAR`: path to a local copy of the pinned server jar
-- `GLOWBERRY_CACHE`: directory for the jar and baked content images
+- `GLOWBERRY_CACHE`: directory for the jar, baked content images and generated mod build inputs
 - `glowberry bake [--jar <path>]`: prepares the content images and exits without opening a world
 
-Java is needed for datagen when building Glowberry from a checkout. Release builds carry the reports needed for compiling mods.
+Running the stock server needs no Java installation. Building from source or generating vanilla inputs for compiled mods requires JDK 25.
 
 ## Building from source
 
@@ -27,12 +27,12 @@ The default x86_64 build works on baseline CPUs. No CPU override is needed for d
 
 ## Linux packages
 
-The Release build workflow runs on package configuration changes, manual dispatches and `v*` tags. Download an artefact from the workflow run and extract its tar archive to keep both executables together with their permissions intact.
+Find the Linux archives on [GitHub Releases](https://github.com/glowberry-mc/glowberry/releases) for `v*` tags. Manual builds also provide temporary workflow artefacts. Pull requests test both archives without uploading them. Extract the tar archive to keep both executables together with their permissions intact.
 
-* Choose **glowberry-linux-x86-64** by default. The workflow runs the packaged server and plugin compiler on an emulated Nehalem CPU without AVX2.
+* Choose **glowberry-linux-x86-64** by default. The workflow runs the packaged server and plugin compiler on an emulated Core 2 Duo.
 * Choose **glowberry-linux-x86-64-v3** only on machines that support the complete x86-64-v3 level. This includes the v2 features, AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE and OS support for saving AVX registers. On glibc systems, check that the dynamic loader lists `x86-64-v3` as supported when you run `/lib64/ld-linux-x86-64.so.2 --help`.
 
-Both packages include `glowberry` and `glowberry-plugc`. The CPU selection applies to both tools and their target dependencies for that release build only.
+Both packages include `glowberry`, `glowberry-plugc`, `LICENSE` and `THIRD-PARTY-NOTICES.txt`. The CPU selection applies to both tools and their target dependencies for that release build only.
 
 ## Why the data step
 
@@ -80,6 +80,10 @@ Chunks are saved finished, as vanilla saves its own, so chunks generated now wil
 ## Compiled mods
 
 Install a trusted Rust mod crate in `mods/` beside the world. Glowberry compiles it with Cargo, caches the resulting server in `mods/.build/` and starts it automatically. Run `glowberry build` to prepare the binary separately, or set `GLOWBERRY_AUTO_BUILD=false` to require that step before startup.
+
+Install Rust and Cargo on the build host. Release binaries contain compiled facts only. The first mod build runs Mojang's data generator and Glowberry's extractor locally with JDK 25 using the verified server jar. Later builds reuse the inputs in `cache/<version>/mod-data/`. You can also supply `GLOWBERRY_DATA_DIR` from a matching checkout.
+
+By default, `glowberry build` produces a baseline x86-64 server even when you start it from the x86-64-v3 package. Starting a cached mod build needs neither Java nor Rust.
 
 To try [Timber](../examples/mods/timber) with a local Glowberry build, run the following from the checkout after datagen:
 

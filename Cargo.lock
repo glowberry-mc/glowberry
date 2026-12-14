@@ -809,6 +809,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "glowberry-datagen"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "zip",
+]
+
+[[package]]
 name = "glowberry-features"
 version = "0.1.0"
 dependencies = [
@@ -878,6 +886,7 @@ dependencies = [
  "glowberry-anvil",
  "glowberry-bake",
  "glowberry-data",
+ "glowberry-datagen",
  "glowberry-features",
  "glowberry-light",
  "glowberry-mod-api",
@@ -2501,6 +2510,7 @@ version = "0.1.0"
 dependencies = [
  "ctrlc",
  "glowberry-anvil",
+ "glowberry-datagen",
  "glowberry-nbt",
  "md-5",
  "png",
@@ -2509,7 +2519,6 @@ dependencies = [
  "sha1_smol",
  "ureq",
  "uuid",
- "zip",
 ]
 
 [[package]]

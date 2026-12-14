@@ -13,6 +13,7 @@ publish = false
 glowberry-anvil = { path = "crates/glowberry-anvil" }
 glowberry-bake = { path = "crates/glowberry-bake" }
 glowberry-data = { path = "crates/glowberry-data" }
+glowberry-datagen = { path = "crates/glowberry-datagen" }
 glowberry-features = { path = "crates/glowberry-features" }
 glowberry-light = { path = "crates/glowberry-light" }
 glowberry-mod-api = { path = "crates/glowberry-mod-api" }

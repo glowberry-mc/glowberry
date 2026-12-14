@@ -13,7 +13,7 @@ Glowberry is early. [Try it in your browser](https://glowberry.dev/demo) or read
 
 ## Quick start
 
-On Linux with glibc 2.36 or newer, use the portable [glowberry-linux-x86-64 package](docs/running.md#linux-packages). Extract the archive and run the server from the directory where you want its files.
+On Linux with glibc 2.36 or newer, look for the portable `glowberry-linux-x86-64.tar.gz` archive on [GitHub Releases](https://github.com/glowberry-mc/glowberry/releases). If your version has no [Linux package](docs/running.md#linux-packages), build from source below. Extract the archive and run the server from the directory where you want its files.
 
 ```sh
 GLOWBERRY_EULA=true ./glowberry

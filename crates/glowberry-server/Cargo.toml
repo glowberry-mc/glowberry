@@ -29,7 +29,6 @@ glowberry-data.workspace = true
 glowberry-features.workspace = true
 glowberry-light.workspace = true
 glowberry-mod-api.workspace = true
-flate2.workspace = true
 glowberry-nbt.workspace = true
 glowberry-plugin = { workspace = true, optional = true }
 glowberry-protocol.workspace = true
@@ -47,6 +46,7 @@ uuid.workspace = true
 wasmtime = { version = "=51.0.1", default-features = false, features = ["runtime", "std"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+glowberry-datagen.workspace = true
 getrandom = { version = "0.4", features = ["sys_rng"] }
 uuid = { workspace = true, features = ["v4"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util", "macros", "time", "signal"] }
@@ -64,11 +64,8 @@ tempfile = "3"
 tracing-subscriber.workspace = true
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 
-[build-dependencies]
-zip = { version = "2", default-features = false }
-flate2.workspace = true
-
 [dev-dependencies]
+flate2.workspace = true
 glowberry-bake = { workspace = true, features = ["dev-data"] }
 wasmtime = { version = "=51.0.1", default-features = false, features = ["cranelift"] }
 wat = "1"
