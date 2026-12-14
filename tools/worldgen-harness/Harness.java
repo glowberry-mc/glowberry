@@ -34,6 +34,8 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.biome.NoiseBiomeResolver;
 import net.minecraft.world.level.biome.Biomes;
+import net.minecraft.world.level.biome.BiomeSource;
+import net.minecraft.world.level.biome.TheEndBiomeSource;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists;
 import net.minecraft.world.level.block.Block;
@@ -85,8 +87,8 @@ public final class Harness {
    static List<String> biomeNames = new ArrayList<>();
    static Map<Holder<Biome>, Integer> biomeIds = new HashMap<>();
    static LevelHeightAccessor HEIGHT = LevelHeightAccessor.create(-64, 384);
-   /** Set by a leading "nether" argument: the Nether's settings, biomes and heights, written to nether/. */
-   static boolean nether;
+   /** A dimension argument selects its settings, biome source and output folder. */
+   static boolean nether, end;
    /** The dimension's lowest block and height, and the part of it the noise fills. */
    static int minY = -64, levelHeight = 384, noiseMinY = -64, noiseHeight = 384;
 
@@ -96,8 +98,9 @@ public final class Harness {
       SharedConstants.tryDetectVersion();
       Bootstrap.bootStrap();
       String[] args = input;
-      if (args.length > 1 && args[1].equals("nether")) {
-         nether = true;
+      nether = args.length > 1 && args[1].equals("nether");
+      end = args.length > 1 && args[1].equals("end");
+      if (nether || end) {
          minY = 0;
          levelHeight = 256;
          noiseMinY = 0;
@@ -105,14 +108,15 @@ public final class Harness {
          HEIGHT = LevelHeightAccessor.create(minY, levelHeight);
          List<String> rest = new ArrayList<>(List.of(input));
          rest.remove(1);
-         rest.set(0, Path.of(input[0]).resolve("nether").toString());
+         rest.set(0, Path.of(input[0]).resolve(input[1]).toString());
          args = rest.toArray(String[]::new);
       }
       registries = VanillaRegistries.createWorldLookup();
       noises = registries.lookupOrThrow(Registries.NOISE);
       settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS)
-         .getOrThrow(nether ? NoiseGeneratorSettings.NETHER : NoiseGeneratorSettings.OVERWORLD);
-      MultiNoiseBiomeSource biomeSource = MultiNoiseBiomeSource.createFromPreset(
+         .getOrThrow(end ? NoiseGeneratorSettings.END : nether ? NoiseGeneratorSettings.NETHER : NoiseGeneratorSettings.OVERWORLD);
+      BiomeSource biomeSource = end ? TheEndBiomeSource.create(registries.lookupOrThrow(Registries.BIOME))
+         : MultiNoiseBiomeSource.createFromPreset(
          registries.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
             .getOrThrow(nether ? MultiNoiseBiomeSourceParameterLists.NETHER : MultiNoiseBiomeSourceParameterLists.OVERWORLD)
       );
@@ -142,6 +146,11 @@ public final class Harness {
       String what = args.length > 1 ? args[1] : "all";
       switch (what) {
          case "all" -> {
+            if (end) {
+               density(out);
+               chunks(out, pickChunks());
+               break;
+            }
             if (nether) {
                noise(out);
                density(out);
@@ -404,8 +413,12 @@ public final class Harness {
             Map<String, DensityFunction> wanted = new LinkedHashMap<>();
             for (Holder.Reference<DensityFunction> holder : list) {
                String name = holder.key().identifier().toString();
-               boolean own = nether ? name.startsWith("minecraft:nether/") : name.startsWith("minecraft:overworld/");
-               if (own || !name.substring(10).contains("/")) wanted.put(name, holder.value());
+               boolean own = end ? name.startsWith("minecraft:end/") : nether ? name.startsWith("minecraft:nether/") : name.startsWith("minecraft:overworld/");
+               if (own || (!end && !name.substring(10).contains("/"))) wanted.put(name, holder.value());
+            }
+            if (end) {
+               wanted.put("router:final_density", function("router:final_density"));
+               for (int x = -1320; x <= 1320; x += 7) points.add(new int[]{x, 64, 15});
             }
             if (nether) {
                for (String name : new String[]{"router:final_density", "router:temperature", "router:vegetation"}) wanted.put(name, function(name));
@@ -456,6 +469,7 @@ public final class Harness {
    record Pick(long seed, int x, int z, String tag) {
    }
 
+   static final String[] END_WANTED = {"the_end", "end_highlands", "end_midlands", "end_barrens", "small_end_islands"};
    static final String[] NETHER_WANTED = {"nether_wastes", "soul_sand_valley", "crimson_forest", "warped_forest", "basalt_deltas"};
 
    static final String[] WANTED = {
@@ -471,7 +485,7 @@ public final class Harness {
       RandomState state = randomState(seed);
       NoiseBiomeResolver resolver = generator.getBiomeSource().createUncachedResolver(state);
       Map<String, Pick> found = new LinkedHashMap<>();
-      Set<String> want = new HashSet<>(List.of(nether ? NETHER_WANTED : WANTED));
+      Set<String> want = new HashSet<>(List.of(end ? END_WANTED : nether ? NETHER_WANTED : WANTED));
       outer:
       for (int radius = 0; radius <= 160; radius++) {
          for (int dx = -radius; dx <= radius; dx++) {
@@ -584,7 +598,7 @@ public final class Harness {
                chunk.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.BIOMES);
                try (NoiseChunk noiseChunk = noiseChunk(state, chunk)) {
                   // Solid noise cells have no material until the terrain builder fills them.
-                  var solid = (nether ? Blocks.NETHERRACK : Blocks.STONE).defaultBlockState();
+                  var solid = (end ? Blocks.END_STONE : nether ? Blocks.NETHERRACK : Blocks.STONE).defaultBlockState();
                   var raw = new ProtoChunk(chunk.getPos(), UpgradeData.EMPTY, HEIGHT, containerFactory, null);
                   var cursor = new BlockPos.MutableBlockPos();
                   for (int z = 0; z < 16; z++) {
@@ -603,6 +617,15 @@ public final class Harness {
                   }
                   fill(state, chunk, noiseChunk);
                   writeBlocks(d, chunk);
+                  if (end) {
+                     for (int y = 0; y < levelHeight; y++) {
+                        for (int z = 0; z < 16; z++) {
+                           for (int x = 0; x < 16; x++) {
+                              d.writeShort(biomeIds.get(chunk.getBiome(cursor.set(x, y, z))));
+                           }
+                        }
+                     }
+                  }
                }
             }
             index.println("chunk " + pick.seed() + " " + pick.x() + " " + pick.z() + " " + pick.tag() + " : " + file);
@@ -769,7 +792,7 @@ public final class Harness {
    }
 
    /** Read the picker at both sides of the lava cutoff with several sea levels. */
-   static void fluids(final Path out, MultiNoiseBiomeSource biomeSource) throws Exception {
+   static void fluids(final Path out, BiomeSource biomeSource) throws Exception {
       var config = settings.value();
       try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(out.resolve("fluids.txt")))) {
          for (int sea : new int[]{config.seaLevel(), -203, -55, -54, -53}) {

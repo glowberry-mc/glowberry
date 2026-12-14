@@ -171,6 +171,17 @@ impl Placed {
 #[derive(Debug)]
 pub enum Feature {
     NoOp,
+    EndIsland,
+    EndPlatform,
+    EndSpike,
+    EndGateway {
+        exit: Option<[i32; 3]>,
+        exact: bool,
+    },
+    EndPodium {
+        active: bool,
+    },
+    ChorusPlant,
     SimpleBlock {
         provider: StateProvider,
         schedule_tick: bool,
@@ -312,6 +323,19 @@ impl Feature {
             "minecraft:coral_claw" => Self::CoralClaw(CoralClaw::parse(json, registries)),
             "minecraft:underwater_magma" => Self::UnderwaterMagma(UnderwaterMagma::parse(json)),
             "minecraft:monster_room" => Self::MonsterRoom,
+            "minecraft:end_island" => Self::EndIsland,
+            "minecraft:end_platform" => Self::EndPlatform,
+            "minecraft:end_spike" => Self::EndSpike,
+            "minecraft:end_gateway" => Self::EndGateway {
+                exit: json
+                    .get("exit")
+                    .map(|pos| serde_json::from_value(pos.clone()).expect("gateway exit")),
+                exact: json["exact"] == true,
+            },
+            "minecraft:end_podium" => Self::EndPodium {
+                active: json["active"] == true,
+            },
+            "minecraft:chorus_plant" => Self::ChorusPlant,
             "minecraft:sculk_patch" => Self::SculkPatch(SculkPatch::parse(json)),
             "minecraft:geode" => Self::Geode(Box::new(Geode::parse(json, registries))),
             "minecraft:fossil" => Self::Fossil(Box::new(Fossil::parse(json, registries))),
@@ -345,6 +369,24 @@ impl Feature {
     ) -> bool {
         match self {
             Self::NoOp => true,
+            Self::EndIsland => crate::end::island(level, random, pos),
+            Self::EndPlatform => crate::end::platform(level, pos),
+            Self::EndSpike => crate::end::spikes(level, random, pos),
+            Self::EndGateway { exit, exact } => crate::end::gateway(level, pos, *exit, *exact),
+            Self::EndPodium { active } => {
+                crate::end::podium(pos, *active, |[x, y, z], state| {
+                    level.set_block(x, y, z, state);
+                    if state == glowberry_data::block::END_PORTAL {
+                        level.set_block_entity(
+                            [x, y, z],
+                            "minecraft:end_portal",
+                            glowberry_nbt::Compound::new(),
+                        );
+                    }
+                });
+                true
+            }
+            Self::ChorusPlant => crate::end::chorus(level, random, pos),
             Self::SimpleBlock {
                 provider,
                 schedule_tick,

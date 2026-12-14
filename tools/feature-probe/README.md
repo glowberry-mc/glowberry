@@ -307,6 +307,13 @@ GLOWBERRY_CARVED_WORLD=/tmp/v42/world cargo test --release -p glowberry-server p
   air, water, lava and bedrock, which are replaced or kept as the feature's
   `cannot_replace` says. On seed 7 this removed a whole geode at chunk
   -21,30 that vanilla never placed.
+- **The End.** The [recording commands](../../AGENTS.md#working-here)
+  use `order minecraft:end` and `places/end.txt`. The spike experiments
+  cover all ten centres on world seed 42, including the two cages and the
+  crystals' positions. The remaining trials include obstructed and clear
+  chorus growth, small islands, the obsidian platform, the return gateway
+  and active exit fountains in air and in solid stone. Set
+  `PROBE_NEXT_RANDOM=1` to compare the draw after each placement as well.
 - **The Nether.** `places/nether.txt` holds the experiments below. The
   fake level's sea level is 63, so lava that a predicate measures against
   sea level sits at y 62 to 64 there. A `generator minecraft:nether` line

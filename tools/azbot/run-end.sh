@@ -14,7 +14,7 @@ if [[ -z ${GLOWBERRY_DATA_DIR:-} && -z ${GLOWBERRY_SERVER_JAR:-} && -d $generate
     GLOWBERRY_DATA_DIR=$(realpath "$generated")
     export GLOWBERRY_DATA_DIR
 fi
-export GLOWBERRY_EULA=true
+export GLOWBERRY_EULA=true GLOWBERRY_WHITELIST=false
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/glowberry-end-probe.XXXXXX")"
 cd "$work"
@@ -24,6 +24,8 @@ cat > ops.json <<'JSON'
 [{"uuid":"75309b2f-f38c-3b6e-8e24-636a5045cae9","name":"endcheck","level":4,"bypassesPlayerLimit":false}]
 JSON
 
+# The bot checks End stone west of the platform on this seed, even
+# when the overworld it leaves is flat.
 export GLOWBERRY_WORLD="$work/world" GLOWBERRY_LEVEL_TYPE=flat GLOWBERRY_SEED=42
 export GLOWBERRY_GENERATE_STRUCTURES=true GLOWBERRY_VIEW_DISTANCE=3 GLOWBERRY_WORLDGEN_THREADS=2
 if [[ $mode == --end-eye ]]; then

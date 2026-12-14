@@ -48,7 +48,9 @@ public final class FeatureProbe {
    static void useGenerator(final String noiseSettings) {
       Holder<NoiseGeneratorSettings> settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS)
          .getOrThrow(ResourceKey.create(Registries.NOISE_SETTINGS, Identifier.parse(noiseSettings)));
-      MultiNoiseBiomeSource biomeSource = MultiNoiseBiomeSource.createFromPreset(
+      var biomeSource = noiseSettings.equals("minecraft:end")
+         ? net.minecraft.world.level.biome.TheEndBiomeSource.create(registries.lookupOrThrow(Registries.BIOME))
+         : MultiNoiseBiomeSource.createFromPreset(
          registries.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST).getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD)
       );
       generator = new NoiseBasedChunkGenerator(biomeSource, settings);
@@ -164,7 +166,10 @@ public final class FeatureProbe {
          case "decorate" -> decorate(args[1], args[2], args[3], Integer.parseInt(args[4]), Integer.parseInt(args[5]));
          case "pyramid" -> pyramid();
          case "seeds" -> seeds();
-         case "order" -> order();
+         case "order" -> {
+            if (args.length > 1) useGenerator(args[1]);
+            order();
+         }
          case "carver" -> carver(args[1], Long.parseLong(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), Integer.parseInt(args[5]), Integer.parseInt(args[6]));
          case "ellipsoids" -> ellipsoids();
          case "reach" -> reach();
@@ -606,6 +611,7 @@ public final class FeatureProbe {
                set(pos, state);
                return true;
             }
+            case "destroyBlock":
             case "removeBlock": {
                net.minecraft.core.BlockPos pos = ((net.minecraft.core.BlockPos)args[0]).immutable();
                line("remove " + pos.getX() + " " + pos.getY() + " " + pos.getZ());
@@ -647,6 +653,11 @@ public final class FeatureProbe {
             case "getUncachedNoiseBiome":
                line("noisebiome " + args[0] + " " + args[1] + " " + args[2]);
                return biomeAt((Integer)args[0] >> 2, (Integer)args[2] >> 2);
+            case "addFreshEntity": {
+               var entity = (net.minecraft.world.entity.Entity)args[0];
+               line("entity " + entity.getX() + " " + entity.getY() + " " + entity.getZ());
+               return true;
+            }
             case "getLevel": return serverLevel();
             case "getChunk":
                if (args[0] instanceof net.minecraft.core.BlockPos pos) return chunk(pos.getX() >> 4, pos.getZ() >> 4);
@@ -684,6 +695,16 @@ public final class FeatureProbe {
       }
    }
 
+   // Creating a crystal needs an entity id even on a level without tracking.
+   static class ProbeLevel extends net.minecraft.server.level.ServerLevel {
+      private ProbeLevel() {
+         super(null, null, null, null, null, null, null, false);
+      }
+
+      private int counter;
+      @Override public int getNextEntityId() { return ++counter; }
+   }
+
    static net.minecraft.server.level.ServerLevel serverLevel;
 
    // The pale oak ground decorator gets its configured feature and generator
@@ -694,7 +715,7 @@ public final class FeatureProbe {
          Field allocator = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
          allocator.setAccessible(true);
          var unsafe = (sun.misc.Unsafe) allocator.get(null);
-         serverLevel = (net.minecraft.server.level.ServerLevel) levelStub(net.minecraft.server.level.ServerLevel.class, unsafe);
+         serverLevel = (net.minecraft.server.level.ServerLevel) levelStub(ProbeLevel.class, unsafe);
       }
       return serverLevel;
    }
@@ -726,6 +747,10 @@ public final class FeatureProbe {
       var constructor = type.getDeclaredConstructors()[0];
       constructor.setAccessible(true);
       bindField(net.minecraft.server.MinecraftServer.class, server(), constructor.newInstance(null, resources));
+      prepareFlags();
+   }
+
+   static void prepareFlags() throws Exception {
       var dataType = net.minecraft.world.level.storage.WorldData.class;
       var worldData = java.lang.reflect.Proxy.newProxyInstance(dataType.getClassLoader(), new Class<?>[]{dataType}, (proxy, method, args) -> {
          if (method.getName().equals("enabledFeatures")) return net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS;
@@ -743,6 +768,7 @@ public final class FeatureProbe {
       var manager = new net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager(
          resources, storage, net.minecraft.util.datafix.DataFixers.getDataFixer(), registries.lookupOrThrow(Registries.BLOCK));
       bindField(net.minecraft.server.MinecraftServer.class, server(), manager);
+      prepareFlags();
    }
 
    static void bindField(final Class<?> owner, final Object target, final Object value) throws Exception {

@@ -65,7 +65,7 @@ Choose `minecraft:normal` or `minecraft:flat` for new worlds. The seed can be a 
 
 These settings use environment variables only:
 
-- `GLOWBERRY_EXPERIMENTAL_END=true`: enables travel to the End for testing (off by default until terrain generation lands)
+- `GLOWBERRY_EXPERIMENTAL_END=true`: enables travel to the [experimental End](features.md#the-end). The exit opens without a dragon fight. Existing void chunks stay void.
 - `GLOWBERRY_WORLDGEN_THREADS` sets the maximum number of terrain workers per dimension (1 to 64). The default is half the available logical cores, rounded down, with a minimum of two and a maximum of four. Workers start on demand, release scratch memory before waiting and exit after ten seconds idle.
 - `GLOWBERRY_TAB_STATS=true`: shows tick time, chunk generation and memory under the player list
 

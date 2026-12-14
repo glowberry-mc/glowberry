@@ -177,6 +177,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     for (dimension, names) in [
         ("overworld", climate::NAMES),
         ("nether", climate::nether::NAMES),
+        ("end", glowberry_terrain::end::BIOMES),
     ] {
         let order = names.iter().map(|&name| Value::from(name)).collect();
         root.insert(format!("{dimension}_biomes"), Value::Array(order));

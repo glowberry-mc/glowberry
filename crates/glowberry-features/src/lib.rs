@@ -1,5 +1,4 @@
-//! Carvers and features: what vanilla adds to the overworld and the Nether
-//! after terrain.
+//! Carvers and features added after terrain in all three dimensions.
 //!
 //! Parity tests use vanilla's data and observations from `tools/feature-probe`.
 //! Kinds of feature, placer, decorator or provider still to be implemented
@@ -15,6 +14,7 @@ mod cave;
 mod crevasse;
 mod data;
 pub mod decoration;
+pub mod end;
 pub mod feature;
 mod fossil;
 mod iceberg;

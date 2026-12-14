@@ -234,6 +234,7 @@ struct Game {
     /// Players waiting for the far side of a portal.
     travels: Vec<portals::Travel>,
     trade_draws: crate::entity::mob::villager::Draws,
+    end_exit_checked: bool,
     /// Connections waiting for their player file from the IO thread.
     joining: Vec<Joining>,
     next_entity_id: i32,
@@ -647,6 +648,7 @@ impl Game {
             closing: Vec::new(),
             travels: Vec::new(),
             trade_draws: Default::default(),
+            end_exit_checked: false,
             joining: Vec::new(),
             next_entity_id: 1,
             ticks: 0,
@@ -2287,6 +2289,10 @@ impl Game {
                 }
                 self.enter(dimension);
                 self.world.tick_at(time);
+                if dimension == Dimension::End && !self.end_exit_checked && !self.players.is_empty()
+                {
+                    self.prepare_end_exit();
+                }
             }
             self.tick_dimension();
             if self.guest.is_some() {

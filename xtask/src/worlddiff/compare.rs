@@ -4,9 +4,10 @@ use std::{
 };
 
 use glowberry_anvil::{
-    ChunkData, Paletted,
+    ChunkData, Compression, EntityChunk, Paletted, RegionStorage,
     chunk::{Kind, packed_len},
 };
+use glowberry_nbt::Tag;
 use serde::Serialize;
 
 use super::{
@@ -110,6 +111,7 @@ pub struct SavedData {
     pub block_light: Match,
     pub chunks_with_light_on: [u64; 2],
     pub block_entities: Match,
+    pub end_crystals: Match,
     pub block_ticks: Match,
     pub fluid_ticks: Match,
 }
@@ -545,12 +547,40 @@ fn status(chunk: Option<&ChunkData>) -> String {
     chunk.map_or_else(|| "absent".to_owned(), |chunk| chunk.status.to_string())
 }
 
+/// Crystals are decoration entities, so a structure comparison misses them.
+/// Compare positions exactly and ignore the freshly assigned UUIDs.
+fn crystals(region: &mut RegionStorage, x: i32, z: i32) -> Result<Vec<[u64; 3]>> {
+    let Some(bytes) = region.read(x, z)? else {
+        return Ok(Vec::new());
+    };
+    let mut positions = Vec::new();
+    for entity in EntityChunk::from_bytes(&bytes)?.entities {
+        if entity.str("id") == Some("minecraft:end_crystal") {
+            let Some([Tag::Double(x), Tag::Double(y), Tag::Double(z)]) = entity.list("Pos") else {
+                return Err("missing End crystal position".into());
+            };
+            positions.push([*x, *y, *z].map(f64::to_bits));
+        }
+    }
+    positions.sort_unstable();
+    Ok(positions)
+}
+
 pub fn worlds(
     left: &Path,
     right: &Path,
     square: Square,
     pictures: Option<(&Path, &[i32])>,
 ) -> Result<Report> {
+    let mut entities = (square.dimension == Dimension::End).then(|| {
+        [left, right].map(|run| {
+            RegionStorage::new(
+                square.dimension.folder(run).join("entities"),
+                Compression::default(),
+                4,
+            )
+        })
+    });
     let [mut left, mut right] = [left, right].map(|run| regions(run, square.dimension));
     let mut compared = Comparison {
         dimension: square.dimension,
@@ -565,6 +595,13 @@ pub fn worlds(
             && is_full(b)
         {
             compared.chunk([a, b], maps.as_mut())?;
+            if let Some([left, right]) = &mut entities {
+                let a = crystals(left, x, z)?;
+                let b = crystals(right, x, z)?;
+                if !a.is_empty() || !b.is_empty() {
+                    compared.report.saved_data.end_crystals.record(a != b);
+                }
+            }
         } else {
             compared.report.skipped_chunks.push(SkippedChunk {
                 x,
@@ -605,7 +642,12 @@ fn feature(name: &str) -> bool {
     .any(|suffix| name.ends_with(suffix))
         || matches!(
             name,
-            "ancient_debris"
+            "chorus_plant"
+                | "chorus_flower"
+                | "end_gateway"
+                | "obsidian"
+                | "iron_bars"
+                | "ancient_debris"
                 | "raw_iron_block"
                 | "raw_copper_block"
                 | "dandelion"

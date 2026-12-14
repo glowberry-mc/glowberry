@@ -4,6 +4,11 @@ Run `cargo xtask datagen` once to build from source. The benchmark accepts
 Mojang's EULA for its temporary worlds. It runs `glowberry bake` in a
 separate process before the trials so the process peak RSS excludes baking.
 Each trial uses a fresh normal overworld with structures enabled.
+For a single trial in another dimension use the server binary directly,
+for example `glowberry pregen-bench --dimension minecraft:the_end --threads 2 --seed 42 --warmup-blocks 64 --centre-x 1600 --centre-z -1600 --radius-blocks 192 --json`.
+Use `minecraft:the_nether` for the Nether. These offline trials use fresh
+worlds and verify the selected dimension's saved chunks. They do not
+change the server's End setting.
 
 ```sh
 cargo xtask pregen-bench --preset far --json-out results.json

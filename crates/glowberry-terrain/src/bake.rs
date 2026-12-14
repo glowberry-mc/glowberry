@@ -1,4 +1,4 @@
-//! The terrain image: the overworld's and the Nether's worldgen definitions
+//! The terrain image: all three dimensions' worldgen definitions
 //! (noises, density functions, material rules, noise settings and what the
 //! surface rules ask of a biome) as one minified JSON document, which the
 //! generators parse when they're built. The biome parameter lists stay in
@@ -49,6 +49,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     for (key, id) in [
         ("noise_settings", "minecraft:overworld"),
         ("nether_noise_settings", "minecraft:nether"),
+        ("end_noise_settings", "minecraft:end"),
     ] {
         let settings = source.json(&resource_path("worldgen/noise_settings", id))?;
         blob.insert(key.into(), settings);
@@ -70,16 +71,10 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     Ok(())
 }
 
-/// Every resource of `kind` in every namespace, keyed by its id. End
-/// definitions are left out; nothing here generates them yet.
+/// Every resource of `kind` in every namespace, keyed by its id.
 fn registry(source: &dyn Source, kind: &str) -> Result<Map<String, Value>, Error> {
     let mut out = Map::new();
     for resource in source.resources(kind)? {
-        let (_, path) = resource.id.split_once(':').unwrap();
-        let mut folders = path.split('/').rev().skip(1);
-        if folders.any(|folder| folder == "end") {
-            continue;
-        }
         out.insert(resource.id, source.json(&resource.path)?);
     }
     Ok(out)

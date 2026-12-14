@@ -1,4 +1,4 @@
-//! Vanilla 26.4 overworld and Nether terrain, checked with the worldgen harness.
+//! Vanilla 26.4 terrain in all three dimensions, checked with the worldgen harness.
 
 mod aquifer;
 mod bake;
@@ -8,6 +8,7 @@ pub mod climate;
 mod column;
 mod data;
 pub mod density;
+pub mod end;
 mod generator;
 mod material;
 mod nether;
@@ -22,6 +23,7 @@ mod test_util;
 pub use bake::IMAGE;
 pub use biome::{zoom_section, zoom_seed};
 pub use data::{Worldgen, noise_params};
+pub use end::End;
 pub use generator::{BlockBiomes, Carving, Chunk, Estimate, Generator, Scratch, Section};
 pub use nether::Nether;
 pub use structure_density::{Adjustment, StructureDensity};

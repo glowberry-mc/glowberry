@@ -645,6 +645,7 @@ A counting allocator over 25 consecutive seed 42 terrain calls measured 288,692 
 - `cargo xtask ram` measures a running server with bots. Use normal terrain and a fixed seed to compare settled RSS after workers retire.
 - `cargo xtask worldgen-bench` measures fresh chunks in memory. The native runs cover the worker pipeline and a deterministic single-threaded traversal. Settled RSS includes the generated chunks after the workers or single-threaded scratch have gone. The WASI run uses flat arrays, omits promotion, shape updates, population, scheduled ticks and structure entities, and hashes only blocks and light. Its linear memory size cannot be compared directly with RSS.
 - [`cargo xtask pregen-bench`](pregen-bench.md) measures a fresh normal world with structures, including lighting and saving. It verifies the saved full chunks after timing. CPU covers the timed square. Directory growth runs from the end of warm-up through shutdown.
+- `glowberry pregen-bench --dimension minecraft:the_end` and `--dimension minecraft:the_nether` measure a single dimension with the overworld open for level data. Peak RSS includes chunks queued for writing. Compare `queue_peaks.pending_unload_bytes` alongside it, since a fast generator can get further ahead of the disk.
 
 ### Classic flat with villages
 

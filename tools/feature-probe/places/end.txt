@@ -1,0 +1,20 @@
+generator minecraft:end
+end_stone*128 / 2..2 -3..3 : end_stone*140 | 10..28 | 0 64 0 | minecraft:end_highlands | {"feature":"minecraft:chorus_plant","placement":[]}
+end_stone*128 | 1..15 | 0 0 0 | minecraft:end_highlands | minecraft:chorus_plant
+air | 3 | 0 64 0 | minecraft:the_end | {"feature":"minecraft:end_podium_active","placement":[]}
+end_stone*128 | 0..40 | 0 64 0 | minecraft:end_highlands | {"feature":"minecraft:chorus_plant","placement":[]}
+air | 0..25 | -4 56 7 | minecraft:small_end_islands | {"feature":"minecraft:end_island","placement":[]}
+end_stone*135 | 1 | 0 64 0 | minecraft:the_end | {"feature":"minecraft:end_podium_active","placement":[]}
+end_stone*135 | 1 | 12 64 -4 | minecraft:end_highlands | {"feature":"minecraft:end_gateway_return","placement":[]}
+end_stone*135 | 1 | 96 0 0 | minecraft:the_end | minecraft:end_platform
+# Centre chunk of each spike, clockwise from the east.
+air*64,end_stone*64 | 1 | 32 0 0 | minecraft:the_end | minecraft:end_spike
+air*64,end_stone*64 | 1 | 32 0 16 | minecraft:the_end | minecraft:end_spike
+air*64,end_stone*64 | 1 | 0 0 32 | minecraft:the_end | minecraft:end_spike
+air*64,end_stone*64 | 1 | -16 0 32 | minecraft:the_end | minecraft:end_spike
+air*64,end_stone*64 | 1 | -48 0 16 | minecraft:the_end | minecraft:end_spike
+air*64,end_stone*64 | 1 | -48 0 -16 | minecraft:the_end | minecraft:end_spike
+air*64,end_stone*64 | 1 | -48 0 -32 | minecraft:the_end | minecraft:end_spike
+air*64,end_stone*64 | 1 | -16 0 -48 | minecraft:the_end | minecraft:end_spike
+air*64,end_stone*64 | 1 | 0 0 -48 | minecraft:the_end | minecraft:end_spike
+air*64,end_stone*64 | 1 | 32 0 -32 | minecraft:the_end | minecraft:end_spike

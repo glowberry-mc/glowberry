@@ -259,14 +259,36 @@ async fn check_end(bot: &Client, check_eye: bool) -> eyre::Result<()> {
             at.z
         );
 
-        bot.wait_ticks(25).await;
-        bot.write_command_packet("setblock 101 49 0 end_portal");
-        wait(bot, "The exit portal did not appear", || {
-            Ok(block(bot, BlockPos::new(101, 49, 0))? == Some(BlockKind::EndPortal))
+        wait(
+            bot,
+            "No central island west of the arrival platform",
+            || Ok(block(bot, BlockPos::new(64, 55, 0))? == Some(BlockKind::EndStone)),
+        )
+        .await?;
+        // Let the portal cooldown expire even when the second trip
+        // reuses loaded chunks.
+        bot.wait_ticks(12).await;
+        // Bring the origin into the bot's small view, then find the
+        // fountain from the received chunks before stepping into it.
+        bot.write_command_packet("tp @s 5.5 68 0.5");
+        let mut exit = None;
+        wait(bot, "No generated exit on the central island", || {
+            for y in 32..96 {
+                if block(bot, BlockPos::new(2, y, 0))? == Some(BlockKind::EndPortal)
+                    && block(bot, BlockPos::new(0, y + 3, 0))? == Some(BlockKind::Bedrock)
+                    && block(bot, BlockPos::new(3, y, 0))? == Some(BlockKind::Bedrock)
+                    && block(bot, BlockPos::new(5, y - 2, 0))? == Some(BlockKind::EndStone)
+                {
+                    exit = Some(y);
+                    return Ok(true);
+                }
+            }
+            Ok(false)
         })
         .await?;
-        bot.set_direction(-90.0, 0.0)?;
-        bot.walk(WalkDirection::Forward);
+        let y = exit.unwrap();
+        println!("[{}] found the generated exit at 2 {y} 0", bot.username());
+        bot.write_command_packet(&format!("tp @s 2.5 {} 0.5", y + 1));
         if trip == 0 {
             wait(bot, "No win game packet arrived on first exit", || {
                 Ok(CREDITS.load(Relaxed) == 1)

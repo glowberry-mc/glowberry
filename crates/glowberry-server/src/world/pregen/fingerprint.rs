@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::{Dimension, Square, bench, storage};
-use crate::world::chunk::{HEIGHTMAP_WORDS, HEIGHTMAPS, MIN_Y, SECTIONS};
+use crate::world::chunk::{HEIGHTMAP_WORDS, HEIGHTMAPS};
 
 // Decoration settles some starts (an ocean ruin's height, a pyramid's
 // roll), and whichever touching chunk decorates first wins, so the
@@ -148,6 +148,7 @@ impl Square {
                 (self.min_x..self.max_x)
                     .step_by(SIDE as usize)
                     .map(move |x| Self {
+                        dimension: self.dimension,
                         min_x: x,
                         min_z: z,
                         max_x: self.max_x.min(x + SIDE),
@@ -157,7 +158,7 @@ impl Square {
     }
 
     fn fingerprint(self, path: &Path) -> Result<Hashes, String> {
-        let folder = Dimension::Overworld.folder(path);
+        let folder = self.dimension.folder(path);
         let mut entities = RegionStorage::new(folder.join("entities"), Compression::default(), 4);
         let mut saved = Hashes::default();
         self.verify(path, |data| {
@@ -169,7 +170,7 @@ impl Square {
                 .map(EntityChunk::from_bytes)
                 .transpose()
                 .map_err(|e| e.to_string())?;
-            saved.chunk(data, mobs)
+            saved.chunk(data, mobs, self.dimension)
         })?;
         Ok(saved)
     }
@@ -226,7 +227,12 @@ struct Hashes {
 }
 
 impl Hashes {
-    fn chunk(&mut self, mut data: ChunkData, mobs: Option<EntityChunk>) -> Result<(), String> {
+    fn chunk(
+        &mut self,
+        mut data: ChunkData,
+        mobs: Option<EntityChunk>,
+        dimension: Dimension,
+    ) -> Result<(), String> {
         for hash in [
             &mut self.blocks,
             &mut self.biomes,
@@ -256,7 +262,7 @@ impl Hashes {
             if section.block_states.is_none() && section.biomes.is_none() {
                 continue;
             }
-            if i32::from(section.y) != (MIN_Y >> 4) + sections
+            if i32::from(section.y) != (dimension.height().min_y >> 4) + sections
                 || section.block_states.is_none()
                 || section.biomes.is_none()
             {
@@ -278,7 +284,7 @@ impl Hashes {
             }
             self.biomes.update(&buffer[..]);
         }
-        if sections as usize != SECTIONS {
+        if sections as usize != dimension.height().sections {
             return Err(format!("incomplete sections at ({}, {})", data.x, data.z));
         }
         for (name, _) in HEIGHTMAPS {
@@ -525,6 +531,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("glowberry-gate-{}", uuid::Uuid::new_v4()));
         let folder = Dimension::Overworld.folder(&root);
         let square = Square {
+            dimension: Dimension::Overworld,
             min_x: 0,
             min_z: 0,
             max_x: 1,

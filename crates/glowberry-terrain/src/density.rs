@@ -1234,6 +1234,9 @@ pub enum Node {
     /// Four times a noise sampled at a quarter of `(z, x, 0)`.
     ShiftB(u32),
     Blended(u32),
+    Distance([i32; 3]),
+    SliceY(NodeId, i32),
+    OuterIslands(Box<crate::noise::Simplex>),
     Binary(Binary, NodeId, NodeId),
     /// The operand times a constant reciprocal; dividing by a constant
     /// multiplies by its rounded reciprocal.
@@ -1281,6 +1284,8 @@ impl Node {
             | Node::Gradient(_)
             | Node::ShiftA(_)
             | Node::ShiftB(_)
+            | Node::Distance(_)
+            | Node::OuterIslands(_)
             | Node::Blended(_) => {}
             Node::Noise { shift, .. } => shift.iter().flatten().for_each(|&c| f(c)),
             Node::Binary(_, a, b) => {
@@ -1291,6 +1296,7 @@ impl Node {
             | Node::Unary(_, a)
             | Node::Clamp(a, _, _)
             | Node::Cache(a)
+            | Node::SliceY(a, _)
             | Node::Upscale { input: a, .. } => f(*a),
             Node::Lerp {
                 alpha,
@@ -1346,6 +1352,11 @@ pub const AXIS_X: u8 = 1;
 pub const AXIS_Y: u8 = 2;
 pub const AXIS_Z: u8 = 4;
 
+fn distance(p: [i32; 3], origin: [i32; 3]) -> f32 {
+    let [x, y, z] = [0, 1, 2].map(|i| p[i] as f32 - origin[i] as f32);
+    (x * x + y * y + z * z).sqrt()
+}
+
 /// Structural identity for deduplicating identical inline density nodes.
 #[derive(PartialEq, Eq, Hash)]
 enum NodeKey {
@@ -1385,6 +1396,7 @@ fn node_key(node: &Node) -> Option<NodeKey> {
         Node::ShiftA(n) => NodeKey::ShiftA(*n),
         Node::ShiftB(n) => NodeKey::ShiftB(*n),
         Node::Blended(b) => NodeKey::Blended(*b),
+        Node::Distance(_) | Node::SliceY(..) | Node::OuterIslands(_) => return None,
         Node::Binary(op, a, b) => NodeKey::Binary(*op as u8, *a, *b),
         Node::MulConst(a, c) => NodeKey::MulConst(*a, c.to_bits()),
         Node::Unary(op, a) => NodeKey::Unary(*op as u8, *a),
@@ -1577,6 +1589,18 @@ impl<'a> Builder<'a> {
             }
             "shift_a" => Node::ShiftA(self.noise(field("noise")?.as_str().ok_or("bad noise")?)?),
             "shift_b" => Node::ShiftB(self.noise(field("noise")?.as_str().ok_or("bad noise")?)?),
+            "distance_to_point" if field("metric")? == "euclidean" => Node::Distance(
+                serde_json::from_value(field("point")?.clone()).map_err(|e| e.to_string())?,
+            ),
+            "slice" if field("axis")? == "y" => {
+                Node::SliceY(self.build(field("input")?)?, int("coordinate")?)
+            }
+            "end_outer_islands" => {
+                let WorldRandom::Legacy { seed, .. } = self.random else {
+                    return Err("End islands require the legacy world seed".into());
+                };
+                Node::OuterIslands(Box::new(crate::end::island_noise(seed)))
+            }
             "old_blended_noise" => {
                 let params = BlendedParams {
                     xz_scale: double("xz_scale")?,
@@ -1750,7 +1774,9 @@ impl Graph {
                 AXIS_X | AXIS_Z | y | shift.map_or(0, |[a, b]| of(&a) | of(&b))
             }
             Node::ShiftA(_) | Node::ShiftB(_) => AXIS_X | AXIS_Z,
-            Node::Blended(_) => AXIS_X | AXIS_Y | AXIS_Z,
+            Node::Distance(_) | Node::Blended(_) => AXIS_X | AXIS_Y | AXIS_Z,
+            Node::SliceY(a, _) => of(a) & !AXIS_Y,
+            Node::OuterIslands(_) => AXIS_X | AXIS_Z,
             Node::Binary(_, a, b) => of(a) | of(b),
             Node::MulConst(a, _) | Node::Unary(_, a) | Node::Clamp(a, _, _) | Node::Cache(a) => {
                 of(a)
@@ -1809,6 +1835,9 @@ impl Graph {
             }
             // Each blended octave is bounded by 1.501 and weights sum to 65535 / 65536.
             Node::Blended(_) => (-1.51, 1.51),
+            Node::Distance(_) => (0.0, f32::INFINITY),
+            Node::SliceY(a, _) => of(*a),
+            Node::OuterIslands(_) => (-1.0, 1.0),
             Node::Binary(op, a, b) => {
                 let (al, ah) = of(*a);
                 let (bl, bh) = of(*b);
@@ -2388,9 +2417,12 @@ impl Graph {
                 cache.insert(id, vals);
                 vals
             }
-            Node::Spline(_) | Node::Upscale { .. } | Node::FindTopSurface { .. } => {
-                ys.map(|y| self.eval_volume(id, [x, y, z], memo))
-            }
+            Node::Distance(_)
+            | Node::SliceY(..)
+            | Node::OuterIslands(_)
+            | Node::Spline(_)
+            | Node::Upscale { .. }
+            | Node::FindTopSurface { .. } => ys.map(|y| self.eval_volume(id, [x, y, z], memo)),
         }
     }
 
@@ -2411,6 +2443,7 @@ impl Graph {
     fn compute_volume(&self, id: NodeId, p: [i32; 3], memo: &Memo) -> f32 {
         let [x, y, z] = p;
         match &self.nodes[id as usize] {
+            Node::SliceY(input, height) => self.eval_volume(*input, [x, *height, z], memo),
             Node::Constant(c) => *c,
             Node::Gradient(g) => g.at(g.axis.pick(p)),
             Node::Noise {
@@ -2437,6 +2470,8 @@ impl Graph {
                     * 4.0
             }
             Node::Blended(b) => self.blended[*b as usize].sample(x, y, z),
+            Node::Distance(origin) => distance(p, *origin),
+            Node::OuterIslands(noise) => crate::end::outer(noise, x, z),
             Node::Binary(op, a, b) => {
                 let a = self.eval_volume(*a, p, memo);
                 match op {
@@ -2567,6 +2602,7 @@ impl Graph {
     fn compute(&self, id: NodeId, p: [i32; 3], mode: Mode, memo: Option<&Memo>) -> f32 {
         let [x, y, z] = p;
         match &self.nodes[id as usize] {
+            Node::SliceY(input, height) => self.eval(*input, [x, *height, z], mode, memo),
             Node::Constant(c) => *c,
             Node::Gradient(g) => g.at(g.axis.pick(p)),
             Node::Noise {
@@ -2598,6 +2634,8 @@ impl Graph {
                     * 4.0
             }
             Node::Blended(b) => self.blended[*b as usize].sample(x, y, z),
+            Node::Distance(origin) => distance(p, *origin),
+            Node::OuterIslands(noise) => crate::end::outer(noise, x, z),
             Node::Binary(op, a, b) => {
                 let a = self.eval(*a, p, mode, memo);
                 match op {
