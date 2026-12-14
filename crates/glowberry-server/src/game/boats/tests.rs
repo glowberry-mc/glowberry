@@ -9,7 +9,7 @@ use crate::{
 use glowberry_data::{ItemId, block};
 use glowberry_nbt::Compound;
 use glowberry_protocol::{
-    item::ItemStack,
+    item::{ComponentType, ItemStack},
     packets::block::{BlockPos, PlayerInput, UseItem},
 };
 
@@ -28,17 +28,31 @@ fn course(game: &mut Game, surface: &str) {
             for y in 99..=105 {
                 let block = if y == 99 {
                     match surface {
+                        "minecart" | "chicken" | "skeleton_horse" => state("blue_ice"),
                         "ice" | "packed_ice" | "blue_ice" => state(surface),
-                        "up" => block::SOUL_SAND,
-                        "down" => block::MAGMA_BLOCK,
+                        "up" | "capped" => block::SOUL_SAND,
+                        "down" | "capped_down" => block::MAGMA_BLOCK,
                         _ => block::STONE,
                     }
                 } else {
                     match surface {
+                        "land" if y == 100 => block::STONE,
+                        "shore" if y == 100 && x >= 7 => block::STONE,
+                        "bank" if x == 7 => block::STONE,
+                        "capped" | "capped_down" if y == 101 => block::STONE,
+                        "capped" | "capped_down" if y == 100 => {
+                            if (x, z) == (5, 8) {
+                                crate::block::bubble::column(surface == "capped_down")
+                            } else {
+                                block::WATER
+                            }
+                        }
                         "wall" if x == 8 => block::STONE,
                         "swamped" => block::WATER,
                         "waterfall" => state("water[level=8]"),
-                        "water" | "splash" | "collision" if y == 100 => block::WATER,
+                        "water" | "splash" | "collision" | "shore" | "bank" if y == 100 => {
+                            block::WATER
+                        }
                         "flow" if y == 100 => {
                             state(&format!("water[level={}]", (x - 4_i32).clamp(0, 7)))
                         }
@@ -90,14 +104,21 @@ fn boat_movement_matches_vanilla() {
         let slot = summon(&mut game, "oak_boat", pos);
         let id = game.entities.boat(slot).id;
         game.entities.boat_mut(slot).velocity[0] = speed;
-        let other = (surface == "collision").then(|| summon(&mut game, "oak_boat", [7.5, y, 8.5]));
+        let other = match surface {
+            "collision" => Some(summon(&mut game, "oak_boat", [7.5, y, 8.5])),
+            "minecart" | "chicken" | "skeleton_horse" => {
+                Some(summon(&mut game, surface, [11.5, y, 8.5]))
+            }
+            _ => None,
+        };
         match rider {
             "player" => {
                 game.board_player(0, id);
                 game.players[0].controls.reported = true;
                 game.paddle_boat(0, [true; 2]);
             }
-            "pig" | "steer" => {
+            "steer" => game.board_player(0, id),
+            "pig" => {
                 let pig = summon(&mut game, "pig", pos);
                 game.entities.mount(slot, pig);
             }
@@ -120,16 +141,15 @@ fn boat_movement_matches_vanilla() {
                     ticks += 1;
                     tick += 1;
                     assert_eq!(num(1), f64::from(tick));
-                    game.tick_boat(slot);
                     if rider == "steer" {
-                        // The probe invokes the local steering step after free travel.
-                        let keys = u8::from(tick <= 12)
+                        let keys = u8::from(tick <= 12 || tick == 20)
                             | u8::from(tick >= 18) << 1
                             | u8::from((8..=10).contains(&tick)) << 2
                             | u8::from(tick >= 15) << 3;
-                        game.entities.boat_mut(slot).steer(PlayerInput(keys));
+                        game.players[0].controls.input = PlayerInput(keys);
                     }
-                    if let Some(other) = other {
+                    game.tick_boat(slot);
+                    if let Some(other) = other.filter(|s| s.pool() == BOATS) {
                         game.tick_boat(other);
                     }
                     game.sync_boat(slot, true);
@@ -178,13 +198,21 @@ fn boat_movement_matches_vanilla() {
                     assert_eq!(packets.pop_front(), Some(row[1]), "{header} tick {tick}");
                 }
                 "other" => {
-                    let boat = game.entities.boat(other.unwrap());
+                    let other = other.unwrap();
+                    let x = game.entities.identity(other).2[0];
+                    let vx = match other.pool() {
+                        BOATS => game.entities.boat(other).velocity[0],
+                        CARTS => game.entities.cart(other).velocity[0],
+                        _ => game.entities.mob(other).vel[0],
+                    };
                     assert!(
-                        (boat.pos[0] - num(1)).abs() < 1e-6
-                            && (boat.velocity[0] - num(2)).abs() < 1e-6,
-                        "{header} tick {tick} {line} {:?} {:?}",
-                        boat.pos,
-                        boat.velocity
+                        (x - num(1)).abs() < 1e-6 && (vx - num(2)).abs() < 1e-6,
+                        "{header} tick {tick} {line} got {x} {vx}"
+                    );
+                    assert_eq!(
+                        game.entities.parent(other) == Some(id),
+                        row[3] == "true",
+                        "{line}"
                     );
                 }
                 "data" if row[1] == "13" => assert_eq!(
@@ -210,7 +238,7 @@ fn boat_movement_matches_vanilla() {
         game.unseat(game.players[0].entity_id);
         game.entities.remove_where(|_, _| true);
     }
-    assert_eq!((cases, ticks), (49, 1712));
+    assert_eq!((cases, ticks), (55, 1832));
     game.world.shutdown();
 }
 
@@ -369,9 +397,11 @@ fn chest_boat_hopper_matches_vanilla() {
 fn place_and_break(game: &mut Game, name: &str, sequence: i32) -> [f64; 3] {
     let item = ItemId::from_name(name).unwrap();
     let slot = crate::inventory::HOTBAR.start + game.players[0].inventory.selected();
-    game.players[0]
-        .inventory
-        .set_slot(slot, ItemStack::new(item, 1, None));
+    let named = ItemStack::new(item, 1, None).with_component(
+        ComponentType::from_name("minecraft:custom_name").unwrap(),
+        Some(Component::Text("Named".into())),
+    );
+    game.players[0].inventory.set_slot(slot, named);
     game.use_equipped_item(
         0,
         UseItem {
@@ -393,6 +423,12 @@ fn place_and_break(game: &mut Game, name: &str, sequence: i32) -> [f64; 3] {
     assert_eq!(game.entities.len(), 1);
     let stack = &game.entities.item(game.entities.at(0)).stack;
     assert_eq!((stack.item(), stack.count()), (item, 1));
+    let Some(Some(Component::Text(name))) =
+        crate::enchantments::component(stack, "minecraft:custom_name")
+    else {
+        panic!("missing name on {stack:?}");
+    };
+    assert_eq!(name, &glowberry_nbt::Tag::from("Named"));
     game.entities.remove_where(|_, _| true);
     pos
 }
@@ -426,7 +462,10 @@ fn place_and_recover_every_boat_and_raft() {
                     "{line} {pos:?}"
                 );
             }
-            assert_eq!(lines.next().unwrap(), format!("break true true 1 {name} 1"));
+            assert_eq!(
+                lines.next().unwrap(),
+                format!("break true true 1 {name} 1 Named")
+            );
             count += 1;
         }
         assert_eq!(count, 132);
@@ -439,6 +478,164 @@ fn place_and_recover_every_boat_and_raft() {
         }
         assert_eq!(count, 22);
     }
+    game.world.shutdown();
+}
+
+#[test]
+fn hull_contact_at_different_heights_matches_vanilla() {
+    let Ok(path) = std::env::var("GLOWBERRY_BOAT_TRACE") else {
+        return;
+    };
+    let (_dir, mut game) = game();
+    course(&mut game, "stone");
+    let trace = std::fs::read_to_string(path).unwrap();
+    let mut cases = 0;
+    for line in trace.lines().filter(|s| s.starts_with("push ")) {
+        let mut values = line
+            .split_whitespace()
+            .skip(1)
+            .map(|n| n.parse::<f64>().unwrap());
+        let rise = values.next().unwrap();
+        let lower = summon(&mut game, "oak_boat", [5.5, 100., 8.5]);
+        let upper = summon(&mut game, "oak_boat", [6.9, 100. + rise, 8.5]);
+        game.tick_boat(lower);
+        for hull in [lower, upper] {
+            let vx = game.entities.boat(hull).velocity[0];
+            assert!(
+                (vx - values.next().unwrap()).abs() < 1e-6,
+                "{line} got {vx}"
+            );
+        }
+        game.entities.remove_where(|_, _| true);
+        cases += 1;
+    }
+    assert_eq!(cases, 4);
+    game.world.shutdown();
+}
+
+#[test]
+fn dismounts_match_vanilla() {
+    let Ok(path) = std::env::var("GLOWBERRY_BOAT_TRACE") else {
+        return;
+    };
+    let (_dir, mut game) = game();
+    let _out = join_probe(&mut game, [6.2, 100., 8.5]);
+    let trace = std::fs::read_to_string(path).unwrap();
+    let mut count = 0;
+    let mut surface = "";
+    for line in trace.lines().filter(|s| s.starts_with("exit ")) {
+        let row: Vec<_> = line.split_whitespace().collect();
+        if surface != row[1] {
+            surface = row[1];
+            course(&mut game, surface);
+        }
+        let y = if surface == "land" { 101. } else { 100.65 };
+        let boat = summon(&mut game, "oak_boat", [6.2, y, 8.5]);
+        game.entities.boat_mut(boat).rotation[0] = row[2].parse().unwrap();
+        game.board_player(0, game.entities.boat(boat).id);
+        game.players[0].yaw = row[3].parse().unwrap();
+        game.dismount(0);
+        let at = game.players[0].position;
+        for (actual, expected) in at.into_iter().zip(&row[4..]) {
+            assert!(
+                (actual - expected.parse::<f64>().unwrap()).abs() < 1e-6,
+                "{line} got {at:?}"
+            );
+        }
+        game.players[0].awaiting_teleport = None;
+        game.entities.remove_where(|_, _| true);
+        count += 1;
+    }
+    assert_eq!(count, 72);
+    game.world.shutdown();
+}
+
+#[test]
+fn boarding_and_submerged_menus_match_vanilla() {
+    let Ok(path) = std::env::var("GLOWBERRY_BOAT_TRACE") else {
+        return;
+    };
+    let (_dir, mut game) = game();
+    let _out = join_probe(&mut game, [5.5, 100., 6.5]);
+    let trace = std::fs::read_to_string(path).unwrap();
+    course(&mut game, "swamped");
+    let mut cases = 0;
+    for line in trace.lines().filter(|s| s.starts_with("use ")) {
+        let row: Vec<_> = line.split_whitespace().collect();
+        let boat = summon(&mut game, row[1], [5.5, 100., 8.5]);
+        for _ in 0..row[2].parse::<u8>().unwrap() {
+            game.tick_boat(boat);
+        }
+        game.players[0].position = [5.5, 100., 6.5];
+        game.interact_boat(0, boat);
+        assert_eq!(
+            game.players[0].controls.vehicle == game.entities.boat(boat).id,
+            row[3] == "true",
+            "{line}"
+        );
+        assert_eq!(
+            game.menu_vehicle(0) == Some(boat),
+            row[4] == "true",
+            "{line}"
+        );
+        game.unseat(game.players[0].entity_id);
+        game.close_open_container(0, false);
+        game.entities.remove_where(|_, _| true);
+        cases += 1;
+    }
+    assert_eq!(cases, 10);
+    course(&mut game, "stone");
+    let cart = summon(&mut game, "minecart", [5.5, 100., 6.5]);
+    let boat = summon(&mut game, "oak_boat", [5.5, 100., 8.5]);
+    game.board_player(0, game.entities.cart(cart).id);
+    game.interact_boat(0, boat);
+    assert!(trace.lines().any(|s| s == "switch false true"));
+    assert!(
+        game.entities
+            .links
+            .riders(game.entities.cart(cart).id)
+            .next()
+            .is_none()
+    );
+    assert_eq!(
+        game.players[0].controls.vehicle,
+        game.entities.boat(boat).id
+    );
+    game.world.shutdown();
+}
+
+#[test]
+fn survival_punches_match_vanilla() {
+    let Ok(path) = std::env::var("GLOWBERRY_BOAT_TRACE") else {
+        return;
+    };
+    let (_dir, mut game) = game();
+    let _out = join_probe(&mut game, [5.5, 100., 6.5]);
+    game.set_game_mode(0, GameMode::Survival);
+    game.players[0].awaiting_teleport = None;
+    course(&mut game, "stone");
+    let slot = summon(&mut game, "oak_boat", [5.5, 100., 8.5]);
+    let id = game.entities.boat(slot).id;
+    game.players[0].tracking.insert(id);
+    let trace = std::fs::read_to_string(path).unwrap();
+    for line in trace.lines().filter(|s| s.starts_with("fist ")) {
+        let row: Vec<_> = line.split_whitespace().collect();
+        game.ticks = row[1].parse().unwrap();
+        game.tick_boat(slot);
+        if row[2] == "true" {
+            game.attack(0, id);
+        }
+        let boat = game.entities.boat(slot);
+        assert_eq!(boat.hurt_ticks, row[3].parse::<u8>().unwrap(), "{line}");
+        assert_eq!(boat.hurt_reversed, row[4] == "-1", "{line}");
+        assert!(
+            (boat.hurt - row[5].parse::<f32>().unwrap()).abs() < 1e-5,
+            "{line} got {}",
+            boat.hurt
+        );
+        assert_eq!(boat.removed, row[6] == "true", "{line}");
+    }
+    assert!(game.entities.removed(slot));
     game.world.shutdown();
 }
 
@@ -554,6 +751,18 @@ fn only_the_front_player_can_paddle_or_report_travel() {
     game.tick_boat(slot);
     assert_eq!(game.entities.boat(slot).pos, report.position);
     assert_eq!(game.entities.boat(slot).rotation, report.rotation);
+    // The report clears the wall but would clip the front of the cart.
+    summon(&mut game, "minecart", [7.5, 100., 8.5]);
+    game.move_vehicle(
+        0,
+        play::VehiclePosition {
+            position: [6.5, 100., 8.5],
+            ..report
+        },
+        true,
+    );
+    assert_eq!(game.entities.boat(slot).pos, report.position);
+    game.entities.remove_where(|_, s| s.pool() == CARTS);
     game.move_vehicle(
         0,
         play::VehiclePosition {

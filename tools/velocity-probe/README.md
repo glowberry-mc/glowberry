@@ -113,21 +113,28 @@ tools/run-java.sh tools/velocity-probe/BoatProbe.java "$work"
 GLOWBERRY_BOAT_TRACE="$work/boats.txt" cargo test -p glowberry-server --lib game::boats
 ```
 
-The probe uses every boat and raft item in survival on still and flowing
-water, stone and all three kinds of ice. It records the hull position,
-the result of two hits and the dropped stacks. A second course drops a
-chest raft carrying a pig from ten heights between 3 and 80 blocks. In
-26.4 the raft and pig both survive, even on stone.
+The probe places every boat and raft with a custom name in survival on
+still and flowing water, stone and all three kinds of ice. It checks the
+position and the name on the drop. The fist run sends attack packets,
+including a weak second punch, and follows damage, decay and wobble until
+the boat breaks. A chest raft and its pig survive all ten falls from 3 to
+80 blocks onto stone in 26.4.
+
+The interaction runs cover dismount points on land, in open water, at a
+shore and beside a wall. They also check switching from a cart and using
+a submerged chest boat before and after it stops taking riders.
 
 For each motion tick the replay checks position, velocity, yaw, ground
 contact, fall distance, passenger retention and removal. It also checks
-the order of motion packets and changes to the paddles and bubble timer. Courses include slopes
-in the water surface, a waterfall, submersion, both bubble directions,
-land, ice, falls into water and collisions with a wall, a player or a
-second boat.
+motion packet order, paddles and the bubble timer. The courses include a
+waterfall, sloping water, open and covered bubble columns, ice, land and
+collisions with blocks, another boat, a player, a minecart and mobs.
+A chicken boards on the tick the hull stops against it. A skeleton horse
+is too wide and gets pushed away.
 
 A dedicated server waits for vehicle positions from a controlling player.
 The player cases send paddle and input packets and withhold those positions.
-The steering cases exercise the shared steering calculation separately
-after a free movement tick with a pig aboard. The two-client bot run
-checks the complete crossing using input on the server.
+For the steering cases the probe keeps simulation on the server with a
+player aboard and invokes steering just before the move. The replay feeds
+the same keys through the normal game tick, covering clients that never
+send vehicle positions. The two-client bot run checks the whole crossing.

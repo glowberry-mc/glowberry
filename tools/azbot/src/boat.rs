@@ -41,7 +41,7 @@ struct Track {
     chest_rider: i32,
     both: bool,
     paddles: [bool; 2],
-    hurt: bool,
+    wobble: [bool; 2],
     broken: bool,
     z: f64,
     water_speed: f64,
@@ -91,14 +91,23 @@ impl Track {
             Packet::MoveEntityPos(p) => self.motion(p.entity_id.0, &p.delta),
             Packet::MoveEntityPosRot(p) => self.motion(p.entity_id.0, &p.delta),
             Packet::SetEntityData(p) if p.id.0 == self.boat => {
+                let mut timer = 0;
+                let mut direction = 0;
+                let mut damage = 0.;
                 for value in &p.packed_items.0 {
                     match (&value.value, value.index) {
                         (EntityDataValue::Boolean(true), i @ 11..=12) => {
                             self.paddles[usize::from(i - 11)] = true
                         }
-                        (EntityDataValue::Float(n), 10) if *n > 0. => self.hurt = true,
+                        (EntityDataValue::Int(n), 8) => timer = *n,
+                        (EntityDataValue::Int(n), 9) => direction = *n,
+                        (EntityDataValue::Float(n), 10) => damage = *n,
                         _ => {}
                     }
+                }
+                if timer > 0 && damage > 0. {
+                    self.wobble[0] |= direction == -1;
+                    self.wobble[1] |= direction == 1;
                 }
             }
             Packet::RemoveEntities(p) if p.entity_ids.iter().any(|id| id.0 == self.boat) => {
@@ -248,16 +257,22 @@ async fn sail(bot: &Client) -> Result<()> {
     let hit = ServerboundAttack {
         entity_id: boat.minecraft_id()?,
     };
-    bot.write_packet(hit.clone());
-    wait_for(bot, "no damage wobble", || Ok(TRACK.lock().unwrap().hurt)).await?;
-    bot.write_command_packet("give @s diamond_axe");
-    select(bot, "minecraft:diamond_axe").await?;
-    bot.wait_ticks(24).await;
-    bot.write_packet(hit);
-    wait_for(bot, "boat survived", || Ok(TRACK.lock().unwrap().broken)).await?;
+    // Placing the boat emptied the selected slot. A fist recharges in five
+    // ticks. Allow some slack for client and server ticks drifting apart.
+    let mut punches = 0;
+    while punches < 12 && !TRACK.lock().unwrap().broken {
+        bot.write_packet(hit.clone());
+        punches += 1;
+        bot.wait_ticks(5).await;
+    }
+    {
+        let t = TRACK.lock().unwrap();
+        ensure!(t.wobble == [true; 2], "missing damage wobble");
+        ensure!(t.broken, "boat survived {punches} punches");
+    }
     bot.write_command_packet("tp @s 8.5 -60 24.2");
     select(bot, "minecraft:oak_boat").await?;
-    println!("Recovered the oak boat");
+    println!("Broke the oak boat with {punches} punches and recovered it");
     Ok(())
 }
 
@@ -274,7 +289,7 @@ async fn run(bot: &Client, role: Role) -> Result<()> {
         let t = TRACK.lock().unwrap();
         t.crossing()?;
         ensure!(
-            t.both && t.hurt && t.broken,
+            t.both && t.wobble == [true; 2] && t.broken,
             "incomplete passenger or damage updates"
         );
         return Ok(());
