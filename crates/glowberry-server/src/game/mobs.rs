@@ -544,6 +544,7 @@ impl Game {
         bypass: bool,
     ) -> bool {
         // At the edge of a splash, damage can round to zero and still credit the thrower.
+        let kind = DamageKind::named(source).expect("registered damage type");
         let potion = source == "minecraft:indirect_magic";
         if amount == 0.0 && source != "minecraft:thrown" && !potion {
             return false;
@@ -631,24 +632,18 @@ impl Game {
         if (mob.ty.hooks.fire_immune
             && !reflected_ghast_shot
             && enchanting::damage_tag(source, tags::damage_type::IS_FIRE))
-            || (matches!(source, "minecraft:on_fire" | "minecraft:lava")
+            || (kind.has(tags::damage_type::IS_FIRE)
                 && mob.effects.level("minecraft:fire_resistance") > 0)
         {
             return false;
         }
         let resistance = mob.effects.resistance(source);
-        let explosion = matches!(
-            source,
-            "minecraft:explosion" | "minecraft:player_explosion" | "minecraft:fireworks"
-        );
-        let falling = matches!(
-            source,
-            "minecraft:falling_anvil" | "minecraft:falling_stalactite" | "minecraft:falling_block"
-        );
+        let falling = kind.has(tags::damage_type::DAMAGES_HELMET);
         let mut defence = [0.0; 2];
         let mut protection = 0.0;
         let uses_armour = !enchanting::damage_tag(source, tags::damage_type::BYPASSES_ARMOR);
-        let uses_effects = !enchanting::damage_tag(source, tags::damage_type::BYPASSES_EFFECTS);
+        let uses_effects = !kind.has(tags::damage_type::BYPASSES_EFFECTS)
+            && !kind.has(tags::damage_type::BYPASSES_ENCHANTMENTS);
         if uses_armour {
             let natural = mob
                 .ty
@@ -706,7 +701,11 @@ impl Game {
         } else {
             amount
         };
-        let Some(hurt) = mob.hurt_mitigated(amount, bypass, mitigate) else {
+        let Some(mut hurt) = mob.hurt_mitigated(
+            amount,
+            bypass || kind.has(tags::damage_type::BYPASSES_INVULNERABILITY),
+            mitigate,
+        ) else {
             return false;
         };
         let mut thorns = SmallVec::<[f32; 4]>::new();
@@ -720,7 +719,7 @@ impl Game {
             }
         }
         let (id, pos) = (mob.id, mob.pos);
-        if player_attack || reflected_ghast_shot || (potion && attacker.is_some()) {
+        if attacker.is_some() {
             mob.player_damage_ticks = 100;
         }
         if mob.ty.hostile.is_none() && mob.ty.hooks.flight.is_none() {
@@ -728,9 +727,7 @@ impl Game {
         }
         // A blast pushes with its own impulse, so only direct hits knock back here.
         if hurt.animate
-            && !potion
-            && !explosion
-            && !enchanting::damage_tag(source, tags::damage_type::NO_KNOCKBACK)
+            && !kind.has(tags::damage_type::NO_KNOCKBACK)
             && let Some((_, at)) = attack.cause
         {
             let mut away = attack.direction.unwrap_or([pos[0] - at[0], pos[2] - at[2]]);
@@ -749,9 +746,7 @@ impl Game {
             }
         }
         if hurt.animate {
-            let damage_type = SyncedRegistry::get("minecraft:damage_type")
-                .and_then(|r| r.id_of(source))
-                .expect("vanilla damage type") as i32;
+            let damage_type = kind.id();
             self.broadcast_entity(
                 id,
                 encode(&play::DamageEvent {
@@ -762,6 +757,10 @@ impl Game {
                     source_position: None,
                 }),
             );
+        }
+        let protected = hurt.killed && self.protect_death(super::effects::Living::Mob(slot), kind);
+        hurt.killed &= !protected;
+        if hurt.animate && !protected {
             self.mob_sound(
                 slot,
                 if hurt.killed {

@@ -80,6 +80,12 @@ static SUGAR_CANE: Behaviour = Behaviour {
 };
 
 static CACTUS: Behaviour = Behaviour {
+    interior_effect: Some(|_| {
+        Some(crate::block::InsideEffect::damage(
+            glowberry_data::DamageKind::Cactus,
+            1.,
+        ))
+    }),
     random_tick: cane_or_cactus,
     supported: |level, pos, state| {
         let base = below(level, pos);

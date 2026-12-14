@@ -343,6 +343,18 @@ pub static ANVIL: Behaviour = Behaviour {
 
 /// Campfires face the player, go out in water and signal over hay.
 pub static CAMPFIRE: Behaviour = Behaviour {
+    interior_effect: Some(|state| {
+        state
+            .get(LIT)?
+            .then_some(crate::block::InsideEffect::damage(
+                glowberry_data::DamageKind::Campfire,
+                if state.block() == block::SOUL_CAMPFIRE.block() {
+                    2.
+                } else {
+                    1.
+                },
+            ))
+    }),
     interact_item: super::interactions::cook,
     schedule_neighbour_ticks: super::plants::schedule_water,
     placement: |context, block| {

@@ -34,6 +34,7 @@ struct BlockContact {
     lava: bool,
     bush: bool,
     prickly: bool,
+    damage: SmallVec<[(DamageKind, f32); 2]>,
 }
 
 impl BlockContact {
@@ -91,6 +92,7 @@ impl World {
                         continue;
                     }
                     match effect.action {
+                        InsideAction::Damage(kind, amount) => contact.damage.push((kind, amount)),
                         InsideAction::Lava => contact.lava = true,
                         InsideAction::BerryBush { prickly } => {
                             contact.bush = true;
@@ -186,9 +188,19 @@ impl Game {
             let moved = player.known_movement;
             self.players[index].vitals.fall_distance = 0.0;
             if contact.scratches(moved) {
-                self.hurt(index, DamageKind::BerryBush, 1.0);
+                self.hurt(index, DamageKind::SweetBerryBush, 1.0);
             }
         }
+        for &(kind, amount) in &contact.damage {
+            if kind == DamageKind::InFire && !invulnerable {
+                self.set_player_alight(index, 160);
+            }
+            self.hurt(index, kind, amount);
+        }
+        self.check_cramming(
+            super::effects::Living::Player(index),
+            self.players[index].hitbox(),
+        );
         if !contact.water.is_empty() {
             self.use_cauldron_water(contact, Some(index));
             self.players[index].projectile_fire = 0;
@@ -219,13 +231,23 @@ impl Game {
                 self.damage_mob(
                     slot,
                     1.0,
-                    DamageKind::BerryBush.registry_name(),
+                    DamageKind::SweetBerryBush.registry_name(),
                     None,
                     0,
                     false,
                 );
             }
         }
+        for &(kind, amount) in &contact.damage {
+            if kind == DamageKind::InFire && !fire_immune {
+                self.entities.mob_mut(slot).ignite(160);
+            }
+            self.damage_mob(slot, amount, kind.registry_name(), None, 0, false);
+        }
+        self.check_cramming(
+            super::effects::Living::Mob(slot),
+            self.entities.mob(slot).bbox(),
+        );
         if !contact.water.is_empty() {
             self.use_cauldron_water(contact, None);
             let mob = self.entities.mob_mut(slot);

@@ -161,8 +161,7 @@ impl Game {
         }
         let (id, pos, silent) = (mob.id, mob.pos, mob.flags.silent());
         for index in touching {
-            let damage = super::hostile::mob_damage(bite, self.world.difficulty());
-            if self.hurt_from(index, DamageKind::MobAttack, damage, Some((id, pos))) && !silent {
+            if self.hurt_from(index, DamageKind::MobAttack, bite, Some((id, pos))) && !silent {
                 let pitch = (self.rng.next_f32() - self.rng.next_f32()) * 0.2 + 1.0;
                 self.entity_sound_from("minecraft:entity.slime.attack", pos, 1.0, pitch, 5);
             }

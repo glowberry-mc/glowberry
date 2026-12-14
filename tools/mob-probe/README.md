@@ -841,3 +841,25 @@ after the first flash. The burst rows compare damage
 at four distances for rockets carrying zero, one, three or seven stars.
 Use the [combined recording](../velocity-probe/README.md#crossbows-and-tridents)
 to replay the results.
+
+## Damage and death protection
+
+Use a fresh absolute directory outside the checkout for `ref`.
+
+```sh
+tools/mob-probe/run.sh "$ref" damage
+GLOWBERRY_DAMAGE_TRACE="$ref/mobs.txt" cargo test -p glowberry-server --lib replay_vanilla_damage
+```
+
+Each damage type hits a grounded player and pig for eight points on Normal.
+Both wear an iron helmet and a Protection III iron chestplate. The trace
+includes the original chestplate bytes, health, wear, exhaustion and velocity.
+A second hit checks which sources the fire, fall and drowning rules suppress.
+
+Fresh players then take fatal hits with a totem in either hand, fall after
+a player attack, or die with announcements off or inventory retention on.
+The recording includes the death screen translation key, entity events,
+effect levels and durations, dropped items and total XP including merged orbs.
+The boots carry Curse of Vanishing. The combat recording covers named weapons
+and assisted falls, and the sleep tests check the last death location after
+respawning from each dimension.

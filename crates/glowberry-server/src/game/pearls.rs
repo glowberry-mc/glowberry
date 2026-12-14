@@ -125,13 +125,7 @@ impl Game {
         player.vitals.fall_distance = 0.0;
         player.on_ground = false;
         self.entity_sound_from("minecraft:entity.player.teleport", pos, 1.0, 1.0, 7);
-        if self
-            .world
-            .game_rules()
-            .get_bool("minecraft:fall_damage", true)
-        {
-            self.hurt(index, DamageKind::EnderPearl, 5.0);
-        }
+        self.hurt(index, DamageKind::EnderPearl, 5.0);
     }
 
     pub(super) fn save_pearls(&self, owner: u128, data: &mut PlayerData) {

@@ -483,10 +483,10 @@ impl Effects {
     }
 
     pub fn resistance(&self, source: &str) -> f32 {
-        if matches!(
-            source,
-            "minecraft:out_of_world" | "minecraft:generic_kill" | "minecraft:starve"
-        ) {
+        if DamageKind::named(source).is_some_and(|kind| {
+            kind.has(glowberry_data::tags::damage_type::BYPASSES_RESISTANCE)
+                || kind.has(glowberry_data::tags::damage_type::BYPASSES_EFFECTS)
+        }) {
             return 1.0;
         }
         1.0 - f32::from(self.level("minecraft:resistance").min(5)) * 0.2

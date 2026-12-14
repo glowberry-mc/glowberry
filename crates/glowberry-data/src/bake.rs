@@ -32,6 +32,7 @@ pub struct DataRoot {
     /// Every synced registry entry's contents as network NBT, for clients
     /// without vanilla's data pack: `SYNCED_REGISTRIES`' entries in order,
     /// one registry after another.
+    pub damage: Span<Damage>,
     pub registry_nbt: Span<Span<u8>>,
     advancements: Section<advancements::Root>,
     advancement_details: Section<Span<advancements::Details>>,
@@ -102,10 +103,13 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     let spawning = gameplay::spawning::Sections::bake(source, out)?;
     let names = out.try_section(|out| bake_names(source, out))?;
     out.begin_index();
-    let registry_nbt = registry_nbt(source, out)?;
+    let mut damage = Vec::new();
+    let registry_nbt = registry_nbt(source, out, &mut damage)?;
+    let damage = out.slice(&damage);
     let compost = recipes::compost(source, out)?;
     out.root(&DataRoot {
         registry_nbt,
+        damage,
         compost,
         loot,
         crafting,
@@ -155,13 +159,35 @@ pub fn name_translation(key: &str) -> Option<&'static str> {
     Some(view.str(names[index][1]))
 }
 
-fn registry_nbt(source: &dyn Source, out: &mut Writer) -> Result<Span<Span<u8>>, Error> {
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct Damage {
+    pub exhaustion: f32,
+    pub message: Str,
+    pub variant: Str,
+    pub scaling: Str,
+}
+
+fn registry_nbt(
+    source: &dyn Source,
+    out: &mut Writer,
+    damage: &mut Vec<Damage>,
+) -> Result<Span<Span<u8>>, Error> {
     let mut spans = Vec::new();
     let mut nbt = Vec::new();
     for registry in crate::SYNCED_REGISTRIES {
         let kind = registry_dir(registry.name);
         for entry in registry.entries {
             let json = source.json(&resource_path(&kind, entry))?;
+            if kind == "damage_type" {
+                let invalid = || Error::new(format!("invalid damage type {entry}"));
+                damage.push(Damage {
+                    exhaustion: json["exhaustion"].as_f64().ok_or_else(invalid)? as f32,
+                    message: out.str(json["message_id"].as_str().ok_or_else(invalid)?),
+                    variant: out.str(json["death_message_type"].as_str().unwrap_or("default")),
+                    scaling: out.str(json["scaling"].as_str().ok_or_else(invalid)?),
+                });
+            }
             nbt.clear();
             nbt::write_root(&json, &mut nbt)
                 .ok_or_else(|| Error::new(format!("invalid network NBT for {entry}")))?;

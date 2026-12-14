@@ -182,6 +182,7 @@ public final class MobProbe {
                     case "jockeys" -> jockeys(server.overworld());
                     case "projectiles" -> projectiles(server.overworld());
                     case "combat" -> combat(server.overworld());
+                    case "damage" -> damage(server.overworld());
                     case "bee-spawns" -> nestSpawns(server.overworld());
                     case "copper" -> copper(server.overworld());
                     case "copper-reach" -> copperReach(server.overworld());
@@ -297,6 +298,7 @@ public final class MobProbe {
     static class CombatClient extends Connection {
         final List<String> events = new ArrayList<>();
 
+        String deathKey = "-";
         CombatClient() { super(PacketFlow.SERVERBOUND); }
         @Override public <T extends net.minecraft.network.PacketListener> void setupInboundProtocol(
             net.minecraft.network.ProtocolInfo<T> protocol, T listener) {}
@@ -321,7 +323,11 @@ public final class MobProbe {
                 case ClientboundLevelParticlesPacket p -> events.add("particles:" + BuiltInRegistries.PARTICLE_TYPE.getKey(p.particle().getType()).getPath() + ":" + p.count());
                 case ClientboundSetEquipmentPacket p -> events.add("equip");
                 case ClientboundContainerSetSlotPacket p -> events.add("slot:" + p.getSlot());
-                case ClientboundPlayerCombatKillPacket p -> events.add("death:" + p.message().getString().replace(' ', '_'));
+                case ClientboundPlayerCombatKillPacket p -> {
+                    deathKey = p.message().getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents t
+                        ? t.getKey() : "empty";
+                    events.add("death:" + p.message().getString().replace(' ', '_'));
+                }
                 default -> {}
             }
         }
@@ -522,6 +528,109 @@ public final class MobProbe {
         }
         server.getPlayerList().remove(other);
         world.getServer().getPlayerList().remove(player);
+    }
+
+    static float exhaustion(ServerPlayer player) {
+        var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, player.registryAccess());
+        player.getFoodData().addAdditionalSaveData(output);
+        return output.buildResult().getFloatOr("foodExhaustionLevel", 0);
+    }
+
+    static void damage(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        forceArea(world, 0);
+        server.setDifficulty(Difficulty.NORMAL, true);
+        world.getGameRules().set(GameRules.NATURAL_HEALTH_REGENERATION, false, server);
+        var attacker = new CombatClient().join(world, "Alice");
+        attacker.setPos(8, 100, 4);
+        var client = new CombatClient();
+        var player = client.join(world, "Bob");
+        var protection = world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.PROTECTION);
+        for (var type : world.registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE).listElements().toList()) {
+            var source = new net.minecraft.world.damagesource.DamageSource(type, attacker);
+            var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8, 100, 6);
+            for (var target : List.<net.minecraft.world.entity.LivingEntity>of(player, pig)) {
+                var chest = new ItemStack(Items.IRON_CHESTPLATE);
+                chest.enchant(protection, 3);
+                target.setItemSlot(EquipmentSlot.CHEST, chest);
+                target.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+                target.setNoGravity(true);
+                for (int i = 0; i < 25; i++) {
+                    target.setPos(8, 100, 6);
+                    target.tick();
+                    if (target == player) player.doTick();
+                }
+                target.setPos(8, 100, 6);
+                target.setDeltaMovement(Vec3.ZERO);
+                target.setOnGround(true);
+                target.setHealth(target.getMaxHealth());
+                var initial = stackBytes(world, chest);
+                float before = exhaustion(player);
+                target.hurtServer(world, source, 8);
+                dump.printf("hit %s %s %s %d %d %.4f %s %s%n", type.key().identifier(),
+                    target == player ? "player" : "pig", target.getHealth(), chest.getDamageValue(),
+                    target.getItemBySlot(EquipmentSlot.HEAD).getDamageValue(),
+                    exhaustion(player) - before, vector(target.getDeltaMovement()), initial);
+            }
+            pig.discard();
+            world.getGameRules().set(GameRules.FALL_DAMAGE, false, server);
+            world.getGameRules().set(GameRules.DROWNING_DAMAGE, false, server);
+            world.getGameRules().set(GameRules.FIRE_DAMAGE, false, server);
+            player.damageCooldownTime = 0;
+            dump.printf("rules %s %s%n", type.key().identifier(), player.hurtServer(world, source, 1));
+            world.getGameRules().set(GameRules.FALL_DAMAGE, true, server);
+            world.getGameRules().set(GameRules.DROWNING_DAMAGE, true, server);
+            world.getGameRules().set(GameRules.FIRE_DAMAGE, true, server);
+        }
+        server.getPlayerList().remove(player);
+        for (var scenario : List.of("cactus", "fall", "out_of_world", "generic_kill", "assist", "hidden", "keep")) {
+            boolean assist = scenario.equals("assist");
+            boolean keep = scenario.equals("keep");
+            boolean hidden = scenario.equals("hidden");
+            var kind = assist ? "fall" : keep || hidden ? "cactus" : scenario;
+            world.getGameRules().set(GameRules.KEEP_INVENTORY, keep, server);
+            world.getGameRules().set(GameRules.SHOW_DEATH_MESSAGES, !hidden, server);
+            client = new CombatClient();
+            player = client.join(world, "Bob");
+            player.setNoGravity(true);
+            player.getInventory().clearContent();
+            for (int i = 0; i < 25; i++) {
+                player.setPos(8, 100, 6);
+                player.tick();
+                player.doTick();
+            }
+            if (assist) {
+                player.hurtServer(world, world.damageSources().playerAttack(attacker), 1);
+                player.fallDistance = 30;
+            }
+            if (!assist && !keep && !hidden) player.setItemSlot(kind.equals("fall") ? EquipmentSlot.MAINHAND : EquipmentSlot.OFFHAND,
+                new ItemStack(Items.TOTEM_OF_UNDYING));
+            player.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+            var boots = new ItemStack(Items.IRON_BOOTS);
+            boots.enchant(world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.VANISHING_CURSE), 1);
+            player.setItemSlot(EquipmentSlot.FEET, boots);
+            var initialBoots = stackBytes(world, boots);
+            player.setExperienceLevels(5);
+            client.drain();
+            var source = world.registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE).get(Identifier.parse(kind)).orElseThrow();
+            player.hurtServer(world, new net.minecraft.world.damagesource.DamageSource(source), 100);
+            dump.printf("fatal %s %s %s %s %s", scenario, player.getHealth(), client.deathKey, client.drain(), initialBoots);
+            for (var effect : player.getActiveEffects()) dump.printf(" %s:%d:%d", effect.getEffect().unwrapKey().orElseThrow().identifier(),
+                effect.getAmplifier(), effect.getDuration());
+            int xp = 0;
+            for (var entity : world.getEntities(player, player.getBoundingBox().inflate(5))) {
+                if (entity instanceof net.minecraft.world.entity.ExperienceOrb orb) {
+                    var saved = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+                    orb.saveWithoutId(saved);
+                    xp += orb.getValue() * saved.buildResult().getIntOr("Count", 1);
+                } else if (entity instanceof net.minecraft.world.entity.item.ItemEntity item) dump.printf(" %s", item.getItem().getItem());
+                else continue;
+                entity.discard();
+            }
+            dump.printf(" xp=%d%n", xp);
+            server.getPlayerList().remove(player);
+        }
+        server.getPlayerList().remove(attacker);
     }
 
     static void combat(ServerLevel world) throws Exception {

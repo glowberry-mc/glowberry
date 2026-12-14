@@ -13,7 +13,7 @@ use glowberry_protocol::{
     },
 };
 
-use super::{Game, mobs::hostile::mob_damage, projectiles::HitSource, ray::Ray};
+use super::{Game, projectiles::HitSource, ray::Ray};
 use crate::{
     block::{BlockWorld, Blocks, Effect, flags},
     block_entity::{BlockEntityData, StorageKind},
@@ -204,9 +204,9 @@ impl Game {
         let wind = blast.is_wind();
         let cause = blast.source.and_then(|source| source.cause_id);
         let kind = if matches!(blast.interaction, Interaction::RespawnBlock { .. }) {
-            DamageKind::BadRespawn
+            DamageKind::BadRespawnPoint
         } else if cause.is_some() {
-            DamageKind::SourcedExplosion
+            DamageKind::PlayerExplosion
         } else {
             DamageKind::Explosion
         };
@@ -373,7 +373,7 @@ impl Game {
                 self.hurt_with_source(
                     index,
                     kind,
-                    mob_damage(impact.damage, self.world.difficulty()),
+                    impact.damage,
                     HitSource {
                         cause: attacker,
                         direct: blast.source.map(|s| s.entity_id),

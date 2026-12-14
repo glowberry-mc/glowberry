@@ -79,6 +79,7 @@ mod cauldrons;
 mod combat;
 mod copper;
 mod creeper;
+mod damage;
 mod enchant;
 mod end;
 mod enderman;
@@ -170,6 +171,7 @@ async fn main() -> AppExit {
             "--natural" => state.farm = Some(farm::Mode::Natural),
             "--gravity" => state.gravity = true,
             "--suffocate" => state.suffocate = true,
+            "--damage" => state.damage = true,
             "--signs" => state.signs = Some(Default::default()),
             "--redstone" => state.redstone = true,
             "--glide" => state.glide = Some(glide::Role::Pilot),
@@ -262,6 +264,7 @@ pub struct State {
     farm: Option<farm::Mode>,
     gravity: bool,
     suffocate: bool,
+    damage: bool,
     suffocate_hits: suffocate::Hits,
     redstone: bool,
     signs: Option<signs::Wire>,
@@ -423,6 +426,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.redstone {
         return redstone::handle(bot, event).await;
+    }
+    if state.damage {
+        return damage::handle(bot, event).await;
     }
     if state.suffocate {
         return suffocate::handle(bot, event, state.suffocate_hits).await;

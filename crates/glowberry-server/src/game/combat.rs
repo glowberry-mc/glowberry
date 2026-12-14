@@ -41,7 +41,7 @@ use crate::{
 
 #[derive(Default)]
 pub(super) struct Combat {
-    pub last_player: i32,
+    pub last_attacker: i32,
     pub credit: u8,
     pub spin: Option<(u8, ItemStack)>,
     pub disabled: Option<(ItemId, NonZeroU16)>,

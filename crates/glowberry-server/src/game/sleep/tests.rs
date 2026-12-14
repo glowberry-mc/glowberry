@@ -448,6 +448,10 @@ fn reconnect(dir: &TestWorld, uuid: Uuid) -> (Game, OutboundReceiver) {
 }
 
 fn die(game: &mut Game) {
+    let death = (
+        game.dimension().id(),
+        crate::entity::mob::block_at(game.players[0].position),
+    );
     game.kill(0);
     game.handle_packet(
         0,
@@ -456,6 +460,7 @@ fn die(game: &mut Game) {
     game.run_travels();
     assert!(game.travels.is_empty());
     assert!(!game.players[0].vitals.is_dead());
+    assert_eq!(game.players[0].death_location(), Some(death));
 }
 
 #[test]

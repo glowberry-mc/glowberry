@@ -204,6 +204,12 @@ fn tick(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
 }
 
 pub(super) static FIRE: Behaviour = Behaviour {
+    interior_effect: Some(|_| {
+        Some(crate::block::InsideEffect::damage(
+            glowberry_data::DamageKind::InFire,
+            1.,
+        ))
+    }),
     supported,
     reshape,
     on_write: |level, pos, state, old| {
@@ -283,6 +289,12 @@ pub(super) static LAVA: Behaviour = Behaviour {
 };
 
 pub(super) static SOUL_FIRE: Behaviour = Behaviour {
+    interior_effect: Some(|_| {
+        Some(crate::block::InsideEffect::damage(
+            glowberry_data::DamageKind::InFire,
+            2.,
+        ))
+    }),
     supported: |level, pos, _| has(SOUL_BASE, level.block(relative(pos, Direction::Down))),
     reshape: reshape_unsupported,
     on_write: |level, pos, state, old| {
