@@ -17,12 +17,14 @@ Without a preset the same workload runs at 1, 2, 4 and 8 workers.
 Explicit options override either set of defaults.
 
 Warm-up ends after flushing both the full chunks and their dirty neighbours.
-The clock then runs through the timed square's flush and world shutdown. It includes terrain, structures, features, shape updates,
-lighting, population, serialisation, compression and region writes.
-Only the 16,384 requested full chunks count towards the rate. The work
-includes their neighbours. The server then trims the heap
-and reads back both squares. Missing, misplaced or unfinished chunks
-fail the run.
+The clock then runs through the timed square's flush and world shutdown.
+It includes terrain, structures, features, shape updates, lighting,
+population, serialisation, compression and region writes. Only the 16,384
+requested full chunks count towards the rate. The work includes their
+neighbours. The server then trims the heap and reads back both squares.
+Missing, misplaced or unfinished chunks fail the run. If no chunk arrives
+for five minutes while the benchmark is waiting for one, it stops and
+leaves the temporary world in place.
 
 Set `TMPDIR` to choose the filesystem for the temporary worlds. Keep
 that filesystem, worker count, build settings and machine load the same
@@ -44,7 +46,9 @@ data when available. If Cargo's default `data/generated` lacks
 `version.json`, the prebuilt binary uses its pinned jar and cache.
 A different `GLOWBERRY_DATA_DIR` must contain `version.json` or the
 command fails before baking.
-The commit in the results comes from the binary at build time. It identifies the base revision of a dirty tree.
+
+The commit in the results comes from the binary at build time. It
+identifies the base revision of a dirty tree.
 A build without revision information reports null. Use clean builds when
 recording a reference. Recording creates a new file and refuses to replace
 an existing one. The first trial records it and any remaining trials
@@ -91,9 +95,10 @@ the reported time, CPU, stage counters, queue peaks, bytes and RSS.
 2. **Fresh verification world (`ordered`).** Generate both squares again
    with the same seed and worker count, then read back both sets of
    regions. Compare all ten digests. Alongside the two above, these
-   cover complete structure starts including room flags, block states, block entity NBT, the four heightmaps, both light
-   layers and their presence, entities, block ticks and fluid ticks.
-   Tick order, priority and relative delay all count.
+   cover complete structure starts including room flags, block states,
+   block entity NBT, the four heightmaps, both light layers and their
+   presence, entities, block ticks and fluid ticks. Tick order, priority
+   and relative delay all count.
 
 Both checks require every requested chunk to be full, at the expected
 coordinates, with complete sections, `isLightOn` set and no leftover

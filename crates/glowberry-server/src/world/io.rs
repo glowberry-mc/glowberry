@@ -530,7 +530,18 @@ impl Io {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn wait_loaded(&self) -> Option<Loaded> {
-        self.loaded.recv().ok().inspect(Self::dequeued)
+        // Only pregen-bench waits here. Its normal error path joins the IO
+        // thread, which would hang too if that thread has stalled.
+        match self.loaded.recv_timeout(Duration::from_secs(300)) {
+            Ok(loaded) => {
+                Self::dequeued(&loaded);
+                Some(loaded)
+            }
+            Err(RecvTimeoutError::Disconnected) => None,
+            Err(RecvTimeoutError::Timeout) => {
+                panic!("no chunk arrived for five minutes during pregeneration")
+            }
+        }
     }
 
     /// Gives the IO thread the remaining replies to save and waits for it.
@@ -1215,8 +1226,11 @@ impl Worker {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let deferred = std::mem::take(&mut self.deferred);
-            for request in deferred {
+            let mut deferred = std::mem::take(&mut self.deferred);
+            while !deferred.is_empty() || self.is_generating() {
+                let Some(request) = deferred.pop_front().or_else(|| requests.recv().ok()) else {
+                    break;
+                };
                 match request {
                     Request::Generated(done) => self.generated(done),
                     Request::EncodedSave(done) => self.finish_encoded(done),
@@ -1227,22 +1241,7 @@ impl Worker {
                     Request::FindCaveSpider(spots, claim, reply) => {
                         self.find_cave_spider(spots, claim, reply)
                     }
-                    _ => {}
-                }
-            }
-            while self.is_generating() {
-                match requests.recv() {
-                    Ok(Request::Generated(done)) => self.generated(done),
-                    Ok(Request::EncodedSave(done)) => self.finish_encoded(done),
-                    Ok(Request::Prelit(pos, chunk)) => {
-                        self.in_flight_prelights -= 1;
-                        self.promote_chunk(pos, chunk);
-                    }
-                    Ok(Request::FindCaveSpider(spots, claim, reply)) => {
-                        self.find_cave_spider(spots, claim, reply)
-                    }
-                    Ok(_) => {}
-                    Err(_) => break,
+                    other => self.deferred.push_back(other),
                 }
             }
         }
