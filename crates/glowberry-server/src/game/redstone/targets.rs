@@ -66,17 +66,13 @@ impl Game {
             if matches!(target, Target::Shear) {
                 if mob.flags.leashed() {
                     self.release_leads(id);
-                    let mut level =
-                        BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-                    level.play_sound(
-                        None,
-                        crate::entity::mob::block_at(pos),
-                        "minecraft:item.shears.snip",
+                    self.dispenser_sound(
+                        pos.map(|c| c.floor() + 0.5),
+                        SoundEventId::from_name("minecraft:item.shears.snip"),
                         1.,
                         1.,
+                        6,
                     );
-                    let effects = level.effects;
-                    self.apply_effects(effects);
                     return true;
                 }
                 let Some(result) = mob
