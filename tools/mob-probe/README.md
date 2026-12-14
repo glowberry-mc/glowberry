@@ -783,10 +783,17 @@ displacement.
   further than in vanilla. In `approach` the leader moved 0.5 to 0.7 blocks
   less and followers finished about 0.4 blocks further from the player.
   Average spacing differed by up to 0.2 blocks across the three trials.
-* Squid travel about 0.35 blocks less along a wandering path and finish
-  about 0.35 blocks farther from their starting point after a hit.
-* After 120 ticks on land an axolotl lured by a bucket gets about 0.1
-  blocks closer to the player.
+* Squid travel about 0.35 blocks less along a wandering path, glow squid
+  about 0.44, and both finish about 0.35 blocks farther from their
+  starting point after a hit.
+* Roaming axolotls travel about 0.75 blocks less than in vanilla. After
+  120 ticks on land an axolotl lured by a bucket gets about 0.1 blocks
+  closer to the player.
+* Roaming tadpoles travel about 0.6 blocks further than in vanilla. With a
+  player within a couple of blocks, a vanilla tadpole swims about half as
+  far again (3.7 to 3.8 blocks over 60 ticks against 2.5 alone) without
+  moving away from the player. Glowberry's tadpoles travel about 2.75
+  blocks either way.
 
 The damage trials record puff size, contact at several heights, the
 victim's game event, poison, both kinds of ink, dark ticks and regeneration.
