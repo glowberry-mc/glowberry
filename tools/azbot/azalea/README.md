@@ -33,3 +33,5 @@ again.
   templates and the lock as an NBT item predicate.
 - `0012-wait-for-container-content.patch` stops a player inventory update
   from completing a pending request to open a container.
+- `0013-decode-chunks-before-respawn.patch` decodes queued chunks with the
+  old world's height before a respawn switches the client to the new world.

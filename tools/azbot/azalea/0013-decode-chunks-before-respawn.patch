@@ -1,0 +1,59 @@
+diff --git a/azalea-client/src/plugins/chunks.rs b/azalea-client/src/plugins/chunks.rs
+index 96d8082..4a1f48a 100644
+--- a/azalea-client/src/plugins/chunks.rs
++++ b/azalea-client/src/plugins/chunks.rs
+@@ -14,5 +14,5 @@ use azalea_protocol::packets::game::{
+ };
+ use bevy_app::{App, Plugin, Update};
+-use bevy_ecs::prelude::*;
++use bevy_ecs::{message::MessageCursor, prelude::*};
+ use tracing::{error, trace};
+
+@@ -36,4 +36,5 @@ impl Plugin for ChunksPlugin {
+                 .before(perform_respawn),
+         )
++        .init_resource::<ChunkCursor>()
+         .add_message::<ReceiveChunkEvent>()
+         .add_message::<ChunkBatchStartEvent>()
+@@ -65,9 +66,14 @@ pub struct ChunkBatchFinishedEvent {
+ }
+
++// Respawn and the normal Update pass must consume each chunk exactly once.
++#[derive(Resource, Default)]
++pub struct ChunkCursor(MessageCursor<ReceiveChunkEvent>);
++
+ pub fn handle_receive_chunk_event(
+-    mut events: MessageReader<ReceiveChunkEvent>,
++    events: Res<Messages<ReceiveChunkEvent>>,
++    mut cursor: ResMut<ChunkCursor>,
+     mut query: Query<&WorldHolder>,
+ ) {
+-    for event in events.read() {
++    for event in cursor.0.read(&events) {
+         let pos = ChunkPos::new(event.packet.x, event.packet.z);
+
+diff --git a/azalea-client/src/plugins/packet/game/mod.rs b/azalea-client/src/plugins/packet/game/mod.rs
+index 9ff99d7..413981a 100644
+--- a/azalea-client/src/plugins/packet/game/mod.rs
++++ b/azalea-client/src/plugins/packet/game/mod.rs
+@@ -25,5 +25,5 @@ use azalea_protocol::packets::{
+ use azalea_registry::builtin::EntityKind;
+ use azalea_world::{PartialWorld, WorldName, Worlds};
+-use bevy_ecs::prelude::*;
++use bevy_ecs::{prelude::*, system::RunSystemOnce};
+ pub use events::*;
+ use tracing::{debug, error, warn};
+@@ -1370,4 +1370,13 @@ impl GamePacketHandler<'_> {
+         debug!("Got respawn packet {p:?}");
+
++        // One client update can span a respawn. Finish the old world's chunks
++        // and block changes before replacing its view and height.
++        self.ecs
++            .run_system_once(chunks::handle_receive_chunk_event)
++            .unwrap();
++        self.ecs
++            .run_system_once(crate::block_update::handle_block_update_event)
++            .unwrap();
++
+         as_system::<(
+             Commands,
