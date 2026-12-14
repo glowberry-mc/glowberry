@@ -109,7 +109,18 @@ impl Game {
         }
         self.world
             .set_block_entity(pos, BlockEntityData::Hive(hive));
-        mob.death_ticks = 20;
+        // Drop the lead and notify viewers while both ends of each link
+        // are still tracked. Only the worker goes into the hive.
+        let id = mob.id;
+        if mob.vehicle != 0 {
+            self.unseat(id);
+        }
+        let riders: SmallVec<[_; 2]> = self.entities.links.riders(id).collect();
+        for rider in riders {
+            self.unseat(rider);
+        }
+        self.release_leads(id);
+        self.entities.mob_mut(slot).death_ticks = 20;
         self.hive_sound(pos, "minecraft:block.beehive.enter");
         true
     }

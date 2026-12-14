@@ -232,7 +232,9 @@ impl Game {
     fn tick_mob(&mut self, slot: Slot, shade: u8) {
         let mob = self.entities.mob(slot);
         let [x, _, z] = mob.pos;
-        if !self.world.has_entity_chunk(ChunkPos::containing(x, z)) {
+        // A passenger can leave its seat and enter a hive on its mount's
+        // turn, before the outer loop reaches its own slot.
+        if mob.death_ticks >= 20 || !self.world.has_entity_chunk(ChunkPos::containing(x, z)) {
             return;
         }
         if self.check_despawn(slot, shade) {

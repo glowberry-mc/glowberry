@@ -742,6 +742,105 @@ fn matches_vanilla_bee_cycle() {
 }
 
 #[test]
+fn matches_vanilla_hive_entry_with_leads_and_passengers() {
+    use crate::entity::saved::uuid_words;
+    use glowberry_protocol::{encode, packets::play};
+
+    let Some(path) = std::env::var_os("GLOWBERRY_BEE_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game) = plot();
+    let mut observer = join_probe(&mut game, [8.5, 81., 8.5]);
+    game.world
+        .set_block(BlockPos::new(11, 81, 4), blocks::OAK_FENCE);
+    let mut cases = 0;
+    for line in trace.lines().filter(|line| line.starts_with("linked ")) {
+        game.discard_entities_for_trace();
+        fill(&mut game, blocks::BEEHIVE, 0, false, &[]);
+        let role = line.split_whitespace().nth(1).unwrap();
+        // Install the pig first. A worker leaving its seat must not get
+        // another turn when the loop reaches the worker's own slot.
+        let pig = game
+            .summon(
+                "minecraft:pig",
+                [8.5, 81., 5.5],
+                Compound::new().with("NoAI", true).with("NoGravity", true),
+            )
+            .unwrap();
+        let owner = game.entities.mob(pig);
+        let pig_id = owner.id;
+        let tag = Compound::new()
+            .with("hive_pos", bee::coordinates(HIVE))
+            .with("HasNectar", true);
+        let tag = match role {
+            "leashed" => tag.with(
+                "leash",
+                Compound::new().with("UUID", uuid_words(owner.uuid.as_u128())),
+            ),
+            "fence" => tag.with("leash", vec![11_i32, 81, 4]),
+            _ => tag,
+        };
+        let worker = game.summon(bee::NAME, [8.5, 81.5, 5.5], tag).unwrap();
+        let id = game.entities.mob(worker).id;
+        game.players[0].tracking.extend([pig_id, id]);
+        let update = match role {
+            "free" => None,
+            "leashed" | "fence" => Some(encode(&play::SetEntityLink {
+                entity: id,
+                holder: 0,
+            })),
+            "passenger" => {
+                game.entities.mount(pig, worker);
+                Some(encode(&play::SetPassengers {
+                    vehicle: pig_id,
+                    passengers: &[],
+                }))
+            }
+            "vehicle" => {
+                game.entities.mount(worker, pig);
+                Some(encode(&play::SetPassengers {
+                    vehicle: id,
+                    passengers: &[],
+                }))
+            }
+            _ => panic!("{line}"),
+        };
+        game.tick_entities();
+        let residents = hive::occupants(&game.world, HIVE);
+        let drops: i32 = game
+            .entities
+            .slots()
+            .map(|s| &game.entities.item(s).stack)
+            .filter(|s| s.item().name() == "minecraft:lead")
+            .map(ItemStack::count)
+            .sum();
+        assert_eq!(
+            format!(
+                "linked {role} {} {} {} {} {} {drops}",
+                residents.len(),
+                game.entities.removed(worker),
+                game.entities.mob(worker).flags.leashed(),
+                game.entities.parent(worker).is_some(),
+                game.entities.parent(pig).is_some()
+            ),
+            line
+        );
+        if let Some(packet) = update {
+            assert!(
+                std::iter::from_fn(|| observer.try_recv().ok()).any(|body| body == packet),
+                "{line}"
+            );
+        }
+        assert!(game.entities.links.knots().is_empty());
+        game.sweep_entities();
+        assert_eq!(game.entities.mob_slots().count(), 1);
+        cases += 1;
+    }
+    assert_eq!(cases, 5);
+}
+
+#[test]
 fn matches_vanilla_flower_search() {
     let Some(path) = std::env::var_os("GLOWBERRY_BEE_TRACE") else {
         return;
