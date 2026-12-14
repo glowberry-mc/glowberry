@@ -280,10 +280,9 @@ public final class RedstoneProbe {
                 for (Entity entity : world.getAllEntities()) if (entity != null) leftover.add(entity);
                 leftover.forEach(Entity::discard);
                 // Discarding a container cart can release its inventory.
-                if (layout.name().startsWith("cart_")) {
-                    world.getEntities((Entity)null, new net.minecraft.world.phys.AABB(2400, 0, 0, 2416, 320, 16),
-                        e -> e instanceof ItemEntity).forEach(Entity::discard);
-                }
+                leftover.clear();
+                for (Entity entity : world.getAllEntities()) if (entity instanceof ItemEntity) leftover.add(entity);
+                leftover.forEach(Entity::discard);
             }
         }
         server.close();

@@ -153,7 +153,7 @@ fn breaking_a_reloaded_hopper_cart_drops_its_inventory_once() {
     let item = ItemId::from_name("minecraft:emerald").unwrap();
     let hopper = game.entities.cart_mut(cart);
     assert!(hopper.items.is_none());
-    hopper.slots_mut()[3] = ItemStack::new(item, 7, None);
+    hopper.slots_mut()[3] = ItemStack::new(item, 64, None);
     hopper.enabled = false;
     game.shutdown();
 
@@ -162,67 +162,254 @@ fn breaking_a_reloaded_hopper_cart_drops_its_inventory_once() {
     let slot = game.entities.at(0);
     let cart = game.entities.cart(slot);
     assert!(!cart.enabled);
-    assert_eq!(cart.items.as_deref().unwrap()[3].count(), 7);
+    assert_eq!(cart.items.as_deref().unwrap()[3].count(), 64);
     game.hurt_cart(slot, 4., false, false);
     assert!(!game.entities.removed(slot));
     game.hurt_cart(slot, 1., false, false);
     game.hurt_cart(slot, 5., false, false);
     game.sweep_entities();
-    let mut drops: Vec<_> = game
-        .entities
-        .slots()
-        .map(|s| {
-            let stack = &game.entities.item(s).stack;
-            (stack.item().name(), stack.count())
-        })
-        .collect();
-    drops.sort_unstable();
-    assert_eq!(
-        drops,
-        [("minecraft:emerald", 7), ("minecraft:hopper_minecart", 1)]
-    );
+    let mut emeralds = 0;
+    let mut carts = 0;
+    for slot in game.entities.slots() {
+        let stack = &game.entities.item(slot).stack;
+        match stack.item().name() {
+            "minecraft:emerald" => {
+                assert!((1..=30).contains(&stack.count()));
+                emeralds += stack.count();
+            }
+            "minecraft:hopper_minecart" => carts += stack.count(),
+            other => panic!("unexpected drop {other}"),
+        }
+    }
+    assert_eq!((emeralds, carts), (64, 1));
     game.world.shutdown();
 }
 
 #[test]
-fn only_trusted_command_carts_can_change_the_world() {
+fn command_cart_obeys_the_game_rule() {
     let dir = world();
     let mut game = open_game(&dir.0);
     load(&mut game, ORIGIN);
     let rail = BlockPos::new(4, 100, 8);
-    let above = BlockPos::new(4, 101, 8);
     game.world
         .set_block(rail, state("activator_rail[powered=true,shape=east_west]"));
-    for (permission, enabled) in [
-        (None, true),
-        (Some(false), true),
-        (Some(true), false),
-        (Some(true), true),
-    ] {
+    let data = Compound::new().with("Command", "setblock ~ ~1 ~ stone");
+    let slot = game
+        .summon(Kind::Command.name(), [4.5, 100., 8.5], data)
+        .unwrap();
+    for enabled in [false, true] {
         game.world.set_game_rule(
             find_rule("command_blocks_work").unwrap(),
             RuleValue::Bool(enabled),
         );
-        let mut data = Compound::new().with("Command", "setblock ~ ~1 ~ stone");
-        if let Some(allowed) = permission {
-            data.insert("allow_op_features", allowed);
-        }
-        let slot = game
-            .summon(Kind::Command.name(), [4.5, 100., 8.5], data)
-            .unwrap();
-        for tick in 1..=5 {
+        for _ in 0..4 {
             game.world.step_time_and_weather();
             game.tick_entities();
-            let runs = permission == Some(true) && enabled && tick >= 4;
-            assert_eq!(
-                game.world.block(above) == block::STONE,
-                runs,
-                "{permission:?} {enabled} {tick}"
-            );
-            assert_eq!(game.entities.cart(slot).signal(), u8::from(runs));
+        }
+        assert_eq!(
+            game.world.block(BlockPos::new(4, 101, 8)) == block::STONE,
+            enabled
+        );
+        assert_eq!(game.entities.cart(slot).signal(), u8::from(enabled));
+    }
+    game.world.shutdown();
+}
+
+#[test]
+fn command_carts_match_vanilla() {
+    let Ok(path) = std::env::var("GLOWBERRY_CART_TRACE") else {
+        return;
+    };
+    let dir = world();
+    let mut game = open_game(&dir.0);
+    load(&mut game, ORIGIN);
+    game.world
+        .set_block(BlockPos::new(4, 99, 8), block::REDSTONE_BLOCK);
+    game.world.set_block(
+        BlockPos::new(4, 100, 8),
+        state("activator_rail[powered=true,shape=east_west]"),
+    );
+    let above = BlockPos::new(4, 101, 8);
+    let mut ticks = 0;
+    for line in std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .filter(|l| l.starts_with("command "))
+    {
+        let [_, source, permission, tick, result] = line
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        if tick == "1" {
+            game.entities.remove_where(|_, _| true);
+            game.world.set_block(above, block::AIR);
+            let mut fields = "Command:'setblock ~ ~1 ~ stone'".to_owned();
+            if permission != "absent" {
+                fields.push_str(&format!(",allow_op_features:{permission}"));
+            }
+            if source == "summon" {
+                let command = format!("summon command_block_minecart ~ ~ ~ {{{fields}}}");
+                assert!(crate::game::commands::cart_command(
+                    &mut game,
+                    [4.5, 100., 8.5],
+                    &command
+                ));
+            } else {
+                let nbt = saved_compound(&format!(
+                    "{{id:'minecraft:command_block_minecart',Pos:[4.5d,100.0625d,8.5d],\
+                     Motion:[0d,0d,0d],Rotation:[0f,0f],UUID:[I;1,2,3,4],{fields}}}"
+                ))
+                .unwrap();
+                let cart = StoredEntity::read_counting(
+                    nbt,
+                    game.world.mob_registry(),
+                    &mut Default::default(),
+                )
+                .unwrap();
+                let id = game.next_entity_id;
+                game.next_entity_id += 1;
+                game.install_entity(cart, id);
+            }
+        }
+        game.tick_entities();
+        assert_eq!(
+            game.world.block(above) == block::STONE,
+            result == "true",
+            "{line}"
+        );
+        ticks += 1;
+    }
+    assert_eq!(ticks, 45);
+    game.world.shutdown();
+}
+
+#[test]
+fn cart_landings_and_pickups_match_vanilla() {
+    let Ok(path) = std::env::var("GLOWBERRY_CART_TRACE") else {
+        return;
+    };
+    let dir = world();
+    let mut game = open_game(&dir.0);
+    load(&mut game, ORIGIN);
+    let floor = BlockPos::new(4, 99, 8);
+    let rail = BlockPos::new(4, 100, 8);
+    let cover = BlockPos::new(4, 101, 8);
+    let mut falls = 0;
+    let mut pickups = 0;
+    for line in std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .filter(|s| s.starts_with("fall ") || s.starts_with("pickup "))
+    {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        game.world.set_cart_experiment(fields[1] == "true");
+        game.world.set_block(floor, block::STONE);
+        game.world.set_block(rail, block::AIR);
+        game.world.set_block(cover, block::AIR);
+        let number = |i: usize| fields[i].parse::<f64>().unwrap();
+        if fields[0] == "fall" {
+            let data = Compound::new().with("fall_distance", number(3));
+            let slot = game
+                .summon(Kind::Tnt.name(), [4.5, 100. + number(2), 8.5], data)
+                .unwrap();
+            let landing = fields[4].parse::<usize>().unwrap();
+            for tick in 1..=landing {
+                let before = game.entities.cart(slot).fall;
+                game.tick_cart(slot);
+                let cart = game.entities.cart(slot);
+                assert_eq!(cart.on_ground, tick == landing, "{line} at {tick}");
+                assert_eq!(
+                    cart.removed,
+                    tick == landing && fields[6] == "true",
+                    "{line} at {tick}"
+                );
+                if tick == landing {
+                    assert!((before - number(5)).abs() < 1e-6, "{line}: {before}");
+                    assert_eq!(
+                        game.world.block(floor) == block::AIR,
+                        fields[7] == "true",
+                        "{line}"
+                    );
+                }
+            }
+            falls += 1;
+        } else {
+            game.world.set_block(rail, block::RAIL);
+            if fields[2] == "stone" {
+                game.world.set_block(cover, block::STONE);
+            }
+            let slot = game
+                .summon(Kind::Hopper.name(), [4.5, 100.0625, 8.5], Compound::new())
+                .unwrap();
+            game.tick_cart(slot);
+            if fields[2] == "priority" {
+                let y = game.entities.cart(slot).pos[1];
+                game.summon(
+                    "minecraft:item",
+                    [5.2, y + 0.1, 8.5],
+                    saved_compound("{Item:{id:'minecraft:stone',count:1}}").unwrap(),
+                )
+                .unwrap();
+            }
+            let item = game
+                .summon(
+                    "minecraft:item",
+                    [number(3), number(4), 8.5],
+                    saved_compound("{Item:{id:'minecraft:diamond',count:1}}").unwrap(),
+                )
+                .unwrap();
+            game.tick_cart(slot);
+            assert_eq!(game.entities.removed(item), fields[5] == "true", "{line}");
+            pickups += 1;
         }
         game.entities.remove_where(|_, _| true);
     }
+    assert_eq!((falls, pickups), (24, 50));
+    game.world.shutdown();
+}
+
+#[test]
+fn cart_tracking_range_matches_vanilla() {
+    let Ok(path) = std::env::var("GLOWBERRY_CART_TRACE") else {
+        return;
+    };
+    let dir = world();
+    let mut game = open_game(&dir.0);
+    load(&mut game, ORIGIN);
+    let _out = join_probe(&mut game, [4.5, 100., 8.5]);
+    game.players[0].view.radius = 12;
+    game.players[0].chunks.sent.insert(ORIGIN);
+    let mut count = 0;
+    for row in std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .filter_map(|l| l.strip_prefix("range "))
+    {
+        let [kind, chunks, interval] = row
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        let slot = game
+            .summon(
+                &format!("minecraft:{kind}"),
+                [4.5, 100., 8.5],
+                Compound::new(),
+            )
+            .unwrap();
+        let id = game.entities.cart(slot).id;
+        game.players[0].position[0] = 4.5 + chunks.parse::<f64>().unwrap() * 16.;
+        game.sync_entities();
+        assert!(game.players[0].tracking.contains(&id), "{kind}");
+        game.players[0].position[0] += 0.01;
+        game.sync_entities();
+        assert!(!game.players[0].tracking.contains(&id), "{kind}");
+        assert_eq!(interval.parse::<u32>().unwrap(), tracking::UPDATE_INTERVAL);
+        count += 1;
+        game.entities.remove_where(|_, _| true);
+    }
+    assert_eq!(count, crate::entity::cart::KINDS.len());
     game.world.shutdown();
 }
 
@@ -314,7 +501,7 @@ fn start_case(game: &mut Game, shape: &str) -> Slot {
         "fast" => 1.3,
         "down" => -0.32,
         "boost" => 0.12,
-        "furnace" | "tnt" | "command" => 0.,
+        "furnace" | "tnt" | "command" | "push" | "still" | "kick" | "glass" => 0.,
         _ => 0.32,
     };
     let id = cart.id;
@@ -324,7 +511,24 @@ fn start_case(game: &mut Game, shape: &str) -> Slot {
             game.summon(Kind::Rideable.name(), [6.5, 100., 8.5], Compound::new())
                 .unwrap();
         }
-        "rider" | "activator" => game.board_player(0, id),
+        "rider" | "push" => {
+            game.players[0].tracking.insert(id);
+            game.interact_cart(0, slot, Hand::Main);
+            if shape == "push" {
+                game.players[0].yaw = -90.;
+                game.players[0].controls.input.0 = 1;
+            }
+        }
+        "activator" => game.board_player(0, id),
+        "pig" | "ghast" => {
+            game.players[0].tracking.insert(id);
+            game.summon(
+                &format!("minecraft:{shape}"),
+                [7.5, 100., 8.5],
+                Compound::new().with("NoAI", true),
+            )
+            .unwrap();
+        }
         "furnace" => {
             let inv = &mut game.players[0].inventory;
             inv.set_slot(
@@ -381,47 +585,10 @@ fn cart_travel_matches_vanilla() {
     use glowberry_data::packets::play::clientbound as ids;
     let mut out = join_probe(&mut game, [2.5, 100., 8.5]);
     let trace = std::fs::read_to_string(path).unwrap();
-    let origin = [4.5, 100., 8.5];
-    game.world
-        .set_block(BlockPos::new(4, 99, 8), block::REDSTONE_BLOCK);
-    for line in trace.lines().filter(|l| l.starts_with("command ")) {
-        let [_, permission, tick, result] = line
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .try_into()
-            .unwrap();
-        let above = BlockPos::new(4, 101, 8);
-        if tick == "1" {
-            game.entities.remove_where(|_, _| true);
-            game.world.set_block(above, block::AIR);
-            game.world.set_block(
-                BlockPos::new(4, 100, 8),
-                state("activator_rail[powered=true,shape=east_west]"),
-            );
-            let extra = if permission == "absent" {
-                String::new()
-            } else {
-                format!(",allow_op_features:{permission}")
-            };
-            let command = format!(
-                "summon command_block_minecart ~ ~ ~ {{Command:'setblock ~ ~1 ~ stone'{extra}}}"
-            );
-            assert!(crate::game::commands::cart_command(
-                &mut game, origin, &command
-            ));
-        }
-        game.tick_entities();
-        assert_eq!(
-            game.world.block(above) == block::STONE,
-            result == "true",
-            "{line}"
-        );
-    }
-    game.entities.remove_where(|_, _| true);
     let mut cases = 0;
     let mut ticks = 0;
     for case in trace.split("case ").skip(1) {
-        let mut lines = case.lines();
+        let mut lines = case.lines().take_while(|line| *line != "end");
         let header = lines.next().unwrap();
         let [improved, shape, limit] = header
             .split_whitespace()
@@ -435,7 +602,12 @@ fn cart_travel_matches_vanilla() {
         );
         for x in 1..=14 {
             for z in 8..=14 {
-                for (y, state) in [(99, block::STONE), (100, block::AIR), (101, block::AIR)] {
+                for (y, state) in [
+                    (99, block::STONE),
+                    (100, block::AIR),
+                    (101, block::AIR),
+                    (102, block::AIR),
+                ] {
                     game.world.set_block(BlockPos::new(x, y, z), state);
                 }
             }
@@ -443,15 +615,16 @@ fn cart_travel_matches_vanilla() {
         let mut slot = None;
         let mut tick = 0;
         let mut label = String::new();
-        let mut movement = None;
+        let mut packets = std::collections::VecDeque::new();
         for line in lines {
             let row: Vec<_> = line.split_whitespace().collect();
             let number = |i: usize| row[i].parse::<f64>().unwrap();
             match row[0] {
                 "block" => {
                     let [x, y, z] = [1, 2, 3].map(|i| row[i].parse::<i32>().unwrap());
-                    if y > 100 {
-                        game.world.set_block(BlockPos::new(x, 100, z), block::STONE);
+                    for below in 100..y {
+                        game.world
+                            .set_block(BlockPos::new(x, below, z), block::STONE);
                     }
                     game.world.set_block(BlockPos::new(x, y, z), state(row[4]));
                 }
@@ -460,20 +633,29 @@ fn cart_travel_matches_vanilla() {
                     tick += 1;
                     ticks += 1;
                     assert_eq!(tick, row[1].parse::<usize>().unwrap());
+                    assert!(
+                        packets.is_empty(),
+                        "extra packet after {label}: {packets:?}"
+                    );
                     label = format!("{header} tick {tick}");
-                    assert!(movement.is_none(), "extra movement after {label}");
                     game.tick_entities();
-                    game.players[0].tracking.insert(game.entities.cart(slot).id);
+                    let id = game.entities.cart(slot).id;
+                    game.players[0].tracking.insert(id);
                     game.sync_cart(slot, true);
                     while let Ok(body) = out.try_recv() {
-                        let kind = glowberry_protocol::Reader::new(&body).varint().unwrap();
+                        let mut reader = glowberry_protocol::Reader::new(&body);
+                        let kind = reader.varint().unwrap();
                         if matches!(
                             kind,
                             ids::MOVE_ENTITY_POS
                                 | ids::MOVE_ENTITY_POS_ROT
                                 | ids::MOVE_MINECART_ALONG_TRACK
-                        ) {
-                            assert!(movement.replace((kind, body)).is_none(), "{label}");
+                                | ids::SET_ENTITY_MOTION
+                                | ids::SET_ENTITY_DATA
+                                | ids::SET_PASSENGERS
+                        ) && reader.varint().unwrap() == id
+                        {
+                            packets.push_back((kind, body));
                         }
                     }
                     let cart = game.entities.cart(slot);
@@ -501,29 +683,44 @@ fn cart_travel_matches_vanilla() {
                         other.velocity
                     );
                 }
-                "steps" => {
-                    let (_, body) = movement
-                        .take()
-                        .unwrap_or_else(|| panic!("{label}: missing steps"));
-                    check_steps(&body, game.entities.cart(slot.unwrap()).id, row[1], &label);
-                }
-                "packet" if matches!(row[1], "Pos" | "PosRot") => {
-                    let expected = if row[1] == "Pos" {
-                        ids::MOVE_ENTITY_POS
-                    } else {
-                        ids::MOVE_ENTITY_POS_ROT
-                    };
+                "mob" => {
+                    let mob = game.entities.mob_slots().next().unwrap();
                     assert_eq!(
-                        movement.take().map(|(kind, _)| kind),
-                        Some(expected),
+                        game.entities.parent(mob).is_some(),
+                        row[1] == "true",
                         "{label}"
                     );
                 }
-                "packet" => {}
+                "steps" => {
+                    let (_, body) = packets
+                        .pop_front()
+                        .unwrap_or_else(|| panic!("{label}: missing steps"));
+                    check_steps(&body, game.entities.cart(slot.unwrap()).id, row[1], &label);
+                }
+                "packet" => {
+                    let expected = match row[1] {
+                        "Pos" => ids::MOVE_ENTITY_POS,
+                        "PosRot" => ids::MOVE_ENTITY_POS_ROT,
+                        "ClientboundSetEntityMotionPacket" => ids::SET_ENTITY_MOTION,
+                        "ClientboundSetEntityDataPacket" => ids::SET_ENTITY_DATA,
+                        "ClientboundSetPassengersPacket" => ids::SET_PASSENGERS,
+                        _ => panic!("{label}: {line}"),
+                    };
+                    assert_eq!(
+                        packets.pop_front().map(|(kind, _)| kind),
+                        Some(expected),
+                        "{label}: {line}"
+                    );
+                }
                 "save" => {
                     let cart = game.entities.cart(slot.unwrap());
                     let nbt = StoredEntity::Cart(cart.clone()).into_nbt().unwrap();
                     match cart.kind {
+                        Kind::Command => assert_eq!(
+                            line.contains(",LastExecution:"),
+                            nbt.contains("LastExecution"),
+                            "{label}"
+                        ),
                         Kind::Furnace => {
                             assert!(line.contains(&format!("Fuel:{}s", nbt.short("Fuel").unwrap())))
                         }
@@ -540,11 +737,16 @@ fn cart_travel_matches_vanilla() {
                 _ => panic!("{line}"),
             }
         }
-        assert!(movement.is_none(), "extra movement after {label}");
+        assert!(
+            packets.is_empty(),
+            "extra packet after {label}: {packets:?}"
+        );
+        game.players[0].controls.input.0 = 0;
+        game.players[0].tracking.clear();
         game.unseat(game.players[0].entity_id);
         game.entities.remove_where(|_, _| true);
         cases += 1;
     }
-    assert_eq!((cases, ticks), (32, 496));
+    assert_eq!((cases, ticks), (50, 1476));
     game.world.shutdown();
 }

@@ -21,6 +21,7 @@ pub struct Passage {
     pub activator: Option<bool>,
     pub detectors: SmallVec<[BlockPos; 2]>,
     pub impact: bool,
+    pub landed: f64,
     pub contacts: u8,
 }
 
@@ -62,11 +63,26 @@ impl Track {
         std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
     }
 
-    fn orient(&mut self, velocity: [f64; 3]) {
+    /// Index the exit by the sign of the velocity along the chord.
+    fn exit(&self, velocity: [f64; 3]) -> usize {
         let [a, b] = self.ends;
-        if (b[0] - a[0]) * velocity[0] + (b[2] - a[2]) * velocity[2] < 0. {
-            self.ends.swap(0, 1);
+        usize::from((b[0] - a[0]) * velocity[0] + (b[2] - a[2]) * velocity[2] >= 0.)
+    }
+
+    fn leg(&self, exit: usize, from: [f64; 3]) -> Option<Leg> {
+        let mut to = self.ends[exit];
+        let outward = rails::ends(self.state)[exit].step();
+        for axis in [0, 2] {
+            to[axis] += EDGE * f64::from(outward[axis]);
         }
+        let [x, z] = [0, 2].map(|i| to[i] - from[i]);
+        let length = x.hypot(z);
+        (length >= 1e-9).then(|| Leg {
+            to,
+            length,
+            dir: [x / length, z / length],
+            rise: to[1] - self.ends[1 - exit][1],
+        })
     }
 
     fn visit(&self, path: &mut Passage) {
@@ -78,36 +94,77 @@ impl Track {
         }
     }
 
-    fn motor(&self, world: &dyn Terrain, direction: [f64; 2], speed: f64) -> f64 {
-        if self.state.block() != block::POWERED_RAIL.block()
-            || self.state.get(POWERED) != Some(true)
-        {
-            return speed;
-        }
-        if speed.abs() > 0.01 {
-            return speed + speed.signum() * 0.06;
-        }
+    fn power(&self) -> Option<bool> {
+        (self.state.block() == block::POWERED_RAIL.block())
+            .then(|| self.state.get(POWERED).unwrap())
+    }
+
+    /// Fired from rest against stone, the kick is 0.02 on the standard
+    /// course and 0.2 on the experimental one. Glass gives neither.
+    fn launch(&self, world: &dyn Terrain, dir: [f64; 2], kick: f64) -> f64 {
         for side in rails::ends(self.state) {
             if world
                 .block(relative(self.at, side))
                 .data()
                 .conducts_redstone()
             {
-                let [dx, _, dz] = side.step();
-                return -0.02 * (direction[0] * f64::from(dx) + direction[1] * f64::from(dz));
+                let [x, _, z] = side.step();
+                return -kick * (dir[0] * f64::from(x) + dir[1] * f64::from(z));
             }
         }
-        speed
+        0.
     }
+}
 
-    fn brake(&self, speed: f64) -> f64 {
-        if self.state.block() == block::POWERED_RAIL.block()
-            && self.state.get(POWERED) == Some(false)
-        {
-            if speed.abs() < 0.03 { 0. } else { speed * 0.5 }
-        } else {
-            speed
+struct Leg {
+    to: [f64; 3],
+    dir: [f64; 2],
+    length: f64,
+    rise: f64,
+}
+
+struct Course<'a> {
+    terrain: &'a dyn Terrain,
+    obstacles: &'a [Aabb],
+    cap: f64,
+    drag: f64,
+    grade: f64,
+}
+
+impl Course<'_> {
+    /// On a slope the high end determines clearance, even on the way down.
+    fn sweep(
+        &self,
+        mut bounds: Aabb,
+        track: &Track,
+        delta: [f64; 2],
+        path: &mut Passage,
+    ) -> [f64; 2] {
+        let [a, b] = track.ends;
+        if a[1] != b[1] {
+            bounds.min[1] = a[1].max(b[1]);
+            bounds.max[1] = bounds.min[1] + 0.7;
         }
+        let moved = physics::collide(self.terrain, &bounds, [delta[0], 0., delta[1]]);
+        let free = [moved.delta[0], moved.delta[2]];
+        let actual =
+            [0, 2].map(|axis| physics::clip(self.obstacles, &bounds, axis, moved.delta[axis]));
+        path.contacts += u8::from(free != actual);
+        path.impact |= actual != delta;
+        actual
+    }
+}
+
+fn brake(speed: f64) -> f64 {
+    if speed.abs() < 0.03 { 0. } else { speed * 0.5 }
+}
+
+fn boost(track: &Track, world: &dyn Terrain, dir: [f64; 2], speed: f64, kick: f64) -> f64 {
+    if speed.abs() > 0.01 {
+        speed + speed.signum() * 0.06
+    } else {
+        let launch = track.launch(world, dir, kick);
+        if launch == 0. { speed } else { launch }
     }
 }
 
@@ -178,218 +235,257 @@ impl Cart {
         world: &dyn Terrain,
         limit: Option<f64>,
         occupied: bool,
+        push: Option<[f64; 2]>,
         obstacles: &[Aabb],
     ) -> Passage {
-        let mut path = Passage::default();
-        let start = self.pos;
         let improved = limit.is_some();
-        let water = physics::in_water(world, start);
+        let water = physics::in_water(world, self.pos);
         let cap = limit.unwrap_or(0.4)
             * if self.kind == Kind::Furnace { 0.5 } else { 1. }
             * if water { 0.5 } else { 1. };
-        let gravity = if self.saved.no_gravity {
-            0.
-        } else if water {
-            0.005
-        } else {
-            0.04
-        };
-        self.velocity[1] -= gravity;
+        if !self.saved.no_gravity {
+            self.velocity[1] -= if water { 0.005 } else { 0.04 };
+        }
+        let first = std::mem::take(&mut self.first);
         let height = if improved { 0.1 } else { 0.0625 };
-        let Some(mut track) = Track::under(world, start, height) else {
-            for i in [0, 2] {
-                self.velocity[i] = self.velocity[i].clamp(-cap, cap);
+        let Some(track) = Track::under(world, self.pos, height) else {
+            return self.free_move(world, cap, improved, water);
+        };
+        self.on_ground = false;
+        self.fall = 0.;
+        let mut path = Passage::default();
+        track.visit(&mut path);
+        let loaded = occupied && !(improved && path.activator == Some(true));
+        let course = Course {
+            terrain: world,
+            obstacles,
+            cap,
+            drag: self.drag(loaded, improved) * if water { 0.95 } else { 1. },
+            grade: if water { GRADE * 0.2 } else { GRADE },
+        };
+        if improved && first {
+            let start = self.pos;
+            self.pos = track.project(start);
+            self.step(start, cap);
+        }
+        if let Some([x, z]) = push {
+            self.velocity[0] += x;
+            self.velocity[2] += z;
+        }
+        if improved {
+            self.follow(course, track, &mut path);
+        } else {
+            self.coast(course, track, &mut path, occupied);
+        }
+        path
+    }
+
+    fn free_move(&mut self, world: &dyn Terrain, cap: f64, improved: bool, water: bool) -> Passage {
+        let start = self.pos;
+        for i in [0, 2] {
+            self.velocity[i] = self.velocity[i].clamp(-cap, cap);
+        }
+        if self.on_ground {
+            self.velocity = self.velocity.map(|v| v * 0.5);
+        }
+        let moved = physics::collide(world, &self.bounds(), self.velocity);
+        self.on_ground = moved.collided[1] && self.velocity[1] < 0.;
+        let mut path = Passage {
+            impact: moved.collided[0] || moved.collided[2],
+            ..Passage::default()
+        };
+        // A standard landing tests the distance from the previous tick.
+        // Experimental traces count the descent once more, including touchdown.
+        let descent = (-moved.delta[1]).max(0.);
+        if water {
+            self.fall = 0.;
+        } else {
+            if improved {
+                self.fall += descent;
             }
             if self.on_ground {
-                self.velocity = self.velocity.map(|v| v * 0.5);
-            }
-            let moved = physics::collide(world, &self.bounds(), self.velocity);
-            self.on_ground = moved.collided[1] && self.velocity[1] < 0.;
-            path.impact = moved.collided[0] || moved.collided[2];
-            for i in 0..3 {
-                self.pos[i] += moved.delta[i];
-                if moved.collided[i] {
-                    self.velocity[i] = 0.;
-                }
-                if !self.on_ground {
-                    self.velocity[i] *= 0.95;
-                }
-            }
-            if improved {
-                self.step(start, cap);
-            }
-            self.first = false;
-            return path;
-        };
-        let ejecting = improved
-            && track.state.block() == block::ACTIVATOR_RAIL.block()
-            && track.state.get(POWERED) == Some(true);
-        let drag = self.drag(occupied && !ejecting, improved) * if water { 0.95 } else { 1. };
-        let grade = if water { GRADE * 0.2 } else { GRADE };
-        self.on_ground = false;
-        if improved {
-            if self.first {
-                self.pos = track.project(start);
-                self.step(start, cap);
-            }
-            let mut remaining = 0.;
-            let mut sloped = false;
-            let mut boosted = false;
-            let mut braked = false;
-            // Even the maximum game rule covers fewer than 72 half-diagonals.
-            for segment in 0..80 {
-                track.visit(&mut path);
-                track.orient(self.velocity);
-                let [a, b] = track.ends;
-                let rise = b[1] - a[1];
-                let prior = horizontal(self.velocity);
-                let mut speed = prior;
-                if !sloped && rise != 0. {
-                    speed -= grade * rise;
-                    sloped = true;
-                }
-                let mut end = b;
-                let outward = rails::ends(track.state)
-                    .into_iter()
-                    .find(|face| {
-                        let [dx, _, dz] = face.step();
-                        (b[0] - f64::from(track.at.x) - 0.5) * f64::from(dx)
-                            + (b[2] - f64::from(track.at.z) - 0.5) * f64::from(dz)
-                            > 0.
-                    })
-                    .unwrap()
-                    .step();
-                for i in [0, 2] {
-                    end[i] += EDGE * f64::from(outward[i]);
-                }
-                let delta = std::array::from_fn(|i| end[i] - self.pos[i]);
-                let length = horizontal(delta);
-                if length < 1e-9 {
-                    break;
-                }
-                let dir = [delta[0] / length, delta[2] / length];
-                if !braked {
-                    let slower = track.brake(speed);
-                    braked = slower != speed;
-                    speed = slower;
-                }
-                if segment == 0 {
-                    speed = (self.engine(speed, dir, 0.) * drag).clamp(-cap, cap);
-                }
-                if !boosted {
-                    let faster = track.motor(world, dir, speed);
-                    boosted = faster != speed;
-                    speed = faster;
-                }
-                remaining += speed.abs() - prior;
-                if segment == 0 {
-                    remaining = speed.abs();
-                }
-                if speed < 0. {
-                    self.velocity = [dir[0] * speed, 0., dir[1] * speed];
-                    continue;
-                }
-                if remaining < 1e-7 {
-                    self.velocity = [0.; 3];
-                    if prior > 0. {
-                        self.step(self.pos, cap);
-                    }
-                    break;
-                }
-                let from = self.pos;
-                let amount = remaining.min(length);
-                let mut movement = [dir[0] * amount, rise * amount, dir[1] * amount];
-                let mut bounds = self.bounds();
-                if rise != 0. {
-                    bounds.min[1] = a[1].max(b[1]);
-                    bounds.max[1] = bounds.min[1] + 0.7;
-                }
-                let clipped = physics::collide(world, &bounds, [movement[0], 0., movement[2]]);
-                for i in [0, 2] {
-                    movement[i] = physics::clip(obstacles, &bounds, i, clipped.delta[i]);
-                }
-                if [0, 2].iter().any(|&i| movement[i] != clipped.delta[i]) {
-                    path.contacts += 1;
-                }
-                let actual = horizontal(movement);
-                path.impact |= actual + 1e-8 < amount;
-                if actual < 1e-7 {
-                    self.velocity = [0.; 3];
-                    self.step(from, cap);
-                    break;
-                }
-                self.velocity = [dir[0] * speed, rise * speed, dir[1] * speed];
-                self.pos = std::array::from_fn(|i| from[i] + movement[i]);
-                if amount == length && !path.impact {
-                    self.pos = end;
-                }
-                let mut yaw = (-dir[1].atan2(dir[0]).to_degrees()) as f32;
-                self.flipped = (yaw - self.rotation[0] + 90.).rem_euclid(360.) >= 180.;
-                if self.flipped {
-                    yaw += 180.;
-                }
-                self.rotation = [
-                    yaw.rem_euclid(360.),
-                    (if self.flipped { 45. } else { -45. }) * rise as f32,
-                ];
-                self.step(from, cap);
-                remaining -= amount;
-                if remaining < 1e-7 {
-                    break;
-                }
-                let Some(next) = Track::under(world, self.pos, height) else {
-                    break;
-                };
-                track = next;
-            }
-        } else {
-            track.visit(&mut path);
-            if let Some(up) = rails::rise(track.state) {
-                let [dx, _, dz] = up.step();
-                self.velocity[0] -= grade * f64::from(dx);
-                self.velocity[2] -= grade * f64::from(dz);
-            }
-            track.orient(self.velocity);
-            let [a, b] = track.ends;
-            let span = (b[0] - a[0]).hypot(b[2] - a[2]);
-            let dir = [(b[0] - a[0]) / span, (b[2] - a[2]) / span];
-            let speed = track.brake(horizontal(self.velocity).min(2.));
-            let step = if occupied { speed * 0.75 } else { speed };
-            let [dx, dz] = dir.map(|v| (v * step).clamp(-cap, cap));
-            self.pos = track.project(start);
-            let y = self.pos[1];
-            self.pos[1] = a[1].max(b[1]);
-            let moved = physics::collide(world, &self.bounds(), [dx, 0., dz]);
-            path.impact = moved.collided[0] || moved.collided[2];
-            let bounds = self.bounds();
-            for axis in [0, 2] {
-                let delta = physics::clip(obstacles, &bounds, axis, moved.delta[axis]);
-                path.impact |= delta != moved.delta[axis];
-                self.pos[axis] += delta;
-            }
-            let mut speed =
-                self.engine(if path.impact { 0. } else { speed }, dir, self.velocity[1]) * drag;
-            let mut forward = dir;
-            if let Some(next) = Track::under(world, self.pos, height) {
-                self.pos[1] = next.project(self.pos)[1];
-                speed += (y - self.pos[1]) * 0.05;
-                if track.at != next.at {
-                    forward = [
-                        f64::from(next.at.x - track.at.x),
-                        f64::from(next.at.z - track.at.z),
-                    ];
-                }
-            }
-            speed = track.motor(world, forward, speed);
-            self.velocity = [speed * forward[0], 0., speed * forward[1]];
-            let (x, z) = (self.pos[0] - start[0], self.pos[2] - start[2]);
-            if x * x + z * z > 0.001 {
-                let yaw = z.atan2(x).to_degrees() as f32;
-                self.flipped = (yaw - self.rotation[0] + 90.).rem_euclid(360.) < 180.;
-                self.rotation = [if self.flipped { yaw } else { yaw + 180. }, 0.];
+                path.landed = std::mem::take(&mut self.fall);
+            } else {
+                self.fall += descent;
             }
         }
-        self.first = false;
+        for i in 0..3 {
+            self.pos[i] += moved.delta[i];
+            if moved.collided[i] {
+                self.velocity[i] = 0.;
+            } else if !self.on_ground {
+                self.velocity[i] *= f64::from(0.95_f32);
+            }
+        }
+        if improved {
+            self.step(start, cap);
+        }
         path
+    }
+
+    /// Standard motion has two different speeds. The displacement is capped
+    /// per axis, while the momentum carried out of a bend can be much higher.
+    fn coast(&mut self, course: Course<'_>, track: Track, path: &mut Passage, occupied: bool) {
+        let start = self.pos;
+        let origin = track.project(start);
+        let mut incoming = self.velocity;
+        if let Some(up) = rails::rise(track.state) {
+            for i in [0, 2] {
+                incoming[i] -= course.grade * f64::from(up.step()[i]);
+            }
+        }
+        let power = track.power();
+        let momentum = horizontal(incoming).min(2.);
+        let speed = if power == Some(false) {
+            brake(momentum)
+        } else {
+            momentum
+        };
+        let exit = track.exit(incoming);
+        let [x, z] = [0, 2].map(|i| track.ends[exit][i] - track.ends[1 - exit][i]);
+        let dir = [x, z].map(|v| v / x.hypot(z));
+        let distance = speed * if occupied { 0.75 } else { 1. };
+        let wanted = dir.map(|v| (v * distance).clamp(-course.cap, course.cap));
+        self.pos = origin;
+        let [dx, dz] = course.sweep(self.bounds(), &track, wanted, path);
+        self.pos = [
+            origin[0] + dx,
+            track.ends[0][1].max(track.ends[1][1]),
+            origin[2] + dz,
+        ];
+        let mut forward = dir;
+        if let Some(next) = Track::under(course.terrain, self.pos, 0.0625) {
+            self.pos[1] = next.project(self.pos)[1];
+            if next.at != track.at {
+                forward = [
+                    f64::from(next.at.x - track.at.x),
+                    f64::from(next.at.z - track.at.z),
+                ];
+            }
+        }
+        let [x, z] = [0, 2].map(|i| self.pos[i] - start[i]);
+        if x * x + z * z > 0.001 {
+            let yaw = z.atan2(x).to_degrees() as f32;
+            self.flipped = (yaw - self.rotation[0] + 90.).rem_euclid(360.) < 180.;
+            self.rotation = [if self.flipped { yaw } else { yaw + 180. }, 0.];
+        }
+        let rolling = if path.impact { 0. } else { speed };
+        let mut out =
+            self.engine(rolling, dir, incoming[1]) * course.drag + (origin[1] - self.pos[1]) * 0.05;
+        if power == Some(true) {
+            out = boost(&track, course.terrain, forward, out, 0.02);
+        }
+        self.velocity = [out * forward[0], 0., out * forward[1]];
+    }
+
+    /// Experimental packets describe a polyline. The cart is done when its
+    /// travelled distance reaches its current speed, even if that speed
+    /// changed halfway round a bend.
+    fn follow(&mut self, course: Course<'_>, mut track: Track, path: &mut Passage) {
+        let mut travelled = 0.;
+        let mut forces = Traction::new(&course);
+        // The largest speed rule covers fewer than 72 half-diagonals.
+        for _ in 0..80 {
+            let exit = track.exit(self.velocity);
+            let Some(mut leg) = track.leg(exit, self.pos) else {
+                break;
+            };
+            let speed = forces.speed(self, &course, &track, &leg);
+            if speed < 0. {
+                let Some(reverse) = track.leg(1 - exit, self.pos) else {
+                    break;
+                };
+                leg = reverse;
+            }
+            let speed = speed.abs();
+            let distance = (speed - travelled).min(leg.length);
+            if distance < 1e-7 {
+                let moving = horizontal(self.velocity) > 0.;
+                self.velocity = [0.; 3];
+                if moving {
+                    self.step(self.pos, course.cap);
+                }
+                break;
+            }
+            let from = self.pos;
+            let wanted = leg.dir.map(|v| v * distance);
+            let [x, z] = course.sweep(self.bounds(), &track, wanted, path);
+            if x.hypot(z) < 1e-7 {
+                self.velocity = [0.; 3];
+                self.step(from, course.cap);
+                break;
+            }
+            self.pos = if distance == leg.length && !path.impact {
+                leg.to
+            } else {
+                [from[0] + x, from[1] + leg.rise * distance, from[2] + z]
+            };
+            self.face(&leg, speed);
+            self.step(from, course.cap);
+            travelled += distance;
+            if speed - travelled < 1e-7 {
+                break;
+            }
+            let Some(next) = Track::under(course.terrain, self.pos, 0.1) else {
+                break;
+            };
+            track = next;
+            track.visit(path);
+        }
+    }
+
+    fn face(&mut self, leg: &Leg, speed: f64) {
+        let [x, z] = leg.dir;
+        self.velocity = [x * speed, leg.rise * speed, z * speed];
+        let mut yaw = (-z.atan2(x).to_degrees()) as f32;
+        self.flipped = (yaw - self.rotation[0] + 90.).rem_euclid(360.) >= 180.;
+        if self.flipped {
+            yaw += 180.;
+        }
+        self.rotation = [
+            yaw.rem_euclid(360.),
+            (if self.flipped { 45. } else { -45. }) * leg.rise as f32,
+        ];
+    }
+}
+
+/// Contributions to one tick of motion. Crossing more rails can introduce
+/// another kind of force, but never multiplies a force by the rail count.
+struct Traction {
+    grade: f64,
+    drag: Option<f64>,
+    can_brake: bool,
+    can_boost: bool,
+}
+
+impl Traction {
+    fn new(course: &Course<'_>) -> Self {
+        Self {
+            grade: course.grade,
+            drag: Some(course.drag),
+            can_brake: true,
+            can_boost: true,
+        }
+    }
+
+    fn speed(&mut self, cart: &mut Cart, course: &Course<'_>, track: &Track, leg: &Leg) -> f64 {
+        let mut speed = horizontal(cart.velocity);
+        if leg.rise != 0. {
+            speed -= leg.rise * std::mem::take(&mut self.grade);
+        }
+        let power = track.power();
+        if self.can_brake && power == Some(false) && speed != 0. {
+            self.can_brake = false;
+            speed = brake(speed);
+        }
+        if let Some(drag) = self.drag.take() {
+            speed = (cart.engine(speed, leg.dir, 0.) * drag).clamp(-course.cap, course.cap);
+        }
+        if self.can_boost && power == Some(true) {
+            let out = boost(track, course.terrain, leg.dir, speed, 0.2);
+            self.can_boost = out == speed;
+            return out;
+        }
+        speed
     }
 }

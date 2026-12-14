@@ -638,6 +638,10 @@ fn read_cart(kind: Kind, nbt: &Compound, base: Base) -> Cart {
     cart.sync.rotation = base.rotation;
     cart.sync.velocity = base.velocity;
     cart.on_ground = base.on_ground;
+    cart.fall = nbt
+        .double("fall_distance")
+        .filter(|d| d.is_finite() && *d > 0.)
+        .unwrap_or_default();
     cart.flipped = nbt.bool("FlippedRotation").unwrap_or(false);
     cart.first = nbt.bool("HasTicked").unwrap_or(true);
     cart.saved = SavedFields::read(
@@ -646,6 +650,7 @@ fn read_cart(kind: Kind, nbt: &Compound, base: Base) -> Cart {
             "Passengers",
             "HasTicked",
             "FlippedRotation",
+            "fall_distance",
             "Items",
             "Fuel",
             "PushX",
@@ -688,6 +693,7 @@ fn write_cart(cart: Cart) -> Compound {
     }
     .write(cart.kind.name(), cart.saved);
     nbt.remove("Health");
+    nbt.insert("fall_distance", cart.fall);
     nbt.insert("HasTicked", cart.first);
     nbt.insert("FlippedRotation", cart.flipped);
     if cart.kind.storage().is_some() && !nbt.contains("LootTable") {

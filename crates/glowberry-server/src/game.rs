@@ -1610,7 +1610,6 @@ impl Game {
                     if cart.kind == crate::entity::cart::Kind::Command {
                         let data = cart.data_mut();
                         data.insert("Command", command);
-                        data.insert("allow_op_features", true);
                         data.insert("TrackOutput", track_output);
                         if !track_output {
                             data.remove("LastOutput");

@@ -363,8 +363,8 @@ fn visible(entities: &Entities, slot: Slot, player: &super::Player) -> bool {
         }
         crate::entity::CARTS => {
             !entities.removed(slot)
-                && (x - player.position[0]).abs() <= range.min(80.)
-                && (z - player.position[2]).abs() <= range.min(80.)
+                && (x - player.position[0]).abs() <= range.min(128.)
+                && (z - player.position[2]).abs() <= range.min(128.)
         }
         TNT => super::tnt::visible(entities.tnt(slot), player, range),
         FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
@@ -461,11 +461,7 @@ fn changes(item: &mut DroppedItem) -> Vec<Bytes> {
         };
 
         let velocity = item.vel;
-        let diff: f64 = (0..3)
-            .map(|i| (velocity[i] - sync.velocity[i]).powi(2))
-            .sum();
-        let still = velocity.iter().all(|&v| v == 0.0);
-        if diff > 1.0e-7 || (diff > 0.0 && still) {
+        if velocity_changed(sync.velocity, velocity) {
             sync.velocity = velocity;
             out.push(encode(&play::SetEntityMotion {
                 entity_id: item.id,
@@ -481,6 +477,12 @@ fn changes(item: &mut DroppedItem) -> Vec<Bytes> {
         }
     }
     out
+}
+
+/// Keep measuring from the last velocity sent. A complete stop always counts.
+pub(super) fn velocity_changed(sent: [f64; 3], velocity: [f64; 3]) -> bool {
+    let diff: f64 = (0..3).map(|i| (velocity[i] - sent[i]).powi(2)).sum();
+    diff > 1.0e-7 || (diff > 0.0 && velocity == [0.; 3])
 }
 
 /// The move from what viewers have, in vanilla's 1/4096 block steps, if it fits.

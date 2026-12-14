@@ -58,15 +58,10 @@ fn summon(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
     {
         return Err(CommandError::new("commands.summon.invalidPosition"));
     }
-    let mut nbt = match context.get("nbt") {
+    let nbt = match context.get("nbt") {
         Some(Argument::NbtCompound(nbt)) => nbt.clone(),
         _ => Default::default(),
     };
-    // The level-two summon command is itself the authorisation. The probe
-    // checks that supplying an explicit false does not override that source.
-    if kind == crate::entity::cart::Kind::Command.name() {
-        nbt.insert("allow_op_features", true);
-    }
     let name = if kind == LIGHTNING {
         game.strike(pos, nbt.bool("visual").unwrap_or(false), None);
         Text::translate("entity.minecraft.lightning_bolt", [])

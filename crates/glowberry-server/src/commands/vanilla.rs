@@ -256,7 +256,7 @@ fn kill(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
                 }
             }
             Target::Entity(dimension, slot) => {
-                if count == 1 || slot.is_mob() {
+                if count == 1 || slot.is_mob() || slot.pool() == crate::entity::CARTS {
                     game.enter(dimension);
                 }
                 if count == 1 {
@@ -272,6 +272,9 @@ fn kill(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
                         true,
                     );
                 } else {
+                    if slot.pool() == crate::entity::CARTS {
+                        game.destroy_cart(slot, false);
+                    }
                     discard.insert((dimension, slot));
                 }
             }

@@ -83,12 +83,22 @@ tools/run-java.sh tools/velocity-probe/CartProbe.java "$work"
 GLOWBERRY_CART_TRACE="$work/carts.txt" cargo test -p glowberry-server --lib game::carts
 ```
 
-Each case records the rails, positions, velocities, passenger height and
-tracking packets. The replay checks both carts in a collision and decodes
-the weighted steps from the experimental movement packets. The fast course
-uses a limit of 20 blocks per second. Without the experiment the standard
-limit still applies. The probe restricts the test server to the vanilla pack. Otherwise the
-trade rebalance pack adds a loot pool to mineshaft chests. The replay
-checks eight seeds by slot, item and count. It also checks the first
-execution of a command cart summoned by an operator, with and without
-an explicit `allow_op_features` value.
+The movement replay checks positions, velocities, boarding and packet
+order each tick. It decodes every weighted step in experimental packets.
+The loops run for 80 ticks at limits of 8 and 40 blocks per second. The
+straight sprint uses 20. Standard carts ignore the speed rule. The rider
+push and stationary courses last 125 ticks to cover the speed threshold
+and two periodic position updates. The powered rail starts against stone
+and glass distinguish a kick from a stationary cart.
+
+The fall trials record distance just before landing, the tick of impact
+and whether the TNT cart and the stone beneath it survive. Some start with
+a saved fall distance. Hopper trials cover the edges of both pickup boxes,
+a competing item beside the cart and an item settled on a stone floor.
+Empty the probe cart before discarding it. Otherwise its drops compete
+with the next trial's items.
+
+The probe uses only the vanilla pack so the trade experiment cannot add
+a loot pool to mineshaft chests. The replay checks eight seeds by slot,
+item and count. It also checks the first activation of summoned and
+loaded command carts with `allow_op_features` absent, false or true.

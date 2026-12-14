@@ -12,8 +12,10 @@ use crate::{
         CARTS, Slot,
         cart::{Cart, Kind},
         intersects,
+        item::BLOCK_DROP_DELAY,
         mob::block_at,
     },
+    inventory,
     world::chunk::ChunkPos,
 };
 use bytes::Bytes;
@@ -171,6 +173,7 @@ impl Game {
         }
         cart.hurt += damage * 10.;
         cart.hurt_ticks = 10;
+        cart.hurt_reversed ^= true;
         cart.sync.dirty = true;
         if !creative && cart.hurt <= 40. {
             return;
@@ -185,6 +188,12 @@ impl Game {
             }
             return;
         }
+        self.destroy_cart(slot, !creative);
+    }
+
+    /// Creative breaks and /kill release the inventory without the cart item.
+    pub(super) fn destroy_cart(&mut self, slot: Slot, drop_cart: bool) {
+        let cart = self.entities.cart_mut(slot);
         let (id, pos, kind) = (cart.id, cart.pos, cart.kind);
         cart.removed = true;
         self.eject_cart(id);
@@ -197,11 +206,19 @@ impl Game {
         }
         self.unpack_cart(slot, 0.);
         if let Some(items) = self.entities.cart_mut(slot).items.take() {
-            for stack in items.into_vec().into_iter().filter(|s| !s.is_empty()) {
-                self.mob_drop(pos, stack);
+            for mut stack in items.into_vec().into_iter().filter(|s| !s.is_empty()) {
+                // Pieces of one slot share an origin but scatter independently.
+                let offset = pos.map(|v| v + self.rng.next_f64() * 0.75);
+                let origin = [offset[0] - 0.375, offset[1], offset[2] - 0.375];
+                while !stack.is_empty() {
+                    let part = inventory::take(&mut stack, self.rng.between(10, 30) as i32);
+                    let velocity = [0., 0.2, 0.]
+                        .map(|v| v + 0.11485 * (self.rng.next_f64() - self.rng.next_f64()));
+                    self.spawn_item(origin, velocity, part, BLOCK_DROP_DELAY, None);
+                }
             }
         }
-        if !creative {
+        if drop_cart {
             let item = ItemId::from_name(kind.name())
                 .or_else(|| ItemId::from_name("minecraft:minecart"))
                 .unwrap();
@@ -319,21 +336,21 @@ impl Game {
         }
         let cart = self.entities.cart_mut(slot);
         cart.age = cart.age.wrapping_add(1);
+        cart.command_delay = cart.command_delay.saturating_sub(1);
+        cart.sync.dirty |= cart.hurt_ticks > 0 || cart.hurt > 0.;
         cart.hurt_ticks = cart.hurt_ticks.saturating_sub(1);
         cart.hurt = (cart.hurt - 1.).max(0.);
         let speed = cart.velocity[0].hypot(cart.velocity[2]);
-        if speed < 0.1
-            && let Some(player) = self
-                .players
-                .iter()
-                .find(|p| Some(p.entity_id) == rider && p.controls.input.0 & 1 != 0)
-        {
-            let (sin, cos) = f64::from(player.yaw).to_radians().sin_cos();
-            cart.velocity[0] -= 0.1 * sin;
-            cart.velocity[2] += 0.1 * cos;
-        }
-        let path = cart.advance(&self.world, limit, rider.is_some(), &obstacles);
-        cart.sync.impulse |= path.contacts > 0;
+        let push = rider
+            .filter(|_| speed < 0.1)
+            .and_then(|id| self.players.iter().find(|p| p.entity_id == id))
+            .filter(|p| p.controls.input.0 & 1 != 0)
+            .map(|player| {
+                let (sin, cos) = f64::from(player.yaw).to_radians().sin_cos();
+                [-0.001 * sin, 0.001 * cos]
+            });
+        let path = cart.advance(&self.world, limit, rider.is_some(), push, &obstacles);
+        cart.sync.impulse |= limit.is_some() && path.contacts > 0;
         let pos = cart.pos;
         if pos[1] < f64::from(self.world.min_y()) - 64. {
             cart.removed = true;
@@ -348,6 +365,7 @@ impl Game {
             if cart.hurt_ticks == 0 {
                 cart.hurt_ticks = 10;
                 cart.hurt = 50.;
+                cart.hurt_reversed ^= true;
             }
             cart.sync.dirty = true;
         }
@@ -406,7 +424,9 @@ impl Game {
                     self.prime_cart(slot, 80);
                 }
                 let cart = self.entities.cart_mut(slot);
-                if cart.fuse == 0 || path.impact && speed >= 0.1 {
+                if path.landed >= 3. {
+                    self.explode_cart(slot, path.landed / 10.);
+                } else if cart.fuse == 0 || path.impact && speed >= 0.1 {
                     self.explode_cart(slot, speed);
                 } else if cart.fuse > 0 {
                     cart.fuse -= 1;
@@ -420,7 +440,7 @@ impl Game {
 
     fn run_cart_command(&mut self, slot: Slot) {
         let cart = self.entities.cart(slot);
-        if cart.age < 4
+        if cart.command_delay != 0
             || !self
                 .world
                 .game_rules()
@@ -428,24 +448,21 @@ impl Game {
         {
             return;
         }
-        let Some(data) = cart
-            .data()
-            .filter(|n| n.bool("allow_op_features") == Some(true))
-        else {
-            return;
-        };
         let now = self.world.game_time();
-        if data.long("LastExecution") == Some(now) {
+        let data = cart.data();
+        if data.and_then(|n| n.long("LastExecution")) == Some(now) {
             return;
         }
-        let Some(command) = data.str("Command").map(str::to_owned) else {
-            return;
-        };
+        // Both LOAD and operator summons execute regardless of allow_op_features.
+        let command = data
+            .and_then(|n| n.str("Command"))
+            .unwrap_or_default()
+            .to_owned();
         let (id, origin) = (cart.id, cart.pos);
-        let success = super::commands::cart_command(self, origin, &command);
+        let success = !command.is_empty() && super::commands::cart_command(self, origin, &command);
         if let Some(slot) = self.entities.by_id(id) {
             let cart = self.entities.cart_mut(slot);
-            cart.age = 0;
+            cart.command_delay = 4;
             let data = cart.data_mut();
             data.insert("SuccessCount", i32::from(success));
             if data.bool("UpdateLastExecution") != Some(false) {
@@ -459,21 +476,27 @@ impl Game {
     fn cart_contacts(&mut self, slot: Slot, improved: bool, contacts_per_cart: u8) {
         let cart = self.entities.cart(slot);
         let (id, pos) = (cart.id, cart.pos);
-        let mut near = cart.bounds();
-        let margin = if improved { 1e-6 } else { 0.2 };
-        for axis in [0, 2] {
-            near.min[axis] -= margin;
-            near.max[axis] += margin;
-        }
+        let reach = |margin: f64| {
+            let mut bounds = cart.bounds();
+            for axis in [0, 2] {
+                bounds.min[axis] -= margin;
+                bounds.max[axis] += margin;
+            }
+            bounds
+        };
+        let near = reach(0.2);
+        let cart_contact = if improved { reach(1e-6) } else { near };
         let mut contacts = SmallVec::<[Slot; 4]>::new();
         self.entities.visit_sections(&near, |other| {
+            let area = if other.is_mob() { &near } else { &cart_contact };
             if other != slot
                 && (other.pool() == CARTS || other.is_mob())
+                && !self.entities.removed(other)
                 && self.entities.parent(other).is_none()
                 && self
                     .entities
                     .bounds(other)
-                    .is_some_and(|b| intersects(&b, &near))
+                    .is_some_and(|b| intersects(&b, area))
             {
                 contacts.push(other);
             }
