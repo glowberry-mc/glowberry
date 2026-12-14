@@ -120,8 +120,18 @@ impl<'a, 'w> Plot<'a, 'w> {
             match tick {
                 Tick::Block(pos, id) => self.level.schedule_tick_as(pos, id, 1, 0),
                 Tick::Fluid(pos, id) => {
-                    self.level
-                        .schedule_fluid(pos, id, if id == FluidId::WATER { 5 } else { 30 })
+                    let delay = if id == FluidId::WATER {
+                        5
+                    } else {
+                        self.level
+                            .world()
+                            .map_or(
+                                crate::world::Dimension::Overworld,
+                                crate::world::World::dimension,
+                            )
+                            .lava_delay()
+                    };
+                    self.level.schedule_fluid(pos, id, delay);
                 }
             }
         }

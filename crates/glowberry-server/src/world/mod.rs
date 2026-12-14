@@ -212,6 +212,7 @@ struct LevelState {
     #[cfg(not(target_arch = "wasm32"))]
     worldgen_threads: usize,
     game_rules: GameRules,
+    fluid_sources: fluid::Sources,
     clocks: WorldClocks,
     weather: WeatherData,
     rain_level: f32,
@@ -553,6 +554,7 @@ impl World {
             flat,
             generate_structures,
             worldgen_threads: config.worldgen_threads,
+            fluid_sources: fluid::Sources::from_rules(&game_rules),
             game_rules,
             clocks,
             weather,
@@ -604,6 +606,7 @@ impl World {
         let level = LevelData::new("bench", VERSION_NAME, WORLD_VERSION, spawn);
         let clocks = WorldClocks::new(WORLD_VERSION);
         let weather = WeatherData::new(WORLD_VERSION);
+        let game_rules = GameRules::new(WORLD_VERSION);
         let state = LevelState {
             improved_carts: false,
             seed,
@@ -611,7 +614,8 @@ impl World {
             flat: false,
             generate_structures: structures,
             worldgen_threads: 0,
-            game_rules: GameRules::new(WORLD_VERSION),
+            fluid_sources: fluid::Sources::from_rules(&game_rules),
+            game_rules,
             sky_darken: sky::darken(clocks.overworld_ticks(), 0.0, 0.0),
             clocks,
             weather,
@@ -848,9 +852,11 @@ impl World {
     }
 
     pub fn set_game_rule(&mut self, rule: &RuleDef, value: RuleValue) -> bool {
-        if !self.state_mut().game_rules.set(rule, value) {
+        let state = self.state_mut();
+        if !state.game_rules.set(rule, value) {
             return false;
         }
+        state.fluid_sources = fluid::Sources::from_rules(&state.game_rules);
         self.save_file(LevelFile::GameRules(Box::new(
             self.state().game_rules.clone(),
         )));

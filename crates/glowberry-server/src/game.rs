@@ -2740,6 +2740,7 @@ fn is_placement_attempt(item: &ItemStack, mobs: &crate::entity::mob::MobRegistry
 
 #[cfg(test)]
 mod tests {
+    mod fluids;
     pub(super) mod storage;
     mod workstations;
     mod writing;

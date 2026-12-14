@@ -456,6 +456,7 @@ impl World {
             generate_structures,
             #[cfg(not(target_arch = "wasm32"))]
             worldgen_threads: 0,
+            fluid_sources: fluid::Sources::from_rules(&game_rules),
             game_rules,
             sky_darken: sky::darken(clocks.overworld_ticks(), rain_level, thunder_level),
             clocks,

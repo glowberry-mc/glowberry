@@ -192,7 +192,8 @@ fn place(
     };
     let result = place_chosen(level, item, placement, pos, state);
     // Powder snow plays its bucket sound during the inventory exchange.
-    let group = state.block().data().sound_group();
+    // A wet sponge may already be dry by the time placement finishes.
+    let group = level.block(pos).block().data().sound_group();
     if matches!(result, UseResult::Placed(_))
         && item.item().name() != "minecraft:powder_snow_bucket"
         && let Some(sound) = group.place_sound
@@ -417,5 +418,12 @@ pub fn player_break(
         pos,
         id,
     );
-    Some((state, level.clear_block(pos)))
+    let removed = level.clear_block(pos);
+    if removed
+        && !actor.creative
+        && (state == block::ICE || state.block() == block::FROSTED_ICE.block())
+    {
+        super::vanilla::ice::mined(level, pos, actor.main_hand);
+    }
+    Some((state, removed))
 }

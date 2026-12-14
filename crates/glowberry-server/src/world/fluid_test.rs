@@ -1,10 +1,11 @@
 use std::{fmt::Write as _, fs, path::Path};
 
-use glowberry_data::{BlockId, BlockState, block, property::LEVEL};
+use glowberry_anvil::{RuleValue, gamerules::find_rule};
+use glowberry_data::{BlockId, BlockState, ItemId, block, property::LEVEL};
 
-use crate::block::{BlockWorld, Changes, Effect, Rules, flags};
+use crate::block::{BlockWorld, Changes, Effect, Rules, flags, interactions::Bucket};
 
-use super::{World, fluid, scheduled::Kind};
+use super::{ChunkPos, Dimension, World, fluid, scheduled::Kind, storage};
 
 use super::BlockPos;
 use super::tests::scratch_world;
@@ -389,7 +390,7 @@ fn state(text: &str) -> BlockState {
     state
 }
 
-fn advance(world: &mut World, rules: &Rules, changes: &mut Changes, sources: bool) {
+fn advance(world: &mut World, rules: &Rules, changes: &mut Changes) {
     world.time += 1;
     for (pos, id) in world.due_ticks(Kind::Block) {
         let state = world.block(pos);
@@ -401,9 +402,10 @@ fn advance(world: &mut World, rules: &Rules, changes: &mut Changes, sources: boo
         }
     }
     let due = world.due_ticks(Kind::Fluid);
+    let flows = world.flows();
     let mut level = BlockWorld::new(world, rules, changes);
     for (pos, id) in due {
-        fluid::tick(&mut level, pos, id, sources);
+        fluid::tick(&mut level, pos, id, flows);
     }
     let effects = level.effects;
     schedule(world, effects);
@@ -436,6 +438,52 @@ fn matches_vanilla_block_support_trace() {
     );
 }
 
+fn scratch_dimension(name: &str, dimension: Dimension, run: impl FnOnce(&mut World)) {
+    scratch_world(name, |overworld| {
+        if dimension == Dimension::Overworld {
+            return run(overworld);
+        }
+        let mut world = overworld.open_dimension(dimension);
+        overworld.hand_over(&mut world);
+        for z in -1..=1 {
+            for x in -1..=1 {
+                world.add_test_chunk(ChunkPos { x, z }, 0);
+            }
+        }
+        run(&mut world);
+        world.hand_over(overworld);
+    });
+}
+
+#[test]
+fn saved_fluid_delays_resume_in_each_dimension() {
+    for (dimension, lava_delay) in Dimension::ALL.into_iter().zip([30, 10, 30]) {
+        scratch_dimension("fluid-reload", dimension, |world| {
+            let at = ChunkPos { x: 0, z: 0 };
+            let water = BlockPos::new(3, 80, 3);
+            let lava = BlockPos::new(9, 80, 9);
+            world.set_block(water, block::WATER);
+            world.set_block(lava, block::LAVA);
+            let saved = storage::save(at, &world.chunks[&at], world.time + 3);
+            let mut chunk = storage::load(saved, dimension.height()).unwrap();
+            world.time = 100;
+            chunk.ticks.as_mut().unwrap().activate(world.time);
+            world.chunks.insert(at, Box::new(chunk));
+            for tick in 4..=lava_delay {
+                world.time += 1;
+                let due = world.due_ticks(Kind::Fluid);
+                if tick == 5 {
+                    assert_eq!(due, [(water, block::WATER.data().fluid.kind().0)]);
+                } else if tick == lava_delay {
+                    assert_eq!(due, [(lava, block::LAVA.data().fluid.kind().0)]);
+                } else {
+                    assert!(due.is_empty(), "{dimension:?} tick {tick}");
+                }
+            }
+        });
+    }
+}
+
 fn compare_trace(variable: &str, layouts: &str) {
     let Some(reference) = std::env::var_os(variable) else {
         return;
@@ -443,8 +491,51 @@ fn compare_trace(variable: &str, layouts: &str) {
     let reference = fs::read_to_string(reference).unwrap();
     let mut actual = String::new();
     let rules = Rules::vanilla();
-    // One folder per trace: the two tests run side by side.
-    scratch_world(&variable.to_lowercase(), |world| {
+    replay(
+        &variable.to_lowercase(),
+        Dimension::Overworld,
+        layouts,
+        "",
+        &rules,
+        &mut actual,
+    );
+    if variable == "GLOWBERRY_FLUID_TRACE" {
+        let shared = include_str!("../../../../tools/fluid-probe/dimensions.txt");
+        for dimension in Dimension::ALL {
+            let name = dimension.id().strip_prefix("minecraft:").unwrap();
+            replay(
+                "dimension-fluids",
+                dimension,
+                shared,
+                &format!("{name}/"),
+                &rules,
+                &mut actual,
+            );
+        }
+    }
+    if let Some(path) = std::env::var_os("GLOWBERRY_FLUID_ACTUAL") {
+        fs::write(Path::new(&path), &actual).unwrap();
+    }
+    for (expected, actual) in reference.lines().zip(actual.lines()) {
+        assert_eq!(actual, expected);
+    }
+    assert_eq!(actual.lines().count(), reference.lines().count());
+}
+
+fn replay(
+    folder: &str,
+    dimension: Dimension,
+    layouts: &str,
+    prefix: &str,
+    rules: &Rules,
+    actual: &mut String,
+) {
+    #[derive(Clone, Copy)]
+    enum Edit {
+        Place(BlockState),
+        Pour(Bucket),
+    }
+    scratch_dimension(folder, dimension, |world| {
         // The probe builds outdoors. Scratch chunks start without sky light.
         world.light.chunk_loaded(0, 0);
         world.light.drain(&mut super::Loaded(&mut world.chunks));
@@ -460,7 +551,18 @@ fn compare_trace(variable: &str, layouts: &str) {
             let ticks: i32 = header[2].parse().unwrap();
             let bottom: i32 = header[3].parse().unwrap();
             let top: i32 = header[4].parse().unwrap();
-            let sources = header[5].parse().unwrap();
+            for (key, value) in [
+                ("water_source_conversion", header[5]),
+                (
+                    "lava_source_conversion",
+                    header.get(6).copied().unwrap_or("false"),
+                ),
+            ] {
+                world.set_game_rule(
+                    find_rule(key).unwrap(),
+                    RuleValue::Bool(value.parse().unwrap()),
+                );
+            }
             let edits: Vec<_> = lines
                 .map(|row| {
                     let fields: Vec<_> = row.split_whitespace().collect();
@@ -469,7 +571,18 @@ fn compare_trace(variable: &str, layouts: &str) {
                         .map(|field| field.parse().unwrap())
                         .collect();
                     let name = fields.last().unwrap();
-                    (coords, (!name.ends_with("_bucket")).then(|| state(name)))
+                    let edit = if name.ends_with("_bucket") {
+                        Edit::Pour(
+                            Bucket::from_item(
+                                ItemId::from_name(name).unwrap(),
+                                world.mob_registry(),
+                            )
+                            .unwrap(),
+                        )
+                    } else {
+                        Edit::Place(state(name))
+                    };
+                    (coords, edit)
                 })
                 .collect();
 
@@ -479,23 +592,23 @@ fn compare_trace(variable: &str, layouts: &str) {
                     if edit[0] != tick {
                         continue;
                     }
-                    let mut level = BlockWorld::new(world, &rules, &mut changes);
+                    let mut level = BlockWorld::new(world, rules, &mut changes);
                     let from = &edit[1..4];
                     let to = if edit.len() == 7 { &edit[4..] } else { from };
                     for z in from[2]..=to[2] {
                         for dy in from[1]..=to[1] {
                             for x in from[0]..=to[0] {
                                 let pos = BlockPos::new(x, y + dy, z);
-                                if let Some(block) = block {
-                                    level.set_block(pos, *block, flags::DEFAULT);
-                                } else {
-                                    crate::block::interactions::pour_at(
-                                        &mut level,
-                                        pos,
-                                        crate::block::interactions::Bucket::Water,
-                                        None,
-                                    )
-                                    .unwrap();
+                                match *block {
+                                    Edit::Place(state) => {
+                                        level.set_block(pos, state, flags::DEFAULT);
+                                    }
+                                    Edit::Pour(bucket) => {
+                                        crate::block::interactions::pour_at(
+                                            &mut level, pos, bucket, None,
+                                        )
+                                        .unwrap();
+                                    }
                                 }
                             }
                         }
@@ -504,9 +617,9 @@ fn compare_trace(variable: &str, layouts: &str) {
                     schedule(world, effects);
                 }
                 if tick != 0 {
-                    advance(world, &rules, &mut changes, sources);
+                    advance(world, rules, &mut changes);
                 }
-                write!(actual, "{name} {tick}").unwrap();
+                write!(actual, "{prefix}{name} {tick}").unwrap();
                 let mut previous = previous.iter_mut();
                 for dy in bottom..=top {
                     for z in 0..16 {
@@ -520,7 +633,8 @@ fn compare_trace(variable: &str, layouts: &str) {
                         }
                     }
                 }
-                if name.starts_with("sponge_") || name.starts_with("bucket_") {
+                if !prefix.is_empty() || name.starts_with("sponge_") || name.starts_with("bucket_")
+                {
                     let at = super::ChunkPos { x: 0, z: 0 };
                     let mut extra = glowberry_nbt::Compound::new();
                     super::scheduled::ChunkTicks::save(
@@ -544,13 +658,6 @@ fn compare_trace(variable: &str, layouts: &str) {
             }
         }
     });
-    if let Some(path) = std::env::var_os("GLOWBERRY_FLUID_ACTUAL") {
-        fs::write(Path::new(&path), &actual).unwrap();
-    }
-    for (expected, actual) in reference.lines().zip(actual.lines()) {
-        assert_eq!(actual, expected);
-    }
-    assert_eq!(actual.lines().count(), reference.lines().count());
 }
 
 #[test]
@@ -572,7 +679,7 @@ fn water_turns_down_a_hole_at_the_vanilla_tick() {
         world.set_block(hole, block::AIR);
         world.set_block(source, block::WATER);
         for _ in 0..19 {
-            advance(world, &rules, &mut changes, true);
+            advance(world, &rules, &mut changes);
         }
         assert_eq!(world.block(hole), block::AIR);
         assert_eq!(
@@ -580,7 +687,7 @@ fn water_turns_down_a_hole_at_the_vanilla_tick() {
             block::WATER.with(LEVEL, 3).unwrap()
         );
         assert_eq!(world.block(BlockPos::new(7, 1, 8)), block::AIR);
-        advance(world, &rules, &mut changes, true);
+        advance(world, &rules, &mut changes);
         assert_eq!(world.block(hole), block::WATER.with(LEVEL, 8).unwrap());
     });
 }

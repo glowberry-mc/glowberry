@@ -273,6 +273,8 @@ pub struct DimensionType {
     pub coordinate_scale: f64,
     pub logical_height: i32,
     pub has_fixed_time: bool,
+    pub water_evaporates: bool,
+    pub fast_lava: bool,
     pub infiniburn: TagKey,
 }
 

@@ -1,7 +1,7 @@
 # Fluid probe
 
 This tests water and lava against vanilla as a black box. The Java
-driver starts vanilla's game-test overworld with a forced chunk, disables
+driver starts vanilla's game-test server with a forced chunk, disables
 random ticks, places the blocks in `layouts.txt` and advances the world one
 game tick at a time. It samples block state IDs after each tick, including
 states that change to air, and records a line even when nothing changes.
@@ -15,7 +15,7 @@ Run both sides from the repository root with Java 25 and the server jar from
 work="$(mktemp -d /tmp/glowberry-fluid-probe.XXXXXX)"
 tools/fluid-probe/run.sh "$work"
 GLOWBERRY_FLUID_TRACE="$work/vanilla.txt" \
-  cargo test -p glowberry-server world::fluid_test::matches_vanilla_fluid_traces
+  cargo test -p glowberry-server --lib matches_vanilla_fluid
 ```
 
 The Rust test uses the same edits and compares every changed state in the
@@ -43,9 +43,34 @@ It checks the water left behind and subsequent flow into the gaps.
 The two sponge layouts check the absorption limit, a second sponge in the
 same pool, underwater plants, flowing water, waterlogged blocks and water
 arriving beside a dry sponge. Each frame also lists pending fluid ticks as
-`t=x,y,z:delay` in the order they were scheduled. The 20 layouts cover
-912 frames. The decoration probe also recorded a delay-zero fluid tick from a spring and delay-zero cave-air
-block ticks from a lake's carved space.
+`t=x,y,z:delay` in the order they were scheduled. The decoration probe also
+recorded a delay-zero fluid tick from a spring and delay-zero cave-air block
+ticks from a lake's carved space.
+
+## Dimension rules
+
+The same command runs `dimensions.txt` in the overworld, Nether and End.
+The last two columns of each header toggle water and lava source conversion
+independently. Two troughs check both liquids on the same tick under all
+four settings, including water flowing into a slab.
+The clock belongs to the overworld, so the probe advances it explicitly
+when stepping another dimension. Every frame records the changed states
+and pending fluid ticks in scheduling order, including delays.
+
+On a level channel Nether lava advances every ten ticks through level 7.
+Overworld and End lava advance every 30 ticks through levels 2, 4 and 6.
+A drop four blocks away diverts only the Nether flow on the first tick.
+The Rust test `saved_fluid_delays_resume_in_each_dimension` saves both
+fluids three ticks after placement and checks when each fires after
+loading the chunk on a different clock.
+
+Keep `interactions.txt` next to `vanilla.txt`. The player and observer
+visit all three dimensions. The replay compares the final block, held
+item, count and wear, sounds, level events and particle packets. Cases cover
+water and lava buckets, a dry slab, filling and draining a cauldron,
+placing a wet sponge, mining ice over stone, water and air, Silk Touch,
+creative mode, and melting ordinary and frosted ice beside glowstone.
+Only the playback seed is ignored when comparing sounds.
 
 ## Water bottles
 

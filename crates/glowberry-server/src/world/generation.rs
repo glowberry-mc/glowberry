@@ -79,7 +79,7 @@ impl World {
     /// new chunk is lit. Any further flow stays queued for the game tick.
     pub(super) fn finish_generated_shapes(&mut self, at: ChunkPos) {
         let rules = Arc::clone(&self.block_rules);
-        let water_sources = self.water_source_conversion();
+        let flows = self.flows();
         let updates = self.chunks.get_mut(&at).unwrap().take_generation_updates();
         let bases: smallvec::SmallVec<[_; 8]> = self.chunks[&at].bubble_bases(&rules).collect();
         let mut changes = Changes::default();
@@ -89,7 +89,7 @@ impl World {
             let fluid = state.data().fluid;
             if !fluid.is_empty() {
                 let mut level = BlockWorld::for_generation(self, &rules, &mut changes);
-                super::fluid::tick(&mut level, pos, fluid.kind().0, water_sources);
+                super::fluid::tick(&mut level, pos, fluid.kind().0, flows);
                 let effects = level.effects;
                 self.schedule_generation_effects(effects);
                 let kind = state.block();
