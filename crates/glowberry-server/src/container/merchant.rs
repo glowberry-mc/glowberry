@@ -393,7 +393,7 @@ impl MenuSlots for View<'_> {
     fn result_quick_move_target(&self) -> Option<std::ops::Range<usize>> {
         Some(PLAYER_START..END)
     }
-    fn on_take_result(&mut self, _item: glowberry_data::ItemId, _count: i32) {
+    fn on_take_result(&mut self) {
         self.merchant.pay();
         self.merchant.update();
     }

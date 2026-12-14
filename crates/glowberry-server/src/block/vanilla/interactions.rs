@@ -51,6 +51,7 @@ pub(super) fn cake(
             1.0,
             1.0,
         );
+        actor.used(level, item);
         level.set_block(pos, cake.default_state(), flags::DEFAULT);
         consume(level, actor, hand, item);
         return true;
@@ -161,6 +162,7 @@ pub(super) fn cook(
             unreachable!()
         };
         fire.insert(slot, item, recipe);
+        actor.award(level, glowberry_data::custom_stat::INTERACT_WITH_CAMPFIRE);
         level.sync_block_entity(pos);
         consume(level, actor, hand, item);
     }
@@ -190,6 +192,7 @@ pub(super) static POT: Behaviour = Behaviour {
         let empty = state == block::FLOWER_POT;
         if let Some(plant) = plant {
             if empty {
+                actor.award(level, glowberry_data::custom_stat::POT_FLOWER);
                 level.set_block(hit.pos, plant.default_state(), flags::DEFAULT);
                 consume(level, actor, hand, item);
             }

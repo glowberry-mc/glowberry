@@ -29,6 +29,22 @@ pub struct Actor<'a> {
 }
 
 impl Actor<'_> {
+    pub fn award(&self, level: &mut BlockWorld<'_>, id: u16) {
+        level.effects.push(super::Effect::AwardStat {
+            entity_id: self.entity_id,
+            family: glowberry_data::stat_type::CUSTOM,
+            id,
+        });
+    }
+
+    pub fn used(&self, level: &mut BlockWorld<'_>, item: &ItemStack) {
+        level.effects.push(super::Effect::AwardStat {
+            entity_id: self.entity_id,
+            family: glowberry_data::stat_type::USED,
+            id: item.item().0,
+        });
+    }
+
     pub fn eye_position(&self) -> [f64; 3] {
         let [x, y, z] = self.position;
         [x, y + f64::from(self.eye_height), z]
@@ -120,6 +136,7 @@ pub fn use_item_on(
         && glowberry_data::tags::block::CONVERTIBLE_TO_MUD.contains(state.block().0)
         && crate::potion::is_water(item)
     {
+        actor.used(level, item);
         level.set_block(hit.pos, glowberry_data::block::MUD, super::flags::DEFAULT);
         level.play_sound(None, hit.pos, "minecraft:item.bottle.empty", 1.0, 1.0);
         level.effects.push(super::Effect::ChangeHeldItem {

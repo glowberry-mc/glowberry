@@ -1348,7 +1348,7 @@ fn map_previews_and_takes_use_the_overworld_queue() {
             changed_slots: Default::default(),
             carried_item: HashedStack::Empty,
         };
-        assert!(table.click(inv, world, &click, &mut |_| {}).0);
+        assert!(table.click(inv, world, &click, &mut |_| {}).handled);
     };
     let resume = world.io.pause();
     world.hand_over(&mut nether);

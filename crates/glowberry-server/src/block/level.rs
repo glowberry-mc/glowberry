@@ -212,6 +212,11 @@ pub enum HeldItemChange {
 /// Something the game loop sends straight away rather than at the end of the tick.
 #[derive(Debug)]
 pub enum Effect {
+    AwardStat {
+        entity_id: i32,
+        family: u8,
+        id: u16,
+    },
     /// A `level_event` for everyone within 64 blocks except `except`.
     Event {
         except: Option<i32>,

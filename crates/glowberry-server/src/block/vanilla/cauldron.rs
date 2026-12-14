@@ -1,7 +1,7 @@
 //! Cauldrons keep their contents in the block state, including when a drip is pending.
 
 use glowberry_data::{
-    Aabb, BlockState, ItemId, block,
+    Aabb, BlockState, ItemId, block, custom_stat as stat,
     property::{Direction, LEVEL},
     tags,
 };
@@ -94,15 +94,18 @@ fn exchange(result: ItemStack) -> HeldItemChange {
     }
 }
 
-fn wash(item: &ItemStack) -> Option<HeldItemChange> {
+fn wash(item: &ItemStack) -> Option<(HeldItemChange, u16)> {
     let id = item.item();
     if tags::item::CAULDRON_CAN_REMOVE_DYE.contains(id.0) {
         let kind = ComponentType::from_name("minecraft:dyed_color").unwrap();
         item.patch()?.get(kind)??;
-        return Some(HeldItemChange::Replace(item.with_component(kind, None)));
+        return Some((
+            HeldItemChange::Replace(item.with_component(kind, None)),
+            stat::CLEAN_ARMOR,
+        ));
     }
 
-    let result = if tags::item::BANNERS.contains(id.0) {
+    let (result, award) = if tags::item::BANNERS.contains(id.0) {
         let kind = ComponentType::from_name("minecraft:banner_patterns").unwrap();
         let Component::Other(ComponentValue::List(layers)) = item.patch()?.get(kind)?? else {
             return None;
@@ -110,20 +113,29 @@ fn wash(item: &ItemStack) -> Option<HeldItemChange> {
         let (_, remaining) = layers.split_last()?;
         let layers = (!remaining.is_empty())
             .then(|| Component::Other(ComponentValue::List(remaining.into())));
-        item.with_count(1).with_component(kind, layers)
+        (
+            item.with_count(1).with_component(kind, layers),
+            stat::CLEAN_BANNER,
+        )
     } else if id.name() != "minecraft:shulker_box" && tags::item::SHULKER_BOXES.contains(id.0) {
-        ItemStack::new(
-            ItemId::from_name("shulker_box").unwrap(),
-            1,
-            item.patch().cloned(),
+        (
+            ItemStack::new(
+                ItemId::from_name("shulker_box").unwrap(),
+                1,
+                item.patch().cloned(),
+            ),
+            stat::CLEAN_SHULKER_BOX,
         )
     } else {
         return None;
     };
-    Some(HeldItemChange::Exchange {
-        result,
-        duplicate_in_creative: false,
-    })
+    Some((
+        HeldItemChange::Exchange {
+            result,
+            duplicate_in_creative: false,
+        },
+        award,
+    ))
 }
 
 /// A bucket or bottle exchange shared by vanilla and registered blocks.
@@ -133,6 +145,7 @@ pub struct CauldronExchange {
     pub sound: &'static str,
     pub accepts: fn(&ItemStack) -> bool,
     pub blocked_underwater: bool,
+    pub fills_cauldron: bool,
 }
 
 pub(super) fn register_exchanges(rules: &mut Rules) {
@@ -238,6 +251,7 @@ pub(super) fn register_exchanges(rules: &mut Rules) {
                     result: result.clone(),
                     sound: row.sound,
                     accepts,
+                    fills_cauldron: row.result == "bucket",
                     blocked_underwater: matches!(row.item, "lava_bucket" | "powder_snow_bucket"),
                 },
             );
@@ -262,10 +276,20 @@ fn interact_item(
         if row.blocked_underwater && level.is_water(relative(pos, Direction::Up)) {
             return true;
         }
+        actor.used(level, item);
+        actor.award(
+            level,
+            if row.fills_cauldron {
+                stat::FILL_CAULDRON
+            } else {
+                stat::USE_CAULDRON
+            },
+        );
         (row.next, exchange(row.result.clone()), Some(row.sound))
     } else if let Some(Contents::Water(n)) = Contents::of(state)
-        && let Some(change) = wash(item)
+        && let Some((change, award)) = wash(item)
     {
+        actor.award(level, award);
         (Contents::Water(n - 1).state(), change, None)
     } else {
         return false;

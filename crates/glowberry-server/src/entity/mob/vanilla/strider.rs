@@ -10,6 +10,7 @@ const SPEED: f64 = 0.175_f32 as f64;
 pub(super) static STRIDER: MobType = MobType {
     riding: &Riding {
         saddle: Some(Saddle {
+            distance_stat: glowberry_data::custom_stat::STRIDER_ONE_CM,
             sound: "minecraft:entity.strider.saddle",
             steering: Steering::Stick {
                 item: "minecraft:warped_fungus_on_a_stick",

@@ -53,8 +53,6 @@ pub struct RecipeBook {
     pub crafted: Vec<(&'static str, Box<[ItemStack]>)>,
     /// The `limited_crafting` game rule: crafting only what the book has.
     pub limited: bool,
-    /// One click can repeat a craft, but only for the same output item.
-    pub output: Option<(glowberry_data::ItemId, i32)>,
 }
 
 impl Default for RecipeBook {
@@ -65,18 +63,11 @@ impl Default for RecipeBook {
             added: Vec::new(),
             crafted: Vec::new(),
             limited: false,
-            output: None,
         }
     }
 }
 
 impl RecipeBook {
-    pub fn record_output(&mut self, item: glowberry_data::ItemId, count: i32) {
-        let output = self.output.get_or_insert((item, 0));
-        debug_assert_eq!(output.0, item);
-        output.1 = output.1.saturating_add(count);
-    }
-
     pub fn crafted(&mut self, id: &'static str, inputs: &[ItemStack]) {
         if glowberry_data::advancements::listeners("minecraft:recipe_crafted")
             .iter()

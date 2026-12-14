@@ -35,6 +35,7 @@ import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.item.*;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.alchemy.*;
 import net.minecraft.world.item.component.OminousBottleAmplifier;
 import net.minecraft.world.item.equipment.Equippable;
@@ -67,6 +68,7 @@ public class PlayerProbe {
                     server.overworld().getChunk(0, 0);
                     if (args.length > 0 && args[0].equals("hunger")) hunger(server.overworld(), out);
                     else if (args.length > 0 && args[0].equals("stats")) statistics(server.overworld(), out);
+                    else if (args.length > 0 && args[0].equals("actions")) actions(server.overworld(), out);
                     else record(server.overworld(), out);
                     if (out.checkError()) throw new IllegalStateException("Writing players.txt");
                 }
@@ -224,6 +226,289 @@ public class PlayerProbe {
         }
         server.getPlayerList().saveAll();
         out.println("json " + java.nio.file.Files.readString(Path.of("world/players/stats/" + profile.id() + ".json")));
+    }
+
+    static void dump(PrintWriter out, ServerPlayer p, String label) throws Exception {
+        p.getStats().save();
+        var text = java.nio.file.Files.readString(Path.of("world/players/stats/" + p.getUUID() + ".json"));
+        out.println("case " + label + " " + text.replace("\n", "").replaceAll(" +", ""));
+        out.flush();
+    }
+
+    static void actions(ServerLevel world, PrintWriter out) throws Exception {
+        var client = new Client(world, "Tester");
+        var p = client.player;
+        for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++)
+            world.setBlock(new BlockPos(x, 99, z), Blocks.STONE.defaultBlockState(), 2);
+        client.reset(8.5, true);
+        dump(out, p, "start");
+        // Mine stone with an iron pickaxe.
+        p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_PICKAXE));
+        world.setBlock(new BlockPos(8, 100, 10), Blocks.STONE.defaultBlockState(), 2);
+        p.gameMode.destroyBlock(new BlockPos(8, 100, 10));
+        dump(out, p, "mine_pickaxe");
+        // Mine stone by hand.
+        p.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        world.setBlock(new BlockPos(8, 100, 10), Blocks.STONE.defaultBlockState(), 2);
+        p.gameMode.destroyBlock(new BlockPos(8, 100, 10));
+        dump(out, p, "mine_hand");
+        // Mine dirt with a pickaxe (not the correct tool, but drops anyway).
+        p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_PICKAXE));
+        world.setBlock(new BlockPos(8, 100, 10), Blocks.DIRT.defaultBlockState(), 2);
+        p.gameMode.destroyBlock(new BlockPos(8, 100, 10));
+        dump(out, p, "mine_dirt_pickaxe");
+        // Break a nearly broken pickaxe.
+        var worn = new ItemStack(Items.IRON_PICKAXE);
+        worn.setDamageValue(worn.getMaxDamage() - 1);
+        p.setItemInHand(InteractionHand.MAIN_HAND, worn);
+        world.setBlock(new BlockPos(8, 100, 10), Blocks.STONE.defaultBlockState(), 2);
+        p.gameMode.destroyBlock(new BlockPos(8, 100, 10));
+        dump(out, p, "break_tool");
+        var target = new BlockPos(8, 100, 10);
+        for (var tool : List.of(Items.IRON_SWORD, Items.SHEARS, Items.STICK, Items.IRON_PICKAXE)) {
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(tool));
+            world.setBlock(target, (tool == Items.IRON_PICKAXE ? Blocks.TORCH : Blocks.STONE).defaultBlockState(), 2);
+            p.gameMode.destroyBlock(target);
+            dump(out, p, "mine_" + BuiltInRegistries.ITEM.getKey(tool).getPath());
+        }
+        // Compare a charged sword hit with a stick.
+        var pig = EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND);
+        pig.setPos(8.5, 100, 9.5);
+        world.addFreshEntity(pig);
+        p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_SWORD));
+        p.resetAttackStrengthTicker();
+        for (int i = 0; i < 40; i++) client.step();
+        p.attack(pig);
+        dump(out, p, "hit_pig");
+        var cow = EntityTypes.COW.create(world, EntitySpawnReason.COMMAND);
+        cow.setPos(8.5, 100, 9.5);
+        world.addFreshEntity(cow);
+        p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.STICK));
+        for (int i = 0; i < 20; i++) client.step();
+        p.attack(cow);
+        dump(out, p, "hit_stick");
+        // Place a stone block.
+        p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.STONE, 5));
+        p.gameMode.useItemOn(p, world, p.getMainHandItem(), InteractionHand.MAIN_HAND,
+            new BlockHitResult(new Vec3(5.5, 100, 5.5), net.minecraft.core.Direction.UP, new BlockPos(5, 99, 5), false));
+        dump(out, p, "place_stone");
+        for (var mode : List.of(GameType.SURVIVAL, GameType.CREATIVE)) {
+            p.setGameMode(mode);
+            // Pot a flower.
+            world.setBlock(new BlockPos(3, 100, 3), Blocks.FLOWER_POT.defaultBlockState(), 2);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.POPPY, 2));
+            p.gameMode.useItemOn(p, world, p.getMainHandItem(), InteractionHand.MAIN_HAND,
+                new BlockHitResult(new Vec3(3.5, 100.2, 3.5), net.minecraft.core.Direction.UP, new BlockPos(3, 100, 3), false));
+            dump(out, p, mode.getName() + "_pot_flower");
+            p.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            p.gameMode.useItemOn(p, world, p.getMainHandItem(), InteractionHand.MAIN_HAND,
+                new BlockHitResult(new Vec3(3.5, 100.2, 3.5), net.minecraft.core.Direction.UP, new BlockPos(3, 100, 3), false));
+            dump(out, p, mode.getName() + "_unpot");
+            // Food on a campfire.
+            world.setBlock(new BlockPos(3, 100, 6), Blocks.CAMPFIRE.defaultBlockState(), 2);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.BEEF, 2));
+            p.gameMode.useItemOn(p, world, p.getMainHandItem(), InteractionHand.MAIN_HAND,
+                new BlockHitResult(new Vec3(3.5, 100.4, 6.5), net.minecraft.core.Direction.UP, new BlockPos(3, 100, 6), false));
+            dump(out, p, mode.getName() + "_campfire");
+            // Water bucket into a cauldron.
+            world.setBlock(new BlockPos(3, 100, 9), Blocks.CAULDRON.defaultBlockState(), 2);
+            p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.WATER_BUCKET));
+            p.gameMode.useItemOn(p, world, p.getMainHandItem(), InteractionHand.MAIN_HAND,
+                new BlockHitResult(new Vec3(3.5, 101, 9.5), net.minecraft.core.Direction.UP, new BlockPos(3, 100, 9), false));
+            dump(out, p, mode.getName() + "_cauldron_fill");
+        }
+        p.setGameMode(GameType.SURVIVAL);
+        var note = new BlockPos(6, 100, 4);
+        world.setBlock(note, Blocks.NOTE_BLOCK.defaultBlockState(), 2);
+        p.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        p.gameMode.useItemOn(p, world, p.getMainHandItem(), InteractionHand.MAIN_HAND,
+            new BlockHitResult(Vec3.atCenterOf(note), net.minecraft.core.Direction.UP, note, false));
+        dump(out, p, "tune");
+        // Till dirt with a hoe.
+        world.setBlock(new BlockPos(6, 99, 3), Blocks.DIRT.defaultBlockState(), 2);
+        p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_HOE));
+        p.gameMode.useItemOn(p, world, p.getMainHandItem(), InteractionHand.MAIN_HAND,
+            new BlockHitResult(new Vec3(6.5, 100, 3.5), net.minecraft.core.Direction.UP, new BlockPos(6, 99, 3), false));
+        dump(out, p, "till");
+        // Throw a snowball.
+        p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.SNOWBALL, 4));
+        p.gameMode.useItem(p, world, p.getMainHandItem(), InteractionHand.MAIN_HAND);
+        dump(out, p, "snowball");
+        // Drop a whole stack with the drop key.
+        p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.COBBLESTONE, 20));
+        p.drop(true);
+        dump(out, p, "drop_stack");
+        // Shift-craft planks from two logs in the 2x2 grid.
+        p.getInventory().clearContent();
+        var menu = p.inventoryMenu;
+        menu.setCarried(new ItemStack(Items.OAK_LOG, 2));
+        menu.clicked(1, 0, ContainerInput.PICKUP, p);
+        menu.clicked(0, 0, ContainerInput.QUICK_MOVE, p);
+        dump(out, p, "shift_craft");
+        // Take one craft by a normal click.
+        menu.setCarried(new ItemStack(Items.OAK_LOG, 1));
+        menu.clicked(1, 0, ContainerInput.PICKUP, p);
+        menu.clicked(0, 0, ContainerInput.PICKUP, p);
+        dump(out, p, "click_craft");
+        menu.setCarried(ItemStack.EMPTY);
+        // Movement.
+        client.reset(8.5, true);
+        p.setSprinting(true);
+        client.move(100, 9.5, true);
+        dump(out, p, "sprint");
+        p.setSprinting(false);
+        client.shift(true);
+        client.step();
+        client.step();
+        client.move(100, 10.0, true);
+        client.shift(false);
+        dump(out, p, "crouch");
+        p.getAbilities().mayfly = true;
+        p.getAbilities().flying = true;
+        p.onUpdateAbilities();
+        client.move(101.0, 10.2, false);
+        dump(out, p, "fly_small");
+        client.move(102.0, 10.6, false);
+        dump(out, p, "fly_vertical");
+        client.move(102.0, 11.6, false);
+        dump(out, p, "fly_horizontal");
+        p.getAbilities().flying = false;
+        p.getAbilities().mayfly = false;
+        p.onUpdateAbilities();
+        client.reset(8.5, true);
+        for (int y = 100; y <= 101; y++) {
+            world.setBlock(new BlockPos(8, y, 9), Blocks.STONE.defaultBlockState(), 2);
+            world.setBlock(new BlockPos(8, y, 8), Blocks.LADDER.defaultBlockState(), 2);
+        }
+        client.step();
+        p.setOnGround(false);
+        client.move(100.6, 8.5, false);
+        dump(out, p, "climb");
+
+        var feet = new BlockPos(8, 100, 8);
+        for (String mode : List.of("wade", "underwater", "swim", "glide", "fall")) {
+            for (int y = 0; y < 2; y++) for (int z = 0; z < 3; z++) {
+                boolean wet = mode.equals("swim") || mode.equals("underwater") || (mode.equals("wade") && y == 0);
+                world.setBlock(feet.above(y).south(z), (wet ? Blocks.WATER : Blocks.AIR).defaultBlockState(), 2);
+            }
+            client.reset(8.5, false);
+            p.setSprinting(mode.equals("swim"));
+            if (mode.equals("glide")) {
+                p.setPos(8.5, 105, 8.5);
+                client.step();
+                p.setOnGround(false);
+                p.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.ELYTRA));
+                client.glide();
+            }
+            for (int i = 0; i < 3; i++) client.step();
+            if (mode.equals("fall")) {
+                p.setPos(8.5, 104, 8.5);
+                for (int i = 0; i < 22; i++) client.step();
+                p.setOnGround(false);
+                p.fallDistance = 0;
+                p.setDeltaMovement(Vec3.ZERO);
+                double speed = 0;
+                for (double y = 104; y > 100;) {
+                    speed = (speed - 0.08) * 0.98;
+                    y = Math.max(100, y + speed);
+                    client.move(y, 8.5, y == 100);
+                    client.step();
+                }
+            } else if (mode.equals("glide")) client.move(104.7, 8.9, false);
+            else client.move(100.3, 8.9, false);
+            dump(out, p, mode);
+            if (mode.equals("underwater")) {
+                client.move(100.7, 9.2, false);
+                dump(out, p, "surface");
+                client.step();
+                client.move(100.1, 9.5, false);
+                dump(out, p, "dive");
+            }
+        }
+        client.reset(8.5, true);
+        var horse = EntityTypes.SKELETON_HORSE.create(world, EntitySpawnReason.COMMAND);
+        horse.setPos(8.5, 100, 8.5);
+        world.addFreshEntity(horse);
+        p.startRiding(horse, true, false);
+        horse.positionRider(p);
+        client.step();
+        dump(out, p, "mounted");
+        horse.setPos(8.5, 100.3, 8.9);
+        p.rideTick();
+        client.step();
+        dump(out, p, "ride");
+        p.stopRiding();
+        client.reset(8.5, true);
+        // Kill a pig with a player attack source.
+        var pig2 = EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND);
+        pig2.setPos(9.5, 100, 9.5);
+        world.addFreshEntity(pig2);
+        pig2.hurtServer(world, world.damageSources().playerAttack(p), 100);
+        dump(out, p, "kill_pig_source");
+        // Trade with a villager.
+        p.getInventory().clearContent();
+        var villager = EntityTypes.VILLAGER.create(world, EntitySpawnReason.COMMAND);
+        villager.setPos(10.5, 100, 10.5);
+        world.addFreshEntity(villager);
+        villager.getOffers().clear();
+        villager.getOffers().add(new net.minecraft.world.item.trading.MerchantOffer(
+            new net.minecraft.world.item.trading.ItemCost(Items.EMERALD, 1), new ItemStack(Items.BREAD, 6), 10, 1, 0.05f));
+        villager.setTradingPlayer(p);
+        var trade = new net.minecraft.world.inventory.MerchantMenu(1, p.getInventory(), villager);
+        p.containerMenu = trade;
+        trade.setCarried(new ItemStack(Items.EMERALD, 2));
+        trade.clicked(0, 0, ContainerInput.PICKUP, p);
+        trade.setSelectionHint(0);
+        trade.slotsChanged(null);
+        trade.clicked(2, 0, ContainerInput.QUICK_MOVE, p);
+        dump(out, p, "trade");
+        trade.removed(p);
+        villager.setTradingPlayer(null);
+        // Stonecutter.
+        p.getInventory().clearContent();
+        world.setBlock(new BlockPos(12, 100, 12), Blocks.STONECUTTER.defaultBlockState(), 2);
+        var cutter = new net.minecraft.world.inventory.StonecutterMenu(2, p.getInventory(),
+            net.minecraft.world.inventory.ContainerLevelAccess.create(world, new BlockPos(12, 100, 12)));
+        p.containerMenu = cutter;
+        cutter.setCarried(new ItemStack(Items.STONE, 1));
+        cutter.clicked(0, 0, ContainerInput.PICKUP, p);
+        cutter.clickMenuButton(p, 0);
+        cutter.clicked(1, 0, ContainerInput.QUICK_MOVE, p);
+        dump(out, p, "stonecutter");
+        cutter.setCarried(new ItemStack(Items.STONE, 2));
+        cutter.clicked(0, 0, ContainerInput.PICKUP, p);
+        cutter.clickMenuButton(p, 0);
+        cutter.clicked(1, 0, ContainerInput.PICKUP, p);
+        dump(out, p, "stonecutter_click");
+        cutter.removed(p);
+        // Anvil rename.
+        p.getInventory().clearContent();
+        p.experienceLevel = 30;
+        world.setBlock(new BlockPos(12, 100, 13), Blocks.ANVIL.defaultBlockState(), 2);
+        var anvil = new net.minecraft.world.inventory.AnvilMenu(3, p.getInventory(),
+            net.minecraft.world.inventory.ContainerLevelAccess.create(world, new BlockPos(12, 100, 13)));
+        p.containerMenu = anvil;
+        anvil.setCarried(new ItemStack(Items.IRON_SWORD, 1));
+        anvil.clicked(0, 0, ContainerInput.PICKUP, p);
+        anvil.setItemName("Blade");
+        anvil.clicked(2, 0, ContainerInput.QUICK_MOVE, p);
+        dump(out, p, "anvil");
+        anvil.removed(p);
+        p.containerMenu = p.inventoryMenu;
+        // A zombie kills the player.
+        var zombie = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
+        zombie.setPos(12.5, 100, 8.5);
+        world.addFreshEntity(zombie);
+        p.hurtServer(world, world.damageSources().mobAttack(zombie), 3);
+        dump(out, p, "zombie_hit");
+        p.hurtServer(world, world.damageSources().mobAttack(zombie), 100);
+        dump(out, p, "zombie_kill");
+        var other = new Client(world, "Other");
+        other.reset(8.5, true);
+        other.player.hurtServer(world, world.damageSources().mobAttack(zombie), 3);
+        other.player.setInvulnerableTime(0);
+        other.player.hurtServer(world, world.damageSources().fall(), 100);
+        dump(out, other.player, "assisted_fall");
     }
 
     static void experience(PrintWriter out, ServerPlayer player, String action) {

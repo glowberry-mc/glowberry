@@ -158,32 +158,45 @@ impl<S: AsMut<[Known]>> MenuSync<S> {
         carried: &mut ItemStack,
         click: &ContainerClick,
         send: &mut impl FnMut(Bytes),
-    ) -> bool {
+    ) -> ClickResult {
+        let mut result = ClickResult::default();
         if click.container_id != self.container_id {
-            return false;
+            return result;
         }
         let slot = click.slot;
         let len = menu.len() as i16;
         if slot != -1 && slot != OUTSIDE && !(0..len).contains(&slot) {
-            return false;
+            return result;
         }
         let stale = click.state_id != self.state_id;
         let slot = usize::try_from(slot).ok();
         match click.input {
-            ContainerInput::QuickCraft => drag(menu, carried, &mut self.drag, slot, click.button),
+            ContainerInput::QuickCraft => drag(
+                menu,
+                &mut result,
+                carried,
+                &mut self.drag,
+                slot,
+                click.button,
+            ),
             // Any other click during a drag only cancels the drag.
             _ if self.drag.take().is_some() => {}
-            ContainerInput::Pickup => {
-                pickup(menu, carried, slot, click.slot == OUTSIDE, click.button)
-            }
+            ContainerInput::Pickup => pickup(
+                menu,
+                &mut result,
+                carried,
+                slot,
+                click.slot == OUTSIDE,
+                click.button,
+            ),
             ContainerInput::QuickMove => {
                 if let Some(slot) = slot {
-                    quick_move(menu, slot);
+                    quick_move(menu, &mut result, slot);
                 }
             }
-            ContainerInput::Swap => swap(menu, slot, click.button),
+            ContainerInput::Swap => swap(menu, &mut result, slot, click.button),
             ContainerInput::Clone => clone_full(menu, carried, slot),
-            ContainerInput::Throw => throw(menu, carried, slot, click.button),
+            ContainerInput::Throw => throw(menu, &mut result, carried, slot, click.button),
             ContainerInput::PickupAll => gather(menu, carried, slot, click.button),
         }
         let known = self.known.as_mut();
@@ -200,7 +213,31 @@ impl<S: AsMut<[Known]>> MenuSync<S> {
         } else {
             self.send_changes(menu, carried, send);
         }
-        true
+        result.handled = true;
+        result
+    }
+}
+
+/// A shift-click can take several stacks, all of the same item.
+#[derive(Debug, Default, PartialEq)]
+pub struct ClickResult {
+    pub handled: bool,
+    pub empty_craft: bool,
+    pub output: Option<(glowberry_data::ItemId, i32)>,
+    pub furnace: Option<glowberry_protocol::packets::block::BlockPos>,
+}
+
+impl ClickResult {
+    fn take(
+        &mut self,
+        menu: &mut (impl MenuSlots + ?Sized),
+        item: glowberry_data::ItemId,
+        count: i32,
+    ) {
+        let output = self.output.get_or_insert((item, 0));
+        debug_assert_eq!(output.0, item);
+        output.1 = output.1.saturating_add(count);
+        menu.on_take_result();
     }
 }
 
@@ -278,7 +315,7 @@ pub trait MenuSlots {
 
     /// Called after a crafting result stack is taken from the result slot.
     /// Consumes ingredients from the grid and updates the result slot.
-    fn on_take_result(&mut self, _item: glowberry_data::ItemId, _count: i32) {}
+    fn on_take_result(&mut self) {}
 
     /// Finalise a preview once the result has somewhere to go. A failed
     /// map allocation must leave the paper and original map untouched.
@@ -375,6 +412,7 @@ pub fn move_into<M: MenuSlots + ?Sized>(
 /// swap with the cursor.
 fn pickup<M: MenuSlots + ?Sized>(
     menu: &mut M,
+    result: &mut ClickResult,
     carried: &mut ItemStack,
     slot: Option<usize>,
     outside: bool,
@@ -414,7 +452,7 @@ fn pickup<M: MenuSlots + ?Sized>(
         };
         *carried = with_count(&target, carried.count() + target.count());
         menu.set(slot, ItemStack::EMPTY);
-        menu.on_take_result(target.item(), target.count());
+        result.take(menu, target.item(), target.count());
         return;
     }
 
@@ -457,7 +495,7 @@ fn pickup<M: MenuSlots + ?Sized>(
 /// Shift-click on `slot`. For a crafting result slot, repeats crafting while
 /// the same result is produced and at least one item fits, dropping any
 /// partial remainder on the final craft as vanilla does.
-fn quick_move<M: MenuSlots + ?Sized>(menu: &mut M, slot: usize) {
+fn quick_move<M: MenuSlots + ?Sized>(menu: &mut M, result: &mut ClickResult, slot: usize) {
     if menu.get(slot).is_empty() || !menu.can_take(slot) {
         return;
     }
@@ -484,7 +522,7 @@ fn quick_move<M: MenuSlots + ?Sized>(menu: &mut M, slot: usize) {
                 menu.throw(moving);
             }
             menu.set(slot, ItemStack::EMPTY);
-            menu.on_take_result(initial.item(), before);
+            result.take(menu, initial.item(), before);
         }
         return;
     }
@@ -493,7 +531,12 @@ fn quick_move<M: MenuSlots + ?Sized>(menu: &mut M, slot: usize) {
 
 /// Number key (0 to 8) or off-hand key (40) over a slot: swaps that slot with
 /// the player's hotbar slot or off hand.
-fn swap<M: MenuSlots + ?Sized>(menu: &mut M, slot: Option<usize>, button: i8) {
+fn swap<M: MenuSlots + ?Sized>(
+    menu: &mut M,
+    result: &mut ClickResult,
+    slot: Option<usize>,
+    button: i8,
+) {
     let Some(slot) = slot.filter(|&slot| menu.can_take(slot)) else {
         return;
     };
@@ -514,7 +557,7 @@ fn swap<M: MenuSlots + ?Sized>(menu: &mut M, slot: Option<usize>, button: i8) {
             let count = target.count();
             menu.set_swap(button, target);
             menu.set(slot, ItemStack::EMPTY);
-            menu.on_take_result(item, count);
+            result.take(menu, item, count);
         }
         return;
     }
@@ -557,6 +600,7 @@ fn clone_full<M: MenuSlots + ?Sized>(menu: &mut M, carried: &mut ItemStack, slot
 /// On a crafting result slot, crafts once and throws the whole result stack.
 fn throw<M: MenuSlots + ?Sized>(
     menu: &mut M,
+    result: &mut ClickResult,
     carried: &ItemStack,
     slot: Option<usize>,
     button: i8,
@@ -579,7 +623,7 @@ fn throw<M: MenuSlots + ?Sized>(
             return;
         };
         menu.set(slot, ItemStack::EMPTY);
-        menu.on_take_result(target.item(), target.count());
+        result.take(menu, target.item(), target.count());
         menu.throw(target);
         return;
     }
@@ -634,6 +678,7 @@ fn gather<M: MenuSlots + ?Sized>(
 /// or finish (2); the next two say how to spread.
 fn drag<M: MenuSlots + ?Sized>(
     menu: &mut M,
+    result: &mut ClickResult,
     carried: &mut ItemStack,
     state: &mut Option<Drag>,
     slot: Option<usize>,
@@ -677,13 +722,18 @@ fn drag<M: MenuSlots + ?Sized>(
         }
         (2, Some(_)) => {
             let Some(drag) = state.take() else { return };
-            finish_drag(menu, carried, drag);
+            finish_drag(menu, result, carried, drag);
         }
         _ => *state = None,
     }
 }
 
-fn finish_drag<M: MenuSlots + ?Sized>(menu: &mut M, carried: &mut ItemStack, drag: Drag) {
+fn finish_drag<M: MenuSlots + ?Sized>(
+    menu: &mut M,
+    result: &mut ClickResult,
+    carried: &mut ItemStack,
+    drag: Drag,
+) {
     match drag.slots[..] {
         [] => return,
         // A drag over one slot is a plain click on it (creative full drag
@@ -694,7 +744,7 @@ fn finish_drag<M: MenuSlots + ?Sized>(menu: &mut M, carried: &mut ItemStack, dra
                 Spread::One => 1,
                 Spread::Full => 2,
             };
-            return pickup(menu, carried, Some(slot), false, button);
+            return pickup(menu, result, carried, Some(slot), false, button);
         }
         _ => {}
     }
@@ -950,8 +1000,7 @@ impl MenuSlots for PlayerSlots {
         }
     }
 
-    fn on_take_result(&mut self, item: glowberry_data::ItemId, count: i32) {
-        self.book.record_output(item, count);
+    fn on_take_result(&mut self) {
         let mut remainders = Vec::new();
         crate::crafting::consume_grid(&mut self.slots[CRAFTING], &mut self.book, &mut |rem| {
             remainders.push(rem)
@@ -1303,7 +1352,7 @@ impl Inventory {
     }
 
     /// A click in the player's own inventory screen (container 0).
-    pub fn click(&mut self, click: &ContainerClick, send: &mut impl FnMut(Bytes)) -> bool {
+    pub fn click(&mut self, click: &ContainerClick, send: &mut impl FnMut(Bytes)) -> ClickResult {
         self.sync
             .click(&mut self.inner, &mut self.carried, click, send)
     }
@@ -1424,7 +1473,7 @@ mod tests {
             state_id: inventory.sync.state_id,
             ..click(ContainerInput::QuickMove, 0, 0, &[], &ItemStack::EMPTY)
         };
-        sent(|send| assert!(inventory.click(&quick, &mut |b| send(b))));
+        sent(|send| assert!(inventory.click(&quick, &mut |b| send(b)).handled));
         assert!(
             inventory.inner.slots[CRAFTING]
                 .iter()
@@ -1445,7 +1494,7 @@ mod tests {
         let carried = stack("stone", 3);
         let click = click(ContainerInput::Pickup, 9, 1, &[(9, &left)], &carried);
         // The client predicted the same result, so nothing needs correcting.
-        assert!(sent(|send| assert!(inventory.click(&click, &mut |b| send(b)))).is_empty());
+        assert!(sent(|send| assert!(inventory.click(&click, &mut |b| send(b)).handled)).is_empty());
         assert_eq!(look(&inventory.inner.slots[9]), look(&left));
         assert_eq!(look(&inventory.carried), look(&carried));
     }
@@ -1455,7 +1504,7 @@ mod tests {
         let mut inventory = joined();
         let mut stale = click(ContainerInput::Pickup, 9, 0, &[], &ItemStack::EMPTY);
         stale.state_id = 0;
-        let ids = sent(|send| assert!(inventory.click(&stale, &mut |b| send(b))));
+        let ids = sent(|send| assert!(inventory.click(&stale, &mut |b| send(b)).handled));
         assert_eq!(ids, [clientbound::CONTAINER_SET_CONTENT]);
     }
 
@@ -1472,7 +1521,7 @@ mod tests {
             &[(9, &stack("stone", 2))],
             &stack("stone", 3),
         );
-        let ids = sent(|send| assert!(inventory.click(&click, &mut |b| send(b))));
+        let ids = sent(|send| assert!(inventory.click(&click, &mut |b| send(b)).handled));
         assert_eq!(
             ids,
             [

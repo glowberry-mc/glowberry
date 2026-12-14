@@ -17,7 +17,8 @@ use glowberry_protocol::{
     packets::{
         block::BlockPos,
         inventory::{
-            ContainerClick, ContainerClose, ContainerSetContent, ContainerSetData, OpenScreen,
+            ContainerClick, ContainerClose, ContainerInput, ContainerSetContent, ContainerSetData,
+            OpenScreen,
         },
     },
 };
@@ -29,7 +30,7 @@ use crate::{
         furnace::{self, Furnace, FurnaceKind},
     },
     crafting,
-    inventory::{Inventory, Known, MAIN, MenuSlots, MenuSync, TakeMode, move_into},
+    inventory::{ClickResult, Inventory, Known, MAIN, MenuSlots, MenuSync, TakeMode, move_into},
     recipe_book::{Grid, Placed},
     world::{Maps, MenuBlock, World},
 };
@@ -591,48 +592,57 @@ impl OpenContainer {
         store: &mut impl BlockEntityStore,
         click: &ContainerClick,
         send: &mut impl FnMut(Bytes),
-    ) -> (bool, Option<BlockPos>) {
+    ) -> ClickResult {
         match &mut self.kind {
             // The lectern only accepts menu buttons. Slot clicks cannot take the book.
-            ContainerKind::Lectern { .. } => (false, None),
+            ContainerKind::Lectern { .. } => ClickResult::default(),
             ContainerKind::Workstation(station) => {
                 let mut view = workstation::View {
                     station,
                     inventory,
                     maps: store.maps(),
                 };
-                (
-                    self.sync.click(&mut view, &mut self.carried, click, send),
-                    None,
-                )
+                let mut result = self.sync.click(&mut view, &mut self.carried, click, send);
+                match station.kind {
+                    StationKind::Smithing | StationKind::Cartography | StationKind::Loom => {}
+                    StationKind::Stonecutter => {
+                        if click.input == ContainerInput::QuickMove {
+                            result.empty_craft = result.output.take().is_some();
+                        }
+                    }
+                    _ => result.output = None,
+                }
+                result
             }
             ContainerKind::Merchant(merchant) => {
                 let mut view = merchant::View {
                     merchant,
                     inventory,
                 };
-                (
-                    self.sync.click(&mut view, &mut self.carried, click, send),
-                    None,
-                )
+                let mut result = self.sync.click(&mut view, &mut self.carried, click, send);
+                // Both menus award the emptied stack after a quick move.
+                // Trading also counts the goods before the transfer.
+                result.empty_craft =
+                    result.output.is_some() && click.input == ContainerInput::QuickMove;
+                result
             }
             ContainerKind::Furnace { block, kind, .. } => {
                 let Some(furnace) = store
                     .furnace_mut(block.pos)
                     .filter(|furnace| furnace.kind == *kind)
                 else {
-                    return (false, None);
+                    return ClickResult::default();
                 };
                 let item = furnace.items[furnace::OUTPUT].item();
                 let before = furnace.items[furnace::OUTPUT].count();
                 let mut view = FurnaceView { furnace, inventory };
-                let handled = self.sync.click(&mut view, &mut self.carried, click, send);
+                let mut result = self.sync.click(&mut view, &mut self.carried, click, send);
                 let count = before - view.furnace.items[furnace::OUTPUT].count();
-                let taken = count > 0;
-                if taken {
-                    inventory.recipe_book_mut().record_output(item, count);
+                if count > 0 {
+                    result.output = Some((item, count));
+                    result.furnace = Some(block.pos);
                 }
-                (handled, taken.then_some(block.pos))
+                result
             }
             ContainerKind::CraftingTable { result, grid, .. } => {
                 let mut view = CraftingView {
@@ -641,10 +651,7 @@ impl OpenContainer {
                     grid,
                     inventory,
                 };
-                (
-                    self.sync.click(&mut view, &mut self.carried, click, send),
-                    None,
-                )
+                self.sync.click(&mut view, &mut self.carried, click, send)
             }
             ContainerKind::Storage {
                 kind,
@@ -659,10 +666,7 @@ impl OpenContainer {
                     store,
                     inventory,
                 };
-                (
-                    self.sync.click(&mut view, &mut self.carried, click, send),
-                    None,
-                )
+                self.sync.click(&mut view, &mut self.carried, click, send)
             }
         }
     }
@@ -1138,8 +1142,7 @@ impl MenuSlots for CraftingView<'_> {
         }
     }
 
-    fn on_take_result(&mut self, item: glowberry_data::ItemId, count: i32) {
-        self.inventory.recipe_book_mut().record_output(item, count);
+    fn on_take_result(&mut self) {
         let mut remainders = Vec::new();
         crafting::consume_grid(self.grid, self.inventory.recipe_book_mut(), &mut |rem| {
             remainders.push(rem)
@@ -1530,7 +1533,12 @@ mod tests {
         let take = make_click(7, menu.sync.state_id, ContainerInput::QuickMove, 2, 0);
         assert_eq!(
             menu.click(&mut inventory, &mut store, &take, &mut |_| {}),
-            (true, Some(pos))
+            ClickResult {
+                handled: true,
+                empty_craft: false,
+                furnace: Some(pos),
+                output: Some((stack("iron_ingot", 1).item(), 1))
+            }
         );
         assert_eq!(inventory.slot(44).count(), 64);
         assert_eq!(store.0.items[furnace::OUTPUT].count(), 1);
@@ -1540,7 +1548,10 @@ mod tests {
             let swap = make_click(7, menu.sync.state_id, ContainerInput::Swap, slot, 0);
             assert_eq!(
                 menu.click(&mut inventory, &mut store, &swap, &mut |_| {}),
-                (true, None)
+                ClickResult {
+                    handled: true,
+                    ..Default::default()
+                }
             );
         }
         assert_eq!(inventory.slot(36).count(), 64);
@@ -1567,14 +1578,11 @@ mod tests {
             *result = Some(crafting::evaluate_grid(3, 3, grid, inv.recipe_book()));
         }
         let click = make_click(1, table.sync.state_id, ContainerInput::QuickMove, 0, 0);
-        assert!(table.click(&mut inv, &mut store, &click, &mut |_| {}).0);
-
+        let result = table.click(&mut inv, &mut store, &click, &mut |_| {});
+        assert!(result.handled);
         assert_eq!(inv.slot(HOTBAR.end - 1).item().name(), "minecraft:stick");
         assert_eq!(inv.slot(HOTBAR.end - 1).count(), 8);
-        assert_eq!(
-            inv.recipe_book().output,
-            Some((stack("stick", 1).item(), 8))
-        );
+        assert_eq!(result.output, Some((stack("stick", 1).item(), 8)));
 
         table.close(&mut inv, false, &mut |_| {});
         assert_eq!(inv.slot(HOTBAR.start).item().name(), "minecraft:oak_planks");

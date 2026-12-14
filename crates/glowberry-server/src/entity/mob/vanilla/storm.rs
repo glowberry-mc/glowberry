@@ -88,6 +88,7 @@ pub(super) static SKELETON_HORSE: MobType = MobType {
     riding: &Riding {
         height: |_| 1.31875,
         saddle: Some(Saddle {
+            distance_stat: glowberry_data::custom_stat::HORSE_ONE_CM,
             sound: "minecraft:entity.horse.saddle",
             steering: Steering::Jump,
             exit: Exit::Side,
