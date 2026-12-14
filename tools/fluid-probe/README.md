@@ -60,3 +60,12 @@ work="$(mktemp -d)"
 tools/fluid-probe/run.sh "$work"
 GLOWBERRY_BOTTLE_TRACE="$work/bottles.txt" cargo test -p glowberry-server bottles_match_vanilla
 ```
+
+## Aquatic buckets
+
+The normal fluid recording includes `bucket_cod` on stone,
+`bucket_tropical` on an oak slab and `bucket_axolotl` in flowing water.
+An item name in these layouts tells the probe to empty that bucket.
+Each case compares block states and the order of pending fluid ticks for
+20 ticks. The [mob probe](../mob-probe/README.md#aquatic-mobs) checks the
+animal and its item components separately.

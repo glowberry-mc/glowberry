@@ -13,6 +13,7 @@ use crate::{
 };
 
 use super::ray;
+use crate::entity::mob::{Species, vanilla::aquatic};
 
 const NEUTRAL_SOUNDS: i32 = 6;
 const PLAYER_SOUNDS: i32 = 7;
@@ -22,9 +23,7 @@ enum Bucket {
     Empty,
     Water,
     Lava,
-    Fish,
-    Axolotl,
-    Tadpole,
+    Animal(Species),
 }
 
 impl Bucket {
@@ -33,13 +32,7 @@ impl Bucket {
             "minecraft:bucket" => Self::Empty,
             "minecraft:water_bucket" => Self::Water,
             "minecraft:lava_bucket" => Self::Lava,
-            "minecraft:cod_bucket"
-            | "minecraft:salmon_bucket"
-            | "minecraft:pufferfish_bucket"
-            | "minecraft:tropical_fish_bucket" => Self::Fish,
-            "minecraft:axolotl_bucket" => Self::Axolotl,
-            "minecraft:tadpole_bucket" => Self::Tadpole,
-            _ => return None,
+            _ => Self::Animal(Species::in_bucket(item)?),
         })
     }
 
@@ -55,9 +48,7 @@ impl Bucket {
         match self {
             Self::Water => "minecraft:item.bucket.empty",
             Self::Lava => "minecraft:item.bucket.empty_lava",
-            Self::Fish => "minecraft:item.bucket.empty_fish",
-            Self::Axolotl => "minecraft:item.bucket.empty_axolotl",
-            Self::Tadpole => "minecraft:item.bucket.empty_tadpole",
+            Self::Animal(kind) => kind.empty_sound(),
             Self::Empty => unreachable!(),
         }
     }
@@ -185,6 +176,7 @@ impl Game {
             self.apply_effects(effects);
             return;
         };
+        let mut release = None;
         let result = if bucket == Bucket::Empty {
             pick_up(&mut level, hit).map(|(item, sound)| {
                 bucket_sound(
@@ -198,6 +190,10 @@ impl Game {
             })
         } else {
             pour(&mut level, bucket, hit, face, player.sneaking).map(|pos| {
+                if let Bucket::Animal(_) = bucket {
+                    let held = player.inventory.slot(super::bows::hand_slot(player, hand));
+                    release = Some((pos, held.clone()));
+                }
                 let centre = [pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5);
                 let category = if matches!(bucket, Bucket::Water | Bucket::Lava) {
                     Sound::BLOCKS
@@ -219,7 +215,19 @@ impl Game {
         };
         let effects = level.effects;
         self.apply_effects(effects);
+        if let Some((pos, stack)) = release {
+            self.release_bucket(pos, &stack);
+        }
         self.finish_bucket(index, hand, result);
+    }
+
+    pub(super) fn release_bucket(&mut self, pos: BlockPos, stack: &ItemStack) {
+        let registry = self.world.mob_registry();
+        if let Some(mut mob) = aquatic::release(stack, pos, registry, &mut self.rng) {
+            mob.id = self.next_entity_id;
+            self.next_entity_id += 1;
+            self.entities.add_mob(mob, registry);
+        }
     }
 
     pub(super) fn finish_bucket(&mut self, index: usize, hand: Hand, result: ItemStack) {
@@ -368,39 +376,7 @@ fn pour(
     if source == blocks::WATER && !sneaking && level.block(hit).get(WATERLOGGED).is_some() {
         pos = hit;
     }
-    let old = level.block(pos);
-    if old == blocks::VOID_AIR {
-        return None;
-    }
-    let wet = (source == blocks::WATER)
-        .then(|| old.with(WATERLOGGED, true))
-        .flatten();
-    let next = match wet {
-        Some(wet) => wet,
-        None if old.data().is_air()
-            || old.data().is_replaceable()
-            || !level.rules.counts_as_solid(old) =>
-        {
-            source
-        }
-        None => return None,
-    };
-    if old == next {
-        return Some(pos);
-    }
-    if next == source && !old.data().is_air() && old.data().fluid.is_empty() {
-        level.effects.push(Effect::Drops { pos, state: old });
-        if !level.rules.is_fire(old) {
-            level.level_event(None, LevelEvent::DESTROY_BLOCK, pos, i32::from(old.id()));
-        }
-        level.set_block(pos, blocks::AIR, flags::DEFAULT);
-    }
-    if wet.is_some() {
-        block::interactions::waterlog(level, pos, next);
-        Some(pos)
-    } else {
-        level.set_block(pos, next, flags::DEFAULT).then_some(pos)
-    }
+    block::interactions::pour_at(level, pos, source)
 }
 
 #[cfg(test)]
@@ -593,11 +569,42 @@ mod tests {
         assert_eq!(level.block(slab), blocks::OAK_SLAB);
 
         assert_eq!(
-            pour(&mut level, Bucket::Axolotl, slab, Direction::West, true),
+            pour(
+                &mut level,
+                Bucket::Animal(Species::Axolotl),
+                slab,
+                Direction::West,
+                true
+            ),
             Some(side)
         );
         assert_eq!(level.block(side), blocks::WATER);
         assert_eq!(level.block(slab), blocks::OAK_SLAB);
+    }
+
+    #[test]
+    fn a_blocked_fish_bucket_keeps_its_contents() {
+        let floor = BlockPos::new(1, 0, 0);
+        let above = BlockPos::new(1, 1, 0);
+        let rules = Rules::vanilla();
+        let mut changes = Changes::default();
+        let mut world = Scratch(HashMap::from([
+            (floor, blocks::STONE),
+            (above, blocks::GLASS),
+        ]));
+        let mut level = BlockWorld::new(&mut world, &rules, &mut changes);
+        assert_eq!(
+            pour(
+                &mut level,
+                Bucket::Animal(Species::Cod),
+                floor,
+                Direction::Up,
+                false
+            ),
+            None
+        );
+        assert_eq!(level.block(above), blocks::GLASS);
+        assert!(level.effects.is_empty());
     }
 
     #[test]

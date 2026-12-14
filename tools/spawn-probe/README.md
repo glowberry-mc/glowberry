@@ -185,3 +185,20 @@ work="$(mktemp -d)"
 tools/spawn-probe/run.sh cart "$work"
 GLOWBERRY_SPAWNER_CART_TRACE="$work/spawner-cart.txt" cargo test -p glowberry-server --lib spawner_cart_matches_vanilla
 ```
+
+## Aquatic mobs
+
+`water-spawns` records each biome's weighted packs, category limits,
+despawn ranges and maximum cluster sizes. The probe checks placement
+against water, seagrass, clay, air and stone in an ocean and in lush caves.
+Each row counts successful rolls over 128 seeds. The column runs from two
+blocks below the feet to one above. Light and elevation vary independently.
+Groups of four over 256 seeds give salmon sizes, baby counts and the
+frequency of tropical fish sharing the first fish's colours.
+
+```sh
+work="$(mktemp -d)"
+tools/spawn-probe/run.sh water-spawns > "$work/water.txt"
+GLOWBERRY_WATER_SPAWNS="$work/water.txt" \
+  cargo test -p glowberry-server --lib aquatic_packs_and_placements_match_vanilla
+```

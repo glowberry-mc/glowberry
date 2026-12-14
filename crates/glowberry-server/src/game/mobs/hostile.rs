@@ -29,6 +29,12 @@ impl Game {
         }
         let rules = if let Some(hostile) = &mob.ty.hostile {
             &hostile.despawn
+        } else if let Some(kind) = mob.ty.hooks.swimmer {
+            &Despawn {
+                in_peaceful: false,
+                near: 32.0,
+                far: kind.range(),
+            }
         } else if mob
             .ty
             .riding

@@ -7,6 +7,20 @@ mod records;
 use super::{Component, ComponentType, ComponentValue as Value, ItemStack, registry_entries};
 use crate::nbt::{Compound, Tag};
 
+pub(super) const SALMON_SIZES: &[&str] = &["small", "medium", "large"];
+pub(super) const AXOLOTL_VARIANTS: &[&str] = &["lucy", "wild", "gold", "cyan", "blue"];
+pub(super) const FISH_PATTERNS: [[&str; 6]; 2] = [
+    ["kob", "sunstreak", "snooper", "dasher", "brinely", "spotty"],
+    [
+        "flopper",
+        "stripey",
+        "glitter",
+        "blockfish",
+        "betty",
+        "clayfish",
+    ],
+];
+
 pub(super) const DYE_COLOURS: &[&str] = &[
     "white",
     "orange",

@@ -794,3 +794,145 @@ fn natural_distribution_sample() {
     }
     game.world.shutdown();
 }
+
+#[test]
+fn aquatic_packs_and_placements_match_vanilla() {
+    use glowberry_data::{EntityTypeId, SyncedRegistry};
+    let Some(path) = std::env::var_os("GLOWBERRY_WATER_SPAWNS") else {
+        return;
+    };
+    let mobs = crate::entity::mob::MobRegistry::vanilla();
+    let biomes = SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
+    let category = |name: &str| match name {
+        "WATER_CREATURE" => Category::WaterCreature,
+        "WATER_AMBIENT" => Category::WaterAmbient,
+        "UNDERGROUND_WATER_CREATURE" => Category::UndergroundWaterCreature,
+        "AXOLOTLS" => Category::Axolotls,
+        "CREATURE" => Category::Creature,
+        _ => panic!("unknown category {name}"),
+    };
+    let mut packs = 0;
+    let mut rules = 0;
+    let mut types = 0;
+    let mut sizes = [[0_i32; 3]; 2];
+    let mut baby = [[0_i32; 2]; 2];
+    let mut matching = [0_i32; 2];
+    let mut group = aquatic::Group::default();
+    let mut last = (String::new(), 0);
+    for line in std::fs::read_to_string(path).unwrap().lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        if fields[0] == "pack" {
+            let biome = biomes.id_of(fields[1]).unwrap() as u16;
+            let list = spawns::natural(biome, category(fields[2]));
+            assert!(
+                list.entries
+                    .iter()
+                    .any(|entry| entry.entity.name() == fields[3]
+                        && [entry.weight, entry.min, entry.max]
+                            == std::array::from_fn(|i| fields[i + 4].parse::<u8>().unwrap())),
+                "{line}"
+            );
+            packs += 1;
+            continue;
+        }
+        let id = EntityTypeId::from_name(fields[1]).unwrap();
+        let ty = mobs.get(id).unwrap();
+        let Some(NaturalSpawn::Water(species)) = ty.natural_spawn() else {
+            assert_eq!(id.name(), "minecraft:tadpole");
+            continue;
+        };
+        match fields[0] {
+            "type" => {
+                let cat = category(fields[2]);
+                assert_eq!(spawns::category(id), Some(cat));
+                assert_eq!(cat.cap(), fields[3].parse::<u32>().unwrap());
+                assert_eq!(species.range(), fields[4].parse::<f64>().unwrap());
+                assert_eq!(species.cluster(), fields[5].parse::<u8>().unwrap());
+                types += 1;
+            }
+            "rule" => {
+                let column = fields[4].as_bytes();
+                let blocks = [1, 2, 3].map(|i| match column[i] {
+                    b'w' => block::WATER,
+                    b'c' => block::CLAY,
+                    b'p' => block::SEAGRASS,
+                    b's' => block::STONE,
+                    b'a' => block::AIR,
+                    _ => panic!("{line}"),
+                });
+                let allowed = water_spawn(
+                    species,
+                    fields[2].parse::<i32>().unwrap() - 63,
+                    blocks,
+                    || fields[3].parse().unwrap(),
+                    || biomes.id_of(fields[6]).unwrap() as u16,
+                );
+                assert_eq!(if allowed { "128" } else { "0" }, fields[5], "{line}");
+                rules += 1;
+            }
+            "group" => {
+                let index = fields[3].parse::<u8>().unwrap();
+                let seed = fields[2].parse::<i64>().unwrap() * 7919 + i64::from(index) * 17;
+                if index == 0 {
+                    group = aquatic::Group::default();
+                }
+                let mut rng = FeatureRandom::new(seed);
+                let mut mob = Mob::new(ty, 1, [0.; 3]);
+                mob.id = i32::from(index) + 1;
+                mob.set_generated(0, if species.squid() { index } else { 0 }, &mut rng);
+                group.join(&mut mob, index, &mut rng);
+                let small = fields[4] == "true";
+                match species {
+                    Species::Salmon => {
+                        sizes[0][match fields[5] {
+                            "0.35" => 0,
+                            "0.7" => 1,
+                            "1.05" => 2,
+                            _ => panic!("{line}"),
+                        }] += 1;
+                        sizes[1][usize::from(mob.state[1])] += 1;
+                    }
+                    Species::Axolotl => {
+                        assert_eq!(mob.age < 0, small);
+                        assert!(mob.variant < 4);
+                    }
+                    Species::Squid | Species::Glow => {
+                        baby[0][usize::from(species == Species::Glow)] += i32::from(small);
+                        baby[1][usize::from(species == Species::Glow)] += i32::from(mob.age < 0);
+                    }
+                    Species::Tropical => {
+                        if index == 0 {
+                            last = (fields[6].to_owned(), aquatic::pattern(&mob));
+                        } else {
+                            matching[0] += i32::from(fields[6] == last.0);
+                            matching[1] += i32::from(aquatic::pattern(&mob) == last.1);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => panic!("{line}"),
+        }
+    }
+    let total: usize = (0..biomes.entries.len())
+        .flat_map(|id| {
+            [
+                Category::WaterAmbient,
+                Category::WaterCreature,
+                Category::UndergroundWaterCreature,
+                Category::Axolotls,
+            ]
+            .map(|cat| spawns::natural(id as u16, cat).entries.len())
+        })
+        .sum();
+    assert_eq!(packs, total);
+    assert_eq!(types, 7);
+    assert!(rules > 7_000 && sizes[0].iter().sum::<i32>() == 1024);
+    for i in 0..3 {
+        assert!((sizes[0][i] - sizes[1][i]).abs() < 85, "{sizes:?}");
+    }
+    for i in 0..2 {
+        assert!((baby[0][i] - baby[1][i]).abs() < 40, "{baby:?}");
+    }
+    assert!((matching[0] - matching[1]).abs() < 90, "{matching:?}");
+}

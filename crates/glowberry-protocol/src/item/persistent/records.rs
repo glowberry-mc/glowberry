@@ -64,7 +64,7 @@ pub(super) fn record_component(name: &str, value: &Value) -> Option<Persistent> 
         | "shulker/color"
         | "cushion/color" => dye(value),
         "fox/variant" => enum_value(value, &["red", "snow"]),
-        "salmon/size" => enum_value(value, &["small", "medium", "large"]),
+        "salmon/size" => enum_value(value, super::SALMON_SIZES),
         "parrot/variant" => {
             enum_value(value, &["red_blue", "blue", "green", "yellow_blue", "gray"])
         }
@@ -90,7 +90,7 @@ pub(super) fn record_component(name: &str, value: &Value) -> Option<Persistent> 
             ],
         ),
         "llama/variant" => enum_value(value, &["creamy", "white", "brown", "gray"]),
-        "axolotl/variant" => enum_value(value, &["lucy", "wild", "gold", "cyan", "blue"]),
+        "axolotl/variant" => enum_value(value, super::AXOLOTL_VARIANTS),
         "villager/variant" => registry_value(value, "minecraft:villager_type"),
         "wolf/variant" => registry_value(value, "minecraft:wolf_variant"),
         "wolf/sound_variant" => registry_value(value, "minecraft:wolf_sound_variant"),
@@ -505,19 +505,8 @@ fn tropical_fish(value: &Value) -> Option<Persistent> {
     let Value::VarInt(id) = value else {
         return None;
     };
-    let names = match id & 255 {
-        0 => ["kob", "sunstreak", "snooper", "dasher", "brinely", "spotty"],
-        1 => [
-            "flopper",
-            "stripey",
-            "glitter",
-            "blockfish",
-            "betty",
-            "clayfish",
-        ],
-        _ => return None,
-    };
-    enumeration(id >> 8, &names)
+    let names = super::FISH_PATTERNS.get((id & 255) as usize)?;
+    enumeration(id >> 8, names)
 }
 
 fn registry_value(value: &Value, name: &str) -> Option<Persistent> {

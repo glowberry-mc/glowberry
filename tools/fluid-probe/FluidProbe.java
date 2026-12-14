@@ -22,7 +22,7 @@ import net.minecraft.world.ticks.ScheduledTick;
 
 /** Drives vanilla's game-test world manually, without opening a network socket. */
 public final class FluidProbe {
-    record Edit(int tick, BlockPos min, BlockPos max, BlockState state) {}
+    record Edit(int tick, BlockPos min, BlockPos max, BlockState state, String bucket) {}
     record Layout(String name, int y, int ticks, int bottom, int top, boolean sources, List<Edit> edits) {}
 
     public static void main(String[] args) {
@@ -89,7 +89,8 @@ public final class FluidProbe {
                     for (Edit edit : layout.edits()) {
                         if (edit.tick() == tick) {
                             for (BlockPos pos : BlockPos.betweenClosed(edit.min(), edit.max())) {
-                                world.setBlock(pos, edit.state(), Block.UPDATE_ALL);
+                                if (edit.bucket() != null) pour(world, pos, edit.bucket());
+                                else world.setBlock(pos, edit.state(), Block.UPDATE_ALL);
                             }
                         }
                     }
@@ -107,7 +108,7 @@ public final class FluidProbe {
                             }
                         }
                     }
-                    if (layout.name().startsWith("sponge_")) {
+                    if (layout.name().startsWith("sponge_") || layout.name().startsWith("bucket_")) {
                         var pending = (LevelChunkTicks<?>) world.getChunk(0, 0).getFluidTicks();
                         for (var entry : pending.getAll().sorted(Comparator.comparingLong(ScheduledTick::subTickOrder)).toList()) {
                             var pos = entry.pos();
@@ -125,6 +126,20 @@ public final class FluidProbe {
         }
         bottles(world, Path.of(args[1]).resolveSibling("bottles.txt"));
         server.close();
+    }
+
+    static void pour(ServerLevel world, BlockPos at, String bucket) {
+        var player = new net.minecraft.world.entity.player.Player(world,
+                new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "Swimmer")) {
+            @Override public GameType gameMode() { return GameType.SURVIVAL; }
+        };
+        player.setPos(at.getX() + 0.5, at.getY() + 1, at.getZ() + 0.5);
+        player.setXRot(90);
+        var hand = net.minecraft.world.InteractionHand.MAIN_HAND;
+        var item = BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.parse(bucket));
+        var stack = new net.minecraft.world.item.ItemStack(item);
+        player.setItemInHand(hand, stack);
+        if (!stack.use(world, player, hand).consumesAction()) throw new IllegalStateException(bucket);
     }
 
     static void bottles(ServerLevel world, Path path) throws Exception {
@@ -193,8 +208,10 @@ public final class FluidProbe {
             }
             var min = position(fields, 1, layout.y());
             var max = fields.length == 8 ? position(fields, 4, layout.y()) : min;
-            var state = BlockStateParser.parseForBlock(BuiltInRegistries.BLOCK, fields[fields.length - 1], false).blockState();
-            layout.edits().add(new Edit(number(fields, 0), min, max, state));
+            String name = fields[fields.length - 1];
+            boolean bucket = name.endsWith("_bucket");
+            var state = bucket ? null : BlockStateParser.parseForBlock(BuiltInRegistries.BLOCK, name, false).blockState();
+            layout.edits().add(new Edit(number(fields, 0), min, max, state, bucket ? name : null));
         }
         return layouts;
     }

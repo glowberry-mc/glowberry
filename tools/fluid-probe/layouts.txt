@@ -170,3 +170,17 @@ case sponge_plants 166 18 -1 2 true
 1 8 0 7 sponge
 3 3 0 6 sponge
 6 3 0 7 water
+
+case bucket_cod 26 20 -1 1 true
+0 0 -1 0 15 -1 15 stone
+0 7 0 7 cod_bucket
+
+case bucket_tropical 46 20 -1 1 true
+0 0 -1 0 15 -1 15 stone
+0 7 0 7 oak_slab
+0 7 0 7 tropical_fish_bucket
+
+case bucket_axolotl 66 20 -1 1 true
+0 0 -1 0 15 -1 15 stone
+0 7 0 7 water[level=3]
+0 7 0 7 axolotl_bucket

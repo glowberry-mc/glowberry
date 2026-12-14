@@ -1,5 +1,6 @@
 //! Entity ticking, mob interactions and client tracking on the game thread.
 
+mod aquatic;
 mod breeding;
 pub(super) mod nether;
 use crate::enchantments::{self as enchanting, Context as EnchantContext};
@@ -38,8 +39,9 @@ use crate::{
         LARGE_FIREBALLS, ORBS, Slot, TNT, WIND_CHARGES, falling_block,
         item::BLOCK_DROP_DELAY,
         mob::{
-            AttackGoal, FlightGoal, Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Target,
-            vanilla::{copper::Golem, cube as cubes, storm, strider},
+            AttackGoal, FlightGoal, Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Species,
+            Target,
+            vanilla::{aquatic as water, copper::Golem, cube as cubes, storm, strider},
         },
         physics, projectile,
         riding::Vehicle,
@@ -340,7 +342,14 @@ impl Game {
             } else {
                 None
             }
-        } else if !mob.no_ai && mob.health > 0.0 {
+        } else if !mob.no_ai
+            && mob.health > 0.0
+            && mob
+                .ty
+                .hooks
+                .swimmer
+                .is_none_or(|kind| kind == Species::Axolotl)
+        {
             find_target(mob, &self.players)
         } else {
             None
@@ -359,6 +368,12 @@ impl Game {
             self.golem_goal(slot)
         } else if self.entities.mob(slot).villager().is_some() {
             self.villager_goal(slot)
+        } else {
+            target
+        };
+        let swimmer = self.entities.mob(slot).ty.hooks.swimmer;
+        let target = if let Some(kind) = swimmer {
+            self.swimmer_goal(slot, kind, target)
         } else {
             target
         };
@@ -381,7 +396,11 @@ impl Game {
             .or(target);
         let drive = self.drive(slot);
         let mob = self.entities.mob_mut(slot);
-        let step = if flight.is_some() || mob.vehicle != 0 || drive.is_some() {
+        let step = if flight.is_some()
+            || mob.vehicle != 0
+            || drive.is_some()
+            || water::playing_dead(mob)
+        {
             None
         } else {
             mob.navigate(
@@ -414,6 +433,7 @@ impl Game {
                 Hazard::Fall => "minecraft:fall",
                 Hazard::Stalagmite => "minecraft:stalagmite",
                 Hazard::Drown => "minecraft:drown",
+                Hazard::DryOut => "minecraft:dry_out",
                 Hazard::Fire => "minecraft:on_fire",
                 Hazard::Lava => "minecraft:lava",
                 Hazard::Void => "minecraft:out_of_world",
@@ -428,6 +448,12 @@ impl Game {
         }
         if self.entities.mob(slot).type_id.name() == crate::entity::mob::vanilla::frostbite::NAME {
             self.frostbite_pickup(slot);
+        }
+        if result.flop {
+            self.flop(slot);
+        }
+        if swimmer == Some(Species::Puffer) {
+            self.sting_contacts(slot);
         }
         self.tick_mob_contact(slot, before);
         self.bubble_particles(result.bubble_surfaces);
@@ -730,6 +756,9 @@ impl Game {
                 1.0,
             );
         }
+        if self.entities.mob(slot).ty.hooks.swimmer.is_some() {
+            self.hurt_swimmer(slot, amount, attack.cause.map(|(_, at)| at));
+        }
         if hurt.killed {
             let mob = self.entities.mob_mut(slot);
             if mob
@@ -812,6 +841,17 @@ impl Game {
             Hand::Main => player.inventory.main_hand(),
             Hand::Off => player.inventory.off_hand(),
         };
+        if tool.item().name() == "minecraft:water_bucket"
+            && let Some(stack) = water::catch(self.entities.mob(slot))
+        {
+            let mob = self.entities.mob(slot);
+            let kind = mob.ty.hooks.swimmer.unwrap();
+            self.entity_sound(kind.fill_sound(), mob.pos, 1.0, 1.0);
+            let gone = self.entities.remove_where(|_, other| other == slot);
+            self.untrack_entities(&gone);
+            self.finish_bucket(index, hand, stack);
+            return;
+        }
         let mob = self.entities.mob_mut(slot);
         let Some(interaction) = mob
             .ty
@@ -1084,6 +1124,10 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
     let name = if full { custom_name(mob) } else { None };
     let particles = mob.effects.particles();
     let ageable = mob.ty.hostile.is_none() && mob.data::<Golem>().is_none();
+    let glowing = mob
+        .extra
+        .as_ref()
+        .is_some_and(|v| v.bool("Glowing") == Some(true));
     let mut values = Metadata::new();
     if (full || mob.sync.boost_changed())
         && let Some(duration) = super::riding::boost_duration(mob)
@@ -1131,7 +1175,7 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
                 EntityData::Bool(mob.flags.no_gravity()),
             ),
         ]);
-        if ageable {
+        if ageable && !mob.ty.hooks.swimmer.is_some_and(Species::fish) {
             values.push((
                 play::MOB_AGE_LOCKED,
                 EntityData::Bool(mob.flags.age_locked()),
@@ -1154,7 +1198,9 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
     values.extend([
         (
             play::ENTITY_SHARED_FLAGS,
-            EntityData::Byte(u8::from(mob.fire > 0) | mob.effects.shared_flags()),
+            EntityData::Byte(
+                u8::from(mob.fire > 0) | mob.effects.shared_flags() | (u8::from(glowing) << 6),
+            ),
         ),
         (
             play::ENTITY_AIR_SUPPLY,
@@ -1162,7 +1208,13 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
         ),
         (play::LIVING_HEALTH, EntityData::Float(mob.health)),
     ]);
-    if ageable {
+    if ageable
+        && !mob
+            .ty
+            .hooks
+            .swimmer
+            .is_some_and(|s| s.fish() || s == Species::Tadpole)
+    {
         values.push((play::MOB_BABY, EntityData::Bool(mob.age < 0)));
     }
     if mob

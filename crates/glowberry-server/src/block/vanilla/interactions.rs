@@ -357,3 +357,49 @@ pub(super) fn harvest(
             stack,
         }));
 }
+
+/// Players and dispensers both finish placing the fluid before releasing a mob.
+pub(crate) fn pour_at(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    source: BlockState,
+) -> Option<BlockPos> {
+    let old = level.block(pos);
+    if old == block::VOID_AIR {
+        return None;
+    }
+    let wet = (source == block::WATER)
+        .then(|| old.with(WATERLOGGED, true))
+        .flatten();
+    let next = match wet {
+        Some(wet) => wet,
+        None if old.data().is_air()
+            || old.data().is_replaceable()
+            || !level.rules.counts_as_solid(old) =>
+        {
+            source
+        }
+        None => return None,
+    };
+    if old == next {
+        return Some(pos);
+    }
+    if next == source && !old.data().is_air() && old.data().fluid.is_empty() {
+        level.effects.push(Effect::Drops { pos, state: old });
+        if !level.rules.is_fire(old) {
+            level.level_event(
+                None,
+                glowberry_protocol::packets::block::LevelEvent::DESTROY_BLOCK,
+                pos,
+                i32::from(old.id()),
+            );
+        }
+        level.set_block(pos, block::AIR, flags::DEFAULT);
+    }
+    if wet.is_some() {
+        waterlog(level, pos, next);
+        Some(pos)
+    } else {
+        level.set_block(pos, next, flags::DEFAULT).then_some(pos)
+    }
+}

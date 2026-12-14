@@ -4,6 +4,7 @@ pub mod hostile;
 pub mod navigation;
 pub(crate) mod vanilla;
 pub mod villager;
+pub use vanilla::aquatic::Species;
 pub(crate) use vanilla::nether;
 
 use std::{any::Any, sync::Arc};
@@ -180,6 +181,7 @@ pub enum NaturalSpawn {
     Ghast,
     /// A creature that starts inside an open lava column.
     LavaCreature,
+    Water(Species),
     /// Piglins and hoglins ignore light and avoid spawning on nether wart blocks.
     NetherMonster {
         baby_group_chance: f32,
@@ -292,6 +294,8 @@ pub struct MobHooks {
     pub water_sensitive: bool,
     /// Flies without gravity, with the same drag along all three axes.
     pub flight: Option<FlightGoal>,
+    /// Aquatic breathing, movement and interaction rules for this type.
+    pub swimmer: Option<Species>,
     pub lava_walker: bool,
     /// Replaces the ordinary melee or ranged goal.
     pub attack: Option<AttackGoal>,
@@ -389,6 +393,7 @@ impl MobHooks {
         fire_immune: false,
         water_sensitive: false,
         flight: None,
+        swimmer: None,
         lava_walker: false,
         attack: None,
         drops: None,
@@ -730,6 +735,7 @@ pub enum Hazard {
     Fall,
     Stalagmite,
     Drown,
+    DryOut,
     Fire,
     Lava,
     Void,
@@ -747,6 +753,7 @@ pub struct MobTick {
     pub drop: Option<PendingDrop>,
     pub ambient: bool,
     pub step: bool,
+    pub flop: bool,
     pub landing: Option<crate::vitals::Landing>,
     pub growth_particle: bool,
     pub bubble_surfaces: BubbleSurfaces,
@@ -778,7 +785,7 @@ impl Mob {
             spawn_protection: 0,
             hurt_ticks: 0,
             death_ticks: 0,
-            air: 300,
+            air: ty.definition.hooks.swimmer.map_or(300, Species::air),
             on_ground: false,
             no_ai: false,
             vehicle: 0,
@@ -1212,7 +1219,23 @@ impl Mob {
         }
         let before_air = self.air;
         let eye = [x, y + eye_height, z];
-        if wet
+        let swimmer = self.ty.hooks.swimmer;
+        if let Some(kind) = swimmer {
+            if wet || (kind == Species::Axolotl && terrain.rains_at(block_at(self.pos))) {
+                self.air = kind.air();
+            } else if self.health > 0.0 && !(kind == Species::Axolotl && self.no_ai) {
+                self.air = self.air.saturating_sub(1);
+                if self.air <= -20 {
+                    self.air = 0;
+                    let hazard = if kind == Species::Axolotl {
+                        Hazard::DryOut
+                    } else {
+                        Hazard::Drown
+                    };
+                    result.damage = Some((hazard, 2.0));
+                }
+            }
+        } else if wet
             && !self.effects.breathes_underwater()
             && !self
                 .ty
@@ -1250,7 +1273,9 @@ impl Mob {
         });
         // Bees clear horizontal drift before steering so the smallest
         // corrections towards a flower survive until the move.
-        if fluid.is_none() && self.ty.hooks.flight != Some(FlightGoal::Pollinate) {
+        if (fluid.is_none() || swimmer.is_some())
+            && self.ty.hooks.flight != Some(FlightGoal::Pollinate)
+        {
             // This also clears the small vertical pull of a nearly level lead.
             for speed in &mut self.vel {
                 if speed.abs() < 0.003 {
@@ -1271,7 +1296,11 @@ impl Mob {
             self.vel[0] += f64::from(scale) * (sideways * cos - forward * sin);
             self.vel[2] += f64::from(scale) * (sideways * sin + forward * cos);
         } else if self.ty.hooks.flight.is_none() && !self.no_ai && self.health > 0.0 {
-            self.steer(target, step, eye_height, wet, ground_friction, rng);
+            if let Some(kind) = swimmer {
+                result.flop = kind.steer(self, step, wet, rng);
+            } else {
+                self.steer(target, step, eye_height, wet, ground_friction, rng);
+            }
         }
         let levitation = self.effects.level("minecraft:levitation");
         let slow_falling = self.effects.level("minecraft:slow_falling") > 0 && self.vel[1] <= 0.0;
@@ -1362,7 +1391,13 @@ impl Mob {
         if self.pos[1] < f64::from(MIN_Y - 64) {
             result.damage = Some((Hazard::Void, f32::MAX));
         }
-        let friction = if let Some(TravelFluid::Lava { shallow }) = fluid {
+        let friction = if wet
+            && !self.no_ai
+            && let Some(kind) = swimmer
+        {
+            kind.drift(self, rng);
+            1.0
+        } else if let Some(TravelFluid::Lava { shallow }) = fluid {
             // Lava slows the kick before gravity. Near the surface larger
             // cubes retain more of their vertical speed.
             self.vel[1] *= if shallow { 0.8 } else { 0.5 };
@@ -1377,6 +1412,8 @@ impl Mob {
         } else {
             let friction = if wet {
                 0.8
+            } else if result.flop {
+                0.91
             } else {
                 f64::from(ground_friction.unwrap_or(1.0) * 0.91_f32)
             };
@@ -1467,6 +1504,7 @@ impl Mob {
     pub fn advance_life(&mut self, rng: &mut Rng, result: &mut MobTick) {
         if self.health > 0.0 {
             if (self.ty.hostile.is_none() || self.ty.breeding.is_some())
+                && self.ty.hooks.swimmer != Some(Species::Tadpole)
                 && (self.can_grow() || self.age > 0)
             {
                 self.set_age(self.age - self.age.signum());

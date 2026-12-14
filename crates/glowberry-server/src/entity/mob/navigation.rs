@@ -697,7 +697,9 @@ impl Mob {
             false
         } else {
             goal != Intent::Stroll
-                || rng.below(if self.ty.hooks.flight.is_some() {
+                || rng.below(if self.ty.hooks.swimmer.is_some() {
+                    4
+                } else if self.ty.hooks.flight.is_some() {
                     10
                 } else {
                     60

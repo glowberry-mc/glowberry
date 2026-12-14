@@ -53,6 +53,7 @@ pub enum Dispense {
     Drop(ItemStack),
     /// A rail in front or one block below the mouth of the dispenser.
     Cart(BlockPos, ItemStack),
+    Release(BlockPos, ItemStack),
     /// Shot as the projectile the item is.
     Shoot(ItemStack),
 }
@@ -106,14 +107,37 @@ fn fire(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
             name,
             "minecraft:arrow" | "minecraft:tipped_arrow" | "minecraft:fire_charge"
         ) || kind.is_some_and(|t| t != Thrown::Pearl));
-    let launch = if shoot {
+    let launch = if !dropper
+        && let Some(kind) = crate::entity::mob::Species::in_bucket(one.item())
+        && super::super::interactions::pour_at(level, front, glowberry_data::block::WATER).is_some()
+    {
+        let empty = crate::loot::farm_stack("bucket", 1);
+        let world = level.world_mut().unwrap();
+        let container = Container::at(world, rules, pos).expect("dispenser inventory");
+        if stack.count() == 1 {
+            container.set(world, slot, empty);
+        } else if container.insert(world, facing, &empty, None) == 0 {
+            level.effects.push(Effect::Dispense {
+                pos,
+                facing,
+                item: Dispense::Drop(empty),
+            });
+        }
+        level.play_sound(None, front, kind.empty_sound(), 1.0, 1.0);
+        level.effects.push(Effect::Dispense {
+            pos,
+            facing,
+            item: Dispense::Release(front, one),
+        });
+        None
+    } else if shoot {
         let (sound, volume, pitch) = if name == "minecraft:fire_charge" {
             ("minecraft:item.firecharge.use", 1.0, 1.0)
         } else if kind == Some(Thrown::Wind) {
             (
                 "minecraft:entity.wind_charge.throw",
                 0.5,
-                0.4 / (world.rng.next_f32() * 0.4 + 0.8),
+                0.4 / (level.world_mut().unwrap().rng.next_f32() * 0.4 + 0.8),
             )
         } else {
             ("minecraft:block.dispenser.launch", 1.0, 1.2)

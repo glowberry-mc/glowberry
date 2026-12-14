@@ -12,7 +12,10 @@ use glowberry_data::{ItemId, StaticRegistry, SyncedRegistry};
 use super::{
     BlockStateProperty, Component, ComponentPatch, ComponentType, ComponentValue, CompoundData,
     Enchantment, EntityData, ItemStack,
-    persistent::{EQUIPMENT_SLOTS, USE_ANIMATIONS, component_value, transient},
+    persistent::{
+        AXOLOTL_VARIANTS, EQUIPMENT_SLOTS, FISH_PATTERNS, SALMON_SIZES, USE_ANIMATIONS,
+        component_value, transient,
+    },
     registry_entries,
 };
 use crate::{
@@ -272,8 +275,22 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
         "provides_banner_patterns" => {
             Component::Other(registry_selection(tag, "minecraft:banner_pattern")?)
         }
-        "dye" => Component::Other(ComponentValue::VarInt(super::dye_id(tag.as_str()?)?)),
-        "base_color" => Component::Other(ComponentValue::VarInt(super::dye_id(tag.as_str()?)?)),
+        "salmon/size" => Component::Other(enum_value(tag.as_str()?, SALMON_SIZES)?),
+        "axolotl/variant" => Component::Other(enum_value(tag.as_str()?, AXOLOTL_VARIANTS)?),
+        "tropical_fish/pattern" => {
+            let name = tag.as_str()?;
+            let (shape, pattern) =
+                FISH_PATTERNS
+                    .iter()
+                    .enumerate()
+                    .find_map(|(shape, names)| {
+                        Some((shape, names.iter().position(|&value| name == value)?))
+                    })?;
+            Component::Other(ComponentValue::VarInt((pattern << 8 | shape) as i32))
+        }
+        "dye" | "base_color" | "tropical_fish/base_color" | "tropical_fish/pattern_color" => {
+            Component::Other(ComponentValue::VarInt(super::dye_id(tag.as_str()?)?))
+        }
         "bundle_contents" => Component::Other(ComponentValue::List(
             tag.as_list()?.iter().map(template).collect::<Option<_>>()?,
         )),

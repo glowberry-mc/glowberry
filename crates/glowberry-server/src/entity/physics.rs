@@ -142,6 +142,9 @@ impl ChangeLog {
 
 /// Read access to blocks, so physics runs against the world or a test grid.
 pub trait Terrain {
+    fn rains_at(&self, _pos: BlockPos) -> bool {
+        false
+    }
     fn block(&self, pos: BlockPos) -> BlockState;
 
     fn shulker_lids(&self) -> &[(BlockPos, u8)] {
@@ -186,6 +189,9 @@ pub trait Terrain {
 }
 
 impl Terrain for crate::world::World {
+    fn rains_at(&self, pos: BlockPos) -> bool {
+        self.rains_at(pos)
+    }
     fn block(&self, pos: BlockPos) -> BlockState {
         crate::world::World::block(self, pos)
     }
