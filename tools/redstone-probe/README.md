@@ -238,6 +238,11 @@ a TNT cart reaching a powered activator. Dispensers place carts on a rail
 in front of them and one block lower. The `n` rows record each cart
 after the tick, including contents, hopper activation or fuse. The replay
 also compares block changes, events and sounds in order within each tick.
+The mixed detector layout adds two carts before killing all three.
+The replay totals loose items by type because the stacks split and
+scatter randomly. The blast layout runs past the 80 tick fuse and checks
+that the rail and its support survive while an exposed stone breaks.
+Only one exposed block can break, since blasts shuffle the affected blocks.
 
 ```sh
 work="$(mktemp -d)"

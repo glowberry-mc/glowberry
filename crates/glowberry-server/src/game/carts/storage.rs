@@ -156,19 +156,26 @@ impl Game {
         false
     }
 
-    pub(in crate::game) fn pull_from_cart(&mut self, hopper: Container, slot: Slot) -> bool {
-        let Some(items) = &mut self.entities.cart_mut(slot).items else {
+    /// Temporarily detach the inventory so another cart can receive the item.
+    pub(in crate::game) fn pull_from_cart(
+        &mut self,
+        slot: Slot,
+        mut insert: impl FnMut(&mut Self, &ItemStack) -> bool,
+    ) -> bool {
+        let Some(mut items) = self.entities.cart_mut(slot).items.take() else {
             return false;
         };
-        for stack in items.iter_mut() {
-            if !stack.is_empty()
-                && hopper.insert(&mut self.world, Direction::Up, &stack.with_count(1), None) == 1
-            {
-                *stack = stack.with_count(stack.count() - 1);
-                return true;
+        let moved = items.iter_mut().any(|stack| {
+            if stack.is_empty() || !insert(self, &stack.with_count(1)) {
+                return false;
             }
+            *stack = stack.with_count(stack.count() - 1);
+            true
+        });
+        if !moved || items.iter().any(|s| !s.is_empty()) {
+            self.entities.cart_mut(slot).items = Some(items);
         }
-        false
+        moved
     }
 
     pub(super) fn collect_cart(&mut self, slot: Slot) {
@@ -202,20 +209,11 @@ impl Game {
             }
             return;
         }
-        if let Some(other) = self.container_cart(above)
-            && let Some((i, stack)) = self
-                .entities
-                .cart(other)
-                .items
-                .as_deref()
-                .unwrap_or_default()
-                .iter()
-                .enumerate()
-                .find(|(_, s)| !s.is_empty())
-                .map(|(i, s)| (i, s.clone()))
-        {
-            if self.entities.cart_mut(slot).insert(&stack.with_count(1)) == 1 {
-                self.entities.cart_mut(other).slots_mut()[i] = stack.with_count(stack.count() - 1);
+        if let Some(other) = self.container_cart(above) {
+            if other != slot {
+                self.pull_from_cart(other, |game, one| {
+                    game.entities.cart_mut(slot).insert(one) == 1
+                });
             }
             return;
         }
@@ -227,8 +225,9 @@ impl Game {
             bowl.min[i] -= 0.25;
             bowl.max[i] += 0.25;
         }
+        // The upper box gets first choice, even through a solid floor.
         let top = Aabb {
-            min: [x - 0.5, y + 0.5, z - 0.5],
+            min: [x - 0.5, y + 11. / 16., z - 0.5],
             max: [x + 0.5, y + 2., z + 0.5],
         };
         for area in [top, bowl] {

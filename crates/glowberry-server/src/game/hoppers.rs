@@ -165,7 +165,9 @@ impl Game {
             return super::carts::storage::pull_one(&mut self.world, source, insert);
         }
         if let Some(cart) = self.container_cart(above) {
-            return self.pull_from_cart(hopper, cart);
+            return self.pull_from_cart(cart, |game, one| {
+                hopper.insert(&mut game.world, Direction::Up, one, None) == 1
+            });
         }
         if !self.entities.has_items() {
             return false;

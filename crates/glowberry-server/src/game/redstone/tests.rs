@@ -316,7 +316,21 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
             return;
         }
         Kind::Kill => {
-            game.discard_entities_for_trace();
+            if game.entities.has_carts() {
+                // Use the real selector so items released by the kill survive.
+                if game.players.is_empty() {
+                    join_probe(game, [8.5, 100., 8.5]);
+                }
+                let player = &game.players[0];
+                game.shared
+                    .admin
+                    .write()
+                    .unwrap()
+                    .op(player.uuid, player.name.clone());
+                crate::game::commands::execute(game, 0, "kill @e[type=!player]");
+            } else {
+                game.discard_entities_for_trace();
+            }
             return;
         }
         Kind::Time(ticks) => {
@@ -665,7 +679,7 @@ fn entity_summary(case: &str, line: &str) -> String {
         return fields[4..].join(" ");
     }
     if fields[0] == "item" && case != "shulker_viewers" {
-        if case.starts_with("interact_") {
+        if case.starts_with("interact_") || case.starts_with("cart_") {
             return format!("item {}", fields[4]);
         }
         let name = fields[4]
@@ -750,10 +764,24 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
     // Random drop offsets change the position ordering of simultaneous
     // items. Slot order is checked separately against the block entity.
     for ((_, name, _), row) in &mut grouped {
-        if name.starts_with("interact_")
-            && let Some(items) = row.get_mut("n")
-        {
+        let Some(items) = row.get_mut("n") else {
+            continue;
+        };
+        if name.starts_with("interact_") {
             items.sort_unstable();
+        } else if name.starts_with("cart_") {
+            // Container drops split randomly. Compare the total of each item
+            // each tick without changing the order of any other entities.
+            let mut drops = BTreeMap::new();
+            items.retain(|item| {
+                let Some(stack) = item.strip_prefix("item ") else {
+                    return true;
+                };
+                let (id, count) = stack.rsplit_once('x').unwrap();
+                *drops.entry(id.to_owned()).or_insert(0) += count.parse::<i32>().unwrap();
+                false
+            });
+            items.extend(drops.into_iter().map(|(id, n)| format!("item {id}x{n}")));
         }
     }
     (grouped, cases)

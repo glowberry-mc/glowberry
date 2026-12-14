@@ -1,11 +1,29 @@
 use super::*;
 
+pub(super) const UPDATE_INTERVAL: u32 = 3;
+
 fn metadata(cart: &Cart) -> Bytes {
-    let mut values = SmallVec::<[_; 4]>::new();
+    let name = cart
+        .data()
+        .and_then(|n| n.get("CustomName"))
+        .cloned()
+        .map(glowberry_protocol::Text::from_nbt);
+    let mut values = SmallVec::<[_; 6]>::new();
+    if let Some(name) = &name {
+        values.push((
+            play::ENTITY_CUSTOM_NAME,
+            EntityData::OptionalText(Some(name)),
+        ));
+        let visible = cart
+            .data()
+            .and_then(|n| n.bool("CustomNameVisible"))
+            .unwrap_or(false);
+        values.push((play::ENTITY_CUSTOM_NAME_VISIBLE, EntityData::Bool(visible)));
+    }
     values.push((8, EntityData::VarInt(i32::from(cart.hurt_ticks))));
     values.push((
         9,
-        EntityData::VarInt(if cart.hurt_ticks > 0 { -1 } else { 1 }),
+        EntityData::VarInt(if cart.hurt_reversed { -1 } else { 1 }),
     ));
     values.push((10, EntityData::Float(cart.hurt)));
     match cart.kind {
@@ -35,7 +53,11 @@ pub(in crate::game) fn pairing(cart: &Cart) -> SmallVec<[Bytes; 3]> {
         head_yaw: 0.,
         data: 0,
     }));
-    if cart.fuel > 0 || cart.kind == Kind::Command || cart.hurt_ticks > 0 {
+    if cart.fuel > 0
+        || cart.kind == Kind::Command
+        || cart.hurt_ticks > 0
+        || cart.data().is_some_and(|n| n.contains("CustomName"))
+    {
         out.push(metadata(cart));
     }
     if cart.fuse >= 0 {
@@ -61,15 +83,28 @@ impl Game {
             cart.sync.impulse = false;
             return;
         }
-        if !std::mem::take(&mut cart.sync.impulse) && !cart.sync.dirty && cart.age % 3 != 1 {
+        if !std::mem::take(&mut cart.sync.impulse)
+            && !cart.sync.dirty
+            && cart.age % UPDATE_INTERVAL != 1
+        {
             return;
         }
-        let mut out = SmallVec::<[Bytes; 3]>::new();
-        if std::mem::take(&mut cart.sync.dirty) {
+        let mut out = SmallVec::<[Bytes; 4]>::new();
+        let refresh = cart.age % 60 == 1;
+        let changed = std::mem::take(&mut cart.sync.dirty);
+        if changed && improved {
             out.push(metadata(cart));
         }
         let sync = &mut cart.sync;
         if improved {
+            if sync.steps.is_empty() && refresh {
+                sync.steps.push(play::CartStep {
+                    position: cart.pos,
+                    velocity: cart.velocity,
+                    rotation: cart.rotation,
+                    weight: 1.,
+                });
+            }
             if !sync.steps.is_empty() {
                 out.push(encode(&play::MoveMinecart {
                     entity_id: id,
@@ -78,14 +113,15 @@ impl Game {
                 sync.steps.clear();
             }
         } else {
-            if cart.velocity != sync.velocity {
+            if super::super::items::velocity_changed(sync.velocity, cart.velocity) {
+                sync.velocity = cart.velocity;
                 out.push(encode(&play::SetEntityMotion {
                     entity_id: id,
                     velocity: cart.velocity,
                 }));
             }
             let turned = cart.rotation.map(play::pack_angle) != sync.rotation.map(play::pack_angle);
-            if cart.pos != sync.base || turned {
+            if refresh || cart.pos != sync.base || turned {
                 let mut delta = [0; 3];
                 let fits = delta.iter_mut().enumerate().all(|(i, d)| {
                     let units = |x: f64| (x * 4096.).round() as i64;
@@ -115,8 +151,19 @@ impl Game {
             }
         }
         sync.base = cart.pos;
-        sync.velocity = cart.velocity;
+        if improved {
+            sync.velocity = cart.velocity;
+        }
         sync.rotation = cart.rotation;
+        if changed && !improved {
+            out.push(metadata(cart));
+        }
+        if changed && cart.hurt_ticks == 10 {
+            out.push(encode(&play::SetEntityMotion {
+                entity_id: id,
+                velocity: cart.velocity,
+            }));
+        }
         for packet in out {
             self.broadcast_entity(id, packet);
         }

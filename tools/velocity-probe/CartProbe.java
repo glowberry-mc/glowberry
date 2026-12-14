@@ -8,7 +8,14 @@ import net.minecraft.server.level.ServerEntity;
 import net.minecraft.network.protocol.game.*;
 import net.minecraft.world.flag.*;
 import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.Container;
+import net.minecraft.world.entity.EntityProcessor;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntitySpawnRequest;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.UpdateInterval;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Input;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -105,24 +112,15 @@ public class CartProbe {
                 if (!stack.isEmpty()) out.printf("loot %d %d %s %d%n",
                     seed, i, BuiltInRegistries.ITEM.getKey(stack.getItem()), stack.getCount());
             }
+            inventory.clearContent();
             loot.discard();
         }
-        world.setBlock(new BlockPos(4, 99, 8), Blocks.REDSTONE_BLOCK.defaultBlockState(), 18);
-        for (String permission : List.of("absent", "0b", "1b")) {
-            var origin = new BlockPos(4, 101, 8);
-            world.setBlock(origin, Blocks.AIR.defaultBlockState(), 18);
-            server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
-                "setblock 4 100 8 activator_rail[shape=east_west,powered=true] strict");
-            String extra = permission.equals("absent") ? "" : ",allow_op_features:" + permission;
-            var test = summon(world, "command_block_minecart", "4.5 100 8.5 {Command:'setblock ~ ~1 ~ stone'" + extra + "}");
-            for (int tick = 1; tick <= 5; tick++) {
-                if (!world.getBlockState(origin.below()).getValue(
-                        net.minecraft.world.level.block.state.properties.BlockStateProperties.POWERED))
-                    throw new AssertionError("activator lost power");
-                world.tickNonPassenger(test);
-                out.printf("command %s %d %b%n", permission, tick, world.getBlockState(origin).is(Blocks.STONE));
-            }
-            test.discard();
+        commands(world, out);
+        for (String kind : List.of("minecart", "chest_minecart", "hopper_minecart", "furnace_minecart",
+                "tnt_minecart", "command_block_minecart", "spawner_minecart")) {
+            var cart = summon(world, kind, "4.5 100 8.5");
+            out.printf("range %s %d %d%n", kind, cart.getType().clientTrackingRange(), cart.getType().updateInterval());
+            cart.discard();
         }
         for (boolean improved : List.of(false, true)) {
             if (improved) {
@@ -136,38 +134,20 @@ public class CartProbe {
             }
             if (world.enabledFeatures().contains(FeatureFlags.MINECART_IMPROVEMENTS) != improved)
                 throw new AssertionError("feature flag");
+            player.setPos(15, 100, 1);
+            falls(world, out, improved);
+            pickups(world, out, improved);
             for (String shape : List.of("flat", "fast", "corner", "up", "down", "boost", "brake",
-                    "rider", "impact", "wall", "chest", "furnace", "activator", "hopper", "tnt", "command")) {
-                int limit = shape.equals("fast") ? 20 : 8;
+                    "rider", "impact", "wall", "chest", "furnace", "activator", "hopper", "tnt", "command",
+                    "loop", "loopfast", "slope2", "pig", "ghast", "push", "kick", "glass", "still")) {
+                int limit = switch (shape) {
+                    case "fast" -> 20;
+                    case "loopfast" -> 40;
+                    default -> 8;
+                };
                 if (improved) world.getGameRules().set(GameRules.MAX_MINECART_SPEED, limit, server);
                 out.printf("case %b %s %d%n", improved, shape, limit);
-                for (var pos : BlockPos.betweenClosed(0, 99, 0, 15, 103, 15)) {
-                    world.setBlock(pos, (pos.getY() == 99 ? Blocks.STONE : Blocks.AIR).defaultBlockState(), 2 | 16);
-                }
-                String track = switch (shape) {
-                    case "boost" -> "powered_rail[shape=east_west,powered=true]";
-                    case "brake" -> "powered_rail[shape=east_west,powered=false]";
-                    case "activator", "hopper", "tnt", "command" -> "activator_rail[shape=east_west,powered=true]";
-                    default -> "rail[shape=east_west]";
-                };
-                for (int x = 1; x <= 14; x++) {
-                    String block = track;
-                    int y = 100;
-                    if (shape.equals("corner") && x == 6) block = "rail[shape=south_west]";
-                    if (shape.equals("up") || shape.equals("down")) {
-                        if (x == 6) block = "rail[shape=ascending_east]";
-                        if (x > 6) {
-                            world.setBlock(new BlockPos(x, 100, 8), Blocks.STONE.defaultBlockState(), 18);
-                            y++;
-                        }
-                    }
-                    if (shape.equals("wall") && x == 6) block = "stone";
-                    place(world, out, x, y, 8, block);
-                    if (shape.equals("corner") && x == 6) {
-                        for (int z = 9; z <= 14; z++) place(world, out, 6, 100, z, "rail[shape=north_south]");
-                        break;
-                    }
-                }
+                course(world, out, shape);
                 String kind = switch (shape) {
                     case "hopper", "tnt", "chest", "furnace" -> shape + "_minecart";
                     case "command" -> "command_block_minecart";
@@ -176,7 +156,14 @@ public class CartProbe {
                 player.setPos(2.5, 100, 8.5);
                 var cart = summon(world, kind, shape.equals("down") ? "7.5 101 8.5" : "4.5 100 8.5");
                 var other = shape.equals("impact") ? summon(world, "minecart", "6.5 100 8.5") : null;
-                if (shape.equals("rider") || shape.equals("activator")) player.startRiding(cart);
+                var mob = switch (shape) {
+                    case "pig", "ghast" -> summon(world, shape, "7.5 100 8.5 {NoAI:1b}");
+                    default -> null;
+                };
+                boolean pushing = shape.equals("push");
+                if (pushing || shape.equals("rider") || shape.equals("activator")) player.startRiding(cart);
+                player.setYRot(-90);
+                player.setLastClientInput(new Input(pushing, false, false, false, false, false, false));
                 if (shape.equals("furnace")) {
                     player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.COAL));
                     player.interactOn(cart, InteractionHand.MAIN_HAND, Vec3.ZERO);
@@ -188,33 +175,182 @@ public class CartProbe {
                     case "fast" -> 1.3;
                     case "down" -> -0.32;
                     case "boost" -> 0.12;
-                    case "furnace", "tnt", "command" -> 0;
+                    case "furnace", "tnt", "command", "push", "kick", "glass", "still" -> 0;
                     default -> 0.32;
                 }, 0, 0);
-                for (int tick = 1; tick <= (shape.equals("fast") ? 8 : 16); tick++) {
+                int ticks = switch (shape) {
+                    case "fast" -> 8;
+                    case "loop", "loopfast" -> 80;
+                    case "push", "still" -> 125;
+                    default -> 16;
+                };
+                for (int tick = 1; tick <= ticks; tick++) {
                     world.tickNonPassenger(cart);
                     if (other != null) world.tickNonPassenger(other);
                     var v = cart.getDeltaMovement();
                     out.printf("tick %d %s %s %s %s %s %s %s %s %s%n", tick, cart.getX(), cart.getY(),
                         cart.getZ(), v.x, v.y, v.z, cart.getYRot(), cart.getXRot(), player.isPassenger() ? player.getY() : "-");
                     if (other != null) out.printf("other %s %s%n", other.getX(), other.getDeltaMovement().x);
+                    if (mob != null) {
+                        if (!mob.isPassenger()) world.tickNonPassenger(mob);
+                        out.printf("mob %b%n", mob.isPassenger());
+                    }
                     tracker.sendChanges();
-                    if (tick == 1 || tick == 16) {
+                    if (tick == 1 || tick == ticks) {
                         var saved = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
                         cart.saveWithoutId(saved);
                         out.printf("save %s%n", saved.buildResult());
                     }
                 }
+                out.println("end");
                 player.stopRiding();
+                if (mob != null) mob.discard();
                 cart.discard();
                 if (other != null) other.discard();
             }
         }
     }
+
+    static void commands(ServerLevel world, PrintWriter out) throws Exception {
+        var server = world.getServer();
+        var above = new BlockPos(4, 101, 8);
+        world.setBlock(above.below(2), Blocks.REDSTONE_BLOCK.defaultBlockState(), 18);
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+            "setblock 4 100 8 activator_rail[shape=east_west,powered=true] strict");
+        for (String source : List.of("summon", "load", "load_op")) {
+            for (String permission : List.of("absent", "0b", "1b")) {
+                world.setBlock(above, Blocks.AIR.defaultBlockState(), 18);
+                String command = "Command:'setblock ~ ~1 ~ stone'";
+                if (!permission.equals("absent")) command += ",allow_op_features:" + permission;
+                Entity cart;
+                if (source.equals("summon")) {
+                    cart = summon(world, "command_block_minecart", "4.5 100 8.5 {" + command + "}");
+                } else {
+                    var tag = net.minecraft.nbt.TagParser.parseCompoundFully(
+                        "{id:'minecraft:command_block_minecart',Pos:[4.5d,100.0625d,8.5d]," + command + "}");
+                    var request = new EntitySpawnRequest(EntitySpawnReason.LOAD, source.equals("load_op"));
+                    cart = EntityType.loadEntityRecursive(tag, world, request, EntityProcessor.NOP);
+                    if (!world.addFreshEntity(cart)) throw new AssertionError("cart load failed");
+                }
+                for (int tick = 1; tick <= 5; tick++) {
+                    world.tickNonPassenger(cart);
+                    out.printf("command %s %s %d %b%n", source, permission, tick, world.getBlockState(above).is(Blocks.STONE));
+                }
+                cart.discard();
+            }
+        }
+    }
+
+    static void falls(ServerLevel world, PrintWriter out, boolean improved) {
+        var floor = new BlockPos(4, 99, 8);
+        world.setBlock(floor.above(), Blocks.AIR.defaultBlockState(), 18);
+        world.setBlock(floor.above(2), Blocks.AIR.defaultBlockState(), 18);
+        for (double height : new double[]{1.5, 1.6, 2, 3, 3.001, 3.003, 4, 6, 10, 0.01}) {
+            for (double saved : height == 0.01 ? new double[]{2.98, 2.99, 3} : new double[]{0}) {
+                world.setBlock(floor, Blocks.STONE.defaultBlockState(), 18);
+                var cart = summon(world, "tnt_minecart", "4.5 " + (100 + height) + " 8.5 {fall_distance:" + saved + "d}");
+                for (int tick = 1; tick <= 60; tick++) {
+                    double before = cart.fallDistance;
+                    world.tickNonPassenger(cart);
+                    if (cart.isRemoved() || cart.onGround()) {
+                        out.printf("fall %b %s %s %d %s %b %b%n", improved, height, saved, tick, before,
+                            cart.isRemoved(), world.getBlockState(floor).isAir());
+                        break;
+                    }
+                }
+                cart.discard();
+                clearItems(world);
+            }
+        }
+    }
+
+    static void clearItems(ServerLevel world) {
+        world.getEntities((Entity)null, new AABB(0, 90, 0, 16, 115, 16), e -> e instanceof ItemEntity)
+            .forEach(Entity::discard);
+    }
+
+    static void pickups(ServerLevel world, PrintWriter out, boolean improved) {
+        var rail = new BlockPos(4, 100, 8);
+        world.setBlock(rail.below(), Blocks.STONE.defaultBlockState(), 18);
+        world.setBlock(rail, Blocks.RAIL.defaultBlockState(), 18);
+        for (String test : List.of("open", "side", "priority", "stone")) {
+            boolean stone = test.equals("stone");
+            world.setBlock(rail.above(), (stone ? Blocks.STONE : Blocks.AIR).defaultBlockState(), 18);
+            for (double dy : stone ? new double[]{0} : new double[]{0.3, 0.4375, 0.438, 0.7, 0.9, 1.4, 1.9, 2}) {
+                var cart = summon(world, "hopper_minecart", "4.5 100.0625 8.5");
+                world.tickNonPassenger(cart);
+                if (test.equals("priority"))
+                    world.addFreshEntity(new ItemEntity(world, 5.2, cart.getY() + 0.1, 8.5, new ItemStack(Items.STONE)));
+                var item = new ItemEntity(world, test.equals("side") ? 5.2 : 4.5, stone ? 102.05 : cart.getY() + dy,
+                    8.5, new ItemStack(Items.DIAMOND));
+                item.setDeltaMovement(Vec3.ZERO);
+                world.addFreshEntity(item);
+                if (stone) {
+                    for (int tick = 0; tick < 8; tick++) world.tickNonPassenger(item);
+                    if (!item.onGround() || item.getY() != 102) throw new AssertionError("item did not settle");
+                }
+                world.tickNonPassenger(cart);
+                var inventory = (Container)cart;
+                out.printf("pickup %b %s %s %s %b%n", improved, test, item.getX(), item.getY(), item.isRemoved());
+                // Discarding a full cart leaves a competing item in the next trial.
+                inventory.clearContent();
+                cart.discard();
+                clearItems(world);
+            }
+        }
+    }
+
+    static void course(ServerLevel world, PrintWriter out, String shape) {
+        for (var pos : BlockPos.betweenClosed(0, 99, 0, 15, 103, 15))
+            world.setBlock(pos, (pos.getY() == 99 ? Blocks.STONE : Blocks.AIR).defaultBlockState(), 18);
+        String powered = "powered_rail[shape=east_west,powered=true]";
+        if (shape.startsWith("loop")) {
+            for (int x = 3; x <= 11; x++) {
+                place(world, out, x, 100, 8, powered);
+                place(world, out, x, 100, 14, powered);
+            }
+            for (int z = 9; z <= 13; z++) {
+                place(world, out, 2, 100, z, "rail[shape=north_south]");
+                place(world, out, 12, 100, z, "rail[shape=north_south]");
+            }
+            place(world, out, 2, 100, 8, "rail[shape=south_east]");
+            place(world, out, 12, 100, 8, "rail[shape=south_west]");
+            place(world, out, 12, 100, 14, "rail[shape=north_west]");
+            place(world, out, 2, 100, 14, "rail[shape=north_east]");
+            return;
+        }
+        String track = switch (shape) {
+            case "boost", "kick", "glass" -> powered;
+            case "brake" -> "powered_rail[shape=east_west,powered=false]";
+            case "activator", "hopper", "tnt", "command" -> "activator_rail[shape=east_west,powered=true]";
+            default -> "rail[shape=east_west]";
+        };
+        int y = 100;
+        for (int x = 1; x <= 14; x++) {
+            String block = track;
+            if (shape.equals("corner") && x == 6) {
+                place(world, out, x, y, 8, "rail[shape=south_west]");
+                for (int z = 9; z <= 14; z++) place(world, out, x, y, z, "rail[shape=north_south]");
+                break;
+            }
+            if (shape.equals("wall") && x == 6 || shape.equals("kick") && x == 3) block = "stone";
+            if (shape.equals("glass") && x == 3) block = "glass";
+            boolean climb = switch (shape) {
+                case "up", "down" -> x == 6;
+                case "slope2" -> x == 7 || x == 8;
+                default -> false;
+            };
+            for (int below = 100; below < y; below++)
+                world.setBlock(new BlockPos(x, below, 8), Blocks.STONE.defaultBlockState(), 18);
+            place(world, out, x, y, 8, climb ? "rail[shape=ascending_east]" : block);
+            if (climb) y++;
+        }
+    }
+
     static Entity summon(ServerLevel world, String type, String pos) {
         var server = world.getServer();
         server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), "summon " + type + " " + pos);
-        return world.getEntities((Entity)null, new AABB(0, 99, 0, 16, 104, 16)).stream()
+        return world.getEntities((Entity)null, new AABB(0, 99, 0, 16, 112, 16)).stream()
             .filter(e -> name(e).equals(type)).max(java.util.Comparator.comparingInt(Entity::getId)).orElseThrow();
     }
     static void place(ServerLevel world, PrintWriter out, int x, int y, int z, String block) {
