@@ -215,6 +215,12 @@ fn open_air_sources() {
     let mut world = open_air();
     check.step(&mut world);
     for source in [
+        "campfire[lit=true]",
+        "soul_campfire[lit=true]",
+        "redstone_ore[lit=true]",
+        "deepslate_redstone_ore[lit=true]",
+        "candle[lit=true]",
+        "candle_cake[lit=true]",
         TORCH,
         "soul_torch",
         "redstone_torch",

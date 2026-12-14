@@ -368,8 +368,9 @@ impl Game {
             arrow.pierce = 0;
             arrow.pierced = None;
             arrow.changed = true;
+            let burning = arrow.fire > 0;
             self.arrow_hit_sound(slot);
-            self.hit_target_block(pos, stop, 20);
+            self.hit_target_block(pos, stop, 20, burning);
         } else {
             arrow.pos = end;
         }

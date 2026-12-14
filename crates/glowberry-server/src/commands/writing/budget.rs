@@ -132,6 +132,10 @@ impl Budget {
                 }
                 storage.items.iter().try_for_each(|item| self.stack(item))
             }
+            BlockEntityData::Campfire(fire) => {
+                self.fields(&fire.extra, 0)?;
+                fire.items.iter().try_for_each(|item| self.stack(item))
+            }
             BlockEntityData::Furnace(furnace) => {
                 self.fields(&furnace.extra, 0)?;
                 self.fields(&furnace.recipes_used, 1)?;

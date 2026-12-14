@@ -99,7 +99,17 @@ impl World {
         }
         for direction in NOTIFY_ORDER {
             let neighbour = relative(pos, direction);
-            self.schedule_fluid(neighbour, self.block(neighbour));
+            let state = self.block(neighbour);
+            // A sponge drains before notifying its neighbours. Its wet
+            // replacement wakes any water left at the edge. Aquatic plants
+            // schedule their own water from the shape update if they survive.
+            if state.data().fluid.is_water()
+                && (new == block::SPONGE
+                    || (state.block() != block::WATER.block() && state.get(WATERLOGGED).is_none()))
+            {
+                continue;
+            }
+            self.schedule_fluid(neighbour, state);
         }
     }
 
@@ -289,16 +299,14 @@ fn fill(level: &mut BlockWorld<'_>, pos: BlockPos, old: BlockState, next: BlockS
     {
         return false;
     }
-    let filled = if let Some(wet) = old.with(WATERLOGGED, true) {
+    if let Some(wet) = old.with(WATERLOGGED, true) {
         if !next.data().fluid.is_source() {
             return false;
         }
-        wet
-    } else {
-        next
-    };
-    if filled == next
-        && !old.data().is_air()
+        crate::block::interactions::waterlog(level, pos, wet);
+        return true;
+    }
+    if !old.data().is_air()
         && old.data().fluid.is_empty()
         && Liquid::of(next) == Some(Liquid::Water)
     {
@@ -306,7 +314,7 @@ fn fill(level: &mut BlockWorld<'_>, pos: BlockPos, old: BlockState, next: BlockS
             .effects
             .push(crate::block::Effect::Drops { pos, state: old });
     }
-    level.set_block(pos, filled, flags::DEFAULT)
+    level.set_block(pos, next, flags::DEFAULT)
 }
 
 fn spread_sideways(

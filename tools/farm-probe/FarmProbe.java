@@ -80,20 +80,32 @@ public final class FarmProbe {
         initialise.invoke(server);
         var world = server.overworld();
         world.getGameRules().set(GameRules.RANDOM_TICK_SPEED, 0, server);
-        world.setChunkForced(0, 0, true);
-        world.getChunk(0, 0);
+        // The dark plot's roof spans the eight neighbouring chunks.
+        int radius = mode.equals("spread") ? 1 : 0;
+        for (int x = -radius; x <= radius; x++) {
+            for (int z = -radius; z <= radius; z++) {
+                world.setChunkForced(x, z, true);
+                world.getChunk(x, z);
+            }
+        }
         var runTasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
         runTasks.setAccessible(true);
+        // As in the redstone probe, let the server finish activating the
+        // chunk before stepping the level alone. Otherwise a dripleaf can
+        // accept a step while its scheduled tilt ticks never run.
+        var poll = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
+        poll.setAccessible(true);
+        var ticks = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
+        ticks.setAccessible(true);
         long deadline = System.nanoTime() + 60_000_000_000L;
-        while (!world.getChunkSource().isPositionTicking(0)) {
+        while (!world.isPositionTickingWithEntitiesLoaded(ChunkPos.pack(0, 0))) {
             runTasks.invoke(server);
-            for (int task = 0; task < 64 && world.getChunkSource().pollTask(); task++) {}
+            ticks.setInt(server, ticks.getInt(server) + 1);
+            for (int task = 0; task < 256 && (boolean) poll.invoke(server); task++) {}
+            for (int task = 0; task < 256 && world.getChunkSource().pollTask(); task++) {}
             world.tick(() -> true);
             if (System.nanoTime() >= deadline) throw new IllegalStateException("Forced chunk did not become ready");
-        }
-        for (int ticks = 0; ticks < 40 && !world.areEntitiesActuallyLoadedAndTicking(new ChunkPos(0, 0)); ticks++) {
-            runTasks.invoke(server);
-            world.tick(() -> true);
+            Thread.sleep(1);
         }
         try (var trace = new PrintWriter(output.toFile())) {
             world.getRandom().setSeed(43);
@@ -267,7 +279,8 @@ public final class FarmProbe {
     }
 
     static void settleLight(ServerLevel world, int expected) throws InterruptedException {
-        for (int i = 0; i < 100; i++) {
+        long deadline = System.nanoTime() + 10_000_000_000L;
+        while (System.nanoTime() < deadline) {
             world.tick(() -> true);
             world.getChunkSource().getLightEngine().tryScheduleUpdate();
             for (int task = 0; task < 64 && world.getChunkSource().pollTask(); task++) {}

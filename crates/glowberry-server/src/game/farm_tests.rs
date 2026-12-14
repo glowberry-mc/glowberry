@@ -708,12 +708,10 @@ fn fill(game: &mut Game, f: &[&str], case: &str) {
     let n = f[3].parse().unwrap();
     let mut used = 0;
     let mut changed = 0;
-    let mut actor = builder(P, &item);
-    actor.creative = false;
     let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
     for _ in 0..n {
         level.blocks_mut().set_block(P, bin);
-        (level.behaviour(bin).interact_item)(&mut level, P, bin, &actor, Hand::Main, &item);
+        click(&mut level, P, &item);
         changed += u32::from(level.block(P) != bin);
         used += u32::from(
             level

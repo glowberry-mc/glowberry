@@ -112,7 +112,7 @@ fn only_the_active_editor_can_change_a_sign() {
                     .as_str(),
                 Some(line)
             );
-            let expected = game.sign_packet(POS).unwrap();
+            let expected = game.block_entity_packet(POS).unwrap();
             assert!(std::iter::from_fn(|| other.try_recv().ok()).any(|packet| packet == expected));
         }
         for item in ["red_dye", "glow_ink_sac", "honeycomb"] {

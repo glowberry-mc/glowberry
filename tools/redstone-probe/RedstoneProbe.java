@@ -14,6 +14,8 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.server.network.Filterable;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.alchemy.PotionContents;
+import net.minecraft.world.item.alchemy.Potions;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.WritableBookContent;
 import net.minecraft.world.level.block.LecternBlock;
@@ -21,11 +23,20 @@ import net.minecraft.world.level.block.entity.LecternBlockEntity;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestServer;
+import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.server.level.ClientInformation;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.packs.repository.ServerPacksSource;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
@@ -154,6 +165,8 @@ public final class RedstoneProbe {
         var circuits = layouts(Path.of(args[1]));
         boolean brewing = circuits.stream().anyMatch(layout -> layout.name().startsWith("brew_"));
         if (brewing) world.setChunkForced(75, 0, true);
+        boolean interactions = circuits.stream().anyMatch(layout -> layout.name().startsWith("interact_"));
+        if (interactions) world.setChunkForced(113, 0, true);
         var runTasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
         runTasks.setAccessible(true);
         var pollTask = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
@@ -163,7 +176,8 @@ public final class RedstoneProbe {
         var tickCount = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
         tickCount.setAccessible(true);
         long deadline = System.nanoTime() + 60_000_000_000L;
-        while (!ready(world) || brewing && !world.isPositionTickingWithEntitiesLoaded(net.minecraft.world.level.ChunkPos.pack(75, 0))) {
+        while (!ready(world) || brewing && !world.isPositionTickingWithEntitiesLoaded(net.minecraft.world.level.ChunkPos.pack(75, 0))
+                || interactions && !world.isPositionTickingWithEntitiesLoaded(net.minecraft.world.level.ChunkPos.pack(113, 0))) {
             runTasks.invoke(server);
             tickCount.setInt(server, tickCount.getInt(server) + 1);
             for (int task = 0; task < 256 && (boolean) pollTask.invoke(server); task++) {}
@@ -179,7 +193,7 @@ public final class RedstoneProbe {
                 return GameType.CREATIVE;
             }
         }
-        Player[] viewers = { new Viewer("first"), new Viewer("second") };
+        Player[] viewers = { new Viewer("first"), new Viewer("second"), interactions ? visitor(world) : new Viewer("third") };
         // Match the replay builder. The initial yaw of a new player can vary.
         for (Player viewer : viewers) viewer.setYRot(0);
         String inspect = System.getenv("GLOWBERRY_PROBE_TICK_ORDER");
@@ -231,6 +245,25 @@ public final class RedstoneProbe {
                     if (layout.name().startsWith("brew_")) {
                         brewing(world, viewers[0], new BlockPos(bounds[0] + 3, layout.y(), 4), tick);
                     }
+                    if (layout.name().startsWith("interact_cook")) {
+                        var fire = world.getBlockEntity(new BlockPos(1812, layout.y(), 4));
+                        if (fire != null) {
+                            var data = fire.saveWithoutMetadata(world.registryAccess());
+                            var row = new StringBuilder("c");
+                            for (var key : List.of("CookingTimes", "CookingTotalTimes")) {
+                                row.append(" ").append(java.util.Arrays.toString(data.getIntArray(key).orElseThrow()));
+                            }
+                            var items = data.getListOrEmpty("Items");
+                            var update = fire.getUpdateTag(world.registryAccess());
+                            if (!items.equals(update.getListOrEmpty("Items"))) throw new AssertionError(update);
+                            for (int i = 0; i < items.size(); i++) {
+                                var slot = items.getCompoundOrEmpty(i);
+                                row.append(" ").append(slot.getByteOr("Slot", (byte)-1))
+                                    .append("=").append(slot.getStringOr("id", "?"));
+                            }
+                            Recorder.line(row.toString());
+                        }
+                    }
                     moving(world, layout);
                     entities(world, layout);
                     Recorder.out = null;
@@ -256,6 +289,80 @@ public final class RedstoneProbe {
         return true;
     }
 
+    static ServerPlayer visitor(ServerLevel world) {
+        var server = world.getServer();
+        var player = new ServerPlayer(server, world, new GameProfile(UUID.randomUUID(), "visitor"),
+            ClientInformation.createDefault());
+        player.connection = new ServerGamePacketListenerImpl(server, new Connection(PacketFlow.SERVERBOUND),
+            player, CommonListenerCookie.createInitial(player.getGameProfile(), false)) {
+            @Override public void send(net.minecraft.network.protocol.Packet<?> packet) {}
+            @Override public boolean hasClientLoaded() { return true; }
+        };
+        player.setGameMode(GameType.SURVIVAL);
+        return player;
+    }
+
+    static void contact(ServerLevel world, ServerPlayer player, BlockPos pos, String action) {
+        var state = world.getBlockState(pos);
+        var args = action.split(":");
+        player.setPos(pos.getX() + .5, pos.getY(), pos.getZ() - 2);
+        player.setShiftKeyDown(args[0].equals("sneak") || action.endsWith(":sneak"));
+        world.getRandom().setSeed(42);
+        switch (args[0]) {
+            case "attack" -> state.attack(world, pos, player);
+            case "arrow", "flame" -> {
+                var arrow = EntityTypes.ARROW.create(world, EntitySpawnReason.COMMAND);
+                if (action.equals("flame")) arrow.setRemainingFireTicks(100);
+                var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
+                state.onProjectileHit(world, state, hit, arrow);
+            }
+            case "splash" -> {
+                var water = PotionContents.createItemStack(Items.SPLASH_POTION, Potions.WATER);
+                var centre = Vec3.atBottomCenterOf(pos.above());
+                var bottle = new net.minecraft.world.entity.projectile.throwableitemprojectile.ThrownSplashPotion(
+                    world, centre.x, centre.y, centre.z, water);
+                try {
+                    var impact = net.minecraft.world.entity.projectile.throwableitemprojectile.AbstractThrownPotion.class
+                        .getDeclaredMethod("onHit", net.minecraft.world.phys.HitResult.class);
+                    impact.setAccessible(true);
+                    impact.invoke(bottle, new BlockHitResult(centre, Direction.UP, pos, false));
+                } catch (ReflectiveOperationException failure) {
+                    throw new IllegalStateException(failure);
+                }
+            }
+            case "water" -> ((net.minecraft.world.level.block.LiquidBlockContainer) state.getBlock())
+                .placeLiquid(world, pos, state, net.minecraft.world.level.material.Fluids.WATER.defaultFluidState());
+            case "step", "sneak" -> state.getBlock().stepOn(world, pos, state, player);
+            case "stand" -> {
+                player.setPos(pos.getX() + .5, pos.getY() + .9375, pos.getZ() + .5);
+                player.setOnGround(true);
+                state.entityInside(world, pos, player, net.minecraft.world.entity.InsideBlockEffectApplier.NOOP, true);
+            }
+            case "random" -> state.randomTick(world, pos, world.getRandom());
+            default -> {
+                var hand = InteractionHand.MAIN_HAND;
+                var item = BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.withDefaultNamespace(args[0]));
+                var held = item == Items.AIR ? ItemStack.EMPTY : new ItemStack(item);
+                player.setItemInHand(hand, held);
+                var food = player.getFoodData();
+                food.setFoodLevel(action.endsWith(":full") ? 20 : 10);
+                food.setSaturation(0);
+                var face = switch (args.length > 1 ? args[1] : "") {
+                    case "east" -> Direction.EAST;
+                    case "down" -> Direction.DOWN;
+                    default -> Direction.UP;
+                };
+                double height = action.contains(":low") ? .25 : .75;
+                var hit = new BlockHitResult(Vec3.atBottomCenterOf(pos).add(0, height, 0), face, pos, false);
+                var result = player.gameMode.useItemOn(player, world, held, hand, hit);
+                var after = player.getItemInHand(hand);
+                Recorder.line("u " + result.consumesAction() + " " + food.getFoodLevel() + " "
+                    + food.getSaturationLevel() + " " + BuiltInRegistries.ITEM.getKey(after.getItem()).getPath()
+                    + " " + after.getDamageValue());
+            }
+        }
+    }
+
     static void apply(net.minecraft.server.MinecraftServer server, ServerLevel world, Player[] viewers,
                       Layout layout, Action action) {
         Player player = viewers[0];
@@ -271,6 +378,7 @@ public final class RedstoneProbe {
                     world.setBlock(pos, Block.updateFromNeighbourShapes(action.state(), world, pos), Block.UPDATE_ALL);
                 }
             }
+            case "touch" -> contact(world, (ServerPlayer) viewers[2], action.min(), action.text());
             case "use" -> {
                 var pos = action.min();
                 var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
@@ -427,7 +535,7 @@ public final class RedstoneProbe {
             if (fields[1].equals("use") || fields[1].equals("reload")) {
                 var pos = position(fields, 2, layout.y());
                 layout.actions().add(new Action(tick, period, fields[1], pos, pos, null, null));
-            } else if (List.of("book", "button", "open", "close").contains(fields[1])) {
+            } else if (List.of("book", "button", "open", "close", "touch").contains(fields[1])) {
                 var pos = position(fields, 2, layout.y());
                 layout.actions().add(new Action(tick, period, fields[1], pos, pos, null, fields[5]));
             } else if (fields[1].equals("items")) {

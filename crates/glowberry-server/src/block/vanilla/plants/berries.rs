@@ -1,14 +1,14 @@
 //! Picking berries leaves the plant in place. Bone meal gets the click only
 //! while there is still something to grow.
 
+use super::super::interactions::harvest;
 use glowberry_data::{
-    Aabb, ItemId, block,
+    Aabb, block,
     property::{AGE, BERRIES, Direction},
 };
-use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 
-use super::{Behaviour, BlockWorld, fertilise_one, flags, grow_one, meal_used, relative, set};
-use crate::block::{Effect, InsideAction, InsideEffect};
+use super::{Behaviour, fertilise_one, flags, grow_one, meal_used, relative, set};
+use crate::block::{InsideAction, InsideEffect};
 
 pub(in crate::block) static BUSH: Behaviour = Behaviour {
     random_tick: |level, pos, state, rng| {
@@ -17,16 +17,13 @@ pub(in crate::block) static BUSH: Behaviour = Behaviour {
         }
     },
     use_item: fertilise_one,
-    interact_item: |level, pos, state, _, _, item| {
+    interact_item: |level, hit, state, _, _, item| {
+        let pos = hit.pos;
         let age = state.get(AGE).unwrap();
         if age < 2 || (age == 2 && item.item().name() == "minecraft:bone_meal") {
             return false;
         }
-        if age == 3 {
-            drop_berries(level, pos, "sweet_berries", 1);
-        }
-        let count = level.world_mut().map_or(1, |w| 1 + w.rng.below(2) as i32);
-        drop_berries(level, pos, "sweet_berries", count);
+        harvest(level, pos, item, "minecraft:harvest/sweet_berry_bush", pos);
         level.play_sound(
             None,
             pos,
@@ -51,19 +48,6 @@ pub(in crate::block) static BUSH: Behaviour = Behaviour {
     ..super::super::VEGETATION
 };
 
-fn drop_berries(level: &mut BlockWorld<'_>, pos: BlockPos, item: &str, count: i32) {
-    if level
-        .world()
-        .is_some_and(|w| !w.game_rules().get_bool("minecraft:block_drops", true))
-    {
-        return;
-    }
-    level.effects.push(Effect::DropItem {
-        pos,
-        stack: ItemStack::new(ItemId::from_name(item).unwrap(), count, None),
-    });
-}
-
 pub(super) static VINE: Behaviour = Behaviour {
     random_tick: |level, pos, state, rng| {
         let below = relative(pos, Direction::Down);
@@ -81,11 +65,17 @@ pub(super) static VINE: Behaviour = Behaviour {
 };
 
 pub(super) static VINE_BODY: Behaviour = Behaviour {
-    interact: |level, pos, state, _| {
+    interact: |level, pos, state, actor| {
         if state.get(BERRIES) != Some(true) {
             return false;
         }
-        drop_berries(level, pos, "glow_berries", 1);
+        harvest(
+            level,
+            pos,
+            actor.main_hand,
+            "minecraft:harvest/cave_vine",
+            pos,
+        );
         level.play_sound(
             None,
             pos,

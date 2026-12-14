@@ -68,6 +68,14 @@ impl Game {
                     self.spawn_block_drop(pos, change.remainder);
                     self.notify_container_changes();
                 }
+                Some(InventoryTick::Campfire(drops)) => {
+                    if drops.iter().any(|stack| !stack.is_empty()) {
+                        self.changes.record(pos, true);
+                        for stack in drops {
+                            self.spawn_block_drop(pos, stack);
+                        }
+                    }
+                }
                 Some(InventoryTick::Brewing) => self.tick_stand(pos),
                 Some(InventoryTick::Hopper(hopper)) => self.tick_hopper(pos, hopper),
                 Some(InventoryTick::Idle) => {}

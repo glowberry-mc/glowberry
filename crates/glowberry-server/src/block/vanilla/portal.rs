@@ -185,6 +185,24 @@ pub fn ignite(
         "minecraft:fire_charge" => ("minecraft:item.firecharge.use", UseResult::Consumed),
         _ => return None,
     };
+    let target = level.block(hit.pos);
+    if super::interactions::lightable(target) {
+        use glowberry_terrain::random::Rng;
+        let pitch = level.block_random().map_or(1.0, |rng| {
+            if result == UseResult::WoreTool {
+                0.8 + 0.4 * rng.next_float()
+            } else {
+                1.0 + (rng.next_float() - rng.next_float()) * 0.2
+            }
+        });
+        level.play_sound(Some(actor.entity_id), hit.pos, sound, 1.0, pitch);
+        level.set_block(
+            hit.pos,
+            super::set(target, glowberry_data::property::LIT, true),
+            flags::DEFAULT,
+        );
+        return Some(result);
+    }
     let pos = relative(hit.pos, hit.face);
     if !level.block(pos).data().is_air() {
         return Some(UseResult::Refused);

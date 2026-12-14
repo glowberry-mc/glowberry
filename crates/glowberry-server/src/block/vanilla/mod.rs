@@ -15,6 +15,7 @@ mod coral;
 mod dripstone;
 mod end_portal;
 mod fire;
+pub(crate) mod interactions;
 pub(crate) mod lectern;
 pub use fire::burning_at;
 pub(crate) mod gravity;
@@ -24,6 +25,7 @@ pub mod portal;
 mod rails;
 pub(in crate::block) mod redstone;
 mod simple;
+mod sponge;
 mod tall;
 mod usable;
 
@@ -150,25 +152,8 @@ pub(super) fn use_tool(
     if item.item().name() == "minecraft:bone_meal" {
         return plants::underwater(level, hit, state);
     }
-    if hit.face != Direction::Down
-        && tags::item::HOES.contains(item.item().0)
-        && tags::block::TURNS_INTO_FARMLAND.contains(state.block().0)
-        && level
-            .block(relative(hit.pos, Direction::Up))
-            .data()
-            .is_air()
-        && level.set_block(hit.pos, glowberry_data::block::FARMLAND, flags::DEFAULT)
-    {
-        level.play_sound(
-            Some(actor.entity_id),
-            hit.pos,
-            "minecraft:item.hoe.till",
-            1.0,
-            1.0,
-        );
-        return Some(UseResult::WoreTool);
-    }
-    portal::ignite(level, actor, item, hit)
+    interactions::tool(level, actor, item, hit, state)
+        .or_else(|| portal::ignite(level, actor, item, hit))
 }
 
 /// The vanilla family a block belongs to, from its name and properties.
@@ -187,7 +172,9 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
             return None;
         }
         "nether_portal" => &NETHER_PORTAL,
-        _ if name.starts_with("potted_") => return None,
+        "flower_pot" => &interactions::POT,
+        _ if name.starts_with("potted_") => &interactions::POT,
+        "redstone_ore" | "deepslate_redstone_ore" => &interactions::ORE,
         "fire" => &fire::FIRE,
         "lava" => &fire::LAVA,
         "soul_fire" => &fire::SOUL_FIRE,
@@ -200,6 +187,8 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
         "ladder" => &LADDER,
         "snow" => &SNOW_LAYER,
         "ice" => &ice::ICE,
+        "sponge" => &sponge::DRY,
+        "wet_sponge" => &sponge::WET,
         "brittle_ice" => &ice::BRITTLE_ICE,
         "ice_crystal" => &ice::ICE_CRYSTAL,
         "anvil" | "chipped_anvil" | "damaged_anvil" => &ANVIL,
@@ -679,7 +668,6 @@ pub(crate) fn wind_burst(level: &mut BlockWorld<'_>, pos: BlockPos) {
     } else if state.get(LIT) == Some(true)
         && (has(tags::block::CANDLES, state) || has(tags::block::CANDLE_CAKES, state))
     {
-        level.set_block(pos, set(state, LIT, false), flags::DEFAULT);
-        level.play_sound(None, pos, "minecraft:block.candle.extinguish", 1.0, 1.0);
+        interactions::snuff(level, pos, state);
     }
 }

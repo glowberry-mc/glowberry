@@ -1,0 +1,72 @@
+//! Drain connected water in face order. Each removal immediately updates
+//! neighbours, including the sponge itself while it is still dry.
+
+use std::collections::VecDeque;
+
+use glowberry_data::{BlockState, block, property::WATERLOGGED};
+use glowberry_protocol::packets::block::{BlockPos, DIRECTIONS_3D};
+
+use super::{Behaviour, BlockWorld, flags, relative};
+use crate::block::Effect;
+
+pub(super) static DRY: Behaviour = Behaviour {
+    on_write: |level, pos, state, _| absorb(level, pos, state),
+    neighbour_changed: absorb,
+    ..Behaviour::DEFAULT
+};
+
+pub(super) static WET: Behaviour = Behaviour {
+    on_write: |level, pos, _, _| {
+        if level.blocks().water_evaporates() {
+            level.set_block(pos, block::SPONGE, flags::DEFAULT);
+            level.level_event(None, 2009, pos, 0);
+            level.play_sound(None, pos, "minecraft:block.wet_sponge.dries", 1.0, 1.0);
+        }
+    },
+    ..Behaviour::DEFAULT
+};
+
+fn absorb(level: &mut BlockWorld<'_>, pos: BlockPos, _: BlockState) {
+    let mut queue = VecDeque::from([(pos, 0)]);
+    let mut drained = 0;
+    'search: while let Some((at, distance)) = queue.pop_front() {
+        for face in DIRECTIONS_3D {
+            let next = relative(at, face);
+            let state = level.block(next);
+            if !state.data().fluid.is_water() {
+                continue;
+            }
+            let dry = if let Some(dry) = state.with(WATERLOGGED, false) {
+                dry
+            } else if state.block() == block::WATER.block()
+                || state.block() == block::BUBBLE_COLUMN.block()
+            {
+                block::AIR
+            } else if matches!(
+                state.block().name(),
+                "minecraft:kelp"
+                    | "minecraft:kelp_plant"
+                    | "minecraft:seagrass"
+                    | "minecraft:tall_seagrass"
+            ) {
+                level.effects.push(Effect::Drops { pos: next, state });
+                block::AIR
+            } else {
+                continue;
+            };
+            if level.set_block(next, dry, flags::DEFAULT) {
+                drained += 1;
+                if drained == 64 {
+                    break 'search;
+                }
+                if distance < 5 {
+                    queue.push_back((next, distance + 1));
+                }
+            }
+        }
+    }
+    if drained != 0 {
+        level.set_block(pos, block::WET_SPONGE, flags::DEFAULT);
+        level.play_sound(None, pos, "minecraft:block.sponge.absorb", 1.0, 1.0);
+    }
+}

@@ -7,7 +7,7 @@ use glowberry_data::{
     BlockId, BlockState,
     property::{CHARGES, COMPARATOR_MODE, Comparison, DELAY, HAS_RECORD, INVERTED, POWERED},
 };
-use glowberry_protocol::packets::block::{BlockPos, Hand};
+use glowberry_protocol::packets::block::{BlockHit, BlockPos, Hand};
 
 use crate::block::{Effect, HeldItemChange};
 
@@ -27,7 +27,8 @@ fn use_respawn_block(
 }
 
 pub(super) static ANCHOR: Behaviour = Behaviour {
-    interact_item: |level, pos, state, actor, hand, item| {
+    interact_item: |level, hit, state, actor, hand, item| {
+        let pos = hit.pos;
         let charges = state.get(CHARGES).unwrap();
         if item.item().name() == "minecraft:glowstone" && charges < 4 {
             level.set_block(pos, set(state, CHARGES, charges + 1), flags::DEFAULT);
@@ -202,7 +203,7 @@ fn invert_detector(
 
 pub(super) fn sign(
     level: &mut BlockWorld<'_>,
-    pos: BlockPos,
+    BlockHit { pos, .. }: BlockHit,
     _: BlockState,
     actor: &Actor<'_>,
     hand: Hand,
@@ -236,9 +237,8 @@ pub fn register(rules: &mut Rules, block: BlockId, name: &str) {
             open_menu
         }
         _ if ends("copper_chest") || ends("_shulker_box") => open_menu,
-        "cartography_table" | "bell" | "cake" => take_click,
+        "cartography_table" | "bell" => take_click,
         _ if ends("_bed") => use_respawn_block,
-        _ if ends("candle_cake") => take_click,
         _ => return,
     };
     rules.set_interact(block, interact);

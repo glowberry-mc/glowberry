@@ -58,6 +58,7 @@ enum Kind<'a> {
     /// Set, but shaped by the neighbours first, as a builder's block is.
     Place([i32; 3], [i32; 3], BlockState),
     Use([i32; 3]),
+    Touch([i32; 3], &'a str),
     Reload([i32; 3]),
     Viewer([i32; 3], bool),
     Book([i32; 3], usize),
@@ -157,6 +158,7 @@ fn parse(layouts: &str) -> Vec<Layout<'_>> {
                 Kind::Viewer([number(2), number(3), number(4)], fields[1] == "open")
             }
             "reload" => Kind::Reload([number(2), number(3), number(4)]),
+            "touch" => Kind::Touch([number(2), number(3), number(4)], fields[5]),
             "use" => Kind::Use([number(2), number(3), number(4)]),
             "book" => Kind::Book(
                 [number(2), number(3), number(4)],
@@ -237,6 +239,7 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
                 }
             }
         }
+        Kind::Touch(..) => unreachable!("handled with the click trace"),
         Kind::Use([x, y, z]) => {
             let pos = BlockPos::new(x, layout.y + y, z);
             level.use_empty_hand(pos);
@@ -424,6 +427,131 @@ fn stand_trace(out: &mut String, prefix: &str, game: &Game, pos: BlockPos, tick:
     }
 }
 
+/// As in the probe, start each click with a fresh stack and known food level.
+/// Only the block, its timers, and loose items carry over to the next click.
+fn touch(game: &mut Game, pos: BlockPos, action: &str, out: &mut String, prefix: &str) {
+    use crate::block::{UseResult, use_item_on};
+    use glowberry_data::property::{Direction, WATERLOGGED};
+    use glowberry_protocol::packets::block::{BlockHit, Hand};
+
+    game.world.block_random = glowberry_terrain::random::Legacy::new(42);
+    let player = &mut game.players[0];
+    player.sneaking = action == "sneak" || action.ends_with(":sneak");
+    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let state = level.block(pos);
+    match action {
+        "attack" => (level.behaviour(state).attack)(&mut level, pos, state),
+        "arrow" | "flame" => {
+            let point = [pos.x, pos.y, pos.z].map(|c| c as f64 + 0.5);
+            game.hit_target_block(pos, point, 20, action == "flame");
+            return;
+        }
+        "stand" | "stand:sneak" => {
+            level.behaviour(state).stood_on.unwrap()(&mut level, pos, state, 0.9375);
+        }
+        "step" | "sneak" => {
+            game.step_on_block(
+                [pos.x as f64 + 0.5, pos.y as f64 + 1.0, pos.z as f64 + 0.5],
+                crate::game::effects::Living::Player(0),
+            );
+            return;
+        }
+        "random" => (level.behaviour(state).random_tick)(&mut level, pos, state, &mut game.rng),
+        "water" => crate::block::interactions::waterlog(
+            &mut level,
+            pos,
+            state.with(WATERLOGGED, true).unwrap(),
+        ),
+        "splash" => {
+            use crate::{
+                entity::projectile::{self, Thrown},
+                game::fireballs::Impact,
+            };
+            let stack = ItemStack::new(
+                ItemId::from_name("splash_potion").unwrap(),
+                1,
+                crate::potion::water_bottle().patch().cloned(),
+            );
+            let point = [pos.x as f64 + 0.5, pos.y as f64 + 1.0, pos.z as f64 + 0.5];
+            let bottle =
+                crate::game::potions::tests::launch(game, &projectile::SPLASH, point, stack);
+            game.shatter_potion(bottle, Thrown::Splash, Impact::Block(pos, Direction::Up));
+            return;
+        }
+        _ => {
+            let mut args = action.split(':');
+            let item = ItemStack::new(ItemId::from_name(args.next().unwrap()).unwrap(), 1, None);
+            player
+                .inventory
+                .set_slot(crate::inventory::HOTBAR.start, item.clone());
+            player.vitals.food = if action.ends_with(":full") { 20 } else { 10 };
+            player.vitals.saturation = 0.0;
+            let hit = BlockHit {
+                pos,
+                face: match args.next() {
+                    Some("east") => Direction::East,
+                    Some("down") => Direction::Down,
+                    _ => Direction::Up,
+                },
+                cursor: [0.5, if action.contains(":low") { 0.25 } else { 0.75 }, 0.5],
+                inside: false,
+                world_border: false,
+            };
+            let result = use_item_on(&mut level, &player.actor(), &item, Hand::Main, hit, &[]);
+            let effects = level.effects;
+            match result {
+                UseResult::Consumed | UseResult::Placed(_) => {
+                    player.inventory.consume(false, 1);
+                }
+                UseResult::WoreTool => game.damage_held_item(0, false, 1),
+                _ => {}
+            }
+            game.apply_effects(effects);
+            let player = &game.players[0];
+            let after = player.inventory.main_hand();
+            let used = !matches!(result, UseResult::Ignored | UseResult::Refused);
+            writeln!(
+                out,
+                "{prefix}u {used} {} {:?} {} {}",
+                player.vitals.food,
+                player.vitals.saturation,
+                after.item().name().trim_start_matches("minecraft:"),
+                after
+                    .integer_component("minecraft:damage", Some(0))
+                    .unwrap()
+            )
+            .unwrap();
+            return;
+        }
+    }
+    let effects = level.effects;
+    game.apply_effects(effects);
+}
+
+fn campfire_trace(out: &mut String, prefix: &str, game: &Game, pos: BlockPos) {
+    if let Some(be) = game.world.block_entity(pos) {
+        let data = be.data.save_nbt(pos, game.world.game_time());
+        write!(
+            out,
+            "{prefix}c {:?} {:?}",
+            data.int_array("CookingTimes").unwrap(),
+            data.int_array("CookingTotalTimes").unwrap()
+        )
+        .unwrap();
+        for entry in data.list("Items").unwrap() {
+            let item = entry.as_compound().unwrap();
+            write!(
+                out,
+                " {}={}",
+                item.byte("Slot").unwrap(),
+                item.str("id").unwrap()
+            )
+            .unwrap();
+        }
+        out.push('\n');
+    }
+}
+
 fn run(layouts: &[Layout<'_>]) -> String {
     let dir =
         TestWorld(std::env::temp_dir().join(format!("glowberry-redstone-{}", Uuid::new_v4())));
@@ -443,6 +571,15 @@ fn run(layouts: &[Layout<'_>]) -> String {
     game.rng = Rng::seeded(42);
     let mut out = String::new();
     for layout in layouts {
+        if layout.name.starts_with("interact_") && game.players.is_empty() {
+            for x in 112..=114 {
+                for z in -1..=1 {
+                    load(&mut game, ChunkPos { x, z });
+                }
+            }
+            crate::game::entity_chunks::tests::join_probe(&mut game, [1809.5, 100.0, 1.5]);
+            game.set_game_mode(0, glowberry_protocol::packets::play::GameMode::Survival);
+        }
         let mut previous = BTreeMap::new();
         // Whatever counts game time starts each layout on the same beat, as
         // in the probe.
@@ -457,7 +594,17 @@ fn run(layouts: &[Layout<'_>]) -> String {
             }
             for action in &layout.actions {
                 if action.due(tick) {
-                    apply(&mut game, layout, action);
+                    if let Kind::Touch([x, y, z], text) = action.kind {
+                        touch(
+                            &mut game,
+                            BlockPos::new(x, layout.y + y, z),
+                            text,
+                            &mut out,
+                            &prefix,
+                        );
+                    } else {
+                        apply(&mut game, layout, action);
+                    }
                     // A menu button can emit a level event before the scheduled
                     // block ticks run. Keep that ordering in the combined trace.
                     drain_trace(&mut out, &prefix, layout, &mut game);
@@ -470,6 +617,9 @@ fn run(layouts: &[Layout<'_>]) -> String {
             game.world.trace = None;
             let snapshot = layout.snapshot(&mut previous, |pos| game.world.block(pos).id().into());
             writeln!(out, "{prefix}={snapshot}").unwrap();
+            if layout.name.starts_with("interact_cook") {
+                campfire_trace(&mut out, &prefix, &game, BlockPos::new(1812, layout.y, 4));
+            }
             if layout.name.starts_with("brew_") {
                 let pos = BlockPos::new(layout.bounds[0] + 3, layout.y, 4);
                 stand_trace(&mut out, &prefix, &game, pos, tick);
@@ -494,6 +644,9 @@ fn run(layouts: &[Layout<'_>]) -> String {
 fn entity_summary(case: &str, line: &str) -> String {
     let fields: Vec<&str> = line.split(' ').collect();
     if fields[0] == "item" && case != "shulker_viewers" {
+        if case.starts_with("interact_") {
+            return format!("item {}", fields[4]);
+        }
         let name = fields[4]
             .rsplit_once('x')
             .map_or(fields[4], |(name, _)| name);
@@ -553,6 +706,7 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
         let kind = if (case.starts_with("lectern_") && matches!(kind, "s" | "l" | "p"))
             || ((case.starts_with("shulker_")
                 || case.starts_with("brew_")
+                || case.starts_with("interact_")
                 || matches!(case, "trapped_viewers" | "crafter_slots"))
                 && matches!(kind, "s" | "l" | "e" | "p"))
         {
@@ -570,6 +724,15 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
             .entry(kind)
             .or_default()
             .push(rest);
+    }
+    // Random drop offsets change the position ordering of simultaneous
+    // items. Slot order is checked separately against the block entity.
+    for ((_, name, _), row) in &mut grouped {
+        if name.starts_with("interact_")
+            && let Some(items) = row.get_mut("n")
+        {
+            items.sort_unstable();
+        }
     }
     (grouped, cases)
 }
@@ -597,7 +760,7 @@ fn differences(expected: &str, actual: &str) -> Vec<String> {
             .zip(&got)
             .find(|(want, got)| want != got)
             .map(|(want, got)| {
-                let kind = ["s", "e", "l", "p", "x", "=", "m", "n", "ordered"]
+                let kind = ["s", "e", "l", "p", "x", "=", "m", "n", "u", "c", "ordered"]
                     .into_iter()
                     .find(|kind| want.1.get(kind) != got.1.get(kind))
                     .unwrap_or("?");

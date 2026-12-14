@@ -143,6 +143,7 @@ async fn main() -> AppExit {
             "--cauldron" => state.cauldron = true,
             "--plants" => state.plants = true,
             "--farm" => state.farm = Some(farm::Mode::Farm),
+            "--interact" => state.farm = Some(farm::Mode::Interact),
             "--growth" => state.farm = Some(farm::Mode::Growth),
             "--trees" => state.farm = Some(farm::Mode::Trees),
             "--spread" => state.farm = Some(farm::Mode::Spread),

@@ -40,8 +40,11 @@ The natural waterlogging layout removes the supports of amethyst buds,
 pointed dripstone, sea pickles, fans and both heights of seagrass.
 It checks the water left behind and subsequent flow into the gaps.
 
-All 18 layouts matched, covering 877 sampled frames. The decoration probe
-also recorded a delay-zero fluid tick from a spring and delay-zero cave-air
+The two sponge layouts check the absorption limit, a second sponge in the
+same pool, underwater plants, flowing water, waterlogged blocks and water
+arriving beside a dry sponge. Each frame also lists pending fluid ticks as
+`t=x,y,z:delay` in the order they were scheduled. The 20 layouts cover
+912 frames. The decoration probe also recorded a delay-zero fluid tick from a spring and delay-zero cave-air
 block ticks from a lake's carved space.
 
 ## Water bottles

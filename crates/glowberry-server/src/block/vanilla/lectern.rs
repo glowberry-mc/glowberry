@@ -15,7 +15,8 @@ use crate::{
 };
 
 pub(super) static LECTERN: Behaviour = Behaviour {
-    interact_item: |level, pos, state, actor, hand, stack| {
+    interact_item: |level, hit, state, actor, hand, stack| {
+        let pos = hit.pos;
         if state.get(HAS_BOOK) == Some(true) {
             level.open_menu(actor.entity_id, pos);
         } else if tags::item::LECTERN_BOOKS.contains(stack.item().0) {

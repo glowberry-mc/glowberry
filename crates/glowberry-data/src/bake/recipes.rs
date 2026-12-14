@@ -19,6 +19,7 @@ pub enum CookingKind {
     Smelting,
     Blasting,
     Smoking,
+    Campfire,
 }
 
 #[repr(C)]
@@ -378,6 +379,7 @@ pub(super) fn cooking(
             Some("minecraft:smelting") => CookingKind::Smelting,
             Some("minecraft:blasting") => CookingKind::Blasting,
             Some("minecraft:smoking") => CookingKind::Smoking,
+            Some("minecraft:campfire_cooking") => CookingKind::Campfire,
             _ => continue,
         };
         let (result, count) = result_item_and_count(doc).unwrap();
@@ -388,7 +390,14 @@ pub(super) fn cooking(
                 .ok_or_else(|| Error::new(format!("invalid cooking ingredient in {id}")))?,
             result,
             count,
-            ticks: i32::try_from(doc["cookingtime"].as_u64().unwrap_or(200)).unwrap(),
+            ticks: i32::try_from(doc["cookingtime"].as_u64().unwrap_or(
+                if kind == CookingKind::Campfire {
+                    600
+                } else {
+                    200
+                },
+            ))
+            .unwrap(),
             experience: doc["experience"].as_f64().unwrap_or(0.0) as f32,
         });
     }

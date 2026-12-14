@@ -403,6 +403,7 @@ impl Player {
             main_hand: self.inventory.main_hand(),
             off_hand: self.inventory.off_hand(),
             creative: self.game_mode == GameMode::Creative,
+            hungry: self.vitals.food < crate::vitals::MAX_FOOD,
             may_build: self.game_mode.may_build(),
         }
     }
@@ -2036,8 +2037,8 @@ impl Game {
                     let at = block_at(rel);
                     let state = self.world.block(at);
                     bodies.push(encode(&BlockUpdate { pos: at, state }));
-                    if glowberry_data::tags::block::ALL_SIGNS.contains(state.block().0)
-                        && let Some(update) = self.sign_packet(at)
+                    if state.block().data().block_entity_type().is_some()
+                        && let Some(update) = self.block_entity_packet(at)
                     {
                         bodies.push(update);
                     }
@@ -2051,8 +2052,8 @@ impl Game {
                         changes: &states,
                     }));
                     for (rel, state) in states {
-                        if glowberry_data::tags::block::ALL_SIGNS.contains(state.block().0)
-                            && let Some(update) = self.sign_packet(block_at(rel))
+                        if state.block().data().block_entity_type().is_some()
+                            && let Some(update) = self.block_entity_packet(block_at(rel))
                         {
                             bodies.push(update);
                         }
@@ -2238,7 +2239,7 @@ impl Game {
             self.tick_player_use(i);
             self.tick_player_projectiles(i);
             self.tick_player_contact(i);
-            self.tick_player_brittle_ice(i);
+            self.tick_player_footing(i);
             self.tick_player_bubbles(i);
             self.tick_portal(i);
             self.pick_up_items(i);
@@ -2503,6 +2504,7 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
             | Effect::PutBook { .. }
             | Effect::UseSign { .. }
             | Effect::UseRespawnBlock { .. }
+            | Effect::EatCake { .. }
             | Effect::ChangeHeldItem { .. } => {
                 continue;
             }

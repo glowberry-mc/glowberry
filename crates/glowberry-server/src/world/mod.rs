@@ -169,6 +169,8 @@ pub(crate) enum Traced {
     #[cfg(test)]
     Event(scheduled::BlockEvent),
     #[cfg(test)]
+    Queued(usize),
+    #[cfg(test)]
     Sound(glowberry_protocol::packets::block::Sound),
     #[cfg(test)]
     Level(glowberry_protocol::packets::block::LevelEvent),
@@ -223,6 +225,7 @@ struct LevelState {
 
 pub enum InventoryTick {
     Furnace(FurnaceTick),
+    Campfire([glowberry_protocol::item::ItemStack; 4]),
     Brewing,
     Hopper(HopperTick),
     Idle,
@@ -1527,6 +1530,12 @@ impl World {
         )
     }
 
+    /// Raw fixture edits discard any drops.
+    #[cfg(test)]
+    pub fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState> {
+        self.set_block_with_drops(pos, state, |_| {})
+    }
+
     /// Sets a block and queues its light, which settles on the next tick.
     /// Returns the block that was there, or `None` if the chunk isn't loaded
     /// or the position is outside the world.
@@ -1535,7 +1544,12 @@ impl World {
     /// only outlives a change of state within the same block: anything else
     /// removes it, contents and all. Callers that should drop the contents,
     /// as a player breaking a chest does, take the block entity first.
-    pub fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState> {
+    pub(crate) fn set_block_with_drops(
+        &mut self,
+        pos: BlockPos,
+        state: BlockState,
+        mut drop_item: impl FnMut(glowberry_protocol::item::ItemStack),
+    ) -> Option<BlockState> {
         if !(self.height.min_y..self.height.max_y()).contains(&pos.y) {
             return None;
         }
@@ -1614,12 +1628,22 @@ impl World {
                 if state == block::END_PORTAL {
                     chunk.set_block_entity(local, BlockEntityData::EndPortal);
                 }
-                if removed.is_some_and(|data| data.ticks_inventory())
+                if removed
+                    .as_ref()
+                    .is_some_and(BlockEntityData::ticks_inventory)
                     || (old.block().data().block_entity_type().is_some()
                         && (old.block() == block::HOPPER.block()
+                            || glowberry_data::tags::block::CAMPFIRES.contains(old.block().0)
                             || FurnaceKind::from_id(old.block().name()).is_some()))
                 {
                     self.remove_inventory_ticker(pos);
+                }
+                // Player breaks and explosions take their contents before
+                // this point. A plain replacement still returns the food.
+                if let Some(BlockEntityData::Campfire(fire)) = removed {
+                    for stack in fire.items.into_iter().filter(|s| !s.is_empty()) {
+                        drop_item(stack);
+                    }
                 }
             }
             self.portals.block_changed(pos, old, state);
@@ -1848,6 +1872,21 @@ impl World {
                         .tick_furnace(local)
                         .map(InventoryTick::Furnace)
                 };
+            }
+            BlockEntityData::Campfire(fire) => {
+                let lit = chunk
+                    .block(local.x(), pos.y, local.z())
+                    .get(glowberry_data::property::LIT)
+                    == Some(true);
+                if !fire.active(lit) {
+                    return Some(InventoryTick::Idle);
+                }
+                let BlockEntityData::Campfire(fire) =
+                    &mut self.chunks.get_mut(&at)?.block_entity_mut(local)?.data
+                else {
+                    unreachable!()
+                };
+                return Some(InventoryTick::Campfire(fire.tick(lit)));
             }
             BlockEntityData::Storage(stand) if stand.kind == StorageKind::BrewingStand => {
                 return Some(InventoryTick::Brewing);

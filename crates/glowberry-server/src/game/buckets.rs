@@ -185,10 +185,10 @@ impl Game {
                     PLAYER_SOUNDS,
                     sound,
                 );
-                (item, None)
+                item
             })
         } else {
-            pour(&mut level, bucket, hit, face, player.sneaking).map(|(pos, waterlogged)| {
+            pour(&mut level, bucket, hit, face, player.sneaking).map(|pos| {
                 let centre = [pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5);
                 let category = if matches!(bucket, Bucket::Water | Bucket::Lava) {
                     Sound::BLOCKS
@@ -202,16 +202,13 @@ impl Game {
                     category,
                     bucket.empty_sound(),
                 );
-                (empty_bucket(), waterlogged.then_some(pos))
+                empty_bucket()
             })
         };
-        let Some((result, waterlogged)) = result else {
+        let Some(result) = result else {
             return;
         };
         let effects = level.effects;
-        if let Some(pos) = waterlogged {
-            self.world.schedule_fluid(pos, self.world.block(pos));
-        }
         self.apply_effects(effects);
         self.finish_bucket(index, hand, result);
     }
@@ -225,6 +222,9 @@ impl Game {
     pub(super) fn change_held_item(&mut self, index: usize, hand: Hand, change: HeldItemChange) {
         let player = &mut self.players[index];
         match change {
+            HeldItemChange::Give(stack) => {
+                player.inventory.add_or_throw(stack);
+            }
             HeldItemChange::Replace(stack) => {
                 let slot = super::bows::hand_slot(player, hand);
                 player.inventory.set_slot(slot, stack);
@@ -343,15 +343,14 @@ fn pick_up(level: &mut BlockWorld<'_>, pos: BlockPos) -> Option<(ItemStack, &'st
     Some((stack(item), sound))
 }
 
-/// Returns the placement position and whether a newly waterlogged block needs
-/// its own tick. Standalone sources are scheduled by the normal block write.
+/// Returns the placement position, including a container filled in place.
 fn pour(
     level: &mut BlockWorld<'_>,
     bucket: Bucket,
     hit: BlockPos,
     face: Direction,
     sneaking: bool,
-) -> Option<(BlockPos, bool)> {
+) -> Option<BlockPos> {
     let source = bucket.contents();
     let adjacent = block::relative(hit, face);
     // Water is offered to the clicked container first. Sneaking skips that
@@ -378,7 +377,7 @@ fn pour(
         None => return None,
     };
     if old == next {
-        return Some((pos, false));
+        return Some(pos);
     }
     if next == source && !old.data().is_air() && old.data().fluid.is_empty() {
         level.effects.push(Effect::Drops { pos, state: old });
@@ -387,9 +386,12 @@ fn pour(
         }
         level.set_block(pos, blocks::AIR, flags::DEFAULT);
     }
-    level
-        .set_block(pos, next, flags::DEFAULT)
-        .then_some((pos, wet.is_some()))
+    if wet.is_some() {
+        block::interactions::waterlog(level, pos, next);
+        Some(pos)
+    } else {
+        level.set_block(pos, next, flags::DEFAULT).then_some(pos)
+    }
 }
 
 #[cfg(test)]
@@ -535,6 +537,7 @@ mod tests {
             main_hand: &empty,
             off_hand: &empty,
             creative: false,
+            hungry: false,
             may_build: true,
         };
         let ray = ray::Ray::from_actor(&actor);
@@ -572,7 +575,7 @@ mod tests {
         let mut level = BlockWorld::new(&mut world, &rules, &mut changes);
         assert_eq!(
             pour(&mut level, Bucket::Water, slab, Direction::West, false),
-            Some((slab, true))
+            Some(slab)
         );
         assert_eq!(level.block(slab).get(WATERLOGGED), Some(true));
         assert_eq!(level.block(side), blocks::AIR);
@@ -582,7 +585,7 @@ mod tests {
 
         assert_eq!(
             pour(&mut level, Bucket::Axolotl, slab, Direction::West, true),
-            Some((side, false))
+            Some(side)
         );
         assert_eq!(level.block(side), blocks::WATER);
         assert_eq!(level.block(slab), blocks::OAK_SLAB);
@@ -617,6 +620,7 @@ mod tests {
             main_hand: &bucket,
             off_hand: &ItemStack::EMPTY,
             creative: false,
+            hungry: false,
             may_build: true,
         };
         let powdered = glowberry_protocol::packets::block::BlockHit {
@@ -635,12 +639,12 @@ mod tests {
 
         assert_eq!(
             pour(&mut level, Bucket::Lava, hit, Direction::West, false),
-            Some((west, false))
+            Some(west)
         );
         assert_eq!(level.block(west), blocks::OBSIDIAN);
         assert_eq!(
             pour(&mut level, Bucket::Lava, hit, Direction::East, false),
-            Some((east, false))
+            Some(east)
         );
         let (bucket, _) = pick_up(&mut level, east).unwrap();
         assert_eq!(bucket.item().name(), "minecraft:lava_bucket");

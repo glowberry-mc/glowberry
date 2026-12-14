@@ -486,6 +486,40 @@ fn a_chunk_that_leaves_before_its_turn_is_saved_on_the_saves_clock() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn only_a_campfire_with_changing_progress_copies_its_chunk() {
+    use glowberry_data::{
+        property::LIT,
+        recipes::{CookingKind, find_cooking_recipe},
+    };
+    let dir = temp_world("save-campfires");
+    let mut world = World::open(&flat(&dir)).unwrap();
+    let positions = row(3);
+    load_all(&mut world, &positions);
+    let beef = ItemId::from_name("beef").unwrap();
+    let recipe = find_cooking_recipe(CookingKind::Campfire, beef).unwrap();
+    for (index, at) in positions.into_iter().enumerate() {
+        let pos = here(at);
+        let mut fire = crate::block_entity::campfire::Campfire::default();
+        if index != 0 {
+            fire.insert(0, &ItemStack::new(beef, 1, None), recipe);
+        }
+        world.set_block(pos, block::CAMPFIRE.with(LIT, index != 1).unwrap());
+        world.set_block_entity(pos, BlockEntityData::Campfire(Box::new(fire)));
+    }
+    world.begin_save();
+    assert_eq!(world.begin_inventory_ticks(), 3);
+    for index in 0..3 {
+        let pos = world.inventory_ticker(index);
+        let tick = world.tick_inventory(pos).unwrap();
+        assert_eq!(matches!(tick, InventoryTick::Campfire(_)), index == 2);
+    }
+    world.finish_inventory_ticks();
+    assert_eq!(world.chunks.early_copies(), 1);
+    world.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
 fn place_furnace(world: &mut World, pos: BlockPos) {
     world.set_block(pos, block::FURNACE);
     world.set_block_entity(

@@ -19,7 +19,8 @@ use glowberry_protocol::{
 };
 
 use super::{
-    ChunkSender, Game, Player, View, projectiles::HitSource, redstone::Present, send_effects,
+    ChunkSender, Game, Player, View, effects::Living, projectiles::HitSource, redstone::Present,
+    send_effects,
 };
 use crate::{
     block::{self, BlockWorld},
@@ -555,6 +556,11 @@ impl Game {
                 }
             }
             BlockEntityData::Lectern(desk) => self.spawn_block_drop(pos, desk.book),
+            BlockEntityData::Campfire(fire) => {
+                for stack in fire.items {
+                    self.spawn_block_drop(pos, stack);
+                }
+            }
             BlockEntityData::Furnace(mut furnace) => {
                 for stack in std::mem::take(&mut furnace.items) {
                     self.spawn_block_drop(pos, stack);
@@ -743,14 +749,28 @@ impl Game {
     /// ticks, and loot from blocks that broke on their own.
     pub(super) fn apply_effects(&mut self, effects: impl IntoIterator<Item = block::Effect>) {
         let mut rest = smallvec::SmallVec::<[block::Effect; 4]>::new();
+        #[cfg(test)]
+        let effects = effects.into_iter().enumerate();
         for effect in effects {
+            #[cfg(test)]
+            let (index, effect) = effect;
             #[cfg(test)]
             if let Some(trace) = &mut self.world.trace {
                 use crate::world::Traced;
-                match &effect {
-                    block::Effect::Event { event, .. } => trace.push(Traced::Level(*event)),
-                    block::Effect::Sound { sound, .. } => trace.push(Traced::Sound(*sound)),
-                    _ => {}
+                let sent = match &effect {
+                    block::Effect::Event { event, .. } => Some(Traced::Level(*event)),
+                    block::Effect::Sound { sound, .. } => Some(Traced::Sound(*sound)),
+                    _ => None,
+                };
+                if let Some(sent) = sent {
+                    if let Some(slot) = trace
+                        .iter_mut()
+                        .find(|entry| matches!(entry, Traced::Queued(i) if *i == index))
+                    {
+                        *slot = sent;
+                    } else {
+                        trace.push(sent);
+                    }
                 }
             }
             match effect {
@@ -856,6 +876,12 @@ impl Game {
                     if let Some(index) = self.players.iter().position(|p| p.entity_id == entity_id)
                     {
                         self.open_menu(index, pos);
+                    }
+                }
+                block::Effect::EatCake { entity_id } => {
+                    if let Some(player) = self.players.iter_mut().find(|p| p.entity_id == entity_id)
+                    {
+                        player.vitals.eat(2, 0.4);
                     }
                 }
                 block::Effect::ChangeHeldItem {
@@ -1059,31 +1085,47 @@ impl Game {
         }
     }
 
-    pub(super) fn tick_player_brittle_ice(&mut self, index: usize) {
+    pub(super) fn tick_player_footing(&mut self, index: usize) {
         let player = &self.players[index];
         if player.on_ground && player.game_mode != GameMode::Spectator && !player.vitals.is_dead() {
-            self.step_on_brittle_ice(player.position, Some(index));
+            self.step_on_block(player.position, Living::Player(index));
         }
     }
 
-    pub(super) fn step_on_brittle_ice(&mut self, at: [f64; 3], player: Option<usize>) {
+    pub(super) fn step_on_block(&mut self, at: [f64; 3], entity: Living) {
         let pos = BlockPos::new(
             at[0].floor() as i32,
             (at[1] - 0.000_001).floor() as i32,
             at[2].floor() as i32,
         );
-        if self.world.block(pos).block() == glowberry_data::block::BRITTLE_ICE.block()
-            && player.map_or_else(
-                || {
-                    self.world
+        let state = self.world.block(pos);
+        let ice = state.block() == glowberry_data::block::BRITTLE_ICE.block();
+        let ore = self.rules.is(state, &block::interactions::ORE)
+            && state.get(glowberry_data::property::LIT) == Some(false);
+        if !ice && !ore {
+            return;
+        }
+        let reacts = match entity {
+            Living::Player(index) => {
+                (!ore || !self.players[index].sneaking) && !self.spawn_protects(index, pos)
+            }
+            Living::Mob(slot) => {
+                (!ice
+                    || !tags::entity_type::DOES_NOT_BREAK_BRITTLE_ICE
+                        .contains(self.entities.mob(slot).type_id.0))
+                    && self
+                        .world
                         .game_rules()
                         .get_bool("minecraft:mob_griefing", true)
-                },
-                |index| !self.spawn_protects(index, pos),
-            )
-        {
+            }
+        };
+        if reacts {
             let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-            crate::block::crack_ice(&mut level, pos);
+            if ice {
+                crate::block::crack_ice(&mut level, pos);
+            } else {
+                block::interactions::light_ore(&mut level, pos, state);
+            }
             let effects = level.effects;
             self.apply_effects(effects);
         }

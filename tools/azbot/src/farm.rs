@@ -15,6 +15,7 @@ use super::buckets::{select, wait_for, wait_for_spawn};
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Mode {
     Farm,
+    Interact,
     Growth,
     Trees,
     Spread,
@@ -27,6 +28,7 @@ pub(super) async fn handle(bot: Client, event: Event, mode: Mode) -> eyre::Resul
         Event::Init => {
             let result = match mode {
                 Mode::Farm => farm(&bot).await,
+                Mode::Interact => interact(&bot).await,
                 Mode::Growth => grow(&bot).await,
                 Mode::Trees => trees(&bot).await,
                 Mode::Spread => spread(&bot).await,
@@ -721,5 +723,162 @@ async fn fire(bot: &Client) -> eyre::Result<()> {
     .await?;
     bot.write_command_packet("gamerule random_tick_speed 0");
     println!("[{}] lava lit the planks", bot.username());
+    Ok(())
+}
+
+async fn interact(bot: &Client) -> eyre::Result<()> {
+    wait_for_spawn(bot).await?;
+    let world = bot.world()?;
+    let kind = |pos| world.read().get_block_state(pos).map(BlockKind::from);
+    let property = |pos, name: &str| {
+        world
+            .read()
+            .get_block_state(pos)?
+            .to_trait()
+            .get_property(name)
+    };
+    let mut sequence = 1..;
+    let mut use_on = |pos, face| click(bot, pos, face, sequence.next().unwrap());
+    let cake = BlockPos::new(42, -60, 40);
+    let wire = BlockPos::new(44, -60, 40);
+    let birthday = BlockPos::new(42, -60, 39);
+    let pot = BlockPos::new(40, -60, 38);
+    let pumpkin = BlockPos::new(39, -60, 38);
+    let fire = BlockPos::new(41, -60, 42);
+    let ore = BlockPos::new(38, -60, 40);
+    let pond = BlockPos::new(38, -61, 42);
+    let sponge = BlockPos::new(38, -60, 42);
+    for command in [
+        "difficulty normal",
+        "gamerule spawn_mobs false",
+        "gamerule random_tick_speed 0",
+        "tp @s 40.5 -60 40.5",
+        "effect give @s hunger 10 255 true",
+    ] {
+        bot.write_command_packet(command);
+    }
+    wait_for(
+        bot,
+        "Plot did not load or hunger did not take effect",
+        || Ok(bot.position()?.x == 40.5 && kind(wire).is_some() && bot.hunger()?.food <= 15),
+    )
+    .await?;
+    for command in [
+        "effect clear @s hunger",
+        "setblock 42 -60 40 cake",
+        "setblock 43 -60 40 comparator[facing=west]",
+        "setblock 44 -60 40 redstone_wire",
+        "setblock 42 -60 39 cake",
+        "setblock 40 -60 38 flower_pot",
+        "setblock 39 -60 38 pumpkin",
+        "fill 40 -60 43 42 -59 43 stone",
+        "fill 40 -60 42 40 -59 42 stone",
+        "fill 42 -60 42 42 -59 42 stone",
+        "setblock 41 -60 42 campfire",
+        "setblock 38 -60 40 redstone_ore",
+        "setblock 38 -61 42 water",
+        "setblock 39 -60 42 stone",
+    ] {
+        bot.write_command_packet(command);
+    }
+    wait_for(bot, "Whole cake did not supply 14", || {
+        Ok(property(wire, "power") == Some("14"))
+    })
+    .await?;
+    for (bites, power) in [("1", "12"), ("2", "10")] {
+        let food = bot.hunger()?.food;
+        use_on(cake, Direction::Up);
+        wait_for(
+            bot,
+            "Slice did not feed the player and lower the signal",
+            || {
+                Ok(property(cake, "bites") == Some(bites)
+                    && property(wire, "power") == Some(power)
+                    && bot.hunger()?.food == food + 2)
+            },
+        )
+        .await?;
+    }
+    use_on(ore, Direction::Up);
+    wait_for(bot, "Ore did not light", || {
+        Ok(property(ore, "lit") == Some("true"))
+    })
+    .await?;
+    for item in [
+        "red_candle",
+        "flint_and_steel",
+        "dandelion",
+        "shears",
+        "sponge",
+        "beef",
+        "iron_shovel",
+    ] {
+        bot.write_command_packet(&format!("give @s {item}"));
+    }
+    select(bot, "minecraft:red_candle").await?;
+    use_on(birthday, Direction::Up);
+    wait_for(bot, "Candle did not attach", || {
+        Ok(kind(birthday) == Some(BlockKind::RedCandleCake))
+    })
+    .await?;
+    select(bot, "minecraft:flint_and_steel").await?;
+    use_on(birthday, Direction::Up);
+    wait_for(bot, "Candle did not light", || {
+        Ok(property(birthday, "lit") == Some("true"))
+    })
+    .await?;
+    select(bot, "minecraft:dandelion").await?;
+    use_on(pot, Direction::Up);
+    wait_for(bot, "Flower was not potted", || {
+        Ok(kind(pot) == Some(BlockKind::PottedDandelion))
+    })
+    .await?;
+    select(bot, "minecraft:shears").await?;
+    use_on(pumpkin, Direction::Up);
+    wait_for(bot, "Pumpkin was not carved", || {
+        Ok(kind(pumpkin) == Some(BlockKind::CarvedPumpkin))
+    })
+    .await?;
+    select(bot, "minecraft:sponge").await?;
+    eyre::ensure!(kind(pond) == Some(BlockKind::Water), "Pond is dry");
+    use_on(BlockPos::new(39, -60, 42), Direction::West);
+    wait_for(bot, "Sponge did not drain water underneath", || {
+        Ok(kind(sponge) == Some(BlockKind::WetSponge) && kind(pond) == Some(BlockKind::Air))
+    })
+    .await?;
+    select(bot, "minecraft:beef").await?;
+    use_on(fire, Direction::Up);
+    wait_for(bot, "Campfire did not take the beef", || {
+        Ok(count_item(bot, "minecraft:beef")? == 0)
+    })
+    .await?;
+    // A recipe takes 600 server ticks. Stand by the fire for pickup.
+    bot.write_command_packet("tp @s 41.5 -60 41.68");
+    for _ in 0..90 {
+        if count_item(bot, "minecraft:cooked_beef")? == 1 {
+            break;
+        }
+        bot.wait_ticks(10).await;
+    }
+    eyre::ensure!(
+        count_item(bot, "minecraft:cooked_beef")? == 1,
+        "Did not collect cooked beef"
+    );
+    select(bot, "minecraft:iron_shovel").await?;
+    use_on(fire, Direction::Up);
+    wait_for(bot, "Shovel did not put out the campfire", || {
+        Ok(property(fire, "lit") == Some("false"))
+    })
+    .await?;
+    select(bot, "minecraft:flint_and_steel").await?;
+    use_on(fire, Direction::Up);
+    wait_for(bot, "Campfire did not relight", || {
+        Ok(property(fire, "lit") == Some("true"))
+    })
+    .await?;
+    println!(
+        "[{}] Ate two slices, checked comparator, candle, pot, pumpkin, sponge and ore, collected cooked beef and relit the fire",
+        bot.username()
+    );
     Ok(())
 }

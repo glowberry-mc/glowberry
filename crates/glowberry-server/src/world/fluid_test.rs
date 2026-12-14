@@ -512,6 +512,26 @@ fn compare_trace(variable: &str, layouts: &str) {
                         }
                     }
                 }
+                if name.starts_with("sponge_") {
+                    let at = super::ChunkPos { x: 0, z: 0 };
+                    let mut extra = glowberry_nbt::Compound::new();
+                    super::scheduled::ChunkTicks::save(
+                        world.chunks[&at].ticks.as_deref(),
+                        at,
+                        world.time,
+                        &mut extra,
+                    );
+                    for entry in extra.list("fluid_ticks").unwrap() {
+                        let row = entry.as_compound().unwrap();
+                        let dy = row.int("y").unwrap() - y;
+                        if (bottom..=top).contains(&dy) {
+                            let x = row.int("x").unwrap();
+                            let z = row.int("z").unwrap();
+                            let delay = row.int("t").unwrap();
+                            write!(actual, " t={x},{dy},{z}:{delay}").unwrap();
+                        }
+                    }
+                }
                 actual.push('\n');
             }
         }

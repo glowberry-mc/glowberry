@@ -403,6 +403,12 @@ public final class LightHarness {
         BlockState redstone = Blocks.REDSTONE_TORCH.defaultBlockState();
         record Source(String name, BlockState state) {}
         var sources = List.of(
+            new Source("campfire", Blocks.CAMPFIRE.defaultBlockState().setValue(BlockStateProperties.LIT, true)),
+            new Source("soul_campfire", Blocks.SOUL_CAMPFIRE.defaultBlockState().setValue(BlockStateProperties.LIT, true)),
+            new Source("redstone_ore", Blocks.REDSTONE_ORE.defaultBlockState().setValue(BlockStateProperties.LIT, true)),
+            new Source("deepslate_redstone_ore", Blocks.DEEPSLATE_REDSTONE_ORE.defaultBlockState().setValue(BlockStateProperties.LIT, true)),
+            new Source("candle", Blocks.CANDLE.defaultBlockState().setValue(BlockStateProperties.LIT, true)),
+            new Source("candle_cake", Blocks.CANDLE_CAKE.defaultBlockState().setValue(BlockStateProperties.LIT, true)),
             new Source("torch", Blocks.TORCH.defaultBlockState()),
             new Source("soul_torch", Blocks.SOUL_TORCH.defaultBlockState()),
             new Source("redstone_torch", redstone),

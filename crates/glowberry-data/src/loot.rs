@@ -1,4 +1,4 @@
-//! Views over the block, chest, fishing and bartering loot in the data image.
+//! Views over block drops, interaction, chest, fishing and bartering loot in the data image.
 
 use std::{fmt, sync::OnceLock};
 
@@ -31,7 +31,7 @@ impl BlockId {
     }
 }
 
-/// Named chest and fishing loot tables, including nested entries.
+/// Named chest, interaction and fishing loot tables, including nested entries.
 pub fn named_table(id: &str) -> Option<LootTable> {
     let loot = loot();
     let named = loot.slice(loot.named);
