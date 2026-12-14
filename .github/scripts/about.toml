@@ -1,6 +1,8 @@
 max-depth = 1
 ignore-dev-dependencies = true
 ignore-build-dependencies = true
+# The archive includes Glowberry's own LICENSE separately.
+private = { ignore = true }
 accepted = [
     "MIT",
     "Apache-2.0",
@@ -12,3 +14,23 @@ accepted = [
     "Unicode-3.0",
     "Zlib",
 ]
+
+# Keep the additional notices in the published files, including musl's in libm.
+[sha1_smol.clarify]
+license = "BSD-3-Clause"
+[[sha1_smol.clarify.files]]
+path = "LICENSE"
+checksum = "282a21b0710441c364025461a447362daf18f5798a7b72ae2f801a2aa536da51"
+
+[libm.clarify]
+license = "MIT"
+[[libm.clarify.files]]
+path = "LICENSE.txt"
+checksum = "3823dda7cf046602f4b4e77ec8e227863dc4736037cc85bb33d9f19febe16bb7"
+
+# memfd offers either licence. Its MIT file still has a blank copyright notice.
+[memfd.clarify]
+license = "Apache-2.0"
+[[memfd.clarify.files]]
+path = "LICENSE-APACHE"
+checksum = "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"

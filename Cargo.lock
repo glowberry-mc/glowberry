@@ -812,6 +812,7 @@ dependencies = [
 name = "glowberry-datagen"
 version = "0.1.0"
 dependencies = [
+ "glowberry-bake",
  "serde_json",
  "zip",
 ]
