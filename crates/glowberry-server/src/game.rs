@@ -63,6 +63,7 @@ mod cauldrons;
 mod combat;
 #[path = "commands/mod.rs"]
 mod commands;
+mod crystals;
 mod dimensions;
 mod effects;
 #[cfg(feature = "embedded")]
@@ -234,7 +235,6 @@ struct Game {
     /// Players waiting for the far side of a portal.
     travels: Vec<portals::Travel>,
     trade_draws: crate::entity::mob::villager::Draws,
-    end_exit_checked: bool,
     /// Connections waiting for their player file from the IO thread.
     joining: Vec<Joining>,
     next_entity_id: i32,
@@ -648,7 +648,6 @@ impl Game {
             closing: Vec::new(),
             travels: Vec::new(),
             trade_draws: Default::default(),
-            end_exit_checked: false,
             joining: Vec::new(),
             next_entity_id: 1,
             ticks: 0,
@@ -2289,8 +2288,7 @@ impl Game {
                 }
                 self.enter(dimension);
                 self.world.tick_at(time);
-                if dimension == Dimension::End && !self.end_exit_checked && !self.players.is_empty()
-                {
+                if self.world.needs_end_exit() && !self.players.is_empty() {
                     self.prepare_end_exit();
                 }
             }
@@ -2451,6 +2449,7 @@ impl Game {
     /// The end of a dimension's tick: chunk sending, keep-alives, unloading
     /// and the next chunks of a save under way.
     fn finish_dimension_tick(&mut self) {
+        let hold_exit = self.world.needs_end_exit() && !self.players.is_empty();
         if std::mem::take(&mut self.views_changed) {
             // Updating player views cancels pending loads outside them. Keep
             // the chunks needed by pearls and cartographers too.
@@ -2469,7 +2468,12 @@ impl Game {
                 .map(|player| player.view)
                 .chain(pearls)
                 .chain(maps);
-            self.world.set_views(views.collect());
+            // Keep outstanding fountain requests through player view changes.
+            let exit = hold_exit.then_some(View {
+                center: ChunkPos { x: 0, z: 0 },
+                radius: 1,
+            });
+            self.world.set_views(views.chain(exit).collect());
         }
         for i in 0..self.players.len() {
             self.send_chunks(i);
@@ -2503,6 +2507,7 @@ impl Game {
             self.world.unload_unless(|pos| {
                 players.iter().any(|p| p.view.contains(pos))
                     || self.entities.held_by_pearl(pos)
+                    || (hold_exit && crate::world::EXIT_CHUNKS.contains(&pos))
                     || travels.iter().any(|travel| travel.holds(dimension, pos))
             });
         }

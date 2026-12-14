@@ -196,6 +196,7 @@ pub enum LevelFile {
     Weather(WeatherData),
     Maps(Box<maps::MapSave>),
     Sequences(glowberry_nbt::Compound),
+    EndFight(Box<glowberry_nbt::Compound>),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -208,6 +209,14 @@ impl LevelFile {
                 "random sequences",
                 glowberry_anvil::world_state::write_saved_data(
                     &world.join(super::sequences::FILE),
+                    data,
+                    glowberry_data::WORLD_VERSION,
+                ),
+            ),
+            Self::EndFight(data) => (
+                super::end_exit::FILE,
+                glowberry_anvil::world_state::write_saved_data(
+                    &world.join(super::end_exit::FILE),
                     data,
                     glowberry_data::WORLD_VERSION,
                 ),

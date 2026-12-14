@@ -208,12 +208,18 @@ impl Game {
     /// The fountain belongs to the fight, outside biome decoration. Until
     /// the dragon is implemented the first player gets the active exit.
     pub(in crate::game) fn prepare_end_exit(&mut self) {
-        let origin = ChunkPos { x: 0, z: 0 };
-        if !load_exit(&mut self.world, &mut [origin; 2], BlockPos::new(0, 0, 0), 3) {
+        if !self.world.load_end_exit() {
             return;
         }
-        self.end_exit_checked = true;
-        let y = self.world.loaded(origin).unwrap().height(0, 0, 0) - 1;
+        let active = self.world.has_end_exit() || self.build_end_exit();
+        self.world.finish_end_exit(active);
+        self.views_changed = true;
+    }
+
+    fn build_end_exit(&mut self) -> bool {
+        let origin = ChunkPos { x: 0, z: 0 };
+        // A torch above the ground does not raise the fountain.
+        let y = self.world.loaded(origin).unwrap().height(3, 0, 0) - 1;
         // Preserve old void chunks, player builds and existing fountains,
         // including inactive ones in imported worlds.
         if y <= 0
@@ -223,15 +229,17 @@ impl Game {
                     .all(|z| self.world.block(BlockPos::new(x, y - 2, z)) == block::END_STONE)
             })
         {
-            return;
+            return false;
         }
         let mut natural = true;
         glowberry_features::end::podium([0, y, 0], true, |[x, y, z], _| {
             let state = self.world.block(BlockPos::new(x, y, z));
-            natural &= state == block::END_STONE || state.data().is_air();
+            natural &= state == block::END_STONE
+                || state.data().is_air()
+                || (x == 0 && z == 0 && state == block::TORCH);
         });
         if !natural {
-            return;
+            return false;
         }
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
         glowberry_features::end::podium([0, y, 0], true, |[x, y, z], state| {
@@ -239,6 +247,7 @@ impl Game {
         });
         let effects = level.effects;
         self.apply_effects(effects);
+        true
     }
 
     fn build_end_platform(&mut self) {
@@ -331,16 +340,25 @@ mod tests {
     }
 
     #[test]
-    fn first_visit_builds_the_exit_once_across_four_chunks() {
-        let (_dir, mut game) = portal_game(true);
-        game.enter(Dimension::End);
-        for x in -1..=0 {
-            for z in -1..=0 {
-                load(&mut game, ChunkPos { x, z });
-            }
-        }
+    fn first_visit_holds_the_exit_across_unloads_and_never_rebuilds_it() {
+        let (dir, mut game) = portal_game(true);
+        let player = bottom_centre(END_ARRIVAL);
+        let _packets = join_probe(&mut game, player);
+        game.change_dimension(0, Dimension::End, player, [0.0; 2], false);
+        game.players[0].view.radius = 3;
+        game.players[0].chunks.pending.clear();
+        load(&mut game, ORIGIN);
         game.prepare_end_exit();
+        game.ticks = 20;
+        game.finish_dimension_tick();
+        assert!(game.world.loaded(ORIGIN).is_some());
+        for pos in crate::world::EXIT_CHUNKS {
+            load(&mut game, pos);
+        }
         let y = 61;
+        game.world
+            .set_block(BlockPos::new(0, y + 1, 0), block::TORCH);
+        game.prepare_end_exit();
         for x in [-1, 1] {
             for z in [-1, 1] {
                 let pos = BlockPos::new(x, y, z);
@@ -352,11 +370,37 @@ mod tests {
                 block::WALL_TORCH.block()
             );
         }
-        let pos = BlockPos::new(1, y, 0);
-        game.world.set_block(pos, block::AIR);
+        // Restore a plausible island surface so that only the saved fight
+        // state can distinguish this from a fresh End after a restart.
+        glowberry_features::end::podium([0, y, 0], true, |[x, h, z], _| {
+            let state = if h <= y { block::END_STONE } else { block::AIR };
+            game.world.set_block(BlockPos::new(x, h, z), state);
+        });
+        game.save_and_flush();
+        let path = Dimension::End
+            .folder(&dir.0)
+            .join("data/minecraft/ender_dragon_fight.dat");
+        let (data, version) = glowberry_anvil::world_state::read_saved_data(&path)
+            .unwrap()
+            .unwrap();
+        assert_eq!(version, glowberry_data::WORLD_VERSION);
+        assert_eq!(data.bool("needs_state_scanning"), Some(false));
+        assert_eq!(data.bool("dragon_killed"), Some(true));
+        assert_eq!(data.bool("previously_killed"), Some(true));
+        assert_eq!(data.list("gateways").unwrap().len(), 20);
+        game.ticks = 40;
+        game.finish_dimension_tick();
+        assert!(game.world.loaded(ORIGIN).is_none());
+        game.shutdown();
+
+        let mut game = open_game(&dir.0);
+        game.enter(Dimension::End);
+        for pos in crate::world::EXIT_CHUNKS {
+            load(&mut game, pos);
+        }
         game.prepare_end_exit();
-        assert_eq!(game.world.block(pos), block::AIR);
-        game.world.shutdown();
+        assert_eq!(game.world.block(BlockPos::new(1, y, 0)), block::END_STONE);
+        game.shutdown();
     }
 
     #[test]

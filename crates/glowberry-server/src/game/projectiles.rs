@@ -62,6 +62,7 @@ impl HitSource {
 enum Target {
     Player(usize),
     Mob(Slot),
+    Crystal(Slot),
 }
 
 impl Game {
@@ -345,6 +346,11 @@ impl Game {
                 if mob.health > 0.0 && mob.death_ticks < 20 && !(skip_owner && mob.id == owner_id) {
                     consider(Target::Mob(slot), mob.id, mob.pos, mob.bbox());
                 }
+            } else if slot.pool() == crate::entity::CRYSTALS
+                && let Some(bounds) = self.entities.bounds(slot)
+            {
+                let crystal = self.entities.crystal(slot);
+                consider(Target::Crystal(slot), crystal.id, crystal.pos, bounds);
             }
         });
         let arrow = self.entities.arrow_mut(slot);
@@ -385,6 +391,7 @@ impl Game {
     ) -> bool {
         let (target_id, target_type) = match target {
             Target::Player(index) => (self.players[index].entity_id, "minecraft:player"),
+            Target::Crystal(slot) => (self.entities.crystal(slot).id, crate::entity::crystal::NAME),
             Target::Mob(slot) => {
                 let mob = self.entities.mob(slot);
                 (mob.id, mob.type_id.name())
@@ -459,6 +466,7 @@ impl Game {
                 }
                 landed
             }
+            Target::Crystal(victim) => self.hit_crystal(victim, owner.map(|(id, ..)| id), false),
             Target::Mob(victim) => {
                 let mob = self.entities.mob_mut(victim);
                 let previous_fire = mob.fire;
@@ -493,11 +501,14 @@ impl Game {
         if landed {
             let ammunition = self.entities.arrow(slot).stack.clone();
             let living = match target {
-                Target::Player(index) => super::effects::Living::Player(index),
-                Target::Mob(slot) => super::effects::Living::Mob(slot),
+                Target::Player(index) => Some(super::effects::Living::Player(index)),
+                Target::Mob(slot) => Some(super::effects::Living::Mob(slot)),
+                Target::Crystal(_) => None,
             };
-            for effect in crate::potion::scaled(&ammunition) {
-                self.add_effect(living, effect);
+            if let Some(living) = living {
+                for effect in crate::potion::scaled(&ammunition) {
+                    self.add_effect(living, effect);
+                }
             }
         }
         let arrow = self.entities.arrow_mut(slot);

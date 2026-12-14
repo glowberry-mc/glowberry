@@ -70,7 +70,9 @@ block (-1233, -749) on seed 42. The tool enables the End for its temporary
 worlds and compares all 256 blocks of height. It also compares saved
 crystal positions in each chunk where either side has one. Offline runs have no
 players, so the dragon fight never puts down an exit fountain.
-The [End bot](../tools/azbot/README.md) checks the live exit separately.
+The [End bot](../tools/azbot/README.md) checks the live exit and a crystal
+on both trips. The [explosion probe](../tools/explosion-probe/README.md#end-crystals-and-the-exit)
+records the saved fight state, crystal packets and blast.
 Leave structures off for terrain parity. Glowberry does not start End cities.
 
 On 2026-12-14 the four recorded-order commands above matched all

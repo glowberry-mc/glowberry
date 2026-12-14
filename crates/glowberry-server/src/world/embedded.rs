@@ -162,6 +162,7 @@ impl Files {
     pub(super) fn save_level(&self, file: LevelFile) {
         match file {
             LevelFile::Sequences(data) => self.write_data(sequences::FILE, data),
+            LevelFile::EndFight(data) => self.write_data(end_exit::FILE, *data),
             LevelFile::Maps(save) => {
                 let dir = maps::DIRECTORY;
                 for id in save.first..=save.last {
@@ -490,6 +491,11 @@ impl World {
             .flatten()
             .map(|data| claims::Claims::decode(&data))
             .unwrap_or_default();
+        let exit = if dimension == Dimension::End {
+            end_exit::Exit::load(files.data(end_exit::FILE))
+        } else {
+            end_exit::Exit::IDLE
+        };
         let io = Io::in_memory(files, dimension, terrain, mobs.clone());
         let mut world = Self::empty(
             dimension,
@@ -501,6 +507,7 @@ impl World {
             portals,
         );
         world.claims = claims;
+        world.end_exit = exit;
         world.overworld = overworld;
         world.staged = staged;
         world

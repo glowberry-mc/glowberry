@@ -193,6 +193,21 @@ impl Game {
         {
             return;
         }
+        let creative = player.game_mode == GameMode::Creative;
+        // The packet handler allows three blocks for movement since the client saw the target.
+        let reach = if creative { 8.0 } else { 6.0 };
+        if player.tracking.contains(&id)
+            && let Some(slot) = self.entities.by_id(id)
+            && slot.pool() == crate::entity::CRYSTALS
+            && let Some(bounds) = self.entities.bounds(slot)
+            && distance_to_box(player.actor().eye_position(), bounds) < reach * reach
+        {
+            player.update_attack_item(self.ticks);
+            player.last_attack = Some(self.ticks);
+            let attacker = player.entity_id;
+            self.hit_crystal(slot, Some(attacker), creative);
+            return;
+        }
         if let Some(slot) = self.reachable_cart(index, id) {
             let player = &mut self.players[index];
             player.update_attack_item(self.ticks);
@@ -200,7 +215,6 @@ impl Game {
             player.last_attack = Some(self.ticks);
             let damage =
                 attack_damage(player, player.inventory.main_hand()) * (0.2 + 0.8 * charge * charge);
-            let creative = player.game_mode == GameMode::Creative;
             self.hurt_cart(slot, damage, creative, false);
             return;
         }
@@ -220,12 +234,6 @@ impl Game {
             Living::Mob(slot)
         } else {
             return;
-        };
-        // The packet handler allows three blocks for movement since the client saw the target.
-        let reach = if player.game_mode == GameMode::Creative {
-            8.0
-        } else {
-            6.0
         };
         if target.health(self) <= 0.0
             || distance_to_box(player.actor().eye_position(), target.bounds(self)) >= reach * reach

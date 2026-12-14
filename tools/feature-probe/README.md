@@ -314,6 +314,19 @@ GLOWBERRY_CARVED_WORLD=/tmp/v42/world cargo test --release -p glowberry-server p
   chorus growth, small islands, the obsidian platform, the return gateway
   and active exit fountains in air and in solid stone. Set
   `PROBE_NEXT_RANDOM=1` to compare the draw after each placement as well.
+  To separate the two chorus support tags, set `PROBE_PACK` to a directory
+  containing `data/minecraft/tags/block/`. In that folder replace
+  `supports_chorus_plant.json` with `{"replace":true,"values":["minecraft:dirt"]}`
+  and `supports_chorus_flower.json` with the same for stone. Run this input
+  with `places`, replacing dirt with stone and then End stone.
+
+  ```text
+  generator minecraft:end
+  dirt*128 | 1 | 0 64 0 | minecraft:end_highlands | {"feature":"minecraft:chorus_plant","placement":[]}
+  ```
+
+  Vanilla accepts dirt and connects the stem downwards. It rejects stone
+  and End stone. The flower tag applies to live flowers.
 - **The Nether.** `places/nether.txt` holds the experiments below. The
   fake level's sea level is 63, so lava that a predicate measures against
   sea level sits at y 62 to 64 there. A `generator minecraft:nether` line

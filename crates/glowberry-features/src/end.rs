@@ -1,6 +1,6 @@
 //! End decoration, measured on layered terrain by the feature probe.
 
-use glowberry_data::{BlockState, block};
+use glowberry_data::{BlockState, block, tags::block::SUPPORTS_CHORUS_PLANT};
 use glowberry_nbt::{Compound, Tag};
 
 use crate::{
@@ -210,7 +210,9 @@ pub(crate) fn chorus(
     random: &mut FeatureRandom,
     [x, y, z]: [i32; 3],
 ) -> bool {
-    if !level.block(x, y, z).data().is_air() || level.block(x, y - 1, z) != block::END_STONE {
+    if !level.block(x, y, z).data().is_air()
+        || !SUPPORTS_CHORUS_PLANT.contains(level.block(x, y - 1, z).block().0)
+    {
         return false;
     }
     stem(level, x, y, z);
@@ -225,7 +227,7 @@ fn stem(level: &mut impl FeatureWorld, x: i32, y: i32, z: i32) {
         let next = level.block(x + dx, y + dy, z + dz).block();
         if next == block::CHORUS_PLANT.block()
             || next == block::CHORUS_FLOWER.block()
-            || (dy == -1 && next == block::END_STONE.block())
+            || (dy == -1 && SUPPORTS_CHORUS_PLANT.contains(next.0))
         {
             plant = plant.with_str(dir.name(), "true").unwrap();
         }

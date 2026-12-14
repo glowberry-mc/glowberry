@@ -60,8 +60,16 @@ public final class FeatureProbe {
       SharedConstants.tryDetectVersion();
       Bootstrap.bootStrap();
       // Bind the vanilla data pack's tags to the built-in registries, as a server does on start.
+      var packs = new ArrayList<net.minecraft.server.packs.PackResources>();
+      packs.add(net.minecraft.server.packs.repository.ServerPacksSource.createVanillaPackSource().fullResources());
+      var overlay = System.getenv("PROBE_PACK");
+      if (overlay != null) {
+         var info = new net.minecraft.server.packs.PackLocationInfo("probe", net.minecraft.network.chat.Component.literal("probe"),
+            net.minecraft.server.packs.repository.PackSource.DEFAULT, java.util.Optional.empty());
+         packs.add(new net.minecraft.server.packs.PathPackResources(info, java.nio.file.Path.of(overlay)));
+      }
       resources = new net.minecraft.server.packs.resources.MultiPackResourceManager(
-         net.minecraft.server.packs.PackType.SERVER_DATA, List.of(net.minecraft.server.packs.repository.ServerPacksSource.createVanillaPackSource().fullResources()));
+         net.minecraft.server.packs.PackType.SERVER_DATA, packs);
       var builtin = net.minecraft.core.RegistryAccess.fromRegistryOfRegistries(net.minecraft.core.registries.BuiltInRegistries.REGISTRY);
       net.minecraft.tags.TagLoader.loadTagsForExistingRegistries(resources, builtin)
          .forEach(net.minecraft.core.Registry.PendingTags::apply);

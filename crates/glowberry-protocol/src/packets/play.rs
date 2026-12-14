@@ -1361,6 +1361,8 @@ pub const ENTITY_TICKS_FROZEN: u8 = 7;
 /// Entity data slot for dropped item stacks on `minecraft:item`.
 pub const ITEM_ENTITY_ITEM: u8 = 8;
 pub const EYE_OF_ENDER_ITEM: u8 = 8;
+pub const CRYSTAL_BEAM: u8 = 8;
+pub const CRYSTAL_BASE: u8 = 9;
 pub const CLOUD_RADIUS: u8 = 8;
 pub const CLOUD_WAITING: u8 = 9;
 pub const CLOUD_PARTICLE: u8 = 10;

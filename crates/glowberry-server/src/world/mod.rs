@@ -26,6 +26,8 @@ mod claims;
 mod dimension;
 #[cfg(feature = "embedded")]
 pub(crate) mod embedded;
+mod end_exit;
+pub(crate) use end_exit::EXIT_CHUNKS;
 pub(crate) mod entity_storage;
 pub mod flat;
 pub(crate) mod fluid;
@@ -399,6 +401,7 @@ pub struct World {
     daylight_detectors: Vec<BlockPos>,
     portals: portals::Portals,
     pub(crate) claims: claims::Claims,
+    end_exit: end_exit::Exit,
     /// Only non-empty entity chunks and read errors need a game-thread reply.
     entities_read: Vec<(ChunkPos, Result<Box<EntityRead>, ()>)>,
     /// `None` while the game thread is working in another dimension.
@@ -680,6 +683,9 @@ impl World {
                 portals::Portals::read(&self.dir, dimension),
             );
             world.claims = claims::Claims::read(&self.dir, dimension);
+            if dimension == Dimension::End {
+                world.end_exit = end_exit::Exit::read(&self.dir);
+            }
             world.staged = staged;
             world.time = self.time;
             world
@@ -738,6 +744,7 @@ impl World {
             daylight_detectors: Vec::new(),
             portals,
             claims: Default::default(),
+            end_exit: end_exit::Exit::IDLE,
             entities_read: Vec::new(),
             state: None,
         }
@@ -2120,10 +2127,10 @@ impl World {
         }
     }
 
-    /// Hands the IO thread the list of portal blocks if it changed. It
-    /// goes behind any list a save left in the queue, so the newest is the
-    /// one that stays on disk.
+    /// Queue the dimension's changed portal files in save order. The
+    /// End's fight state travels with its own chunks, even on shutdown.
     fn save_portals(&mut self) {
+        self.save_end_exit();
         if let Some(blocks) = self.portals.take_unsaved() {
             self.io.send(Request::SavePortals(blocks));
         }

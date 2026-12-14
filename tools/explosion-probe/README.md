@@ -25,6 +25,27 @@ It opens no network socket. Keep the temporary world and output outside
 the repository. Rust tests compare against the probe values using the same
 seed and Java random source. Live gameplay uses Glowberry's gameplay RNG.
 
+## End crystals and the exit
+
+Use fresh directories outside the checkout for both runs.
+
+```sh
+tools/run-java.sh tools/explosion-probe/ExplosionProbe.java "$ref/fight" end active
+GLOWBERRY_END_PROBE="$ref/fight" cargo test -p glowberry-server --lib -- game::crystals world::end_exit game::portals::end
+tools/run-java.sh tools/explosion-probe/ExplosionProbe.java "$ref/torch" end torch
+```
+
+The first run places an active fountain before a player triggers the fight
+scan. No dragon appears. The replay compares the entire saved fight compound
+on seed 0, including the order of the twenty unused gateways. The torch run
+instead adds a torch on top of End stone at y 80 and reports the exit height
+after a kill. The exit remains at y 80.
+
+The crystal replay loads a vanilla save with the base hidden and a beam
+aimed at (-42, 99, 7). It compares the saved NBT and both packet payloads,
+then checks the fire, blast centre and power and the fate of a neighbouring
+crystal. A hit breaks both crystals in one blast.
+
 ## Wind charges
 
 Fire a charge at stone with the player at eight distances. The trace records

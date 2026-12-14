@@ -38,6 +38,7 @@ pub(super) enum Interaction {
     Mob,
     Tnt,
     PrimedCart,
+    Crystal,
 }
 
 #[derive(Clone, Copy)]
@@ -133,7 +134,7 @@ impl Game {
         let wind = blast.is_wind();
         let decay = match blast.interaction {
             Interaction::Keep | Interaction::Wind | Interaction::WindBurst(_) => None,
-            Interaction::RespawnBlock { .. } => {
+            Interaction::RespawnBlock { .. } | Interaction::Crystal => {
                 Some(rules.get_bool("minecraft:block_explosion_drop_decay", true))
             }
             Interaction::Mob if griefing => {
@@ -257,6 +258,9 @@ impl Game {
                         orb.count = 0;
                     }
                     push(&mut orb.velocity, impact.impulse);
+                }
+                crate::entity::CRYSTALS if !wind => {
+                    self.entities.crystal_mut(slot).destroy(false);
                 }
                 crate::entity::CARTS if !self.entities.removed(slot) => {
                     let bounds = self.entities.cart(slot).bounds();

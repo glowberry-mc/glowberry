@@ -27,6 +27,7 @@ static FILLS: AtomicU32 = AtomicU32::new(0);
 static OPENS: AtomicU32 = AtomicU32::new(0);
 static CREDITS: AtomicU32 = AtomicU32::new(0);
 static EYES: AtomicU32 = AtomicU32::new(0);
+static CRYSTAL: AtomicBool = AtomicBool::new(false);
 static SHATTERED: AtomicBool = AtomicBool::new(false);
 static DROPPED: AtomicBool = AtomicBool::new(false);
 static ARRIVAL: Mutex<Option<Vec3>> = Mutex::new(None);
@@ -57,6 +58,9 @@ pub(super) async fn handle(bot: Client, event: Event, check_eye: bool) -> eyre::
                 _ => {}
             },
             ClientboundGamePacket::AddEntity(entity) => match entity.entity_type {
+                EntityKind::EndCrystal if entity.position == Vec3::new(33.5, 77.0, -24.5) => {
+                    CRYSTAL.store(true, Relaxed);
+                }
                 EntityKind::EyeOfEnder => {
                     EYES.fetch_add(1, Relaxed);
                 }
@@ -270,6 +274,7 @@ async fn check_end(bot: &Client, check_eye: bool) -> eyre::Result<()> {
         bot.wait_ticks(12).await;
         // Bring the origin into the bot's small view, then find the
         // fountain from the received chunks before stepping into it.
+        CRYSTAL.store(false, Relaxed);
         bot.write_command_packet("tp @s 5.5 68 0.5");
         let mut exit = None;
         wait(bot, "No generated exit on the central island", || {
@@ -286,8 +291,16 @@ async fn check_end(bot: &Client, check_eye: bool) -> eyre::Result<()> {
             Ok(false)
         })
         .await?;
+        wait(bot, "Missing crystal on the north-east spike", || {
+            Ok(CRYSTAL.load(Relaxed)
+                && block(bot, BlockPos::new(33, 76, -25))? == Some(BlockKind::Bedrock))
+        })
+        .await?;
         let y = exit.unwrap();
-        println!("[{}] found the generated exit at 2 {y} 0", bot.username());
+        println!(
+            "[{}] saw the spike crystal and found the generated exit at 2 {y} 0",
+            bot.username()
+        );
         bot.write_command_packet(&format!("tp @s 2.5 {} 0.5", y + 1));
         if trip == 0 {
             wait(bot, "No win game packet arrived on first exit", || {

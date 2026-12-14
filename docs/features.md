@@ -58,13 +58,15 @@ Fill all twelve inward-facing frames of a stronghold portal with eyes of ender t
 
 With `GLOWBERRY_EXPERIMENTAL_END=true`, stepping into the portal takes you to the obsidian arrival platform in the End. An exit portal returns you to your respawn point and shows the credits on your first trip back. Like the Nether, the End opens on demand.
 
-The central island has ten obsidian spikes, two with iron cages. Beyond the void ring are the outer islands, chorus plants and return gateways. The exit at the centre opens on the first visit so you can get home without fighting the dragon.
+Each of the ten obsidian spikes on the central island has a crystal. Iron cages protect two of them. Hitting a crystal or shooting it with an arrow sets off an explosion. A blast can break nearby crystals without triggering more explosions. Beyond the void ring are the outer islands, chorus plants and return gateways.
 
-Use a fresh test world. Previously saved void chunks stay void. The crystals are saved but inactive, gateways do not teleport yet and there are no End cities or dragon fight.
+The exit opens on your first visit so you can get home without fighting the dragon. Removing it is permanent, even across restarts. **Once the exit opens, vanilla treats the save as a previous dragon kill.** Vanilla will not spawn the first dragon or award an egg.
+
+Use a fresh test world. Previously saved void chunks stay void. End cities, the dragon fight, placing crystals to respawn the dragon, central gateways and gateway travel are still to come. Only direct attacks, arrows and explosions damage crystals so far.
 
 ## Mobs and entities
 
-Farm animals, villagers, zombies, frostbite, creepers, skeletons, strays, spiders, cave spiders, slimes, endermen, piglins, piglin brutes, zombified piglins, hoglins, zoglins, arrows, ice balls, falling blocks, dropped items and experience orbs load and save in each dimension's vanilla entity regions. Unsupported entities and passenger trees stay untouched in the world files for vanilla to load again.
+Farm animals, villagers, zombies, frostbite, creepers, skeletons, strays, spiders, cave spiders, slimes, endermen, piglins, piglin brutes, zombified piglins, hoglins, zoglins, arrows, ice balls, End crystals, falling blocks, dropped items and experience orbs load and save in each dimension's vanilla entity regions. Unsupported entities and passenger trees stay untouched in the world files for vanilla to load again.
 
 Operators can use `/kill @e[type=pig]` to kill loaded pigs or `/kill @e[type=item]` to clear dropped items. **`/kill @e` includes players across all open dimensions.** Add a distance such as `distance=..16` to stay within 16 blocks in the current dimension. With `mob_drops` on, mobs drop their usual loot and can drop experience if a player hit them recently. Unsupported entities and passenger trees are outside the simulation and `/kill` leaves them alone.
 

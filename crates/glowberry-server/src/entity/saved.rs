@@ -11,6 +11,7 @@ use super::{
     arrow::{self, Arrow, Pickup},
     cart::{Cart, Kind},
     cloud::{self, Cloud},
+    crystal::{self, Crystal},
     eye::{self, Eye},
     falling_block::{self, FallingBlock},
     fireball::{self, Fireball},
@@ -44,15 +45,17 @@ impl Default for SavedFields {
 }
 
 impl SavedFields {
-    /// Items and orbs truncate their remaining health to an integer after a hit.
-    /// Returns whether the hit killed it, or nothing if it did not take damage.
-    pub fn hurt(&mut self, amount: f32) -> Option<bool> {
-        if self
-            .extra
+    pub(super) fn invulnerable(&self) -> bool {
+        self.extra
             .as_ref()
             .and_then(|extra| extra.bool("Invulnerable"))
             == Some(true)
-        {
+    }
+
+    /// Items and orbs truncate their remaining health to an integer after a hit.
+    /// Returns whether the hit killed it, or nothing if it did not take damage.
+    pub fn hurt(&mut self, amount: f32) -> Option<bool> {
+        if self.invulnerable() {
             return None;
         }
         self.health = (f32::from(self.health) - amount) as i16;
@@ -116,6 +119,7 @@ pub enum StoredEntity {
     Cart(Cart),
     Fireball(Fireball),
     Cloud(Cloud),
+    Crystal(Crystal),
     Eye(Eye),
     Mob(Mob),
     Tree(Box<EntityTree>),
@@ -134,6 +138,7 @@ impl StoredEntity {
             Self::Cart(cart) => cart.uuid,
             Self::Fireball(entity) => entity.uuid,
             Self::Cloud(entity) => entity.uuid,
+            Self::Crystal(entity) => entity.uuid,
             Self::Eye(entity) => entity.uuid,
             Self::Tree(tree) => return tree.entity.uuid(),
             Self::Raw(_) => return None,
@@ -178,6 +183,7 @@ impl StoredEntity {
                 Some(Self::Fireball(read_fireball(nbt, base, name)))
             }
             cloud::NAME => read_cloud(nbt, base).map(Self::Cloud),
+            crystal::NAME => read_crystal(nbt, base).map(Self::Crystal),
             eye::NAME => read_eye(nbt, base).map(Self::Eye),
             name if let Some(kind) = Kind::parse(name) => {
                 Some(Self::Cart(read_cart(kind, nbt, base)))
@@ -200,6 +206,7 @@ impl StoredEntity {
             Self::Cart(cart) => Ok(write_cart(cart)),
             Self::Fireball(entity) => Ok(write_fireball(entity)),
             Self::Cloud(entity) => Ok(write_cloud(entity)),
+            Self::Crystal(entity) => Ok(write_crystal(entity)),
             Self::Eye(entity) => Ok(write_eye(entity)),
             Self::Mob(mob) => Ok(write_mob(mob)),
             Self::Tree(tree) => tree.into_nbt(),
@@ -279,13 +286,19 @@ impl Base {
         if !pos.into_iter().all(f64::is_finite) {
             return None;
         }
-        let velocity = doubles(nbt, "Motion")?.map(|v| {
-            if v.is_finite() && v.abs() <= 10.0 {
-                v
-            } else {
-                0.0
-            }
-        });
+        let velocity = doubles(nbt, "Motion")
+            .or_else(|| {
+                // Earlier experimental spikes saved stationary crystals without motion.
+                (nbt.str("id") == Some(crystal::NAME) && !nbt.contains("Motion"))
+                    .then_some([0.0; 3])
+            })?
+            .map(|v| {
+                if v.is_finite() && v.abs() <= 10.0 {
+                    v
+                } else {
+                    0.0
+                }
+            });
         let [yaw, pitch] = nbt.list("Rotation")? else {
             return None;
         };
@@ -742,6 +755,46 @@ fn write_tnt(entity: PrimedTnt) -> Compound {
     );
     nbt.remove("Health");
     nbt.insert("fuse", entity.fuse);
+    nbt
+}
+
+fn read_crystal(nbt: &Compound, base: Base) -> Option<Crystal> {
+    let beam = if nbt.contains("beam_target") {
+        let &[x, y, z] = nbt.int_array("beam_target")? else {
+            return None;
+        };
+        Some(glowberry_protocol::packets::block::BlockPos::new(x, y, z))
+    } else {
+        None
+    };
+    Some(Crystal {
+        id: 0,
+        uuid: base.uuid,
+        pos: base.pos,
+        velocity: base.velocity,
+        rotation: base.rotation,
+        on_ground: base.on_ground,
+        beam,
+        base: nbt.bool("ShowBottom").unwrap_or(true),
+        removed: false,
+        saved: SavedFields::read(nbt, &["beam_target", "ShowBottom"], None),
+    })
+}
+
+fn write_crystal(entity: Crystal) -> Compound {
+    let mut nbt = Base {
+        uuid: entity.uuid,
+        pos: entity.pos,
+        velocity: entity.velocity,
+        rotation: entity.rotation,
+        on_ground: entity.on_ground,
+    }
+    .write(crystal::NAME, entity.saved);
+    nbt.remove("Health");
+    nbt.insert("ShowBottom", entity.base);
+    if let Some(pos) = entity.beam {
+        nbt.insert("beam_target", Tag::int_array([pos.x, pos.y, pos.z]));
+    }
     nbt
 }
 
@@ -1533,6 +1586,7 @@ mod tests {
                         | StoredEntity::FallingBlock(_)
                         | StoredEntity::Fireball(_)
                         | StoredEntity::Cloud(_)
+                        | StoredEntity::Crystal(_)
                         | StoredEntity::Eye(_)
                         | StoredEntity::Cart(_)
                         | StoredEntity::Tnt(_) => {}

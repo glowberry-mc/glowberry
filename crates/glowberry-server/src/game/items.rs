@@ -14,8 +14,8 @@ use uuid::Uuid;
 use super::Game;
 use crate::{
     entity::{
-        ARROWS, BOBBERS, CLOUDS, EYES, Entities, FALLING_BLOCKS, FIREBALLS, ICE_BALLS, ITEMS,
-        LARGE_FIREBALLS, ORBS, Slot, TNT, WIND_CHARGES,
+        ARROWS, BOBBERS, CLOUDS, CRYSTALS, EYES, Entities, FALLING_BLOCKS, FIREBALLS, ICE_BALLS,
+        ITEMS, LARGE_FIREBALLS, ORBS, Slot, TNT, WIND_CHARGES,
         item::{DroppedItem, SyncState, THROWN_DELAY},
         mob::Mob,
     },
@@ -249,6 +249,7 @@ impl Game {
                         BOBBERS => super::fishing::pairing(entities.bobber(slot))
                             .into_iter()
                             .collect(),
+                        CRYSTALS => super::crystals::pairing(entities.crystal(slot)),
                         EYES => super::eyes::pairing(entities.eye(slot))
                             .into_iter()
                             .collect(),
@@ -268,7 +269,7 @@ impl Game {
                         self.broadcast_entity(id, body);
                     }
                 }
-                ORBS => {}
+                ORBS | CRYSTALS => {}
                 ARROWS => self.sync_arrow(slot, has_viewers),
                 FALLING_BLOCKS => self.sync_falling_block(slot, has_viewers),
                 crate::entity::CARTS => self.sync_cart(slot, has_viewers),
@@ -360,6 +361,11 @@ fn visible(entities: &Entities, slot: Slot, player: &super::Player) -> bool {
         ARROWS => super::projectiles::visible(entities.arrow(slot), player, range),
         FALLING_BLOCKS => {
             super::falling_blocks::visible(entities.falling_block(slot), player, range)
+        }
+        CRYSTALS => {
+            !entities.removed(slot)
+                && (x - player.position[0]).abs() <= range.min(256.0)
+                && (z - player.position[2]).abs() <= range.min(256.0)
         }
         crate::entity::CARTS => {
             !entities.removed(slot)

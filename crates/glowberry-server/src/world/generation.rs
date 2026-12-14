@@ -1877,8 +1877,11 @@ impl glowberry_structures::World for Region<'_> {
 
 impl FeatureWorld for Region<'_> {
     fn spawn_crystal(&mut self, at: [f64; 3], yaw: f32) {
+        // add_entity assigns the UUID. Include zero motion so even a saved
+        // partial chunk can enter the usual live entity loader on promotion.
         let crystal = Compound::new()
-            .with("id", "minecraft:end_crystal")
+            .with("id", crate::entity::crystal::NAME)
+            .with("Motion", vec![Tag::Double(0.0); 3])
             .with("Pos", Tag::list(at.map(Tag::Double).to_vec()))
             .with(
                 "Rotation",

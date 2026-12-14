@@ -636,6 +636,10 @@ impl Game {
         {
             return;
         }
+        self.light_fire(at);
+    }
+
+    pub(super) fn light_fire(&mut self, at: glowberry_protocol::packets::block::BlockPos) {
         if !self.world.block(at).data().is_air() {
             return;
         }
