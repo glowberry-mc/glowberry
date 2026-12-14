@@ -153,7 +153,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("copper", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "winter-data",
+            boolean live = List.of("copper", "copper-reach", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -180,6 +180,7 @@ public final class MobProbe {
                     case "combat" -> combat(server.overworld());
                     case "bee-spawns" -> nestSpawns(server.overworld());
                     case "copper" -> copper(server.overworld());
+                    case "copper-reach" -> copperReach(server.overworld());
                     case "bees" -> bees(server.overworld());
                     case "bee-farms" -> beeFarms(server.overworld());
                     case "flat" -> flat(server.overworld(), args);
@@ -800,8 +801,59 @@ public final class MobProbe {
         }
     }
 
-    // Workers that leave a small forced area stop ticking mid-flight. Give
-    // them continuous ground and keep every chunk of it ticking.
+    // Separate direct reach from arrival at the last waypoint. Sample both
+    // sides of each boundary, including approaches on a block edge.
+    static void copperReach(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        var src = server.createCommandSourceStack().withSuppressedOutput();
+        java.util.function.Consumer<String> run = command -> server.getCommands().performPrefixedCommand(src, command);
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        world.getGameRules().set(GameRules.RANDOM_TICK_SPEED, 0, server);
+        forceArea(world, 0);
+        run.accept("fill 0 79 0 15 79 15 stone");
+        run.accept("setblock 8 80 13 chest");
+        anchor(world, 54, 8.5, 80, 12.5, false).setGameMode(GameType.SURVIVAL);
+        var area = new net.minecraft.world.phys.AABB(4, 78, 4, 13, 86, 13);
+        double[] xs = {-1.3, -0.504, -0.5, 0, 0.49, 0.5, 0.9, 1.1, 1.1825, 1.18251, 1.3, 1.45, 1.5, 1.504, 1.505, 1.55};
+        double[] zs = {-1.3, -0.504, 0, 0.5, 0.504, 0.505, 0.9, 1, 1.1825, 1.2, 1.5};
+        for (double dy : new double[]{-3, -2, -1.5, -1, -0.5, 0, 0.5, 1, 1.5, 2, 3}) {
+            int cy = 80 + (int)Math.ceil(Math.max(0, -dy));
+            double gy = cy + dy;
+            run.accept("fill 5 80 5 11 83 11 air");
+            if (gy == 80.5) run.accept("fill 5 80 5 11 80 11 stone_slab");
+            for (int y = 80; y < cy; y++) run.accept("setblock 8 " + y + " 8 stone");
+            run.accept("setblock 8 " + cy + " 8 copper_chest{Items:[{Slot:0b,id:'stone',count:45}]}");
+            for (double dx : xs) for (double dz : zs) {
+                double gx = 8.5 + dx, gz = 8.5 + dz;
+                int bx = (int)Math.floor(gx), bz = (int)Math.floor(gz);
+                // Keep the body clear of the chest and its support. A higher
+                // golem needs its own column alongside the chest.
+                if (dy < 1 ? Math.max(Math.abs(dx), Math.abs(dz)) < 0.75 : bx == 8 && bz == 8) continue;
+                if (dy >= 1) for (int y = 80; y < gy; y++) {
+                    run.accept("setblock " + bx + " " + y + " " + bz + (gy - y == 0.5 ? " stone_slab" : " stone"));
+                }
+                for (long seed : new long[]{42, 7}) {
+                    run.accept("summon copper_golem " + gx + " " + gy + " " + gz
+                        + " {OnGround:1b,attributes:[{id:'minecraft:movement_speed',base:0.0d}]}");
+                    var mob = world.getEntitiesOfClass(Mob.class, area).getFirst();
+                    mob.getRandom().setSeed(seed);
+                    String action = "IDLE";
+                    for (int tick = 0; tick < 280 && action.equals("IDLE"); tick++) {
+                        world.tick(() -> true);
+                        if (mob.getX() != gx || mob.getY() != gy || mob.getZ() != gz || mob.isRemoved()) {
+                            throw new IllegalStateException("Golem moved from " + gx + " " + gy + " " + gz + " to " + mob.position());
+                        }
+                        action = copperAction(mob);
+                    }
+                    dump.printf("reach %d %s %s %s %s%n", seed, dx, dy, dz, action);
+                    mob.discard();
+                }
+                if (dy >= 1) run.accept("fill " + bx + " 80 " + bz + " " + bx + " 82 " + bz + " air");
+            }
+            dump.flush();
+        }
+    }
+
     static void copper(ServerLevel world) throws Exception {
         flatGround(world);
         var server = world.getServer();

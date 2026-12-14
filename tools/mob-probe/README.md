@@ -693,8 +693,11 @@ have one seat.
 
 ```sh
 work="$(mktemp -d)"
-tools/mob-probe/run.sh "$work" copper
-GLOWBERRY_COPPER_GOLEM_TRACE="$work/mobs.txt" cargo test -p glowberry-server --lib matches_vanilla_copper_golem_trace
+tools/mob-probe/run.sh "$work/sorting" copper
+tools/mob-probe/run.sh "$work/reach" copper-reach
+GLOWBERRY_COPPER_GOLEM_TRACE="$work/sorting/mobs.txt" \
+  GLOWBERRY_COPPER_REACH_TRACE="$work/reach/mobs.txt" \
+  cargo test -p glowberry-server --lib -- matches_vanilla_copper_golem_trace matches_vanilla_copper_reach_trace
 ```
 
 Place a pumpkin on fresh, waxed weathered and oxidised copper. Record the
@@ -711,12 +714,28 @@ delay, or tick 280 if the lid stays shut. The plots include mismatched
 items, a partial stack, a removed destination and a player interrupting
 the delivery. Two golems stand one block and 1.01 blocks from a chest face.
 
+The `copper-reach` grid holds a fresh golem still at 1,749 positions for
+each of seeds 42 and 7. A `reach` row gives the seed, the golem's offsets
+from the bottom centre of the chest (x, y, z) and its first sorting action,
+or `IDLE` after 280 ticks. The probe fails if the golem moves. The eleven
+heights include slabs and ledges up to three blocks above and below the
+chest. Both seeds gave the same result at every position.
+
+Direct reach extends half a block from the golem's bounding box to the
+chest's collision shape. On a diagonal the lid opens at 1.1825 blocks
+from the centre along each axis. A golem level with the chest or one
+block below can also finish its path beside the chest or its support.
+Along a row this opens the lid at 1.504 blocks but leaves it shut at
+1.505. The path starts in the golem's block. When two sides are equally
+close in blocks, the path favours east, north, west, then south. For
+example, a golem one block north and one west approaches the north side.
+
 The range plots hold the golem still until it chooses a path. They check
 32 and 33 blocks horizontally, the diagonal corner and staircases eight
 and nine blocks above and below. Once a path leads to the source, the
 probe restores normal speed and follows the delivery. The replay runs
 the full mob tick, checking each action change, the hand and both chests.
-It allows one second of variation per walk for differences in routing.
+It allows eight ticks of variation per walk for differences in routing.
 Lid durations and transfers must match exactly.
 
 Each lightning plot uses a fresh golem and ticks one bolt twice. The

@@ -209,7 +209,9 @@ fn setup_sort(game: &mut Game, plot: &str) -> Slot {
         "outside" => 6.99,
         _ => 9.5,
     };
-    let slot = game.summon(NAME, [x, 80., 8.5], Compound::new()).unwrap();
+    let slot = game
+        .summon(NAME, [x, 80., 8.5], Compound::new().with("OnGround", true))
+        .unwrap();
     game.entities.mob_mut(slot).ticks = 1;
     slot
 }
@@ -483,7 +485,7 @@ fn matches_vanilla_copper_golem_trace() {
                     assert_eq!(elapsed, expected, "{line}");
                 } else {
                     // The walk can take a different route. Lid timing is exact.
-                    assert!(elapsed.abs_diff(expected) <= 20, "{line}: {elapsed}");
+                    assert!(elapsed.abs_diff(expected) <= 8, "{line}: {elapsed}");
                 }
                 assert_eq!(
                     mob.equipment("mainhand").count().to_string(),
@@ -524,4 +526,91 @@ fn matches_vanilla_copper_golem_trace() {
     assert_eq!(rows, 14 * 121);
     assert_eq!(walks, 16);
     assert_eq!(strikes, 12);
+}
+
+fn reach_floor(game: &mut Game, chest: BlockPos, slabs: bool) {
+    let floor = if slabs { block::STONE_SLAB } else { block::AIR };
+    for x in 5..=11 {
+        for z in 5..=11 {
+            game.world.set_block(BlockPos::new(x, 79, z), block::STONE);
+            game.world.set_block(BlockPos::new(x, 80, z), floor);
+        }
+    }
+    for y in 80..=83 {
+        let state = if y < chest.y {
+            block::STONE
+        } else {
+            block::AIR
+        };
+        game.world.set_block(BlockPos { y, ..chest }, state);
+    }
+    game.world.set_block(chest, block::COPPER_CHEST);
+    let source = Container::at(&game.world, &game.rules, chest).unwrap();
+    assert!(source.set(&mut game.world, 0, stack("stone", 45)));
+}
+
+#[test]
+fn matches_vanilla_copper_reach_trace() {
+    let Some(path) = std::env::var_os("GLOWBERRY_COPPER_REACH_TRACE") else {
+        return;
+    };
+    let (_dir, mut game) = plot();
+    let mut rows = [0; 2];
+    let mut height = None;
+    for line in std::fs::read_to_string(path).unwrap().lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        let ["reach", seed, dx, dy, dz, action] = fields[..] else {
+            panic!("bad reach recording: {line}");
+        };
+        let [dx, dy, dz] = [dx, dy, dz].map(|n| n.parse::<f64>().unwrap());
+        let chest = BlockPos::new(8, 80 + (-dy).max(0.).ceil() as i32, 8);
+        let pos = [8.5 + dx, f64::from(chest.y) + dy, 8.5 + dz];
+        if height != Some(dy) {
+            height = Some(dy);
+            reach_floor(&mut game, chest, pos[1] == 80.5);
+        }
+        let feet = block_at(pos);
+        let pillar = if dy >= 1. {
+            80..pos[1].ceil() as i32
+        } else {
+            80..80
+        };
+        for y in pillar.clone() {
+            let support = if y == feet.y {
+                block::STONE_SLAB
+            } else {
+                block::STONE
+            };
+            game.world.set_block(BlockPos { y, ..feet }, support);
+        }
+        let seed = seed.parse().unwrap();
+        game.rng = crate::rng::Rng::seeded(seed);
+        let slot = game
+            .summon(NAME, pos, Compound::new().with("OnGround", true))
+            .unwrap();
+        // Tick the sorting goal alone to keep the golem stationary.
+        for tick in 0..280 {
+            game.entities.mob_mut(slot).ticks = tick;
+            game.golem_goal(slot);
+            if game.entities.mob(slot).state[1] != 0 {
+                break;
+            }
+        }
+        assert_eq!(
+            ACTIONS[game.entities.mob(slot).state[1] as usize],
+            action,
+            "{line}"
+        );
+        game.stop_sorting(slot);
+        game.discard_entities_for_trace();
+        for y in pillar {
+            game.world.set_block(BlockPos { y, ..feet }, block::AIR);
+        }
+        rows[match seed {
+            42 => 0,
+            7 => 1,
+            _ => panic!("unknown seed: {line}"),
+        }] += 1;
+    }
+    assert_eq!(rows, [1749; 2]);
 }

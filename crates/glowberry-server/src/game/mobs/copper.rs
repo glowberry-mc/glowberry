@@ -3,7 +3,7 @@
 
 use super::{Game, Mob, Pursuit, Slot, Target, distance_squared};
 use crate::{
-    block::{BlockWorld, copper, flags, horizontal_facing, relative},
+    block::{BlockWorld, DirectionExt, copper, flags, horizontal_facing, relative},
     block_entity::{BlockEntityData, StorageKind, transfer::Container},
     container::is_chest_blocked_by,
     entity::mob::{
@@ -86,6 +86,54 @@ fn clear(world: &World, chest: Container) -> bool {
                 .and_then(|be| be.metadata())
                 .is_some_and(|n| n.contains("lock"))
     })
+}
+
+// Rank the sides from the starting block. On a diagonal the path takes
+// the first step towards the chest in ground neighbour order (N, E, S, W).
+// The remaining offset therefore favours E, N, W, S on a tie.
+fn chest_sides(pos: BlockPos, from: BlockPos) -> [Direction; 4] {
+    use Direction::{East, North, South, West};
+    let mut sides = [East, North, West, South];
+    sides.sort_by_key(|side| {
+        let [x, _, z] = side.step();
+        x * (pos.x - from.x) + z * (pos.z - from.z)
+    });
+    sides
+}
+
+fn chest_in_reach(world: &World, mob: &Mob, pos: BlockPos) -> bool {
+    let [x, y, z] = mob.pos;
+    let from = block_at([x, y + 0.5, z]);
+    if from.x.abs_diff(pos.x) > 2 || from.z.abs_diff(pos.z) > 2 {
+        return false;
+    }
+    let body = mob.bbox();
+    let origin = [pos.x, pos.y, pos.z].map(f64::from);
+    if body.max[1] + 0.5 <= origin[1] {
+        return false;
+    }
+    // Direct reach extends half a block past the golem on every axis.
+    let boxes = world.block(pos).data().collision.boxes();
+    if boxes.iter().any(|shape| {
+        (0..3).all(|i| {
+            body.max[i] + 0.5 > origin[i] + shape.min[i]
+                && body.min[i] - 0.5 < origin[i] + shape.max[i]
+        })
+    }) {
+        return true;
+    }
+
+    // A path can also finish beside a chest or its support. A higher
+    // approach leads onto the lid instead of ending alongside it.
+    if !mob.on_ground || from.y > pos.y {
+        return false;
+    }
+    let base = BlockPos { y: from.y, ..pos };
+    if base != pos && world.block(base).data().is_air() {
+        return false;
+    }
+    let end = relative(base, chest_sides(pos, from)[0]);
+    mob.at_waypoint(mob.ty.navigation.waypoint(world, mob, end))
 }
 
 impl Game {
@@ -382,19 +430,13 @@ impl Game {
     // Search for a standing place beside the nearest candidate first.
     fn approach_chest(&mut self, slot: Slot, pos: BlockPos) -> Option<Direction> {
         let mob = self.entities.mob(slot);
-        let mut sides = [
-            Direction::North,
-            Direction::South,
-            Direction::West,
-            Direction::East,
-        ];
-        let distance = |side| distance_squared(centre(relative(pos, side)), mob.pos);
-        sides.sort_unstable_by(|&a, &b| distance(a).total_cmp(&distance(b)));
-        sides.into_iter().find(|&side| {
-            let at = relative(pos, side);
-            self.world.block(at).data().is_air()
-                && self.pathfinder.can_reach_place(&self.world, mob, at)
-        })
+        chest_sides(pos, block_at(mob.pos))
+            .into_iter()
+            .find(|&side| {
+                let at = relative(pos, side);
+                self.world.block(at).data().is_air()
+                    && self.pathfinder.can_reach_place(&self.world, mob, at)
+            })
     }
 
     fn remember_chest(&mut self, slot: Slot, pos: BlockPos) {
@@ -464,14 +506,9 @@ impl Game {
             pursuit: Some(Pursuit::Hold),
         };
         let (primary, secondary) = chest.positions();
-        let near = std::iter::once(primary).chain(secondary).any(|at| {
-            // Along a row the golem can open a chest one block from its face.
-            let centre = centre(at);
-            let [x, _, z] = centre;
-            let dx = ((mob.pos[0] - x).abs() - 0.5).max(0.);
-            let dz = ((mob.pos[2] - z).abs() - 0.5).max(0.);
-            dx * dx + dz * dz <= 1. && distance_squared(centre, mob.pos) <= 4.
-        });
+        let near = std::iter::once(primary)
+            .chain(secondary)
+            .any(|at| chest_in_reach(&self.world, mob, at));
         if let Job::Open { first, second, .. } = job {
             let open = &self.world.open_inventories;
             if !near

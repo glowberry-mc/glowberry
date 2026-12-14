@@ -410,6 +410,23 @@ impl SearchScratch {
 }
 
 impl Mob {
+    pub(crate) fn at_waypoint(&self, point: [f64; 3]) -> bool {
+        let width = self.dimensions()[0];
+        let tolerance = if width > 0.75 {
+            width / 2.0
+        } else {
+            0.75 - width / 2.0
+        };
+        let vertical = if self.ty.hooks.flight.is_some() {
+            1.0
+        } else {
+            0.5
+        };
+        (self.pos[0] - point[0]).abs() < tolerance
+            && (self.pos[2] - point[2]).abs() < tolerance
+            && (self.pos[1] - point[1]).abs() < vertical
+    }
+
     pub fn has_path(&self) -> bool {
         self.path.is_some()
     }
@@ -851,20 +868,7 @@ impl Path {
         let evaluator = mob.ty.navigation;
         let mut node = BlockPos::from_packed(*self.nodes.get(usize::from(self.cursor))?);
         let mut point = evaluator.waypoint(terrain, mob, node);
-        let width = mob.dimensions()[0];
-        let tolerance = if width > 0.75 {
-            width / 2.0
-        } else {
-            0.75 - width / 2.0
-        };
-        let vertical = if mob.ty.hooks.flight.is_some() {
-            1.0
-        } else {
-            0.5
-        };
-        let reached = (mob.pos[0] - point[0]).abs() < tolerance
-            && (mob.pos[2] - point[2]).abs() < tolerance
-            && (mob.pos[1] - point[1]).abs() < vertical;
+        let reached = mob.at_waypoint(point);
         // A wandering bee can aim ahead along a leg. A turn back or across an
         // opening needs the current waypoint first.
         let ahead = mob.ty.hooks.flight.is_some()
