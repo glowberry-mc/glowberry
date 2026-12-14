@@ -1101,6 +1101,44 @@ public final class MobProbe {
         // the first attempt to separate its search delay from the flight time.
         // Consecutive workers update their goals on alternate ticks.
         for (int i = 0; i < 2; i++) blockedHive(world, home);
+        linkedBees(world);
+    }
+
+    // Keep both ends within entry range. Tick the whole level so a bee
+    // riding another mob gets a passenger tick, just as it would in play.
+    static void linkedBees(ServerLevel world) {
+        var hive = new BlockPos(8, 100, 3);
+        var tag = new CompoundTag();
+        tag.putIntArray("hive_pos", new int[]{8, 100, 3});
+        tag.putBoolean("HasNectar", true);
+        var fence = new BlockPos(11, 100, 3);
+        world.setBlockAndUpdate(fence, Blocks.OAK_FENCE.defaultBlockState());
+        for (String role : List.of("free", "leashed", "fence", "passenger", "vehicle")) {
+            world.setBlockAndUpdate(hive, Blocks.BEEHIVE.defaultBlockState());
+            var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8.5, 100, 4.5);
+            pig.setNoAi(true);
+            var worker = EntityTypes.BEE.create(world, EntitySpawnReason.COMMAND);
+            worker.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), tag));
+            placeMob(world, worker, 8.5, 100.5, 4.5);
+            switch (role) {
+                case "leashed" -> worker.setLeashedTo(pig, true);
+                case "fence" -> worker.setLeashedTo(
+                    net.minecraft.world.entity.decoration.LeashFenceKnotEntity.getOrCreateKnot(world, fence), true);
+                case "passenger" -> {
+                    if (!worker.startRiding(pig, true, false)) throw new IllegalStateException(role);
+                }
+                case "vehicle" -> {
+                    if (!pig.startRiding(worker, true, false)) throw new IllegalStateException(role);
+                }
+            }
+            world.tick(() -> true);
+            var bees = world.getBlockEntity(hive).saveWithoutMetadata(world.registryAccess()).getListOrEmpty("bees");
+            dump.printf("linked %s %d %b %b %b %b %d%n", role, bees.size(), worker.isRemoved(),
+                worker.isLeashed(), worker.isPassenger(), pig.isPassenger(), droppedLeads(world));
+            worker.discard();
+            pig.discard();
+            world.setBlockAndUpdate(hive, Blocks.AIR.defaultBlockState());
+        }
     }
 
     static void blockedHive(ServerLevel world, CompoundTag home) {
@@ -1698,7 +1736,7 @@ public final class MobProbe {
                 EntityTypes.VILLAGER, EntityTypes.HOGLIN, EntityTypes.SLIME, EntityTypes.SHEEP,
                 EntityTypes.MOOSHROOM, EntityTypes.ZOGLIN, EntityTypes.ZOMBIFIED_PIGLIN,
                 EntityTypes.PIGLIN, EntityTypes.FROSTBITE, EntityTypes.SKELETON, EntityTypes.ENDERMAN,
-                EntityTypes.CREEPER, EntityTypes.WITCH, EntityTypes.CAVE_SPIDER, EntityTypes.GHAST)) {
+                EntityTypes.CREEPER, EntityTypes.WITCH, EntityTypes.CAVE_SPIDER, EntityTypes.GHAST, EntityTypes.BEE)) {
             var name = BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath();
             var mob = type.create(world, EntitySpawnReason.COMMAND);
             mob.setPos(8.5, 100, 8.5);
@@ -1783,7 +1821,7 @@ public final class MobProbe {
             vehicle.setPos(8.5, 100, 8.5);
             vehicle.setYRot(0);
             vehicle.setYBodyRot(0);
-            for (var passenger : List.of(EntityTypes.SKELETON, EntityTypes.STRIDER, EntityTypes.ZOMBIFIED_PIGLIN, EntityTypes.ZOMBIE)) {
+            for (var passenger : List.of(EntityTypes.SKELETON, EntityTypes.STRIDER, EntityTypes.ZOMBIFIED_PIGLIN, EntityTypes.ZOMBIE, EntityTypes.BEE)) {
                 var rider = passenger.create(world, EntitySpawnReason.COMMAND);
                 rider.setBaby(passenger == EntityTypes.STRIDER || passenger == EntityTypes.ZOMBIE);
                 rider.startRiding(vehicle, true, false);

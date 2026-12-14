@@ -347,7 +347,11 @@ GLOWBERRY_RIDING_TRACE=<directory> cargo test -p glowberry-server --lib riding_m
 ```
 
 The probe tries a saddle and an empty hand before forcing a seat for the
-offset measurement. At seven headings it blocks each chosen dismount in
+offset measurement. The bee takes a lead with an elastic distance of six
+blocks and a snap distance of twelve. The [bee probe](#bees) also checks
+what happens to the lead when the bee enters a hive.
+
+At seven headings the probe blocks each chosen dismount in
 turn, recording all eight pig exits and the fallback. A wall three blocks
 high forces a horse to try its other side. The probe also tries a step and
 a low ceiling. The player normally runs vehicle physics, so the probe
@@ -553,6 +557,13 @@ on either side of the central flower's search boundary. The `route`
 lines give the worker's pollination clock when it spots a flower
 behind glass, or `-1` if it never spots it. The second run opens
 a one-block gap.
+
+The `linked` rows record a worker entering alone, leashed to a pig or
+fence, riding a pig or carrying one. Each row gives the role, hive
+occupancy, whether the worker disappeared, whether it still has a lead,
+whether the worker and pig are passengers and the number of leads dropped.
+The replay checks the links before the entity sweep and the packets a
+nearby player receives when a seat or lead comes free.
 
 To compare random rolls independently of navigation, the probe holds
 a worker over fresh wheat for 240 ticks on each of 128 seeds and over
