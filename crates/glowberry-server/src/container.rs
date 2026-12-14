@@ -623,10 +623,15 @@ impl OpenContainer {
                 else {
                     return (false, None);
                 };
+                let item = furnace.items[furnace::OUTPUT].item();
                 let before = furnace.items[furnace::OUTPUT].count();
                 let mut view = FurnaceView { furnace, inventory };
                 let handled = self.sync.click(&mut view, &mut self.carried, click, send);
-                let taken = view.furnace.items[furnace::OUTPUT].count() < before;
+                let count = before - view.furnace.items[furnace::OUTPUT].count();
+                let taken = count > 0;
+                if taken {
+                    inventory.recipe_book_mut().record_output(item, count);
+                }
                 (handled, taken.then_some(block.pos))
             }
             ContainerKind::CraftingTable { result, grid, .. } => {
@@ -1133,7 +1138,8 @@ impl MenuSlots for CraftingView<'_> {
         }
     }
 
-    fn on_take_result(&mut self) {
+    fn on_take_result(&mut self, item: glowberry_data::ItemId, count: i32) {
+        self.inventory.recipe_book_mut().record_output(item, count);
         let mut remainders = Vec::new();
         crafting::consume_grid(self.grid, self.inventory.recipe_book_mut(), &mut |rem| {
             remainders.push(rem)
@@ -1565,6 +1571,10 @@ mod tests {
 
         assert_eq!(inv.slot(HOTBAR.end - 1).item().name(), "minecraft:stick");
         assert_eq!(inv.slot(HOTBAR.end - 1).count(), 8);
+        assert_eq!(
+            inv.recipe_book().output,
+            Some((stack("stick", 1).item(), 8))
+        );
 
         table.close(&mut inv, false, &mut |_| {});
         assert_eq!(inv.slot(HOTBAR.start).item().name(), "minecraft:oak_planks");

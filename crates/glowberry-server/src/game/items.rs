@@ -84,7 +84,10 @@ impl Game {
         if stack.is_empty() {
             return;
         }
-        let player = &self.players[index];
+        let player = &mut self.players[index];
+        if !scatter {
+            player.statistics.dropped(&stack);
+        }
         let eye = player.actor().eye_position();
         let pos = [eye[0], eye[1] - 0.3, eye[2]];
         let (vel, thrower) = if scatter {
@@ -183,6 +186,12 @@ impl Game {
             }
             let item = self.entities.item_mut(slot);
             if left.is_empty() {
+                // Vanilla awards the stack only on the touch that empties the entity.
+                self.players[index].statistics.add(
+                    glowberry_data::stat_type::PICKED_UP,
+                    item.stack.item().0,
+                    count,
+                );
                 item.removed = true;
             } else {
                 item.stack = left;

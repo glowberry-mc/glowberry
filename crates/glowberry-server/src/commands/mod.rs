@@ -6,6 +6,7 @@ mod advancement;
 mod arguments;
 mod data;
 mod effects;
+mod experience;
 mod feedback;
 mod names;
 mod recipe;

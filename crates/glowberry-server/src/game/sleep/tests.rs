@@ -5,6 +5,7 @@ use std::{
 };
 
 use glowberry_anvil::{RuleValue, gamerules::find_rule};
+use glowberry_data::{custom_stat as stat, stat_type::CUSTOM};
 use glowberry_nbt::Compound;
 use glowberry_protocol::encode;
 use uuid::Uuid;
@@ -154,7 +155,7 @@ fn sleeping_and_waking_match_vanilla() {
         player.yaw = 90.0;
         player.pitch = 35.0;
         player.data.as_mut().unwrap().set_respawn(None);
-        player.rest.since_rest += 20;
+        player.statistics.add(CUSTOM, stat::TIME_SINCE_REST, 20);
         game.use_respawn_block(0, FOOT);
         let player = &game.players[0];
         assert_eq!(
@@ -166,9 +167,9 @@ fn sleeping_and_waking_match_vanilla() {
         assert_eq!(player.position[1], fields[4].parse::<f64>().unwrap());
         assert_eq!(
             [
-                player.rest.beds,
-                player.rest.straw_beds,
-                player.rest.since_rest
+                player.statistics.get(CUSTOM, stat::SLEEP_IN_BED),
+                player.statistics.get(CUSTOM, stat::SLEEP_IN_STRAW_BED),
+                player.statistics.get(CUSTOM, stat::TIME_SINCE_REST)
             ],
             [5, 6, 7].map(|i| fields[i].parse::<i32>().unwrap()),
             "{line}"
@@ -474,15 +475,16 @@ fn saved_spawn_survives_disconnect_and_death_in_each_dimension() {
 
     let (mut game, mut packets) = reconnect(&dir, uuid);
     assert_eq!(game.world.block(SITE).get(OCCUPIED), Some(false));
-    assert_eq!(game.players[0].rest.beds, 1);
+    assert_eq!(
+        game.players[0].statistics.get(CUSTOM, stat::SLEEP_IN_BED),
+        1
+    );
+    let expected = game.players[0].statistics.clone().take_changes();
     game.handle_packet(
         0,
         play::Serverbound::ClientCommand(play::ClientCommand::RequestStats),
     );
-    expect(
-        &mut packets,
-        &play::CustomStats(&game.players[0].rest.entries()),
-    );
+    expect(&mut packets, &play::AwardStats(&expected));
     for dimension in Dimension::ALL {
         if dimension != Dimension::Overworld {
             game.change_dimension(0, dimension, HERE, [0.0; 2], false);
@@ -618,7 +620,11 @@ fn thunder_sleep_counts_only_local_non_spectators() {
         }
         if tick == 1 || tick >= 99 {
             use std::fmt::Write;
-            let [sleeper, awake, spectator] = [0, 1, 2].map(|i| game.players[i].rest.since_rest);
+            let [sleeper, awake, spectator] = [0, 1, 2].map(|i| {
+                game.players[i]
+                    .statistics
+                    .get(CUSTOM, stat::TIME_SINCE_REST)
+            });
             writeln!(
                 actual,
                 "{tick} {} {} {} {} {sleeper} {awake} {spectator}",

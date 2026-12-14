@@ -92,16 +92,16 @@ impl Io {
                     return PlayerRead {
                         conn,
                         data: files.player(uuid),
-                        rest: files.rest(uuid),
+                        statistics: files.statistics(uuid),
                         advancements: files.advancements(uuid),
                     };
                 }
                 Request::SavePlayer {
                     uuid,
                     data,
-                    rest,
+                    statistics,
                     advancements,
-                } => files.save_player(uuid, *data, rest, *advancements),
+                } => files.save_player(uuid, *data, statistics, *advancements),
                 other => driver.deferred.push_back(other),
             }
         }
@@ -289,16 +289,16 @@ impl RegionStorage {
                 let _ = loaded.send(Loaded::Player(PlayerRead {
                     conn,
                     data,
-                    rest: files.rest(uuid),
+                    statistics: files.statistics(uuid),
                     advancements: files.advancements(uuid),
                 }));
             }
             Request::SavePlayer {
                 uuid,
                 data,
-                rest,
+                statistics,
                 advancements,
-            } => files.save_player(uuid, *data, rest, *advancements),
+            } => files.save_player(uuid, *data, statistics, *advancements),
             other => return Some(other),
         }
         None

@@ -35,6 +35,7 @@ impl Game {
             .eating_sound
             .filter(|_| !mob.flags.silent())
             .map(|play| play(mob));
+        self.players[player].statistics.used(item);
         let food = ItemStack::new(item, 1, None);
         self.trigger(
             player,
@@ -232,6 +233,9 @@ impl Game {
             self.players.iter().position(|p| p.uuid.as_u128() == uuid)
         });
         if let Some(index) = breeder {
+            self.players[index]
+                .statistics
+                .custom(glowberry_data::custom_stat::ANIMALS_BRED);
             self.trigger(
                 index,
                 "minecraft:bred_animals",

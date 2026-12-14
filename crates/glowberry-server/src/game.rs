@@ -112,6 +112,7 @@ mod riding;
 mod sleep;
 mod spawners;
 mod spawning;
+mod statistics;
 mod stats;
 mod storage;
 mod survival;
@@ -316,7 +317,7 @@ struct Player {
     progress: Box<advancements::Progress>,
     credits_pending: bool,
     sleep: sleep::Sleep,
-    rest: player_data::Rest,
+    statistics: player_data::Statistics,
     keep_alive_sent: Instant,
     keep_alive_pending: Option<i64>,
     command_spam: u16,
@@ -781,7 +782,7 @@ impl Game {
                 continue;
             }
             let joining = self.joining.swap_remove(index);
-            self.join_with_stats(joining, read.data, read.rest, *read.advancements);
+            self.join_with_stats(joining, read.data, read.statistics, *read.advancements);
         }
     }
 
@@ -826,7 +827,7 @@ impl Game {
         &mut self,
         joining: Joining,
         read: Result<Option<PlayerData>, String>,
-        rest: player_data::Rest,
+        statistics: player_data::Statistics,
         advancements: crate::advancements::Saved,
     ) {
         // Several logins may have passed the early check before any finished.
@@ -932,7 +933,7 @@ impl Game {
             credits_pending: false,
             progress: Box::new(advancements::Progress::new(advancements)),
             sleep: sleep::Sleep::default(),
-            rest,
+            statistics,
             keep_alive_sent: Instant::now(),
             keep_alive_pending: None,
             command_spam: 0,
@@ -1134,6 +1135,9 @@ impl Game {
         let Some(pos) = enchanted_at else { return };
         drop(send);
         player.send(&player.experience.packet());
+        player
+            .statistics
+            .custom(glowberry_data::custom_stat::ENCHANT_ITEM);
         self.trigger(index, "minecraft:enchanted_item", Default::default());
         let pitch = 0.9 + self.rng.next_f32() * 0.1;
         self.entity_sound_from(
@@ -1248,6 +1252,7 @@ impl Game {
             }
             self.close_open_container(index, false);
             let player = &mut self.players[index];
+            player.statistics.menu(name);
             player.next_container_id = player.next_container_id % 100 + 1;
             player.open_container = Some(OpenContainer::open_lectern(
                 player.next_container_id,
@@ -1264,6 +1269,7 @@ impl Game {
             }
             self.close_open_container(index, false);
             let player = &mut self.players[index];
+            player.statistics.menu(name);
             player.next_container_id = player.next_container_id % 100 + 1;
             player.open_container = Some(OpenContainer::open_workstation(
                 player.next_container_id,
@@ -1278,6 +1284,7 @@ impl Game {
         if name == "minecraft:crafting_table" {
             self.close_open_container(index, false);
             let player = &mut self.players[index];
+            player.statistics.menu(name);
             player.next_container_id = player.next_container_id % 100 + 1;
             let id = player.next_container_id;
             let Player {
@@ -1366,6 +1373,9 @@ impl Game {
         // The cursor, open container and crafting grid go back in, or on the floor.
         self.return_menu_items(index);
         let mut player = self.remove_player(index, was_sleeping);
+        player
+            .statistics
+            .custom(glowberry_data::custom_stat::LEAVE_GAME);
         if let Some(reason) = kick_reason {
             player.send(&play::Disconnect(&Text::plain(reason.to_owned())));
         }
@@ -1436,7 +1446,7 @@ impl Game {
         self.world.save_player(
             player.uuid.as_u128(),
             snapshot,
-            player.rest,
+            player.statistics.clone(),
             Box::new(player.progress.saved.clone()),
         );
         root
@@ -1768,6 +1778,12 @@ impl Game {
                 if let Some(used) = workstation_use {
                     self.finish_workstation(index, used);
                 }
+                let player = &mut self.players[index];
+                if let Some((item, count)) = player.inventory.recipe_book_mut().output.take() {
+                    player
+                        .statistics
+                        .add(glowberry_data::stat_type::CRAFTED, item.0, count);
+                }
                 self.menu_criteria(index);
                 self.finish_trades(index);
                 self.throw_from_inventory(index);
@@ -1859,7 +1875,8 @@ impl Game {
             },
             play::Serverbound::ClientCommand(play::ClientCommand::Respawn) => self.respawn(index),
             play::Serverbound::ClientCommand(play::ClientCommand::RequestStats) => {
-                player.send(&play::CustomStats(&player.rest.entries()));
+                let changes = player.statistics.take_changes();
+                player.send(&play::AwardStats(&changes));
             }
             play::Serverbound::ClientCommand(_) => {}
             play::Serverbound::CustomPayload { channel, data } => {
@@ -2104,6 +2121,21 @@ impl Game {
         }
         if let Some((before, result)) = interaction {
             let held = item.clone();
+            self.players[index].statistics.interaction(
+                before,
+                &held,
+                result,
+                effects_out.iter().any(|e| {
+                    matches!(
+                        e,
+                        Effect::ChangeHeldItem {
+                            change: block::HeldItemChange::Exchange { .. }
+                                | block::HeldItemChange::Replace(_),
+                            ..
+                        }
+                    )
+                }),
+            );
             self.block_criteria(index, pos, before, &held, result);
         }
         if wore_tool {
@@ -2380,6 +2412,7 @@ impl Game {
                 continue;
             }
             self.tick_combat(i);
+            self.players[i].tick_statistics(&self.entities);
             self.tick_sleep(i);
             self.tick_digging(i);
             self.tick_player_suffocation(i);

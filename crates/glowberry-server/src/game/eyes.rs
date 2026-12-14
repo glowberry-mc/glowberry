@@ -66,6 +66,7 @@ impl Game {
         self.next_entity_id += 1;
         self.entities.add_eye(eye);
         let pos = player.position;
+        player.statistics.used(player.inventory.slot(slot).item());
         player.inventory.consume(packet.hand == Hand::Off, 1);
         let pitch = 0.33 + 0.17 * self.rng.next_f32();
         self.entity_sound("minecraft:entity.ender_eye.launch", pos, 1.0, pitch);

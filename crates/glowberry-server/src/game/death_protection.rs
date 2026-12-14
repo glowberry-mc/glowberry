@@ -47,6 +47,7 @@ impl Game {
             let entity_id = target.id(self);
             match target {
                 Living::Player(i) => {
+                    self.players[i].statistics.used(stack.item());
                     self.players[i].inventory.consume(off, 1);
                     self.players[i].vitals.health = 1.;
                     self.trigger(

@@ -561,6 +561,9 @@ impl Game {
             self.damage_held_item(index, false, u16::from(weapon.item().melee().durability));
         }
         let loss = previous - target.health(self);
+        self.players[index]
+            .statistics
+            .damage(glowberry_data::custom_stat::DAMAGE_DEALT, loss);
         if loss > 2.0 {
             let mut pos = target.position(self);
             let bounds = target.bounds(self);

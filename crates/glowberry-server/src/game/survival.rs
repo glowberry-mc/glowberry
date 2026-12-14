@@ -335,6 +335,11 @@ impl Game {
         let air = state.data().is_air();
         if !air {
             let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            if state.block().name() == "minecraft:note_block" {
+                self.players[index]
+                    .statistics
+                    .custom(glowberry_data::custom_stat::PLAY_NOTEBLOCK);
+            }
             (self.rules.behaviour(state).attack)(&mut level, pos, state);
             let effects = level.effects;
             self.apply_effects(effects);
@@ -660,6 +665,11 @@ impl Game {
         let held = self.players[index].inventory.main_hand();
         self.damage_held_item(index, false, mining_wear(held, state));
         if removed && correct {
+            self.players[index].statistics.add(
+                glowberry_data::stat_type::MINED,
+                state.block().0,
+                1,
+            );
             self.players[index].add_exhaustion(0.005);
             if let Some(stack) = hive_drop {
                 self.spawn_block_drop(pos, stack);
@@ -748,6 +758,9 @@ impl Game {
         let damage = damage.saturating_add(amount);
         let player = &mut self.players[index];
         if damage >= max {
+            player
+                .statistics
+                .add(glowberry_data::stat_type::BROKEN, tool.item().0, 1);
             player.inventory.set_slot(slot, ItemStack::EMPTY);
             // The break animation and sound, for everyone who can see them.
             let entity_id = player.entity_id;
@@ -926,6 +939,9 @@ impl Game {
                 block::Effect::EatCake { entity_id } => {
                     if let Some(player) = self.players.iter_mut().find(|p| p.entity_id == entity_id)
                     {
+                        player
+                            .statistics
+                            .custom(glowberry_data::custom_stat::EAT_CAKE_SLICE);
                         player.vitals.eat(2, 0.4);
                     }
                 }
@@ -1008,8 +1024,9 @@ impl Game {
         let to = player.position;
         let delta: [f64; 3] = std::array::from_fn(|i| to[i] - from[i]);
         let (in_water, cushioned) =
-            player.move_contacts(&self.world, delta[1], self.shared.config.allow_flight);
+            player.move_contacts(&self.world, delta, self.shared.config.allow_flight);
         if was_on_ground && !player.on_ground && delta[1] > 0.0 {
+            player.statistics.custom(glowberry_data::custom_stat::JUMP);
             // A jump.
             let cost = if player.sprinting { 0.2 } else { 0.05 };
             player.add_exhaustion(cost);
@@ -1080,6 +1097,13 @@ impl Game {
             && player.game_mode != GameMode::Spectator
         {
             let bounds = player.hitbox();
+            if distance >= 2.0 {
+                player.statistics.add(
+                    glowberry_data::stat_type::CUSTOM,
+                    glowberry_data::custom_stat::FALL_ONE_CM,
+                    (distance * 100.).round() as i32,
+                );
+            }
             self.land_on_block(bounds, distance, true);
         }
         if let Some(height) = fall {
@@ -1328,6 +1352,10 @@ impl Game {
             None
         };
         let blocked = self.blocked(index, kind, amount, attack);
+        self.players[index].statistics.damage(
+            glowberry_data::custom_stat::DAMAGE_BLOCKED_BY_SHIELD,
+            blocked,
+        );
         let damage = |taken| super::advancements::Event {
             damage: Some(kind.registry_name()),
             source_id: attack.cause.map(|(id, _)| id),
@@ -1398,6 +1426,8 @@ impl Game {
         self.wake_player(index);
         let player = &mut self.players[index];
         let previous_health = player.vitals.health;
+        let mut resisted = 0.;
+        let mut health_damage = 0.;
         let Some(taken) = player.vitals.hurt(kind, amount, |hit| {
             let hit = if helmet_hit { hit * 0.75 } else { hit };
             let mut armour = vitals::armour_fraction(hit, defence[0], defence[1]);
@@ -1413,19 +1443,29 @@ impl Game {
                     None,
                 );
             }
-            let damage = hit
-                * (1.0 - armour.clamp(0.0, 1.0))
-                * (1.0 - protection.clamp(0.0, 20.0) / 25.0)
-                * resistance;
-            if kind.has(damage_tags::BYPASSES_INVULNERABILITY) {
+            let after_armour = hit * (1.0 - armour.clamp(0.0, 1.0));
+            resisted = after_armour * (1.0 - resistance);
+            let damage = after_armour * (1.0 - protection.clamp(0.0, 20.0) / 25.0) * resistance;
+            health_damage = if kind.has(damage_tags::BYPASSES_INVULNERABILITY) {
                 damage
             } else {
                 player.effects.absorb(damage)
-            }
+            };
+            health_damage
         }) else {
             return false;
         };
+        let absorbed = previous_absorption - player.effects.absorption();
+        player
+            .statistics
+            .damage(glowberry_data::custom_stat::DAMAGE_ABSORBED, absorbed);
+        player
+            .statistics
+            .damage(glowberry_data::custom_stat::DAMAGE_RESISTED, resisted);
         if player.vitals.health < previous_health {
+            player
+                .statistics
+                .damage(glowberry_data::custom_stat::DAMAGE_TAKEN, health_damage);
             player.add_exhaustion(kind.exhaustion());
         }
         if (facing.is_some() || mob_source.is_some())
@@ -1530,6 +1570,9 @@ impl Game {
         if let Some((id, _)) = attack.cause
             && let Some(source) = self.players.iter().position(|p| p.entity_id == id)
         {
+            self.players[source]
+                .statistics
+                .mitigated(absorbed, resisted);
             self.attack_criteria(
                 source,
                 None,
@@ -1541,6 +1584,15 @@ impl Game {
         }
         if self.players[index].vitals.is_dead() {
             if attack.cause.is_some() {
+                if let Some(ty) = mob_source.or_else(|| {
+                    facing.map(|_| EntityTypeId::from_name("minecraft:player").unwrap())
+                }) {
+                    self.players[index].statistics.add(
+                        glowberry_data::stat_type::KILLED_BY,
+                        ty.0,
+                        1,
+                    );
+                }
                 self.trigger(index, "minecraft:entity_killed_player", damage(taken));
             }
             // An arrow kill names what the shooter holds now, not the bow.
@@ -1566,6 +1618,10 @@ impl Game {
     /// Send the death screen and the announcement before dropping the inventory.
     fn die(&mut self, index: usize, attacker: Option<i32>, weapon: Option<&ItemStack>) {
         self.dismount(index);
+        let stats = &mut self.players[index].statistics;
+        stats.custom(glowberry_data::custom_stat::DEATHS);
+        stats.reset(glowberry_data::custom_stat::TIME_SINCE_DEATH);
+        stats.reset(glowberry_data::custom_stat::TIME_SINCE_REST);
         self.players[index].record_death(self.world.dimension());
         self.release_leads(self.players[index].entity_id);
         self.cut_line(index);
@@ -1758,7 +1814,6 @@ impl Game {
         player.combat = Default::default();
         player.wind_origin = None;
         player.cooldowns = Default::default();
-        player.rest.since_rest = 0;
         player.stance = Stance::Standing;
         player.effects = crate::effects::Effects::default();
         player.frozen_ticks = 0;

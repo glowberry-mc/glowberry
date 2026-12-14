@@ -66,6 +66,7 @@ public class PlayerProbe {
                     server.open(storage);
                     server.overworld().getChunk(0, 0);
                     if (args.length > 0 && args[0].equals("hunger")) hunger(server.overworld(), out);
+                    else if (args.length > 0 && args[0].equals("stats")) statistics(server.overworld(), out);
                     else record(server.overworld(), out);
                     if (out.checkError()) throw new IllegalStateException("Writing players.txt");
                 }
@@ -82,15 +83,22 @@ public class PlayerProbe {
         int flags, pose;
         int useTick;
         final List<String> events = new ArrayList<>();
+        String statistics;
         boolean kicked;
         @Override public void disconnectNonBlocking(DisconnectionDetails reason) { kicked = true; }
         @Override public void disconnect(DisconnectionDetails reason) { kicked = true; }
         ServerPlayer player;
         Client(ServerLevel level, String name) {
+            this(level, new GameProfile(UUID.randomUUID(), name));
+        }
+        Client(ServerLevel level, GameProfile profile) {
             super(PacketFlow.SERVERBOUND);
             var server = level.getServer();
-            var profile = new GameProfile(UUID.randomUUID(), name);
+
             player = new ServerPlayer(server, level, profile, ClientInformation.createDefault());
+            server.getPlayerList().loadPlayerData(new NameAndId(profile)).ifPresent(saved ->
+                player.load(net.minecraft.world.level.storage.TagValueInput.create(
+                    net.minecraft.util.ProblemReporter.DISCARDING, level.registryAccess(), saved)));
             server.getPlayerList().placeNewPlayer(this, player, CommonListenerCookie.createInitial(profile, false));
             player.setGameMode(GameType.SURVIVAL);
             player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
@@ -115,6 +123,12 @@ public class PlayerProbe {
                         ? "@" + (int)(s.getX()*8) + "/" + (int)(s.getY()*8) + "/" + (int)(s.getZ()*8) : ""));
             }
             if (packet instanceof ClientboundCooldownPacket c) events.add(useTick + ":" + c.cooldownGroup() + ":" + c.duration());
+            if (packet instanceof ClientboundAwardStatsPacket stats) {
+                var buf = new RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(), player.registryAccess());
+                ClientboundAwardStatsPacket.STREAM_CODEC.encode(buf, stats);
+                statistics = io.netty.buffer.ByteBufUtil.hexDump(buf);
+                buf.release();
+            }
             if (packet instanceof ClientboundPlayerPositionPacket p) correction = p;
             if (packet instanceof ClientboundSetEntityDataPacket data && data.id() != player.getId()) {
                 for (var field : data.packedItems()) {
@@ -160,6 +174,62 @@ public class PlayerProbe {
             player.connection.handleMovePlayer(new ServerboundMovePlayerPacket.Pos(8.5, y, z, ground, false));
             player.connection.handleClientTickEnd(ServerboundClientTickEndPacket.INSTANCE);
         }
+    }
+
+    static void statistics(ServerLevel world, PrintWriter out) throws Exception {
+        var server = world.getServer();
+        var client = new Client(world, "Tester");
+        var p = client.player;
+        var profile = p.getGameProfile();
+        world.setBlock(new BlockPos(8, 99, 8), Blocks.STONE.defaultBlockState(), 2);
+        client.reset(8.5, true);
+        client.move(100, 8.756, true);
+        p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.DIRT, 62));
+        for (int i = 1; i < 36; i++) p.getInventory().setItem(i, new ItemStack(Items.STONE, 64));
+        var stack = new net.minecraft.world.entity.item.ItemEntity(world, 8.5, 100, 8.5, new ItemStack(Items.DIRT, 7));
+        stack.setNoPickUpDelay();
+        stack.playerTouch(p);
+        out.printf("partial %d %d%n", stack.getItem().getCount(), p.getMainHandItem().getCount());
+        p.drop(false);
+        p.getInventory().setItem(1, ItemStack.EMPTY);
+        stack.playerTouch(p);
+        world.setBlock(new BlockPos(8, 100, 9), Blocks.DIRT.defaultBlockState(), 2);
+        p.gameMode.destroyBlock(new BlockPos(8, 100, 9));
+        p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.APPLE));
+        p.gameMode.useItem(p, world, p.getMainHandItem(), InteractionHand.MAIN_HAND);
+        for (String command : List.of("xp add Tester 7", "experience add Tester 9 points",
+                "xp set Tester 15 levels", "xp set Tester 36 points", "xp set Tester 37 points",
+                "xp add Tester 2", "xp add Tester -3", "xp set Tester 30 levels",
+                "xp add Tester -1 levels", "xp query Tester points", "xp query Tester levels")) {
+            server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), command);
+            experience(out, p, command);
+        }
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+            "item replace entity Tester weapon.mainhand with iron_pickaxe[damage=5,enchantments={mending:1}]");
+        new ExperienceOrb(world, p.position(), Vec3.ZERO, 6).playerTouch(p);
+        experience(out, p, "repair");
+        p.connection.handleClientCommand(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.REQUEST_STATS));
+        out.println("before " + Objects.requireNonNull(client.statistics));
+        server.getPlayerList().remove(p);
+        client = new Client(world, profile);
+        p = client.player;
+        experience(out, p, "reconnect");
+        p.kill(world);
+        p = server.getPlayerList().respawn(p, false, Entity.RemovalReason.KILLED);
+        experience(out, p, "death");
+        for (int i = 0; i < 2; i++) {
+            p.connection.handleClientCommand(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.REQUEST_STATS));
+            out.println("packet " + Objects.requireNonNull(client.statistics));
+            client.statistics = null;
+        }
+        server.getPlayerList().saveAll();
+        out.println("json " + java.nio.file.Files.readString(Path.of("world/players/stats/" + profile.id() + ".json")));
+    }
+
+    static void experience(PrintWriter out, ServerPlayer player, String action) {
+        out.printf("xp %d %d %s %d %d %s%n", player.experienceLevel, player.totalExperience,
+            player.experienceProgress, (int)(player.experienceProgress * player.getXpNeededForNextLevel()),
+            player.getMainHandItem().getDamageValue(), action);
     }
 
     static void scaffolding(ServerLevel world, Client pilot, Client observer, ServerEntity tracker,

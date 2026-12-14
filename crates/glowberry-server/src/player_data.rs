@@ -3,8 +3,8 @@
 //! abilities, health, hunger, experience, the selected slot and the inventory.
 //! Everything else in the file is carried along untouched.
 
-mod rest;
-pub use rest::Rest;
+mod statistics;
+pub use statistics::Statistics;
 
 use glowberry_anvil::{
     PlayerData,

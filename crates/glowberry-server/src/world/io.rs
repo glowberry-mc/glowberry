@@ -38,7 +38,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::player_data::Rest;
+use crate::player_data::Statistics;
 use glowberry_anvil::{ChunkData, GameRules, LevelData, PlayerData, WeatherData, WorldClocks};
 #[cfg(not(target_arch = "wasm32"))]
 use glowberry_anvil::{Compression, Compressor};
@@ -162,7 +162,7 @@ pub enum Request {
     SavePlayer {
         uuid: u128,
         data: Box<PlayerData>,
-        rest: Rest,
+        statistics: Statistics,
         advancements: Box<crate::advancements::Saved>,
     },
     /// A worldgen job finished.
@@ -403,7 +403,7 @@ pub enum Loaded {
 /// A player's file as read for a joining connection.
 pub struct PlayerRead {
     pub conn: u64,
-    pub rest: Rest,
+    pub statistics: Statistics,
     pub advancements: Box<crate::advancements::Saved>,
     /// `None` for a player with no file. An error means the file is there
     /// but can't be read, so it must not be overwritten.
@@ -1100,12 +1100,12 @@ impl Worker {
             #[cfg(not(target_arch = "wasm32"))]
             Request::LoadPlayer { conn, uuid } => {
                 let data = PlayerData::read(&self.world, uuid).map_err(|e| e.to_string());
-                let rest = Rest::read(&self.world, uuid);
+                let statistics = Statistics::read(&self.world, uuid);
                 let advancements = Box::new(crate::advancements::Saved::read(&self.world, uuid));
                 let _ = self.loaded.send(Loaded::Player(PlayerRead {
                     conn,
                     data,
-                    rest,
+                    statistics,
                     advancements,
                 }));
             }
@@ -1113,14 +1113,14 @@ impl Worker {
             Request::SavePlayer {
                 uuid,
                 data,
-                rest,
+                statistics,
                 advancements,
             } => {
                 if let Err(e) = advancements.write(&self.world, uuid) {
                     self.failed = true;
                     error!(uuid=%uuid::Uuid::from_u128(uuid),"saving advancements: {e}");
                 }
-                if let Err(e) = rest.write(&self.world, uuid) {
+                if let Err(e) = statistics.write(&self.world, uuid) {
                     self.failed = true;
                     error!(uuid = %uuid::Uuid::from_u128(uuid), "saving player statistics: {e}");
                 }

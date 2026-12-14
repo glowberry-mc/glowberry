@@ -680,6 +680,8 @@ impl Game {
                 );
             }
         }
+        let previous_absorption = mob.effects.absorption();
+        let mut resisted = 0.;
         let mitigate = |damage| {
             let armour = crate::vitals::armour_fraction(damage, defence[0], defence[1]);
             let armour = weapon
@@ -695,6 +697,7 @@ impl Game {
                         None,
                     )
                 });
+            resisted = damage * (1.0 - armour.clamp(0.0, 1.0)) * (1.0 - resistance);
             damage
                 * (1.0 - armour.clamp(0.0, 1.0))
                 * (1.0 - protection.clamp(0.0, 20.0) / 25.0)
@@ -836,6 +839,10 @@ impl Game {
                 .iter()
                 .position(|player| player.entity_id == attacker)
         }) {
+            self.players[index].statistics.mitigated(
+                previous_absorption - self.entities.mob(slot).effects.absorption(),
+                resisted,
+            );
             self.attack_criteria(
                 index,
                 Some(slot),
@@ -953,6 +960,9 @@ impl Game {
             self.entity_sound_from(interaction.sound, pos, 1.0, interaction.pitch, source);
         }
         let off_hand = hand == Hand::Off;
+        if interaction.consume || interaction.tool_damage > 0 {
+            self.players[index].statistics.used(held.item());
+        }
         if interaction.consume && self.players[index].game_mode != GameMode::Creative {
             self.players[index].inventory.consume(off_hand, 1);
         }

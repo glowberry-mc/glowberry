@@ -44,6 +44,29 @@ border, on a pig over dry and flooded floors and above a Nether bedrock roof.
 It checks the teleport sound against each landing and the bottle disposal
 sound against the centre of the player's block.
 
+## Player statistics and experience
+
+Use a fresh directory. The offline connection fills all but two spaces in
+a dirt stack, touches seven dropped dirt twice, drops one item, mines dirt,
+walks 0.256 blocks and tries to eat at full hunger. The first touch leaves
+five dirt on the ground. Only the second touch awards a pickup, for five.
+The recording includes the statistics packet before logout, two requests
+after rejoining and dying, and the saved JSON. The replay compares the
+packet entries in sorted order because the wire map has no defined order.
+
+```sh
+work="$(mktemp -d)"
+printf 'online-mode=false\nenforce-secure-profile=false\nview-distance=2\nsimulation-distance=2\n' > "$work/server.properties"
+tools/run-java.sh tools/velocity-probe/PlayerProbe.java "$work" stats
+GLOWBERRY_STATS_TRACE="$work/players.txt" cargo test -p glowberry-server --lib statistics_match_vanilla
+```
+
+Each XP row records the level, total, bar fraction, points within the
+level, held item damage and action. The commands cross level boundaries
+in both directions and try setting points exactly at the next threshold.
+A six point orb repairs a pickaxe with five damage before logout. The
+second connection loads the same player file before the death check.
+
 ## Player movement and gliding
 
 `PlayerProbe.java` runs a stock 26.4 dedicated server offline. Two in-process
