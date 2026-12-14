@@ -187,7 +187,7 @@ impl Player {
         u8::from(self.projectile_fire > 0)
             | (u8::from(self.sneaking) << 1)
             | (u8::from(self.sprinting) << 3)
-            | (u8::from(self.motion.swimming) << 4)
+            | (u8::from(self.motion.swimming()) << 4)
             | (u8::from(self.gliding()) << 7)
             | self.effects.shared_flags()
     }

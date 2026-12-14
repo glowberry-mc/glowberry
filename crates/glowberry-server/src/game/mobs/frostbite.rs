@@ -167,7 +167,7 @@ impl Game {
                 }
                 let equipment = equipment_slot(&item.stack);
                 let (name, network_slot) = match equipment {
-                    None => ("mainhand", 0),
+                    None | Some(EquipmentSlot::Mainhand) => ("mainhand", 0),
                     Some(EquipmentSlot::Offhand) => ("offhand", 1),
                     Some(EquipmentSlot::Feet) => ("feet", 2),
                     Some(EquipmentSlot::Legs) => ("legs", 3),
@@ -247,7 +247,7 @@ fn better_equipment(slot: Option<EquipmentSlot>, candidate: &ItemStack, held: &I
         return true;
     }
     let order = match slot {
-        None => {
+        None | Some(EquipmentSlot::Mainhand) => {
             let preferred = tags::item::FROSTBITE_PREFERRED_WEAPONS;
             preferred
                 .contains(candidate.item().0)

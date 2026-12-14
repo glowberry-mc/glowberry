@@ -574,10 +574,11 @@ impl ToolData {
     }
 }
 
-/// Vanilla's equipment slots other than the main hand.
+/// Vanilla's equipment slots.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum EquipmentSlot {
+    Mainhand,
     Offhand,
     Feet,
     Legs,

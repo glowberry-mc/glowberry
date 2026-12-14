@@ -429,7 +429,7 @@ impl Player {
             play::EntityPose::FallFlying
         } else if self.in_spin_pose() {
             play::EntityPose::SpinAttack
-        } else if self.motion.swimming || matches!(self.stance, survival::Stance::Crawling) {
+        } else if self.motion.swimming() || matches!(self.stance, survival::Stance::Crawling) {
             play::EntityPose::Swimming
         } else if matches!(self.stance, survival::Stance::Crouching) {
             play::EntityPose::Crouching

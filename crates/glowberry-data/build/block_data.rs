@@ -634,6 +634,7 @@ fn item_defaults(
     let components = &report["components"];
     let equipment_slot = match components["minecraft:equippable"]["slot"].as_str() {
         None => "None",
+        Some("mainhand") => "Some(EquipmentSlot::Mainhand)",
         Some("offhand") => "Some(EquipmentSlot::Offhand)",
         Some("feet") => "Some(EquipmentSlot::Feet)",
         Some("legs") => "Some(EquipmentSlot::Legs)",

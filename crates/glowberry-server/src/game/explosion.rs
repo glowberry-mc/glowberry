@@ -9,7 +9,7 @@ use glowberry_protocol::{
     item::ItemStack,
     packets::{
         block::BlockPos,
-        play::{AddEntityMotion, Explode, GameMode},
+        play::{Explode, GameMode},
     },
 };
 
@@ -359,7 +359,6 @@ impl Game {
                 resistance,
             );
             let can_be_pushed = player.game_mode != GameMode::Creative || !player.flying;
-            let entity_id = player.entity_id;
             if wind {
                 if matches!(blast.interaction, Interaction::Wind)
                     && can_be_pushed
@@ -384,10 +383,7 @@ impl Game {
                 );
             }
             if can_be_pushed {
-                self.players[index].send(&AddEntityMotion {
-                    entity_id,
-                    impulse: impact.impulse,
-                });
+                self.players[index].add_motion(impact.impulse);
             }
         }
     }

@@ -1,13 +1,13 @@
 //! Client positions drive travel. Predict enough motion to check a packet,
 //! account for falls and measure the speed lost against a wall.
 use glowberry_data::{
-    Aabb, BlockState, block as blocks,
-    property::{FACING, OPEN},
+    Aabb, BlockState, EquipmentSlot, ItemId, block as blocks,
+    property::{BOTTOM, DISTANCE, FACING, OPEN},
     tags,
 };
 use glowberry_protocol::packets::{
     block::BlockPos,
-    play::{EntityPose, GameMode, MovePlayer},
+    play::{self, EntityPose, GameMode, MovePlayer},
 };
 
 use super::{
@@ -20,8 +20,9 @@ use crate::{
         intersects,
         mob::block_at,
         physics::{self, Terrain},
-        projectile::length_squared,
+        projectile::{length_squared, touches_fluid},
     },
+    inventory,
     vitals::DamageKind,
     world::{
         World,
@@ -34,15 +35,24 @@ struct Nearby<'a> {
     world: &'a World,
     centre: ChunkPos,
     chunk: Option<&'a Chunk>,
+    feet: f64,
+    sneaking: bool,
+    boots: ItemId,
+    fall: f64,
 }
 
 impl<'a> Nearby<'a> {
-    fn new(world: &'a World, position: [f64; 3]) -> Self {
-        let centre = ChunkPos::containing(position[0], position[2]);
+    fn new(world: &'a World, player: &Player) -> Self {
+        let [x, feet, z] = player.position;
+        let centre = ChunkPos::containing(x, z);
         Self {
             world,
             centre,
             chunk: world.loaded(centre),
+            feet,
+            sneaking: player.sneaking,
+            boots: player.inventory.slot(8).item(),
+            fall: player.vitals.fall_distance,
         }
     }
 
@@ -102,6 +112,36 @@ impl Terrain for Nearby<'_> {
         self.world.block(pos)
     }
 
+    fn collision_boxes(&self, pos: BlockPos) -> &'static [Aabb] {
+        let state = self.block(pos);
+        let data = state.data();
+        let above = |height| self.feet > f64::from(pos.y) + height - 1e-5;
+        if data.block == blocks::SCAFFOLDING.block() && (self.sneaking || !above(1.)) {
+            if above(0.) && state.get(BOTTOM) == Some(true) && state.get(DISTANCE) != Some(0) {
+                return &[Aabb {
+                    min: [0.; 3],
+                    max: [1., 0.125, 1.],
+                }];
+            }
+            return &[];
+        }
+        if state == blocks::POWDER_SNOW {
+            if self.fall > 2.5 {
+                return &[Aabb {
+                    min: [0.; 3],
+                    max: [1., 0.9_f32 as f64, 1.],
+                }];
+            }
+            if !self.sneaking && above(1.) && self.boots.name() == "minecraft:leather_boots" {
+                return &[Aabb {
+                    min: [0.; 3],
+                    max: [1.; 3],
+                }];
+            }
+        }
+        data.collision.boxes()
+    }
+
     fn shulker_lids(&self) -> &[(BlockPos, u8)] {
         self.world.shulker_lids()
     }
@@ -115,10 +155,17 @@ pub(super) struct Motion {
     packets: u8,
     /// One arms the timer. Count ticks even if the client stops sending positions.
     floating: u8,
-    pub(super) swimming: bool,
+    flags: u8,
 }
 
+const SWIMMING: u8 = 1;
+const GLIDE_SENT: u8 = 2;
+
 impl Motion {
+    pub(super) fn swimming(&self) -> bool {
+        self.flags & SWIMMING != 0
+    }
+
     pub(super) fn reset_position(&mut self) {
         self.velocity = [0.; 3];
         self.packets = 0;
@@ -167,25 +214,64 @@ impl Player {
         }
     }
 
-    fn can_glide(&self, terrain: &Nearby<'_>) -> bool {
-        if self.on_ground
-            || self.flying
-            || self.vitals.is_dead()
-            || self.sleep.bed.is_some()
-            || self.controls.vehicle != 0
-            || self.effects.level("minecraft:levitation") > 0
-        {
-            return false;
+    /// Inventory slot and break event. Try the usual chest slot first.
+    fn gliders(&self) -> impl Iterator<Item = (usize, u8)> {
+        use EquipmentSlot::*;
+        [
+            (6, Chest, 50),
+            (5, Head, 49),
+            (7, Legs, 51),
+            (8, Feet, 52),
+            (
+                inventory::HOTBAR.start + self.inventory.selected(),
+                Mainhand,
+                47,
+            ),
+            (inventory::OFF_HAND, Offhand, 48),
+        ]
+        .into_iter()
+        .filter_map(|(slot, expected, event)| {
+            let wings = self.inventory.slot(slot);
+            if wings.is_empty() {
+                return None;
+            }
+            let glider = match enchantments::component(wings, "minecraft:glider") {
+                Some(patch) => patch.is_some(),
+                None => wings.item().name() == "minecraft:elytra",
+            };
+            (glider
+                && inventory::equipment_slot(wings) == Some(expected)
+                && tool_damage(wings).is_none_or(|(wear, max)| wear.saturating_add(1) < max))
+            .then_some((slot, event))
+        })
+    }
+
+    fn can_glide(&self) -> bool {
+        !self.on_ground
+            && !self.flying
+            && !self.vitals.is_dead()
+            && self.sleep.bed.is_none()
+            && self.controls.vehicle == 0
+            && self.effects.level("minecraft:levitation") == 0
+            && self.gliders().next().is_some()
+    }
+
+    pub(super) fn set_motion(&mut self, velocity: [f64; 3]) {
+        self.motion.velocity = velocity.map(|v| v as f32);
+        self.send(&play::SetEntityMotion {
+            entity_id: self.entity_id,
+            velocity,
+        });
+    }
+
+    pub(super) fn add_motion(&mut self, impulse: [f64; 3]) {
+        for (v, dv) in self.motion.velocity.iter_mut().zip(impulse) {
+            *v += dv as f32;
         }
-        let wings = self.inventory.slot(6);
-        let glider = match enchantments::component(wings, "minecraft:glider") {
-            Some(patch) => patch.is_some(),
-            None => wings.item().name() == "minecraft:elytra",
-        };
-        glider
-            && tool_damage(wings).is_none_or(|(wear, max)| wear.saturating_add(1) < max)
-            && !terrain.climbing(block_at(self.position))
-            && !crate::entity::projectile::touches_water(terrain, self.hitbox())
+        self.send(&play::AddEntityMotion {
+            entity_id: self.entity_id,
+            impulse,
+        });
     }
 
     pub(super) fn floating_too_long(&mut self, allow: bool) -> bool {
@@ -228,7 +314,19 @@ impl Player {
                     .get_bool("minecraft:elytra_movement_check", true))
     }
 
-    fn blocked(&self, terrain: &Nearby<'_>, delta: [f64; 3]) -> bool {
+    fn blocked(&self, world: &World, delta: [f64; 3]) -> bool {
+        // Bound work even with speed checks off. Never skip an intervening wall.
+        if delta.iter().any(|d| d.abs() > 128.) {
+            return true;
+        }
+        // A packet can end inside a one-way platform. Use the lower feet and
+        // exclude the temporary powder snow landing surface from validation.
+        // The tick sweep still needs that surface to predict the landing.
+        let terrain = &Nearby {
+            feet: self.position[1] + delta[1].min(0.),
+            fall: 0.,
+            ..Nearby::new(world, self)
+        };
         let bounds = self.hitbox();
         let next = Aabb {
             min: std::array::from_fn(|i| bounds.min[i] + delta[i] + 1e-5),
@@ -237,8 +335,7 @@ impl Player {
         if physics::block_collisions(terrain, &next).any(|shape| !intersects(&shape, &bounds)) {
             return true;
         }
-        // A disabled speed rule must never turn a packet into an unbounded scan.
-        if self.game_mode == GameMode::Creative || delta.iter().any(|d| d.abs() > 128.) {
+        if self.game_mode == GameMode::Creative {
             return false;
         }
         let mut travel = delta;
@@ -266,7 +363,7 @@ impl Player {
         dy: f64,
         allow_flight: bool,
     ) -> (bool, bool) {
-        let terrain = Nearby::new(world, self.position);
+        let terrain = Nearby::new(world, self);
         if dy >= -0.03125
             && !self.may_fly()
             && !self.gliding()
@@ -370,9 +467,7 @@ impl Game {
                 return;
             }
             let delta = std::array::from_fn(|i| position[i] - from[i]);
-            if player.game_mode != GameMode::Spectator
-                && player.blocked(&Nearby::new(&self.world, from), delta)
-            {
+            if player.game_mode != GameMode::Spectator && player.blocked(&self.world, delta) {
                 player.send_teleport(
                     from,
                     movement.rotation.unwrap_or([player.yaw, player.pitch]),
@@ -391,7 +486,7 @@ impl Game {
         if !player.vitals.is_dead() && player.game_mode != GameMode::Spectator {
             let dy = position[1] - from[1];
             if was_on_ground && !player.on_ground && dy > 0. {
-                player.motion.velocity[1] = dy.min(0.42) as f32;
+                player.motion.velocity[1] = player.motion.velocity[1].max(dy.min(0.42) as f32);
             }
             self.moved(index, from, was_on_ground);
         }
@@ -400,12 +495,17 @@ impl Game {
 
     pub(super) fn start_gliding(&mut self, index: usize) {
         let p = &mut self.players[index];
+        if p.motion.flags & GLIDE_SENT != 0 {
+            return;
+        }
+        p.motion.flags |= GLIDE_SENT;
         if !p.gliding()
             && p.awaiting_teleport.is_none()
-            && p.can_glide(&Nearby::new(&self.world, p.position))
+            && p.can_glide()
+            && !touches_fluid(&Nearby::new(&self.world, p), p.hitbox(), false)
         {
             p.motion.wing = 1;
-            p.motion.swimming = false;
+            p.motion.flags &= !SWIMMING;
             p.motion.floating = 0;
         }
         // A rejected request also clears the local client's predicted flag.
@@ -414,19 +514,27 @@ impl Game {
 
     pub(super) fn fit_stance(&mut self, index: usize) {
         let p = &mut self.players[index];
-        p.fit_stance(&Nearby::new(&self.world, p.position));
+        p.fit_stance(&Nearby::new(&self.world, p));
     }
 
     pub(super) fn tick_movement(&mut self, index: usize) {
         let p = &mut self.players[index];
         p.motion.packets = 0;
         let before = (p.pose(), p.shared_flags());
-        let terrain = Nearby::new(&self.world, p.position);
+        let terrain = Nearby::new(&self.world, p);
         let mut impact = 0.;
         let mut wear = false;
-        if p.gliding() && !p.can_glide(&terrain) {
-            p.motion.wing = 0;
-            p.motion.velocity = [0.; 3];
+        if p.gliding() {
+            // A ladder or scaffold accepts the request, then takes over travel
+            // on this tick. Vines also have the climbable tag but allow flight.
+            let feet = terrain.block(block_at(p.position)).block();
+            if !p.can_glide()
+                || feet == blocks::LADDER.block()
+                || feet == blocks::SCAFFOLDING.block()
+            {
+                p.motion.wing = 0;
+                p.motion.velocity = [0.; 3];
+            }
         }
         if p.gliding() {
             wear = p.motion.wing == 20 && !p.may_fly();
@@ -454,6 +562,27 @@ impl Game {
             }
         } else {
             let bounds = p.hitbox();
+            // A launch must not grant a permanent horizontal speed allowance.
+            let [vx, _, vz] = &mut p.motion.velocity;
+            if *vx != 0. || *vz != 0. {
+                let [x, y, z] = p.position;
+                let drag = if p.on_ground {
+                    0.91 * terrain
+                        .block(block_at([x, y - 0.01, z]))
+                        .block()
+                        .data()
+                        .friction
+                } else {
+                    0.91
+                };
+                for speed in [vx, vz] {
+                    *speed = if speed.abs() < 0.003 {
+                        0.
+                    } else {
+                        *speed * drag
+                    };
+                }
+            }
             let vy = &mut p.motion.velocity[1];
             if p.flying || p.controls.vehicle != 0 {
                 *vy = 0.;
@@ -487,19 +616,29 @@ impl Game {
                 *vy = (*vy - 0.08) * 0.98;
             }
         }
-        p.motion.swimming = p.sprinting
+        let swimming = p.sprinting
             && !p.gliding()
             && !p.flying
             && p.controls.vehicle == 0
             && physics::in_water(&terrain, p.position)
-            && (p.motion.swimming || physics::in_water(&terrain, p.actor().eye_position()));
+            && (p.motion.swimming() || physics::in_water(&terrain, p.actor().eye_position()));
+        p.motion.flags = if swimming { SWIMMING } else { 0 };
         // The eye check uses the previous tick's pose before a low roof forces a crawl.
         p.fit_stance(&terrain);
         if before != (p.pose(), p.shared_flags()) {
             self.sync_player_use(index);
         }
         if wear {
-            self.wear_equipment(index, 6, 1, 50);
+            // Reservoir sampling picks one usable glider without allocating.
+            let mut chosen = None;
+            for (i, glider) in self.players[index].gliders().enumerate() {
+                if i == 0 || self.rng.below(i as u32 + 1) == 0 {
+                    chosen = Some(glider);
+                }
+            }
+            if let Some((slot, event)) = chosen {
+                self.wear_equipment(index, slot, 1, event);
+            }
         }
         if impact > 0. {
             self.hurt(index, DamageKind::FlyIntoWall, impact);
