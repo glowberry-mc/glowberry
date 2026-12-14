@@ -34,7 +34,7 @@ Set `GLOWBERRY_GENERATE_STRUCTURES=false` (or `generate-structures=false`) for a
 
 ### Blocks, fluids and physics
 
-- **Fluids and bubble columns.** Water and lava flow in the overworld, fall, fill waterlogged blocks and mix into stone, cobblestone or obsidian. New springs start flowing once their chunk ticks. Magma and soul sand turn water sources into bubble columns, including in newly generated terrain. Currents move items, experience orbs, mobs and players. Water puts out burning entities and lava burns them.
+- **Fluids and bubble columns.** Water and lava flow in all three dimensions, fall and mix into stone, cobblestone or obsidian. The `water_source_conversion` and `lava_source_conversion` game rules control whether two sources can form another. Water can fill waterloggable blocks. Pending fluid ticks keep their remaining delays across saves. New springs start flowing once their chunk ticks. Magma and soul sand turn water sources into bubble columns, including in newly generated terrain. Currents move items, experience orbs, mobs and players. Water puts out burning entities and lava burns them.
 - **Buckets.** Collect water and lava sources (including bubble columns), drain waterlogged blocks, pick up powder snow and place their contents. Use a water bucket to catch a fish, axolotl or tadpole. Empty the bucket by hand or with a dispenser to release the animal with its name, health and appearance intact. In the Nether the water evaporates and the animal lands in air.
 - **Cauldrons.** Accept water, lava and powder snow buckets. Bottles draw and return one water level, and washing dyed leather, banners and shulker boxes uses a water level. Rain, snow and pointed dripstone fill cauldrons. Pointed dripstone also dries mud above it into clay in the overworld.
 - **Plant and fixture support.** Crops and attached faces update at once when their support goes. Sugar cane, cactus, bamboo stalks and kelp collapse one segment per tick. Blocks use their normal loot tables, and water remains where a waterlogged plant or kelp segment breaks.
@@ -49,7 +49,8 @@ Light an obsidian frame (from 2x3 up to 21 a side) with flint and steel or a fir
 
 - **Generation.** Nether wastes, crimson and warped forests, soul sand valleys and basalt deltas with caves, lava, glowstone, fungi, vines, basalt columns and ores, plus fortresses, bastion remnants, Nether fossils and ruined portals. Patches compared so far match vanilla block for block, with and without structures ([numbers](worlddiff.md#the-nether)).
 - **Spawns.** Fortress blaze spawners run, and blazes, zombified piglins, wither skeletons, skeletons and magma cubes spawn naturally inside fortress pieces. Outside, piglins, zombified piglins, hoglins and magma cubes spawn by biome. Bastion piglins, brutes and hoglins are live, including those already saved in existing chunks.
-- **Current limits.** Only players travel through portals, lava flows at its overworld pace and water does not boil away.
+- **Fluids.** On flat ground, lava spreads seven blocks at ten ticks per step in the Nether. In the overworld and End it spreads three blocks at 30 ticks per step. Water poured onto blocks or into slabs evaporates in the Nether. Cauldrons still hold water, and water placed by commands still flows. Wet sponges dry on placement. Breaking or melting ice leaves no water. See the [fluid probe](../tools/fluid-probe/README.md#dimension-rules).
+- **Current limits.** Only players travel through portals.
 - **Lifecycle.** The Nether takes memory only while someone is in it: it opens with the first traveller and closes half a minute after the last one leaves.
 
 ### The End

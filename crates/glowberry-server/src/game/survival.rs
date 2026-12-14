@@ -993,10 +993,10 @@ impl Game {
         }
         let due = self.world.due_ticks(Kind::Fluid);
         if !due.is_empty() {
-            let water_sources = self.world.water_source_conversion();
+            let flows = self.world.flows();
             let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
             for (pos, id) in due {
-                fluid::tick(&mut level, pos, id, water_sources);
+                fluid::tick(&mut level, pos, id, flows);
             }
             let effects = level.effects;
             self.apply_effects(effects);

@@ -163,14 +163,26 @@ fn gen_dimension_types(out: &mut String, root: &Path) {
         writeln!(
             out,
             "pub const {constant}_TYPE: DimensionType = DimensionType {{ min_y: {}, height: {}, \
-             has_skylight: {}, coordinate_scale: {:?}, logical_height: {}, has_fixed_time: {}, infiniburn: tags::block::{} }};",
+             has_skylight: {}, coordinate_scale: {:?}, logical_height: {}, has_fixed_time: {}, \
+             water_evaporates: {}, fast_lava: {}, infiniburn: tags::block::{} }};",
             json["min_y"].as_i64().unwrap(),
             json["height"].as_i64().unwrap(),
             json["has_skylight"].as_bool().unwrap(),
             json["coordinate_scale"].as_f64().unwrap(),
             json["logical_height"].as_i64().unwrap(),
             json["has_fixed_time"].as_bool().unwrap_or(false),
-            json["infiniburn"].as_str().unwrap().strip_prefix("#minecraft:").unwrap().to_ascii_uppercase(),
+            json["attributes"]["minecraft:gameplay/water_evaporates"]
+                .as_bool()
+                .unwrap_or(false),
+            json["attributes"]["minecraft:gameplay/fast_lava"]
+                .as_bool()
+                .unwrap_or(false),
+            json["infiniburn"]
+                .as_str()
+                .unwrap()
+                .strip_prefix("#minecraft:")
+                .unwrap()
+                .to_ascii_uppercase(),
         )
         .unwrap();
     }

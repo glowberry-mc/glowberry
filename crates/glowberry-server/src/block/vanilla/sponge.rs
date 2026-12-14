@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 
 use glowberry_data::{BlockState, block, property::WATERLOGGED};
 use glowberry_protocol::packets::block::{BlockPos, DIRECTIONS_3D};
+use glowberry_terrain::random::Rng as _;
 
 use super::{Behaviour, BlockWorld, flags, relative};
 use crate::block::Effect;
@@ -20,7 +21,10 @@ pub(super) static WET: Behaviour = Behaviour {
         if level.blocks().water_evaporates() {
             level.set_block(pos, block::SPONGE, flags::DEFAULT);
             level.level_event(None, 2009, pos, 0);
-            level.play_sound(None, pos, "minecraft:block.wet_sponge.dries", 1.0, 1.0);
+            let pitch = level
+                .block_random()
+                .map_or(0.7, |rng| 0.7 * (1.0 + 0.2 * rng.next_float()));
+            level.play_sound(None, pos, "minecraft:block.wet_sponge.dries", 1.0, pitch);
         }
     },
     ..Behaviour::DEFAULT

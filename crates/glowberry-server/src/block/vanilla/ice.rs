@@ -4,8 +4,12 @@ use glowberry_data::{
         AGE, Direction, FACING, THICKNESS, Thickness, VERTICAL_DIRECTION, VerticalDirection,
         WATERLOGGED,
     },
+    tags,
 };
-use glowberry_protocol::packets::block::{BlockPos, LevelEvent};
+use glowberry_protocol::{
+    item::ItemStack,
+    packets::block::{BlockPos, LevelEvent},
+};
 
 use super::{AMETHYST, Behaviour, BlockWorld, flags, set};
 use crate::block::relative;
@@ -26,6 +30,21 @@ pub static ICE: Behaviour = Behaviour {
     },
     ..Behaviour::DEFAULT
 };
+
+/// Mining clears the ice first. Only supported ice leaves a source behind.
+pub(in crate::block) fn mined(level: &mut BlockWorld<'_>, pos: BlockPos, tool: &ItemStack) {
+    if level.blocks().water_evaporates()
+        || crate::enchantments::list(tool, false)
+            .iter()
+            .any(|e| tags::enchantment::PREVENTS_ICE_MELTING.contains(e.id as u32))
+    {
+        return;
+    }
+    let below = level.block(relative(pos, Direction::Down));
+    if below.data().stops_movement() || !below.data().fluid.is_empty() {
+        level.set_block(pos, block::WATER, flags::DEFAULT);
+    }
+}
 
 pub static ICE_CRYSTAL: Behaviour = Behaviour {
     placement: |context, block| {

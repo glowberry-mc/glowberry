@@ -1,6 +1,6 @@
-//! Overworld water and lava, checked against the vanilla fluid probe.
+//! Water and lava, checked against the vanilla fluid probe.
 
-use glowberry_anvil::{RuleValue, gamerules::find_rule};
+use glowberry_anvil::GameRules;
 use glowberry_data::{
     BlockState, block,
     property::{Direction, LEVEL, WATERLOGGED},
@@ -67,30 +67,59 @@ impl Liquid {
     fn falling(self) -> BlockState {
         self.block().with(LEVEL, 8).expect("falling fluid level")
     }
+}
 
-    fn delay(self) -> u32 {
-        match self {
-            Self::Water => 5,
-            Self::Lava => 30,
-        }
-    }
+/// Cached with the level's game rules, including across dimension changes.
+#[derive(Clone, Copy)]
+pub(super) struct Sources {
+    water: bool,
+    lava: bool,
+}
 
-    fn falloff(self) -> u8 {
-        match self {
-            Self::Water => 1,
-            Self::Lava => 2,
-        }
-    }
-
-    fn slope_distance(self) -> u8 {
-        match self {
-            Self::Water => 4,
-            Self::Lava => 2,
+impl Sources {
+    pub(super) fn from_rules(rules: &GameRules) -> Self {
+        Self {
+            water: rules.get_bool("minecraft:water_source_conversion", true),
+            lava: rules.get_bool("minecraft:lava_source_conversion", false),
         }
     }
 }
 
+#[derive(Clone, Copy)]
+struct Flow {
+    liquid: Liquid,
+    convert: bool,
+    falloff: u8,
+    slope: u8,
+}
+
+/// Snapshot once for a dimension's batch of fluid ticks.
+#[derive(Clone, Copy)]
+pub(crate) struct Flows {
+    water: Flow,
+    lava: Flow,
+}
+
 impl World {
+    pub(crate) fn flows(&self) -> Flows {
+        let sources = self.state().fluid_sources;
+        let fast = self.dimension().settings().fast_lava;
+        Flows {
+            water: Flow {
+                liquid: Liquid::Water,
+                convert: sources.water,
+                falloff: 1,
+                slope: 4,
+            },
+            lava: Flow {
+                liquid: Liquid::Lava,
+                convert: sources.lava,
+                falloff: if fast { 1 } else { 2 },
+                slope: if fast { 4 } else { 2 },
+            },
+        }
+    }
+
     pub(super) fn fluid_block_changed(&mut self, pos: BlockPos, old: BlockState, new: BlockState) {
         if (new.block() == block::WATER.block() || new.block() == block::LAVA.block())
             && (new.data().fluid != old.data().fluid || new.block() != old.block())
@@ -119,15 +148,13 @@ impl World {
                 Kind::Fluid,
                 pos,
                 state.data().fluid.kind().0,
-                liquid.delay(),
+                match liquid {
+                    Liquid::Water => 5,
+                    Liquid::Lava => self.dimension().lava_delay(),
+                },
                 0,
             );
         }
-    }
-
-    pub fn water_source_conversion(&self) -> bool {
-        let rule = find_rule("minecraft:water_source_conversion").expect("vanilla gamerule");
-        self.game_rules().get(rule) == RuleValue::Bool(true)
     }
 }
 
@@ -167,7 +194,7 @@ fn solidify(level: &mut BlockWorld<'_>, pos: BlockPos, solid: BlockState) {
     level.level_event(None, LAVA_EXTINGUISH, pos, 0);
 }
 
-pub fn tick(level: &mut BlockWorld<'_>, pos: BlockPos, kind: u16, water_sources: bool) {
+pub fn tick(level: &mut BlockWorld<'_>, pos: BlockPos, kind: u16, flows: Flows) {
     let mut state = level.block(pos);
     let Some(liquid) = Liquid::of(state).filter(|_| state.data().fluid.kind().0 == kind) else {
         return;
@@ -176,9 +203,12 @@ pub fn tick(level: &mut BlockWorld<'_>, pos: BlockPos, kind: u16, water_sources:
         solidify(level, pos, solid);
         return;
     }
-    let convert = water_sources && liquid == Liquid::Water;
+    let flow = match liquid {
+        Liquid::Water => flows.water,
+        Liquid::Lava => flows.lava,
+    };
     if !state.data().fluid.is_source() {
-        let next = supplied_state(level, pos, state, liquid, convert);
+        let next = supplied_state(level, pos, state, flow);
         if state != next {
             level.set_block(pos, next, flags::DEFAULT);
             state = level.block(pos);
@@ -196,7 +226,7 @@ pub fn tick(level: &mut BlockWorld<'_>, pos: BlockPos, kind: u16, water_sources:
             return;
         }
         if can_receive(bottom, liquid) && Liquid::of(bottom) != Some(liquid) {
-            let next = supplied_state(level, below, bottom, liquid, convert);
+            let next = supplied_state(level, below, bottom, flow);
             if !next.data().is_air()
                 && fill(level, below, bottom, next)
                 && source_neighbours(level, pos, state, liquid) < 3
@@ -208,10 +238,10 @@ pub fn tick(level: &mut BlockWorld<'_>, pos: BlockPos, kind: u16, water_sources:
         }
     }
 
-    if !state.data().fluid.is_falling() && state.data().fluid.amount() <= liquid.falloff() {
+    if !state.data().fluid.is_falling() && state.data().fluid.amount() <= flow.falloff {
         return;
     }
-    spread_sideways(level, pos, state, liquid, convert);
+    spread_sideways(level, pos, state, flow);
 }
 
 fn same_source(state: BlockState, liquid: Liquid) -> bool {
@@ -238,9 +268,9 @@ fn supplied_state(
     level: &BlockWorld<'_>,
     pos: BlockPos,
     state: BlockState,
-    liquid: Liquid,
-    convert: bool,
+    flow: Flow,
 ) -> BlockState {
+    let liquid = flow.liquid;
     let mut sources = 0;
     let mut amount = 0;
     for side in SIDES {
@@ -252,7 +282,7 @@ fn supplied_state(
         }
     }
 
-    if convert && sources >= 2 {
+    if flow.convert && sources >= 2 {
         let below = level.block(relative(pos, Direction::Down));
         if level.rules.counts_as_solid(below) || same_source(below, liquid) {
             return liquid.block();
@@ -263,7 +293,7 @@ fn supplied_state(
     if Liquid::of(above) == Some(liquid) && !seals_face(state, above, Direction::Up) {
         return liquid.falling();
     }
-    liquid.state(amount.saturating_sub(liquid.falloff()))
+    liquid.state(amount.saturating_sub(flow.falloff))
 }
 
 fn can_receive(state: BlockState, liquid: Liquid) -> bool {
@@ -317,13 +347,8 @@ fn fill(level: &mut BlockWorld<'_>, pos: BlockPos, old: BlockState, next: BlockS
     level.set_block(pos, next, flags::DEFAULT)
 }
 
-fn spread_sideways(
-    level: &mut BlockWorld<'_>,
-    pos: BlockPos,
-    state: BlockState,
-    liquid: Liquid,
-    convert: bool,
-) {
+fn spread_sideways(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, flow: Flow) {
+    let liquid = flow.liquid;
     let mut choices = [None; 4];
     let mut shortest = u8::MAX;
     for (index, side) in SIDES.into_iter().enumerate() {
@@ -335,11 +360,11 @@ fn spread_sideways(
         {
             continue;
         }
-        let next = supplied_state(level, at, other, liquid, convert);
+        let next = supplied_state(level, at, other, flow);
         if next.data().is_air() {
             continue;
         }
-        let distance = distance_to_drop(level, at, other, liquid, side.opposite(), 0);
+        let distance = distance_to_drop(level, at, other, flow, side.opposite(), 0);
         shortest = shortest.min(distance);
         choices[index] = Some((at, other, next, distance));
     }
@@ -356,10 +381,11 @@ fn distance_to_drop(
     level: &BlockWorld<'_>,
     pos: BlockPos,
     state: BlockState,
-    liquid: Liquid,
+    flow: Flow,
     back: Direction,
     distance: u8,
 ) -> u8 {
+    let liquid = flow.liquid;
     let below = level.block(relative(pos, Direction::Down));
     // A dry waterloggable block can take a source, but does not provide
     // a downward path for the falling water used in the slope search.
@@ -369,7 +395,7 @@ fn distance_to_drop(
     {
         return distance;
     }
-    if distance == liquid.slope_distance() {
+    if distance == flow.slope {
         return u8::MAX;
     }
 
@@ -388,7 +414,7 @@ fn distance_to_drop(
                 level,
                 at,
                 other,
-                liquid,
+                flow,
                 side.opposite(),
                 distance + 1,
             ));

@@ -31,6 +31,14 @@ pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
 }
 
 pub(super) async fn nether_platform(bot: &Client) -> eyre::Result<()> {
+    enter_nether(bot).await?;
+    bot.write_command_packet("fill -4 128 -4 23 128 16 stone");
+    bot.write_command_packet("gamerule spawn_mobs false");
+    bot.write_command_packet("difficulty normal");
+    Ok(())
+}
+
+pub(super) async fn enter_nether(bot: &Client) -> eyre::Result<()> {
     bot.write_command_packet("gamemode creative");
     bot.write_command_packet("execute in minecraft:the_nether run tp @s 0.5 130 0.5");
     for _ in 0..400 {
@@ -41,9 +49,6 @@ pub(super) async fn nether_platform(bot: &Client) -> eyre::Result<()> {
                 .get_block_state(BlockPos::new(0, 127, 0))
                 .is_some()
         {
-            bot.write_command_packet("fill -4 128 -4 23 128 16 stone");
-            bot.write_command_packet("gamerule spawn_mobs false");
-            bot.write_command_packet("difficulty normal");
             return Ok(());
         }
         bot.wait_ticks(2).await;

@@ -167,24 +167,29 @@ impl Game {
                 .count()
                 < 4)
             && i32::from(self.world.brightness(pos)) > threshold;
+        let melted = if self.world.dimension().water_evaporates() {
+            block::AIR
+        } else {
+            block::WATER
+        };
         let advance = |state| {
             ["1", "2", "3"]
                 .get(age(state))
                 .and_then(|age| state.with_str("age", age))
-                .unwrap_or(block::WATER)
+                .unwrap_or(melted)
         };
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
         let next = if melts { advance(state) } else { state };
         if next != state {
             level.set_block(pos, next, flags::DEFAULT);
         }
-        if next == block::WATER {
+        if next == melted {
             for neighbour in adjacent {
                 let prior = level.block(neighbour);
                 if prior.block() == ice {
                     let next = advance(prior);
                     level.set_block(neighbour, next, flags::DEFAULT);
-                    if next != block::WATER {
+                    if next != melted {
                         level.schedule_tick(neighbour, self.rng.between(20, 40) as u32);
                     }
                 }

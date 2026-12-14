@@ -92,7 +92,11 @@ impl Dimension {
 
     /// The dimension type's water evaporation attribute.
     pub const fn water_evaporates(self) -> bool {
-        matches!(self, Self::Nether)
+        self.settings().water_evaporates
+    }
+
+    pub(crate) const fn lava_delay(self) -> u32 {
+        if self.settings().fast_lava { 10 } else { 30 }
     }
 
     /// Network id of the dimension type.
