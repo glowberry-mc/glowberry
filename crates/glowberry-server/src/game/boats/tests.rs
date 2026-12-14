@@ -28,7 +28,6 @@ fn course(game: &mut Game, surface: &str) {
             for y in 99..=105 {
                 let block = if y == 99 {
                     match surface {
-                        "minecart" | "chicken" | "skeleton_horse" => state("blue_ice"),
                         "ice" | "packed_ice" | "blue_ice" => state(surface),
                         "up" | "capped" => block::SOUL_SAND,
                         "down" | "capped_down" => block::MAGMA_BLOCK,
@@ -36,7 +35,9 @@ fn course(game: &mut Game, surface: &str) {
                     }
                 } else {
                     match surface {
-                        "land" if y == 100 => block::STONE,
+                        "land" | "low" | "slab" if y == 100 => block::STONE,
+                        "low" if y == 102 => block::STONE,
+                        "slab" if y == 102 => state("stone_slab[type=top]"),
                         "shore" if y == 100 && x >= 7 => block::STONE,
                         "bank" if x == 7 => block::STONE,
                         "capped" | "capped_down" if y == 101 => block::STONE,
@@ -94,7 +95,11 @@ fn boat_movement_matches_vanilla() {
         let rider = params.next().unwrap();
         let y = params.next().unwrap().parse().unwrap();
         let speed = params.next().unwrap().parse().unwrap();
-        course(&mut game, surface);
+        let obstacle = matches!(
+            surface,
+            "minecart" | "chicken" | "skeleton_horse" | "end_crystal"
+        );
+        course(&mut game, if obstacle { "blue_ice" } else { surface });
         game.players[0].position = if surface == "bystander" {
             [7.5, 100., 8.5]
         } else {
@@ -106,9 +111,7 @@ fn boat_movement_matches_vanilla() {
         game.entities.boat_mut(slot).velocity[0] = speed;
         let other = match surface {
             "collision" => Some(summon(&mut game, "oak_boat", [7.5, y, 8.5])),
-            "minecart" | "chicken" | "skeleton_horse" => {
-                Some(summon(&mut game, surface, [11.5, y, 8.5]))
-            }
+            _ if obstacle => Some(summon(&mut game, surface, [11.5, y, 8.5])),
             _ => None,
         };
         match rider {
@@ -203,6 +206,7 @@ fn boat_movement_matches_vanilla() {
                     let vx = match other.pool() {
                         BOATS => game.entities.boat(other).velocity[0],
                         CARTS => game.entities.cart(other).velocity[0],
+                        crate::entity::CRYSTALS => game.entities.crystal(other).velocity[0],
                         _ => game.entities.mob(other).vel[0],
                     };
                     assert!(
@@ -238,7 +242,47 @@ fn boat_movement_matches_vanilla() {
         game.unseat(game.players[0].entity_id);
         game.entities.remove_where(|_, _| true);
     }
-    assert_eq!((cases, ticks), (55, 1832));
+    assert_eq!((cases, ticks), (56, 1841));
+    game.world.shutdown();
+}
+
+#[test]
+fn buoyancy_without_gravity_matches_vanilla() {
+    let Ok(path) = std::env::var("GLOWBERRY_BOAT_TRACE") else {
+        return;
+    };
+    let (_dir, mut game) = game();
+    course(&mut game, "water");
+    let trace = std::fs::read_to_string(path).unwrap();
+    let mut cases = 0;
+    for line in trace.lines().filter(|s| s.starts_with("float ")) {
+        let mut values = line
+            .split_whitespace()
+            .skip(1)
+            .map(|v| v.parse::<f64>().unwrap());
+        let pos = [5.5, values.next().unwrap(), 8.5];
+        let slot = game
+            .summon(
+                "minecraft:oak_boat",
+                pos,
+                Compound::new().with("NoGravity", true),
+            )
+            .unwrap();
+        for tick in 1..=3 {
+            game.tick_boat(slot);
+            let boat = game.entities.boat(slot);
+            for actual in [boat.pos[1], boat.velocity[1]] {
+                let expected = values.next().unwrap();
+                assert!(
+                    (actual - expected).abs() < 1e-6,
+                    "{line} tick {tick} got {actual}, expected {expected}"
+                );
+            }
+        }
+        game.entities.remove_where(|_, _| true);
+        cases += 1;
+    }
+    assert_eq!(cases, 7);
     game.world.shutdown();
 }
 
@@ -529,13 +573,22 @@ fn dismounts_match_vanilla() {
             surface = row[1];
             course(&mut game, surface);
         }
-        let y = if surface == "land" { 101. } else { 100.65 };
+        let y = if matches!(surface, "land" | "low" | "slab") {
+            101.
+        } else {
+            100.65
+        };
         let boat = summon(&mut game, "oak_boat", [6.2, y, 8.5]);
         game.entities.boat_mut(boat).rotation[0] = row[2].parse().unwrap();
         game.board_player(0, game.entities.boat(boat).id);
         game.players[0].yaw = row[3].parse().unwrap();
         game.dismount(0);
         let at = game.players[0].position;
+        assert_eq!(
+            game.players[0].stance.height(),
+            row[7].parse::<f32>().unwrap(),
+            "{line}"
+        );
         for (actual, expected) in at.into_iter().zip(&row[4..]) {
             assert!(
                 (actual - expected.parse::<f64>().unwrap()).abs() < 1e-6,
@@ -546,7 +599,7 @@ fn dismounts_match_vanilla() {
         game.entities.remove_where(|_, _| true);
         count += 1;
     }
-    assert_eq!(count, 72);
+    assert_eq!(count, 144);
     game.world.shutdown();
 }
 

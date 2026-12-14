@@ -40,6 +40,8 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BubbleColumnBlock;
 import net.minecraft.world.level.block.LiquidBlock;
+import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -102,19 +104,20 @@ public class BoatProbe {
         player.setGameMode(GameType.SURVIVAL);
         placeAndBreak(world, out, player);
         landings(world, out, player);
+        buoyancy(world, out);
         dismounts(world, out, player);
         interactions(world, out, player);
         punches(world, out, player);
         for (String test : List.of("water", "flow", "waterfall", "ice", "packed_ice", "blue_ice", "stone",
                 "wall", "swamped", "up", "down", "fall", "splash", "collision", "bystander",
-                "capped", "capped_down", "minecart", "chicken", "skeleton_horse")) {
+                "capped", "capped_down", "minecart", "chicken", "skeleton_horse", "end_crystal")) {
             for (String rider : List.of("empty", "pig", "player", "steer")) {
                 boolean steer = rider.equals("steer");
-                boolean obstacle = List.of("minecart", "chicken", "skeleton_horse").contains(test);
+                boolean obstacle = List.of("minecart", "chicken", "skeleton_horse", "end_crystal").contains(test);
                 if ((obstacle || test.startsWith("capped")) && !rider.equals("empty") && !steer) continue;
                 if (test.equals("bystander") && rider.equals("player")) continue;
                 if (steer && !List.of("water", "ice", "packed_ice", "blue_ice", "stone", "minecart").contains(test)) continue;
-                course(world, test);
+                course(world, obstacle ? "blue_ice" : test);
                 if (test.equals("bystander")) player.setPos(7.5, 100, 8.5);
                 else player.setPos(2.5, 100, 3.5);
                 var boat = steer ? steeringBoat(world, test) : (AbstractBoat) summon(world, "oak_boat", switch (test) {
@@ -132,9 +135,8 @@ public class BoatProbe {
                     player.setLastClientInput(new Input(true, false, false, false, false, false, false));
                     player.connection.handlePaddleBoat(new ServerboundPaddleBoatPacket(true, true));
                 }
-                boat.setDeltaMovement(switch (test) {
+                boat.setDeltaMovement(obstacle ? 1 : switch (test) {
                     case "up", "down", "fall", "splash", "capped", "capped_down" -> 0;
-                    case "minecart", "chicken", "skeleton_horse" -> 1;
                     case "wall", "bystander" -> 1.6;
                     default -> 0.32;
                 }, 0, 0);
@@ -147,6 +149,7 @@ public class BoatProbe {
                 int ticks = switch (test) {
                     case "up", "down", "swamped", "waterfall" -> 75;
                     case "fall", "splash" -> 32;
+                    case "end_crystal" -> 9; // Clear the crystal before running off the ice.
                     default -> 20;
                 };
                 for (int tick = 1; tick <= ticks; tick++) {
@@ -194,20 +197,34 @@ public class BoatProbe {
         return boat;
     }
 
+    static void buoyancy(ServerLevel world, PrintWriter out) {
+        course(world, "water");
+        for (double y : new double[]{100.3, 100.42, 100.46, 100.5, 100.54, 100.6, 101.5}) {
+            var boat = summon(world, "oak_boat", "5.5 " + y + " 8.5 {NoGravity:1b}");
+            out.print("float " + y);
+            for (int tick = 1; tick <= 3; tick++) {
+                world.tickNonPassenger(boat);
+                out.print(" " + boat.getY() + " " + boat.getDeltaMovement().y);
+            }
+            out.println();
+            boat.discard();
+        }
+    }
+
     static void dismounts(ServerLevel world, PrintWriter out, ServerPlayer player) {
-        for (String surface : List.of("water", "shore", "land", "bank")) {
+        for (String surface : List.of("water", "shore", "bank", "low", "slab", "land")) {
             course(world, surface);
-            double y = surface.equals("land") ? 101 : 100.65;
+            double y = List.of("land", "low", "slab").contains(surface) ? 101 : 100.65;
             var boat = summon(world, "oak_boat", "6.2 " + y + " 8.5");
             for (int heading : new int[]{0, 90, 37}) {
-                for (int look : new int[]{0, 90, 180, 270, 45, 200}) {
+                for (int look : new int[]{0, 90, 180, 270, 45, 200, 250, 300}) {
                     boat.setYRot(heading);
                     player.setPos(6.2, y, 8.5);
                     player.startRiding(boat, true, false);
                     player.setYRot(look);
                     player.stopRiding();
-                    out.printf("exit %s %d %d %s %s %s%n", surface, heading, look,
-                        player.getX(), player.getY(), player.getZ());
+                    out.printf("exit %s %d %d %s %s %s %s%n", surface, heading, look,
+                        player.getX(), player.getY(), player.getZ(), player.getBbHeight());
                 }
             }
             boat.discard();
@@ -336,7 +353,7 @@ public class BoatProbe {
             var block = y == 99 ? switch (test) {
                 case "ice" -> Blocks.ICE;
                 case "packed_ice" -> Blocks.PACKED_ICE;
-                case "blue_ice", "minecart", "chicken", "skeleton_horse" -> Blocks.BLUE_ICE;
+                case "blue_ice" -> Blocks.BLUE_ICE;
                 case "up", "capped" -> Blocks.SOUL_SAND;
                 case "down", "capped_down" -> Blocks.MAGMA_BLOCK;
                 default -> Blocks.STONE;
@@ -350,13 +367,16 @@ public class BoatProbe {
                     default -> Blocks.AIR;
                 };
                 case "shore" -> y == 100 ? (p.getX() >= 7 ? Blocks.STONE : Blocks.WATER) : Blocks.AIR;
-                case "land" -> y == 100 ? Blocks.STONE : Blocks.AIR;
+                case "land", "slab" -> y == 100 ? Blocks.STONE : Blocks.AIR;
+                case "low" -> y == 100 || y == 102 ? Blocks.STONE : Blocks.AIR;
                 case "bank" -> p.getX() == 7 ? Blocks.STONE : y == 100 ? Blocks.WATER : Blocks.AIR;
                 case "up", "down" -> y == 100 ? Blocks.BUBBLE_COLUMN : Blocks.AIR;
                 default -> Blocks.AIR;
             };
             var state = block.defaultBlockState();
-            if (block == Blocks.BUBBLE_COLUMN) {
+            if (test.equals("slab") && y == 102) {
+                state = Blocks.STONE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.TOP);
+            } else if (block == Blocks.BUBBLE_COLUMN) {
                 state = state.setValue(BubbleColumnBlock.DRAG_DOWN, test.endsWith("down"));
             } else if (block == Blocks.WATER && test.equals("waterfall")) {
                 state = state.setValue(LiquidBlock.LEVEL, 8);

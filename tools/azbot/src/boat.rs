@@ -42,6 +42,7 @@ struct Track {
     both: bool,
     paddles: [bool; 2],
     wobble: [bool; 2],
+    recharged: usize,
     broken: bool,
     z: f64,
     water_speed: f64,
@@ -108,6 +109,11 @@ impl Track {
                 if timer > 0 && damage > 0. {
                     self.wobble[0] |= direction == -1;
                     self.wobble[1] |= direction == 1;
+                }
+                // Each hit resets the hurt timer to ten. Its fifth tick
+                // marks a full fist recharge even if client ticks bunch up.
+                if timer == 5 {
+                    self.recharged += 1;
                 }
             }
             Packet::RemoveEntities(p) if p.entity_ids.iter().any(|id| id.0 == self.boat) => {
@@ -257,13 +263,17 @@ async fn sail(bot: &Client) -> Result<()> {
     let hit = ServerboundAttack {
         entity_id: boat.minecraft_id()?,
     };
-    // Placing the boat emptied the selected slot. A fist recharges in five
-    // ticks. Allow some slack for client and server ticks drifting apart.
+    // Placing the boat emptied the selected slot. Allow for extra damage
+    // decay between receiving a recharge and the next punch reaching the server.
     let mut punches = 0;
-    while punches < 12 && !TRACK.lock().unwrap().broken {
+    while punches < 32 && !TRACK.lock().unwrap().broken {
         bot.write_packet(hit.clone());
         punches += 1;
-        bot.wait_ticks(5).await;
+        wait_for(bot, "missing boat damage update", || {
+            let t = TRACK.lock().unwrap();
+            Ok(t.broken || t.recharged == punches)
+        })
+        .await?;
     }
     {
         let t = TRACK.lock().unwrap();
