@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 #[test]
 fn player_damage_state_size() {
-    assert_eq!(size_of::<Combat>(), 48);
+    assert_eq!(size_of::<Combat>(), 40);
     assert_eq!(size_of::<crate::vitals::Vitals>(), 48);
 }
 
