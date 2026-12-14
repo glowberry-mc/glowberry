@@ -296,6 +296,7 @@ impl Game {
                     particle_id,
                     override_limiter: false,
                     always_show: false,
+                    uniform: false,
                     position,
                     delta,
                     speed,

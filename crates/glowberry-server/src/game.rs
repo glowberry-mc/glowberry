@@ -22,7 +22,7 @@ use glowberry_protocol::{
     packets::{
         block::{
             BlockChangedAck, BlockEvent, BlockPos, BlockUpdate, Hand, PickItemFromBlock,
-            PlayerAction, PlayerActionKind, SectionBlocksUpdate, Sound, UseItemOn,
+            PlayerAction, PlayerActionKind, SectionBlocksUpdate, UseItemOn,
         },
         config::ClientInformation,
         inventory::{SetHeldSlot, UpdateRecipes},
@@ -2635,6 +2635,23 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
                 sound.seed = rng.next_u64() as i64;
                 let range = 16.0 * f64::from(sound.volume.max(1.0));
                 (except, encode(&sound), sound.position, range)
+            }
+            Effect::Evaporation(pos) => {
+                let at = [pos.x, pos.y, pos.z].map(f64::from);
+                let body = encode(&play::LevelParticles {
+                    particle_id: StaticRegistry::get("minecraft:particle_type")
+                        .unwrap()
+                        .id_of("minecraft:large_smoke")
+                        .unwrap() as i32,
+                    override_limiter: false,
+                    always_show: false,
+                    uniform: true,
+                    position: at,
+                    delta: [1.; 3],
+                    speed: 0.,
+                    count: 8,
+                });
+                (None, body, at, 32.)
             }
             Effect::BlockEvent(event) => {
                 let at = [event.pos.x, event.pos.y, event.pos.z].map(f64::from);

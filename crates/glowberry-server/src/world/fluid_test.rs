@@ -492,7 +492,8 @@ fn compare_trace(variable: &str, layouts: &str) {
                                     crate::block::interactions::pour_at(
                                         &mut level,
                                         pos,
-                                        block::WATER,
+                                        crate::block::interactions::Bucket::Water,
+                                        None,
                                     )
                                     .unwrap();
                                 }

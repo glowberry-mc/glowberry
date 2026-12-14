@@ -495,6 +495,7 @@ impl Game {
             particle_id: id as i32,
             override_limiter: false,
             always_show: false,
+            uniform: false,
             position: pos,
             delta,
             speed: if count == 0 { 0.0 } else { 0.2 },

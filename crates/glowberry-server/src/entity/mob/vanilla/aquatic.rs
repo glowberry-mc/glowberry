@@ -24,6 +24,7 @@ pub struct Bucket {
     pub fill: &'static str,
     pub empty: &'static str,
     pub release: &'static str,
+    pub dry_release: &'static str,
 }
 
 /// The optional synchronised appearance occupies the same four inline bytes.
@@ -45,6 +46,14 @@ pub enum Growth {
     Larva,
 }
 
+/// How a swimmer reacts to other entities, independent of how it moves.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SwimGoal {
+    Roam,
+    AvoidPlayers,
+    Hunt,
+}
+
 /// Register the same rules for movement, spawning and bucket interactions.
 /// A new fish can override just the fields that differ from FISH.
 pub struct Swimmer {
@@ -56,6 +65,7 @@ pub struct Swimmer {
     pub flop: Option<&'static str>,
     pub bucket: Option<Bucket>,
     pub appearance: Appearance,
+    pub goal: SwimGoal,
     pub jet: bool,
     pub amphibious: bool,
     pub growth: Growth,
@@ -77,6 +87,7 @@ pub const FISH: Swimmer = Swimmer {
     flop: None,
     bucket: None,
     appearance: Plain,
+    goal: SwimGoal::AvoidPlayers,
     jet: false,
     amphibious: false,
     growth: Growth::Fixed,
@@ -85,6 +96,7 @@ pub const FISH: Swimmer = Swimmer {
 };
 
 const JET: Swimmer = Swimmer {
+    goal: SwimGoal::Roam,
     jet: true,
     growth: Growth::Ageable,
     tracking_range: 128.,
@@ -100,6 +112,7 @@ const fn fish_bucket(item: &'static str, release: &'static str) -> Option<Bucket
         fill: "minecraft:item.bucket.fill_fish",
         empty: "minecraft:item.bucket.empty_fish",
         release,
+        dry_release: release,
     })
 }
 
@@ -206,6 +219,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
             range: 128.,
             cluster: 4,
             school: None,
+            goal: SwimGoal::Hunt,
             amphibious: true,
             growth: Growth::Ageable,
             tracking_range: 160.,
@@ -215,7 +229,8 @@ pub(super) fn register(registry: &mut MobRegistry) {
                 item: "minecraft:axolotl_bucket",
                 fill: "minecraft:item.bucket.fill_axolotl",
                 empty: "minecraft:item.bucket.empty_axolotl",
-                release: "minecraft:entity.axolotl.idle_water"
+                release: "minecraft:entity.axolotl.idle_water",
+                dry_release: "minecraft:entity.axolotl.idle_air"
             }),
             ..FISH
         },
@@ -229,6 +244,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     static TADPOLE: MobType = swimmer!(
         &Swimmer {
             range: 128.,
+            goal: SwimGoal::Roam,
             growth: Growth::Larva,
             tracking_range: 160.,
             school: None,
@@ -238,7 +254,8 @@ pub(super) fn register(registry: &mut MobRegistry) {
                 item: "minecraft:tadpole_bucket",
                 fill: "minecraft:item.bucket.fill_tadpole",
                 empty: "minecraft:item.bucket.empty_tadpole",
-                release: ""
+                release: "",
+                dry_release: ""
             }),
             ..FISH
         },
@@ -266,7 +283,7 @@ pub const fn definition(
     [width, height, eyes]: [f32; 3],
     max_health: f32,
 ) -> MobType {
-    let amphibian = kind.amphibious;
+    let hunter = matches!(kind.goal, SwimGoal::Hunt);
     let larva = matches!(kind.growth, Growth::Larva);
     MobType {
         translation,
@@ -275,8 +292,8 @@ pub const fn definition(
         eye_height: eyes as f64,
         max_health,
         sounds,
-        speed: if amphibian || larva { 1.0 } else { 0.7 },
-        navigation: if amphibian {
+        speed: if kind.amphibious || larva { 1.0 } else { 0.7 },
+        navigation: if kind.amphibious {
             &movement::Water { amphibious: true }
         } else {
             &movement::Water { amphibious: false }
@@ -284,7 +301,7 @@ pub const fn definition(
         follow_range: 16.0,
         panic_speed: 1.25,
         tempt_speed: 1.0,
-        breeding: if amphibian {
+        breeding: if hunter {
             Some(Breeding {
                 baby_width: 0.375,
                 baby_height: 0.21_f32 as f64,
@@ -312,14 +329,14 @@ pub const fn definition(
         } else {
             Some(NaturalSpawn::Water(kind))
         },
-        food: if amphibian {
+        food: if hunter {
             Some(tags::item::AXOLOTL_FOOD)
         } else {
             None
         },
         tempt_item: None,
         tracking_range: kind.tracking_range,
-        riding: if amphibian {
+        riding: if hunter {
             &Riding::ANIMAL
         } else {
             &Riding::DEFAULT
@@ -452,7 +469,11 @@ pub fn avoid_player(
 }
 
 pub fn playing_dead(mob: &Mob) -> bool {
-    mob.ty.hooks.swimmer.is_some_and(|s| s.amphibious) && (2..=200).contains(&mob.state[1])
+    mob.ty
+        .hooks
+        .swimmer
+        .is_some_and(|s| s.goal == SwimGoal::Hunt)
+        && (2..=200).contains(&mob.state[1])
 }
 
 pub fn hunting_delay(mob: &Mob) -> u16 {
@@ -486,7 +507,7 @@ impl Group {
                 self.colour = Some(pattern(mob));
             }
         }
-        if kind.amphibious {
+        if kind.appearance == Colour {
             if index == 0 {
                 self.parents = [mob.variant, rng.below(4) as u8];
             }
@@ -519,7 +540,7 @@ fn read(mob: &mut Mob, key: &str, tag: &Tag) -> bool {
             mob.state[1] = tag.as_int().unwrap_or_default().clamp(0, 100) as u8
         }
         (Colour, "Variant") => mob.variant = tag.as_int().unwrap_or_default().clamp(0, 4) as u8,
-        (Colour, "Brain") => {
+        (_, "Brain") if species(mob).goal == SwimGoal::Hunt => {
             let Some(memories) = tag
                 .as_compound()
                 .and_then(|brain| brain.compound("memories"))

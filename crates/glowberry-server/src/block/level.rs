@@ -222,6 +222,8 @@ pub enum Effect {
         except: Option<i32>,
         sound: Sound,
     },
+    /// A bucket of water went up in smoke.
+    Evaporation(BlockPos),
     /// The block at `pos` wants its scheduled tick in `delay` ticks.
     ScheduleTick {
         pos: BlockPos,
@@ -1003,17 +1005,7 @@ impl<'a> BlockWorld<'a> {
             return;
         };
         let position = [pos.x, pos.y, pos.z].map(|c| f64::from(c) + 0.5);
-        self.emit(Effect::Sound {
-            except,
-            sound: Sound {
-                sound,
-                source: Sound::BLOCKS,
-                position,
-                volume,
-                pitch,
-                seed: 0,
-            },
-        });
+        self.play_sound_at(except, position, sound, Sound::BLOCKS, volume, pitch);
     }
 
     /// A sound at the centre of `pos` from one of the client's sound
@@ -1027,8 +1019,20 @@ impl<'a> BlockWorld<'a> {
         pitch: f32,
     ) {
         let position = [pos.x, pos.y, pos.z].map(|c| f64::from(c) + 0.5);
+        self.play_sound_at(None, position, sound, source, volume, pitch);
+    }
+
+    pub(crate) fn play_sound_at(
+        &mut self,
+        except: Option<i32>,
+        position: [f64; 3],
+        sound: SoundEventId,
+        source: i32,
+        volume: f32,
+        pitch: f32,
+    ) {
         self.emit(Effect::Sound {
-            except: None,
+            except,
             sound: Sound {
                 sound,
                 source,

@@ -62,6 +62,7 @@ impl Game {
                                 particle_id: id as i32,
                                 override_limiter: false,
                                 always_show: false,
+                                uniform: false,
                                 position,
                                 delta: [0.0, y_spread, 0.0],
                                 speed,

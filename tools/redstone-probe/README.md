@@ -264,8 +264,9 @@ events, including both halves of a double chest.
 
 ## Aquatic buckets
 
-The `aquatic_buckets` layout at x 3200 powers two dispensers a tick apart.
-One releases a cod into air. A stone block stops the axolotl bucket in the
-other. The replay checks water placement and flow, comparator output, the
-order of sounds and level events, and the tick the cod or dropped bucket
-appears. The cod's random swimming direction is ignored.
+The `aquatic_buckets` layout at x 3200 powers three dispensers. The first
+pours water and the second releases a cod. A tick later a stone block
+stops the third from emptying an axolotl bucket. The replay checks
+water placement and flow, comparator output, the order of sounds and
+level events, and the tick the cod or dropped bucket appears. The cod's
+random swimming direction is ignored.

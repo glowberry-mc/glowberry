@@ -3091,7 +3091,7 @@ public final class MobProbe {
         var at = new BlockPos(8, 80, 8);
         var members = new ArrayList<Mob>();
         for (var type : List.of(EntityTypes.COD, EntityTypes.SALMON, EntityTypes.TROPICAL_FISH)) {
-            for (int seed = 0; seed < 64; seed++) {
+            for (int seed = 0; seed < 256; seed++) {
                 if (scenario.equals("school")) player.setPos(2.5, 80, 2.5);
                 else player.setPos(8.5, 100, 8.5);
                 net.minecraft.world.entity.SpawnGroupData group = null;
@@ -3193,10 +3193,78 @@ public final class MobProbe {
         player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
     }
 
+    static void netherBuckets(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        class BucketClient extends CombatClient {
+            @Override public void send(net.minecraft.network.protocol.Packet<?> packet,
+                    io.netty.channel.ChannelFutureListener listener, boolean flush) {
+                if (packet instanceof ClientboundSoundPacket p) {
+                    events.add(p.getSound().value().location().getPath() + ":" + p.getSource() + ":" +
+                        vector(new Vec3(p.getX(), p.getY(), p.getZ())) + ":" + p.getVolume() + ":" + p.getPitch());
+                } else if (packet instanceof ClientboundLevelParticlesPacket p) {
+                    var buffer = new RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(), world.registryAccess());
+                    try {
+                        ClientboundLevelParticlesPacket.STREAM_CODEC.encode(buffer, p);
+                        events.add("particles:" + io.netty.buffer.ByteBufUtil.hexDump(buffer));
+                    } finally {
+                        buffer.release();
+                    }
+                } else if (packet instanceof net.minecraft.network.protocol.game.ClientboundLevelEventPacket e) {
+                    events.add("event:" + e.getType() + ":" + e.getData());
+                } else if (packet instanceof ClientboundBundlePacket bundle) bundle.subPackets().forEach(this::send);
+            }
+        }
+        var server = world.getServer();
+        var actor = new BucketClient();
+        var client = new BucketClient();
+        var player = actor.join(server.overworld(), "Pourer");
+        var observer = client.join(server.overworld(), "Watcher");
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        server.getCommands().performPrefixedCommand(source, "execute in the_nether run tp Pourer 8.5 161 8.5 0 90");
+        server.getCommands().performPrefixedCommand(source, "execute in the_nether run tp Watcher 6.5 161 8.5");
+        var at = new BlockPos(8, 160, 8);
+        world.setBlockAndUpdate(at.below(), Blocks.STONE.defaultBlockState());
+        var nozzle = at.north();
+        var state = Blocks.DISPENSER.defaultBlockState().setValue(BlockStateProperties.FACING, net.minecraft.core.Direction.SOUTH);
+        world.setBlockAndUpdate(nozzle, state);
+        var box = (net.minecraft.world.level.block.entity.DispenserBlockEntity) world.getBlockEntity(nozzle);
+        for (boolean dispensed : new boolean[]{false, true}) {
+            for (var item : List.of(Items.WATER_BUCKET, Items.COD_BUCKET, Items.AXOLOTL_BUCKET)) {
+                var stack = new ItemStack(item);
+                client.drain();
+                actor.drain();
+                if (dispensed) {
+                    box.setItem(0, stack);
+                    state.tick(world, nozzle, world.getRandom());
+                } else {
+                    player.setItemInHand(InteractionHand.MAIN_HAND, stack);
+                    var result = player.gameMode.useItem(player, world, stack, InteractionHand.MAIN_HAND);
+                    if (!result.consumesAction()) throw new IllegalStateException("Bucket use failed");
+                }
+                var fish = world.getEntitiesOfClass(Mob.class, new net.minecraft.world.phys.AABB(at));
+                var animal = fish.isEmpty() ? "-" : BuiltInRegistries.ENTITY_TYPE.getKey(fish.getFirst().getType())
+                    + "@" + vector(fish.getFirst().position()) + ":" + fish.getFirst().isAlive();
+                dump.printf("nether %b %s %s %s %s %s %s%n", dispensed, item,
+                    BuiltInRegistries.BLOCK.getKey(world.getBlockState(at).getBlock()),
+                    dispensed ? box.getItem(0).getItem() : player.getMainHandItem().getItem(),
+                    animal, actor.drain(), client.drain());
+                fish.forEach(Entity::discard);
+            }
+        }
+        server.getPlayerList().remove(observer);
+        server.getPlayerList().remove(player);
+    }
+
     static void recovery(ServerLevel world, ServerPlayer player) throws Exception {
         player.setPos(6.5, 80, 8.5);
-        for (int[] trial : new int[][]{{0, 2}, {300, 2}, {2350, 2}, {2500, 2}, {0, 19}, {0, 21}, {0, 30}}) {
-            int remaining = trial[0], distance = trial[1];
+        for (double[] trial : new double[][]{
+                {0, 2, 0, 0}, {300, 2, 0, 0}, {2350, 2, 0, 0}, {2500, 2, 0, 0},
+                {0, 19, 0, 0}, {0, 21, 0, 0}, {0, 30, 0, 0}, {0, 15, 0, 15},
+                {0, 19, 0, 19}, {0, 19, 0, 21}, {0, 20.3, 0, 0}, {0, 20.5, 0, 0},
+                {0, 20.65, 0, 0}, {0, 20.7, 0, 0}, {0, 0, 20.3, 0}, {0, 0, 20.5, 0},
+                {0, 0, -21.7, 0}, {0, 0, -21.9, 0}}) {
+            int remaining = (int) trial[0];
+            var offset = new Vec3(trial[1], trial[2], trial[3]);
             player.setPos(6.5, 80, 8.5);
             player.removeAllEffects();
             player.addEffect(new MobEffectInstance(MobEffects.MINING_FATIGUE, 600));
@@ -3215,10 +3283,11 @@ public final class MobProbe {
                 world.tickNonPassenger(prey);
             }
             if (prey.getHealth() != 1) throw new IllegalStateException("No hunt");
-            player.setPos(8.5 + distance, 80, 8.5);
+            hunter.setPos(8.5, 80, 8.5);
+            player.setPos(hunter.position().add(offset));
             prey.hurtServer(world, prey.damageSources().playerAttack(player), 10);
             world.tickNonPassenger(hunter);
-            dump.printf("assist %d %d %s%n", remaining, distance, effects(player.getActiveEffects()));
+            dump.printf("assist %d %s %s%n", remaining, vector(offset), effects(player.getActiveEffects()));
             prey.discard();
             hunter.discard();
         }
@@ -3357,6 +3426,16 @@ public final class MobProbe {
         }
         aquaticLoot(world, player);
         for (String scenario : List.of("school", "idle", "approach")) school(world, player, scenario);
+        for (boolean near : new boolean[]{false, true}) {
+            player.setPos(6.5, near ? 80 : 100, 8.5);
+            for (int seed = 0; seed < 64; seed++) {
+                var tadpole = EntityTypes.TADPOLE.create(world, EntitySpawnReason.COMMAND);
+                tadpole.setPos(8.5, 80, 8.5);
+                tadpole.getRandom().setSeed(seed * 123L);
+                for (int t = 0; t < 60; t++) world.tickNonPassenger(tadpole);
+                dump.printf("tadpole %b %d %s%n", near, seed, vector(tadpole.position()));
+            }
+        }
         swimTrials(world, player);
         player.setPos(2.5, 80, 2.5);
         var hunter = EntityTypes.AXOLOTL.create(world, EntitySpawnReason.COMMAND);
@@ -3448,6 +3527,7 @@ public final class MobProbe {
         puff.discard();
         recovery(world, player);
         server.getPlayerList().remove(player);
+        netherBuckets(server.getLevel(Level.NETHER));
     }
 
     static void waterSpawns(ServerLevel world) {

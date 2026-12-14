@@ -1,6 +1,6 @@
 //! Items that use an eye ray, including buckets and water surface plants.
 
-use glowberry_data::{BlockState, ItemId, SoundEventId, block as blocks, property::WATERLOGGED};
+use glowberry_data::{ItemId, SoundEventId, block as blocks, property::WATERLOGGED};
 use glowberry_protocol::packets::{
     block::{LevelEvent, UseItem},
     entity::HandSwing,
@@ -8,51 +8,12 @@ use glowberry_protocol::packets::{
 
 use super::*;
 use crate::{
-    block::HeldItemChange,
+    block::{HeldItemChange, interactions::Bucket},
+    entity::mob::{MobRegistry, vanilla::aquatic},
     inventory::{HOTBAR, MAIN, OFF_HAND, same_kind},
 };
 
-use super::ray;
-use crate::entity::mob::{MobRegistry, vanilla::aquatic};
-
-const NEUTRAL_SOUNDS: i32 = 6;
 const PLAYER_SOUNDS: i32 = 7;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Bucket {
-    Empty,
-    Water,
-    Lava,
-    Animal(aquatic::Bucket),
-}
-
-impl Bucket {
-    fn from_item(item: ItemId, mobs: &MobRegistry) -> Option<Self> {
-        Some(match item.name() {
-            "minecraft:bucket" => Self::Empty,
-            "minecraft:water_bucket" => Self::Water,
-            "minecraft:lava_bucket" => Self::Lava,
-            _ => Self::Animal(mobs.bucket(item)?.1),
-        })
-    }
-
-    fn contents(self) -> BlockState {
-        if self == Self::Lava {
-            blocks::LAVA
-        } else {
-            blocks::WATER
-        }
-    }
-
-    fn empty_sound(self) -> &'static str {
-        match self {
-            Self::Water => "minecraft:item.bucket.empty",
-            Self::Lava => "minecraft:item.bucket.empty_lava",
-            Self::Animal(kind) => kind.empty,
-            Self::Empty => unreachable!(),
-        }
-    }
-}
 
 pub(super) fn is_liquid_bucket(item: ItemId, mobs: &MobRegistry) -> bool {
     Bucket::from_item(item, mobs).is_some_and(|bucket| bucket != Bucket::Empty)
@@ -147,13 +108,7 @@ impl Game {
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
         if bottle {
             if level.is_water_source(hit) {
-                bucket_sound(
-                    &mut level,
-                    player.entity_id,
-                    player.position,
-                    PLAYER_SOUNDS,
-                    "minecraft:item.bottle.fill",
-                );
+                pickup_sound(&mut level, player, "minecraft:item.bottle.fill");
                 let effects = level.effects;
                 self.apply_effects(effects);
                 self.finish_bucket(index, hand, crate::potion::water_bottle());
@@ -179,34 +134,23 @@ impl Game {
         let mut release = None;
         let result = if bucket == Bucket::Empty {
             pick_up(&mut level, hit).map(|(item, sound)| {
-                bucket_sound(
-                    &mut level,
-                    player.entity_id,
-                    player.position,
-                    PLAYER_SOUNDS,
-                    sound,
-                );
+                pickup_sound(&mut level, player, sound);
                 item
             })
         } else {
-            pour(&mut level, bucket, hit, face, player.sneaking).map(|pos| {
+            pour(
+                &mut level,
+                bucket,
+                hit,
+                face,
+                player.sneaking,
+                player.entity_id,
+            )
+            .map(|pos| {
                 if let Bucket::Animal(_) = bucket {
                     let held = player.inventory.slot(super::bows::hand_slot(player, hand));
                     release = Some((pos, held.clone()));
                 }
-                let centre = [pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5);
-                let category = if matches!(bucket, Bucket::Water | Bucket::Lava) {
-                    Sound::BLOCKS
-                } else {
-                    NEUTRAL_SOUNDS
-                };
-                bucket_sound(
-                    &mut level,
-                    player.entity_id,
-                    centre,
-                    category,
-                    bucket.empty_sound(),
-                );
                 empty_bucket()
             })
         };
@@ -274,25 +218,16 @@ impl Game {
     }
 }
 
-fn bucket_sound(
-    level: &mut BlockWorld<'_>,
-    player: i32,
-    position: [f64; 3],
-    source: i32,
-    name: &str,
-) {
+fn pickup_sound(level: &mut BlockWorld<'_>, player: &Player, name: &str) {
     let sound = SoundEventId::from_name(name).expect("vanilla bucket sound");
-    level.emit(Effect::Sound {
-        except: Some(player),
-        sound: Sound {
-            sound,
-            source,
-            position,
-            volume: 1.0,
-            pitch: 1.0,
-            seed: 0,
-        },
-    });
+    level.play_sound_at(
+        Some(player.entity_id),
+        player.position,
+        sound,
+        PLAYER_SOUNDS,
+        1.,
+        1.,
+    );
 }
 
 fn exchange(inventory: &mut Inventory, hand: Hand, result: ItemStack) {
@@ -367,21 +302,21 @@ fn pour(
     hit: BlockPos,
     face: Direction,
     sneaking: bool,
+    player: i32,
 ) -> Option<BlockPos> {
-    let source = bucket.contents();
     let adjacent = block::relative(hit, face);
     // Water is offered to the clicked container first. Sneaking skips that
     // offer and tries the block on the other side of the face instead.
     let mut pos = adjacent;
-    if source == blocks::WATER && !sneaking && level.block(hit).get(WATERLOGGED).is_some() {
+    if bucket != Bucket::Lava && !sneaking && level.block(hit).get(WATERLOGGED).is_some() {
         pos = hit;
     }
-    block::interactions::pour_at(level, pos, source)
+    block::interactions::pour_at(level, pos, bucket, Some(player))
 }
 
 #[cfg(test)]
 mod tests {
-    use glowberry_data::property::LEVEL;
+    use glowberry_data::{BlockState, property::LEVEL};
 
     use super::*;
 
@@ -559,7 +494,7 @@ mod tests {
         let mut world = Scratch(HashMap::from([(slab, blocks::OAK_SLAB)]));
         let mut level = BlockWorld::new(&mut world, &rules, &mut changes);
         assert_eq!(
-            pour(&mut level, Bucket::Water, slab, Direction::West, false),
+            pour(&mut level, Bucket::Water, slab, Direction::West, false, 1),
             Some(slab)
         );
         assert_eq!(level.block(slab).get(WATERLOGGED), Some(true));
@@ -578,7 +513,8 @@ mod tests {
                 .unwrap(),
                 slab,
                 Direction::West,
-                true
+                true,
+                1
             ),
             Some(side)
         );
@@ -607,7 +543,8 @@ mod tests {
                 .unwrap(),
                 floor,
                 Direction::Up,
-                false
+                false,
+                1
             ),
             None
         );
@@ -662,12 +599,12 @@ mod tests {
         assert!(pick_up(&mut level, west).is_some());
 
         assert_eq!(
-            pour(&mut level, Bucket::Lava, hit, Direction::West, false),
+            pour(&mut level, Bucket::Lava, hit, Direction::West, false, 1),
             Some(west)
         );
         assert_eq!(level.block(west), blocks::OBSIDIAN);
         assert_eq!(
-            pour(&mut level, Bucket::Lava, hit, Direction::East, false),
+            pour(&mut level, Bucket::Lava, hit, Direction::East, false, 1),
             Some(east)
         );
         let (bucket, _) = pick_up(&mut level, east).unwrap();

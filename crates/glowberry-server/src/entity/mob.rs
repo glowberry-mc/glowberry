@@ -36,6 +36,7 @@ pub const BREEDING_COOLDOWN: i32 = 6000;
 pub struct MobRegistry {
     by_id: Vec<Option<u8>>,
     types: Vec<RegisteredMob>,
+    buckets: Vec<(ItemId, u8)>,
 }
 
 #[derive(Clone, Copy)]
@@ -94,6 +95,7 @@ impl MobRegistry {
                     .len()
             ],
             types: Vec::new(),
+            buckets: Vec::new(),
         }
     }
 
@@ -105,6 +107,15 @@ impl MobRegistry {
         let dense = self.types.len();
         let pool = u8::try_from(dense + FIRST_MOB).expect("entity slot has eight pool bits");
         *index = Some(dense as u8);
+        if let Some(bucket) = definition.hooks.swimmer.and_then(|s| s.bucket) {
+            let item =
+                ItemId::from_name(bucket.item).expect("registered bucket needs a baked item");
+            let at = self
+                .buckets
+                .binary_search_by_key(&item, |&(id, _)| id)
+                .expect_err("bucket item already registered");
+            self.buckets.insert(at, (item, dense as u8));
+        }
         self.types.push(RegisteredMob {
             id,
             pool,
@@ -117,11 +128,16 @@ impl MobRegistry {
         Some(self.types[usize::from(index)])
     }
 
-    pub fn bucket(&self, item: ItemId) -> Option<(RegisteredMob, vanilla::aquatic::Bucket)> {
-        self.types.iter().find_map(|ty| {
-            let bucket = ty.definition.hooks.swimmer?.bucket?;
-            (bucket.item == item.name()).then_some((*ty, bucket))
-        })
+    pub fn bucket(
+        &self,
+        item: ItemId,
+    ) -> Option<(RegisteredMob, &'static vanilla::aquatic::Bucket)> {
+        let at = self
+            .buckets
+            .binary_search_by_key(&item, |&(id, _)| id)
+            .ok()?;
+        let ty = self.types[usize::from(self.buckets[at].1)];
+        Some((ty, ty.definition.hooks.swimmer?.bucket.as_ref()?))
     }
 
     pub fn len(&self) -> usize {
