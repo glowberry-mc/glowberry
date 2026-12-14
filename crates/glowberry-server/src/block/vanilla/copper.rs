@@ -8,11 +8,11 @@ use glowberry_data::{
     },
     tags,
 };
-use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
+use glowberry_protocol::packets::block::BlockPos;
 use glowberry_terrain::random::Rng as _;
 
-use super::{Actor, Behaviour, BlockWorld, HORIZONTAL_AWAY, UseResult, flags, set};
-use crate::{block::Effect, container::resolve_chest_pair, rng::Rng};
+use super::{Behaviour, BlockWorld, HORIZONTAL_AWAY, flags, set};
+use crate::{block::Effect, rng::Rng};
 
 pub(in crate::block) fn tick(
     level: &mut BlockWorld<'_>,
@@ -69,55 +69,6 @@ pub(in crate::block) fn tick(
             flags::DEFAULT,
         );
     }
-}
-
-pub(super) fn tool(
-    level: &mut BlockWorld<'_>,
-    actor: Option<&Actor<'_>>,
-    item: &ItemStack,
-    pos: BlockPos,
-    state: BlockState,
-) -> Option<UseResult> {
-    let finish = state.copper_finish()?;
-    let (next, event, axe_sound) = if item.item().name() == "minecraft:honeycomb" && finish < 4 {
-        (finish + 4, 3003, None)
-    } else if tags::item::AXES.contains(item.item().0) {
-        if finish == 0 {
-            if !tags::block::COPPER_GOLEM_STATUES.contains(state.block().0) {
-                return None;
-            }
-            level.effects.push(Effect::CopperGolem { pos });
-            return Some(UseResult::WoreTool);
-        }
-        if finish >= 4 {
-            (finish - 4, 3004, Some("minecraft:item.axe.wax_off"))
-        } else {
-            (finish - 1, 3005, Some("minecraft:item.axe.scrape"))
-        }
-    } else {
-        return None;
-    };
-    level.set_block(pos, state.with_copper_finish(next).unwrap(), flags::DEFAULT);
-    if let Some(sound) = axe_sound {
-        level.play_sound(actor.map(|a| a.entity_id), pos, sound, 1.0, 1.0);
-    }
-    let (right, left) = resolve_chest_pair(pos, |at| level.block(at));
-    let partner = left.map(|left| if pos == right { left } else { right });
-    if actor.is_none() {
-        level.play_sound(None, pos, "minecraft:item.honeycomb.wax_on", 1.0, 1.0);
-    }
-    for at in std::iter::once(pos).chain(partner) {
-        level.level_event(None, event, at, 0);
-        if axe_sound.is_none() && actor.is_some() {
-            // Both wax sounds originate at the clicked half.
-            level.play_sound(None, pos, "minecraft:item.honeycomb.wax_on", 1.0, 1.0);
-        }
-    }
-    Some(if axe_sound.is_some() {
-        UseResult::WoreTool
-    } else {
-        UseResult::Consumed
-    })
 }
 
 /// The first flash cleans the contact block. Each subsequent walk removes

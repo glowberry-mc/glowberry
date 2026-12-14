@@ -109,9 +109,12 @@ public final class FarmProbe {
         }
         try (var trace = new PrintWriter(output.toFile())) {
             world.getRandom().setSeed(43);
-            var player = farmer(world);
+            var player = farmer(world, mode.equals("transform") ? heard : null);
             player.setPos(6.5, 80, 8.5);
-            if (mode.equals("copper")) {
+            if (mode.equals("transform")) {
+                transform(world, trace, player);
+                trace.println("end");
+            } else if (mode.equals("copper")) {
                 copper(world, trace);
                 trace.println("end");
             } else if (mode.equals("natural")) {
@@ -139,12 +142,23 @@ public final class FarmProbe {
     }
 
     static ServerPlayer farmer(ServerLevel world) {
+        return farmer(world, null);
+    }
+
+    static ServerPlayer farmer(ServerLevel world, StringBuilder channel) {
         var server = world.getServer();
         var player = new ServerPlayer(server, world, new GameProfile(UUID.randomUUID(), "Farmer"),
             ClientInformation.createDefault());
         player.connection = new ServerGamePacketListenerImpl(server, new Connection(PacketFlow.SERVERBOUND),
             player, CommonListenerCookie.createInitial(player.getGameProfile(), false)) {
-            @Override public void send(net.minecraft.network.protocol.Packet<?> packet) { record(packet); }
+            @Override public void send(net.minecraft.network.protocol.Packet<?> packet) {
+                record(packet);
+                if (channel == null) return;
+                if (packet instanceof net.minecraft.network.protocol.game.ClientboundSoundPacket sound)
+                    channel.append(",").append(BuiltInRegistries.SOUND_EVENT.getKey(sound.getSound().value()).getPath());
+                if (packet instanceof net.minecraft.network.protocol.game.ClientboundLevelEventPacket event)
+                    channel.append(",").append(event.getType());
+            }
             @Override public boolean hasClientLoaded() { return true; }
         };
         player.setGameMode(GameType.SURVIVAL);
@@ -161,6 +175,101 @@ public final class FarmProbe {
 
     static BlockHitResult hit(BlockPos pos) {
         return new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
+    }
+
+    static final StringBuilder heard = new StringBuilder();
+    static final StringBuilder nearby = new StringBuilder();
+
+    static void transform(ServerLevel world, PrintWriter out, ServerPlayer player) throws Exception {
+        var players = world.getServer().getPlayerList().getPlayers();
+        players.add(player);
+        var observer = farmer(world, nearby);
+        observer.setPos(6.5, 80, 8.5);
+        players.add(observer);
+        var component = net.minecraft.core.component.DataComponents.BLOCK_TRANSFORMER;
+        reset(world, P.below(), state("stone"));
+        for (var item : BuiltInRegistries.ITEM) {
+            var stack = new ItemStack(item);
+            if (item != Items.HONEYCOMB && !stack.has(component)) continue;
+            String name = BuiltInRegistries.ITEM.getKey(item).getPath();
+            for (var block : BuiltInRegistries.BLOCK) {
+                String key = BuiltInRegistries.BLOCK.getKey(block).getPath();
+                boolean copper = key.contains("copper") || key.endsWith("lightning_rod");
+                boolean wood = key.endsWith("_log") || key.endsWith("_wood") || key.endsWith("_hyphae")
+                    || key.equals("bamboo_block") || key.equals("crimson_stem") || key.equals("warped_stem");
+                boolean soil = java.util.List.of("dirt", "grass_block", "dirt_path", "coarse_dirt",
+                    "rooted_dirt", "podzol", "mycelium", "campfire", "soul_campfire").contains(key);
+                if (!(name.endsWith("_axe") ? copper || wood : name.equals("honeycomb") ? copper : soil)) continue;
+                var initial = block.defaultBlockState();
+                // Use secondary clicks on statues so a bare one stays on the plot.
+                if (key.endsWith("copper_stairs"))
+                    initial = state(key + "[facing=east,half=top,waterlogged=true]");
+                if (key.endsWith("copper_door"))
+                    initial = state(key + "[facing=west,hinge=right,open=true]");
+                if (key.endsWith("copper_trapdoor"))
+                    initial = state(key + "[facing=south,half=top,open=true,waterlogged=true]");
+                if (wood) initial = initial.setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+                for (String mode : new String[]{"normal", "sneak", "off", "creative", "down", "blocked"}) {
+                    click(world, out, player, stack.copy(), initial, mode, "-");
+                }
+            }
+        }
+        for (var source : java.util.List.of(Items.IRON_AXE, Items.IRON_HOE, Items.IRON_SHOVEL, Items.HONEYCOMB)) {
+            var stack = new ItemStack(Items.IRON_PICKAXE);
+            if (source == Items.HONEYCOMB) {
+                var registry = world.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.BLOCK_TRANSFORMER);
+                stack.set(component, registry.getOrThrow(net.minecraft.resources.ResourceKey.create(
+                    net.minecraft.core.registries.Registries.BLOCK_TRANSFORMER, net.minecraft.resources.Identifier.parse("honeycomb"))));
+            } else stack.set(component, new ItemStack(source).get(component));
+            for (var base : java.util.List.of(Items.IRON_PICKAXE, Items.STICK)) {
+                var patched = new ItemStack(base);
+                patched.set(component, stack.get(component));
+                for (String block : new String[]{"oak_log[axis=z]", "dirt", "exposed_copper", "campfire"}) {
+                    click(world, out, player, patched.copy(), state(block), "normal", BuiltInRegistries.ITEM.getKey(source).getPath());
+                }
+            }
+        }
+        for (var item : java.util.List.of(Items.IRON_AXE, Items.IRON_HOE, Items.IRON_SHOVEL)) {
+            var stack = new ItemStack(item);
+            stack.remove(component);
+            for (String block : new String[]{"oak_log", "dirt", "campfire"}) {
+                click(world, out, player, stack.copy(), state(block), "normal", "removed");
+            }
+        }
+        players.remove(observer);
+        players.remove(player);
+    }
+
+    static void click(ServerLevel world, PrintWriter out, ServerPlayer player, ItemStack stack,
+            BlockState initial, String mode, String override) throws Exception {
+        var hand = mode.equals("off") ? InteractionHand.OFF_HAND : HAND;
+        var face = mode.equals("down") ? Direction.DOWN : Direction.EAST;
+        player.setGameMode(mode.equals("creative") ? GameType.CREATIVE : GameType.SURVIVAL);
+        boolean sneak = mode.equals("sneak") || initial.getBlock() instanceof net.minecraft.world.level.block.ChestBlock
+            || initial.getBlock() instanceof net.minecraft.world.level.block.DoorBlock
+            || initial.getBlock() instanceof net.minecraft.world.level.block.TrapDoorBlock
+            || initial.hasProperty(BlockStateProperties.COPPER_GOLEM_POSE);
+        player.setShiftKeyDown(sneak);
+        player.setItemInHand(HAND, ItemStack.EMPTY);
+        player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+        player.setItemInHand(hand, stack);
+        reset(world, P, Blocks.AIR.defaultBlockState());
+        reset(world, P.above(), initial.getBlock() instanceof net.minecraft.world.level.block.DoorBlock
+            ? initial.setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER)
+            : mode.equals("blocked") ? state("stone") : state("air"));
+        reset(world, P, initial);
+        heard.setLength(0);
+        nearby.setLength(0);
+        String name = BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
+        player.gameMode.useItemOn(player, world, stack, hand, new BlockHitResult(Vec3.atCenterOf(P), face, P, false));
+        var held = player.getItemInHand(hand);
+        out.printf("%s %s %d %s %d %d %d -%s -%s", name, override, Block.getId(initial), sneak ? mode + "+" : mode,
+            Block.getId(world.getBlockState(P)), held.getCount(), held.getDamageValue(), heard, nearby);
+        for (var drop : world.getEntitiesOfClass(ItemEntity.class, new AABB(P).inflate(2))) {
+            out.printf(" %s:%d", BuiltInRegistries.ITEM.getKey(drop.getItem().getItem()).getPath(), drop.getItem().getCount());
+            drop.discard();
+        }
+        out.println();
     }
 
     static void copper(ServerLevel world, PrintWriter out) throws Exception {

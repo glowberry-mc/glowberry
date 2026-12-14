@@ -650,7 +650,8 @@ fn crafting_and_workstation_recipes_follow_pack_and_overlay_order() {
     let path = "data/test/recipe/cut.json";
     let base = r#"{"type":"minecraft:stonecutting","ingredient":"stone","result":{"id":"gravel"}}"#;
     let upper = r#"{"type":"minecraft:stonecutting","ingredient":"stone","result":{"id":"sand"}}"#;
-    server.pack("mods/base", &[(path, base)]);
+    let transformer = "data/minecraft/block_transformer/hoe.json";
+    server.pack("mods/base", &[(path, base), (transformer, "[]")]);
     let (version, _) = DATA_PACK_VERSION;
     let overlays = format!(
         r#", "overlays": {{"entries":[{{"directory":"active","min_format":{version},"max_format":{version}}}]}}"#
@@ -691,6 +692,7 @@ fn crafting_and_workstation_recipes_follow_pack_and_overlay_order() {
     };
     let enabled = selected(None);
     assert_eq!(enabled.read(path).unwrap(), upper.as_bytes());
+    assert_eq!(enabled.read(transformer).unwrap(), b"[]");
     assert_eq!(
         enabled.list("data/test/recipe").unwrap(),
         [

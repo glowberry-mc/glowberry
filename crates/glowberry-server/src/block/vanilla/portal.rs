@@ -181,7 +181,7 @@ pub fn ignite(
     hit: BlockHit,
 ) -> Option<UseResult> {
     let (sound, result) = match item.item().name() {
-        "minecraft:flint_and_steel" => ("minecraft:item.flintandsteel.use", UseResult::WoreTool),
+        "minecraft:flint_and_steel" => ("minecraft:item.flintandsteel.use", UseResult::WoreTool(1)),
         "minecraft:fire_charge" => ("minecraft:item.firecharge.use", UseResult::Consumed),
         _ => return None,
     };
@@ -189,7 +189,7 @@ pub fn ignite(
     if super::interactions::lightable(target) {
         use glowberry_terrain::random::Rng;
         let pitch = level.block_random().map_or(1.0, |rng| {
-            if result == UseResult::WoreTool {
+            if result == UseResult::WoreTool(1) {
                 0.8 + 0.4 * rng.next_float()
             } else {
                 1.0 + (rng.next_float() - rng.next_float()) * 0.2

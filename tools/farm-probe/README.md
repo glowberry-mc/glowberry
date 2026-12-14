@@ -235,6 +235,31 @@ a bucket. Zero delays mean no tick was queued. The replay samples the
 delay range with the game clock and keeps fluid ticks paused. The
 separate fluid trace follows water after supports are removed.
 
+## Block transformations
+
+Run this in a fresh directory with the generated data and server bundle for
+the same version.
+
+```sh
+work="$(mktemp -d)"
+tools/farm-probe/run.sh "$work" transform
+GLOWBERRY_TRANSFORM_TRACE="$work/transform.txt" cargo test -p glowberry-server --lib matches_vanilla_transform_trace
+```
+
+The probe finds all 21 tools by component and adds honeycomb, which has
+its own item use. It clicks wood, copper, soil and both campfires, including
+covered plots and clicks from below. A `+` marks secondary use. Doors,
+trapdoors, chests and statues use secondary clicks so the block's own
+interaction leaves the click to the item. Logs lie across the plot, stairs
+are upside down and waterlogged, and doors open on the right hinge.
+
+Each row gives the item, replacement component source or removal, initial
+state id, click mode, final state id, remaining count, damage, then the
+player's and observer's sounds and level events in packet order. Any dropped
+stacks follow. The replay loads component changes from saved item NBT and
+sends the click through the game thread. The pickaxe and stick cases check
+the same transformer on items with and without durability.
+
 ## Copper
 
 Each plot samples 65,536 seeds with the same starting state. The probe

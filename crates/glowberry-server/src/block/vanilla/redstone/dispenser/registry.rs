@@ -28,7 +28,7 @@ pub(super) enum Action<'a> {
     Pumpkin,
     Place,
     Ignite,
-    Wax,
+    Transform(u32),
     Charge,
     // The target entity isn't registered yet. Continue to the next action.
     Unavailable,
@@ -55,9 +55,10 @@ impl<'a> Action<'a> {
             "spawn_golem_from_carved_pumpkin" => Self::Pumpkin,
             "place_block" => Self::Place,
             "ignite" => Self::Ignite,
-            "transform_block" if data.str("transformer") == Some("minecraft:honeycomb") => {
-                Self::Wax
-            }
+            "transform_block" => Self::Transform(
+                SyncedRegistry::get(glowberry_data::transform::KEY)?
+                    .id_of(data.str("transformer")?)?,
+            ),
             "charge_respawn_anchor" => Self::Charge,
             "brush_armadillo"
             | "place_armor_stand"

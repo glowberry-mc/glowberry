@@ -15,6 +15,7 @@ use super::buckets::{select, wait_for, wait_for_spawn};
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Mode {
     Farm,
+    Transform,
     Interact,
     Bees,
     Growth,
@@ -29,6 +30,7 @@ pub(super) async fn handle(bot: Client, event: Event, mode: Mode) -> eyre::Resul
         Event::Init => {
             let result = match mode {
                 Mode::Bees => bees(&bot).await,
+                Mode::Transform => transform(&bot).await,
                 Mode::Farm => farm(&bot).await,
                 Mode::Interact => interact(&bot).await,
                 Mode::Growth => grow(&bot).await,
@@ -73,6 +75,125 @@ fn click(bot: &Client, pos: BlockPos, direction: Direction, seq: u32) {
         },
         seq,
     });
+}
+
+async fn transform(bot: &Client) -> eyre::Result<()> {
+    use azalea::registry::item::components::Damage;
+
+    wait_for_spawn(bot).await?;
+    let pos = BlockPos::new(41, -60, 42);
+    let world = bot.world()?;
+    let kind = || world.read().get_block_state(pos).map(BlockKind::from);
+    let property = |name: &str| {
+        world
+            .read()
+            .get_block_state(pos)?
+            .to_trait()
+            .get_property(name)
+    };
+    bot.write_command_packet("gamerule random_tick_speed 0");
+    bot.write_command_packet("tp @s 41.5 -60 40.5");
+    wait_for(bot, "Plot did not load", || {
+        Ok(bot.position()?.x == 41.5 && kind().is_some())
+    })
+    .await?;
+    for item in ["iron_axe", "iron_hoe", "iron_shovel", "honeycomb"] {
+        bot.write_command_packet(&format!("give @s {item}"));
+    }
+    bot.write_command_packet("setblock 41 -60 42 oak_log[axis=x]");
+    let axe = select(bot, "minecraft:iron_axe").await?;
+    wait_for(bot, "Horizontal log missing", || {
+        Ok(property("axis") == Some("x"))
+    })
+    .await?;
+    click(bot, pos, Direction::East, 1);
+    wait_for(bot, "Stripped log lost its axis", || {
+        Ok(kind() == Some(BlockKind::StrippedOakLog) && property("axis") == Some("x"))
+    })
+    .await?;
+
+    bot.write_command_packet("setblock 41 -60 42 dirt");
+    bot.write_command_packet("setblock 41 -59 42 stone");
+    let hoe = select(bot, "minecraft:iron_hoe").await?;
+    let cover = BlockPos::new(41, -59, 42);
+    wait_for(bot, "Covered dirt missing", || {
+        Ok(kind() == Some(BlockKind::Dirt)
+            && world.read().get_block_state(cover).map(BlockKind::from) == Some(BlockKind::Stone))
+    })
+    .await?;
+    // A block update after each click confirms the server has processed it.
+    click(bot, pos, Direction::East, 2);
+    bot.write_command_packet("setblock 41 -59 42 air");
+    wait_for(bot, "Cover still present", || {
+        Ok(world.read().get_block_state(cover).map(BlockKind::from) == Some(BlockKind::Air))
+    })
+    .await?;
+    eyre::ensure!(kind() == Some(BlockKind::Dirt), "Tilled covered dirt");
+    click(bot, pos, Direction::Down, 3);
+    bot.write_command_packet("setblock 42 -60 42 stone");
+    wait_for(bot, "Side block missing", || {
+        Ok(world
+            .read()
+            .get_block_state(BlockPos::new(42, -60, 42))
+            .map(BlockKind::from)
+            == Some(BlockKind::Stone))
+    })
+    .await?;
+    eyre::ensure!(kind() == Some(BlockKind::Dirt), "Tilled from below");
+    click(bot, pos, Direction::West, 4);
+    wait_for(bot, "Did not till uncovered dirt", || {
+        Ok(kind() == Some(BlockKind::Farmland))
+    })
+    .await?;
+
+    bot.write_command_packet("setblock 41 -60 42 dirt");
+    let shovel = select(bot, "minecraft:iron_shovel").await?;
+    wait_for(bot, "Dirt missing", || Ok(kind() == Some(BlockKind::Dirt))).await?;
+    click(bot, pos, Direction::Up, 5);
+    wait_for(bot, "Path missing", || {
+        Ok(kind() == Some(BlockKind::DirtPath))
+    })
+    .await?;
+    bot.write_command_packet("setblock 41 -60 42 campfire");
+    wait_for(bot, "Lit campfire missing", || {
+        Ok(property("lit") == Some("true"))
+    })
+    .await?;
+    click(bot, pos, Direction::Up, 6);
+    wait_for(bot, "Campfire still lit", || {
+        Ok(property("lit") == Some("false"))
+    })
+    .await?;
+
+    bot.write_command_packet("setblock 41 -60 42 weathered_copper");
+    select(bot, "minecraft:iron_axe").await?;
+    wait_for(bot, "Copper missing", || {
+        Ok(kind() == Some(BlockKind::WeatheredCopper))
+    })
+    .await?;
+    click(bot, pos, Direction::Up, 7);
+    wait_for(bot, "Scrape failed", || {
+        Ok(kind() == Some(BlockKind::ExposedCopper))
+    })
+    .await?;
+    select(bot, "minecraft:honeycomb").await?;
+    click(bot, pos, Direction::Up, 8);
+    wait_for(bot, "Waxing failed", || {
+        Ok(kind() == Some(BlockKind::WaxedExposedCopper)
+            && count_item(bot, "minecraft:honeycomb")? == 0)
+    })
+    .await?;
+    for (slot, cost) in [(axe, 2), (hoe, 1), (shovel, 2)] {
+        let damage = bot.menu()?.slots()[slot]
+            .get_component::<Damage>()
+            .map(|d| d.amount);
+        eyre::ensure!(
+            damage == Some(cost),
+            "Slot {slot} expected {cost} wear, got {damage:?}"
+        );
+    }
+    println!("Stripped, tilled, flattened, extinguished, scraped and waxed with expected wear");
+    Ok(())
 }
 
 async fn bees(bot: &Client) -> eyre::Result<()> {

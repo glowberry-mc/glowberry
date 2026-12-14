@@ -2,13 +2,13 @@
 //! with either hand occupied goes straight to the tool.
 
 use glowberry_data::{
-    BlockId, BlockState, ItemId, SoundEventId, block,
+    BlockId, BlockState, ItemId, SoundEventId, SyncedRegistry, block,
     property::{AGE, BITES, Direction, FACING, LIT, WATERLOGGED},
     recipes::{CookingKind, find_cooking_recipe},
-    tags,
+    tags, transform,
 };
 use glowberry_protocol::{
-    item::ItemStack,
+    item::{Component, ComponentValue, ItemStack},
     packets::block::{BlockHit, BlockPos, Hand, LevelEvent, Sound},
 };
 
@@ -233,6 +233,77 @@ pub(crate) static ORE: Behaviour = Behaviour {
     ..Behaviour::DEFAULT
 };
 
+/// Honeycomb has no default component. Its built-in use plays the wax
+/// sound after each event, while component uses play once before the events.
+pub(super) fn transform_block(
+    level: &mut BlockWorld<'_>,
+    actor: Option<&Actor<'_>>,
+    item: &ItemStack,
+    hit: BlockHit,
+    state: BlockState,
+    id: u32,
+    honeycomb: bool,
+) -> Option<UseResult> {
+    let pos = hit.pos;
+    let action = transform::find(id, state, hit.face, || {
+        level.block(relative(pos, Direction::Up))
+    })?;
+    let next = if action.reshape {
+        level.shaped_by_neighbours(pos, action.state)
+    } else {
+        action.state
+    };
+    if !action.loot.is_empty() {
+        harvest(level, pos, item, action.loot, relative(pos, hit.face));
+    }
+    level.set_block(pos, next, flags::DEFAULT);
+    let except = actor.map(|a| a.entity_id);
+    if !honeycomb {
+        level.play_sound(except, pos, action.sound.name(), 1.0, 1.0);
+    }
+    let partner = if action.pair {
+        let (right, left) = crate::container::resolve_chest_pair(pos, |at| level.block(at));
+        left.map(|left| if pos == right { left } else { right })
+    } else {
+        None
+    };
+    for at in std::iter::once(pos).chain(partner) {
+        if action.event != 0 {
+            level.level_event(except, action.event.into(), at, 0);
+        }
+        if honeycomb {
+            level.play_sound(except, pos, action.sound.name(), 1.0, 1.0);
+        }
+    }
+    let damageable = item
+        .integer_component(
+            "minecraft:max_damage",
+            item.item().max_damage().map(i32::from),
+        )
+        .is_some();
+    Some(if damageable {
+        UseResult::WoreTool(action.damage)
+    } else if action.consume {
+        UseResult::Consumed
+    } else {
+        UseResult::Done
+    })
+}
+
+fn transformer(item: &ItemStack) -> Option<(u32, bool)> {
+    match crate::enchantments::component(item, transform::KEY) {
+        Some(Some(Component::Other(ComponentValue::VarInt(id)))) => {
+            Some(((*id).try_into().ok()?, false))
+        }
+        Some(_) => None,
+        None if item.item().name() == "minecraft:honeycomb" => Some((
+            SyncedRegistry::get(transform::KEY)?.id_of("minecraft:honeycomb")?,
+            true,
+        )),
+        None => Some((transform::default_id(item.item())?, false)),
+    }
+}
+
 pub(super) fn tool(
     level: &mut BlockWorld<'_>,
     actor: &Actor<'_>,
@@ -241,36 +312,28 @@ pub(super) fn tool(
     state: BlockState,
 ) -> Option<UseResult> {
     let pos = hit.pos;
-    let id = item.item().0;
-    let above = relative(pos, Direction::Up);
-    let clear = || hit.face != Direction::Down && level.block(above).data().is_air();
-    let (next, sound) = if tags::item::HOES.contains(id) {
-        if state == block::ROOTED_DIRT {
-            harvest(
-                level,
-                pos,
-                item,
-                "minecraft:till/rooted_dirt",
-                relative(pos, hit.face),
-            );
-            (block::DIRT, "minecraft:item.hoe.till")
-        } else if clear() && state == block::COARSE_DIRT {
-            (block::DIRT, "minecraft:item.hoe.till")
-        } else if clear() && has(tags::block::TURNS_INTO_FARMLAND, state) {
-            (block::FARMLAND, "minecraft:item.hoe.till")
-        } else {
-            return None;
-        }
-    } else if tags::item::SHOVELS.contains(id) {
-        if state.get(LIT) == Some(true) && has(tags::block::CAMPFIRES, state) {
+    // These are block reactions, independent of the tool's transformer.
+    if !actor.sneaking {
+        if state.get(LIT) == Some(true)
+            && has(tags::block::CAMPFIRES, state)
+            && tags::item::SHOVELS.contains(item.item().0)
+        {
             douse(level, pos, state);
-            return Some(UseResult::WoreTool);
+            return Some(UseResult::WoreTool(1));
         }
-        if !clear() || !has(tags::block::TURNS_INTO_DIRT_PATH, state) {
-            return None;
+        if state.block() == block::COPPER_GOLEM_STATUE.block()
+            && tags::item::AXES.contains(item.item().0)
+        {
+            level.effects.push(Effect::CopperGolem { pos });
+            return Some(UseResult::WoreTool(1));
         }
-        (block::DIRT_PATH, "minecraft:item.shovel.flatten")
-    } else if item.item().name() == "minecraft:shears" {
+    }
+    if let Some((id, honeycomb)) = transformer(item)
+        && let Some(result) = transform_block(level, Some(actor), item, hit, state, id, honeycomb)
+    {
+        return Some(result);
+    }
+    if item.item().name() == "minecraft:shears" {
         if state == block::PUMPKIN && !actor.sneaking {
             let facing = if hit.face.is_horizontal() {
                 hit.face
@@ -315,13 +378,9 @@ pub(super) fn tool(
         } else {
             return None;
         }
-        return Some(UseResult::WoreTool);
-    } else {
-        return None;
-    };
-    level.set_block(pos, next, flags::DEFAULT);
-    level.play_sound(Some(actor.entity_id), pos, sound, 1.0, 1.0);
-    Some(UseResult::WoreTool)
+        return Some(UseResult::WoreTool(1));
+    }
+    None
 }
 
 /// Roll the interaction table against the original block, before the

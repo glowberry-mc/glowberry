@@ -17,7 +17,7 @@ pub mod spawns;
 mod tests;
 pub mod villagers;
 
-pub use bake::{DeathMessage, IMAGE, advancements, brewing, name_translation};
+pub use bake::{DeathMessage, IMAGE, advancements, brewing, name_translation, transform};
 pub use block_data::{
     Aabb, BlockData, BlockEntityTypeId, BlockId, BlockStateData, Blocking, DamageReduction,
     EntityTypeId, EquipmentSlot, FireProperties, FluidId, FluidState, Instrument, ItemData, ItemId,

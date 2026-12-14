@@ -160,8 +160,7 @@ pub(super) fn use_tool(
     if item.item().name() == "minecraft:bone_meal" {
         return plants::underwater(level, hit, state);
     }
-    copper::tool(level, Some(actor), item, hit.pos, state)
-        .or_else(|| interactions::tool(level, actor, item, hit, state))
+    interactions::tool(level, actor, item, hit, state)
         .or_else(|| portal::ignite(level, actor, item, hit))
 }
 

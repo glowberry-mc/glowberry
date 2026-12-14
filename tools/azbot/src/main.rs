@@ -14,6 +14,7 @@
 //! With `--hopper` it checks furnace automation, dropped items and redstone locking.
 //! With `--bees` it checks pollination, hive comparators, smoke and harvesting.
 //! With `--farm` it tills and waters a plot, grows wheat and composts seeds.
+//! With `--transform` it checks tool transformations, honeycomb and wear.
 //! With `--trees` it grows an oak, a 2x2 spruce and a huge crimson fungus.
 //! With `--spread` it grows grass and falls through a tilting dripleaf.
 //! With `--storm` it checks lightning, snow, ice and dimension weather.
@@ -168,6 +169,7 @@ async fn main() -> AppExit {
             "--plants" => state.plants = true,
             "--bees" => state.farm = Some(farm::Mode::Bees),
             "--farm" => state.farm = Some(farm::Mode::Farm),
+            "--transform" => state.farm = Some(farm::Mode::Transform),
             "--interact" => state.farm = Some(farm::Mode::Interact),
             "--consume" => state.consume = true,
             "--growth" => state.farm = Some(farm::Mode::Growth),

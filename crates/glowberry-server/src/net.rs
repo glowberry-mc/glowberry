@@ -182,6 +182,7 @@ impl PendingAddresses {
 #[derive(Clone)]
 struct Logins {
     improved_carts: bool,
+    custom_transformers: bool,
     guest_payloads: bool,
     lookups: Arc<Semaphore>,
     timeout: Duration,
@@ -191,6 +192,7 @@ impl Default for Logins {
     fn default() -> Self {
         Self {
             improved_carts: false,
+            custom_transformers: false,
             guest_payloads: false,
             lookups: Arc::new(Semaphore::new(MAX_SESSION_LOOKUPS)),
             timeout: LOGIN_TIMEOUT,
@@ -203,12 +205,14 @@ pub async fn serve(
     events: Sender<Event>,
     guest_payloads: bool,
     improved_carts: bool,
+    custom_transformers: bool,
 ) -> io::Result<()> {
     let listener = TcpListener::bind(shared.config.bind).await?;
     info!("listening on {}", shared.config.bind);
     let next_conn = AtomicU64::new(0);
     let logins = Logins {
         improved_carts,
+        custom_transformers,
         guest_payloads,
         ..Logins::default()
     };
@@ -436,10 +440,9 @@ async fn before_play(
                 }
             };
             conn.max_frame = MAX_FRAME_LEN;
-            let configured =
-                tokio::time::timeout(CONFIG_TIMEOUT, configure(conn, logins.improved_carts))
-                    .await
-                    .unwrap_or(Err(ConnError::TimedOut));
+            let configured = tokio::time::timeout(CONFIG_TIMEOUT, configure(conn, logins))
+                .await
+                .unwrap_or(Err(ConnError::TimedOut));
             profile.client = match configured {
                 Ok(settings) => settings,
                 Err(error) => {
@@ -721,10 +724,10 @@ async fn unexpected(conn: &mut Conn, packet: login::Serverbound) -> ConnError {
 
 /// Offers vanilla's data pack, sends registries (in full if the client lacks
 /// the pack) and tags, and returns the client's settings.
-async fn configure(conn: &mut Conn, improved_carts: bool) -> Result<ClientInformation, ConnError> {
+async fn configure(conn: &mut Conn, logins: &Logins) -> Result<ClientInformation, ConnError> {
     let core = KnownPack::vanilla_core();
     conn.queue(&config::Brand("glowberry"));
-    conn.queue(&config::UpdateEnabledFeatures(if improved_carts {
+    conn.queue(&config::UpdateEnabledFeatures(if logins.improved_carts {
         &["minecraft:vanilla", "minecraft:minecart_improvements"]
     } else {
         &["minecraft:vanilla"]
@@ -748,7 +751,9 @@ async fn configure(conn: &mut Conn, improved_carts: bool) -> Result<ClientInform
                 for registry in SYNCED_REGISTRIES {
                     conn.queue(&config::RegistryData {
                         registry,
-                        with_contents,
+                        with_contents: with_contents
+                            || (logins.custom_transformers
+                                && registry.name == glowberry_data::transform::KEY),
                     });
                 }
                 conn.queue(&config::UpdateTags);
@@ -983,6 +988,7 @@ mod tests {
     fn logins(lookups: usize, timeout: Duration) -> Logins {
         Logins {
             improved_carts: false,
+            custom_transformers: false,
             guest_payloads: false,
             lookups: Arc::new(Semaphore::new(lookups)),
             timeout,
@@ -1368,8 +1374,15 @@ mod tests {
     #[tokio::test]
     async fn compressed_offline_login_sends_known_pack_or_full_registries() {
         use glowberry_data::packets::configuration::clientbound as ids;
-        for known_pack in [true, false] {
-            let (mut client, server) = start(offline(), Logins::default()).await;
+        for (known_pack, custom_transformers) in [(true, false), (false, false), (true, true)] {
+            let (mut client, server) = start(
+                offline(),
+                Logins {
+                    custom_transformers,
+                    ..Logins::default()
+                },
+            )
+            .await;
             client.begin(PROTOCOL_VERSION, 2, "alice").await;
             let threshold = client.compression_threshold().await;
             let (id, payload) = client.recv().await;
@@ -1402,8 +1415,10 @@ mod tests {
                 assert_eq!(r.varint().unwrap() as usize, registry.entries.len());
                 for (index, entry) in registry.entries.iter().enumerate() {
                     assert_eq!(r.string(32767).unwrap(), *entry);
-                    assert_eq!(r.bool().unwrap(), !known_pack);
-                    if !known_pack {
+                    let contents = !known_pack
+                        || (custom_transformers && registry.name == "minecraft:block_transformer");
+                    assert_eq!(r.bool().unwrap(), contents);
+                    if contents {
                         let nbt = registry.entry_nbt(index);
                         assert!(!nbt.is_empty());
                         assert_eq!(r.bytes(nbt.len()).unwrap(), nbt);

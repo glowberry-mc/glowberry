@@ -320,6 +320,10 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
                 .into(),
             ))
         }
+        "block_transformer" => Component::Other(ComponentValue::VarInt(registry_id(
+            glowberry_data::transform::KEY,
+            tag.as_str()?,
+        )?)),
         "provides_trim_material" => Component::Other(ComponentValue::VarInt(
             registry_id("minecraft:trim_material", tag.as_str()?)? + 1,
         )),

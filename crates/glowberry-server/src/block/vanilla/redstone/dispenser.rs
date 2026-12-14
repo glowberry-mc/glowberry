@@ -13,8 +13,8 @@ use glowberry_protocol::{
 
 use super::{
     super::{
-        LOOKING_AWAY, copper, hive,
-        interactions::{Bucket, lightable, pick_up, pour_at},
+        LOOKING_AWAY, hive,
+        interactions::{Bucket, lightable, pick_up, pour_at, transform_block},
         plants, usable,
     },
     simple::prime,
@@ -211,7 +211,7 @@ impl Pulse {
         self.finish(level, feedback);
     }
 
-    fn wear(self, level: &mut BlockWorld<'_>, stack: &ItemStack, feedback: Feedback) {
+    fn wear(self, level: &mut BlockWorld<'_>, stack: &ItemStack, damage: u16, feedback: Feedback) {
         let world = level.world_mut().unwrap();
         if !stack.has_unit_component("minecraft:unbreakable")
             && let Some(max) = stack.integer_component(
@@ -219,7 +219,7 @@ impl Pulse {
                 stack.item().max_damage().map(i32::from),
             )
         {
-            let cost = crate::enchantments::durability(stack, 1, &mut world.rng);
+            let cost = crate::enchantments::durability(stack, damage, &mut world.rng);
             if cost > 0 {
                 let damage = stack
                     .integer_component("minecraft:damage", Some(0))
@@ -289,7 +289,7 @@ impl Pulse {
     pub(crate) fn complete(self, level: &mut BlockWorld<'_>, pending: Completion) {
         match pending {
             Completion::Pumpkin => self.consume(level, Feedback::Click),
-            Completion::Shears(stack) => self.wear(level, &stack, Feedback::Click),
+            Completion::Shears(stack) => self.wear(level, &stack, 1, Feedback::Click),
             Completion::Bottle(count, result) => self.exchange(
                 level,
                 count,
@@ -310,7 +310,7 @@ impl Pulse {
         if !success {
             self.run(level, stack, next);
         } else if matches!(target, Target::Shear) {
-            self.wear(level, stack, Feedback::Click);
+            self.wear(level, stack, 1, Feedback::Click);
         } else {
             self.consume(level, Feedback::Click);
         }
@@ -559,11 +559,23 @@ impl Pulse {
                     } else {
                         continue;
                     }
-                    return self.wear(level, stack, Feedback::Ignite);
+                    return self.wear(level, stack, 1, Feedback::Ignite);
                 }
-                Action::Wax => {
-                    if copper::tool(level, None, &one, front, state).is_none() {
-                        continue;
+                Action::Transform(id) => {
+                    let hit = BlockHit {
+                        pos: front,
+                        face: facing.opposite(),
+                        cursor: [0.5; 3],
+                        inside: false,
+                        world_border: false,
+                    };
+                    match transform_block(level, None, &one, hit, state, id, false) {
+                        Some(crate::block::UseResult::WoreTool(cost)) => {
+                            return self.wear(level, stack, cost, Feedback::Click);
+                        }
+                        Some(crate::block::UseResult::Consumed) => {}
+                        Some(_) => return self.finish(level, Feedback::Click),
+                        None => continue,
                     }
                 }
                 Action::Charge => {
