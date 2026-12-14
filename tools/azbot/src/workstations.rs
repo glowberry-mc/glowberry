@@ -56,7 +56,7 @@ pub(super) async fn handle(bot: Client, event: Event, stairs: Stairs) -> Result<
     Ok(())
 }
 
-async fn open(bot: &Client, block: &str) -> Result<ContainerHandle> {
+pub(super) async fn open(bot: &Client, block: &str) -> Result<ContainerHandle> {
     bot.write_command_packet(&format!("setblock 2 -60 0 {block}"));
     bot.wait_ticks(6).await;
     bot.open_container_at(BlockPos::new(2, -60, 0))
@@ -64,13 +64,21 @@ async fn open(bot: &Client, block: &str) -> Result<ContainerHandle> {
         .ok_or_else(|| eyre!("{block} did not open"))
 }
 
-async fn shift(bot: &Client, menu: &ContainerHandle, slot: usize) -> Result<Vec<ItemStack>> {
+pub(super) async fn shift(
+    bot: &Client,
+    menu: &ContainerHandle,
+    slot: usize,
+) -> Result<Vec<ItemStack>> {
     menu.click(QuickMoveClick::Left { slot: slot as u16 });
     bot.wait_ticks(5).await;
     menu.slots().ok_or_else(|| eyre!("menu closed"))
 }
 
-async fn insert(bot: &Client, menu: &ContainerHandle, inputs: &[ItemKind]) -> Result<()> {
+pub(super) async fn insert(
+    bot: &Client,
+    menu: &ContainerHandle,
+    inputs: &[ItemKind],
+) -> Result<()> {
     for (target, &kind) in inputs.iter().enumerate() {
         let slots = menu.slots().ok_or_else(|| eyre!("menu closed"))?;
         let slot = (slots.len() - 36..slots.len())

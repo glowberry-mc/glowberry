@@ -102,6 +102,16 @@ impl BlockState {
         SUFFOCATING[id / 64] & (1 << (id % 64)) != 0
     }
 
+    /// The top face hides fluid in the same cell when it supports a full block.
+    pub fn map_colour(self) -> u8 {
+        let entry = MAP_COLOURS[usize::from(self.0)];
+        if entry & 64 == 0 && !self.data().fluid.is_empty() {
+            if self.data().fluid.is_water() { 12 } else { 4 }
+        } else {
+            entry & 63
+        }
+    }
+
     pub fn data(self) -> &'static BlockStateData {
         &STATES[usize::from(self.0)]
     }

@@ -15,6 +15,7 @@ pub mod crystal;
 pub mod eye;
 pub mod falling_block;
 pub mod fireball;
+pub mod frame;
 pub mod item;
 pub mod mob;
 pub mod orb;
@@ -106,7 +107,8 @@ pub const CLOUDS: usize = 18;
 pub const CARTS: usize = CLOUDS + 1;
 pub const CRYSTALS: usize = CARTS + 1;
 pub const BOATS: usize = CRYSTALS + 1;
-const FIRST_MOB: usize = BOATS + 1;
+pub const FRAMES: usize = BOATS + 1;
+const FIRST_MOB: usize = FRAMES + 1;
 
 struct Pool<T> {
     entries: Vec<Option<T>>,
@@ -163,6 +165,7 @@ pub struct Entities {
     carts: Pool<Cart>,
     eyes: Pool<Eye>,
     crystals: Pool<Crystal>,
+    frames: Pool<frame::Frame>,
     mobs: Vec<Pool<Mob>>,
     pub links: riding::Links,
     order: Vec<Slot>,
@@ -300,6 +303,25 @@ impl Entities {
     pub fn add_bobber(&mut self, entity: Bobber) -> Slot {
         let (id, pos) = (entity.id, entity.pos);
         let slot = self.bobbers.add(BOBBERS, entity);
+        self.insert(slot, id, pos)
+    }
+
+    pub fn frame(&self, slot: Slot) -> &frame::Frame {
+        self.frames.get(slot)
+    }
+    pub fn frame_mut(&mut self, slot: Slot) -> &mut frame::Frame {
+        self.frames.get_mut(slot)
+    }
+    pub fn frames(&self) -> impl Iterator<Item = &frame::Frame> {
+        self.frames
+            .entries
+            .iter()
+            .flatten()
+            .filter(|frame| !frame.removed)
+    }
+    pub fn add_frame(&mut self, entity: frame::Frame) -> Slot {
+        let (id, pos) = (entity.id, entity.position());
+        let slot = self.frames.add(FRAMES, entity);
         self.insert(slot, id, pos)
     }
 
@@ -545,6 +567,7 @@ impl Entities {
                 let crystal = self.crystal(slot);
                 (!crystal.removed).then(|| StoredEntity::Crystal(crystal.clone()))
             }
+            FRAMES => (!self.removed(slot)).then(|| StoredEntity::Frame(self.frame(slot).clone())),
             _ => self.snapshot_mob(slot),
         }
     }
@@ -556,6 +579,7 @@ impl Entities {
             ARROWS => self.arrow(slot).on_ground,
             FALLING_BLOCKS => self.falling_block(slot).on_ground,
             TNT => self.tnt(slot).on_ground,
+            FRAMES => false,
             CRYSTALS => self.crystal(slot).on_ground,
             CARTS => self.cart(slot).on_ground,
             BOATS => self.boat(slot).on_ground,
@@ -601,6 +625,7 @@ impl Entities {
                 let crystal = self.crystal(slot);
                 (!crystal.removed).then(|| cube(crystal.pos, 1.0))
             }
+            FRAMES => (!self.removed(slot)).then(|| self.frame(slot).bounds()),
             EYES => None,
             CARTS => {
                 let cart = self.cart(slot);
@@ -686,6 +711,10 @@ impl Entities {
                 let crystal = self.crystal(slot);
                 (crystal.id, crystal.uuid, crystal.pos)
             }
+            FRAMES => {
+                let f = self.frame(slot);
+                (f.id, f.uuid, f.position())
+            }
             EYES => {
                 let eye = self.eye(slot);
                 (eye.id, eye.uuid, eye.pos)
@@ -719,6 +748,7 @@ impl Entities {
             ),
             CLOUDS => return (cloud::NAME, None),
             BOBBERS => return (bobber::NAME, None),
+            FRAMES => (self.frame(slot).name(), &self.frame(slot).saved.extra),
             CRYSTALS => (crystal::NAME, &self.crystal(slot).saved.extra),
             EYES => (eye::NAME, &self.eye(slot).saved.extra),
             _ => {
@@ -741,6 +771,7 @@ impl Entities {
             BOATS => self.boat(slot).removed,
             CLOUDS => self.cloud(slot).removed,
             BOBBERS => self.bobber(slot).removed,
+            FRAMES => self.frame(slot).removed,
             CRYSTALS => self.crystal(slot).removed,
             EYES => self.eye(slot).expired(),
             _ => self.mob(slot).death_ticks >= 20,
@@ -793,6 +824,7 @@ impl Entities {
                 BOATS => self.boats.remove(slot),
                 CLOUDS => self.clouds.remove(slot),
                 BOBBERS => self.bobbers.remove(slot),
+                FRAMES => self.frames.remove(slot),
                 CRYSTALS => self.crystals.remove(slot),
                 EYES => self.eyes.remove(slot),
                 pool => self.mobs[pool - FIRST_MOB].remove(slot),

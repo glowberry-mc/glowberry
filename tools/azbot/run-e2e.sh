@@ -27,7 +27,7 @@ case "$mode" in
     walk-seed-42) level=normal; args=() ;;
     nether) level=normal; structures=false ;;
     piglin|ghast|strider|spawning) level=normal ;;
-    advancements|survival|craft|special-crafting|brew|smelt|bucket|aquatic|hopper|storage|copper|cauldron|plants|bees|farm|interact|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|mob|path|zombie|creeper|skeleton|slime|spider|enderman|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
+    advancements|survival|craft|special-crafting|maps|brew|smelt|bucket|aquatic|hopper|storage|copper|cauldron|plants|bees|farm|interact|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|mob|path|zombie|creeper|skeleton|slime|spider|enderman|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
     *) echo "Unknown bot mode: $mode" >&2; exit 2 ;;
 esac
 
@@ -118,7 +118,7 @@ JSON
     }
     # A slime can spawn before the first game rule command arrives.
     case "$mode" in
-        village|villager|villager-breed) echo 'difficulty=peaceful' > server.properties ;;
+        maps|village|villager|villager-breed) echo 'difficulty=peaceful' > server.properties ;;
     esac
     if [[ $mode == village ]]; then
         export GLOWBERRY_VIEW_DISTANCE=3
@@ -189,6 +189,7 @@ case "$mode" in
             exit 1
         fi
         ;;
+    maps) grep -Fq "explored, zoomed, locked and framed a map and checked both compass targets" bot.txt ;;
     village)
         grep -Fq 'one farmer claimed the composter' bot.txt
         grep -Fq 'unloaded claim survived and map points to the village' bot.txt

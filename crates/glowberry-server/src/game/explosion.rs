@@ -259,6 +259,7 @@ impl Game {
                     }
                     push(&mut orb.velocity, impact.impulse);
                 }
+                crate::entity::FRAMES if !wind => self.hit_frame(slot, false, true),
                 crate::entity::CRYSTALS if !wind => {
                     self.entities.crystal_mut(slot).destroy(false);
                 }
@@ -438,21 +439,10 @@ impl Game {
                 combine_drop(drops, pos, stack)
             });
             match entity {
-                Some(BlockEntityData::Storage(mut storage))
+                Some(BlockEntityData::Storage(storage))
                     if storage.kind != StorageKind::ShulkerBox =>
                 {
-                    let table_context = Breaking {
-                        breaker: false,
-                        luck: 0.0,
-                        explosion_radius: None,
-                        ..context
-                    };
-                    if let Some(rolled) = storage.roll_loot(&table_context, &mut self.rng) {
-                        storage.store_rolled_loot(rolled);
-                    }
-                    for stack in storage.into_items() {
-                        self.spawn_block_drop(pos, stack);
-                    }
+                    self.drop_removed_block_entity(pos, state, BlockEntityData::Storage(storage));
                 }
                 Some(BlockEntityData::Lectern(desk)) => self.spawn_block_drop(pos, desk.book),
                 Some(BlockEntityData::Campfire(fire)) => {

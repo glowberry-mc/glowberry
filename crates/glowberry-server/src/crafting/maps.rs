@@ -44,7 +44,38 @@ pub fn finish(
     if mode == TakeMode::Merge || mode == TakeMode::QuickMove && !has_room() {
         return None;
     }
-    let id = maps?.extend(id(&stack)?, mode == TakeMode::QuickMove)?;
+    let maps = maps?;
+    let source = id(&stack)?;
+    let id = match value(&stack, PROCESS)? {
+        V::VarInt(0) => maps.lock(source)?,
+        V::VarInt(1) => maps.extend(source, mode == TakeMode::QuickMove)?,
+        _ => return None,
+    };
     let stack = stack.with_component(ComponentType::from_name(PROCESS)?, None);
     Some(set(&stack, ID, V::VarInt(id)))
+}
+
+pub fn cartography(
+    maps: &mut Maps,
+    source: &ItemStack,
+    ingredient: &ItemStack,
+) -> Option<ItemStack> {
+    let id = id(source)?;
+    let one = source.with_count(1);
+    match ingredient.item().name() {
+        "minecraft:map"
+            if glowberry_data::tags::item::CLONABLE_MAPS.contains(source.item().0)
+                && maps.has_header(id) =>
+        {
+            Some(one.with_count(2))
+        }
+        "minecraft:paper"
+            if glowberry_data::tags::item::EXTENDABLE_MAPS.contains(source.item().0)
+                && maps.can_extend(id)? =>
+        {
+            Some(set(&one, PROCESS, V::VarInt(1)))
+        }
+        "minecraft:glass_pane" if maps.can_lock(id) => Some(set(&one, PROCESS, V::VarInt(0))),
+        _ => None,
+    }
 }

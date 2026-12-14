@@ -119,6 +119,21 @@ impl Game {
         here(&self.players)
     }
 
+    /// Shared maps send one patch per viewer after all dimensions tick.
+    pub(super) fn finish_maps(&mut self) {
+        let players = &self.players;
+        let parked = &self.parked;
+        self.world.maps().finish_tick(|entity, packet| {
+            if let Some(player) = players
+                .iter()
+                .chain(parked.iter().flat_map(|p| &p.players))
+                .find(|p| p.entity_id == entity)
+            {
+                player.send(&packet);
+            }
+        });
+    }
+
     /// Every player online, whichever dimension they are in.
     pub(super) fn all_players(&self) -> impl Iterator<Item = &Player> {
         self.entity_sets().flat_map(|(_, players, _)| players)
@@ -414,6 +429,7 @@ impl Game {
         self.throw_from_inventory(index);
         self.cancel_bow(index);
         self.dismount(index);
+        self.players[index].waiting_chest = None;
         let player = self.remove_player(index, was_sleeping);
         // Those left behind see the player go.
         let gone = encode(&play::RemoveEntities(&[player.entity_id]));

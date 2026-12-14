@@ -94,6 +94,7 @@ impl Game {
             },
             &mut self.rng,
             cargo.slots_mut(),
+            &mut Default::default(),
         );
     }
 

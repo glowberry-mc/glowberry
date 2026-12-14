@@ -577,12 +577,13 @@ fn compare_offers(variable: &str, seed: i64, cartographer: Option<&str>, expecte
                             continue;
                         };
                         let decorations = components.compound("minecraft:map_decorations").unwrap();
-                        let packet = game.world.maps().decorations(id, decorations).unwrap();
-                        for marker in packet.decorations {
+                        let (scale, markers_on_map) =
+                            game.world.maps().decorations(id, decorations).unwrap();
+                        for marker in markers_on_map {
                             markers.push(format!(
                                 "marker {} {} {} {} {} {}",
-                                packet.id,
-                                packet.scale,
+                                id,
+                                scale,
                                 types.entries[marker.kind as usize],
                                 marker.x,
                                 marker.z,

@@ -535,23 +535,11 @@ impl Game {
         use crate::block_entity::BlockEntityData;
 
         match data {
-            BlockEntityData::Storage(mut storage) => {
-                if let Some(items) = storage.roll_loot(
-                    &Breaking {
-                        state,
-                        pos,
-                        tool: &ItemStack::EMPTY,
-                        breaker: false,
-                        luck: 0.0,
-                        explosion_radius: None,
-                        block_at: &|at| self.world.block(at),
-                    },
-                    &mut self.rng,
-                ) {
-                    storage.store_rolled_loot(items);
-                }
-                for stack in storage.take_all() {
-                    self.spawn_block_drop(pos, stack);
+            BlockEntityData::Storage(storage) => {
+                if let Some(storage) = self.world.broken_chest(pos, state, storage, &mut self.rng) {
+                    for stack in storage.into_items() {
+                        self.spawn_block_drop(pos, stack);
+                    }
                 }
             }
             BlockEntityData::Lectern(desk) => self.spawn_block_drop(pos, desk.book),
@@ -1502,6 +1490,7 @@ impl Game {
     /// Send the death screen and the announcement before dropping the inventory.
     fn die(&mut self, index: usize, attacker: Option<i32>, weapon: Option<&ItemStack>) {
         self.dismount(index);
+        self.players[index].record_death(self.world.dimension());
         self.release_leads(self.players[index].entity_id);
         self.cut_line(index);
         let index = if self.guest.is_some() {

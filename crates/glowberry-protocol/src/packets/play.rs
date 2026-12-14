@@ -440,6 +440,7 @@ pub struct SpawnInfo<'a> {
     pub game_mode: GameMode,
     pub previous_game_mode: Option<GameMode>,
     pub is_flat: bool,
+    pub last_death: Option<(&'a str, BlockPos)>,
     pub portal_cooldown: i32,
     pub sea_level: i32,
 }
@@ -452,7 +453,11 @@ impl SpawnInfo<'_> {
         // Optional VarInt: 0 for none, otherwise id + 1.
         out.put_varint(self.previous_game_mode.map_or(0, |mode| mode as i32 + 1));
         out.put_bool(self.is_flat);
-        out.put_bool(false); // no last death location
+        out.put_bool(self.last_death.is_some());
+        if let Some((dimension, pos)) = self.last_death {
+            out.put_string(dimension);
+            out.put_i64(pos.packed());
+        }
         out.put_varint(self.portal_cooldown);
         out.put_varint(self.sea_level);
     }
@@ -1327,6 +1332,9 @@ pub const ENTITY_TICKS_FROZEN: u8 = 7;
 /// Entity data slot for dropped item stacks on `minecraft:item`.
 pub const ITEM_ENTITY_ITEM: u8 = 8;
 pub const EYE_OF_ENDER_ITEM: u8 = 8;
+pub const FRAME_DIRECTION: u8 = 8;
+pub const FRAME_ITEM: u8 = 9;
+pub const FRAME_ROTATION: u8 = 10;
 pub const CRYSTAL_BEAM: u8 = 8;
 pub const CRYSTAL_BASE: u8 = 9;
 pub const CLOUD_RADIUS: u8 = 8;
@@ -1392,6 +1400,7 @@ pub enum EntityData<'a> {
     Bool(bool),
     BlockPos(BlockPos),
     OptionalBlockPos(Option<BlockPos>),
+    Direction(glowberry_data::property::Direction),
     /// A block state id, as an enderman carries one.
     OptionalBlockState(Option<u32>),
     OptionalUnsignedInt(Option<u32>),
@@ -1477,6 +1486,10 @@ impl Clientbound for SetEntityData<'_> {
                     if let Some(pos) = pos {
                         out.put_i64(pos.packed());
                     }
+                }
+                EntityData::Direction(face) => {
+                    out.put_varint(12);
+                    out.put_varint(i32::from(super::block::direction_id(face)));
                 }
                 EntityData::OptionalBlockState(state) => {
                     out.put_varint(15);
@@ -1988,6 +2001,7 @@ mod tests {
                     game_mode: GameMode::Survival,
                     previous_game_mode: Some(GameMode::Creative),
                     is_flat: true,
+                    last_death: None,
                     portal_cooldown: 0,
                     sea_level: 63,
                 },

@@ -92,6 +92,10 @@ impl Game {
                 entity.id = id;
                 self.entities.add_cloud(entity)
             }
+            StoredEntity::Frame(mut entity) => {
+                entity.id = id;
+                self.entities.add_frame(entity)
+            }
             StoredEntity::Crystal(mut entity) => {
                 entity.id = id;
                 self.entities.add_crystal(entity)

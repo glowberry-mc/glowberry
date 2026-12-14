@@ -21,6 +21,7 @@ pub enum StationKind {
     Stonecutter,
     Smithing,
     Loom,
+    Cartography,
 }
 
 impl StationKind {
@@ -34,6 +35,7 @@ impl StationKind {
             "minecraft:grindstone" => Self::Grindstone,
             "minecraft:stonecutter" => Self::Stonecutter,
             "minecraft:smithing_table" => Self::Smithing,
+            "minecraft:cartography_table" => Self::Cartography,
             "minecraft:loom" => Self::Loom,
             _ => return None,
         })
@@ -47,6 +49,7 @@ impl StationKind {
             Self::Grindstone => ("minecraft:grindstone", "container.grindstone_title"),
             Self::Stonecutter => ("minecraft:stonecutter", "container.stonecutter"),
             Self::Smithing => ("minecraft:smithing", "container.upgrade"),
+            Self::Cartography => ("minecraft:cartography_table", "container.cartography_table"),
             Self::Loom => ("minecraft:loom", "container.loom"),
         }
     }
@@ -54,7 +57,7 @@ impl StationKind {
     fn inputs(self) -> usize {
         match self {
             Self::Stonecutter | Self::Beacon => 1,
-            Self::Enchanting | Self::Anvil | Self::Grindstone => 2,
+            Self::Enchanting | Self::Anvil | Self::Grindstone | Self::Cartography => 2,
             Self::Smithing | Self::Loom => 3,
         }
     }
@@ -112,12 +115,29 @@ impl Workstation {
         }
     }
 
+    pub(super) fn refresh_map(&mut self, maps: Option<&mut crate::world::Maps>) {
+        if self.kind != StationKind::Cartography {
+            return;
+        }
+        let Some(maps) = maps else { return };
+        if self.result.stack.is_empty() {
+            self.result.stack =
+                crate::crafting::maps::cartography(maps, &self.inputs[0], &self.inputs[1])
+                    .unwrap_or_default();
+        } else if self.inputs[1].item().name() == "minecraft:glass_pane"
+            && let Some(id) = crate::crafting::maps::id(&self.inputs[0])
+        {
+            maps.can_lock(id);
+        }
+    }
+
     fn recompute(&mut self, creative: bool) {
         let [first, second, _] = &self.inputs;
         match self.kind {
             StationKind::Anvil => {
                 self.result = repair::anvil(first, second, self.rename.as_deref(), creative)
             }
+            StationKind::Cartography => self.result.stack = ItemStack::EMPTY,
             StationKind::Grindstone => self.result.stack = repair::grind(first, second),
             StationKind::Smithing => {
                 self.result.stack = smithing::smith(&self.inputs).unwrap_or_default()
@@ -298,6 +318,7 @@ impl MenuSlots for ReadView<'_> {
 }
 
 pub(super) struct View<'a> {
+    pub maps: Option<&'a mut crate::world::Maps>,
     pub station: &'a mut Workstation,
     pub inventory: &'a mut Inventory,
 }
@@ -359,6 +380,16 @@ impl MenuSlots for View<'_> {
             StationKind::Enchanting => slot != 1 || lapis(stack),
             StationKind::Anvil | StationKind::Stonecutter => true,
             StationKind::Smithing => recipes::smithing_accepts(slot, stack.item()),
+            StationKind::Cartography => {
+                if slot == 0 {
+                    crate::crafting::maps::id(stack).is_some()
+                } else {
+                    matches!(
+                        stack.item().name(),
+                        "minecraft:paper" | "minecraft:map" | "minecraft:glass_pane"
+                    )
+                }
+            }
             StationKind::Loom => loom::accepts(slot, stack),
             StationKind::Grindstone => {
                 !crate::enchantments::list(stack, repair::book(stack)).is_empty()
@@ -442,12 +473,26 @@ impl MenuSlots for View<'_> {
     fn on_slot_changed(&mut self, slot: usize) {
         if slot < self.station.kind.inputs() {
             self.station.recompute(self.inventory.creative());
+            self.station.refresh_map(self.maps.as_deref_mut());
         }
     }
 
     fn result_quick_move_target(&self) -> Option<std::ops::Range<usize>> {
         let start = self.station.kind.player_start();
         (self.station.kind != StationKind::Enchanting).then_some(start..start + 36)
+    }
+
+    fn finish_result(
+        &mut self,
+        stack: ItemStack,
+        mode: crate::inventory::TakeMode,
+    ) -> Option<ItemStack> {
+        if self.station.kind != StationKind::Cartography {
+            return Some(stack);
+        }
+        crate::crafting::maps::finish(self.maps.as_deref_mut(), stack, mode, || {
+            (9..45).any(|i| self.inventory.slot(i).is_empty())
+        })
     }
 
     fn on_take_result(&mut self) {
@@ -479,6 +524,11 @@ impl MenuSlots for View<'_> {
             }
             StationKind::Stonecutter => {
                 return station.craft(1, "minecraft:ui.stonecutter.take_result");
+            }
+            StationKind::Cartography => {
+                station.craft(2, "minecraft:ui.cartography_table.take_result");
+                station.refresh_map(self.maps.as_deref_mut());
+                return;
             }
             StationKind::Loom => return station.craft(2, "minecraft:ui.loom.take_result"),
             StationKind::Smithing => {

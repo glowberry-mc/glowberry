@@ -41,6 +41,8 @@ struct State {
     light_emission: u8,
     light_block: u8,
     skylight_down: bool,
+    map_colour: u8,
+    sturdy_top: bool,
     air: bool,
     can_occlude: bool,
     blocks_motion: bool,
@@ -224,6 +226,7 @@ pub fn generate(
     let mut spawn_space = vec![0_u64; data.states.len().div_ceil(64)];
     let mut spawn_column_blocked = spawn_space.clone();
     let mut spawn_ground = spawn_space.clone();
+    let mut colours = Vec::with_capacity(data.states.len());
     let mut suffocating = spawn_space.clone();
     for (id, state) in data.states.into_iter().enumerate() {
         assert_eq!(usize::from(state.id), id);
@@ -232,6 +235,8 @@ pub fn generate(
         spawn_space[id / 64] |= u64::from(state.spawn_space) << (id % 64);
         spawn_column_blocked[id / 64] |= u64::from(state.spawn_column_blocked) << (id % 64);
         spawn_ground[id / 64] |= u64::from(state.spawn_ground) << (id % 64);
+        assert!(state.map_colour < 64);
+        colours.push(state.map_colour | u8::from(state.sturdy_top) << 6);
         suffocating[id / 64] |= u64::from(state.suffocating) << (id % 64);
         let flags = [
             (state.air, "AIR"),
@@ -280,6 +285,7 @@ pub fn generate(
         ).unwrap();
     }
     out.push_str("];\n");
+    writeln!(out, "static MAP_COLOURS: &[u8] = &{colours:?};").unwrap();
     writeln!(out, "static SUFFOCATING: &[u64] = &{suffocating:?};").unwrap();
     writeln!(out, "static SPAWN_SPACE: &[u64] = &{spawn_space:?};").unwrap();
     writeln!(out, "static SPAWN_GROUND: &[u64] = &{spawn_ground:?};").unwrap();

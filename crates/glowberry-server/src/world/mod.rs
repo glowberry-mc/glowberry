@@ -1765,46 +1765,6 @@ impl World {
         self.chunks.get_mut(&at)?.block_entity_mut(local)
     }
 
-    /// Fills a container from its loot table, if it still has one to roll.
-    /// `luck` is that of the player opening it; a machine has none.
-    pub fn roll_container_loot(&mut self, pos: BlockPos, luck: f32) {
-        let Some(storage) = self
-            .block_entity(pos)
-            .and_then(|entity| entity.as_storage())
-        else {
-            return;
-        };
-        if storage
-            .extra
-            .as_deref()
-            .and_then(|nbt| nbt.str("LootTable"))
-            .is_none()
-        {
-            return;
-        }
-        let mut rng = self.rng.clone();
-        let rolled = storage.roll_loot(
-            &crate::loot::Breaking {
-                state: self.block(pos),
-                pos,
-                tool: &glowberry_protocol::item::ItemStack::EMPTY,
-                breaker: true,
-                luck,
-                explosion_radius: None,
-                block_at: &|at| self.block(at),
-            },
-            &mut rng,
-        );
-        self.rng = rng;
-        if let Some(items) = rolled
-            && let Some(storage) = self
-                .block_entity_mut(pos)
-                .and_then(|entity| entity.as_storage_mut())
-        {
-            storage.store_rolled_loot(items);
-        }
-    }
-
     pub fn set_block_entity(&mut self, pos: BlockPos, mut data: BlockEntityData) {
         let Some(local) = crate::block_entity::LocalPos::from_block(pos) else {
             return;
@@ -2178,6 +2138,7 @@ impl World {
 
     /// Saves `level.dat` and the files beside it as they stand now.
     pub fn save_level_files(&mut self) {
+        self.maps().save();
         self.save_level();
         if self.state().save_sequences && std::mem::take(&mut self.state_mut().sequences_changed) {
             self.save_file(LevelFile::Sequences(self.state().sequences.clone()));

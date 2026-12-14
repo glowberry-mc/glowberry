@@ -231,6 +231,11 @@ impl Game {
             self.boost(index, packet.hand, slot);
             return;
         }
+        if bow.item().name() == "minecraft:map" {
+            self.acknowledge(index, packet.sequence);
+            self.start_map(index, slot);
+            return;
+        }
         if bow.item().name() == "minecraft:written_book" {
             self.acknowledge(index, packet.sequence);
             self.open_book(index, slot, packet.hand);

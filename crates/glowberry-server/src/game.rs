@@ -82,7 +82,9 @@ mod fire_tests;
 mod fireballs;
 mod fishing;
 mod food;
+mod frames;
 mod furnaces;
+mod maps;
 // The ABI callbacks have no native loader on WASI.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod guest;
@@ -321,7 +323,7 @@ struct Player {
     open_container: Option<OpenContainer>,
     /// Next container id to assign (cycles 1..=100, as vanilla does).
     next_container_id: i32,
-    sent_maps: [i32; 2],
+    waiting_chest: Option<BlockPos>,
     /// The player's file as last read or saved, with everything Glowberry
     /// doesn't model. `None` if their file couldn't be read: it is left
     /// alone until someone repairs it.
@@ -372,30 +374,6 @@ struct Player {
 }
 
 impl Player {
-    /// The client keeps decorations by map id. A newly held map may have
-    /// to wait for its header to come back from disk after a restart.
-    fn send_map_markers(&mut self, world: &mut World) {
-        use glowberry_protocol::item::{Component, ComponentValue};
-        let hands = [self.inventory.main_hand(), self.inventory.off_hand()];
-        for (last, stack) in self.sent_maps.iter_mut().zip(hands) {
-            let Some(id) = crate::crafting::maps::id(stack) else {
-                *last = -1;
-                continue;
-            };
-            if *last == id {
-                continue;
-            }
-            if let Some(Some(Component::Other(ComponentValue::Nbt(tag)))) =
-                crate::enchantments::component(stack, "minecraft:map_decorations")
-                && let Some(markers) = tag.as_compound()
-                && let Some(packet) = world.maps().decorations(id, markers)
-            {
-                self.out.send(encode(&packet));
-                *last = id;
-            }
-        }
-    }
-
     fn send<P: Clientbound>(&self, packet: &P) {
         self.out.send(encode(packet));
     }
@@ -719,6 +697,7 @@ impl Game {
             game_mode: player.game_mode,
             previous_game_mode: player.previous_game_mode,
             is_flat: self.world.is_flat(),
+            last_death: player.death_location(),
             portal_cooldown: player.portal_cooldown as i32,
             sea_level: self.world.sea_level(),
         }
@@ -996,7 +975,7 @@ impl Game {
             ack: None,
             open_container: None,
             next_container_id: 0,
-            sent_maps: [-1; 2],
+            waiting_chest: None,
         };
 
         let config = &self.shared.config;
@@ -2027,6 +2006,12 @@ impl Game {
             (index, false)
         };
 
+        if can_use && !handled && self.use_navigation(index, pos, packet.hand) {
+            return;
+        }
+        if can_use && !handled && self.place_frame(index, pos, hit.face, packet.hand) {
+            return;
+        }
         if can_use && !handled && self.place_cart(index, pos, packet.hand) {
             return;
         }
@@ -2357,6 +2342,7 @@ impl Game {
             self.enter(dimension);
             self.finish_dimension_tick();
         }
+        self.finish_maps();
         self.run_travels();
         if self.guest.is_some() {
             self.guest_tick_end();
@@ -2388,6 +2374,20 @@ impl Game {
     fn tick_dimension(&mut self) {
         self.install_entities();
         self.finish_map_trades();
+        for (pos, storage) in self.world.finish_map_chests() {
+            for stack in storage.into_items() {
+                self.spawn_block_drop(pos, stack);
+            }
+        }
+        for i in 0..self.players.len() {
+            if let Some(pos) = self.players[i].waiting_chest.take()
+                && self.players[i].actor().can_reach(pos)
+                && self.players[i].open_container.is_none()
+                && !self.players[i].vitals.is_dead()
+            {
+                self.open_storage(i, pos, self.world.block(pos));
+            }
+        }
         if self.dimension() == Dimension::Overworld {
             self.skip_night();
             let step = self.world.step_time_and_weather();
@@ -2473,7 +2473,7 @@ impl Game {
             if let Some(sequence) = player.ack.take() {
                 player.send(&BlockChangedAck(sequence));
             }
-            player.send_map_markers(world);
+            player.tick_navigation(world);
             let Player {
                 inventory,
                 open_container,
@@ -2521,7 +2521,8 @@ impl Game {
                 .iter()
                 .map(|player| player.view)
                 .chain(pearls)
-                .chain(maps);
+                .chain(maps)
+                .chain(self.world.chest_views());
             // Keep outstanding fountain requests through player view changes.
             let exit = hold_exit.then_some(View {
                 center: ChunkPos { x: 0, z: 0 },

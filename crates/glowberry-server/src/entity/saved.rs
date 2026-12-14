@@ -125,6 +125,7 @@ pub enum StoredEntity {
     Fireball(Fireball),
     Cloud(Cloud),
     Crystal(Crystal),
+    Frame(super::frame::Frame),
     Eye(Eye),
     Mob(Mob),
     Tree(Box<EntityTree>),
@@ -144,6 +145,7 @@ impl StoredEntity {
             Self::Boat(boat) => boat.uuid,
             Self::Fireball(entity) => entity.uuid,
             Self::Cloud(entity) => entity.uuid,
+            Self::Frame(entity) => entity.uuid,
             Self::Crystal(entity) => entity.uuid,
             Self::Eye(entity) => entity.uuid,
             Self::Tree(tree) => return tree.entity.uuid(),
@@ -195,6 +197,9 @@ impl StoredEntity {
                 Some(Self::Fireball(read_fireball(nbt, base, name)))
             }
             cloud::NAME => read_cloud(nbt, base).map(Self::Cloud),
+            "minecraft:item_frame" | "minecraft:glow_item_frame" => {
+                read_frame(nbt, base).map(Self::Frame)
+            }
             crystal::NAME => read_crystal(nbt, base).map(Self::Crystal),
             eye::NAME => read_eye(nbt, base).map(Self::Eye),
             name if let Some(kind) = Kind::parse(name) => {
@@ -222,6 +227,7 @@ impl StoredEntity {
             Self::Boat(boat) => Ok(write_boat(boat)),
             Self::Fireball(entity) => Ok(write_fireball(entity)),
             Self::Cloud(entity) => Ok(write_cloud(entity)),
+            Self::Frame(entity) => Ok(write_frame(entity)),
             Self::Crystal(entity) => Ok(write_crystal(entity)),
             Self::Eye(entity) => Ok(write_eye(entity)),
             Self::Mob(mob) => Ok(write_mob(mob)),
@@ -842,6 +848,70 @@ fn write_tnt(entity: PrimedTnt) -> Compound {
     );
     nbt.remove("Health");
     nbt.insert("fuse", entity.fuse);
+    nbt
+}
+
+fn read_frame(nbt: &Compound, base: Base) -> Option<super::frame::Frame> {
+    use glowberry_protocol::packets::block::{BlockPos, DIRECTIONS_3D};
+    let &[x, y, z] = nbt.int_array("block_pos")? else {
+        return None;
+    };
+    Some(super::frame::Frame {
+        id: 0,
+        uuid: base.uuid,
+        anchor: BlockPos::new(x, y, z),
+        face: *DIRECTIONS_3D.get(nbt.byte("Facing")? as usize)?,
+        glow: nbt.str("id")? == "minecraft:glow_item_frame",
+        item: nbt
+            .compound("Item")
+            .map(ItemStack::from_nbt)
+            .transpose()
+            .ok()?
+            .unwrap_or_default(),
+        turn: nbt.byte("ItemRotation").unwrap_or_default() as u8 & 7,
+        chance: nbt.float("ItemDropChance").unwrap_or(1.),
+        fixed: nbt.bool("Fixed").unwrap_or(false),
+        invisible: nbt.bool("Invisible").unwrap_or(false),
+        removed: false,
+        saved: SavedFields::read(
+            nbt,
+            &[
+                "block_pos",
+                "Facing",
+                "Item",
+                "ItemRotation",
+                "ItemDropChance",
+                "Fixed",
+                "Invisible",
+            ],
+            None,
+        ),
+    })
+}
+
+fn write_frame(frame: super::frame::Frame) -> Compound {
+    let mut nbt = Base {
+        uuid: frame.uuid,
+        pos: frame.position(),
+        velocity: [0.; 3],
+        rotation: frame.rotation(),
+        on_ground: false,
+    }
+    .write(frame.name(), frame.saved);
+    nbt.remove("Health");
+    let pos = frame.anchor;
+    nbt.insert("block_pos", Tag::int_array([pos.x, pos.y, pos.z]));
+    nbt.insert(
+        "Facing",
+        glowberry_protocol::packets::block::direction_id(frame.face) as i8,
+    );
+    nbt.insert("Fixed", frame.fixed);
+    nbt.insert("Invisible", frame.invisible);
+    if let Some(item) = frame.item.to_nbt(|_| {}) {
+        nbt.insert("Item", item);
+        nbt.insert("ItemRotation", frame.turn as i8);
+        nbt.insert("ItemDropChance", frame.chance);
+    }
     nbt
 }
 
@@ -1715,6 +1785,7 @@ mod tests {
                         | StoredEntity::Fireball(_)
                         | StoredEntity::Cloud(_)
                         | StoredEntity::Crystal(_)
+                        | StoredEntity::Frame(_)
                         | StoredEntity::Eye(_)
                         | StoredEntity::Cart(_)
                         | StoredEntity::Boat(_)

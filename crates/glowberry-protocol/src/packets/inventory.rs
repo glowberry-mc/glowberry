@@ -167,38 +167,64 @@ impl Clientbound for OpenScreen<'_> {
     }
 }
 
-/// A map update with decorations and no changed pixels.
-pub struct MapItemData {
+/// A map update can replace the decorations, a rectangle of pixels, or both.
+pub struct MapItemData<'a> {
     pub id: i32,
     pub scale: i8,
-    pub decorations: Vec<MapDecoration>,
+    pub locked: bool,
+    pub decorations: Option<&'a [MapDecoration]>,
+    pub patch: Option<MapPatch<'a>>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+pub struct MapPatch<'a> {
+    pub pixels: &'a [u8; 128 * 128],
+    pub min: [u8; 2],
+    pub max: [u8; 2],
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct MapDecoration {
     pub kind: i32,
     pub x: i8,
     pub z: i8,
     pub rotation: i8,
+    pub label: Option<glowberry_nbt::Tag>,
 }
 
-impl Clientbound for MapItemData {
+impl Clientbound for MapItemData<'_> {
     const ID: i32 = clientbound::MAP_ITEM_DATA;
 
     fn write(&self, out: &mut BytesMut) {
         out.put_varint(self.id);
         out.put_i8(self.scale);
-        out.put_bool(false); // Unlocked
-        out.put_bool(true);
-        out.put_varint(self.decorations.len() as i32);
-        for marker in &self.decorations {
-            out.put_varint(marker.kind);
-            out.put_i8(marker.x);
-            out.put_i8(marker.z);
-            out.put_i8(marker.rotation);
-            out.put_bool(false); // No label
+        out.put_bool(self.locked);
+        out.put_bool(self.decorations.is_some());
+        if let Some(markers) = self.decorations {
+            out.put_varint(markers.len() as i32);
+            for marker in markers {
+                out.put_varint(marker.kind);
+                out.put_i8(marker.x);
+                out.put_i8(marker.z);
+                out.put_i8(marker.rotation);
+                out.put_bool(marker.label.is_some());
+                if let Some(label) = &marker.label {
+                    label.write_network(out);
+                }
+            }
         }
-        out.put_u8(0); // No colour patch
+        let Some(patch) = &self.patch else {
+            out.put_u8(0);
+            return;
+        };
+        let [x, z] = patch.min;
+        let width = patch.max[0] - x + 1;
+        let height = patch.max[1] - z + 1;
+        out.extend_from_slice(&[width, height, x, z]);
+        out.put_varint(i32::from(width) * i32::from(height));
+        for row in z..=patch.max[1] {
+            let start = usize::from(row) * 128 + usize::from(x);
+            out.extend_from_slice(&patch.pixels[start..start + usize::from(width)]);
+        }
     }
 }
 

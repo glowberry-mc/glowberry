@@ -57,12 +57,12 @@ impl File {
 /// Non-networked tags are absent from the fact tables. Flatten them in the
 /// order they appear, sharing both the source reads and the resulting spans.
 #[derive(Default)]
-struct OrderedTags {
+pub(super) struct OrderedTags {
     entries: HashMap<(&'static str, String), Vec<String>>,
 }
 
 impl OrderedTags {
-    fn entries(
+    pub(super) fn entries(
         &mut self,
         source: &dyn Source,
         registry: &'static str,

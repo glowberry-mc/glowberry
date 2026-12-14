@@ -222,6 +222,7 @@ impl Game {
             FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => self.tick_fireball(slot),
             CLOUDS => self.tick_cloud(slot),
             BOBBERS => self.tick_bobber(slot),
+            crate::entity::FRAMES => self.tick_frame(slot),
             crate::entity::CRYSTALS => self.tick_crystal(slot),
             EYES => self.tick_eye(slot),
             _ => self.tick_mob(slot, shade),
@@ -849,6 +850,9 @@ impl Game {
             } else {
                 self.interact_cart(index, slot, hand);
             }
+            return;
+        }
+        if self.use_frame(index, id, hand) {
             return;
         }
         if self.use_knot(index, id, false) {

@@ -318,12 +318,20 @@ impl StorageBlockEntity {
         &self,
         context: &crate::loot::Breaking<'_>,
         rng: &mut crate::rng::Rng,
+        maps: &mut crate::loot::ChestMaps,
     ) -> Option<[ItemStack; STORAGE_SLOTS]> {
         let extra = self.extra.as_deref()?;
         let table = extra.str("LootTable")?;
         let seed = extra.long("LootTableSeed").unwrap_or_default();
         let mut items = std::array::from_fn(|i| self.items.get(i).cloned().unwrap_or_default());
-        crate::loot::fill_container(table, seed, context, rng, &mut items[..self.kind.slots()]);
+        crate::loot::fill_container(
+            table,
+            seed,
+            context,
+            rng,
+            &mut items[..self.kind.slots()],
+            maps,
+        );
         Some(items)
     }
 
@@ -406,18 +414,6 @@ impl StorageBlockEntity {
         (0..self.items.len())
             .map(move |i| std::mem::take(&mut self.items[i]))
             .filter(|stack| !stack.is_empty())
-    }
-
-    /// Takes every non-empty stack out of the container, for dropping when broken.
-    pub fn take_all(&mut self) -> Vec<ItemStack> {
-        let mut out = Vec::new();
-        for slot in self.items.iter_mut() {
-            let stack = std::mem::take(slot);
-            if !stack.is_empty() {
-                out.push(stack);
-            }
-        }
-        out
     }
 }
 
@@ -1114,7 +1110,9 @@ mod tests {
             block_at: &|_| glowberry_data::block::AIR,
         };
         let mut fallback = crate::rng::Rng::seeded(1);
-        let rolled = storage.roll_loot(&context, &mut fallback).unwrap();
+        let rolled = storage
+            .roll_loot(&context, &mut fallback, &mut Default::default())
+            .unwrap();
         storage.store_rolled_loot(rolled);
 
         // From feature-probe loot, using the seed found in the first dungeon.
@@ -1160,7 +1158,11 @@ mod tests {
             storage.extra.as_deref().unwrap().str("CustomName"),
             Some("Dungeon")
         );
-        assert!(storage.roll_loot(&context, &mut fallback).is_none());
+        assert!(
+            storage
+                .roll_loot(&context, &mut fallback, &mut Default::default())
+                .is_none()
+        );
     }
 
     #[test]

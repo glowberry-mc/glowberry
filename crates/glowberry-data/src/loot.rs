@@ -13,7 +13,7 @@ use crate::{
     bake::{content, loot::LootRoot},
 };
 
-fn loot() -> View<LootRoot> {
+pub(crate) fn loot() -> View<LootRoot> {
     static LOOT: OnceLock<View<LootRoot>> = OnceLock::new();
     *LOOT.get_or_init(|| {
         let root = content();
@@ -214,6 +214,9 @@ pub struct LootFunction {
 
 #[derive(Debug)]
 pub enum LootFunctionKind {
+    ExplorationMap(crate::villagers::MapTarget),
+    MapName(&'static str),
+    DiscardUnlocated,
     SetDamage {
         fraction: LootNumber,
         add: bool,
