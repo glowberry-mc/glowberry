@@ -214,6 +214,7 @@ impl Game {
             FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => self.tick_fireball(slot),
             CLOUDS => self.tick_cloud(slot),
             BOBBERS => self.tick_bobber(slot),
+            crate::entity::CRYSTALS => self.tick_crystal(slot),
             EYES => self.tick_eye(slot),
             _ => self.tick_mob(slot, shade),
         }

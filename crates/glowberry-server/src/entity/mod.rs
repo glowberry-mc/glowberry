@@ -10,6 +10,7 @@ pub mod arrow;
 pub mod bobber;
 pub mod cart;
 pub mod cloud;
+pub mod crystal;
 pub mod eye;
 pub mod falling_block;
 pub mod fireball;
@@ -35,6 +36,7 @@ use arrow::Arrow;
 use bobber::Bobber;
 use cart::Cart;
 use cloud::Cloud;
+use crystal::Crystal;
 use eye::Eye;
 use falling_block::FallingBlock;
 use fireball::Fireball;
@@ -99,7 +101,8 @@ pub const WIND_CHARGES: usize = 15;
 pub const BOBBERS: usize = 16;
 pub const CLOUDS: usize = 17;
 pub const CARTS: usize = CLOUDS + 1;
-const FIRST_MOB: usize = CARTS + 1;
+pub const CRYSTALS: usize = CARTS + 1;
+const FIRST_MOB: usize = CRYSTALS + 1;
 
 struct Pool<T> {
     entries: Vec<Option<T>>,
@@ -154,6 +157,7 @@ pub struct Entities {
     clouds: Pool<Cloud>,
     carts: Pool<Cart>,
     eyes: Pool<Eye>,
+    crystals: Pool<Crystal>,
     mobs: Vec<Pool<Mob>>,
     pub links: riding::Links,
     order: Vec<Slot>,
@@ -278,6 +282,16 @@ impl Entities {
         self.insert(slot, id, pos)
     }
 
+    pub fn crystal(&self, slot: Slot) -> &Crystal {
+        debug_assert_eq!(slot.pool(), CRYSTALS);
+        self.crystals.get(slot)
+    }
+
+    pub fn crystal_mut(&mut self, slot: Slot) -> &mut Crystal {
+        debug_assert_eq!(slot.pool(), CRYSTALS);
+        self.crystals.get_mut(slot)
+    }
+
     pub fn eye(&self, slot: Slot) -> &Eye {
         debug_assert_eq!(slot.pool(), EYES);
         self.eyes.get(slot)
@@ -390,6 +404,12 @@ impl Entities {
         self.insert(slot, id, pos)
     }
 
+    pub fn add_crystal(&mut self, entity: Crystal) -> Slot {
+        let (id, pos) = (entity.id, entity.pos);
+        let slot = self.crystals.add(CRYSTALS, entity);
+        self.insert(slot, id, pos)
+    }
+
     pub fn add_eye(&mut self, entity: Eye) -> Slot {
         let (id, pos) = (entity.id, entity.pos);
         let slot = self.eyes.add(EYES, entity);
@@ -496,6 +516,10 @@ impl Entities {
                 let eye = self.eye(slot);
                 (!eye.expired()).then(|| StoredEntity::Eye(eye.clone()))
             }
+            CRYSTALS => {
+                let crystal = self.crystal(slot);
+                (!crystal.removed).then(|| StoredEntity::Crystal(crystal.clone()))
+            }
             _ => self.snapshot_mob(slot),
         }
     }
@@ -507,6 +531,7 @@ impl Entities {
             ARROWS => self.arrow(slot).on_ground,
             FALLING_BLOCKS => self.falling_block(slot).on_ground,
             TNT => self.tnt(slot).on_ground,
+            CRYSTALS => self.crystal(slot).on_ground,
             CARTS => self.cart(slot).on_ground,
             CLOUDS => false,
             BOBBERS => self.bobber(slot).grounded(),
@@ -545,6 +570,10 @@ impl Entities {
             FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
                 let entity = self.fireball(slot);
                 (!entity.removed).then(|| entity.hitbox())
+            }
+            CRYSTALS => {
+                let crystal = self.crystal(slot);
+                (!crystal.removed).then(|| cube(crystal.pos, 1.0))
             }
             EYES => None,
             CARTS => {
@@ -619,6 +648,10 @@ impl Entities {
                 let b = self.bobber(slot);
                 (b.id, b.uuid, b.pos)
             }
+            CRYSTALS => {
+                let crystal = self.crystal(slot);
+                (crystal.id, crystal.uuid, crystal.pos)
+            }
             EYES => {
                 let eye = self.eye(slot);
                 (eye.id, eye.uuid, eye.pos)
@@ -645,6 +678,7 @@ impl Entities {
             CARTS => (self.cart(slot).kind.name(), &self.cart(slot).saved.extra),
             CLOUDS => return (cloud::NAME, None),
             BOBBERS => return (bobber::NAME, None),
+            CRYSTALS => (crystal::NAME, &self.crystal(slot).saved.extra),
             EYES => (eye::NAME, &self.eye(slot).saved.extra),
             _ => {
                 let mob = self.mob(slot);
@@ -665,6 +699,7 @@ impl Entities {
             CARTS => self.cart(slot).removed,
             CLOUDS => self.cloud(slot).removed,
             BOBBERS => self.bobber(slot).removed,
+            CRYSTALS => self.crystal(slot).removed,
             EYES => self.eye(slot).expired(),
             _ => self.mob(slot).death_ticks >= 20,
         }
@@ -715,6 +750,7 @@ impl Entities {
                 CARTS => self.carts.remove(slot),
                 CLOUDS => self.clouds.remove(slot),
                 BOBBERS => self.bobbers.remove(slot),
+                CRYSTALS => self.crystals.remove(slot),
                 EYES => self.eyes.remove(slot),
                 pool => self.mobs[pool - FIRST_MOB].remove(slot),
             }
@@ -769,7 +805,7 @@ impl Entities {
                 CARTS => &mut self.cart_mut(slot).pos,
                 CLOUDS => &mut self.cloud_mut(slot).pos,
                 BOBBERS => &mut self.bobber_mut(slot).pos,
-                EYES => continue,
+                EYES | CRYSTALS => continue,
                 _ => &mut self.mob_mut(slot).pos,
             };
             let before = *pos;

@@ -1,6 +1,10 @@
 import com.mojang.authlib.GameProfile;
 import io.netty.buffer.ByteBufUtil;
 import java.io.PrintWriter;
+import java.nio.file.Files;
+import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
+import net.minecraft.server.level.ServerEntity;
+import net.minecraft.world.entity.UpdateInterval;
 import java.util.UUID;
 import net.minecraft.core.Direction;
 import net.minecraft.network.Connection;
@@ -35,6 +39,8 @@ import net.minecraft.util.ProblemReporter;
 import net.minecraft.util.random.WeightedList;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
+import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.Explosion;
 import net.minecraft.world.level.Level;
@@ -57,6 +63,11 @@ public final class ExplosionProbe {
             var initialise = GameTestServer.class.getDeclaredMethod("initServer");
             initialise.setAccessible(true);
             initialise.invoke(server);
+            if (args.length > 0 && args[0].equals("end")) {
+                end(server.getLevel(Level.END), args.length > 1 ? args[1] : "active");
+                server.close();
+                System.exit(0);
+            }
             var world = server.overworld();
             if (args.length > 0 && args[0].equals("wind")) {
                 wind(world);
@@ -91,6 +102,78 @@ public final class ExplosionProbe {
         System.exit(0);
     }
 
+
+    private static void end(ServerLevel level, String layout) throws Exception {
+        loadEntities(level);
+        var profile = new GameProfile(UUID.randomUUID(), "End");
+        var player = new ServerPlayer(level.getServer(), level, profile, ClientInformation.createDefault());
+        var blasts = new java.util.ArrayList<ClientboundExplodePacket>();
+        player.connection = new ServerGamePacketListenerImpl(level.getServer(), new Connection(PacketFlow.SERVERBOUND),
+            player, CommonListenerCookie.createInitial(profile, false)) {
+            @Override public void send(Packet<?> packet) {
+                if (packet instanceof ClientboundExplodePacket blast) blasts.add(blast);
+            }
+        };
+        player.setPos(8.5, 100, 8.5);
+        level.addNewPlayer(player);
+        var origin = new BlockPos(0, 80, 0);
+        for (var pos : BlockPos.betweenClosed(origin.offset(-4, -2, -4), origin.offset(4, 0, 4))) {
+            level.setBlockAndUpdate(pos, Blocks.END_STONE.defaultBlockState());
+        }
+        if (layout.equals("active")) {
+            var registry = level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.FEATURE);
+            var feature = registry.getValue(net.minecraft.resources.Identifier.parse("end_podium_active"));
+            feature.place(level, level.getChunkSource().getGenerator(), level.getRandom(), origin);
+        }
+        System.out.println("seed " + level.getSeed());
+        if (layout.equals("torch")) level.setBlockAndUpdate(origin.above(), Blocks.TORCH.defaultBlockState());
+        var fight = level.getDragonFight();
+        fight.skipArenaLoadedCheck();
+        for (int i = 0; i < 40; i++) fight.tick();
+        System.out.println("previous " + fight.hasPreviouslyKilledDragon() + " dragon " + fight.dragonUUID());
+        for (var entity : level.getAllEntities()) {
+            if (entity instanceof net.minecraft.world.entity.boss.enderdragon.EnderDragon dragon) {
+                fight.setDragonKilled(dragon);
+                break;
+            }
+        }
+        for (int y = 1; y < 128; y++) {
+            if (level.getBlockState(new BlockPos(2, y, 0)).is(Blocks.END_PORTAL)) System.out.println("exit " + y);
+        }
+        var crystal = new EndCrystal(level, 8.5, 96, 8.5);
+        crystal.setYRot(279.75f);
+        var type = crystal.getType();
+        System.out.println("tracking " + type.clientTrackingRange() + " " + crystal.getBoundingBox());
+        var tracker = new ServerEntity(level, crystal, UpdateInterval.periodic(type.updateInterval()), type.trackDeltas(), null);
+        var buf = new RegistryFriendlyByteBuf(Unpooled.buffer(), level.registryAccess());
+        ClientboundAddEntityPacket.STREAM_CODEC.encode(buf, (ClientboundAddEntityPacket)crystal.getAddEntityPacket(tracker));
+        Files.write(Path.of("spawn.bin"), ByteBufUtil.getBytes(buf));
+        Files.writeString(Path.of("entity-id.txt"), Integer.toString(crystal.getId()));
+        buf.clear();
+        crystal.setShowBottom(false);
+        crystal.setBeamTarget(new BlockPos(-42, 99, 7));
+        var data = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess());
+        crystal.saveWithoutId(data);
+        var nbt = data.buildResult();
+        nbt.putString("id", "minecraft:end_crystal");
+        net.minecraft.nbt.NbtIo.writeCompressed(nbt, Path.of("crystal.dat"));
+        var values = crystal.getEntityData().getNonDefaultValues();
+        ClientboundSetEntityDataPacket.STREAM_CODEC.encode(buf, new ClientboundSetEntityDataPacket(crystal.getId(), values));
+        Files.write(Path.of("metadata.bin"), ByteBufUtil.getBytes(buf));
+        buf.release();
+        level.setBlockAndUpdate(crystal.blockPosition().below(), Blocks.BEDROCK.defaultBlockState());
+        level.addFreshEntity(crystal);
+        var other = new EndCrystal(level, 9.5, 96, 8.5);
+        level.addFreshEntity(other);
+        crystal.tick();
+        boolean fire = level.getBlockState(crystal.blockPosition()).is(Blocks.FIRE);
+        crystal.hurtServer(level, level.damageSources().playerAttack(player), 1);
+        try (var out = new PrintWriter("hit.txt")) {
+            out.println(fire + " " + crystal.isRemoved() + " " + other.isRemoved());
+            for (var blast : blasts) out.println(blast.center() + " " + blast.radius());
+        }
+        level.removePlayerImmediately(player, net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
+    }
 
     private static void invalidSpawn(PrintWriter out, ServerLevel world, Block kind, int y, int level, boolean column) {
         var site = new BlockPos(8, y, 8);
@@ -230,7 +313,7 @@ public final class ExplosionProbe {
         System.out.println("creeper metadata " + ByteBufUtil.hexDump(buffer));
         buffer.release();
     }
-    static void wind(ServerLevel world) throws Exception {
+    private static void loadEntities(ServerLevel world) throws Exception {
         world.setChunkForced(0, 0, true);
         var tasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
         tasks.setAccessible(true);
@@ -247,6 +330,10 @@ public final class ExplosionProbe {
             world.tick(() -> true);
             if (System.nanoTime() >= deadline) throw new IllegalStateException("Chunk never started ticking");
         }
+    }
+
+    static void wind(ServerLevel world) throws Exception {
+        loadEntities(world);
         try (var out = new PrintWriter("wind.txt")) {
             var profile = new GameProfile(UUID.randomUUID(), "Wind");
             var player = new ServerPlayer(world.getServer(), world, profile, ClientInformation.createDefault());
