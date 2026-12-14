@@ -2,7 +2,8 @@
 //! drops and tool wear, damage, hunger, death and respawning.
 
 use glowberry_data::{
-    BlockState, MiningModifiers, destroy_progress_with_attributes, property::Direction, tags,
+    BlockState, DeathMessage, EntityTypeId, MiningModifiers, destroy_progress_with_attributes,
+    property::Direction, tags,
 };
 use glowberry_data::{enchantments::ValueKind, tags::damage_type as damage_tags};
 use glowberry_mod_api as native;
@@ -1277,8 +1278,9 @@ impl Game {
         let mob_source = attack
             .cause
             .and_then(|(id, _)| self.entities.by_id(id))
-            .is_some_and(|slot| slot.is_mob());
-        let amount = if kind.scales(mob_source) {
+            .filter(|slot| slot.is_mob())
+            .map(|slot| self.entities.mob(slot).type_id);
+        let amount = if kind.scales(mob_source.is_some()) {
             super::mobs::mob_damage(amount, self.world.difficulty())
         } else {
             amount
@@ -1415,10 +1417,13 @@ impl Game {
         if player.vitals.health < previous_health {
             player.add_exhaustion(kind.exhaustion());
         }
-        if (facing.is_some() || mob_source)
+        if (facing.is_some() || mob_source.is_some())
             && let Some((id, _)) = attack.cause
         {
             player.combat.last_attacker = id;
+            player.combat.attacker_type = mob_source
+                .unwrap_or_else(|| EntityTypeId::from_name("minecraft:player").unwrap())
+                .0;
             player.combat.credit = 100;
         }
         let mut motion = attack.push;
@@ -1580,8 +1585,9 @@ impl Game {
             .and_then(|id| self.entities.by_id(id))
             .filter(|slot| slot.is_mob())
             .map(|slot| self.entities.mob(slot));
-        let assisted = attacker.is_none() && (attacker_player.is_some() || mob.is_some());
-        let long_fall = variant == "fall_variants" && player.vitals.last_fall_distance > 5.0;
+        let assisted = attacker.is_none() && killer.is_some();
+        let long_fall =
+            variant == DeathMessage::FallVariants && player.vitals.last_fall_distance > 5.0;
         let name_weapon = !assisted || long_fall;
         let key = if long_fall {
             if assisted {
@@ -1589,7 +1595,7 @@ impl Game {
             } else {
                 "death.fell.accident.generic".to_owned()
             }
-        } else if assisted && variant != "intentional_game_design" {
+        } else if assisted && variant != DeathMessage::IntentionalGameDesign {
             format!("death.attack.{message_id}.player")
         } else {
             format!("death.attack.{message_id}")
@@ -1600,7 +1606,7 @@ impl Game {
             .get_bool("minecraft:show_death_messages", true);
         let message = if !show {
             Text::default()
-        } else if variant == "intentional_game_design" {
+        } else if variant == DeathMessage::IntentionalGameDesign {
             Text::translate(
                 format!("{key}.message"),
                 [
@@ -1623,6 +1629,14 @@ impl Game {
                 super::commands::display_name(killer),
                 name_weapon.then(|| weapon.unwrap_or_else(|| killer.inventory.main_hand())),
             )
+        } else if assisted {
+            // The credited attacker may have despawned or disconnected.
+            let translation = self
+                .world
+                .mob_registry()
+                .get(EntityTypeId(player.combat.attacker_type))
+                .map_or("entity.minecraft.player", |ty| ty.translation());
+            attributed_death(key, name, Text::translate(translation, []), None)
         } else if kind == DamageKind::Arrow {
             Text::translate(
                 key,

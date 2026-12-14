@@ -47,6 +47,10 @@ pub struct RegisteredMob {
 }
 
 impl RegisteredMob {
+    pub fn translation(self) -> &'static str {
+        self.definition.translation
+    }
+
     pub fn appearance_id(self, name: &str) -> Option<u8> {
         self.definition.variant_id(name, false)
     }

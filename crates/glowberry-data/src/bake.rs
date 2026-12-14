@@ -29,10 +29,10 @@ type RecipeFiles = [(String, Value)];
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct DataRoot {
+    pub damage: Span<Damage>,
     /// Every synced registry entry's contents as network NBT, for clients
     /// without vanilla's data pack: `SYNCED_REGISTRIES`' entries in order,
     /// one registry after another.
-    pub damage: Span<Damage>,
     pub registry_nbt: Span<Span<u8>>,
     advancements: Section<advancements::Root>,
     advancement_details: Section<Span<advancements::Details>>,
@@ -159,13 +159,31 @@ pub fn name_translation(key: &str) -> Option<&'static str> {
     Some(view.str(names[index][1]))
 }
 
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq, bytemuck::CheckedBitPattern)]
+pub enum DeathMessage {
+    Default,
+    FallVariants,
+    IntentionalGameDesign,
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, bytemuck::CheckedBitPattern)]
+pub(crate) enum Scaling {
+    Never,
+    Always,
+    WhenCausedByLivingNonPlayer,
+}
+
+/// Damage type properties in registry order. The image stores enum discriminants.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct Damage {
     pub exhaustion: f32,
     pub message: Str,
-    pub variant: Str,
-    pub scaling: Str,
+    pub variant: u8,
+    pub scaling: u8,
+    padding: [u8; 2],
 }
 
 fn registry_nbt(
@@ -184,8 +202,24 @@ fn registry_nbt(
                 damage.push(Damage {
                     exhaustion: json["exhaustion"].as_f64().ok_or_else(invalid)? as f32,
                     message: out.str(json["message_id"].as_str().ok_or_else(invalid)?),
-                    variant: out.str(json["death_message_type"].as_str().unwrap_or("default")),
-                    scaling: out.str(json["scaling"].as_str().ok_or_else(invalid)?),
+                    variant: match json.get("death_message_type") {
+                        None => DeathMessage::Default,
+                        Some(value) => match value.as_str() {
+                            Some("default") => DeathMessage::Default,
+                            Some("fall_variants") => DeathMessage::FallVariants,
+                            Some("intentional_game_design") => DeathMessage::IntentionalGameDesign,
+                            _ => return Err(invalid()),
+                        },
+                    } as u8,
+                    scaling: match json["scaling"].as_str() {
+                        Some("never") => Scaling::Never,
+                        Some("always") => Scaling::Always,
+                        Some("when_caused_by_living_non_player") => {
+                            Scaling::WhenCausedByLivingNonPlayer
+                        }
+                        _ => return Err(invalid()),
+                    } as u8,
+                    padding: [0; 2],
                 });
             }
             nbt.clear();

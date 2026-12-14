@@ -583,8 +583,9 @@ public final class MobProbe {
             world.getGameRules().set(GameRules.FIRE_DAMAGE, true, server);
         }
         server.getPlayerList().remove(player);
-        for (var scenario : List.of("cactus", "fall", "out_of_world", "generic_kill", "assist", "hidden", "keep")) {
-            boolean assist = scenario.equals("assist");
+        for (var scenario : List.of("cactus", "fall", "out_of_world", "generic_kill", "assist", "creeper", "hidden", "keep")) {
+            boolean creeper = scenario.equals("creeper");
+            boolean assist = creeper || scenario.equals("assist");
             boolean keep = scenario.equals("keep");
             boolean hidden = scenario.equals("hidden");
             var kind = assist ? "fall" : keep || hidden ? "cactus" : scenario;
@@ -599,7 +600,12 @@ public final class MobProbe {
                 player.tick();
                 player.doTick();
             }
-            if (assist) {
+            if (creeper) {
+                var mob = placeMob(world, EntityTypes.CREEPER.create(world, EntitySpawnReason.COMMAND), 8, 100, 4);
+                player.hurtServer(world, world.damageSources().explosion(mob, mob), 1);
+                mob.discard();
+                player.fallDistance = 30;
+            } else if (assist) {
                 player.hurtServer(world, world.damageSources().playerAttack(attacker), 1);
                 player.fallDistance = 30;
             }

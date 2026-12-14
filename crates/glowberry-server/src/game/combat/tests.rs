@@ -10,6 +10,12 @@ use glowberry_nbt::Compound;
 use glowberry_protocol::{Reader, item::StackCodec, packets::block::UseItem};
 use uuid::Uuid;
 
+#[test]
+fn player_damage_state_size() {
+    assert_eq!(size_of::<Combat>(), 48);
+    assert_eq!(size_of::<crate::vitals::Vitals>(), 48);
+}
+
 fn item(name: &str) -> ItemStack {
     ItemStack::new(
         ItemId::from_name(&format!("minecraft:{name}")).unwrap(),
@@ -719,7 +725,7 @@ fn replay_vanilla_damage() {
             .entries
             .len()
     );
-    assert_eq!(fatal, 7);
+    assert_eq!(fatal, 8);
 }
 
 fn replay_fatal(fields: &[&str]) {
@@ -728,7 +734,7 @@ fn replay_fatal(fields: &[&str]) {
     };
     let (_dir, mut game, [mut left, mut right]) = arena();
     let kind = match case {
-        "assist" | "fall" => DamageKind::Fall,
+        "assist" | "creeper" | "fall" => DamageKind::Fall,
         "hidden" | "keep" => DamageKind::Cactus,
         _ => DamageKind::named(&format!("minecraft:{case}")).unwrap(),
     };
@@ -740,7 +746,17 @@ fn replay_fatal(fields: &[&str]) {
             .set_game_rule(find_rule(rule).unwrap(), RuleValue::Bool(value));
     }
     let attacker = Some((game.players[0].entity_id, game.players[0].position));
-    if case == "assist" {
+    if case == "creeper" {
+        let pos = [8., 100., 4.];
+        let slot = game
+            .summon("minecraft:creeper", pos, Compound::new())
+            .unwrap();
+        let id = game.entities.mob(slot).id;
+        game.hurt_from(1, DamageKind::PlayerExplosion, 1., Some((id, pos)));
+        game.entities.remove_where(|_, candidate| candidate == slot);
+        assert!(game.entities.by_id(id).is_none());
+        game.players[1].vitals.last_fall_distance = 30.;
+    } else if case == "assist" {
         game.hurt_from(1, DamageKind::PlayerAttack, 1., attacker);
         game.players[1].vitals.last_fall_distance = 30.;
     } else if !matches!(case, "keep" | "hidden") {
@@ -778,6 +794,13 @@ fn replay_fatal(fields: &[&str]) {
                     key,
                     "{case}"
                 );
+                if case == "creeper" {
+                    let args = tag.as_compound().unwrap().list("with").unwrap();
+                    assert_eq!(
+                        args[1].as_compound().unwrap().str("translate"),
+                        Some("entity.minecraft.creeper")
+                    );
+                }
                 screen = Some(tag);
             }
             ids::ENTITY_EVENT => {
