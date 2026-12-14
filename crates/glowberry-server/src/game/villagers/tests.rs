@@ -479,6 +479,20 @@ fn offers_match_vanilla_sequences() {
 #[test]
 fn maps_match_vanilla_sequences() {
     compare_offers("GLOWBERRY_TRADE_MAPS", true);
+    compare_offers("GLOWBERRY_TRADE_FLAT", true);
+}
+
+fn finish_draws(game: &mut Game) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    while !game.trade_draws.is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "waiting for map search"
+        );
+        game.world.tick();
+        game.finish_map_trades();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
 }
 
 fn compare_offers(variable: &str, maps: bool) {
@@ -489,20 +503,27 @@ fn compare_offers(variable: &str, maps: bool) {
     let dir = std::path::PathBuf::from(dir);
     let (_world, mut game) = village();
     let slot = summon(&mut game, FIRST, 0);
+    let config = crate::config::Config {
+        world: _world.0.join("trades"),
+        seed: Some(42),
+        generate_structures: maps,
+        level_type: if variable == "GLOWBERRY_TRADE_MAPS" {
+            crate::config::LevelType::Normal
+        } else {
+            crate::config::LevelType::Flat
+        },
+        ..Default::default()
+    };
+    game.world = crate::world::World::open(&config).unwrap();
     if maps {
-        let config = crate::config::Config {
-            world: _world.0.join("normal"),
-            seed: Some(42),
-            generate_structures: true,
-            ..Default::default()
-        };
-        game.world = crate::world::World::open(&config).unwrap();
         let v = game.entities.mob_mut(slot).villager_mut().unwrap();
         v.finalized = false;
         v.settle_kind("minecraft:desert");
     }
     let mut draws = 0;
     let mut mismatches = Vec::new();
+    let mut markers = Vec::new();
+    let mut expected_markers = Vec::new();
     for row in std::fs::read_to_string(dir.join("mobs.txt"))
         .unwrap()
         .lines()
@@ -513,11 +534,19 @@ fn compare_offers(variable: &str, maps: bool) {
                 let job = fields.next().unwrap();
                 let level = fields.next().unwrap().parse::<i32>().unwrap();
                 let draw = fields.next().unwrap();
+                let trader = game.entities.mob(slot).id;
                 let v = game.entities.mob_mut(slot).villager_mut().unwrap();
                 v.set_profession(&format!("minecraft:{job}"));
                 v.level = level;
                 v.offers = None;
-                v.add_level_offers(&mut game.world, JOB_SITE);
+                v.add_level_offers(
+                    &mut game.world,
+                    &mut game.trade_draws,
+                    trader,
+                    JOB_SITE,
+                    level,
+                );
+                finish_draws(&mut game);
                 let name = format!("{job}-{level}-{draw}");
                 let expected = glowberry_nbt::read_disk_compound(
                     std::fs::File::open(dir.join(format!("{name}.nbt"))).unwrap(),
@@ -528,7 +557,38 @@ fn compare_offers(variable: &str, maps: bool) {
                 if saved.compound("Offers") != Some(&expected) {
                     mismatches.push(name);
                 }
+                if maps {
+                    let types =
+                        glowberry_data::StaticRegistry::get("minecraft:map_decoration_type")
+                            .unwrap();
+                    let recipes = saved.compound("Offers").unwrap().list("Recipes").unwrap();
+                    for recipe in recipes {
+                        let sell = recipe.as_compound().unwrap().compound("sell").unwrap();
+                        let Some(components) = sell.compound("components") else {
+                            continue;
+                        };
+                        let Some(id) = components.int("minecraft:map_id") else {
+                            continue;
+                        };
+                        let decorations = components.compound("minecraft:map_decorations").unwrap();
+                        let packet = game.world.maps().decorations(id, decorations).unwrap();
+                        for marker in packet.decorations {
+                            markers.push(format!(
+                                "marker {} {} {} {} {} {}",
+                                packet.id,
+                                packet.scale,
+                                types.entries[marker.kind as usize],
+                                marker.x,
+                                marker.z,
+                                marker.rotation
+                            ));
+                        }
+                    }
+                }
                 draws += 1;
+            }
+            Some("marker") if !row.contains("minecraft:player") => {
+                expected_markers.push(row.to_owned());
             }
             Some("next") => {
                 let id = fields.next().unwrap();
@@ -543,6 +603,7 @@ fn compare_offers(variable: &str, maps: bool) {
     }
     assert!(mismatches.is_empty(), "{mismatches:?}");
     assert_eq!(draws, if maps { 10 } else { 65 * 8 });
+    assert_eq!(markers, expected_markers);
 }
 
 #[test]
@@ -550,13 +611,20 @@ fn restock_generates_missing_offers_before_applying_demand() {
     let (_dir, mut game) = village();
     let slot = summon(&mut game, FIRST, 0);
     for (last, missed) in [(13_000, 0), (0, 2)] {
+        let trader = game.entities.mob(slot).id;
         let farmer = game.entities.mob_mut(slot).villager_mut().unwrap();
         farmer.set_profession("minecraft:farmer");
         farmer.level = 2;
         farmer.last_restock = last;
         farmer.offers = None;
         assert_eq!(
-            farmer.restock_at_work(13_000, 1, |v| v.add_level_offers(&mut game.world, JOB_SITE)),
+            farmer.restock_at_work(13_000, 1, |v| v.add_level_offers(
+                &mut game.world,
+                &mut game.trade_draws,
+                trader,
+                JOB_SITE,
+                v.level
+            )),
             missed > 0
         );
         let offers = farmer.offers.as_ref().unwrap();
@@ -571,6 +639,89 @@ fn restock_generates_missing_offers_before_applying_demand() {
             );
         }
     }
+}
+
+#[test]
+fn a_villager_passenger_returns_with_the_vehicle_chunk() {
+    let (dir, mut game) = village();
+    let east = ChunkPos { x: 1, z: 0 };
+    load(&mut game, east);
+    let site = BlockPos::new(17, -60, 8);
+    game.world.set_block(site, block::COMPOSTER);
+    let rider = summon(&mut game, FIRST, 0);
+    let v = game.entities.mob_mut(rider).villager_mut().unwrap();
+    v.set_profession("minecraft:farmer");
+    v.memories.job_site = Some(place(site));
+    let mount = game
+        .summon("minecraft:pig", FIRST, Compound::new())
+        .unwrap();
+    game.entities.mount(mount, rider);
+    game.save_and_flush();
+    game.shutdown_entities();
+    game.world.shutdown();
+
+    let mut game = open_game(&dir.0);
+    load(&mut game, east);
+    assert_eq!(game.world.claims.count(site), 1);
+    game.world.set_block(site, block::AIR);
+    game.world.set_block(site, block::COMPOSTER);
+    let rival = summon(&mut game, [18.5, -60.0, 8.5], 0);
+    game.entities
+        .mob_mut(rival)
+        .villager_mut()
+        .unwrap()
+        .memories
+        .job_site = Some(place(site));
+    load(&mut game, CHUNK);
+    let rider = game
+        .entities
+        .mob_slots()
+        .find(|&s| game.entities.parent(s).is_some())
+        .unwrap();
+    assert_eq!(
+        game.entities
+            .mob(rider)
+            .villager()
+            .unwrap()
+            .memories
+            .job_site,
+        None
+    );
+    assert_eq!(
+        game.entities
+            .mob(rival)
+            .villager()
+            .unwrap()
+            .memories
+            .job_site,
+        Some(place(site))
+    );
+}
+
+#[test]
+fn a_cartographer_opens_one_complete_menu_when_the_search_finishes() {
+    let (_dir, mut game) = village();
+    let slot = summon(&mut game, FIRST, 0);
+    let _packets = join_probe(&mut game, SECOND);
+    let v = game.entities.mob_mut(slot).villager_mut().unwrap();
+    v.finalized = false;
+    v.settle_kind("minecraft:desert");
+    v.set_profession("minecraft:cartographer");
+    v.level = 2;
+    for _ in 0..2 {
+        assert!(game.use_villager(0, slot, true));
+        assert!(game.players[0].open_container.is_none());
+        assert_eq!(game.trade_draws.len(), 1);
+    }
+    finish_draws(&mut game);
+    let menu = game.players[0].open_container.as_ref().unwrap();
+    let offers = &menu.merchant().unwrap().offers;
+    assert_eq!(offers.len(), 2);
+    assert!(
+        offers
+            .iter()
+            .any(|offer| offer.sell.item().name() == "minecraft:plains_village_map")
+    );
 }
 
 #[test]

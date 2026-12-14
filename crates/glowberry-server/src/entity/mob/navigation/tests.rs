@@ -1343,6 +1343,7 @@ fn change_rings_stay_unallocated_until_dimension_navigates() {
     let config = Config {
         world: dir.clone(),
         level_type: LevelType::Flat,
+        generate_structures: false,
         seed: Some(42),
         online_mode: false,
         ..Config::default()
@@ -1353,7 +1354,7 @@ fn change_rings_stay_unallocated_until_dimension_navigates() {
         for &pos in positions {
             world.chunk(pos);
         }
-        // Flat and saved chunks reply directly on the IO thread before it
+        // Structure-free flat and saved chunks reply directly on the IO thread before it
         // acknowledges the flush. The next tick installs those replies.
         world.flush_save().recv().unwrap();
         world.tick();

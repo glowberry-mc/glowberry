@@ -13,6 +13,7 @@ use super::Mob;
 
 mod inventory;
 mod trades;
+pub(crate) use trades::Draws;
 
 pub use inventory::{Inventory, MEAL};
 
@@ -25,7 +26,7 @@ const LEVEL_XP: [i32; 5] = [0, 10, 70, 150, 250];
 pub const UNHAPPY_TICKS: u8 = 40;
 
 /// An adult has two opportunities to fill its offers in a work period.
-const RESTOCK_LIMIT: i32 = 2;
+pub(crate) const RESTOCK_LIMIT: i32 = 2;
 const RESTOCK_SPACING: i64 = 2400;
 const RESTOCK_WINDOW: i64 = 12_000;
 
@@ -630,7 +631,10 @@ impl Villager {
         if self.offers.is_none() {
             generate(self);
         }
-        let offers = self.offers.as_mut().expect("generated offers");
+        let Some(offers) = self.offers.as_mut() else {
+            // A map search is still running. No result has been used yet.
+            return false;
+        };
         if offers.iter().all(|offer| offer.uses <= 0) {
             return false;
         }

@@ -1205,6 +1205,7 @@ public final class MobProbe {
                     var saved = saveMob(world, trader).getCompoundOrEmpty("Offers").getListOrEmpty("Recipes");
                     dump.printf("offers %s %d %d %d%n", job, level, draw, offers.size());
                     for (var offer : saved) dump.println(offer);
+                    if (maps) for (var offer : offers) mapMarker(world, offer.getResult());
                     NbtIo.write(saveMob(world, trader).getCompoundOrEmpty("Offers"),
                         Path.of(job + "-" + level + "-" + draw + ".nbt"));
                     dump.flush();
@@ -1213,6 +1214,22 @@ public final class MobProbe {
             }
         }
         world.getServer().saveAllChunks(false, true, false);
+    }
+
+    static void mapMarker(ServerLevel world, ItemStack stack) {
+        var id = stack.get(DataComponents.MAP_ID);
+        if (id == null) return;
+        var player = new ServerPlayer(world.getServer(), world,
+            new GameProfile(new UUID(1, 2), "MapProbe"), ClientInformation.createDefault());
+        player.setItemSlot(EquipmentSlot.MAINHAND, stack.copy());
+        var map = net.minecraft.world.item.MapItem.getSavedData(stack, world);
+        map.tickCarriedBy(player, stack, null);
+        var packet = (net.minecraft.network.protocol.game.ClientboundMapItemDataPacket) map.getUpdatePacket(id, player);
+        for (var marker : packet.decorations().orElseThrow()) {
+            var type = marker.type().unwrapKey().orElseThrow().identifier();
+            dump.printf("marker %d %d %s %d %d %d%n", id.id(), map.scale, type,
+                marker.x(), marker.y(), marker.rot());
+        }
     }
 
     static void villageWork(ServerLevel world) throws Exception {

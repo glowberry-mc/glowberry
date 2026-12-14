@@ -209,6 +209,21 @@ impl Structures {
         Self::new(seed, false, false)
     }
 
+    /// Classic flat has a single biome and only one random spread set.
+    pub fn flat_villages(seed: i64, biome: u16) -> Self {
+        let mut structures = Self::overworld(seed);
+        structures.rings.clear();
+        structures
+            .sets
+            .retain(|s| bake::set(usize::from(s.index)).id == "minecraft:villages");
+        for tag in &mut structures.biomes {
+            if tag.is_some_and(|tag| !tag.contains(biome)) {
+                *tag = None;
+            }
+        }
+        structures
+    }
+
     /// The Nether's structures, under the same rule.
     pub fn nether(seed: i64) -> Self {
         Self::new(seed, false, true)
@@ -521,12 +536,17 @@ impl Structures {
 
     /// A map searches successive squares of the placement grid. Within
     /// each perimeter it takes the first usable start in X then Z order.
+    /// Vanilla trades target a single grid. A custom tag spanning grids
+    /// searches them in set order within each ring.
+    ///
+    /// Resume after a spent start. Bound the entire search, including
+    /// retries, even if the requested radius covers 40,401 grid cells.
     pub fn exploration_target(
         &self,
         terrain: &impl Terrain,
         from: (i32, i32),
         target: glowberry_data::villagers::MapTarget,
-        mut available: impl FnMut(&str, (i32, i32)) -> bool,
+        checked: &mut usize,
     ) -> Option<(&'static str, (i32, i32))> {
         let sets: Vec<_> = self
             .sets
@@ -536,12 +556,15 @@ impl Structures {
                     .structures
                     .iter()
                     .any(|member| {
-                        target
-                            .structures
-                            .contains(&bake::structure(usize::from(member.structure)).id())
+                        self.biomes[usize::from(member.structure)].is_some()
+                            && target
+                                .structures
+                                .contains(&bake::structure(usize::from(member.structure)).id())
                     })
             })
             .collect();
+        const MAX_CELLS: usize = 1024;
+        let mut index = 0;
         for ring in 0..=target.radius {
             for set in &sets {
                 let spacing = set.spread.spacing;
@@ -549,15 +572,38 @@ impl Structures {
                     let mut z = -ring;
                     while z <= ring {
                         let cell = (from.0 + x * spacing, from.1 + z * spacing);
+                        z += if x.abs() == ring { 1 } else { 2 * ring };
+                        index += 1;
+                        if index <= *checked {
+                            continue;
+                        }
+                        if index > MAX_CELLS {
+                            return None;
+                        }
+                        *checked = index;
                         let chunk = self.candidate(&set.spread, cell);
                         if self.passes_frequency_and_exclusion(&set.spread, chunk)
+                            && bake::set(usize::from(set.index))
+                                .structures
+                                .iter()
+                                .any(|member| {
+                                    let index = usize::from(member.structure);
+                                    let definition = bake::structure(index);
+                                    target.structures.contains(&definition.id())
+                                        && self.biomes[index].is_some_and(|tag| {
+                                            match definition.kind() {
+                                                Kind::Jigsaw(settings) => pieces::jigsaw::fits(
+                                                    terrain, chunk, self.seed, settings, tag,
+                                                ),
+                                                _ => true,
+                                            }
+                                        })
+                                })
                             && let Some(start) = self.start_at(terrain, set.index, chunk)
                             && target.structures.contains(&start.id())
-                            && available(start.id(), chunk)
                         {
                             return Some((start.id(), chunk));
                         }
-                        z += if x.abs() == ring { 1 } else { 2 * ring };
                     }
                 }
             }

@@ -8,6 +8,17 @@ use super::World;
 
 pub(super) const FILE: &str = "data/minecraft/random_sequences.dat";
 
+/// A bad file must not prevent login or be overwritten by the next save.
+pub(super) fn load(data: Result<Option<Compound>, impl std::fmt::Display>) -> (Compound, bool) {
+    match data {
+        Ok(data) => (data.unwrap_or_default(), true),
+        Err(error) => {
+            tracing::warn!(%error, "cannot read random_sequences.dat, using temporary sequences");
+            (Compound::new(), false)
+        }
+    }
+}
+
 impl World {
     pub(crate) fn sequence(&self, id: &str) -> Xoroshiro {
         let data = &self.state().sequences;

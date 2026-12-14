@@ -88,7 +88,7 @@ The suffocation predicate is a separate bitset in rodata. It takes 4,472 bytes f
 
 Content images hold data that Minecraft ships as files. `glowberry-bake` writes them at run time from the pinned jar or a generated directory. Views read aligned `Pod` records through bounds-checked spans. The server streams the checksum over each file at startup and checks the recorded input hashes for generated data. It reads an image's resident records on first use and verifies the copy it keeps. Images in use cost heap. The terrain and features images take about 0.6 MiB together before the generators parse their JSON. The data image keeps loot, crafting, cooking and the recipe book in four deferred sections. Each section is read once at its first lookup. For the pinned 26.4 jar, loot is 288 KiB, crafting is 144 KiB, cooking is 10 KiB and the recipe book is 353 KiB. Identical loot lists share a span. Breaking a block indexes loot by block id and walks checked spans. A crafting grid searches recipes with the same number of occupied slots in recipe id order. Furnaces keep a pointer to their current recipe record.
 
-Enchantment definitions (7.8 KiB), villager trades (27.2 KiB) and biome climates and packs (8.4 KiB) have deferred sections, as do schedules, structure spawn overrides, mob variants, spawn light rules and overworld spawn targets (1.5 KiB combined). Matching lists share spans. An empty server can read the light rules without retaining the resident registry NBT or reading any recipe sections. The server decodes the sections it uses once and keeps indexed tables or slices for simulation. A villager following its schedule can leave the trade section on disk. Enchantability and repair items still come from the generator's item property reports. A flat world leaves the worldgen images unread. The features image keeps the fossil and sulphur spring template names and dimensions alongside its JSON. Each template has its own blocks section, read when the feature first places it.
+Enchantment definitions (7.8 KiB), villager trades (27.2 KiB) and biome climates and packs (8.4 KiB) have deferred sections, as do schedules, structure spawn overrides, mob variants, spawn light rules and overworld spawn targets (1.5 KiB combined). Matching lists share spans. An empty server can read the light rules without retaining the resident registry NBT or reading any recipe sections. The server decodes the sections it uses once and keeps indexed tables or slices for simulation. A villager following its schedule can leave the trade section on disk. Enchantability and repair items still come from the generator's item property reports. A flat world with villages enabled reads the structures image. Disabling structures leaves all worldgen images unread. The features image keeps the fossil and sulphur spring template names and dimensions alongside its JSON. Each template has its own blocks section, read when the feature first places it.
 
 Each structure template has two independent sections. The first holds its jigsaw connectors when it has any. The second holds its palettes, blocks and NBT. The index holds names, dimensions and offsets, so bounds checks need neither section. The reader keeps the checked file open and copies each section into aligned memory only when a start needs its connectors or decoration places its blocks. Each copy has its own checksum and is shared by the world's generation threads. Unused structure and feature template payloads take no process RSS.
 
@@ -248,8 +248,10 @@ when present. Stuck arrows reuse their support check until a block edit or
 chunk change invalidates it.
 
 Villager offers, gossip, remembered places and the brain's timers live in a
-464 B box on the mob on x86-64. The farm and gossip timers add two 64-bit ticks.
-They allocate no lists. Gossip exchange draws at most ten entries into a
+464 B box on the mob on x86-64. Each `Mob` is 280 B, including the 16 B
+optional trait object pointer. Lists use 80 B per offer, 32 B per gossip
+entry and 8 B per door the villager has left open. The farm and gossip
+timers add two 64-bit ticks and allocate no lists. Gossip exchange draws at most ten entries into a
 stack buffer. A villager looking for a bed, bell or job reads only the
 sections within 48 blocks whose palette holds one. The search keeps no
 candidate list between ticks.
@@ -264,13 +266,21 @@ unloaded. A bell has 32 places. The sorted array uses 16 B per reservation,
 at most three per villager (one bed, one bell and one confirmed or pending
 job). A village of 20 absent villagers therefore needs at most 960 B of
 records, plus vector capacity, and often none. No unclaimed site costs
-anything. A save briefly collects the live cross-chunk claims too.
+anything. A save briefly collects the live cross-chunk claims too. For a
+passenger the owner chunk is the root vehicle's. There is no expiry. If
+an external edit deletes that chunk or it stays unreadable, the reservation
+can last until the site itself changes.
 
 Named trade sequences use two 64-bit words each, plus the key and NBT
 framing, only after the first draw. Villagers share a sequence per trade
-set across the level. A map that excludes known destinations remembers the
-target chunk in the level, eight bytes per discovery, without loading the
-destination's terrain.
+set across the level. A pending map trade keeps the remaining choices and
+the offers drawn so far until the search finishes or the trader disappears.
+Each search visits at most 1,024 placement cells and checks at most 64
+matching starts. A worker sends one candidate chunk's starts at a time.
+The IO thread can save a start before its terrain exists. The start's
+vanilla `references` count records the discovery, so no list grows with the
+number of maps sold. The map header cache holds up to 128 entries. Each
+player remembers the last map id sent for each hand, eight bytes in total.
 
 The IO thread reads entity regions alongside block chunks. The game thread
 installs live entities into their pools in file order. A sparse map keeps

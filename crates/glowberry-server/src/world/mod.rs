@@ -34,7 +34,7 @@ mod fluid_test;
 mod generation;
 mod io;
 mod maps;
-pub(crate) use maps::Maps;
+pub(crate) use maps::{Maps, Search as MapSearch};
 #[cfg(test)]
 mod packet_test;
 pub mod palette;
@@ -220,6 +220,7 @@ struct LevelState {
     maps: Maps,
     sequences: glowberry_nbt::Compound,
     sequences_changed: bool,
+    save_sequences: bool,
     /// The overworld's IO thread, which also keeps `level.dat` and the
     /// player files, so a save and the read after it stay in order.
     files: Sender<Request>,
@@ -472,7 +473,7 @@ impl World {
         }
         let overworld = match &terrain {
             Terrain::Normal(overworld) => Some(overworld.clone()),
-            Terrain::Flat(_) | Terrain::Nether(_) | Terrain::End(_) => None,
+            Terrain::Flat(_) | Terrain::Villages(_) | Terrain::Nether(_) | Terrain::End(_) => None,
         };
         let staged = terrain.staged();
         let flat = overworld.is_none();
@@ -483,6 +484,7 @@ impl World {
         let spawn = level.spawn().unwrap_or_else(|| Spawn {
             pos: match &terrain {
                 Terrain::Flat(flat) => [0, flat.surface_y(), 0],
+                Terrain::Villages(villages) => [0, villages.flat.surface_y(), 0],
                 Terrain::Normal(overworld) => spawn::find(&overworld.generator),
                 Terrain::Nether(_) | Terrain::End(_) => {
                     unreachable!("a world opens in the overworld")
@@ -523,10 +525,10 @@ impl World {
             .flatten()
             .is_none_or(|settings| settings.generates_structures());
         let dimension = Dimension::Overworld;
-        let sequences = glowberry_anvil::world_state::read_saved_data(&dir.join(sequences::FILE))
-            .map_err(|error| format!("cannot read random sequences: {error}"))?
-            .map(|(data, _)| data)
-            .unwrap_or_default();
+        let (sequences, save_sequences) = sequences::load(
+            glowberry_anvil::world_state::read_saved_data(&dir.join(sequences::FILE))
+                .map(|saved| saved.map(|(data, _)| data)),
+        );
         let last_map = maps::last_id(dir).unwrap_or_else(|error| {
             // Exhaust the id space to protect maps whose ids we could not read.
             tracing::warn!(%error, "cannot read map ids, disabling map extension");
@@ -554,6 +556,7 @@ impl World {
             thunder_level,
             players_read: Vec::new(),
             sequences,
+            save_sequences,
             sequences_changed: false,
             maps: Maps::new(last_map, io.requests()),
             files: io.requests(),
@@ -610,6 +613,7 @@ impl World {
             thunder_level: 0.0,
             players_read: Vec::new(),
             sequences: Default::default(),
+            save_sequences: true,
             sequences_changed: false,
             maps: Maps::new(-1, io.requests()),
             files: io.requests(),
@@ -1456,9 +1460,6 @@ impl World {
 
     fn precipitation_in(&self, pos: BlockPos, biome: u16) -> Option<crate::block::Precipitation> {
         use crate::block::Precipitation;
-        use glowberry_terrain::Temperature;
-        static FLAT_TEMPERATURE: std::sync::LazyLock<Temperature> =
-            std::sync::LazyLock::new(Temperature::new);
         let at = [pos.x, pos.y, pos.z];
         let climate = glowberry_data::BiomeClimate::get(biome)?;
         if !climate.precipitation {
@@ -1467,7 +1468,7 @@ impl World {
         let cold = if let Some(overworld) = &self.overworld {
             overworld.generator.is_cold(biome, at)
         } else {
-            Temperature::cold(FLAT_TEMPERATURE.at(climate.temperature, climate.frozen, at, -63))
+            flat_is_cold(biome, at)
         };
         Some(if cold {
             Precipitation::Snow
@@ -2131,7 +2132,7 @@ impl World {
     /// Saves `level.dat` and the files beside it as they stand now.
     pub fn save_level_files(&mut self) {
         self.save_level();
-        if std::mem::take(&mut self.state_mut().sequences_changed) {
+        if self.state().save_sequences && std::mem::take(&mut self.state_mut().sequences_changed) {
             self.save_file(LevelFile::Sequences(self.state().sequences.clone()));
         }
         let state = self.state();
@@ -2246,12 +2247,25 @@ fn create(dir: &Path, config: &Config) -> Result<(LevelData, Terrain, i64), Stri
     Ok((level, terrain, seed))
 }
 
+fn flat_is_cold(biome: u16, at: [i32; 3]) -> bool {
+    use glowberry_terrain::Temperature;
+    static TEMPERATURE: std::sync::LazyLock<Temperature> =
+        std::sync::LazyLock::new(Temperature::new);
+    glowberry_data::BiomeClimate::get(biome).is_some_and(|climate| {
+        Temperature::cold(TEMPERATURE.at(climate.temperature, climate.frozen, at, -63))
+    })
+}
+
 fn new_terrain(config: &Config, seed: i64) -> (Terrain, WorldGenSettings, Spawn) {
     let (terrain, overworld, spawn) = match config.level_type {
         LevelType::Flat => {
             let flat = FlatGenerator::classic();
             let spawn = [0, flat.surface_y(), 0];
-            (Terrain::Flat(flat.clone()), flat.settings(), spawn)
+            (
+                Terrain::flat(flat.clone(), seed, config.generate_structures),
+                flat.settings(),
+                spawn,
+            )
         }
         LevelType::Normal => {
             let generator = Arc::new(Overworld::new(seed, config.generate_structures));
@@ -2304,7 +2318,10 @@ fn saved_terrain(dir: &Path, settings: &WorldGenSettings) -> Result<(Terrain, i6
                 .and_then(|s| {
                     FlatGenerator::from_settings(s).map_err(|e| format!("{}: {e}", unsupported()))
                 })?;
-            Ok((Terrain::Flat(flat), seed))
+            Ok((
+                Terrain::flat(flat, seed, settings.generates_structures()),
+                seed,
+            ))
         }
         Some("minecraft:noise")
             if generator.str("settings") == Some("minecraft:overworld")
@@ -2341,6 +2358,7 @@ mod tests {
         let config = Config {
             world: dir.clone(),
             level_type: LevelType::Flat,
+            generate_structures: false,
             ..Config::default()
         };
         let mut world = World::open(&config).unwrap();
@@ -2459,6 +2477,7 @@ mod tests {
         let config = Config {
             world: dir.clone(),
             level_type: LevelType::Flat,
+            generate_structures: false,
             ..Config::default()
         };
         let mut world = World::open(&config).unwrap();
@@ -2496,6 +2515,7 @@ mod tests {
         let config = Config {
             world: dir.clone(),
             level_type: LevelType::Flat,
+            generate_structures: false,
             ..Config::default()
         };
         let mut world = World::open(&config).unwrap();

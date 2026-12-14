@@ -9,7 +9,8 @@ use super::chunk::{Chunk, MIN_Y};
 pub struct FlatGenerator {
     /// Layers from the bottom of the world up, one block each.
     layers: Vec<BlockState>,
-    biome: u16,
+    pub(super) biome: u16,
+    pub(super) villages: bool,
 }
 
 fn biomes() -> &'static SyncedRegistry {
@@ -25,6 +26,7 @@ impl FlatGenerator {
         Self {
             layers: vec![block::BEDROCK, block::DIRT, block::DIRT, block::GRASS_BLOCK],
             biome,
+            villages: true,
         }
     }
 
@@ -46,7 +48,15 @@ impl FlatGenerator {
         }
         // Vanilla drops whatever doesn't fit in the world.
         layers.truncate(super::chunk::HEIGHT as usize);
-        Ok(Self { layers, biome })
+        let villages = settings.list("structure_overrides").is_none_or(|sets| {
+            sets.iter()
+                .any(|set| set.as_str() == Some("minecraft:villages"))
+        });
+        Ok(Self {
+            layers,
+            biome,
+            villages,
+        })
     }
 
     /// The `minecraft:flat` generator compound vanilla writes for these

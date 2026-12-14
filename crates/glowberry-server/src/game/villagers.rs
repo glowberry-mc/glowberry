@@ -58,8 +58,34 @@ impl Game {
         };
         let mob = self.entities.mob_mut(slot);
         let origin = crate::entity::mob::block_at(mob.pos);
+        let trader = mob.id;
         let villager = mob.villager_mut().expect("villager data");
-        villager.ensure_offers(&mut self.world, origin);
+        if villager.offers.is_none() {
+            villager.add_level_offers(
+                &mut self.world,
+                &mut self.trade_draws,
+                trader,
+                origin,
+                villager.level,
+            );
+            if let Some(draw) = self
+                .trade_draws
+                .iter_mut()
+                .find(|draw| draw.trader == trader)
+            {
+                draw.customer.get_or_insert(entity_id);
+                return true;
+            }
+        } else if villager.can_level_up() {
+            // A save or unload may have interrupted the previous level-up.
+            villager.add_level_offers(
+                &mut self.world,
+                &mut self.trade_draws,
+                trader,
+                origin,
+                villager.level + 1,
+            );
+        }
         if villager.offers.as_ref().is_none_or(Vec::is_empty) {
             if main_hand {
                 self.refuse_trade(slot);
@@ -80,7 +106,6 @@ impl Game {
             let key = format!("{}.{path}", mob.ty.translation);
             Text::from_nbt(Tag::compound(Compound::new().with("translate", key)))
         });
-        let trader = mob.id;
         self.close_open_container(index, false);
         let player = &mut self.players[index];
         player.next_container_id = player.next_container_id % 100 + 1;
@@ -94,6 +119,50 @@ impl Game {
             &mut Player::sink(&player.out),
         ));
         true
+    }
+
+    /// A draw can outlive its menu, villager or job. Only update the original
+    /// customer, and recheck reach before opening a delayed first menu.
+    pub(super) fn finish_map_trades(&mut self) {
+        let Some(draw) = self.trade_draws.front_mut() else {
+            return;
+        };
+        let Some(slot) = self
+            .entities
+            .by_id(draw.trader)
+            .filter(|&slot| Entities::is_mob(slot))
+            .filter(|&slot| {
+                let mob = self.entities.mob(slot);
+                mob.health > 0.0 && mob.villager().is_some_and(|v| draw.still_valid(v))
+            })
+        else {
+            self.trade_draws.pop_front();
+            return;
+        };
+        if !draw.advance(&mut self.world) {
+            return;
+        }
+        let draw = self.trade_draws.pop_front().unwrap();
+        let waiting = draw.customer;
+        let mob = self.entities.mob_mut(slot);
+        let villager = mob.villager_mut().unwrap();
+        draw.finish(villager);
+        let customer = villager.customer;
+        mob.sync.dirty = true;
+        if let Some(id) = customer {
+            if let Some(index) = self.players.iter().position(|p| p.entity_id == id) {
+                self.reprice_for(index, slot);
+            }
+        } else if let Some(id) = waiting
+            && let Some(index) = self.players.iter().position(|p| {
+                p.entity_id == id
+                    && p.open_container.is_none()
+                    && distance_to_box(p.actor().eye_position(), mob.bbox())
+                        < TRADE_REACH * TRADE_REACH
+            })
+        {
+            self.use_villager(index, slot, true);
+        }
     }
 
     /// The villager shakes its head and says no.
@@ -216,6 +285,7 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         mob.hush();
         let pos = mob.pos;
+        let trader = mob.id;
         let villager = mob.villager_mut().expect("villager data");
         villager.answered = self.ticks;
         let Some(traded) = villager
@@ -229,10 +299,16 @@ impl Game {
         let (xp, reward) = (traded.xp, traded.reward_exp);
         villager.xp += xp;
         villager.traded_with = Some(uuid);
-        let levelled = villager.can_level_up();
+        let levelled =
+            villager.can_level_up() && !self.trade_draws.iter().any(|draw| draw.trader == trader);
         if levelled {
-            villager.level += 1;
-            villager.add_level_offers(&mut self.world, crate::entity::mob::block_at(pos));
+            villager.add_level_offers(
+                &mut self.world,
+                &mut self.trade_draws,
+                trader,
+                crate::entity::mob::block_at(pos),
+                villager.level + 1,
+            );
             orb += 5;
         }
         mob.sync.dirty = true;

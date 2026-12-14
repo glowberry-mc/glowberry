@@ -177,7 +177,10 @@ pub(crate) fn trade_data() -> &'static TradeSets {
                 (
                     values.str(r.name),
                     r.sets.map(|set| TradeSet {
-                        sequence: values.str(set.sequence),
+                        sequence: match values.str(set.sequence) {
+                            "" => None,
+                            id => Some(id),
+                        },
                         amount: set.amount,
                         trades: sets.get(set.trades, data.slice(set.trades), |&id| {
                             &trades[id as usize]
@@ -256,7 +259,10 @@ pub(in crate::bake) fn bake_trades(
                 members.push(id);
             }
             *set = SetRecord {
-                sequence: values.str_shared(file.text(&doc["random_sequence"], "random sequence")?),
+                sequence: values.str_shared(
+                    doc.get("random_sequence")
+                        .map_or(Ok(""), |name| file.text(name, "random sequence"))?,
+                ),
                 amount: file.integer(&doc["amount"], "trade set amount")?,
                 trades: out.slice_shared(&members),
                 padding: [0; 3],

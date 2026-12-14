@@ -9,7 +9,7 @@ use crate::{
 /// The offers a profession adds at one level: `amount` of `trades`, each
 /// picked at most once.
 pub struct TradeSet {
-    pub sequence: &'static str,
+    pub sequence: Option<&'static str>,
     pub amount: u8,
     pub trades: &'static [&'static Trade],
 }

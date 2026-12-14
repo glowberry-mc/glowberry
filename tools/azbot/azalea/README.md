@@ -37,3 +37,5 @@ again.
   old world's height before a respawn switches the client to the new world.
 - `0090-report-vehicle-ground.patch` sends the on-ground flag after the
   vehicle position and rotation so the ride bot can report a landing.
+- `0100-map-destinations.patch` decodes the destination icons on exploration
+  maps, including the plains village in the restart test.

@@ -40,6 +40,7 @@ fn flat(dir: &Path) -> Config {
     Config {
         world: dir.to_owned(),
         level_type: LevelType::Flat,
+        generate_structures: false,
         ..Config::default()
     }
 }
@@ -1385,4 +1386,90 @@ fn map_previews_and_takes_use_the_overworld_queue() {
     assert!(folder.join("last_id.dat").exists());
     nether.shutdown();
     world.shutdown();
+}
+
+#[test]
+fn villager_map_reserves_a_start_before_terrain_and_skips_it_after_restart() {
+    use glowberry_data::villagers::MapTarget;
+    use std::task::Poll;
+
+    let dir = tempfile::tempdir().unwrap();
+    let config = Config {
+        seed: Some(42),
+        generate_structures: true,
+        ..flat(dir.path())
+    };
+    let target = MapTarget {
+        structures: &["minecraft:village_plains"],
+        decoration: "minecraft:village_plains",
+        radius: 100,
+        zoom: 2,
+        skip_known: true,
+    };
+    let first = ChunkPos { x: 9, z: 11 };
+    let second = ChunkPos { x: -29, z: -21 };
+    let mut world = World::open(&config).unwrap();
+    for (id, pos) in [(0, first), (1, second)] {
+        let pause = world.io.pause();
+        let mut search = world.search_map(BlockPos::new(8, -60, 8), target);
+        assert!(world.poll_map(&mut search).is_pending());
+        drop(pause);
+        wait_for("cartographer did not finish", || {
+            world.tick();
+            let Poll::Ready(map) = world.poll_map(&mut search) else {
+                return false;
+            };
+            let map = map.unwrap();
+            assert_eq!(map.int("minecraft:map_id"), Some(id));
+            let marker = map
+                .compound("minecraft:map_decorations")
+                .unwrap()
+                .compound("+")
+                .unwrap();
+            assert_eq!(marker.double("x"), Some(f64::from(pos.x * 16)));
+            assert_eq!(marker.double("z"), Some(f64::from(pos.z * 16)));
+            true
+        });
+        assert_eq!(world.loaded_chunks(), 0);
+        world.shutdown();
+        let saved = stored_chunk(dir.path(), pos);
+        assert_eq!(&*saved.status, "minecraft:structure_starts");
+        let start = saved
+            .extra
+            .compound("structures")
+            .unwrap()
+            .compound("starts")
+            .unwrap()
+            .compound("minecraft:village_plains")
+            .unwrap();
+        assert_eq!(start.int("references"), Some(1));
+        world = World::open(&config).unwrap();
+    }
+    load_all(&mut world, &[first]);
+    let chunk = world.loaded(first).unwrap();
+    assert_eq!(
+        super::storage::structure_start(chunk, "minecraft:village_plains")
+            .unwrap()
+            .int("references"),
+        Some(1)
+    );
+    assert!((0..16).any(|x| (0..16).any(|z| chunk.height(0, x, z) > -60)));
+    world.shutdown();
+}
+
+#[test]
+fn villager_sequences_survive_a_broken_file_without_overwriting_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(super::sequences::FILE);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, b"broken").unwrap();
+    let mut world = World::open(&flat(dir.path())).unwrap();
+    let name = "minecraft:trade_set/farmer/level_1";
+    let mut draws = world.sequence(name);
+    use glowberry_terrain::random::Rng;
+    draws.next_long();
+    world.store_sequence(name, draws);
+    assert_eq!(world.sequence(name).state(), draws.state());
+    world.shutdown();
+    assert_eq!(fs::read(path).unwrap(), b"broken");
 }

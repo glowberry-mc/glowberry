@@ -5,7 +5,7 @@ use glowberry_data::{
     ItemId,
     enchantments::definition,
     tags,
-    villagers::{Cost, MapTarget, Modifier, Trade, trade_sets},
+    villagers::{Cost, MapTarget, Modifier, Trade, TradeSet, trade_sets},
 };
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::item::{Enchantment, ItemStack};
@@ -18,7 +18,7 @@ use crate::{
     dyes::{DYES, mix},
     effects::EffectId,
     enchantments,
-    world::World,
+    world::{MapSearch, World},
 };
 
 impl EnchantRandom for Xoroshiro {
@@ -31,37 +31,141 @@ impl EnchantRandom for Xoroshiro {
     }
 }
 
+/// Suspend a level at its map modifier. A failed search may need another
+/// draw from the very same set, so later customers must wait their turn.
+pub(crate) struct Draw {
+    pub trader: i32,
+    pub customer: Option<i32>,
+    pub missed: i32,
+    profession: u8,
+    kind: &'static str,
+    origin: BlockPos,
+    level: i32,
+    set: &'static TradeSet,
+    left: Vec<&'static Trade>,
+    offers: Vec<Offer>,
+    waiting: Option<(&'static Trade, MapSearch)>,
+}
+
+pub(crate) type Draws = std::collections::VecDeque<Draw>;
+
 impl Villager {
-    pub fn ensure_offers(&mut self, world: &mut World, origin: BlockPos) {
-        if self.offers.is_none() {
-            self.add_level_offers(world, origin);
+    pub fn add_level_offers(
+        &mut self,
+        world: &mut World,
+        queue: &mut Draws,
+        trader: i32,
+        origin: BlockPos,
+        level: i32,
+    ) {
+        let Some(set) = trade_sets(self.profession_name())
+            .and_then(|sets| sets.get(usize::try_from(level).ok()?.checked_sub(1)?))
+        else {
+            self.offers.get_or_insert_default();
+            return;
+        };
+        if queue.iter().any(|draw| draw.trader == trader) {
+            return;
+        }
+        let mut draw = Draw {
+            trader,
+            customer: None,
+            missed: 0,
+            profession: self.profession,
+            kind: self.kind_name(),
+            origin,
+            level,
+            set,
+            left: set.trades.to_vec(),
+            offers: Vec::new(),
+            waiting: None,
+        };
+        let queued =
+            world.searches_maps() && queue.iter().any(|other| other.set.sequence == set.sequence);
+        if queued || !draw.advance(world) {
+            queue.push_back(draw);
+        } else {
+            draw.finish(self);
+        }
+    }
+}
+
+impl Draw {
+    pub fn still_valid(&self, villager: &Villager) -> bool {
+        villager.profession == self.profession
+            && villager.kind_name() == self.kind
+            && self.level
+                == villager
+                    .level
+                    .saturating_add(i32::from(villager.offers.is_some()))
+    }
+
+    pub fn finish(mut self, villager: &mut Villager) {
+        for offer in &mut self.offers {
+            offer.demand = offer
+                .demand
+                .wrapping_sub(offer.max_uses.wrapping_mul(self.missed));
+        }
+        villager.level = self.level;
+        match &mut villager.offers {
+            Some(existing) => existing.extend(self.offers),
+            None => villager.offers = Some(self.offers),
         }
     }
 
-    /// The next villager of this profession continues this level's sequence.
-    /// A failed modifier still spends its draw, but leaves room for another offer.
-    pub fn add_level_offers(&mut self, world: &mut World, origin: BlockPos) {
-        let kind = self.kind_name();
-        let sets = trade_sets(self.profession_name());
-        let offers = self.offers.get_or_insert_with(Vec::new);
-        let Some(set) =
-            sets.and_then(|sets| sets.get(usize::try_from(self.level).ok()?.checked_sub(1)?))
-        else {
-            return;
+    pub fn advance(&mut self, world: &mut World) -> bool {
+        let map = if let Some((trade, search)) = &mut self.waiting {
+            let std::task::Poll::Ready(result) = world.poll_map(search) else {
+                return false;
+            };
+            result.map(|components| (*trade, components))
+        } else {
+            None
         };
-        let mut rng = world.sequence(set.sequence);
-        let mut left = set.trades.to_vec();
-        let mut added = 0;
-        while added < set.amount && !left.is_empty() {
-            let trade = left.remove(rng.below(left.len() as u32) as usize);
-            if let Some(offer) = offer(trade, kind, &mut rng, |target| {
-                world.exploration_map(origin, target)
-            }) {
-                offers.push(offer);
-                added += 1;
+        self.waiting = None;
+        let maps = world.searches_maps();
+        let next = if let Some(id) = self.set.sequence {
+            let mut rng = world.sequence(id);
+            let next = self.roll(&mut rng, map, maps);
+            world.store_sequence(id, rng);
+            next
+        } else {
+            self.roll(&mut world.rng, map, maps)
+        };
+        if let Some((trade, target)) = next {
+            self.waiting = Some((trade, world.search_map(self.origin, target)));
+            return false;
+        }
+        true
+    }
+
+    fn roll(
+        &mut self,
+        rng: &mut impl EnchantRandom,
+        map: Option<(&'static Trade, Compound)>,
+        maps: bool,
+    ) -> Option<(&'static Trade, MapTarget)> {
+        if let Some((trade, components)) = map
+            && let Some(offer) = offer(trade, rng, Some(components))
+        {
+            self.offers.push(offer);
+        }
+        while self.offers.len() < usize::from(self.set.amount) && !self.left.is_empty() {
+            let trade = self.left.remove(rng.below(self.left.len() as u32) as usize);
+            if !trade.kinds.is_empty() && !trade.kinds.contains(&self.kind) {
+                continue;
+            }
+            if let Modifier::ExplorationMap(target) = trade.modifier {
+                if maps {
+                    return Some((trade, target));
+                }
+                continue;
+            }
+            if let Some(offer) = offer(trade, rng, None) {
+                self.offers.push(offer);
             }
         }
-        world.store_sequence(set.sequence, rng);
+        None
     }
 }
 
@@ -70,16 +174,8 @@ fn stack(cost: Cost) -> ItemStack {
 }
 
 /// What one trade offers this villager, or `None` when it doesn't.
-fn offer(
-    trade: &Trade,
-    kind: &str,
-    rng: &mut Xoroshiro,
-    locate: impl FnOnce(MapTarget) -> Option<Compound>,
-) -> Option<Offer> {
-    if !trade.kinds.is_empty() && !trade.kinds.contains(&kind) {
-        return None;
-    }
-    let (sell, mut extra) = modify(stack(trade.gives), &trade.modifier, rng, locate)?;
+fn offer(trade: &Trade, rng: &mut impl EnchantRandom, map: Option<Compound>) -> Option<Offer> {
+    let (sell, mut extra) = modify(stack(trade.gives), &trade.modifier, rng, map)?;
     if trade.double_price
         && enchantments::list(&sell, true).iter().any(|enchantment| {
             tags::enchantment::DOUBLE_TRADE_PRICE.contains(enchantment.id as u32)
@@ -116,8 +212,8 @@ fn offer(
 fn modify(
     stack: ItemStack,
     modifier: &Modifier,
-    rng: &mut Xoroshiro,
-    locate: impl FnOnce(MapTarget) -> Option<Compound>,
+    rng: &mut impl EnchantRandom,
+    map: Option<Compound>,
 ) -> Option<(ItemStack, i32)> {
     Some(match *modifier {
         Modifier::None => (stack, 0),
@@ -182,7 +278,7 @@ fn modify(
             (result, extra)
         }
         Modifier::RandomDyes { base, n, p } => {
-            let rolls = base + (0..n).filter(|_| rng.next_float() < p).count() as i32;
+            let rolls = base + (0..n).filter(|_| rng.fraction() < p).count() as i32;
             if rolls <= 0 {
                 return Some((stack, 0));
             }
@@ -218,7 +314,7 @@ fn modify(
                 0,
             )
         }
-        Modifier::ExplorationMap(target) => (with_components(&stack, locate(target)?)?, 0),
+        Modifier::ExplorationMap(_) => (with_components(&stack, map?)?, 0),
     })
 }
 
@@ -272,7 +368,7 @@ mod tests {
             .collect();
         assert!(!books.is_empty());
         for _ in 0..200 {
-            let Some(offer) = offer(books[0], "minecraft:plains", &mut rng, |_| None) else {
+            let Some(offer) = offer(books[0], &mut rng, None) else {
                 continue;
             };
             assert_eq!(offer.sell.item().name(), "minecraft:enchanted_book");

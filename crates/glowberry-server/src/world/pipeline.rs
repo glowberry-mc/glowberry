@@ -167,6 +167,7 @@ impl Pipeline {
         }) {
             self.jobs -= 1;
             match job {
+                Job::Locate(_) => unreachable!("map searches survive view changes"),
                 Job::Terrain(pos, _) => {
                     self.queued.remove(&pos);
                 }
@@ -180,6 +181,10 @@ impl Pipeline {
             }
         }
         self.sweep_now = true;
+    }
+
+    pub(super) fn locate(&self, search: Box<super::maps::Locate>) {
+        self.pool.submit(Job::Locate(search), 0);
     }
 
     pub fn abandon(&mut self) {

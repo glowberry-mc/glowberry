@@ -833,6 +833,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("glowberry-pregen-{}", uuid::Uuid::new_v4()));
         let config = Config {
             level_type: LevelType::Flat,
+            // No neighbouring starts may write the region before we block it.
+            generate_structures: false,
             world: root.clone(),
             ..Config::default()
         };
