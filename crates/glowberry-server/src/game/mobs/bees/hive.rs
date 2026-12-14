@@ -134,9 +134,13 @@ impl Game {
 
     pub(in crate::game) fn tick_hive(&mut self, pos: BlockPos) {
         let hive = self.world.block(pos);
-        if is_hive(hive) && !shelter(&self.world) && !flight_blocked(&self.world, pos, hive) {
+        if is_hive(hive) && self.can_leave_hive(pos, hive) {
             self.release_bees(pos, Exit::Normal);
         }
+    }
+
+    fn can_leave_hive(&self, pos: BlockPos, hive: BlockState) -> bool {
+        !shelter(&self.world) && !flight_blocked(&self.world, pos, hive)
     }
 
     fn release_bees(&mut self, pos: BlockPos, exit: Exit) {
@@ -264,6 +268,8 @@ impl Game {
         }
         if let Some(index) = index {
             self.anger_bees(centre(pos), index, 8.0);
+        } else if !self.can_leave_hive(pos, self.world.block(pos)) {
+            return;
         }
         self.release_bees(pos, Exit::Harvest(index));
     }
