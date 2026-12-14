@@ -34,7 +34,7 @@ fn matches_vanilla_fluid_interactions() {
         }
         game.players[0].awaiting_teleport = None;
         game.world.add_test_chunk(ChunkPos::of_block(AT), 0);
-        for sequence in 1..=17 {
+        for sequence in 1..=19 {
             let row = rows.next().unwrap();
             let fields = row.split_whitespace().collect::<Vec<_>>();
             let [
@@ -62,11 +62,20 @@ fn matches_vanilla_fluid_interactions() {
                     .unwrap(),
                 "kelp" => blocks::KELP,
                 "seagrass" => blocks::SEAGRASS,
+                "bubble" => blocks::BUBBLE_COLUMN,
+                "over_lava" => blocks::LAVA,
                 "unsupported" => blocks::AIR,
                 _ => blocks::STONE,
             };
-            game.world
-                .set_block(block::relative(floor, Direction::Down), blocks::STONE);
+            game.world.set_block(AT, blocks::AIR);
+            game.world.set_block(
+                block::relative(floor, Direction::Down),
+                if action == "bubble" {
+                    blocks::SOUL_SAND
+                } else {
+                    blocks::STONE
+                },
+            );
             game.world.set_block(floor, support);
             game.world.set_block(AT, initial);
             game.set_game_mode(
@@ -111,7 +120,7 @@ fn matches_vanilla_fluid_interactions() {
                     },
                 ),
                 "break" | "unsupported" | "floating" | "waterlogged" | "kelp" | "seagrass"
-                | "silk" | "creative" | "break_frost" => {
+                | "bubble" | "over_lava" | "silk" | "creative" | "break_frost" => {
                     assert!(game.destroy_block(0, AT), "{row}");
                 }
                 "melt" | "frost" => {

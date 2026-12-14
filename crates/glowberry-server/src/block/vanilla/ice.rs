@@ -47,6 +47,7 @@ fn mined(level: &mut BlockWorld<'_>, pos: BlockPos, _: BlockState, actor: &Actor
     if below.data().stops_movement()
         || below.block() == block::WATER.block()
         || below.block() == block::LAVA.block()
+        || below.block() == block::BUBBLE_COLUMN.block()
     {
         level.set_block(pos, block::WATER, flags::DEFAULT);
     }
