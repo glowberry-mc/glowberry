@@ -37,7 +37,7 @@ pub(super) const NAME: &str = "minecraft:lightning_bolt";
 
 pub(super) struct Bolt {
     id: i32,
-    position: [f64; 3],
+    pub(super) position: [f64; 3],
     flashes: i32,
     wait: i32,
     visual: bool,

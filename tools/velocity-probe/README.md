@@ -162,8 +162,10 @@ fixes the initial velocity to remove random spread. Each tick in
 `flight.txt` gives position, velocity, ground contact, removal and the
 number of cows hit. The runs include two Piercing hits in one tick,
 spectral arrows, rocket bursts on contact with a wall or cow, tridents
-in air and water and two Loyalty levels returning from a wall. The Riptide rows measure the lift and velocity on
-release and the spin flag and wear through tick 21. A connected player
+in air and water and two Loyalty levels returning from a wall. The rocket
+replay starts with the recorded launch angles and checks the rotation
+saved after five ticks. The Riptide rows measure the lift and velocity on
+release and the spin flag, pose, height and wear through tick 21. A connected player
 reports their own movement after launch.
 
 The [mob probe](../mob-probe/README.md#projectile-impacts) supplies

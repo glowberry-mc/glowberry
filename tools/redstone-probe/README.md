@@ -203,11 +203,14 @@ comparison includes sounds, block events and the button's release tick.
 The dispenser layout records the smoke, click or launch sound and the
 entities that leave the five dispensers. The
 [velocity probe](../velocity-probe/README.md#thrown-items) measures their
-random spread. To replay just these circuits, run the following.
+random spread. The `rocket_dispensers` layout fires south, up and down.
+It checks the order of smoke, shoot and launch sounds, then compares
+positions to a tenth of a block for two ticks to allow for the spread.
+To replay just these circuits, run the following.
 
 ```sh
 work="$(mktemp -d)"
-awk '/^case / {keep = $2 ~ /^wind_/ || $2 == "thrown_dispensers"} keep' tools/redstone-probe/layouts.txt > "$work/wind.txt"
+awk '/^case / {keep = $2 ~ /^wind_/ || $2 == "thrown_dispensers" || $2 == "rocket_dispensers"} keep' tools/redstone-probe/layouts.txt > "$work/wind.txt"
 tools/redstone-probe/run.sh "$work" "$work/wind.txt"
 GLOWBERRY_REDSTONE_LAYOUTS="$work/wind.txt" GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
   cargo test -p glowberry-server matches_vanilla_redstone_traces

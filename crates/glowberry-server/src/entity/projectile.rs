@@ -178,6 +178,16 @@ pub fn angles([x, y, z]: [f64; 3]) -> [f32; 2] {
     ]
 }
 
+/// Arrows and rockets turn a fifth of the way towards their motion each tick.
+pub fn turn_towards(rotation: &mut [f32; 2], velocity: [f64; 3]) {
+    let target_angles = angles(velocity);
+    for (angle, target) in rotation.iter_mut().zip(target_angles) {
+        *angle += (target - *angle + 180.0)
+            .rem_euclid(360.0)
+            .mul_add(0.2, -36.0);
+    }
+}
+
 /// Full water columns cover the gap above a fluid's exposed surface.
 pub fn touches_water(terrain: &dyn Terrain, bounds: Aabb) -> bool {
     let min = bounds.min.map(|v| (v + 0.001).floor() as i32);

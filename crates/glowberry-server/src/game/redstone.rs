@@ -239,12 +239,13 @@ impl super::Game {
             Dispense::Shoot(ammunition) => {
                 use projectile::Thrown;
                 let kind = Thrown::from_item(ammunition.item());
-                let (speed, spread) = match kind {
-                    Some(Thrown::Wind) => (1.0, 6.666_666_5),
-                    Some(Thrown::Bottle | Thrown::Splash | Thrown::Lingering) => (1.375, 3.0),
-                    _ => (1.1, 6.0),
-                };
-                if let Some(kind) = kind {
+                let (ty, speed, spread) = if ammunition.item().name() == projectile::ROCKET.name {
+                    // Just outside the face, without the arrow's upward offset.
+                    position = std::array::from_fn(|i| {
+                        f64::from([pos.x, pos.y, pos.z][i]) + 0.5 + step[i] * (0.5 + 1e-5)
+                    });
+                    (&projectile::ROCKET, 0.5, 1.0)
+                } else if let Some(kind) = kind {
                     let offset = if kind == Thrown::Wind {
                         1.0
                     } else {
@@ -256,16 +257,24 @@ impl super::Game {
                     if kind != Thrown::Wind {
                         position[1] += 0.1;
                     }
-                }
+                    let (speed, spread) = match kind {
+                        Thrown::Wind => (1.0, 6.666_666_5),
+                        Thrown::Bottle | Thrown::Splash | Thrown::Lingering => (1.375, 3.0),
+                        _ => (1.1, 6.0),
+                    };
+                    (kind.projectile(), speed, spread)
+                } else {
+                    (&projectile::ARROW, 1.1, 6.0)
+                };
                 self.launch_projectile(
-                    kind.map_or(&projectile::ARROW, Thrown::projectile),
+                    ty,
                     Shot {
                         owner: (0, 0),
                         position,
-                        direction: if kind.is_some() {
-                            step
-                        } else {
+                        direction: if ty.pool == crate::entity::ARROWS {
                             [step[0], step[1] + 0.1, step[2]]
+                        } else {
+                            step
                         },
                         inherited: [0.0; 3],
                         speed,

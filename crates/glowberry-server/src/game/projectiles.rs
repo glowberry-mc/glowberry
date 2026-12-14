@@ -194,7 +194,7 @@ impl Game {
             arrow.removed = true;
             if arrow.pickup == Pickup::Allowed {
                 let (pos, stack) = (arrow.pos, arrow.stack.clone());
-                self.spawn_item(pos, [0.; 3], stack, 10, None);
+                self.mob_drop(pos, stack);
             }
             return true;
         }
@@ -234,9 +234,7 @@ impl Game {
             .iter()
             .find(|p| p.uuid.as_u128() == trident.owner)
             .map(|p| p.entity_id);
-        let [x, y, z] = position;
-        let at = [x.floor() + 0.5, y.floor(), z.floor() + 0.5];
-        self.strike(at, false, owner);
+        self.strike(position, false, owner);
         self.entity_sound("minecraft:item.trident.thunder", position, 5.0, 1.0);
     }
 
@@ -333,12 +331,7 @@ impl Game {
         // Water changes impact speed in this tick. The sweep still uses the
         // displacement measured before drag.
         let end = arrow.next_position();
-        let rotation = projectile::angles(arrow.velocity);
-        for (angle, target) in arrow.rotation.iter_mut().zip(rotation) {
-            *angle += (target - *angle + 180.0)
-                .rem_euclid(360.0)
-                .mul_add(0.2, -36.0);
-        }
+        projectile::turn_towards(&mut arrow.rotation, arrow.velocity);
         if wet {
             if matches!(arrow.kind, Kind::Trident { .. }) {
                 arrow.velocity = arrow.velocity.map(|v| v * f64::from(0.99_f32));
@@ -485,13 +478,13 @@ impl Game {
                 && glowberry_data::tags::block::LIGHTNING_RODS
                     .contains(self.world.block(pos).block().0)
             {
+                // A hit exactly on a face still belongs to the rod's block.
+                let corner = [pos.x, pos.y, pos.z].map(f64::from);
                 self.channel(
                     slot,
-                    [
-                        f64::from(pos.x) + 0.5,
-                        f64::from(pos.y + 1),
-                        f64::from(pos.z) + 0.5,
-                    ],
+                    std::array::from_fn(|i| {
+                        stop[i].clamp(corner[i] + 1e-5, corner[i] + 1.0 - 1e-5)
+                    }),
                 );
             }
             self.hit_target_block(pos, stop, 20, burning);

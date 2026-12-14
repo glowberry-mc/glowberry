@@ -153,7 +153,7 @@ impl Game {
             Thrown::Splash => "minecraft:entity.splash_potion.throw",
             Thrown::Lingering => "minecraft:entity.lingering_potion.throw",
             Thrown::Wind => "minecraft:entity.wind_charge.throw",
-            Thrown::Rocket { .. } => unreachable!("crossbows fire rockets"),
+            Thrown::Rocket { .. } => unreachable!("rockets are not thrown by hand"),
         };
         self.entity_sound_from(sound, origin, 0.5, pitch, 7);
         self.launch_projectile(kind.projectile(), shot);
@@ -260,16 +260,6 @@ impl Game {
         {
             self.entities.fireball_mut(slot).owner_id = id;
         }
-        let ball = self.entities.fireball(slot);
-        if let Some(Thrown::Rocket { age: 0, .. }) = ball.thrown {
-            self.entity_sound_from(
-                "minecraft:entity.firework_rocket.launch",
-                before,
-                3.0,
-                1.0,
-                8,
-            );
-        }
         let wet = projectile::touches_water(&self.world, self.entities.fireball(slot).hitbox());
         let fireball = self.entities.fireball_mut(slot);
         fireball.accelerate(wet);
@@ -350,6 +340,23 @@ impl Game {
             fireball.thrown = Some(Thrown::Rocket { age, lifetime });
             let burst =
                 hit.is_some() || age > lifetime || (block.is_some() && fireball.stars() != 0);
+            if age == 1 {
+                let position = fireball.pos;
+                self.apply_effects([crate::block::Effect::Sound {
+                    except: None,
+                    sound: glowberry_protocol::packets::block::Sound {
+                        sound: glowberry_data::SoundEventId::from_name(
+                            "minecraft:entity.firework_rocket.launch",
+                        )
+                        .unwrap(),
+                        source: 8,
+                        position,
+                        volume: 3.0,
+                        pitch: 1.0,
+                        seed: 0,
+                    },
+                }]);
+            }
             if let Some((pos, _, _)) = block {
                 self.hit_target_block(pos, stop, 8, false);
             }
@@ -381,7 +388,11 @@ impl Game {
             fireball.pos = end;
         }
         let fireball = self.entities.fireball_mut(slot);
-        fireball.rotation = projectile::angles(fireball.velocity);
+        if matches!(thrown, Some(Thrown::Rocket { .. })) {
+            projectile::turn_towards(&mut fireball.rotation, fireball.velocity);
+        } else {
+            fireball.rotation = projectile::angles(fireball.velocity);
+        }
         fireball.removed |= fireball.pos[1] < f64::from(self.world.min_y() - 64);
         if !fireball.removed
             && fireball.thrown == Some(Thrown::Wind)
@@ -436,7 +447,7 @@ impl Game {
                 targets.push(Living::Mob(other));
             }
         });
-        let cause = self.fireball_shooter(owner).or(Some((id, pos)));
+        let cause = self.fireball_shooter(owner);
         for target in targets {
             let point = target.position(self);
             let distance = super::mobs::distance_squared(pos, point).sqrt();

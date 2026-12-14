@@ -254,6 +254,7 @@ impl Game {
         player
             .inventory
             .set_creative_mode(mode == GameMode::Creative);
+        let crouching = player.crouching();
         player.flying = match mode {
             GameMode::Spectator => true,
             GameMode::Creative => player.flying,
@@ -265,6 +266,9 @@ impl Game {
         });
         player.send(&player.abilities());
         let uuid = player.uuid;
+        if crouching != player.crouching() {
+            self.sync_player_use(index);
+        }
         self.broadcast(&play::PlayerInfoGameMode(&[(uuid, mode)]));
         if previous == GameMode::Spectator || mode == GameMode::Spectator {
             self.sleep_progress(was_sleeping);
