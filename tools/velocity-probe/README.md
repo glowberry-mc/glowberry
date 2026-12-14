@@ -120,9 +120,15 @@ including a weak second punch, and follows damage, decay and wobble until
 the boat breaks. A chest raft and its pig survive all ten falls from 3 to
 80 blocks onto stone in 26.4.
 
-The interaction runs cover dismount points on land, in open water, at a
-shore and beside a wall. They also check switching from a cart and using
-a submerged chest boat before and after it stops taking riders.
+The dismount runs check the player's position and height on land, in open
+water, at a shore, beside a wall and under two low ceilings. With one block
+of headroom the player crawls beside the hull. With a block and a half
+they crouch. The probe also checks switching from a cart and using a
+submerged chest boat before and after it stops taking riders.
+
+The `float` rows follow a boat with `NoGravity` for three ticks from seven
+starting heights. It stays still in air and rises in water, even when
+fully submerged.
 
 For each motion tick the replay checks position, velocity, yaw, ground
 contact, fall distance, passenger retention and removal. It also checks
@@ -130,7 +136,8 @@ motion packet order, paddles and the bubble timer. The courses include a
 waterfall, sloping water, open and covered bubble columns, ice, land and
 collisions with blocks, another boat, a player, a minecart and mobs.
 A chicken boards on the tick the hull stops against it. A skeleton horse
-is too wide and gets pushed away.
+is too wide and gets pushed away. A boat passes through an End crystal
+at the same speed as on clear ice. The crystal stays put.
 
 A dedicated server waits for vehicle positions from a controlling player.
 The player cases send paddle and input packets and withhold those positions.

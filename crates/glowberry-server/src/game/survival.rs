@@ -62,7 +62,7 @@ pub(super) enum Stance {
 }
 
 impl Stance {
-    fn height(self) -> f32 {
+    pub(super) fn height(self) -> f32 {
         match self {
             Self::Standing => 1.8,
             Self::Crouching => 1.5,

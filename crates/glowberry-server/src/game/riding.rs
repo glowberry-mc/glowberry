@@ -1,9 +1,12 @@
 //! Player controls, positioning and the two ways mounts move. A controlling
 //! client reports vehicle movement. Clients without vehicle physics can also
 //! drive from their look direction and input on the game thread.
-use super::{BlockPos, Game, GameMode, Hand, Player, encode, mobs::distance_to_box, play, respawn};
+use super::{
+    BlockPos, Game, GameMode, Hand, Player, encode, mobs::distance_to_box, play, respawn,
+    survival::Stance,
+};
 use crate::entity::{
-    BOATS, CARTS, Slot,
+    BOATS, CARTS, Slot, boat,
     item::BLOCK_DROP_DELAY,
     mob::{Hazard, Mob, Pursuit, Target, block_at},
     physics,
@@ -619,30 +622,9 @@ impl Game {
         let Some(vehicle) = self.vehicle(index) else {
             return;
         };
-        let p = &self.players[index];
+        let p = &mut self.players[index];
         let at = match vehicle {
-            Vehicle::Boat(slot) => {
-                let boat = self.entities.boat(slot);
-                let [x, y, z] = boat.pos;
-                let top = y + crate::entity::boat::HEIGHT;
-                // Clear the hull's diagonal and the player's half width.
-                let [dx, dz] = crate::entity::boat::heading(p.yaw).map(f64::from);
-                let diagonal = (crate::entity::boat::WIDTH * std::f64::consts::SQRT_2) as f32;
-                let radius = f64::from(diagonal) * 0.5 + f64::from(0.3_f32) + f64::from(5e-6_f32);
-                let reach = radius / dx.abs().max(dz.abs());
-                let (out_x, out_z) = (x + dx * reach, z + dz * reach);
-                let below = block_at([out_x, top - 1., out_z]);
-                if self.world.block(below).data().fluid.is_water() {
-                    [x, top, z]
-                } else {
-                    [top, top - 1.]
-                        .into_iter()
-                        .find_map(|y| {
-                            respawn::landing_at(&self.world, [out_x, y, out_z], true, 1.8)
-                        })
-                        .unwrap_or([x, top, z])
-                }
-            }
+            Vehicle::Boat(slot) => boat_exit(&self.world, self.entities.boat(slot), p),
             Vehicle::Cart(slot) => {
                 let cart = self.entities.cart(slot);
                 let [x, y, z] = cart.pos;
@@ -656,9 +638,34 @@ impl Game {
             Vehicle::Mob(slot) => dismount_position(&self.world, self.entities.mob(slot), p.yaw),
         };
         let angles = [p.yaw, p.pitch];
-        self.unseat(p.entity_id);
         self.teleport_player(index, at, angles, [false; 5]);
     }
+}
+
+fn boat_exit(world: &dyn physics::Terrain, hull: &boat::Boat, player: &mut Player) -> [f64; 3] {
+    let [x, y, z] = hull.pos;
+    let top = y + boat::HEIGHT;
+    // The cardinal exits clear half the hull diagonal and half the player's
+    // width by 0.000005 blocks. Diagonal exits clear that distance on both axes.
+    let radius = boat::WIDTH * std::f64::consts::FRAC_1_SQRT_2 + 0.3 + 5e-6;
+    let [dx, dz] = boat::heading(player.yaw).map(f64::from);
+    let reach = radius / dx.abs().max(dz.abs());
+    let (out_x, out_z) = (x + dx * reach, z + dz * reach);
+    let below = block_at([out_x, top - 1., out_z]);
+    if !world.block(below).data().fluid.is_water() {
+        for stance in [Stance::Standing, Stance::Crouching, Stance::Crawling] {
+            for y in [top, top - 1.] {
+                if let Some(at) =
+                    respawn::landing_at(world, [out_x, y, out_z], true, stance.height())
+                {
+                    // The first suffocation check precedes the next pose update.
+                    player.stance = stance;
+                    return at;
+                }
+            }
+        }
+    }
+    [x, top, z]
 }
 
 fn dismount_position(world: &dyn physics::Terrain, mob: &Mob, yaw: f32) -> [f64; 3] {

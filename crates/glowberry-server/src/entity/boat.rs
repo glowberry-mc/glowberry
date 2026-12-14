@@ -335,10 +335,11 @@ impl Boat {
     }
 
     fn drift(&mut self, world: &dyn Terrain, water: &Water) {
+        const GRAVITY: f64 = 0.04;
         let gravity = if self.cargo.saved.no_gravity {
             0.
         } else {
-            0.04
+            GRAVITY
         };
         let [cx, cz] = water.current;
         let length = cx.hypot(cz);
@@ -359,18 +360,15 @@ impl Boat {
                 self.velocity[1] -= 0.0007;
                 0.9
             } else {
-                // Still water behaves like a damped spring. The trace settles
-                // with 65% of the hull below water. Once swamped the restoring
-                // force stops depending on depth.
-                const DRAFT: f64 = HEIGHT * 0.65;
+                // The NoGravity runs isolate the lift that balances a boat at
+                // 65% immersion. A swamped hull gets only the lift for 1%.
+                const LIFT: f64 = 0.75 * GRAVITY / (HEIGHT * 0.65);
                 let depth = if water.under {
-                    HEIGHT * f64::from(0.01_f32)
+                    HEIGHT * 0.01
                 } else {
                     surface - self.pos[1]
                 };
-                let displacement = depth - DRAFT;
-                self.velocity[1] =
-                    0.75 * self.velocity[1] + (0.75 * gravity / DRAFT) * displacement;
+                self.velocity[1] = 0.75 * (self.velocity[1] - gravity) + LIFT * depth;
                 if water.under { 0.45 } else { 0.9 }
             }
         } else {
