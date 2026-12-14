@@ -1195,7 +1195,7 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
 fn nearest<K: PartialOrd>(
     world: &crate::world::World,
     origin: BlockPos,
-    range: i32,
+    [range, vertical]: [i32; 2],
     matches: fn(BlockState) -> bool,
     mut rank: impl FnMut(BlockPos) -> Option<K>,
 ) -> Option<BlockPos> {
@@ -1205,7 +1205,8 @@ fn nearest<K: PartialOrd>(
             let Some(chunk) = world.loaded(ChunkPos { x, z }) else {
                 continue;
             };
-            chunk.find_blocks(origin.y - range..=origin.y + range, matches, |dx, y, dz| {
+            let heights = origin.y - vertical..=origin.y + vertical;
+            chunk.find_blocks(heights, matches, |dx, y, dz| {
                 let pos = BlockPos::new(x * 16 + dx as i32, y, z * 16 + dz as i32);
                 if (pos.x - origin.x).abs() > range || (pos.z - origin.z).abs() > range {
                     return;

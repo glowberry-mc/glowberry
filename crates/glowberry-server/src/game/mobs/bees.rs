@@ -45,7 +45,7 @@ fn flower(state: BlockState) -> bool {
 fn find_flower(world: &World, here: BlockPos) -> Option<BlockPos> {
     // Workers search outwards in block steps. At equal distances the
     // western column comes first, and the southern flower within a column.
-    nearest(world, here, 5, flower, |p| {
+    nearest(world, here, [5; 2], flower, |p| {
         let steps = here.x.abs_diff(p.x) + here.y.abs_diff(p.y) + here.z.abs_diff(p.z);
         Some((steps, p.x, std::cmp::Reverse(p.z)))
     })
@@ -317,7 +317,7 @@ impl Game {
                 && available(p)
         });
         if home.is_none() && flight.search_delay == 0 && mob.goal_update() {
-            home = nearest(&self.world, block_at(mob.pos), 20, is_hive, |pos| {
+            home = nearest(&self.world, block_at(mob.pos), [20; 2], is_hive, |pos| {
                 let distance = distance_squared(mob.pos, centre(pos));
                 (distance <= 20.0 * 20.0 && available(pos)).then_some(distance)
             });

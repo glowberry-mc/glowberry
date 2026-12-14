@@ -1377,3 +1377,34 @@ case copper 100 36 -2 2 3008 0 3023 15
 11 3014 0 2 redstone_block
 15 3010 0 2 air
 16 3014 0 2 air
+
+case interact_copper 80 36 -2 3 3040 0 3055 15
+0 3040 -2 0 3055 -1 15 stone
+0 3042 0 3 exposed_copper_bulb
+0 3042 0 4 comparator[facing=north]
+0 3042 0 5 redstone_lamp
+0 3046 0 3 exposed_copper_door[half=lower]
+0 3046 1 3 exposed_copper_door[half=upper]
+0 3050 0 3 weathered_copper_trapdoor
+0 3053 0 3 weathered_copper_chest[facing=north,type=left]
+0 3054 0 3 weathered_copper_chest[facing=north,type=right]
+0 3053 0 4 comparator[facing=north]
+0 3054 1 3 hopper
+0 items 3054 1 3 0 iron_ingot 5
+2 3042 0 2 redstone_block
+3 3046 0 2 redstone_block
+4 touch 3042 0 3 iron_axe
+4 3050 0 2 redstone_block
+6 touch 3050 0 3 honeycomb:sneak
+7 3046 0 2 air
+8 3042 0 2 air
+8 3050 0 2 air
+9 touch 3046 1 3 iron_axe:sneak
+10 touch 3042 0 3 honeycomb
+11 touch 3046 0 3 air
+12 3042 0 2 redstone_block
+14 touch 3054 0 3 honeycomb:sneak
+16 3042 0 2 air
+18 touch 3053 0 3 iron_axe:sneak
+20 touch 3042 0 3 iron_axe
+22 touch 3054 0 3 iron_axe:sneak

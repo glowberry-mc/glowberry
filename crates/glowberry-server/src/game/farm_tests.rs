@@ -834,36 +834,44 @@ fn matches_vanilla_copper_trace() {
             .skip(1)
             .map(|v| v.parse::<i32>().unwrap())
             .collect::<Vec<_>>();
-        let [target, near, d, samples, changes, after] = fields[..] else {
+        let [
+            first,
+            second,
+            x,
+            y,
+            z,
+            index,
+            samples,
+            changes,
+            after_first,
+            after_second,
+        ] = fields[..]
+        else {
             panic!("{line}")
         };
-        let state = BlockState(target as u16);
-        let at = BlockPos::new(9, 81, 8 + d - 2);
-        game.world.set_block(at, BlockState(near as u16));
-        let upper = if state == block::COPPER_DOOR {
-            state.with_str("half", "upper").unwrap()
-        } else {
-            block::AIR
+        let positions = [P, BlockPos::new(x, y, z)];
+        let reset = |game: &mut Game| {
+            for (pos, id) in positions.into_iter().zip([first, second]) {
+                game.world.set_block(pos, BlockState(id as u16));
+            }
         };
-        game.world.set_block(P, state);
-        game.world.set_block(TOP, upper);
+        reset(&mut game);
         let mut actual = 0;
         for seed in 0..samples {
             game.world.block_random =
                 glowberry_terrain::random::Legacy::new(42 + i64::from(seed) * 100003);
-            tick_plot(&mut game, P);
-            let changed = game.world.block(P);
-            if changed == state {
+            tick_plot(&mut game, positions[index as usize]);
+            let result = positions.map(|pos| i32::from(game.world.block(pos).id()));
+            if result == [first, second] {
                 continue;
             }
-            assert_eq!(i32::from(changed.id()), after, "{line}");
+            assert_eq!(result, [after_first, after_second], "{line}");
             actual += 1;
-            game.world.set_block(P, state);
-            game.world.set_block(TOP, upper);
+            reset(&mut game);
         }
         assert_eq!(actual, changes, "{line}");
-        game.world.set_block(at, block::AIR);
+        game.world.set_block(positions[1], block::AIR);
         count += 1;
     }
-    assert!(count >= 20 && input.ends_with("end\n"));
+    assert!(count >= 66 && input.ends_with("end\n"));
 }

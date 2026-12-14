@@ -16,7 +16,7 @@ use crate::{
     world::chunk::ChunkPos,
 };
 
-pub use ground::{ENDER_GROUND, FARM_GROUND, VILLAGE_GROUND, surface_changed};
+pub use ground::{ENDER_GROUND, FARM_GROUND, GOLEM_GROUND, VILLAGE_GROUND, surface_changed};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Intent {
@@ -260,6 +260,9 @@ impl SearchScratch {
                 Some(pos) if distance(start, pos) >= range => Some(0),
                 Some(_) => None,
             }
+        } else if goal == Intent::Visit && mob.ty.hooks.partial_visits {
+            // Even a nearby goal can need a detour longer than the follow range.
+            Some(0)
         } else {
             // A melee target can be standing somewhere the mob cannot enter.
             pursuit.then_some(u32::from(goal != Intent::Melee))

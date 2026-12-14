@@ -2,14 +2,17 @@
 
 use glowberry_data::{
     BlockState, block,
-    property::{COPPER_GOLEM_POSE, CopperGolemPose, FACING, LIT, POWERED},
+    property::{
+        CHEST_TYPE, COPPER_GOLEM_POSE, ChestHalf, CopperGolemPose, DOUBLE_BLOCK_HALF, FACING, LIT,
+        POWERED, TallHalf,
+    },
     tags,
 };
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 use glowberry_terrain::random::Rng as _;
 
 use super::{Actor, Behaviour, BlockWorld, HORIZONTAL_AWAY, UseResult, flags, set};
-use crate::{block::Effect, rng::Rng};
+use crate::{block::Effect, container::resolve_chest_pair, rng::Rng};
 
 pub(in crate::block) fn tick(
     level: &mut BlockWorld<'_>,
@@ -20,6 +23,12 @@ pub(in crate::block) fn tick(
     let Some(age @ 0..=2) = state.copper_finish() else {
         return;
     };
+    // The other half changes with its partner through the shape update.
+    if state.get(DOUBLE_BLOCK_HALF) == Some(TallHalf::Upper)
+        || state.get(CHEST_TYPE) == Some(ChestHalf::Right)
+    {
+        return;
+    }
     let mut roll = |level: &mut BlockWorld<'_>| {
         level
             .block_random()
@@ -70,8 +79,8 @@ pub(super) fn tool(
     state: BlockState,
 ) -> Option<UseResult> {
     let finish = state.copper_finish()?;
-    let (next, event, result) = if item.item().name() == "minecraft:honeycomb" && finish < 4 {
-        (finish + 4, 3003, UseResult::Consumed)
+    let (next, event, axe_sound) = if item.item().name() == "minecraft:honeycomb" && finish < 4 {
+        (finish + 4, 3003, None)
     } else if tags::item::AXES.contains(item.item().0) {
         if finish == 0 {
             if !tags::block::COPPER_GOLEM_STATUES.contains(state.block().0) {
@@ -80,19 +89,32 @@ pub(super) fn tool(
             level.effects.push(Effect::CopperGolem { pos });
             return Some(UseResult::WoreTool);
         }
-        let (next, sound, event) = if finish >= 4 {
-            (finish - 4, "minecraft:item.axe.wax_off", 3004)
+        if finish >= 4 {
+            (finish - 4, 3004, Some("minecraft:item.axe.wax_off"))
         } else {
-            (finish - 1, "minecraft:item.axe.scrape", 3005)
-        };
-        level.play_sound(Some(actor.entity_id), pos, sound, 1.0, 1.0);
-        (next, event, UseResult::WoreTool)
+            (finish - 1, 3005, Some("minecraft:item.axe.scrape"))
+        }
     } else {
         return None;
     };
     level.set_block(pos, state.with_copper_finish(next).unwrap(), flags::DEFAULT);
-    level.level_event(None, event, pos, 0);
-    Some(result)
+    if let Some(sound) = axe_sound {
+        level.play_sound(Some(actor.entity_id), pos, sound, 1.0, 1.0);
+    }
+    let (right, left) = resolve_chest_pair(pos, |at| level.block(at));
+    let partner = left.map(|left| if pos == right { left } else { right });
+    for at in std::iter::once(pos).chain(partner) {
+        level.level_event(None, event, at, 0);
+        if axe_sound.is_none() {
+            // Both wax sounds originate at the clicked half.
+            level.play_sound(None, pos, "minecraft:item.honeycomb.wax_on", 1.0, 1.0);
+        }
+    }
+    Some(if axe_sound.is_some() {
+        UseResult::WoreTool
+    } else {
+        UseResult::Consumed
+    })
 }
 
 /// The first flash cleans the contact block. Each subsequent walk removes

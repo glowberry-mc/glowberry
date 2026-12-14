@@ -18,6 +18,14 @@ use glowberry_terrain::random::Legacy;
 
 const HERE: BlockPos = BlockPos::new(8, 80, 8);
 const THERE: BlockPos = BlockPos::new(10, 80, 8);
+const DELIVERY: BlockPos = BlockPos::new(8, 80, 10);
+const ACTIONS: [&str; 5] = [
+    "IDLE",
+    "GETTING_ITEM",
+    "GETTING_NO_ITEM",
+    "DROPPING_ITEM",
+    "DROPPING_NO_ITEM",
+];
 
 fn plot() -> (TestWorld, Game) {
     let dir =
@@ -196,9 +204,71 @@ fn setup_sort(game: &mut Game, plot: &str) -> Slot {
         };
         assert!(dest.set(&mut game.world, 3, fill));
     }
-    let slot = game.summon(NAME, [9.5, 80., 8.5], Compound::new()).unwrap();
+    let x = match plot {
+        "edge" => 7.,
+        "outside" => 6.99,
+        _ => 9.5,
+    };
+    let slot = game.summon(NAME, [x, 80., 8.5], Compound::new()).unwrap();
     game.entities.mob_mut(slot).ticks = 1;
     slot
+}
+
+fn start_trip(game: &mut Game, source: BlockPos) -> Slot {
+    game.discard_entities_for_trace();
+    let corner = ChunkPos::of_block(source);
+    for x in 0..=corner.x {
+        for z in corner.z.min(0)..=corner.z.max(0) {
+            load(game, ChunkPos { x, z });
+        }
+    }
+    for x in 7..=source.x + 1 {
+        for z in source.z.min(8) - 1..=source.z.max(10) + 1 {
+            game.world
+                .set_block(BlockPos::new(x, 79, z), block::GRASS_BLOCK);
+        }
+    }
+    if source.y != HERE.y {
+        for x in HERE.x + 1..=source.x + 1 {
+            let step = x - HERE.x;
+            let height = HERE.y + (source.y - HERE.y).clamp(-step, step);
+            for y in 70..=89 {
+                game.world.set_block(
+                    BlockPos::new(x, y, HERE.z),
+                    if y < height { block::STONE } else { block::AIR },
+                );
+            }
+        }
+    }
+    game.world.set_block(DELIVERY, block::AIR);
+    game.world.set_block(DELIVERY, block::CHEST);
+    game.world.set_block(source, block::COPPER_CHEST);
+    let chest = Container::at(&game.world, &game.rules, source).unwrap();
+    assert!(chest.set(&mut game.world, 0, stack("stone", 45)));
+    let slot = game
+        .summon(
+            NAME,
+            [8.5, 80., 8.5],
+            Compound::new().with("OnGround", true),
+        )
+        .unwrap();
+    // Start with the search due, before an idle stroll can move the origin.
+    game.entities.mob_mut(slot).ticks = 1;
+    slot
+}
+
+fn next_action(game: &mut Game, slot: Slot) -> u32 {
+    let before = game.entities.mob(slot).state[1];
+    for elapsed in 1..=700 {
+        game.world.tick();
+        game.tick_entities();
+        game.sweep_entities();
+        game.tick_block_entities();
+        if game.entities.mob(slot).state[1] != before {
+            return elapsed;
+        }
+    }
+    panic!("golem stalled at {:?}", game.entities.mob(slot).pos);
 }
 
 #[test]
@@ -211,6 +281,9 @@ fn matches_vanilla_copper_golem_trace() {
     game.players[0].awaiting_teleport = None;
     game.set_game_mode(0, GameMode::Survival);
     let mut rows = 0;
+    let mut source_pos = HERE;
+    let mut walks = 0;
+    let mut strikes = 0;
     let mut slot = None;
     for line in std::fs::read_to_string(path).unwrap().lines() {
         let f: Vec<_> = line.split_whitespace().collect();
@@ -370,14 +443,7 @@ fn matches_vanilla_copper_golem_trace() {
                 }
                 game.golem_goal(slot);
                 let mob = game.entities.mob(slot);
-                let actions = [
-                    "IDLE",
-                    "GETTING_ITEM",
-                    "GETTING_NO_ITEM",
-                    "DROPPING_ITEM",
-                    "DROPPING_NO_ITEM",
-                ];
-                assert_eq!(actions[mob.state[1] as usize], action, "{line}");
+                assert_eq!(ACTIONS[mob.state[1] as usize], action, "{line}");
                 assert_eq!(
                     mob.equipment("mainhand").count().to_string(),
                     held,
@@ -391,8 +457,71 @@ fn matches_vanilla_copper_golem_trace() {
                 assert_eq!(count(THERE, 0).to_string(), dest, "{line}");
                 rows += 1;
             }
+            ["range", dx, dy, dz, found] => {
+                game.world.set_block(source_pos, block::AIR);
+                game.world.set_block(THERE, block::AIR);
+                source_pos = BlockPos::new(
+                    HERE.x + dx.parse::<i32>().unwrap(),
+                    HERE.y + dy.parse::<i32>().unwrap(),
+                    HERE.z + dz.parse::<i32>().unwrap(),
+                );
+                let worker = start_trip(&mut game, source_pos);
+                assert_eq!(
+                    game.next_chest(worker),
+                    (found == "true").then_some(source_pos),
+                    "{line}"
+                );
+                slot = Some(worker);
+            }
+            ["walk", duration, action, held, source, dest] => {
+                let slot = slot.unwrap();
+                let elapsed = next_action(&mut game, slot);
+                let mob = game.entities.mob(slot);
+                assert_eq!(ACTIONS[mob.state[1] as usize], action, "{line}");
+                let expected = duration.parse::<u32>().unwrap();
+                if action == "IDLE" {
+                    assert_eq!(elapsed, expected, "{line}");
+                } else {
+                    // The walk can take a different route. Lid timing is exact.
+                    assert!(elapsed.abs_diff(expected) <= 20, "{line}: {elapsed}");
+                }
+                assert_eq!(
+                    mob.equipment("mainhand").count().to_string(),
+                    held,
+                    "{line}"
+                );
+                for (at, count) in [(source_pos, source), (DELIVERY, dest)] {
+                    let chest = Container::at(&game.world, &game.rules, at).unwrap();
+                    assert_eq!(
+                        chest.get(&game.world, 0).count().to_string(),
+                        count,
+                        "{line}"
+                    );
+                }
+                walks += 1;
+            }
+            ["bolt", before, deadline, after, next, health] => {
+                game.discard_entities_for_trace();
+                let tag = Compound::new()
+                    .with("NoAI", true)
+                    .with("weather_state", before)
+                    .with("next_weather_age", deadline.parse::<i64>().unwrap());
+                let pos = [8.5, 80., 8.5];
+                let worker = game.summon(NAME, pos, tag).unwrap();
+                game.strike(pos, false, None);
+                game.tick_lightning();
+                game.tick_lightning();
+                game.bolts.clear();
+                let mob = reload(&mut game, worker);
+                assert_eq!(AGES[mob.state[0] as usize], after, "{line}");
+                assert_eq!(mob.golem().next.to_string(), next, "{line}");
+                assert_eq!(mob.health, health.parse::<f32>().unwrap(), "{line}");
+                strikes += 1;
+            }
             _ => panic!("bad copper recording: {line}"),
         }
     }
-    assert_eq!(rows, 12 * 121);
+    assert_eq!(rows, 14 * 121);
+    assert_eq!(walks, 16);
+    assert_eq!(strikes, 12);
 }

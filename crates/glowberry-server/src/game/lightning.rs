@@ -20,7 +20,7 @@ use crate::{
         ITEMS, ORBS, Slot, intersects,
         mob::{
             block_at, nether,
-            vanilla::{creeper, storm},
+            vanilla::{copper, creeper, storm},
         },
     },
     vitals::DamageKind,
@@ -321,6 +321,10 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         match mob.type_id.name() {
             "minecraft:creeper" => creeper::charge(mob),
+            copper::NAME if first && mob.state[0] > 0 && mob.golem().next != copper::WAXED => {
+                mob.state[0] -= 1;
+                mob.golem_mut().next = -1;
+            }
             "minecraft:pig" if !peaceful => {
                 self.convert_mob(slot, nether::ZOMBIFIED, false);
                 return;

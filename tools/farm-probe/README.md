@@ -237,10 +237,11 @@ separate fluid trace follows water after supports are removed.
 
 ## Copper
 
-Each plot samples 65,536 seeds with the same starting state. The replay
-compares both the number of changes and the resulting state id. The plots
-include mixed families, wax, a two-block door and neighbours four and five
-steps away along the axes.
+Each plot samples 65,536 seeds with the same starting state. The probe
+tries every randomly ticking copper family, including lightning rods.
+It ticks each half of a door or double chest separately and compares the
+number of changes and both resulting state ids. Other plots cover wax
+and neighbours from different families four and five steps away.
 
 ```sh
 work="$(mktemp -d)"

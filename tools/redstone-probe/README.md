@@ -257,4 +257,7 @@ GLOWBERRY_REDSTONE_LAYOUTS="$work/layouts.txt" GLOWBERRY_REDSTONE_TRACE="$work/v
 The `copper` layout in the main recording pulses bare and waxed bulbs twice,
 reads them through comparators and runs items through a pair of copper
 chests between two hoppers. The replay checks block changes and sounds in
-order, including the rising edge that toggles each bulb.
+order, including the rising edge that toggles each bulb. In
+`interact_copper` a player waxes and scrapes copper beside working
+circuits. The replay checks the order of block writes, sounds and level
+events, including both halves of a double chest.

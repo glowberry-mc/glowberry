@@ -20,6 +20,11 @@ pub static FARM_GROUND: Ground = Ground {
     step_height: 0.6,
 };
 
+pub static GOLEM_GROUND: Ground = Ground {
+    step_height: 1.0,
+    ..FARM_GROUND
+};
+
 /// Villagers walk through doors they can open by hand, opening them on the
 /// way.
 pub static VILLAGE_GROUND: Ground = Ground {
