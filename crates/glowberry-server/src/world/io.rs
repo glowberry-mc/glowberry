@@ -393,7 +393,7 @@ pub enum Loaded {
     /// Allows the game to ask again if the chunk comes back into view.
     Cancelled(ChunkPos),
     Player(PlayerRead),
-    Map(i32, Option<maps::Header>),
+    Map(i32, Option<maps::MapFile>),
 }
 
 /// A player's file as read for a joining connection.

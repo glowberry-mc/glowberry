@@ -88,6 +88,7 @@ mod fortress;
 mod ghast;
 mod gravity;
 mod hopper;
+mod maps;
 mod minecart;
 mod nether;
 mod piglin;
@@ -145,6 +146,7 @@ async fn main() -> AppExit {
             "--survival" => state.survival = true,
             "--craft" => state.craft = true,
             "--special-crafting" => state.special_crafting = true,
+            "--maps" => state.maps = true,
             "--brew" => state.brew = true,
             "--smelt" => state.smelt = true,
             "--advancements" => state.advancements = Some(false),
@@ -241,6 +243,8 @@ pub struct State {
     survival: bool,
     craft: bool,
     special_crafting: bool,
+    maps: bool,
+    map_wire: maps::Wire,
     brew: bool,
     drank: Arc<AtomicBool>,
     smelt: bool,
@@ -475,6 +479,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.smelt {
         return smelt(bot, event).await;
+    }
+    if state.maps {
+        return maps::handle(bot, event, state.map_wire).await;
     }
     if state.special_crafting {
         return special_crafting::handle(bot, event).await;

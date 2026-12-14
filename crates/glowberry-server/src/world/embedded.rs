@@ -154,9 +154,9 @@ impl Files {
             .fold(counter, i32::max))
     }
 
-    pub(super) fn map_header(&self, id: i32) -> Option<maps::Header> {
+    pub(super) fn map_file(&self, id: i32) -> Option<maps::MapFile> {
         let data = self.data(&format!("{}/{id}.dat", maps::DIRECTORY)).ok()??;
-        maps::Header::decode(&data)
+        maps::MapFile::decode(data)
     }
 
     pub(super) fn save_level(&self, file: LevelFile) {
@@ -168,7 +168,9 @@ impl Files {
                 for id in save.first..=save.last {
                     self.write_data(&format!("{dir}/{id}.dat"), save.data());
                 }
-                self.write_data(&format!("{dir}/last_id.dat"), save.counter());
+                if save.allocate {
+                    self.write_data(&format!("{dir}/last_id.dat"), save.counter());
+                }
             }
             LevelFile::Level(level) => {
                 self.write("level.dat", Compound::new().with("Data", level.data))

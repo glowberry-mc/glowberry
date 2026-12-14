@@ -1,8 +1,12 @@
-//! Map ids belong to the level. Only the IO worker handles pixels, even
-//! when a player extends a map from another dimension.
+//! The level owns the map index. Dimensions share the live pixels, while
+//! the overworld IO queue orders loads, snapshots and id reservations.
+
+mod chest;
+mod raster;
+mod tracking;
 
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     sync::{
         Arc,
         mpsc::{Receiver, Sender, TryRecvError, channel},
@@ -17,13 +21,11 @@ use glowberry_nbt::{Compound, Tag};
 use glowberry_nbt::{Limits, read_gzip_file, write_gzip_file};
 
 use glowberry_data::villagers::MapTarget;
-use glowberry_protocol::packets::{
-    block::BlockPos,
-    inventory::{MapDecoration, MapItemData},
-};
+use glowberry_protocol::packets::block::BlockPos;
 use glowberry_structures::Structures;
 
 use super::{FastSet, LevelFile, Request, World, chunk::ChunkPos, storage};
+use tracking::Active;
 
 pub(super) const DIRECTORY: &str = "data/minecraft/maps";
 const CACHE_SIZE: usize = 128;
@@ -226,6 +228,7 @@ impl World {
             z: centre(z),
             tracking: None,
             unlimited: Some(1),
+            locked: false,
         };
         let id = self.maps().create(map, false)?;
         let marker = Compound::new()
@@ -256,6 +259,8 @@ pub(crate) struct Maps {
     // Remember missing maps too, so a grid edit doesn't keep retrying them.
     headers: VecDeque<(i32, Option<Header>)>,
     pending: FastSet<i32>,
+    active: HashMap<i32, Active>,
+    chests: Vec<chest::Chest>,
 }
 
 impl Maps {
@@ -265,10 +270,21 @@ impl Maps {
             files,
             headers: VecDeque::new(),
             pending: FastSet::default(),
+            active: HashMap::new(),
+            chests: Vec::new(),
         }
     }
 
-    pub(super) fn loaded(&mut self, id: i32, header: Option<Header>) {
+    pub(super) fn loaded(&mut self, id: i32, data: Option<MapFile>) {
+        let header = data.as_ref().map(|file| file.header.clone());
+        if let Some(file) = data {
+            self.active.entry(id).or_insert_with(|| Active::new(file));
+        }
+        self.remember(id, header);
+    }
+
+    fn remember(&mut self, id: i32, header: Option<Header>) {
+        self.headers.retain(|(key, _)| *key != id);
         self.pending.remove(&id);
         if self.headers.len() == CACHE_SIZE {
             self.headers.pop_front();
@@ -283,53 +299,109 @@ impl Maps {
             return Some(false);
         }
         self.header(id)
-            .map(|header| header.is_some_and(|map| map.scale < 4))
+            .map(|header| header.is_some_and(|map| !map.locked && map.scale < 4))
     }
 
-    pub(crate) fn decorations(&mut self, id: i32, markers: &Compound) -> Option<MapItemData> {
-        let map = self.header(id)??;
-        let types = glowberry_data::StaticRegistry::get("minecraft:map_decoration_type")?;
-        let axis = |block: f64, centre: i32| {
-            let offset = (block - f64::from(centre)) / f64::from(1 << map.scale);
-            (offset.abs() <= 63.0).then_some((2.0 * offset + 0.5) as i8)
+    /// An empty map centres on the grid with its first edge at -64.
+    pub(crate) fn survey(&mut self, dimension: &str, pos: BlockPos) -> Option<i32> {
+        let centre = |n: i32| (n + 64).div_euclid(128) * 128;
+        let header = Header {
+            dimension: dimension.into(),
+            x: centre(pos.x),
+            z: centre(pos.z),
+            scale: 0,
+            tracking: None,
+            unlimited: None,
+            locked: false,
         };
-        let decorations = markers
-            .iter()
-            .filter_map(|(_, tag)| {
-                let marker = tag.as_compound()?;
-                Some(MapDecoration {
-                    kind: types.id_of(marker.str("type")?)? as i32,
-                    x: axis(marker.double("x")?, map.x)?,
-                    z: axis(marker.double("z")?, map.z)?,
-                    rotation: ((marker.float("rotation")? / 22.5).round() as i8) & 15,
-                })
+        let id = self.create(header.clone(), false)?;
+        self.active.insert(id, Active::new(MapFile::blank(header)));
+        Some(id)
+    }
+
+    fn open(&mut self, id: i32) -> Option<&mut Active> {
+        if !self.active.contains_key(&id) {
+            self.header(id)??;
+            self.request(id);
+            return None;
+        }
+        self.active.get_mut(&id)
+    }
+
+    pub(crate) fn has_header(&mut self, id: i32) -> bool {
+        self.header(id).flatten().is_some()
+    }
+
+    pub(crate) fn can_lock(&mut self, id: i32) -> bool {
+        self.last != i32::MAX
+            && self.open(id).is_some_and(|map| {
+                map.keep = true;
+                !map.file.header.locked
             })
-            .collect();
-        Some(MapItemData {
-            id,
-            scale: map.scale,
-            decorations,
-        })
+    }
+
+    pub(crate) fn lock(&mut self, source: i32) -> Option<i32> {
+        let mut file = self.open(source)?.file.clone();
+        if file.header.locked {
+            return None;
+        }
+        file.header.locked = true;
+        file.extra.remove("frames");
+        let id = self.reserve(file.header.clone(), false, Some(&file))?;
+        self.active.insert(id, Active::new(file));
+        Some(id)
+    }
+
+    pub(super) fn save(&mut self) {
+        for (&id, active) in &mut self.active {
+            if active.dirty {
+                let save = MapSave {
+                    first: id,
+                    last: id,
+                    map: active.file.header.clone(),
+                    content: Some(active.file.clone()),
+                    allocate: false,
+                };
+                if self
+                    .files
+                    .send(Request::File(LevelFile::Maps(Box::new(save))))
+                    .is_ok()
+                {
+                    active.dirty = false;
+                }
+            }
+        }
     }
 
     fn header(&mut self, id: i32) -> Option<Option<&Header>> {
         if id < 0 || id > self.last {
             return Some(None);
         }
-        if let Some((_, header)) = self.headers.iter().find(|(key, _)| *key == id) {
+        if self.active.contains_key(&id) {
+            let map = &self.active[&id];
+            return Some(Some(&map.file.header));
+        }
+        if let Some(index) = self.headers.iter().position(|(key, _)| *key == id) {
+            let header = &self.headers[index].1;
             return Some(header.as_ref());
         }
+        self.request(id);
+        None
+    }
+
+    fn request(&mut self, id: i32) {
         if self.pending.len() < CACHE_SIZE
             && self.pending.insert(id)
             && self.files.send(Request::LoadMap(id)).is_err()
         {
             self.pending.remove(&id);
-            return Some(None);
         }
-        None
     }
 
     pub(crate) fn extend(&mut self, source: i32, shift: bool) -> Option<i32> {
+        if let Some(active) = self.active.get(&source) {
+            return self.create(active.file.header.extended()?, shift);
+        }
         let index = self.headers.iter().position(|(id, _)| *id == source)?;
         let map = self.headers[index].1.as_ref()?.extended()?;
         // Keep the source for the next craft in the same quick move.
@@ -339,6 +411,10 @@ impl Maps {
     }
 
     fn create(&mut self, map: Header, shift: bool) -> Option<i32> {
+        self.reserve(map, shift, None)
+    }
+
+    fn reserve(&mut self, map: Header, shift: bool, content: Option<&MapFile>) -> Option<i32> {
         let first = self.last.checked_add(1)?;
         // Quick move processes both the moved stack and its copy. Only
         // the first id reaches the player, but both maps persist.
@@ -347,12 +423,14 @@ impl Maps {
             first,
             last,
             map: map.clone(),
+            content: content.cloned(),
+            allocate: true,
         };
         self.files
             .send(Request::File(LevelFile::Maps(Box::new(save))))
             .ok()?;
         self.last = last;
-        self.loaded(first, Some(map));
+        self.remember(first, Some(map));
         Some(first)
     }
 }
@@ -365,6 +443,7 @@ pub(super) struct Header {
     z: i32,
     tracking: Option<i8>,
     unlimited: Option<i8>,
+    locked: bool,
 }
 
 impl Header {
@@ -378,11 +457,12 @@ impl Header {
             z: data.int("zCenter")?,
             tracking: data.byte("trackingPosition"),
             unlimited: data.byte("unlimitedTracking"),
+            locked: data.byte("locked").unwrap_or(0) != 0,
         })
     }
 
     fn extended(&self) -> Option<Self> {
-        if self.scale >= 4 {
+        if self.locked || self.scale >= 4 {
             return None;
         }
         let scale = self.scale + 1;
@@ -400,7 +480,57 @@ impl Header {
     }
 }
 
+#[derive(Clone)]
+pub(super) struct MapFile {
+    header: Header,
+    pixels: Box<[u8; 128 * 128]>,
+    extra: Compound,
+}
+
+impl MapFile {
+    fn blank(header: Header) -> Self {
+        Self {
+            header,
+            pixels: Box::new([0; 128 * 128]),
+            extra: Compound::new(),
+        }
+    }
+
+    pub(super) fn decode(mut data: Compound) -> Option<Self> {
+        let header = Header::decode(&data)?;
+        let pixels = match data.remove("colors") {
+            Some(Tag::ByteArray(bytes)) => bytes
+                .iter()
+                .map(|&b| b as u8)
+                .collect::<Vec<_>>()
+                .into_boxed_slice()
+                .try_into()
+                .ok()?,
+            None => Box::new([0; 128 * 128]),
+            _ => return None,
+        };
+        for key in [
+            "dimension",
+            "scale",
+            "xCenter",
+            "zCenter",
+            "locked",
+            "trackingPosition",
+            "unlimitedTracking",
+        ] {
+            data.remove(key);
+        }
+        Some(Self {
+            header,
+            pixels,
+            extra: data,
+        })
+    }
+}
+
 pub(super) struct MapSave {
+    content: Option<MapFile>,
+    pub(super) allocate: bool,
     pub(super) first: i32,
     pub(super) last: i32,
     map: Header,
@@ -408,12 +538,25 @@ pub(super) struct MapSave {
 
 impl MapSave {
     pub(super) fn data(&self) -> Compound {
-        let mut data = Compound::new()
+        let mut data = self
+            .content
+            .as_ref()
+            .map(|f| f.extra.clone())
+            .unwrap_or_default()
             .with("dimension", self.map.dimension.as_ref())
             .with("scale", self.map.scale)
             .with("xCenter", self.map.x)
             .with("zCenter", self.map.z)
-            .with("colors", Tag::byte_array(vec![0; 128 * 128]));
+            .with(
+                "colors",
+                Tag::byte_array(self.content.as_ref().map_or_else(
+                    || vec![0; 128 * 128],
+                    |f| f.pixels.iter().map(|&b| b as i8).collect(),
+                )),
+            );
+        if self.map.locked {
+            data.insert("locked", 1_i8);
+        }
         if let Some(value) = self.map.tracking {
             data.insert("trackingPosition", value);
         }
@@ -442,7 +585,9 @@ impl MapSave {
         for id in self.first..=self.last {
             write_gzip_file(dir.join(format!("{id}.dat")), "", &map)?;
         }
-        write_gzip_file(dir.join("last_id.dat"), "", &root(self.counter()))?;
+        if self.allocate {
+            write_gzip_file(dir.join("last_id.dat"), "", &root(self.counter()))?;
+        }
         Ok(())
     }
 }
@@ -452,10 +597,10 @@ pub(super) fn file_id(name: &str) -> Option<i32> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn read(world: &Path, id: i32) -> Option<Header> {
+pub(super) fn read(world: &Path, id: i32) -> Option<MapFile> {
     let path = world.join(DIRECTORY).join(format!("{id}.dat"));
     let (_, root) = read_gzip_file(path, Limits::network()).ok()?;
-    Header::decode(root.as_compound()?.compound("data")?)
+    MapFile::decode(root.into_compound()?.remove("data")?.into_compound()?)
 }
 
 /// A crash can leave a new map on disk ahead of the counter.
@@ -486,3 +631,6 @@ pub(super) fn last_id(world: &Path) -> glowberry_anvil::Result<i32> {
     }
     Ok(last)
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;

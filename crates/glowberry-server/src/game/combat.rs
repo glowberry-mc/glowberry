@@ -280,14 +280,18 @@ impl Game {
         let reach = if creative { 8.0 } else { 6.0 };
         if player.tracking.contains(&id)
             && let Some(slot) = self.entities.by_id(id)
-            && slot.pool() == crate::entity::CRYSTALS
+            && matches!(slot.pool(), crate::entity::CRYSTALS | crate::entity::FRAMES)
             && let Some(bounds) = self.entities.bounds(slot)
             && distance_to_box(player.actor().eye_position(), bounds) < reach * reach
         {
             player.update_attack_item(self.ticks);
             player.last_attack = Some(self.ticks);
             let attacker = player.entity_id;
-            self.hit_crystal(slot, Some(attacker), creative);
+            if slot.pool() == crate::entity::FRAMES {
+                self.hit_frame(slot, creative, false);
+            } else {
+                self.hit_crystal(slot, Some(attacker), creative);
+            }
             return;
         }
         if let Some(slot) = self.reachable_vehicle(index, id) {

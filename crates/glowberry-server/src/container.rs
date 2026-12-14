@@ -494,6 +494,9 @@ impl OpenContainer {
     /// Recheck the current grid on a later tick, including in dimensions
     /// other than the one whose IO worker read the map.
     pub fn refresh_map(&mut self, inventory: &Inventory, store: &mut impl BlockEntityStore) {
+        if let ContainerKind::Workstation(station) = &mut self.kind {
+            station.refresh_map(store.maps());
+        }
         if let ContainerKind::CraftingTable { result, grid, .. } = &mut self.kind
             && result.is_none()
         {
@@ -593,7 +596,11 @@ impl OpenContainer {
             // The lectern only accepts menu buttons. Slot clicks cannot take the book.
             ContainerKind::Lectern { .. } => (false, None),
             ContainerKind::Workstation(station) => {
-                let mut view = workstation::View { station, inventory };
+                let mut view = workstation::View {
+                    station,
+                    inventory,
+                    maps: store.maps(),
+                };
                 (
                     self.sync.click(&mut view, &mut self.carried, click, send),
                     None,

@@ -1,0 +1,65 @@
+//! A frame is anchored in the air cell in front of the support.
+use super::saved::SavedFields;
+use crate::block::DirectionExt;
+use glowberry_data::{Aabb, property::Direction};
+use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
+
+#[derive(Clone)]
+pub struct Frame {
+    pub id: i32,
+    pub uuid: u128,
+    pub anchor: BlockPos,
+    pub face: Direction,
+    pub glow: bool,
+    pub item: ItemStack,
+    pub turn: u8,
+    pub chance: f32,
+    pub fixed: bool,
+    pub invisible: bool,
+    pub removed: bool,
+    pub saved: SavedFields,
+}
+
+impl Frame {
+    pub fn name(&self) -> &'static str {
+        if self.glow {
+            "minecraft:glow_item_frame"
+        } else {
+            "minecraft:item_frame"
+        }
+    }
+
+    pub fn position(&self) -> [f64; 3] {
+        let p = self.anchor;
+        let normal = self.face.step();
+        let block = [p.x, p.y, p.z];
+        std::array::from_fn(|i| f64::from(block[i]) + 0.5 - f64::from(normal[i]) * 0.46875)
+    }
+
+    pub fn rotation(&self) -> [f32; 2] {
+        match self.face {
+            Direction::North => [180., 0.],
+            Direction::East => [270., 0.],
+            Direction::South => [0., 0.],
+            Direction::West => [90., 0.],
+            Direction::Up => [0., -90.],
+            Direction::Down => [0., 90.],
+        }
+    }
+
+    pub fn bounds(&self) -> Aabb {
+        let half = self
+            .face
+            .step()
+            .map(|step| if step == 0 { 0.375 } else { 0.03125 });
+        let pos = self.position();
+        Aabb {
+            min: std::array::from_fn(|i| pos[i] - half[i]),
+            max: std::array::from_fn(|i| pos[i] + half[i]),
+        }
+    }
+
+    pub fn protected(&self) -> bool {
+        self.fixed || self.saved.invulnerable()
+    }
+}

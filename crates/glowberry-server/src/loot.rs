@@ -143,28 +143,38 @@ pub fn interaction_drops(
     drops
 }
 
-/// Fills the free slots using the loot seed and vanilla's stack splitting and slot order.
+/// Answers from the structure worker, in loot roll order.
+#[derive(Default)]
+pub struct ChestMaps {
+    pub biome: Option<&'static str>,
+    pub answers: Vec<Option<Compound>>,
+    pub waiting: Option<glowberry_data::villagers::MapTarget>,
+    pub search: bool,
+}
+
+/// Fills free slots using the loot seed and vanilla's stack splitting and slot order.
 pub fn fill_container(
     table: &str,
     seed: i64,
     context: &Breaking<'_>,
     fallback: &mut Rng,
     items: &mut [ItemStack],
+    maps: &mut ChestMaps,
 ) {
     let Some(table) = named_table(table) else {
         return;
     };
     if seed == 0 {
         // Use gameplay randomness until we store vanilla's named random sequences.
-        fill(table, context, fallback, items);
+        fill(table, context, fallback, items, maps);
     } else {
-        fill(table, context, &mut CarverRandom::new(seed), items);
+        fill(table, context, &mut CarverRandom::new(seed), items, maps);
     }
 }
 
 enum Origin<'a> {
     Block(&'a Breaking<'a>),
-    Fishing { open: bool, biome: &'static str },
+    Fishing { open: bool },
     Barter,
     Reward,
 }
@@ -173,6 +183,7 @@ struct Context<'a> {
     tool: &'a ItemStack,
     luck: f32,
     origin: Origin<'a>,
+    biome: Option<&'static str>,
 }
 
 impl<'a> Context<'a> {
@@ -181,6 +192,7 @@ impl<'a> Context<'a> {
             tool: block.tool,
             luck: block.luck,
             origin: Origin::Block(block),
+            biome: None,
         }
     }
 
@@ -206,7 +218,8 @@ pub fn fishing(
     let context = Context {
         tool: rod,
         luck,
-        origin: Origin::Fishing { open, biome },
+        origin: Origin::Fishing { open },
+        biome: Some(biome),
     };
     let mut stacks = SmallVec::new();
     roll_table(table, &context, &mut CarverRandom::new(seed), &mut |drop| {
@@ -235,6 +248,7 @@ pub fn piglin_barter(rng: &mut Rng) -> SmallVec<[ItemStack; 1]> {
         tool: &ItemStack::EMPTY,
         luck: 0.0,
         origin: Origin::Barter,
+        biome: None,
     };
     let mut stacks = SmallVec::new();
     roll_table(piglin_bartering(), &context, rng, &mut |drop| {
@@ -254,11 +268,44 @@ fn fill(
     context: &Breaking<'_>,
     rng: &mut impl LootRandom,
     items: &mut [ItemStack],
+    maps: &mut ChestMaps,
 ) {
     let mut rolled = Vec::new();
-    roll_table(table, &Context::block(context), rng, &mut |drop| {
+    let mut context = Context::block(context);
+    context.biome = maps.biome;
+    let mut answers = maps.answers.iter();
+    roll_table(table, &context, rng, &mut |drop| {
+        if let Some(target) = drop.map {
+            match answers.next() {
+                Some(Some(components)) => {
+                    let mut components = components.clone();
+                    if let Some(name) = drop.name {
+                        components.insert(
+                            "minecraft:item_name",
+                            Compound::new().with("translate", name),
+                        );
+                    }
+                    let tag = Compound::new()
+                        .with("id", drop.item.name())
+                        .with("components", components);
+                    if let Ok(stack) = ItemStack::from_nbt(&tag) {
+                        rolled.push(stack);
+                    }
+                    return;
+                }
+                None if maps.search => {
+                    maps.waiting.get_or_insert(target);
+                    return;
+                }
+                _ if drop.discard_unlocated => return,
+                _ => {}
+            }
+        }
         split(drop, &mut |stack| rolled.push(stack))
     });
+    if maps.waiting.is_some() {
+        return;
+    }
 
     let mut free: Vec<_> = items
         .iter()
@@ -297,6 +344,9 @@ struct Drop {
     enchantments: Option<Box<[Enchantment]>>,
     damage: Option<i32>,
     potion: Option<&'static str>,
+    map: Option<glowberry_data::villagers::MapTarget>,
+    name: Option<&'static str>,
+    discard_unlocated: bool,
 }
 
 fn split(drop: Drop, out: &mut impl FnMut(ItemStack)) {
@@ -421,6 +471,9 @@ fn roll_pool<R: LootRandom>(
                     enchantments: None,
                     damage: None,
                     potion: None,
+                    map: None,
+                    name: None,
+                    discard_unlocated: false,
                 };
                 modify(&mut drop, modifiers, context, rng);
                 modify(&mut drop, pool.modifiers, context, rng);
@@ -514,9 +567,7 @@ fn test<R: LootRandom>(condition: LootCondition, context: &Context<'_>, rng: &mu
         LootCondition::OpenWater(wanted) => {
             matches!(context.origin, Origin::Fishing { open, .. } if open == wanted)
         }
-        LootCondition::Biome(name) => {
-            matches!(context.origin, Origin::Fishing { biome, .. } if biome == name)
-        }
+        LootCondition::Biome(name) => context.biome == Some(name),
         LootCondition::MatchBlock(matcher) => {
             matches!(context.origin, Origin::Block(b) if matches_block(&matcher, b.state))
         }
@@ -590,6 +641,9 @@ fn modify<R: LootRandom>(
             continue;
         }
         match function.kind {
+            LootFunctionKind::ExplorationMap(target) => drop.map = Some(target),
+            LootFunctionKind::MapName(key) => drop.name = Some(key),
+            LootFunctionKind::DiscardUnlocated => drop.discard_unlocated = true,
             LootFunctionKind::SetDamage { fraction, add } => {
                 if let Some(max) = drop.item.max_damage() {
                     let max = f32::from(max);

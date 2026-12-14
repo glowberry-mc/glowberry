@@ -17,6 +17,7 @@ pub(crate) struct LootRoot {
     pub blocks: Span<TableRecord>,
     pub named: Span<NamedTable>,
     pub piglin: TableRecord,
+    destinations: Span<Span<Str>>,
 }
 
 #[repr(C)]
@@ -303,6 +304,9 @@ impl FunctionRecord {
     const COPY_COMPONENTS: u8 = 10;
     const SET_DAMAGE: u8 = 11;
     const ENCHANT_WITH_LEVELS: u8 = 12;
+    const EXPLORATION_MAP: u8 = 13;
+    const MAP_NAME: u8 = 14;
+    const DISCARD_UNLOCATED: u8 = 15;
 }
 
 impl LootRecord for FunctionRecord {
@@ -314,6 +318,33 @@ impl LootRecord for FunctionRecord {
             formula,
         };
         let kind = match self.kind {
+            Self::EXPLORATION_MAP => {
+                // Expand the small set of structure tags once, only when a
+                // chest actually selects a map. Searches outlive the roll.
+                static TARGETS: std::sync::OnceLock<Vec<Box<[&'static str]>>> =
+                    std::sync::OnceLock::new();
+                let targets = TARGETS.get_or_init(|| {
+                    let loot = crate::loot::loot();
+                    loot.slice(loot.destinations)
+                        .iter()
+                        .map(|&span| {
+                            loot.slice(span)
+                                .iter()
+                                .map(|&name| loot.str(name))
+                                .collect()
+                        })
+                        .collect()
+                });
+                LootFunctionKind::ExplorationMap(crate::villagers::MapTarget {
+                    structures: &targets[self.low as usize],
+                    decoration: image.str(self.name),
+                    radius: self.high as i32,
+                    zoom: self.flags & 7,
+                    skip_known: self.flags & 8 != 0,
+                })
+            }
+            Self::MAP_NAME => LootFunctionKind::MapName(image.str(self.name)),
+            Self::DISCARD_UNLOCATED => LootFunctionKind::DiscardUnlocated,
             Self::SET_DAMAGE => LootFunctionKind::SetDamage {
                 fraction: self.count.decode(),
                 add: self.flags != 0,
@@ -404,6 +435,8 @@ pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<LootRoot, Er
         source,
         out,
         predicates,
+        tags: Default::default(),
+        destinations: Vec::new(),
         strings: HashMap::new(),
         enchantment_options: HashMap::new(),
         unsupported: BTreeSet::new(),
@@ -463,6 +496,7 @@ pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<LootRoot, Er
         blocks: baker.out.slice(&blocks),
         named: baker.out.slice(&named),
         piglin,
+        destinations: baker.out.slice(&baker.destinations),
     })
 }
 
@@ -476,6 +510,8 @@ fn many(value: Option<&Value>) -> &[Value] {
 }
 
 struct Baker<'a> {
+    tags: super::gameplay::OrderedTags,
+    destinations: Vec<Span<Str>>,
     source: &'a dyn Source,
     out: &'a mut Writer,
     predicates: HashMap<String, Value>,
@@ -895,6 +931,47 @@ impl Baker<'_> {
                     .collect();
                 raw.properties = self.out.slice_shared(&properties);
                 FunctionRecord::COPY_STATE
+            }
+            "minecraft:exploration_map" => {
+                let destination = modifier["destination"]
+                    .as_str()
+                    .ok_or_else(|| Error::new("missing map destination"))?;
+                let members = if let Some(tag) = destination.strip_prefix('#') {
+                    self.tags
+                        .entries(self.source, "worldgen/structure", tag)?
+                        .to_vec()
+                } else {
+                    vec![destination.to_owned()]
+                };
+                let names: Vec<_> = members.iter().map(|name| self.text(name)).collect();
+                raw.low = self.destinations.len() as i64;
+                self.destinations.push(self.out.slice_shared(&names));
+                raw.name = self.text(
+                    modifier["decoration"]
+                        .as_str()
+                        .unwrap_or("minecraft:mansion"),
+                );
+                raw.high = modifier["search_radius"].as_i64().unwrap_or(50);
+                let zoom = modifier["zoom"].as_i64().unwrap_or(2);
+                if !(0..=4).contains(&zoom) || !(0..=100).contains(&raw.high) {
+                    return Err(Error::new("invalid exploration map zoom or radius"));
+                }
+                raw.flags = zoom as u8
+                    | (u8::from(modifier["skip_existing_chunks"].as_bool().unwrap_or(true)) << 3);
+                FunctionRecord::EXPLORATION_MAP
+            }
+            "minecraft:set_name"
+                if modifier["target"] == "item_name"
+                    && modifier["name"]["translate"].is_string() =>
+            {
+                raw.name = self.text(modifier["name"]["translate"].as_str().unwrap());
+                FunctionRecord::MAP_NAME
+            }
+            "minecraft:filtered"
+                if modifier["on_fail"]["type"] == "minecraft:discard"
+                    && modifier["item_filter"]["predicates"]["minecraft:map_id"].is_object() =>
+            {
+                FunctionRecord::DISCARD_UNLOCATED
             }
             "minecraft:copy_components" => FunctionRecord::COPY_COMPONENTS,
             other => {

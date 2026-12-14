@@ -529,6 +529,12 @@ On 64-bit Linux, a player with no advancement progress uses 1,424 B for the stoc
 | 575 | 9,606 B |
 | 1,791 (one per recipe) | 19,334 B |
 
+### Maps
+
+One distinct active map id costs 16,384 bytes of pixels and a 144 byte record on 64 bit Linux. Each viewer adds a 48 byte record including its pending rectangle. Each decoration takes 32 bytes. These sizes exclude vector spare capacity, hash table overhead, the dimension string, labels and saved marker NBT. A hundred players carrying the same map share one pixel array. A hundred distinct maps use 1,638,400 bytes of pixels.
+
+Carried maps, loaded frames and a pending lock preview keep the pixels available. An unreferenced dirty map stays until its save. The overworld IO queue can hold a temporary snapshot while the game continues drawing. The next tick drops unused clean pixels. The separate 128 entry header cache holds no pixels. Surveying uses fixed colour counts and encounter order on the stack, with a single byte per block state in the binary for its colour and top face.
+
 ### Chunk residency
 
 Kept, because behaviour depends on it: the simulation area and every other simulation ticket (forced, portal, ender pearl, dragon) with the same timeouts, the one-tick ticket for chunks game logic touches, and every chunk inside a player's view distance.

@@ -90,7 +90,7 @@ pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
     Ok(())
 }
 
-fn click(bot: &Client, pos: BlockPos, seq: u32) {
+pub(super) fn click(bot: &Client, pos: BlockPos, seq: u32) {
     bot.write_packet(ServerboundUseItemOn {
         hand: InteractionHand::MainHand,
         block_hit: BlockHit {

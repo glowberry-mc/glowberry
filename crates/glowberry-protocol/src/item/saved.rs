@@ -256,6 +256,26 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
             Component::Other(ComponentValue::String(tag.as_str()?.into()))
         }
         "dyed_color" => Component::Other(ComponentValue::Int(tag.as_int()?)),
+        "lodestone_tracker" => {
+            use ComponentValue as V;
+            let data = tag.as_compound()?;
+            let target = if let Some(target) = data.compound("target") {
+                let &[x, y, z] = target.int_array("pos")? else {
+                    return None;
+                };
+                let pos = crate::packets::block::BlockPos::new(x, y, z);
+                Some(Box::new(V::Record(Box::new([
+                    V::String(target.str("dimension")?.into()),
+                    V::Long(pos.packed()),
+                ]))))
+            } else {
+                None
+            };
+            Component::Other(V::Record(Box::new([
+                V::Optional(target),
+                V::Bool(data.byte("tracked").unwrap_or(1) != 0),
+            ])))
+        }
         "map_id" => Component::Other(ComponentValue::VarInt(tag.as_int()?)),
         "trim" => {
             let trim = tag.as_compound()?;

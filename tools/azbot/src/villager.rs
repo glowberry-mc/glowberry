@@ -61,7 +61,8 @@ pub(super) async fn handle(
             ClientboundGamePacket::MerchantOffers(offers) => {
                 wire.lock().expect("offers").offers = Some(offers.clone());
             }
-            ClientboundGamePacket::MapItemData(map) => {
+            // A terrain patch without decorations leaves the last icons intact.
+            ClientboundGamePacket::MapItemData(map) if map.decorations.is_some() => {
                 wire.lock().expect("map").map = Some(map.clone());
             }
             _ => {}
@@ -442,7 +443,10 @@ async fn return_visit(bot: &Client, wire: &Wire) -> eyre::Result<()> {
                 .flatten()
                 .any(|m| m.decoration_type == DecorationType::VillagePlains
                     && (m.x, m.y, m.rot) == (-23, -7, 8)),
-        "wrong map update {packet:?}"
+        "wrong map update for {} at scale {} with {:?}",
+        packet.map_id,
+        packet.scale,
+        packet.decorations
     );
     println!(
         "[{}] unloaded claim survived and map points to the village",
