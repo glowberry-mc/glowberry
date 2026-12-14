@@ -69,6 +69,7 @@ use std::{
 
 use azalea::{ClientInformation, WalkDirection, core::position::ChunkPos, prelude::*};
 
+mod aquatic;
 mod boat;
 mod brew;
 mod buckets;
@@ -146,6 +147,7 @@ async fn main() -> AppExit {
             "--storage" => state.storage = Some(storage::Visit::Store),
             "--storage-restart" => state.storage = Some(storage::Visit::Restart),
             "--hopper" => state.hopper = true,
+            "--aquatic" => state.aquatic = true,
             "--bucket" => state.bucket = true,
             "--copper" => state.copper = true,
             "--cauldron" => state.cauldron = true,
@@ -238,6 +240,7 @@ pub struct State {
     smelt: bool,
     hopper: bool,
     storage: Option<storage::Visit>,
+    aquatic: bool,
     bucket: bool,
     copper: bool,
     cauldron: bool,
@@ -443,6 +446,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.cauldron {
         return cauldrons::handle(bot, event).await;
+    }
+    if state.aquatic {
+        return aquatic::handle(bot, event).await;
     }
     if state.bucket {
         return buckets::handle(bot, event).await;

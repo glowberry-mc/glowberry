@@ -17,7 +17,7 @@ use super::{
     falling_block::{self, FallingBlock},
     fireball::{self, Fireball},
     item::{DroppedItem, SyncState},
-    mob::{Mob, MobRegistry, RegisteredMob},
+    mob::{Mob, MobRegistry, RegisteredMob, Species, vanilla::aquatic},
     orb::Orb,
     projectile,
     tnt::{self, PrimedTnt},
@@ -1101,7 +1101,7 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
     mob.on_ground = base.on_ground;
     mob.hurt_ticks = nbt.short("HurtTime").unwrap_or(0).clamp(0, 10) as u8;
     mob.death_ticks = nbt.short("DeathTime").unwrap_or(0).clamp(0, 20) as u8;
-    mob.air = nbt.short("Air").unwrap_or(300);
+    mob.air = nbt.short("Air").unwrap_or(mob.air);
     mob.frozen_ticks = nbt
         .int("TicksFrozen")
         .unwrap_or(0)
@@ -1118,7 +1118,9 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
         nbt.bool("Silent").unwrap_or(false),
     );
     mob.flags.load(nbt);
-    if mob.ty.hostile.is_none() || mob.ty.breeding.is_some() {
+    if (mob.ty.hostile.is_none() || mob.ty.breeding.is_some())
+        && !mob.ty.hooks.swimmer.is_some_and(Species::fish)
+    {
         mob.age = nbt.int("Age").unwrap_or(0);
     }
     if mob.ty.breeding.is_some() {
@@ -1227,11 +1229,14 @@ fn write_mob(mob: Mob) -> Compound {
     nbt.insert("Health", mob.health);
     nbt.insert("HurtTime", i16::from(mob.hurt_ticks));
     nbt.insert("DeathTime", i16::from(mob.death_ticks));
-    if mob.ty.hostile.is_none() || mob.ty.breeding.is_some() {
+    if (mob.ty.hostile.is_none() || mob.ty.breeding.is_some())
+        && !mob.ty.hooks.swimmer.is_some_and(Species::fish)
+    {
         nbt.insert("Age", mob.age);
         nbt.insert("AgeLocked", mob.flags.age_locked());
         nbt.insert("ForcedAge", 0_i32);
-        if mob.villager().is_none() {
+        if mob.villager().is_none() && (mob.ty.hooks.swimmer.is_none() || mob.ty.breeding.is_some())
+        {
             nbt.insert("InLove", mob.goals.in_love());
         }
     }
@@ -1263,6 +1268,9 @@ fn write_mob(mob: Mob) -> Compound {
         for (key, value) in extra.iter() {
             nbt.insert(key, value.clone());
         }
+    }
+    if mob.ty.hooks.swimmer == Some(Species::Axolotl) {
+        aquatic::write_hunting_delay(&mob, &mut nbt);
     }
     // Derive ordinary size-based attributes only when saving. Preserve custom bases and modifiers.
     let scaled = mob.ty.hooks.scaled_attributes;

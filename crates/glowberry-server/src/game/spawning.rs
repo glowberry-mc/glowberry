@@ -21,8 +21,8 @@ use crate::{
     entity::{
         intersects,
         mob::{
-            AttackGoal, BABY_AGE, Mob, NaturalSpawn, RegisteredMob,
-            vanilla::{cube, frostbite},
+            AttackGoal, BABY_AGE, Mob, NaturalSpawn, RegisteredMob, Species,
+            vanilla::{aquatic, cube, frostbite},
         },
         physics,
     },
@@ -277,6 +277,7 @@ impl Cycle {
             let mut group = None;
             let mut placed = 0;
             let mut baby_group = false;
+            let mut school = aquatic::Group::default();
             while step < attempts {
                 step += 1;
                 let [dx, dz] = walk_step(&mut self.random);
@@ -347,7 +348,11 @@ impl Cycle {
                     || (!matches!(
                         kind,
                         NaturalSpawn::Animal { .. } | NaturalSpawn::LavaCreature
-                    ) && distance > RANGE * RANGE)
+                    ) && distance
+                        > match kind {
+                            NaturalSpawn::Water(species) => species.range().powi(2),
+                            _ => RANGE * RANGE,
+                        })
                     || !world.ground_allows(pos, ty, kind, shade, &mut self.random)
                 {
                     continue;
@@ -365,10 +370,19 @@ impl Cycle {
 
                 let uuid = crate::host::uuid().as_u128();
                 let mut mob = Mob::new(ty, uuid, at);
+                mob.id = *world.next_id;
                 mob.yaw = self.random.next_f32() * 360.0;
                 mob.head_yaw = mob.yaw;
                 let mut individual = FeatureRandom::new(uuid as i64);
                 match kind {
+                    NaturalSpawn::Water(species) => {
+                        mob.set_generated(
+                            biome,
+                            if species.squid() { placed } else { 0 },
+                            &mut individual,
+                        );
+                        school.join(&mut mob, placed, &mut individual);
+                    }
                     NaturalSpawn::Animal { .. } => {
                         mob.set_generated(biome, placed, &mut individual)
                     }
@@ -403,14 +417,18 @@ impl Cycle {
                             .spawn_equipment_factor(ChunkPos::of_block(pos));
                     frostbite::set_pickup(&mut mob, individual.next_f32() < chance);
                 }
-                mob.id = *world.next_id;
                 *world.next_id += 1;
                 let slot = world.entities.add_mob(mob, world.terrain.mob_registry());
                 world.jockey(slot, biome, &mut individual);
                 self.count_local(destination, category as usize, 1);
                 placed += 1;
                 added += 1;
-                if added == 4 || matches!(kind, NaturalSpawn::Ghast) {
+                let limit = match kind {
+                    NaturalSpawn::Water(species) => species.cluster(),
+                    NaturalSpawn::Ghast => 1,
+                    _ => 4,
+                };
+                if added >= u32::from(limit) {
                     return added;
                 }
             }
@@ -436,6 +454,17 @@ impl SpawnWorld<'_> {
         shade: u8,
         random: &mut CarverRandom,
     ) -> bool {
+        if let NaturalSpawn::Water(species) = kind {
+            let column =
+                [-1, 0, 1].map(|dy| self.terrain.block(BlockPos::new(pos.x, pos.y + dy, pos.z)));
+            return water_spawn(
+                species,
+                pos.y - self.terrain.sea_level(),
+                column,
+                || self.terrain.brightness(pos),
+                || self.terrain.biome([pos.x, pos.y, pos.z]),
+            );
+        }
         if matches!(kind, NaturalSpawn::LavaCreature) {
             return physics::is_lava(self.terrain.block(pos))
                 && crate::entity::mob::vanilla::strider::has_open_column(
@@ -475,7 +504,9 @@ impl SpawnWorld<'_> {
                 random,
             ),
             NaturalSpawn::Ghast => random.below(20) == 0,
-            NaturalSpawn::LavaCreature => unreachable!("lava has its own placement"),
+            NaturalSpawn::LavaCreature | NaturalSpawn::Water(_) => {
+                unreachable!("fluid placement checked above")
+            }
             NaturalSpawn::NetherMonster { .. } => below != block::NETHER_WART_BLOCK,
             NaturalSpawn::Monster {
                 sky_above_powder_snow,
@@ -521,6 +552,31 @@ impl SpawnWorld<'_> {
             }
         });
         obstructed
+    }
+}
+
+fn water_spawn(
+    species: Species,
+    relative_y: i32,
+    [below, at, above]: [glowberry_data::BlockState; 3],
+    brightness: impl FnOnce() -> u8,
+    biome: impl FnOnce() -> u16,
+) -> bool {
+    if !at.data().fluid.is_water() || above.blocks_spawn_column() {
+        return false;
+    }
+    match species {
+        Species::Glow => relative_y < -32 && at == block::WATER && brightness() == 0,
+        Species::Axolotl => tags::block::AXOLOTLS_SPAWNABLE_ON.contains(below.block().0),
+        Species::Tadpole => false,
+        _ => {
+            below.data().fluid.is_water()
+                && above == block::WATER
+                && ((-13..=0).contains(&relative_y)
+                    || (species == Species::Tropical
+                        && tags::worldgen_biome::ALLOWS_TROPICAL_FISH_SPAWNS_AT_ANY_HEIGHT
+                            .contains(biome())))
+        }
     }
 }
 

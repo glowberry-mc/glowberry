@@ -741,3 +741,35 @@ Lid durations and transfers must match exactly.
 Each lightning plot uses a fresh golem and ticks one bolt twice. The
 replay compares health, stage and the saved weathering deadline for all
 four stages with wax, without wax and with a running clock.
+
+## Aquatic mobs
+
+The `aquatic` recording uses a 16 by 16 pool with a dry platform above it.
+It captures a named, injured animal in a bucket, writes the stack in both
+network and save formats and empties it back into the pool. Squid leave
+the water bucket unchanged. The replay reads the network stack, compares
+the saved components and puts the animal through an entity save and reload.
+
+`swim` starts with the same impulse for every species. Compare the initial
+glide before the first steering decision. `dry` starts with one tick of air
+left. Compare air, health and the vertical motion of a flop on each tick.
+For the three schooling species the probe follows five fish for 100 ticks
+on each of 16 seeds. The replay compares mean distance to the leader.
+
+The damage trials record puff size, contact damage, poison, the two kinds
+of ink, dark ticks, the playing dead pose and regeneration. The probe
+holds the player still without ticking their damage cooldown. It also
+holds a cod within reach of an axolotl to measure attack spacing and the
+cooldown saved in a bucket. Compare playing dead over 512 hits at each
+health and damage combination, and loot over 512 kills per species.
+
+```sh
+work="$(mktemp -d)"
+tools/mob-probe/run.sh "$work/pool" aquatic
+GLOWBERRY_AQUATIC_TRACE="$work/pool/mobs.txt" \
+  cargo test -p glowberry-server --lib mobs::aquatic
+```
+
+See the [spawn recording](../spawn-probe/README.md#aquatic-mobs) for
+packs and depth limits and the [fluid recording](../fluid-probe/README.md#aquatic-buckets)
+for water placement.

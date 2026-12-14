@@ -37,7 +37,15 @@ impl Game {
             .map(|play| play(mob));
         let player = &mut self.players[player];
         if player.game_mode != GameMode::Creative {
-            player.inventory.consume(off_hand, 1);
+            if item.name() == "minecraft:tropical_fish_bucket" {
+                let hand = if off_hand { Hand::Off } else { Hand::Main };
+                let slot = super::super::bows::hand_slot(player, hand);
+                player
+                    .inventory
+                    .set_slot(slot, loot::farm_stack("water_bucket", 1));
+            } else {
+                player.inventory.consume(off_hand, 1);
+            }
         }
         if in_love {
             self.mob_hearts(id);

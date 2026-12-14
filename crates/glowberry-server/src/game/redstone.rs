@@ -196,6 +196,7 @@ impl super::Game {
         let step = facing.step().map(f64::from);
         let mut position = dispense_slot(pos, facing);
         match item {
+            Dispense::Release(at, stack) => self.release_bucket(at, &stack),
             Dispense::Cart(at, stack) => {
                 if let Some(mut cart) =
                     crate::entity::cart::Cart::from_item(&stack, at, self.world.block(at))

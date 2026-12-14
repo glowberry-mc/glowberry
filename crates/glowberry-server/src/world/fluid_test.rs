@@ -468,7 +468,8 @@ fn compare_trace(variable: &str, layouts: &str) {
                         .iter()
                         .map(|field| field.parse().unwrap())
                         .collect();
-                    (coords, state(fields.last().unwrap()))
+                    let name = fields.last().unwrap();
+                    (coords, (!name.ends_with("_bucket")).then(|| state(name)))
                 })
                 .collect();
 
@@ -484,11 +485,17 @@ fn compare_trace(variable: &str, layouts: &str) {
                     for z in from[2]..=to[2] {
                         for dy in from[1]..=to[1] {
                             for x in from[0]..=to[0] {
-                                level.set_block(
-                                    BlockPos::new(x, y + dy, z),
-                                    *block,
-                                    flags::DEFAULT,
-                                );
+                                let pos = BlockPos::new(x, y + dy, z);
+                                if let Some(block) = block {
+                                    level.set_block(pos, *block, flags::DEFAULT);
+                                } else {
+                                    crate::block::interactions::pour_at(
+                                        &mut level,
+                                        pos,
+                                        block::WATER,
+                                    )
+                                    .unwrap();
+                                }
                             }
                         }
                     }
@@ -512,7 +519,7 @@ fn compare_trace(variable: &str, layouts: &str) {
                         }
                     }
                 }
-                if name.starts_with("sponge_") {
+                if name.starts_with("sponge_") || name.starts_with("bucket_") {
                     let at = super::ChunkPos { x: 0, z: 0 };
                     let mut extra = glowberry_nbt::Compound::new();
                     super::scheduled::ChunkTicks::save(

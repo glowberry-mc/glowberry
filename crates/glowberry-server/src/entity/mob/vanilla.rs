@@ -39,6 +39,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register("minecraft:endermite", &endermite::ENDERMITE);
     registry.register(copper::NAME, &copper::GOLEM);
     registry.register(bee::NAME, &bee::BEE);
+    aquatic::register(registry);
 }
 
 macro_rules! sounds {
@@ -52,6 +53,7 @@ macro_rules! sounds {
     };
 }
 
+pub(crate) mod aquatic;
 pub(crate) mod bee;
 pub(crate) mod blaze;
 pub(crate) mod copper;
