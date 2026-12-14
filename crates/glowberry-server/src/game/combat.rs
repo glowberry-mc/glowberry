@@ -208,14 +208,18 @@ impl Game {
             self.hit_crystal(slot, Some(attacker), creative);
             return;
         }
-        if let Some(slot) = self.reachable_cart(index, id) {
+        if let Some(slot) = self.reachable_vehicle(index, id) {
             let player = &mut self.players[index];
             player.update_attack_item(self.ticks);
             let charge = player.charge(self.ticks);
             player.last_attack = Some(self.ticks);
             let damage =
                 attack_damage(player, player.inventory.main_hand()) * (0.2 + 0.8 * charge * charge);
-            self.hurt_cart(slot, damage, creative, false);
+            if slot.pool() == crate::entity::BOATS {
+                self.hurt_boat(slot, damage, creative);
+            } else {
+                self.hurt_cart(slot, damage, creative, false);
+            }
             return;
         }
         if self.deflect_fireball(index, id) {

@@ -13,6 +13,12 @@ const UNIT_BOX: Aabb = Aabb {
 const LOW_FACES: [Direction; 3] = [Direction::West, Direction::Down, Direction::North];
 const HIGH_FACES: [Direction; 3] = [Direction::East, Direction::Up, Direction::South];
 
+enum Fluids {
+    Ignore,
+    Sources,
+    All,
+}
+
 pub(super) struct Ray {
     origin: [f64; 3],
     direction: [f64; 3],
@@ -39,7 +45,7 @@ impl Ray {
     }
 
     pub(super) fn hits_collision(&self, world: &dyn block::Blocks) -> bool {
-        self.trace(world, false, false).is_some()
+        self.trace(world, Fluids::Ignore, false).is_some()
     }
 
     pub(super) fn target(
@@ -47,12 +53,25 @@ impl Ray {
         world: &dyn block::Blocks,
         include_sources: bool,
     ) -> Option<(BlockPos, Direction)> {
-        self.trace(world, include_sources, true)
-            .map(|(pos, face, _)| (pos, face))
+        self.trace(
+            world,
+            if include_sources {
+                Fluids::Sources
+            } else {
+                Fluids::Ignore
+            },
+            true,
+        )
+        .map(|(pos, face, _)| (pos, face))
+    }
+
+    pub(super) fn boat_target(&self, world: &dyn block::Blocks) -> Option<(BlockPos, [f64; 3])> {
+        let (pos, _, distance) = self.trace(world, Fluids::All, true)?;
+        Some((pos, self.point(distance)))
     }
 
     pub(super) fn collision(&self, world: &dyn block::Blocks) -> Option<(BlockPos, f64)> {
-        self.trace(world, false, false)
+        self.trace(world, Fluids::Ignore, false)
             .map(|(pos, _, time)| (pos, time))
     }
 
@@ -61,7 +80,7 @@ impl Ray {
         &self,
         world: &dyn block::Blocks,
     ) -> Option<(BlockPos, Direction, f64)> {
-        self.trace(world, false, false)
+        self.trace(world, Fluids::Ignore, false)
     }
 
     pub(super) fn point(&self, time: f64) -> [f64; 3] {
@@ -80,7 +99,7 @@ impl Ray {
     fn trace(
         &self,
         world: &dyn block::Blocks,
-        include_sources: bool,
+        fluids: Fluids,
         selectable: bool,
     ) -> Option<(BlockPos, Direction, f64)> {
         let mut cell = self.origin.map(|value| value.floor() as i32);
@@ -110,7 +129,11 @@ impl Ray {
                 .iter()
                 .filter_map(|shape| self.clip(origin, shape))
                 .min_by(|a, b| a.0.total_cmp(&b.0));
-            if include_sources && fluid.is_source() {
+            if match fluids {
+                Fluids::Ignore => false,
+                Fluids::Sources => fluid.is_source(),
+                Fluids::All => !fluid.is_empty(),
+            } {
                 let above = world
                     .block(block::relative(pos, Direction::Up))
                     .data()
@@ -118,7 +141,7 @@ impl Ray {
                 let covered = fluid.is_same_kind(above);
                 let mut shape = UNIT_BOX;
                 if !covered {
-                    shape.max[1] = f64::from(8.0f32 / 9.0);
+                    shape.max[1] = f64::from(f32::from(fluid.amount()) / 9.);
                 }
                 if let Some(liquid) = self.clip(origin, &shape)
                     && best.is_none_or(|solid| liquid.0 < solid.0)

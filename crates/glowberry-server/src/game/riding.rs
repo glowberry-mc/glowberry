@@ -1,15 +1,18 @@
 //! Player controls, positioning and the two ways mounts move. A controlling
 //! client reports vehicle movement. Clients without vehicle physics can also
 //! drive from their look direction and input on the game thread.
-use super::{BlockPos, Game, GameMode, Hand, Player, encode, play, respawn};
+use super::{BlockPos, Game, GameMode, Hand, Player, encode, mobs::distance_to_box, play, respawn};
 use crate::entity::{
-    Slot,
+    BOATS, CARTS, Slot,
+    item::BLOCK_DROP_DELAY,
     mob::{Hazard, Mob, Pursuit, Target, block_at},
     physics,
     riding::{Drive, Exit, Steering, Vehicle, put_on_saddle},
     saved::{EntityTree, read_uuid, uuid_words},
 };
+use crate::inventory;
 use crate::vitals::Landing;
+use glowberry_data::ItemId;
 use glowberry_nbt::Compound;
 use glowberry_protocol::{
     item::{Component, ComponentType, ItemStack},
@@ -21,9 +24,10 @@ use std::sync::Arc;
 #[derive(Default)]
 pub(super) struct Controls {
     pub input: PlayerInput,
+    pub paddles: [bool; 2],
     pub vehicle: i32,
     jump: Option<u8>,
-    reported: bool,
+    pub reported: bool,
 }
 
 fn steering(mob: &Mob) -> Option<&'static Steering> {
@@ -79,7 +83,85 @@ fn jump_velocity(mob: &Mob, power: f64) -> f64 {
     power * mob.attribute("minecraft:jump_strength", 0.7)
 }
 
+pub(super) fn contact_push(from: [f64; 3], to: [f64; 3]) -> Option<[f64; 2]> {
+    let [dx, dz] = [0, 2].map(|i| to[i] - from[i]);
+    let distance = dx.abs().max(dz.abs()).sqrt();
+    if distance < 0.1 {
+        return None;
+    }
+    let scale = f64::from(0.05_f32) / (distance * distance.max(1.));
+    Some([dx * scale, dz * scale])
+}
+
 impl Game {
+    pub(super) fn reachable_vehicle(&self, index: usize, id: i32) -> Option<Slot> {
+        let player = &self.players[index];
+        let slot = self.entities.by_id(id)?;
+        if !matches!(slot.pool(), CARTS | BOATS)
+            || self.entities.removed(slot)
+            || !player.tracking.contains(&id)
+            || player.vitals.is_dead()
+            || player.game_mode == GameMode::Spectator
+        {
+            return None;
+        }
+        (distance_to_box(player.actor().eye_position(), self.entities.bounds(slot)?) < 36.)
+            .then_some(slot)
+    }
+
+    pub(super) fn eject_vehicle(&mut self, id: i32) {
+        let riders: SmallVec<[_; 2]> = self.entities.links.riders(id).collect();
+        for rider in riders {
+            if let Some(index) = self.players.iter().position(|p| p.entity_id == rider) {
+                self.dismount(index);
+            } else {
+                self.unseat(rider);
+            }
+        }
+    }
+
+    /// Creative breaks and /kill release the inventory without the vehicle item.
+    pub(super) fn destroy_vehicle(&mut self, slot: Slot, drop_vehicle: bool) {
+        if self.entities.removed(slot) {
+            return;
+        }
+        let (id, _, pos) = self.entities.identity(slot);
+        let kind = self.entities.description(slot).0;
+        if slot.pool() == BOATS {
+            self.entities.boat_mut(slot).removed = true;
+        } else {
+            self.entities.cart_mut(slot).removed = true;
+        }
+        self.eject_vehicle(id);
+        if !self
+            .world
+            .game_rules()
+            .get_bool("minecraft:entity_drops", true)
+        {
+            return;
+        }
+        self.unpack_vehicle(slot, 0.);
+        if let Some(items) = self.entities.cargo_mut(slot).items.take() {
+            for mut stack in items.into_vec().into_iter().filter(|s| !s.is_empty()) {
+                // Pieces of one slot share an origin but scatter independently.
+                let offset = pos.map(|v| v + self.rng.next_f64() * 0.75);
+                let origin = [offset[0] - 0.375, offset[1], offset[2] - 0.375];
+                while !stack.is_empty() {
+                    let part = inventory::take(&mut stack, self.rng.between(10, 30) as i32);
+                    let velocity = [0., 0.2, 0.]
+                        .map(|v| v + 0.11485 * (self.rng.next_f64() - self.rng.next_f64()));
+                    self.spawn_item(origin, velocity, part, BLOCK_DROP_DELAY, None);
+                }
+            }
+        }
+        if drop_vehicle {
+            let item = ItemId::from_name(kind)
+                .or_else(|| ItemId::from_name("minecraft:minecart"))
+                .unwrap();
+            self.mob_drop(pos, ItemStack::new(item, 1, None));
+        }
+    }
+
     pub(super) fn install_tree(&mut self, tree: EntityTree, id: i32) -> Slot {
         let root = self.install_entity(tree.entity, id);
         self.install_passengers(root, tree.passengers);
@@ -169,7 +251,17 @@ impl Game {
 
     pub(super) fn board_player(&mut self, index: usize, id: i32) {
         let player = &mut self.players[index];
-        self.entities.links.board(id, player.entity_id);
+        // Boarding a boat puts the first player ahead of a mob already aboard.
+        let first = self.entities.by_id(id).is_some_and(|s| s.pool() == BOATS)
+            && self
+                .entities
+                .links
+                .riders(id)
+                .next()
+                .is_some_and(|r| self.entities.by_id(r).is_some());
+        self.entities
+            .links
+            .board_player(id, player.entity_id, first);
         player.controls.vehicle = id;
         player.controls.reported = false;
         let vehicle = self.vehicle(index).expect("supported mount");
@@ -397,6 +489,9 @@ impl Game {
         let Some(vehicle) = self.vehicle(index) else {
             return;
         };
+        if let Vehicle::Boat(slot) = vehicle {
+            return self.move_boat(index, slot, report, ground);
+        }
         let Vehicle::Mob(slot) = vehicle else {
             return;
         };
@@ -407,7 +502,7 @@ impl Game {
         }
         let before = mob.pos;
         let delta = std::array::from_fn(|i| report.position[i] - before[i]);
-        let seat = vehicle.seat(&self.entities, None);
+        let seat = vehicle.seat(&self.entities, player.entity_id);
         let distance: f64 = (0..3)
             .map(|i| (seat[i] + delta[i] - player.last_tick_position[i]).powi(2))
             .sum();
@@ -483,7 +578,7 @@ impl Game {
             self.dismount(index);
             return;
         }
-        let pos = vehicle.seat(&self.entities, None);
+        let pos = vehicle.seat(&self.entities, player.entity_id);
         player.moved |= player.position != pos;
         player.position = pos;
         player.on_ground = false;
@@ -519,6 +614,23 @@ impl Game {
         };
         let p = &self.players[index];
         let at = match vehicle {
+            Vehicle::Boat(slot) => {
+                let boat = self.entities.boat(slot);
+                let [x, y, z] = boat.pos;
+                let top = y + crate::entity::boat::HEIGHT;
+                let (sin, cos) = f64::from(p.yaw).to_radians().sin_cos();
+                let reach = (crate::entity::boat::WIDTH + 0.6) * 0.5 / sin.abs().max(cos.abs());
+                let pos = block_at([x - sin * reach, top, z + cos * reach]);
+                let below = BlockPos::new(pos.x, pos.y - 1, pos.z);
+                if self.world.block(below).data().fluid.is_water() {
+                    [x, top, z]
+                } else {
+                    [pos, below]
+                        .into_iter()
+                        .find_map(|at| respawn::landing(&self.world, at, true, 1.8))
+                        .unwrap_or([x, top, z])
+                }
+            }
             Vehicle::Cart(slot) => {
                 let cart = self.entities.cart(slot);
                 let [x, y, z] = cart.pos;
@@ -616,6 +728,77 @@ fn around(world: &dyn physics::Terrain, base: BlockPos, yaw: f32, fallback: [f64
         }
     }
     fallback
+}
+
+pub(super) enum PositionUpdate {
+    Absolute,
+    Relative,
+    Skip,
+}
+
+impl crate::entity::riding::MotionSync {
+    /// Boats and standard minecarts use the same three-tick interpolation.
+    pub(super) fn movement(
+        &mut self,
+        id: i32,
+        pos: [f64; 3],
+        velocity: [f64; 3],
+        rotation: [f32; 2],
+        on_ground: bool,
+        update: PositionUpdate,
+    ) -> SmallVec<[bytes::Bytes; 4]> {
+        let mut out = SmallVec::new();
+        if super::items::velocity_changed(self.velocity, velocity) {
+            self.velocity = velocity;
+            out.push(encode(&play::SetEntityMotion {
+                entity_id: id,
+                velocity,
+            }));
+        }
+        let turned = rotation.map(play::pack_angle) != self.rotation.map(play::pack_angle);
+        if matches!(update, PositionUpdate::Skip) {
+            if turned {
+                out.push(encode(&play::MoveEntityRot {
+                    entity_id: id,
+                    yaw: rotation[0],
+                    pitch: rotation[1],
+                    on_ground,
+                }));
+            }
+        } else {
+            let mut delta = [0; 3];
+            let fits = delta.iter_mut().enumerate().all(|(i, d)| {
+                let units = |x: f64| (x * 4096.).round() as i64;
+                let Ok(value) = i16::try_from(units(pos[i]) - units(self.base[i])) else {
+                    return false;
+                };
+                *d = value;
+                true
+            });
+            out.push(if !fits || matches!(update, PositionUpdate::Absolute) {
+                self.since_teleport = 0;
+                self.on_ground = on_ground;
+                super::items::position_sync(id, pos, rotation, on_ground)
+            } else if turned {
+                encode(&play::MoveEntityPosRot {
+                    entity_id: id,
+                    delta: play::PositionDelta::Linear(delta),
+                    yaw: rotation[0],
+                    pitch: rotation[1],
+                    on_ground,
+                })
+            } else {
+                encode(&play::MoveEntityPos {
+                    entity_id: id,
+                    delta: play::PositionDelta::Linear(delta),
+                    on_ground,
+                })
+            });
+            self.base = pos;
+        }
+        self.rotation = rotation;
+        out
+    }
 }
 
 #[cfg(test)]

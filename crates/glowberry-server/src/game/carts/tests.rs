@@ -8,6 +8,7 @@ use crate::{
     },
 };
 use glowberry_anvil::{RuleValue, gamerules::find_rule};
+use glowberry_data::ItemId;
 use glowberry_nbt::{Compound, Tag};
 
 const ORIGIN: ChunkPos = ChunkPos { x: 0, z: 0 };
@@ -48,13 +49,14 @@ fn mineshaft_cart_rolls_once_and_keeps_the_empty_inventory() {
         let slot = game.entities.at(0);
         let cart = game.entities.cart(slot);
         assert_eq!(cart.kind, Kind::Chest);
-        assert!(cart.items.is_none());
+        assert!(cart.cargo.items.is_none());
         game.set_game_mode(0, GameMode::Survival);
         game.interact_cart(0, slot, Hand::Main);
-        assert_eq!(game.menu_cart(0), Some(slot));
+        assert_eq!(game.menu_vehicle(0), Some(slot));
         let cart = game.entities.cart(slot);
         assert!(!cart.data().is_some_and(|nbt| nbt.contains("LootTable")));
         let occupied: Vec<_> = cart
+            .cargo
             .items
             .as_deref()
             .unwrap_or_default()
@@ -75,6 +77,7 @@ fn mineshaft_cart_rolls_once_and_keeps_the_empty_inventory() {
         assert!(
             game.entities
                 .cart(slot)
+                .cargo
                 .items
                 .as_deref()
                 .unwrap_or_default()
@@ -123,10 +126,11 @@ fn seeded_mineshaft_contents_match_vanilla() {
                     .with("LootTableSeed", seed),
             )
             .unwrap();
-        game.open_cart(0, cart);
+        game.open_vehicle(0, cart);
         let actual: Vec<_> = game
             .entities
             .cart(cart)
+            .cargo
             .items
             .as_deref()
             .unwrap()
@@ -152,8 +156,8 @@ fn breaking_a_reloaded_hopper_cart_drops_its_inventory_once() {
         .unwrap();
     let item = ItemId::from_name("minecraft:emerald").unwrap();
     let hopper = game.entities.cart_mut(cart);
-    assert!(hopper.items.is_none());
-    hopper.slots_mut()[3] = ItemStack::new(item, 64, None);
+    assert!(hopper.cargo.items.is_none());
+    hopper.cargo.slots_mut()[3] = ItemStack::new(item, 64, None);
     hopper.enabled = false;
     game.shutdown();
 
@@ -162,7 +166,7 @@ fn breaking_a_reloaded_hopper_cart_drops_its_inventory_once() {
     let slot = game.entities.at(0);
     let cart = game.entities.cart(slot);
     assert!(!cart.enabled);
-    assert_eq!(cart.items.as_deref().unwrap()[3].count(), 64);
+    assert_eq!(cart.cargo.items.as_deref().unwrap()[3].count(), 64);
     game.hurt_cart(slot, 4., false, false);
     assert!(!game.entities.removed(slot));
     game.hurt_cart(slot, 1., false, false);

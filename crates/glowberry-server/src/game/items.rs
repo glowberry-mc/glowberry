@@ -26,7 +26,7 @@ use crate::{
 /// Items are tracked to players within 6 chunks, as in vanilla.
 const TRACKING_RANGE: f64 = 96.0;
 /// Positions closer than this to what viewers have aren't worth sending.
-const MIN_MOVE_SQ: f64 = 7.629_394_5e-6;
+pub(super) const MIN_MOVE_SQ: f64 = 7.629_394_5e-6;
 
 fn drop_heading(rng: &mut Rng) -> [f32; 2] {
     let angle = rng.next_f32() * std::f32::consts::TAU;
@@ -232,6 +232,9 @@ impl Game {
                                 .into_iter()
                                 .collect()
                         }
+                        crate::entity::BOATS => super::boats::pairing(entities.boat(slot))
+                            .into_iter()
+                            .collect(),
                         crate::entity::CARTS => super::carts::pairing(entities.cart(slot))
                             .into_iter()
                             .collect(),
@@ -272,6 +275,7 @@ impl Game {
                 ORBS | CRYSTALS => {}
                 ARROWS => self.sync_arrow(slot, has_viewers),
                 FALLING_BLOCKS => self.sync_falling_block(slot, has_viewers),
+                crate::entity::BOATS => self.sync_boat(slot, has_viewers),
                 crate::entity::CARTS => self.sync_cart(slot, has_viewers),
                 TNT => self.sync_tnt(slot, has_viewers),
                 FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
@@ -366,6 +370,11 @@ fn visible(entities: &Entities, slot: Slot, player: &super::Player) -> bool {
             !entities.removed(slot)
                 && (x - player.position[0]).abs() <= range.min(256.0)
                 && (z - player.position[2]).abs() <= range.min(256.0)
+        }
+        crate::entity::BOATS => {
+            !entities.removed(slot)
+                && (x - player.position[0]).abs() <= range.min(160.)
+                && (z - player.position[2]).abs() <= range.min(160.)
         }
         crate::entity::CARTS => {
             !entities.removed(slot)

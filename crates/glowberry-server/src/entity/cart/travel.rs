@@ -211,13 +211,9 @@ impl Cart {
             .map(|i| (self.pos[i] - start[i]).powi(2))
             .sum::<f64>()
             .sqrt();
-        let last = self
-            .sync
-            .steps
-            .last()
-            .map_or(self.sync.velocity, |s| s.velocity);
+        let last = self.steps.last().map_or(self.sync.velocity, |s| s.velocity);
         if weight > 1e-7 || self.velocity == [0.; 3] && last != [0.; 3] {
-            self.sync.steps.push(CartStep {
+            self.steps.push(CartStep {
                 position: self.pos,
                 velocity: self.velocity,
                 rotation: self.rotation,
@@ -243,7 +239,7 @@ impl Cart {
         let cap = limit.unwrap_or(0.4)
             * if self.kind == Kind::Furnace { 0.5 } else { 1. }
             * if water { 0.5 } else { 1. };
-        if !self.saved.no_gravity {
+        if !self.cargo.saved.no_gravity {
             self.velocity[1] -= if water { 0.005 } else { 0.04 };
         }
         let first = std::mem::take(&mut self.first);

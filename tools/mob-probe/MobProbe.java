@@ -174,6 +174,7 @@ public final class MobProbe {
             try (var file = new PrintWriter(Files.newBufferedWriter(Path.of("mobs.txt")))) {
                 dump = file;
                 switch (args[0]) {
+                    case "boats" -> boats(server.overworld());
                     case "riding" -> riding(server.overworld());
                     case "jockeys" -> jockeys(server.overworld());
                     case "combat" -> combat(server.overworld());
@@ -2011,6 +2012,56 @@ public final class MobProbe {
         seatOrder(world, player);
         landings(world, player);
         server.getPlayerList().remove(player);
+    }
+
+    static void boats(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        var player = anchor(world, 802, 4, 100, 8, false);
+        player.setGameMode(GameType.SURVIVAL);
+        for (var p : BlockPos.betweenClosed(4, 99, 4, 12, 99, 12))
+            world.setBlock(p, Blocks.STONE.defaultBlockState(), 18);
+        for (var type : List.of(EntityTypes.OAK_BOAT, EntityTypes.BAMBOO_RAFT,
+                EntityTypes.OAK_CHEST_BOAT, EntityTypes.BAMBOO_CHEST_RAFT)) {
+            for (String order : List.of("player", "pig", "player_pig", "pig_player", "pig_cow", "spider", "bee", "zombie")) {
+                var boat = type.create(world, EntitySpawnReason.COMMAND);
+                boat.setPos(8.5, 100, 8.5);
+                world.addFreshEntity(boat);
+                var nearby = new java.util.ArrayList<Entity>();
+                for (String passenger : order.split("_")) {
+                    if (passenger.equals("player")) {
+                        player.setPos(8.5, 100, 6.5);
+                        player.interactOn(boat, InteractionHand.MAIN_HAND, Vec3.ZERO);
+                        if (player.containerMenu != player.inventoryMenu) player.closeContainer();
+                    } else {
+                        var species = switch (passenger) {
+                            case "cow" -> EntityTypes.COW;
+                            case "spider" -> EntityTypes.SPIDER;
+                            case "bee" -> EntityTypes.BEE;
+                            case "zombie" -> EntityTypes.ZOMBIE;
+                            default -> EntityTypes.PIG;
+                        };
+                        var mob = placeMob(world, species.create(world, EntitySpawnReason.COMMAND), 8.5, 100, 8.5);
+                        mob.setNoAi(true);
+                        nearby.add(mob);
+                        world.tickNonPassenger(boat);
+                    }
+                }
+                for (int yaw : new int[]{0, 90, -45}) {
+                    boat.setYRot(yaw);
+                    dump.printf("seat %s %s %d", BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath(), order, yaw);
+                    for (var e : boat.getPassengers()) {
+                        boat.positionRider(e);
+                        dump.print(" " + BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath() +
+                            " " + vector(e.position().subtract(boat.position())));
+                    }
+                    dump.println();
+                }
+                player.stopRiding();
+                player.setPos(4, 100, 8);
+                nearby.forEach(Entity::discard);
+                boat.discard();
+            }
+        }
     }
 
     static void riding(ServerLevel world) throws Exception {

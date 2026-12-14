@@ -21,7 +21,7 @@ level=flat
 structures=true
 args=("--$mode")
 case "$mode" in
-    sleep|throw|fish|combat|ride|minecart) ;;
+    sleep|throw|fish|combat|ride|minecart|boat) ;;
     storm) structures=false ;;
     walk-flat) args=() ;;
     walk-seed-42) level=normal; args=() ;;
@@ -89,9 +89,10 @@ JSON
             sleep 1
         done
 
-        if [[ $mode == fish || $mode == combat ]]; then
+        if [[ $mode == fish || $mode == combat || ${1:-} == --boat ]]; then
             local ready='Watching for a fishing line'
             if [[ $mode == combat ]]; then ready='Ready for combat'; fi
+            if [[ $mode == boat ]]; then ready='Watching for a boat'; fi
             timeout 90 "$bot" observer "$address" "--$mode-watch" > observer.log 2>&1 &
             observer=$!
             until grep -Fq "$ready" observer.log; do
@@ -143,7 +144,7 @@ settings.write_bytes(gzip.compress(data.replace(old, string(b"minecraft:snowy_pl
 PYTHON
     fi
     run_visit "${args[@]}"
-    if [[ ( $mode == storage || $mode == village ) && $status == 0 ]]; then
+    if [[ ( $mode == storage || $mode == village || $mode == boat ) && $status == 0 ]]; then
         mv server.log first-server.log
         run_visit "--$mode-restart"
     fi

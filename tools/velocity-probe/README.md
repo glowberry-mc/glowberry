@@ -102,3 +102,32 @@ The probe uses only the vanilla pack so the trade experiment cannot add
 a loot pool to mineshaft chests. The replay checks eight seeds by slot,
 item and count. It also checks the first activation of summoned and
 loaded command carts with `allow_op_features` absent, false or true.
+
+## Boats and rafts
+
+Run the recorder with Java 25 in a fresh directory outside Git.
+
+```sh
+work="$(mktemp -d)"
+tools/run-java.sh tools/velocity-probe/BoatProbe.java "$work"
+GLOWBERRY_BOAT_TRACE="$work/boats.txt" cargo test -p glowberry-server --lib game::boats
+```
+
+The probe uses every boat and raft item in survival on still and flowing
+water, stone and all three kinds of ice. It records the hull position,
+the result of two hits and the dropped stacks. A second course drops a
+chest raft carrying a pig from ten heights between 3 and 80 blocks. In
+26.4 the raft and pig both survive, even on stone.
+
+For each motion tick the replay checks position, velocity, yaw, ground
+contact, fall distance, passenger retention and removal. It also checks
+the order of motion packets and changes to the paddles and bubble timer. Courses include slopes
+in the water surface, a waterfall, submersion, both bubble directions,
+land, ice, falls into water and collisions with a wall, a player or a
+second boat.
+
+A dedicated server waits for vehicle positions from a controlling player.
+The player cases send paddle and input packets and withhold those positions.
+The steering cases exercise the shared steering calculation separately
+after a free movement tick with a pig aboard. The two-client bot run
+checks the complete crossing using input on the server.

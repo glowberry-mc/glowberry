@@ -9,6 +9,7 @@ import java.util.UUID;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.gametest.framework.GameTestServer;
@@ -25,6 +26,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.packs.repository.ServerPacksSource;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
@@ -45,7 +48,9 @@ public final class StorageProbe {
             initialise.setAccessible(true);
             initialise.invoke(server);
             try (var out = new PrintWriter("vanilla.tsv")) {
-                new StorageProbe(out, server.overworld()).run();
+                var probe = new StorageProbe(out, server.overworld());
+                if (args.length > 0 && args[0].equals("boats")) probe.boats();
+                else probe.run();
             }
             server.close();
         } catch (Exception failure) {
@@ -113,6 +118,57 @@ public final class StorageProbe {
         var stack = ItemStack.CODEC.parse(ops, net.minecraft.nbt.TagParser.parseCompoundFully(item)).getOrThrow();
         out.println("key\t" + codec.encodeStart(ops, predicate).getOrThrow() + "\t" +
             ItemStack.CODEC.encodeStart(ops, stack).getOrThrow() + "\t" + predicate.test(stack));
+    }
+
+    private void boats() throws Exception {
+        world.setChunkForced(0, 0, true);
+        var tasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
+        tasks.setAccessible(true);
+        var clock = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
+        clock.setAccessible(true);
+        var poll = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
+        poll.setAccessible(true);
+        long deadline = System.nanoTime() + 90_000_000_000L;
+        while (!world.areEntitiesActuallyLoadedAndTicking(new net.minecraft.world.level.ChunkPos(0, 0))) {
+            tasks.invoke(world.getServer());
+            clock.setInt(world.getServer(), clock.getInt(world.getServer()) + 1);
+            for (int i = 0; i < 256 && (boolean) poll.invoke(world.getServer()); i++) {}
+            for (int i = 0; i < 64 && world.getChunkSource().pollTask(); i++) {}
+            world.tick(() -> true);
+            if (System.nanoTime() >= deadline) throw new IllegalStateException("Chunk never started ticking");
+        }
+
+        var player = reader("Sailor");
+        player.setPos(5.5, 141, 6.5);
+        var hopperPos = new BlockPos(5, 140, 8);
+        for (var kind : List.of(EntityTypes.OAK_CHEST_BOAT, EntityTypes.BAMBOO_CHEST_RAFT)) {
+            world.setBlockAndUpdate(hopperPos, Blocks.HOPPER.defaultBlockState());
+            var hopper = (HopperBlockEntity) world.getBlockEntity(hopperPos);
+            var boat = kind.create(world, EntitySpawnReason.COMMAND);
+            boat.setPos(5.5, 141, 8.5);
+            world.addFreshEntity(boat);
+            out.println("boat " + BuiltInRegistries.ENTITY_TYPE.getKey(kind).getPath());
+            player.setShiftKeyDown(true);
+            player.interactOn(boat, InteractionHand.MAIN_HAND, Vec3.ZERO);
+            out.println("opened " + (player.containerMenu != player.inventoryMenu) + " " + boat.getContainerSize());
+            player.closeContainer();
+            player.setShiftKeyDown(false);
+            boat.setItem(26, new ItemStack(Items.DIAMOND, 3));
+            for (int tick = 1; tick <= 18; tick++) {
+                HopperBlockEntity.pushItemsTick(world, hopperPos, world.getBlockState(hopperPos), hopper);
+                out.printf("tick %d %d %d%n", tick, boat.getItem(26).getCount(), hopper.getItem(0).getCount());
+            }
+            // Power the rail explicitly to separate detection from the comparator reading.
+            var rail = Blocks.DETECTOR_RAIL.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.POWERED, true);
+            var pos = hopperPos.above();
+            boat.setItem(0, new ItemStack(Items.DIAMOND, 64));
+            out.println("signal " + rail.getAnalogOutputSignal(world, pos, Direction.NORTH));
+            boat.discard();
+            hopper.clearContent();
+            world.setBlockAndUpdate(hopperPos, Blocks.AIR.defaultBlockState());
+        }
+        world.getServer().getPlayerList().remove(player);
     }
 
     private void run() throws Exception {

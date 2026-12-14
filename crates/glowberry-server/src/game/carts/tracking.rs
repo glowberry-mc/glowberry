@@ -78,7 +78,7 @@ impl Game {
             cart.sync.base = cart.pos;
             cart.sync.velocity = cart.velocity;
             cart.sync.rotation = cart.rotation;
-            cart.sync.steps.clear();
+            cart.steps.clear();
             cart.sync.dirty = false;
             cart.sync.impulse = false;
             return;
@@ -97,64 +97,41 @@ impl Game {
         }
         let sync = &mut cart.sync;
         if improved {
-            if sync.steps.is_empty() && refresh {
-                sync.steps.push(play::CartStep {
+            if cart.steps.is_empty() && refresh {
+                cart.steps.push(play::CartStep {
                     position: cart.pos,
                     velocity: cart.velocity,
                     rotation: cart.rotation,
                     weight: 1.,
                 });
             }
-            if !sync.steps.is_empty() {
+            if !cart.steps.is_empty() {
                 out.push(encode(&play::MoveMinecart {
                     entity_id: id,
-                    steps: &sync.steps,
+                    steps: &cart.steps,
                 }));
-                sync.steps.clear();
+                cart.steps.clear();
             }
-        } else {
-            if super::super::items::velocity_changed(sync.velocity, cart.velocity) {
-                sync.velocity = cart.velocity;
-                out.push(encode(&play::SetEntityMotion {
-                    entity_id: id,
-                    velocity: cart.velocity,
-                }));
-            }
-            let turned = cart.rotation.map(play::pack_angle) != sync.rotation.map(play::pack_angle);
-            if refresh || cart.pos != sync.base || turned {
-                let mut delta = [0; 3];
-                let fits = delta.iter_mut().enumerate().all(|(i, d)| {
-                    let units = |x: f64| (x * 4096.).round() as i64;
-                    let Ok(value) = i16::try_from(units(cart.pos[i]) - units(sync.base[i])) else {
-                        return false;
-                    };
-                    *d = value;
-                    true
-                });
-                out.push(if !fits {
-                    super::super::items::position_sync(id, cart.pos, cart.rotation, cart.on_ground)
-                } else if turned {
-                    encode(&play::MoveEntityPosRot {
-                        entity_id: id,
-                        delta: play::PositionDelta::Linear(delta),
-                        yaw: cart.rotation[0],
-                        pitch: cart.rotation[1],
-                        on_ground: cart.on_ground,
-                    })
-                } else {
-                    encode(&play::MoveEntityPos {
-                        entity_id: id,
-                        delta: play::PositionDelta::Linear(delta),
-                        on_ground: cart.on_ground,
-                    })
-                });
-            }
-        }
-        sync.base = cart.pos;
-        if improved {
+            sync.base = cart.pos;
             sync.velocity = cart.velocity;
+            sync.rotation = cart.rotation;
+        } else {
+            use super::super::riding::PositionUpdate;
+            let turned = cart.rotation.map(play::pack_angle) != sync.rotation.map(play::pack_angle);
+            let update = if refresh || cart.pos != sync.base || turned {
+                PositionUpdate::Relative
+            } else {
+                PositionUpdate::Skip
+            };
+            out = sync.movement(
+                id,
+                cart.pos,
+                cart.velocity,
+                cart.rotation,
+                cart.on_ground,
+                update,
+            );
         }
-        sync.rotation = cart.rotation;
         if changed && !improved {
             out.push(metadata(cart));
         }

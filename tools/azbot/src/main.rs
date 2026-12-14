@@ -68,6 +68,7 @@ use std::{
 
 use azalea::{ClientInformation, WalkDirection, core::position::ChunkPos, prelude::*};
 
+mod boat;
 mod brew;
 mod buckets;
 mod cauldrons;
@@ -182,6 +183,9 @@ async fn main() -> AppExit {
             "--piglin" => state.piglin = true,
             "--fortress" => state.fortress = true,
             "--ghast" => state.ghast = true,
+            "--boat" => state.boat = Some(boat::Role::Driver),
+            "--boat-watch" => state.boat = Some(boat::Role::Observer),
+            "--boat-restart" => state.boat = Some(boat::Role::Restart),
             "--minecart" => state.minecart = true,
             "--ride" => state.ride = true,
             "--strider" => state.strider = true,
@@ -261,6 +265,7 @@ pub struct State {
     fortress: bool,
     fortress_hits: fortress::Hits,
     ghast: bool,
+    boat: Option<boat::Role>,
     minecart: bool,
     ride: bool,
     strider: bool,
@@ -404,6 +409,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.nether {
         return nether::handle(bot, event).await;
+    }
+    if let Some(role) = state.boat {
+        return boat::handle(bot, event, role).await;
     }
     if state.minecart {
         return minecart::handle(bot, event).await;

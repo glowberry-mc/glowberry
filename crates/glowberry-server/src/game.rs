@@ -55,6 +55,7 @@ use crate::{
 
 #[cfg(feature = "block-updates")]
 pub mod block_updates;
+mod boats;
 mod bows;
 mod bubbles;
 mod buckets;
@@ -109,6 +110,7 @@ mod stats;
 mod storage;
 mod survival;
 mod tnt;
+mod vehicle_storage;
 mod villagers;
 mod writing;
 
@@ -1633,7 +1635,8 @@ impl Game {
             } => {
                 if player.game_mode == GameMode::Creative
                     && self.commands.permission(&self.shared, player.uuid) >= 2
-                    && let Some(slot) = self.reachable_cart(index, entity)
+                    && let Some(slot) = self.reachable_vehicle(index, entity)
+                    && slot.pool() == crate::entity::CARTS
                 {
                     let cart = self.entities.cart_mut(slot);
                     if cart.kind == crate::entity::cart::Kind::Command {
@@ -1665,7 +1668,7 @@ impl Game {
             }
             play::Serverbound::ContainerClick(click) => {
                 let trader_ok = self.trader_in_reach(index);
-                let cart = self.menu_cart(index);
+                let vehicle = self.menu_vehicle(index);
                 let player = &mut self.players[index];
                 let (handled, furnace_output, workstation_use) = if let Some(container) =
                     player.open_container.as_mut()
@@ -1680,17 +1683,17 @@ impl Game {
                         | ContainerKind::Furnace { .. } => {
                             !player.vitals.is_dead()
                                 && player.game_mode != GameMode::Spectator
-                                && (container.cart_id().is_none() || cart.is_some())
+                                && (container.vehicle_id().is_none() || vehicle.is_some())
                                 && container.still_valid(player.position, &self.world)
                         }
                         ContainerKind::Merchant(_) => trader_ok,
                         _ => true,
                     };
                     if eligible {
-                        let (handled, furnace) = if let Some(slot) = cart {
+                        let (handled, furnace) = if let Some(slot) = vehicle {
                             container.click(
                                 &mut player.inventory,
-                                self.entities.cart_mut(slot),
+                                self.entities.cargo_mut(slot),
                                 &click,
                                 &mut Player::sink(&player.out),
                             )
@@ -1802,6 +1805,7 @@ impl Game {
             play::Serverbound::MoveVehicle(report, ground) => {
                 self.move_vehicle(index, report, ground)
             }
+            play::Serverbound::PaddleBoat(paddles) => self.paddle_boat(index, paddles),
             play::Serverbound::PlayerInput(input) => {
                 player.sneaking = input.shift();
                 player.controls.input = input;
@@ -1813,6 +1817,7 @@ impl Game {
                 player.flying = flying && player.may_fly();
             }
             play::Serverbound::PlayerCommand(command) => match command {
+                play::PlayerCommand::OpenInventory => self.open_ridden_boat(index),
                 play::PlayerCommand::Jump(strength) => self.charge_jump(index, strength),
                 play::PlayerCommand::LeaveBed => self.wake_player(index),
                 play::PlayerCommand::StartSprinting => self.set_sprinting(index, true),
@@ -2397,7 +2402,7 @@ impl Game {
             let valid = self.trader_in_reach(i)
                 && self.players[i].open_container.as_ref().is_none_or(|c| {
                     let world = &self.world;
-                    (c.cart_id().is_none() || self.menu_cart(i).is_some())
+                    (c.vehicle_id().is_none() || self.menu_vehicle(i).is_some())
                         && c.still_valid(self.players[i].position, world)
                 });
             if !valid {
@@ -2427,11 +2432,11 @@ impl Game {
             inventory.check_unlocks();
             inventory.recipe_book_mut().flush(&mut Player::sink(out));
             if let Some(container) = open_container.as_mut() {
-                if let Some(id) = container.cart_id() {
+                if let Some(id) = container.vehicle_id() {
                     if let Some(slot) = self.entities.by_id(id) {
                         container.send_changes(
                             inventory,
-                            self.entities.cart(slot),
+                            self.entities.cargo(slot),
                             &mut Player::sink(out),
                         );
                     }

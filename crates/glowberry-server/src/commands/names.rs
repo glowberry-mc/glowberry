@@ -82,7 +82,7 @@ fn potion_name(fields: &[V]) -> &str {
         .trim_start_matches("strong_")
 }
 
-pub(super) fn entity_display_name(entities: &Entities, slot: Slot) -> Text {
+pub(in crate::game) fn entity_display_name(entities: &Entities, slot: Slot) -> Text {
     let (kind, name) = name(entities, slot);
     let translated =
         |key: String| Text::from_nbt(Tag::compound(Compound::new().with("translate", key)));

@@ -262,6 +262,14 @@ impl Game {
                 crate::entity::CRYSTALS if !wind => {
                     self.entities.crystal_mut(slot).destroy(false);
                 }
+                crate::entity::BOATS if !self.entities.removed(slot) => {
+                    let bounds = self.entities.boat(slot).bounds();
+                    let impact = blast.impact(&self.world, pos, 0.28125, bounds, 0.);
+                    if !wind {
+                        self.hurt_boat(slot, impact.damage, false);
+                    }
+                    push(&mut self.entities.boat_mut(slot).velocity, impact.impulse);
+                }
                 crate::entity::CARTS if !self.entities.removed(slot) => {
                     let bounds = self.entities.cart(slot).bounds();
                     let impact = blast.impact(&self.world, pos, 0.35, bounds, 0.);

@@ -1,6 +1,10 @@
 //! A menu and automation both address the live slots by entity id. Pending
 //! loot becomes ordinary contents on the first access, including a break.
-use super::*;
+use super::{Game, Player};
+use crate::{
+    block::BlockWorld,
+    entity::{BOATS, CARTS, Slot, intersects, mob::block_at, riding::Cargo},
+};
 use crate::{
     block_entity::transfer::Container,
     container::{BlockEntityStore, OpenContainer, StorageSource},
@@ -8,10 +12,13 @@ use crate::{
     loot,
     world::World,
 };
+use glowberry_data::Aabb;
 use glowberry_data::property::Direction;
 use glowberry_nbt::{Compound, Tag};
+use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
+use smallvec::SmallVec;
 
-impl BlockEntityStore for Cart {
+impl BlockEntityStore for Cargo {
     fn metadata(&self, _: BlockPos) -> Option<&Compound> {
         self.data()
     }
@@ -25,7 +32,7 @@ impl BlockEntityStore for Cart {
     }
 }
 
-impl Cart {
+impl Cargo {
     fn insert(&mut self, stack: &ItemStack) -> i32 {
         let mut left = stack.count();
         for slot in self.slots_mut() {
@@ -46,33 +53,33 @@ impl Cart {
 }
 
 impl Game {
-    pub(in crate::game) fn menu_cart(&self, index: usize) -> Option<Slot> {
+    pub(super) fn menu_vehicle(&self, index: usize) -> Option<Slot> {
         let player = &self.players[index];
-        let id = player.open_container.as_ref()?.cart_id()?;
+        let id = player.open_container.as_ref()?.vehicle_id()?;
         let slot = self.entities.by_id(id)?;
-        let cart = self.entities.cart(slot);
-        (!cart.removed
+        let pos = self.entities.identity(slot).2;
+        (!self.entities.removed(slot)
             && (0..3)
-                .map(|i| (player.position[i] - cart.pos[i]).powi(2))
+                .map(|i| (player.position[i] - pos[i]).powi(2))
                 .sum::<f64>()
                 < 64.)
             .then_some(slot)
     }
 
-    pub(super) fn unpack_cart(&mut self, slot: Slot, luck: f32) {
-        let cart = self.entities.cart_mut(slot);
-        if cart.kind.storage().is_none() || cart.data().and_then(|n| n.str("LootTable")).is_none() {
+    pub(super) fn unpack_vehicle(&mut self, slot: Slot, luck: f32) {
+        let pos = block_at(self.entities.identity(slot).2);
+        let cargo = self.entities.cargo_mut(slot);
+        if cargo.kind.is_none() || cargo.data().and_then(|n| n.str("LootTable")).is_none() {
             return;
         }
-        let Some(Tag::String(table)) = cart.data_mut().remove("LootTable") else {
+        let Some(Tag::String(table)) = cargo.data_mut().remove("LootTable") else {
             return;
         };
-        let seed = cart
+        let seed = cargo
             .data_mut()
             .remove("LootTableSeed")
             .and_then(|tag| tag.as_long())
             .unwrap_or_default();
-        let pos = block_at(cart.pos);
         loot::fill_container(
             &table,
             seed,
@@ -86,33 +93,37 @@ impl Game {
                 block_at: &|at| self.world.block(at),
             },
             &mut self.rng,
-            cart.slots_mut(),
+            cargo.slots_mut(),
         );
     }
 
-    pub(super) fn open_cart(&mut self, index: usize, slot: Slot) {
-        self.unpack_cart(slot, self.players[index].effects.luck());
+    pub(super) fn open_vehicle(&mut self, index: usize, slot: Slot) {
+        self.unpack_vehicle(slot, self.players[index].effects.luck());
         self.close_open_container(index, false);
-        let cart = self.entities.cart(slot);
+        let (id, _, pos) = self.entities.identity(slot);
+        let cargo = self.entities.cargo(slot);
         let player = &mut self.players[index];
         player.next_container_id = player.next_container_id % 100 + 1;
-        player.open_container = Some(OpenContainer::open_storage(
+        player.open_container = Some(OpenContainer::open_storage_menu(
             player.next_container_id,
-            cart.kind.storage().expect("container cart"),
-            StorageSource::Cart {
-                id: cart.id,
-                opened_at: block_at(cart.pos),
-            },
-            None,
+            cargo.kind.expect("container vehicle"),
+            (
+                StorageSource::Vehicle {
+                    id,
+                    opened_at: block_at(pos),
+                },
+                None,
+            ),
+            super::commands::entity_display_name(&self.entities, slot),
             &player.inventory,
-            cart,
+            cargo,
             &mut Player::sink(&player.out),
         ));
         self.anger_piglins_near_player(index, true);
     }
 
-    pub(in crate::game) fn container_cart(&mut self, at: BlockPos) -> Option<Slot> {
-        if !self.entities.has_carts() {
+    pub(super) fn container_vehicle(&mut self, at: BlockPos) -> Option<Slot> {
+        if !self.entities.has_carts() && !self.entities.has_boats() {
             return None;
         }
         let min = [at.x, at.y, at.z].map(f64::from);
@@ -120,34 +131,35 @@ impl Game {
             min,
             max: min.map(|v| v + 1.),
         };
-        let mut carts = SmallVec::<[Slot; 2]>::new();
+        let mut vehicles = SmallVec::<[Slot; 2]>::new();
         self.entities.visit_sections(&area, |s| {
-            if s.pool() == CARTS {
-                let cart = self.entities.cart(s);
-                if cart.kind.storage().is_some()
-                    && !cart.removed
-                    && intersects(&area, &cart.bounds())
-                {
-                    carts.push(s);
-                }
+            if matches!(s.pool(), CARTS | BOATS)
+                && self.entities.cargo(s).kind.is_some()
+                && self
+                    .entities
+                    .bounds(s)
+                    .is_some_and(|b| intersects(&area, &b))
+            {
+                vehicles.push(s);
             }
         });
-        let slot = match carts.as_slice() {
+        let slot = match vehicles.as_slice() {
             [] => return None,
             [one] => *one,
-            _ => carts[self.rng.below(carts.len() as u32) as usize],
+            _ => vehicles[self.rng.below(vehicles.len() as u32) as usize],
         };
-        self.unpack_cart(slot, 0.);
+        self.unpack_vehicle(slot, 0.);
         Some(slot)
     }
 
-    pub(in crate::game) fn push_to_cart(&mut self, hopper: Container, at: BlockPos) -> bool {
-        let Some(slot) = self.container_cart(at) else {
+    pub(super) fn push_to_vehicle(&mut self, hopper: Container, at: BlockPos) -> bool {
+        let Some(slot) = self.container_vehicle(at) else {
             return false;
         };
         for &i in hopper.slots(Direction::Up) {
             let stack = hopper.get(&self.world, i);
-            if !stack.is_empty() && self.entities.cart_mut(slot).insert(&stack.with_count(1)) == 1 {
+            if !stack.is_empty() && self.entities.cargo_mut(slot).insert(&stack.with_count(1)) == 1
+            {
                 let rest = stack.with_count(stack.count() - 1);
                 hopper.set(&mut self.world, i, rest);
                 return true;
@@ -156,13 +168,13 @@ impl Game {
         false
     }
 
-    /// Temporarily detach the inventory so another cart can receive the item.
-    pub(in crate::game) fn pull_from_cart(
+    /// Temporarily detach the inventory so another vehicle can receive the item.
+    pub(super) fn pull_from_vehicle(
         &mut self,
         slot: Slot,
         mut insert: impl FnMut(&mut Self, &ItemStack) -> bool,
     ) -> bool {
-        let Some(mut items) = self.entities.cart_mut(slot).items.take() else {
+        let Some(mut items) = self.entities.cargo_mut(slot).items.take() else {
             return false;
         };
         let moved = items.iter_mut().any(|stack| {
@@ -173,7 +185,7 @@ impl Game {
             true
         });
         if !moved || items.iter().any(|s| !s.is_empty()) {
-            self.entities.cart_mut(slot).items = Some(items);
+            self.entities.cargo_mut(slot).items = Some(items);
         }
         moved
     }
@@ -181,7 +193,7 @@ impl Game {
     pub(super) fn collect_cart(&mut self, slot: Slot) {
         let cart = self.entities.cart(slot);
         if !cart.enabled
-            || cart.items.as_ref().is_some_and(|slots| {
+            || cart.cargo.items.as_ref().is_some_and(|slots| {
                 slots
                     .iter()
                     .all(|s| !s.is_empty() && s.count() >= max_size(s))
@@ -190,10 +202,10 @@ impl Game {
             return;
         }
         let [x, y, z] = cart.pos;
-        self.unpack_cart(slot, 0.);
+        self.unpack_vehicle(slot, 0.);
         let above = block_at([x, y + 1., z]);
         if let Some(source) = Container::at(&self.world, &self.rules, above) {
-            let target = self.entities.cart_mut(slot);
+            let target = self.entities.cargo_mut(slot);
             if let Some(pull) = source.rules.pull_below {
                 let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
                 pull(&mut level, above, &mut |_, stack| target.insert(stack) == 1);
@@ -209,10 +221,10 @@ impl Game {
             }
             return;
         }
-        if let Some(other) = self.container_cart(above) {
+        if let Some(other) = self.container_vehicle(above) {
             if other != slot {
-                self.pull_from_cart(other, |game, one| {
-                    game.entities.cart_mut(slot).insert(one) == 1
+                self.pull_from_vehicle(other, |game, one| {
+                    game.entities.cargo_mut(slot).insert(one) == 1
                 });
             }
             return;
@@ -233,7 +245,7 @@ impl Game {
         for area in [top, bowl] {
             for item in self.entities.items_in(&area) {
                 let stack = self.entities.item(item).stack.clone();
-                let taken = self.entities.cart_mut(slot).insert(&stack);
+                let taken = self.entities.cargo_mut(slot).insert(&stack);
                 if taken > 0 {
                     let item = self.entities.item_mut(item);
                     item.stack = stack.with_count(stack.count() - taken);
@@ -249,7 +261,7 @@ impl Game {
 }
 
 /// Pull through the same face, in the same order, into either kind of hopper.
-pub(in crate::game) fn pull_one(
+pub(super) fn pull_one(
     world: &mut World,
     source: Container,
     mut insert: impl FnMut(&mut World, &ItemStack) -> bool,

@@ -83,6 +83,7 @@ pub enum Serverbound {
         secondary: bool,
     },
     PlayerInput(PlayerInput),
+    PaddleBoat([bool; 2]),
     /// `player_abilities`: the client started or stopped flying.
     PlayerAbilities {
         flying: bool,
@@ -251,6 +252,7 @@ impl Serverbound {
                     secondary: r.bool()?,
                 }
             }
+            serverbound::PADDLE_BOAT => Self::PaddleBoat([r.bool()?, r.bool()?]),
             serverbound::PLAYER_INPUT => Self::PlayerInput(PlayerInput(r.u8()?)),
             serverbound::PLAYER_ABILITIES => Self::PlayerAbilities {
                 flying: r.u8()? & 2 != 0,
@@ -265,7 +267,8 @@ impl Serverbound {
                     1 => PlayerCommand::StartSprinting,
                     2 => PlayerCommand::StopSprinting,
                     3 => PlayerCommand::Jump(strength.clamp(0, 100) as u8),
-                    4..=6 => PlayerCommand::Other,
+                    5 => PlayerCommand::OpenInventory,
+                    4 | 6 => PlayerCommand::Other,
                     _ => return Err(DecodeError::Invalid("player command action")),
                 };
                 Self::PlayerCommand(action)
@@ -341,6 +344,7 @@ fn read_last_seen(r: &mut crate::Reader<'_>) -> Result<(), DecodeError> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlayerCommand {
+    OpenInventory,
     LeaveBed,
     StartSprinting,
     StopSprinting,
