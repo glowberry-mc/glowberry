@@ -50,6 +50,7 @@ const HOOKS: MobHooks = MobHooks {
         values.push((16, EntityData::Byte(u8::from(mob.flags.climbing()))));
     }),
     climbs_walls: true,
+    ignores_webs: true,
     shy_in_light: true,
     leap: Some(0.4_f32 as f64),
     ..MobHooks::DEFAULT

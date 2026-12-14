@@ -70,13 +70,7 @@ impl Living {
 }
 
 pub(super) fn in_powder_snow(world: &World, bounds: Aabb) -> bool {
-    let min = bounds.min.map(|a| (a + 0.000_001).floor() as i32);
-    let max = bounds.max.map(|a| (a - 0.000_001).floor() as i32);
-    (min[1]..=max[1]).any(|y| {
-        (min[2]..=max[2]).any(|z| {
-            (min[0]..=max[0]).any(|x| world.block(BlockPos::new(x, y, z)) == block::POWDER_SNOW)
-        })
-    })
+    physics::touches_block(world, bounds, block::POWDER_SNOW)
 }
 
 impl crate::entity::mob::Mob {
@@ -114,7 +108,7 @@ impl Player {
             &self.effects,
             self.entity_id,
             changed,
-            |name| match name {
+            |name, _| match name {
                 "minecraft:movement_speed" => Some(f64::from(self.walk_speed)),
                 "minecraft:max_health" => Some(f64::from(crate::vitals::MAX_HEALTH)),
                 "minecraft:max_absorption" | "minecraft:luck" => Some(0.),
@@ -145,7 +139,7 @@ impl crate::entity::mob::Mob {
             &self.effects,
             self.id,
             changed,
-            |name| {
+            |name, modifiers| {
                 let base = match name {
                     "minecraft:movement_speed" => self.ty.speed,
                     "minecraft:max_health" => f64::from(self.ty.max_health),
@@ -153,7 +147,9 @@ impl crate::entity::mob::Mob {
                     "minecraft:safe_fall_distance" => 3.,
                     _ => return None,
                 };
-                Some(self.attribute(name, base))
+                let (base, saved) = self.saved_attribute(name, base);
+                modifiers.extend(saved);
+                Some(base)
             },
             self.frozen_ticks,
             false,
@@ -164,11 +160,11 @@ impl crate::entity::mob::Mob {
 
 // Only send attributes the client predicts. A removal still sends the
 // base and any surviving modifiers, including sprint and powder snow.
-fn send_attributes(
+fn send_attributes<'a>(
     effects: &Effects,
     entity_id: i32,
     changed: AttributeUpdate,
-    base: impl Fn(&str) -> Option<f64>,
+    base: impl Fn(&str, &mut SmallVec<[AttributeModifier<'a>; 4]>) -> Option<f64>,
     frozen_ticks: u8,
     sprinting: bool,
     mut send: impl FnMut(&play::UpdateAttributes<'_>),
@@ -188,15 +184,17 @@ fn send_attributes(
     if matches!(changed, AttributeUpdate::Movement)
         || matches!(changed, AttributeUpdate::Join) && frozen_ticks > 0
     {
-        let speed = registry.id_of("minecraft:movement_speed").unwrap() as u16;
+        let speed = glowberry_data::attribute::MOVEMENT_SPEED;
         if !ids.contains(&speed) {
             ids.push(speed);
         }
     }
     for id in ids {
         let name = registry.entries[usize::from(id)];
-        let Some(value) = base(name) else { continue };
         let mut modifiers: SmallVec<[AttributeModifier; 4]> = effects.modifiers(id).collect();
+        let Some(value) = base(name, &mut modifiers) else {
+            continue;
+        };
         if name == "minecraft:movement_speed" {
             if frozen_ticks > 0 {
                 modifiers.push(AttributeModifier {
@@ -346,17 +344,16 @@ impl Game {
     }
 
     fn tick_effects(&mut self, target: Living, age: u64, undead: bool) {
-        if target.health(self) <= 0.0 {
-            return;
-        }
-        let actions: SmallVec<[Action; 4]> = target
-            .effects(self)
-            .iter()
-            .filter(|effect| effect.duration == -1 || effect.duration > 0)
-            .filter_map(|effect| effect.action(age, undead))
-            .collect();
-        for action in actions {
-            self.apply_action(target, action, Default::default());
+        if target.health(self) > 0.0 {
+            let actions: SmallVec<[Action; 4]> = target
+                .effects(self)
+                .iter()
+                .filter(|effect| effect.duration == -1 || effect.duration > 0)
+                .filter_map(|effect| effect.action(age, undead))
+                .collect();
+            for action in actions {
+                self.apply_action(target, action, Default::default());
+            }
         }
         let entity_id = target.id(self);
         let changes = target.effects(self).tick(entity_id);
@@ -468,7 +465,8 @@ impl Game {
 
     pub(super) fn tick_mob_effects(&mut self, slot: Slot) {
         let mob = self.entities.mob(slot);
-        if mob.effects.iter().next().is_some() {
+        // Removal on tick 20 precedes the final countdown.
+        if mob.death_ticks < 19 && mob.effects.iter().next().is_some() {
             let undead = tags::entity_type::INVERTED_HEALING_AND_HARM.contains(mob.type_id.0);
             self.tick_effects(Living::Mob(slot), u64::from(mob.ticks), undead);
         }
@@ -480,6 +478,8 @@ impl Game {
                 self.release_effects(Living::Player(index));
                 self.players[index].effects = Effects::default();
                 self.sync_player_effect_data(index);
+            } else {
+                self.tick_effects(Living::Player(index), self.ticks, false);
             }
             return;
         }
@@ -682,8 +682,8 @@ impl Game {
         if name == "minecraft:slime" {
             cube::set_size(&mut mob, 2);
         } else {
-            let angle = f64::from(mob.yaw).to_radians();
-            mob.vel = [-angle.sin() * 0.3, 0.3, angle.cos() * 0.3];
+            let angle = f64::from(self.rng.next_f32()) * std::f64::consts::TAU;
+            mob.vel = [-angle.sin() * 0.3, 0., angle.cos() * 0.3];
         }
         mob.sync.velocity = mob.vel;
         mob.id = self.next_entity_id;
@@ -697,14 +697,16 @@ impl Game {
         let mut sites = SmallVec::<[BlockPos; 9]>::new();
         for x in centre.x - 1..=centre.x + 1 {
             for z in centre.z - 1..=centre.z + 1 {
-                let pos = BlockPos::new(x, centre.y, z);
-                let below = self.world.block(BlockPos::new(x, centre.y - 1, z));
-                if self.world.block(pos).data().is_replaceable()
-                    && self
-                        .rules
-                        .face_supports(below, Direction::Up, Support::Full)
-                {
-                    sites.push(pos);
+                for y in centre.y - 1..=centre.y + 1 {
+                    let pos = BlockPos::new(x, y, z);
+                    let below = self.world.block(BlockPos::new(x, y - 1, z));
+                    if self.world.block(pos).data().is_replaceable()
+                        && self
+                            .rules
+                            .face_supports(below, Direction::Up, Support::Full)
+                    {
+                        sites.push(pos);
+                    }
                 }
             }
         }

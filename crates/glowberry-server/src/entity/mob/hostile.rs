@@ -147,38 +147,63 @@ impl Mob {
             .map_or(fallback, |(_, value)| value(self))
     }
 
-    /// Unusual saved attributes stay sparse alongside the rest of the entity NBT.
     pub fn attribute(&self, name: &str, fallback: f64) -> f64 {
+        let (mut base, modifiers) = self.saved_attribute(name, fallback);
+        if name == "minecraft:max_health" {
+            base = self.effects.health_with_boost(base);
+        }
+        let (mut relative, mut multiplier) = (0.0, 1.0);
+        for modifier in modifiers {
+            match modifier.operation {
+                0 => base += modifier.amount,
+                1 => relative += modifier.amount,
+                _ => multiplier *= 1.0 + modifier.amount,
+            }
+        }
+        let value = base * (1.0 + relative) * multiplier;
+        if value.is_finite() { value } else { fallback }
+    }
+
+    /// Unusual saved attributes stay sparse alongside the rest of the entity NBT.
+    pub fn saved_attribute(
+        &self,
+        name: &str,
+        fallback: f64,
+    ) -> (
+        f64,
+        impl Iterator<Item = glowberry_protocol::packets::play::AttributeModifier<'_>>,
+    ) {
+        use glowberry_protocol::packets::play::AttributeModifier;
         let fallback = self.base_attribute(name, fallback);
-        let Some(attribute) = self
+        let attribute = self
             .extra
             .as_ref()
             .and_then(|nbt| nbt.list("attributes"))
             .into_iter()
             .flatten()
             .filter_map(glowberry_nbt::Tag::as_compound)
-            .find(|entry| entry.str("id") == Some(name))
-        else {
-            return fallback;
-        };
-        let mut base = attribute.double("base").unwrap_or(fallback);
-        let (mut relative, mut multiplier) = (0.0, 1.0);
-        for modifier in attribute
-            .list("modifiers")
+            .find(|entry| entry.str("id") == Some(name));
+        let base = attribute
+            .and_then(|entry| entry.double("base"))
+            .unwrap_or(fallback);
+        let modifiers = attribute
+            .and_then(|entry| entry.list("modifiers"))
             .into_iter()
             .flatten()
             .filter_map(glowberry_nbt::Tag::as_compound)
-        {
-            let amount = modifier.double("amount").unwrap_or(0.0);
-            match modifier.str("operation") {
-                Some("add_value") => base += amount,
-                Some("add_multiplied_base") => relative += amount,
-                Some("add_multiplied_total") => multiplier *= 1.0 + amount,
-                _ => {}
-            }
-        }
-        let value = base * (1.0 + relative) * multiplier;
-        if value.is_finite() { value } else { fallback }
+            .filter_map(|entry| {
+                Some(AttributeModifier {
+                    id: entry.str("id")?,
+                    amount: entry.double("amount")?,
+                    operation: match entry.str("operation")? {
+                        "add_value" => 0,
+                        "add_multiplied_base" => 1,
+                        "add_multiplied_total" => 2,
+                        _ => return None,
+                    },
+                })
+            });
+        (base, modifiers)
     }
 }
 

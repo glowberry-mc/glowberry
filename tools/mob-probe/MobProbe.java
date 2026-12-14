@@ -153,7 +153,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("effects", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
+            boolean live = List.of("effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -183,6 +183,7 @@ public final class MobProbe {
                     case "projectiles" -> projectiles(server.overworld());
                     case "combat" -> combat(server.overworld());
                     case "effects" -> effects(server.overworld());
+                    case "effects-reactions" -> effectReactions(server.overworld());
                     case "damage" -> damage(server.overworld());
                     case "bee-spawns" -> nestSpawns(server.overworld());
                     case "copper" -> copper(server.overworld());
@@ -667,6 +668,7 @@ public final class MobProbe {
                 dump.printf("reaction %s %d %d %d", effect.unwrapKey().orElseThrow().identifier(), seed, immediate, children.size());
                 for (var child : children) {
                     dump.printf(" %s:%s:%s", BuiltInRegistries.ENTITY_TYPE.getKey(child.getType()), child.getMaxHealth(), child.getY());
+                    if (effect == MobEffects.INFESTED) dump.printf(":%s", child.getDeltaMovement());
                     child.discard();
                 }
                 for (var pos : BlockPos.betweenClosed(4, 100, 4, 12, 101, 12))
@@ -704,6 +706,94 @@ public final class MobProbe {
             player.doTick();
         }
         world.getServer().getPlayerList().remove(player);
+    }
+
+
+    static void effectReactions(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        world.getServer().setDifficulty(Difficulty.NORMAL, true);
+        var area = new net.minecraft.world.phys.AABB(-4, 90, -4, 20, 110, 20);
+        for (var pos : BlockPos.betweenClosed(0, 99, 0, 16, 99, 15)) world.setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState());
+        world.getGameRules().set(GameRules.MAX_ENTITY_CRAMMING, 2, world.getServer());
+        // Neighbours: type, dx
+        String[][] cases = {{"none","0"},{"slime","1.5"},{"magma","1.5"},{"slime","2.6"},{"slime","3.2"},{"slime","4.5"},{"slime","-2.9"}};
+        for (var c : cases) {
+            for (var e : world.getEntitiesOfClass(Mob.class, area)) e.discard();
+            Mob neighbour = null;
+            if (!c[0].equals("none")) {
+                var type = c[0].equals("slime") ? EntityTypes.SLIME : EntityTypes.MAGMA_CUBE;
+                neighbour = placeMob(world, type.create(world, EntitySpawnReason.COMMAND), 8.5 + Double.parseDouble(c[1]), 100, 8.5);
+                neighbour.setNoAi(true);
+                if (neighbour instanceof net.minecraft.world.entity.monster.cubemob.Slime sl) sl.setSize(1, true); else ((net.minecraft.world.entity.monster.cubemob.MagmaCube) neighbour).setSize(1, true);
+            }
+            var victim = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8.5, 100, 8.5);
+            victim.addEffect(new MobEffectInstance(MobEffects.OOZING, 100));
+            victim.hurtServer(world, world.damageSources().generic(), 50);
+            for (int i = 0; i < 20 && !victim.isRemoved(); i++) world.tickNonPassenger(victim);
+            var out = new StringBuilder();
+            int n = 0;
+            for (var m : world.getEntitiesOfClass(Mob.class, area)) {
+                if (m == neighbour) continue;
+                n++;
+                out.append(String.format(" %s@%.4f,%.4f,%.4f", BuiltInRegistries.ENTITY_TYPE.getKey(m.getType()).getPath(), m.getX(), m.getY(), m.getZ()));
+            }
+            dump.printf("cram %s %s %d%s%n", c[0], c[1], n, out);
+        }
+        world.getGameRules().set(GameRules.MAX_ENTITY_CRAMMING, 24, world.getServer());
+        // Short doses across death.
+        for (int duration : List.of(5, 15, 19, 20, 21, 25)) {
+            for (var e : world.getEntitiesOfClass(Mob.class, area)) e.discard();
+            var victim = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8.5, 100, 8.5);
+            victim.addEffect(new MobEffectInstance(MobEffects.OOZING, duration));
+            victim.hurtServer(world, world.damageSources().generic(), 50);
+            for (int i = 0; i < 25 && !victim.isRemoved(); i++) world.tickNonPassenger(victim);
+            dump.printf("shortmob %d %d%n", duration, world.getEntitiesOfClass(Mob.class, area).size());
+        }
+        for (int duration : List.of(5, 15, 19, 20, 21, 25)) {
+            for (var e : world.getEntitiesOfClass(Mob.class, area)) e.discard();
+            var player = new CombatClient().join(world, "Dose" + duration);
+            player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+            player.setPos(8.5, 100, 8.5);
+            player.addEffect(new MobEffectInstance(MobEffects.OOZING, duration));
+            player.hurtServer(world, world.damageSources().genericKill(), Float.MAX_VALUE);
+            for (int tick = 0; tick <= 22; tick++) { player.tick(); player.doTick(); }
+            dump.printf("shortplayer %d %d %d%n", duration, player.getActiveEffects().size(), world.getEntitiesOfClass(Mob.class, area).size());
+            world.getServer().getPlayerList().remove(player);
+        }
+        // Infested silverfish motion.
+        int found = 0;
+        for (int seed = 0; seed < 400 && found < 4; seed++) {
+            for (var e : world.getEntitiesOfClass(Mob.class, area)) e.discard();
+            var victim = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8.5, 100, 8.5);
+            victim.addEffect(new MobEffectInstance(MobEffects.INFESTED, 100));
+            victim.getRandom().setSeed(seed);
+            world.getRandom().setSeed(seed);
+            victim.hurtServer(world, world.damageSources().generic(), 1);
+            for (var m : world.getEntitiesOfClass(Mob.class, area)) {
+                if (m == victim) continue;
+                found++;
+                dump.printf("silverfish %d %.4f %.4f %.4f %s %.3f%n", seed, m.getX(), m.getY(), m.getZ(), m.getDeltaMovement(), m.getYRot());
+            }
+        }
+        for (boolean pit : List.of(false, true)) {
+            for (int seed = 0; seed < 6; seed++) {
+                for (var pos : BlockPos.betweenClosed(4, 99, 4, 12, 102, 12)) {
+                    boolean centre = pos.getX() == 8 && pos.getZ() == 8;
+                    boolean solid = pos.getY() == 99 || pos.getY() == 100 && centre != pit;
+                    world.setBlockAndUpdate(pos, (solid ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+                }
+                var victim = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8.5, pit ? 100 : 101, 8.5);
+                victim.addEffect(new MobEffectInstance(MobEffects.WEAVING, 100));
+                victim.getRandom().setSeed(seed);
+                world.getRandom().setSeed(seed);
+                victim.hurtServer(world, world.damageSources().generic(), 50);
+                for (int i = 0; i < 20 && !victim.isRemoved(); i++) world.tickNonPassenger(victim);
+                dump.printf("%s %d", pit ? "pit" : "ledge", seed);
+                for (var pos : BlockPos.betweenClosed(4, 99, 4, 12, 102, 12))
+                    if (world.getBlockState(pos).is(Blocks.COBWEB)) dump.printf(" %d,%d,%d", pos.getX(), pos.getY(), pos.getZ());
+                dump.println();
+            }
+        }
     }
 
     static void damage(ServerLevel world) throws Exception {

@@ -258,6 +258,15 @@ pub fn fluid_at(terrain: &dyn Terrain, pos: BlockPos) -> Option<(f64, bool)> {
     Some((f64::from(pos.y) + height, fluid.is_water()))
 }
 
+pub fn touches_block(terrain: &dyn Terrain, bounds: Aabb, state: BlockState) -> bool {
+    let min = bounds.min.map(|a| (a + 0.000_001).floor() as i32);
+    let max = bounds.max.map(|a| (a - 0.000_001).floor() as i32);
+    (min[1]..=max[1]).any(|y| {
+        (min[2]..=max[2])
+            .any(|z| (min[0]..=max[0]).any(|x| terrain.block(BlockPos::new(x, y, z)) == state))
+    })
+}
+
 /// Whether the point is under the surface of water.
 pub fn in_water(terrain: &dyn Terrain, point: [f64; 3]) -> bool {
     let pos = BlockPos::new(

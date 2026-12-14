@@ -901,12 +901,14 @@ GLOWBERRY_VARIANT_GROUPS="$ref/groups/mobs.txt" cargo test -p glowberry-server -
 ## Status effects
 
 Run from the repository root with a fresh directory outside the checkout.
-Use the level fixture for targeting. The GameTest player can receive an
-Invisibility packet while still visible to the zombie.
+For targeting checks, use the survival player in the effects probe. A
+GameTest player can still be visible to zombies after receiving Invisibility.
 
 ```sh
 tools/mob-probe/run.sh "$ref/mobs" effects
+tools/mob-probe/run.sh "$ref/reactions" effects-reactions
 tools/run-java.sh tools/explosion-probe/ExplosionProbe.java "$ref/burst" charged
+GLOWBERRY_REACTION_TRACE="$ref/reactions/mobs.txt" \
 GLOWBERRY_EFFECT_TRACE="$ref/mobs/mobs.txt" \
 GLOWBERRY_CHARGED_TRACE="$ref/burst/charged.txt" \
   cargo test -p glowberry-server --lib -- game::effects charged_matches_vanilla
@@ -921,5 +923,7 @@ saved player, checks the effect packets as each dose expires and drinks
 milk. The final plots check immunity, damage and the tick when the
 body disappears. Infested uses a distribution across 128 seeds because
 Glowberry and vanilla use different random streams. Web positions can
-also vary. The [explosion probe](../explosion-probe/README.md#wind-charged)
+also vary. The reactions fixture checks cramming, expiry during death,
+silverfish launch velocity and web placement on a ledge and in a pit.
+The [explosion probe](../explosion-probe/README.md#wind-charged)
 records the impulses separately.
