@@ -1,5 +1,5 @@
 //! The persisted part of a player's progress. Only earned criteria have
-//! dates. The rank of a bit gives the index of its date in the dense vector.
+//! dates. The rank of a bit selects an index into the player's date palette.
 
 use glowberry_data::{WORLD_VERSION, advancements as tree};
 use serde_json::{Value, json};
@@ -50,34 +50,29 @@ impl Bits {
     }
 }
 
-/// Milliseconds since the epoch with the original UTC offset in minutes
-/// in the low eleven bits. Vanilla files have second precision.
-#[derive(Clone, Copy)]
+/// Vanilla saves whole seconds. Keep the original offset in minutes in
+/// the low twelve bits so simultaneous awards in different zones stay distinct.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Date(i64);
 impl Date {
     pub fn now() -> Self {
-        let ms = crate::host::system_time()
+        let seconds = crate::host::system_time()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
-            .as_millis();
-        Self((ms as i64) << 11)
+            .as_secs();
+        Self((seconds as i64) << 12)
     }
     pub fn millis(self) -> i64 {
-        self.0 >> 11
+        (self.0 >> 12) * 1000
     }
     fn parse(s: &str) -> io::Result<Self> {
         let date = OffsetDateTime::parse(s, DATE).map_err(io::Error::other)?;
         let offset = i64::from(date.offset().whole_minutes());
-        if !(-1024..1024).contains(&offset) {
-            return Err(io::Error::other("invalid advancement offset"));
-        }
-        Ok(Self(
-            ((date.unix_timestamp() * 1000) << 11) | (offset & 2047),
-        ))
+        Ok(Self((date.unix_timestamp() << 12) | (offset & 4095)))
     }
     fn format(self) -> String {
-        let minutes = ((self.0 << 53) >> 53) as i32;
-        OffsetDateTime::from_unix_timestamp(self.millis().div_euclid(1000))
+        let minutes = ((self.0 << 52) >> 52) as i32;
+        OffsetDateTime::from_unix_timestamp(self.0 >> 12)
             .unwrap()
             .to_offset(UtcOffset::from_whole_seconds(minutes * 60).unwrap())
             .format(DATE)
@@ -85,10 +80,94 @@ impl Date {
     }
 }
 
+/// Recipe unlocks tend to arrive in batches. A byte per earned criterion
+/// suffices until the 257th distinct date. Criterion ids bound the wide case.
+#[derive(Clone)]
+enum Keys {
+    Narrow(Vec<u8>),
+    Wide(Vec<u16>),
+}
+
+#[derive(Clone)]
+struct Dates {
+    palette: Vec<Date>,
+    keys: Keys,
+}
+
+impl Dates {
+    fn get(&self, at: usize) -> Date {
+        let key = match &self.keys {
+            Keys::Narrow(v) => usize::from(v[at]),
+            Keys::Wide(v) => usize::from(v[at]),
+        };
+        self.palette[key]
+    }
+
+    fn insert(&mut self, at: usize, date: Date) {
+        let key = self
+            .palette
+            .iter()
+            .rposition(|&d| d == date)
+            .unwrap_or_else(|| {
+                self.palette.reserve_exact(1);
+                self.palette.push(date);
+                self.palette.len() - 1
+            });
+        if let Keys::Narrow(v) = &mut self.keys {
+            if let Ok(key) = u8::try_from(key) {
+                v.reserve_exact(1);
+                v.insert(at, key);
+                return;
+            }
+            self.keys = Keys::Wide(v.iter().copied().map(u16::from).collect());
+        }
+        if let Keys::Wide(v) = &mut self.keys {
+            v.reserve_exact(1);
+            v.insert(at, key as u16);
+        }
+    }
+
+    fn remove(&mut self, at: usize) {
+        // Reuse the freed palette slot for the last date. No older
+        // timestamp can be retained by repeated grants and revocations.
+        fn remove_key<T: Copy + Eq + Into<usize>>(
+            keys: &mut Vec<T>,
+            at: usize,
+            last: T,
+        ) -> Option<usize> {
+            let key = keys.remove(at);
+            keys.shrink_to_fit();
+            if keys.contains(&key) {
+                return None;
+            }
+            for v in keys {
+                if *v == last {
+                    *v = key;
+                }
+            }
+            Some(key.into())
+        }
+        let last = self.palette.len() - 1;
+        let removed = match &mut self.keys {
+            Keys::Narrow(v) => remove_key(v, at, last as u8),
+            Keys::Wide(v) => remove_key(v, at, last as u16),
+        };
+        if let Some(index) = removed {
+            self.palette.swap_remove(index);
+            self.palette.shrink_to_fit();
+            if last == 256
+                && let Keys::Wide(v) = &self.keys
+            {
+                self.keys = Keys::Narrow(v.iter().map(|&key| key as u8).collect());
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Saved {
     earned: Bits,
-    dates: Vec<Date>,
+    dates: Dates,
     extra: Option<Box<Value>>,
     unreadable: bool,
 }
@@ -97,7 +176,10 @@ impl Default for Saved {
     fn default() -> Self {
         Self {
             earned: Bits::new(tree::criterion_count()),
-            dates: Vec::new(),
+            dates: Dates {
+                palette: Vec::new(),
+                keys: Keys::Narrow(Vec::new()),
+            },
             extra: None,
             unreadable: false,
         }
@@ -106,10 +188,10 @@ impl Default for Saved {
 
 impl Saved {
     pub fn date(&self, i: u16) -> Option<Date> {
-        self.has(i).then(|| self.dates[self.earned.rank(i)])
+        self.has(i).then(|| self.dates.get(self.earned.rank(i)))
     }
     pub fn is_empty(&self) -> bool {
-        self.dates.is_empty()
+        self.dates.palette.is_empty()
     }
     pub fn has(&self, i: u16) -> bool {
         self.earned.has(i)
@@ -129,9 +211,6 @@ impl Saved {
             self.dates.insert(at, date);
         } else {
             self.dates.remove(at);
-            if self.dates.capacity() > 64 && self.dates.len() < self.dates.capacity() / 4 {
-                self.dates.shrink_to_fit();
-            }
         }
         true
     }
@@ -165,6 +244,13 @@ impl Saved {
         let mut saved = Self::default();
         for (id, value) in entries.iter_mut() {
             let Some(i) = tree::find(id) else { continue };
+            if value
+                .as_object()
+                .is_some_and(|obj| !obj.contains_key("criteria"))
+            {
+                *value = Value::Null;
+                continue;
+            }
             let criteria = value
                 .get_mut("criteria")
                 .and_then(Value::as_object_mut)
@@ -191,13 +277,14 @@ impl Saved {
         }
         let mut doc = self.extra.as_deref().cloned().unwrap_or_else(|| json!({}));
         doc["DataVersion"] = WORLD_VERSION.into();
-        let mut dates = self.dates.iter();
+        let mut at = 0;
         for i in 0..tree::count() as u16 {
             let entry = tree::get(i);
             let mut any = false;
             for c in entry.criteria().filter(|&c| self.has(c)) {
                 doc[entry.id()]["criteria"][tree::criterion_name(c)] =
-                    dates.next().unwrap().format().into();
+                    self.dates.get(at).format().into();
+                at += 1;
                 any = true;
             }
             if any || doc.get(entry.id()).is_some() {
@@ -232,6 +319,37 @@ impl Saved {
 
     #[cfg(test)]
     pub fn heap(&self) -> usize {
-        self.earned.0.len() * 8 + self.dates.capacity() * size_of::<Date>()
+        self.earned.0.len() * 8
+            + self.dates.palette.capacity() * size_of::<Date>()
+            + match &self.dates.keys {
+                Keys::Narrow(v) => v.capacity(),
+                Keys::Wide(v) => v.capacity() * size_of::<u16>(),
+            }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn date_indices_widen_and_shrink_across_revocations() {
+        let mut saved = Saved::default();
+        let start = Date::parse("2025-01-01 00:00:00 -0330").unwrap();
+        let date = |i: u16| Date(start.0 + (i64::from(i) << 12));
+        for c in (0..=256).rev() {
+            saved.set(c, Some(date(c)));
+        }
+        saved.set(257, Some(date(42)));
+        let mut loaded = Saved::decode(Ok(Some(&saved.encode().unwrap())));
+        for c in 0..=256 {
+            assert_eq!(loaded.date(c), Some(date(c)));
+        }
+        loaded.set(42, None);
+        loaded.set(100, None);
+        assert_eq!(loaded.date(257), Some(date(42)));
+        for c in 0..=256 {
+            assert_eq!(loaded.date(c), (![42, 100].contains(&c)).then(|| date(c)));
+        }
     }
 }

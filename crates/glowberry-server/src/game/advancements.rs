@@ -7,10 +7,7 @@ mod tests;
 
 use super::{Game, Player, commands};
 use crate::advancements::{Bits, Date, Saved};
-use glowberry_data::{
-    ItemId, advancements as tree,
-    recipe_book::{book_recipe, book_recipe_at},
-};
+use glowberry_data::{ItemId, advancements as tree, recipe_book::book_recipe_at};
 use glowberry_protocol::{
     Text, encode,
     packets::{
@@ -149,13 +146,11 @@ pub(super) fn display_name(i: u16) -> Text {
 }
 
 impl Game {
-    pub(super) fn select_tab(&mut self, index: usize, tab: Option<&str>) {
+    pub(super) fn select_tab(&mut self, index: usize, tab: &str) {
         let player = &mut self.players[index];
-        let selected = tab.and_then(tree::find).filter(|&i| {
+        let selected = tree::find(tab).filter(|&i| {
             let entry = tree::get(i);
-            entry.parent().is_none()
-                && !entry.display().is_empty()
-                && player.progress.visible.has(i)
+            entry.parent().is_none() && !entry.display().is_empty()
         });
         if selected != player.progress.tab {
             player.progress.tab = selected;
@@ -167,13 +162,6 @@ impl Game {
         let player = &mut self.players[index];
         if let Some(packet) = player.progress.packet(reset, show) {
             player.send_bytes(packet);
-        }
-        if player
-            .progress
-            .tab
-            .is_some_and(|i| !player.progress.visible.has(i))
-        {
-            self.select_tab(index, None);
         }
     }
 
@@ -221,10 +209,14 @@ impl Game {
             player.experience.add(entry.experience());
             player.send(&player.experience.packet());
         }
-        for recipe in entry.recipes().filter_map(book_recipe) {
+        for recipe in entry.recipes() {
             player.inventory.recipe_book_mut().award(recipe);
         }
-        if let Some(function) = entry.function() {
+        static WARNED: std::sync::Mutex<std::collections::BTreeSet<&str>> =
+            std::sync::Mutex::new(std::collections::BTreeSet::new());
+        if let Some(function) = entry.function()
+            && WARNED.lock().unwrap().insert(function)
+        {
             tracing::warn!(
                 function,
                 "advancement reward functions require data pack function support"
@@ -257,16 +249,18 @@ impl Game {
         }
     }
 
-    fn dispatch(&mut self, index: usize, listeners: &[tree::Listener], event: Event<'_>) {
-        if listeners.is_empty() {
-            return;
-        }
+    fn dispatch(
+        &mut self,
+        index: usize,
+        listeners: impl IntoIterator<Item = &'static tree::Listener>,
+        event: Event<'_>,
+    ) {
         let progress = &self.players[index].progress;
         let mut matched = SmallVec::<[(u16, u16); 4]>::new();
         for listener in listeners {
             if !progress.done(listener.advancement)
                 && !progress.saved.has(listener.criterion)
-                && event.matches(self, index, listener.conditions())
+                && event.matches(self, index, listener.conditions().as_ref())
             {
                 matched.push((listener.advancement, listener.criterion));
             }
@@ -292,7 +286,7 @@ impl Game {
         {
             at += 1;
             let id = book_recipe_at(recipe).id();
-            self.dispatch(index, tree::for_recipe(id), Event::default());
+            self.dispatch(index, tree::for_recipe(recipe), Event::default());
             self.trigger(
                 index,
                 "minecraft:recipe_unlocked",
@@ -357,7 +351,11 @@ impl Game {
     }
 
     pub(super) fn tick_advancements(&mut self, index: usize, reset: bool) {
-        self.trigger(index, "minecraft:tick", Event::default());
+        static TICK: std::sync::OnceLock<&[tree::Listener]> = std::sync::OnceLock::new();
+        let tick = *TICK.get_or_init(|| tree::listeners("minecraft:tick"));
+        if !tick.is_empty() {
+            self.dispatch(index, tick, Event::default());
+        }
         self.inventory_criteria(index);
         self.tick_locations(index);
         self.flush_book(index);

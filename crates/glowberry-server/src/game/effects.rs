@@ -144,6 +144,15 @@ impl Player {
 
 impl Game {
     pub(in crate::game) fn add_effect(&mut self, target: Living, effect: Effect) -> bool {
+        self.add_effect_from(target, effect, None)
+    }
+
+    pub(in crate::game) fn add_effect_from(
+        &mut self,
+        target: Living,
+        effect: Effect,
+        source_id: Option<i32>,
+    ) -> bool {
         if target.health(self) <= 0.0 {
             return false;
         }
@@ -165,10 +174,7 @@ impl Game {
             return false;
         };
         self.status_packet(target, Change::Updated(packet));
-        self.effect_metadata_changed(target);
-        if let Living::Player(index) = target {
-            self.trigger(index, "minecraft:effects_changed", Default::default());
-        }
+        self.effect_metadata_changed(target, source_id);
         true
     }
 
@@ -182,7 +188,7 @@ impl Game {
             self.status_packet(target, Change::Removed(id));
         }
         if !removed.is_empty() {
-            self.effect_metadata_changed(target);
+            self.effect_metadata_changed(target, None);
         }
         !removed.is_empty()
     }
@@ -202,11 +208,19 @@ impl Game {
         }
     }
 
-    fn effect_metadata_changed(&mut self, target: Living) {
+    fn effect_metadata_changed(&mut self, target: Living, source_id: Option<i32>) {
         match target {
             Living::Player(index) => {
                 self.players[index].send_effect_attributes();
                 self.sync_player_effect_data(index);
+                self.trigger(
+                    index,
+                    "minecraft:effects_changed",
+                    super::advancements::Event {
+                        source_id,
+                        ..Default::default()
+                    },
+                );
             }
             Living::Mob(slot) => self.entities.mob_mut(slot).sync.mark_effects_changed(),
         }
@@ -257,7 +271,7 @@ impl Game {
             for change in changes {
                 self.status_packet(target, change);
             }
-            self.effect_metadata_changed(target);
+            self.effect_metadata_changed(target, None);
         }
     }
 
@@ -269,7 +283,7 @@ impl Game {
         source: super::projectiles::HitSource,
     ) {
         if !effect.instant() {
-            self.add_effect(target, effect);
+            self.add_effect_from(target, effect, source.cause.map(|(id, _)| id));
             return;
         }
         let undead =

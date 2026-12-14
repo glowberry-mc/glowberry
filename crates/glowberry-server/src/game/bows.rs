@@ -515,7 +515,12 @@ impl Game {
         });
         player.last_tick_position = player.position;
         if player.draw.as_ref().is_some_and(|draw| {
-            !draw.still_held(player) || self.ticks.saturating_sub(draw.start) >= 72000
+            let limit = if draw.stack.item().name() == "minecraft:spyglass" {
+                1_200
+            } else {
+                72_000
+            };
+            !draw.still_held(player) || self.ticks.saturating_sub(draw.start) >= limit
         }) {
             self.cancel_bow(index);
         }

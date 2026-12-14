@@ -34,6 +34,7 @@ pub struct DataRoot {
     /// one registry after another.
     pub registry_nbt: Span<Span<u8>>,
     advancements: Section<advancements::Root>,
+    advancement_details: Section<Span<advancements::Details>>,
     pub(crate) book: Section<recipe_book::BookRoot>,
     pub(crate) crafting: Section<recipes::CraftingRoot>,
     brewing: Section<brewing::Root>,
@@ -85,8 +86,11 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     let crafting = out.try_section(|out| recipes::crafting(&files, out))?;
     let brewing = out.try_section(|out| brewing::bake(source, &files, out))?;
     let cooking = out.try_section(|out| recipes::cooking(source, &files, out))?;
-    let book = out.try_section(|out| recipe_book::bake(&files, out))?;
-    let advancements = out.try_section(|out| advancements::bake(source, out))?;
+    let mut recipe_ids = Vec::new();
+    let book = out.try_section(|out| recipe_book::bake(&files, out, &mut recipe_ids))?;
+    let (advancements, advancement_details) = out.try_section_pair(|index, details| {
+        advancements::bake(source, &recipe_ids, index, details)
+    })?;
     let (trades, trade_values) = out.try_section_pair(|records, values| {
         Ok((
             gameplay::villagers::bake_trades(source, records, values)?,
@@ -109,6 +113,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         cooking,
         book,
         advancements,
+        advancement_details,
         enchantments,
         enchanting_table,
         trades,

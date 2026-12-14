@@ -861,13 +861,8 @@ impl Game {
             .inventory
             .slot(super::bows::hand_slot(&self.players[index], hand))
             .clone();
-        if self.lead_interaction(index, slot, hand)
-            || self.riding_interaction(index, slot, hand)
-            || self.take_from_golem(index, slot, hand)
-            || self.offer_piglin_ingot(slot, index, hand)
-            || self.use_villager(index, slot, hand == Hand::Main)
-        {
-            self.trigger(
+        let interacted = |game: &mut Self| {
+            game.trigger(
                 index,
                 "minecraft:player_interacted_with_entity",
                 super::advancements::Event {
@@ -876,6 +871,14 @@ impl Game {
                     ..Default::default()
                 },
             );
+        };
+        if self.lead_interaction(index, slot, hand)
+            || self.riding_interaction(index, slot, hand)
+            || self.take_from_golem(index, slot, hand)
+            || self.offer_piglin_ingot(slot, index, hand)
+            || self.use_villager(index, slot, hand == Hand::Main)
+        {
+            interacted(self);
             return;
         }
         let player = &self.players[index];
@@ -893,6 +896,7 @@ impl Game {
             if leashed {
                 self.release_leads(id);
             }
+            interacted(self);
             let gone = self.entities.remove_where(|_, other| other == slot);
             self.untrack_entities(&gone);
             self.finish_bucket(index, hand, stack);
@@ -936,15 +940,7 @@ impl Game {
         if interaction.consume && self.players[index].game_mode != GameMode::Creative {
             self.players[index].inventory.consume(off_hand, 1);
         }
-        self.trigger(
-            index,
-            "minecraft:player_interacted_with_entity",
-            super::advancements::Event {
-                item: Some(&held),
-                mob: Some(slot),
-                ..Default::default()
-            },
-        );
+        interacted(self);
         self.damage_held_item(index, off_hand, interaction.tool_damage);
     }
 

@@ -60,7 +60,11 @@ pub struct BookDisplay {
 }
 
 #[cold]
-pub(super) fn bake(files: &RecipeFiles, out: &mut Writer) -> Result<BookRoot, Error> {
+pub(super) fn bake<'a>(
+    files: &'a RecipeFiles,
+    out: &mut Writer,
+    recipe_ids: &mut Vec<&'a str>,
+) -> Result<BookRoot, Error> {
     let registry = |name: &str| -> HashMap<&'static str, u32> {
         StaticRegistry::get(name)
             .unwrap_or_else(|| panic!("no registry {name}"))
@@ -127,6 +131,7 @@ pub(super) fn bake(files: &RecipeFiles, out: &mut Writer) -> Result<BookRoot, Er
         first_display = first_display
             .checked_add(u16::from(display_count))
             .expect("display ids fit in u16");
+        recipe_ids.push(id);
         learned.push(recipe);
     }
 
@@ -165,6 +170,7 @@ mod tests {
         let error = bake(
             &[("test:bad_display".to_owned(), recipe)],
             &mut Writer::new(),
+            &mut Vec::new(),
         )
         .err()
         .unwrap();

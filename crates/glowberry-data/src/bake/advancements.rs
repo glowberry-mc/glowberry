@@ -15,10 +15,14 @@ const NONE: u16 = u16::MAX;
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(super) struct Root {
     entries: Span<Entry>,
-    names: Span<Str>,
+    branches: Span<Span<u16>>,
+    names: Span<u16>,
+    strings: Span<Str>,
     triggers: Span<Trigger>,
     items: Span<Span<Listener>>,
-    recipes: Span<Trigger>,
+    tagged_items: Span<Trigger>,
+    blocks: Span<Trigger>,
+    recipes: Span<Span<Listener>>,
     predicates: Span<Span<u8>>,
 }
 
@@ -26,20 +30,30 @@ pub(super) struct Root {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Entry {
     id: Str,
-    children: Span<u16>,
-    requirements: Span<Span<u16>>,
-    rewards: Span<Str>,
+    // A single group needs no separators. All recipe unlocks fit this
+    // record without a display, child list or other reward data.
+    requirements: Span<u16>,
+    recipe: u16,
+    branch: u16,
+    first: u16,
+    end: u16,
+    parent: u16,
+    details: u16,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(super) struct Details {
+    other_recipes: Span<u16>,
     loot: Span<Str>,
     function: Str,
     display: Span<u8>,
     experience: i32,
     x: f32,
     y: f32,
-    first: u16,
-    end: u16,
-    parent: u16,
     hidden: u8,
     telemetry: u8,
+    _padding: u16,
 }
 
 #[repr(C)]
@@ -59,7 +73,12 @@ pub struct Listener {
 
 type Index = BTreeMap<String, Vec<Listener>>;
 
-pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<Root, Error> {
+pub(super) fn bake(
+    source: &dyn Source,
+    book: &[&str],
+    out: &mut Writer,
+    extra: &mut Writer,
+) -> Result<(Root, Span<Details>), Error> {
     let files = source.resources("advancement")?;
     let checked = |n| {
         u16::try_from(n)
@@ -72,7 +91,13 @@ pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<Root, Error>
     let mut entries = Vec::new();
     let mut names = Vec::new();
     let mut triggers = Index::new();
-    let mut recipes = Index::new();
+    let mut strings = Vec::new();
+    let mut name_ids = BTreeMap::new();
+    let mut details = Vec::new();
+    let mut tagged_items = Index::new();
+    let mut blocks = Index::new();
+    let mut recipes = vec![Vec::new(); book.len()];
+    let recipe = |id: &str| book.binary_search(&ns(id).as_str()).ok();
     let mut items = vec![Vec::new(); StaticRegistry::get("minecraft:item").unwrap().entries.len()];
     let mut predicates = Vec::new();
     for (i, file) in files.iter().enumerate() {
@@ -100,14 +125,27 @@ pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<Root, Error>
                 criterion: checked(names.len())?,
                 predicate: 0,
             };
-            names.push(out.str_shared(name));
-            // Most criteria have exactly one of these two shapes. The
+            let id = name_ids.entry(name.clone()).or_insert_with(|| {
+                strings.push(out.str(name));
+                (strings.len() - 1) as u16
+            });
+            names.push(*id);
+            // Most criteria have one of these simple shapes. The
             // index lookup itself checks the entire predicate.
             if c.as_object().is_some_and(|m| m.len() == 1) {
                 if trigger == "minecraft:recipe_unlocked"
                     && let Some(id) = c["recipes"].as_str()
                 {
-                    recipes.entry(ns(id)).or_default().push(listener);
+                    if let Some(index) = recipe(id) {
+                        recipes[index].push(listener);
+                    }
+                    continue;
+                }
+                if trigger == "minecraft:enter_block"
+                    && let Some(id) = c["blocks"].as_str()
+                    && !id.starts_with('#')
+                {
+                    blocks.entry(ns(id)).or_default().push(listener);
                     continue;
                 }
                 if trigger == "minecraft:inventory_changed"
@@ -116,11 +154,7 @@ pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<Root, Error>
                     && let Some(id) = item["items"].as_str()
                 {
                     if let Some(tag) = id.strip_prefix('#') {
-                        if let Some(tag) = TagKey::lookup("minecraft:item", &ns(tag)) {
-                            for &item in tag.ids() {
-                                items[item as usize].push(listener);
-                            }
-                        }
+                        tagged_items.entry(ns(tag)).or_default().push(listener);
                     } else if let Some(id) = ItemId::from_name(&ns(id)) {
                         items[id.0 as usize].push(listener);
                     }
@@ -133,7 +167,7 @@ pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<Root, Error>
                     return Err(invalid());
                 }
                 super::nbt::write_root(c, &mut bytes).ok_or_else(invalid)?;
-                predicates.push(out.slice(&bytes));
+                predicates.push(out.slice_shared(&bytes));
                 listener.predicate = predicates.len() as u32;
             }
             triggers.entry(trigger).or_default().push(listener);
@@ -147,98 +181,94 @@ pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<Root, Error>
                     .as_array()
                     .filter(|a| !a.is_empty())
                     .ok_or_else(invalid)?;
-                let mut ids = Vec::new();
+                if !groups.is_empty() {
+                    groups.push(NONE);
+                }
                 for name in group {
                     let offset = criteria
                         .keys()
                         .position(|k| name == k)
                         .ok_or_else(invalid)?;
                     used[offset] = true;
-                    ids.push(first + offset as u16);
+                    groups.push(first + offset as u16);
                 }
-                groups.push(out.slice(&ids));
             }
             if used.contains(&false) {
                 return Err(invalid());
             }
         } else {
             for id in first..end {
-                groups.push(out.slice(&[id]));
+                if id != first {
+                    groups.push(NONE);
+                }
+                groups.push(id);
             }
         }
         let rewards = &doc["rewards"];
-        let mut strings = |key: &str| -> Result<_, Error> {
-            let ids = rewards[key]
+        let ids = |key: &str| {
+            rewards[key]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .map(|id| Ok(out.str_shared(&ns(id.as_str().ok_or_else(invalid)?))))
-                .collect::<Result<Vec<_>, Error>>()?;
-            Ok(out.slice(&ids))
+                .map(|id| id.as_str().ok_or_else(invalid))
+                .collect::<Result<Vec<_>, Error>>()
         };
-        let recipes = strings("recipes")?;
-        let loot = strings("loot")?;
+        let recipes = ids("recipes")?
+            .into_iter()
+            .filter_map(recipe)
+            .map(|index| index as u16)
+            .collect::<Vec<_>>();
+        let loot = ids("loot")?
+            .into_iter()
+            .map(|id| extra.str_shared(&ns(id)))
+            .collect::<Vec<_>>();
         let display = &doc["display"];
         let mut bytes = Vec::new();
         if !display.is_null() {
             super::nbt::write_root(display, &mut bytes).ok_or_else(invalid)?;
         }
         entries.push(Entry {
-            id: out.str_shared(&file.id),
-            children: out.slice(&[]),
+            id: out.str(&file.id),
             requirements: out.slice(&groups),
-            rewards: recipes,
-            loot,
-            function: out.str_shared(rewards["function"].as_str().unwrap_or("")),
+            recipe: recipes.first().copied().unwrap_or(NONE),
+            branch: NONE,
+            first,
+            end,
+            parent,
+            details: NONE,
+        });
+        details.push(Details {
+            other_recipes: extra.slice(recipes.get(1..).unwrap_or_default()),
+            loot: extra.slice(&loot),
+            function: extra.str_shared(rewards["function"].as_str().unwrap_or("")),
             experience: rewards["experience"].as_i64().unwrap_or(0) as i32,
-            display: out.slice(&bytes),
+            display: extra.slice(&bytes),
             hidden: u8::from(display["hidden"] == true),
             telemetry: u8::from(doc["sends_telemetry_event"] == true),
             x: 0.,
             y: 0.,
-            first,
-            end,
-            parent,
+            _padding: 0,
         });
     }
-    // Position each parent midway between the outer branches. Walking
-    // siblings in resource order keeps the layout stable across restarts.
-    let mut visited = 0;
-    for root in 0..entries.len() {
-        if entries[root].parent != NONE {
-            continue;
+    layout(&entries, &children, &mut details)?;
+    let empty = extra.str_shared("");
+    let mut branches = Vec::new();
+    let mut deferred = Vec::new();
+    for ((entry, kids), d) in entries.iter_mut().zip(children).zip(details) {
+        if !kids.is_empty() {
+            entry.branch = checked(branches.len())?;
+            branches.push(out.slice(&kids));
         }
-        let mut stack = vec![(root, 0, false)];
-        let mut row = 0.;
-        while let Some((i, depth, finish)) = stack.pop() {
-            let kids = &children[i];
-            if !finish {
-                visited += 1;
-                entries[i].children = out.slice(kids);
-                if !kids.is_empty() {
-                    stack.push((i, depth, true));
-                    stack.extend(
-                        kids.iter()
-                            .rev()
-                            .map(|&child| (child as usize, depth + 1, false)),
-                    );
-                    continue;
-                }
-            }
-            if !entries[i].display.is_empty() {
-                entries[i].x = depth as f32;
-                entries[i].y = match (kids.first(), kids.last()) {
-                    (Some(&a), Some(&b)) => (entries[a as usize].y + entries[b as usize].y) * 0.5,
-                    _ => {
-                        row += 1.;
-                        row - 1.
-                    }
-                };
-            }
+        if !d.other_recipes.is_empty()
+            || !d.display.is_empty()
+            || d.telemetry != 0
+            || !d.loot.is_empty()
+            || d.function != empty
+            || d.experience != 0
+        {
+            entry.details = checked(deferred.len())?;
+            deferred.push(d);
         }
-    }
-    if visited != entries.len() {
-        return Err(Error::new("cycle in advancement parents"));
     }
     let mut index = |map: Index| {
         let records = map
@@ -251,16 +281,104 @@ pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<Root, Error>
         out.slice(&records)
     };
     let triggers = index(triggers);
-    let recipes = index(recipes);
+    let tagged_items = index(tagged_items);
+    let blocks = index(blocks);
+    let recipes = recipes
+        .iter()
+        .map(|list| out.slice(list))
+        .collect::<Vec<_>>();
     let items = items.iter().map(|list| out.slice(list)).collect::<Vec<_>>();
-    Ok(Root {
-        entries: out.slice(&entries),
-        names: out.slice(&names),
-        triggers,
-        recipes,
-        items: out.slice(&items),
-        predicates: out.slice(&predicates),
-    })
+    Ok((
+        Root {
+            entries: out.slice(&entries),
+            branches: out.slice(&branches),
+            names: out.slice(&names),
+            strings: out.slice(&strings),
+            triggers,
+            tagged_items,
+            blocks,
+            recipes: out.slice(&recipes),
+            items: out.slice(&items),
+            predicates: out.slice(&predicates),
+        },
+        extra.slice(&deferred),
+    ))
+}
+
+/// Pack sibling subtrees a row apart wherever their columns overlap.
+/// Each outline is stored deepest column first so a chain just pushes
+/// one column per node. Coordinates are relative until the final walk.
+fn layout(entries: &[Entry], children: &[Vec<u16>], details: &mut [Details]) -> Result<(), Error> {
+    let mut order = Vec::new();
+    for (i, entry) in entries.iter().enumerate() {
+        if entry.parent == NONE {
+            order.push(i);
+        }
+    }
+    let mut at = 0;
+    while let Some(&i) = order.get(at) {
+        order.extend(children[i].iter().map(|&child| child as usize));
+        at += 1;
+    }
+    if order.len() != entries.len() {
+        return Err(Error::new("cycle in advancement parents"));
+    }
+
+    let mut outlines = vec![Vec::<(f32, f32)>::new(); entries.len()];
+    for &i in order.iter().rev() {
+        let mut outline = Vec::new();
+        let mut shift = 0.;
+        for &child in &children[i] {
+            let child = child as usize;
+            let next = std::mem::take(&mut outlines[child]);
+            if next.is_empty() {
+                continue;
+            }
+            if outline.is_empty() {
+                outline = next;
+                continue;
+            }
+            shift = outline
+                .iter()
+                .rev()
+                .zip(next.iter().rev())
+                .map(|((_, bottom), (top, _))| bottom + 1. - top)
+                .fold(0., f32::max);
+            details[child].y = shift;
+            for ((_, bottom), (_, end)) in outline.iter_mut().rev().zip(next.iter().rev()) {
+                *bottom = end + shift;
+            }
+            if next.len() > outline.len() {
+                let tail = &next[..next.len() - outline.len()];
+                outline.splice(..0, tail.iter().map(|(lo, hi)| (lo + shift, hi + shift)));
+            }
+        }
+        if !details[i].display.is_empty() {
+            let centre = shift * 0.5;
+            if centre != 0. {
+                for &child in &children[i] {
+                    details[child as usize].y -= centre;
+                }
+                for (lo, hi) in &mut outline {
+                    *lo -= centre;
+                    *hi -= centre;
+                }
+            }
+            outline.push((0., 0.));
+        }
+        outlines[i] = outline;
+    }
+    for i in order {
+        let parent = entries[i].parent;
+        if parent == NONE {
+            details[i].y = -outlines[i].iter().map(|&(lo, _)| lo).fold(0., f32::min);
+        } else {
+            let parent = details[parent as usize];
+            details[i].x = parent.x + f32::from(!parent.display.is_empty());
+            details[i].y += parent.y;
+        }
+    }
+    Ok(())
 }
 
 fn root() -> View<Root> {
@@ -276,7 +394,7 @@ pub fn criterion_count() -> usize {
 }
 pub fn criterion_name(i: u16) -> &'static str {
     let r = root();
-    r.str(r.slice(r.names)[i as usize])
+    r.str(r.slice(r.strings)[r.slice(r.names)[i as usize] as usize])
 }
 pub fn find(id: &str) -> Option<u16> {
     let r = root();
@@ -295,6 +413,14 @@ pub fn get(i: u16) -> Advancement {
 }
 
 impl Advancement {
+    fn details(self) -> Option<View<Details>> {
+        if self.0.details == NONE {
+            return None;
+        }
+        static DETAILS: OnceLock<View<Span<Details>>> = OnceLock::new();
+        let d = *DETAILS.get_or_init(|| super::section(|r| r.advancement_details));
+        Some(d.image().view(&d.slice(*d)[self.0.details as usize]))
+    }
     pub fn id(self) -> &'static str {
         self.0.str(self.0.id)
     }
@@ -302,46 +428,48 @@ impl Advancement {
         (self.0.parent != NONE).then_some(self.0.parent)
     }
     pub fn children(self) -> &'static [u16] {
-        self.0.slice(self.0.children)
+        let r = root();
+        r.slice(r.branches)
+            .get(self.0.branch as usize)
+            .map_or(&[], |&kids| r.slice(kids))
     }
     pub fn criteria(self) -> Range<u16> {
         self.0.first..self.0.end
     }
-    pub fn requirements(self) -> impl ExactSizeIterator<Item = &'static [u16]> {
-        self.0
-            .slice(self.0.requirements)
-            .iter()
-            .map(move |&s| self.0.slice(s))
+    pub fn requirements(self) -> impl Iterator<Item = &'static [u16]> {
+        self.0.slice(self.0.requirements).split(|&c| c == NONE)
     }
     pub fn display(self) -> &'static [u8] {
-        self.0.slice(self.0.display)
+        self.details().map_or(&[], |d| d.slice(d.display))
     }
     pub fn hidden(self) -> bool {
-        self.0.hidden != 0
+        self.details().is_some_and(|d| d.hidden != 0)
     }
     pub fn telemetry(self) -> bool {
-        self.0.telemetry != 0
+        self.details().is_some_and(|d| d.telemetry != 0)
     }
     pub fn position(self) -> [f32; 2] {
-        [self.0.x, self.0.y]
+        self.details().map_or([0., 0.], |d| [d.x, d.y])
     }
     pub fn experience(self) -> i32 {
-        self.0.experience
+        self.details().map_or(0, |d| d.experience)
     }
-    pub fn recipes(self) -> impl Iterator<Item = &'static str> {
-        self.0
-            .slice(self.0.rewards)
-            .iter()
-            .map(move |&s| self.0.str(s))
+    pub fn recipes(self) -> impl Iterator<Item = u16> {
+        let first = (self.0.recipe != NONE).then_some(self.0.recipe);
+        first.into_iter().chain(
+            self.details()
+                .into_iter()
+                .flat_map(|d| d.slice(d.other_recipes).iter().copied()),
+        )
     }
     pub fn loot(self) -> impl Iterator<Item = &'static str> {
-        self.0
-            .slice(self.0.loot)
-            .iter()
-            .map(move |&s| self.0.str(s))
+        self.details()
+            .into_iter()
+            .flat_map(|d| d.slice(d.loot).iter().map(move |&id| d.str(id)))
     }
     pub fn function(self) -> Option<&'static str> {
-        let id = self.0.str(self.0.function);
+        let d = self.details()?;
+        let id = d.str(d.function);
         (!id.is_empty()).then_some(id)
     }
 }
@@ -356,33 +484,43 @@ fn lookup(groups: Span<Trigger>, id: &str) -> &'static [Listener] {
 pub fn listeners(trigger: &str) -> &'static [Listener] {
     lookup(root().triggers, trigger)
 }
-pub fn for_recipe(id: &str) -> &'static [Listener] {
-    lookup(root().recipes, id)
-}
-pub fn for_item(item: ItemId) -> &'static [Listener] {
+pub fn for_recipe(index: u16) -> &'static [Listener] {
     let r = root();
-    r.slice(r.items)
+    r.slice(r.slice(r.recipes)[index as usize])
+}
+pub fn for_block(id: &str) -> &'static [Listener] {
+    lookup(root().blocks, id)
+}
+pub fn for_item(item: ItemId) -> impl Iterator<Item = &'static Listener> {
+    let r = root();
+    let direct = r
+        .slice(r.items)
         .get(item.0 as usize)
-        .map_or(&[], |&s| r.slice(s))
+        .map_or(&[][..], |&s| r.slice(s));
+    let tagged = r
+        .slice(r.tagged_items)
+        .iter()
+        .filter(move |group| {
+            TagKey::lookup("minecraft:item", r.str(group.id))
+                .is_some_and(|tag| tag.contains(item.0))
+        })
+        .flat_map(move |group| r.slice(group.listeners));
+    direct.iter().chain(tagged)
 }
 
 impl Listener {
-    pub fn conditions(self) -> Option<&'static Compound> {
-        static CONDITIONS: OnceLock<Box<[Compound]>> = OnceLock::new();
+    /// Only decode a predicate after the player passes the progress check.
+    pub fn conditions(self) -> Option<Compound> {
         let idx = self.predicate.checked_sub(1)?;
+        let r = root();
         Some(
-            &CONDITIONS.get_or_init(|| {
-                let r = root();
-                r.slice(r.predicates)
-                    .iter()
-                    .map(|&s| {
-                        read_network(r.slice(s), Limits::network())
-                            .expect("baked predicate")
-                            .into_compound()
-                            .expect("predicate object")
-                    })
-                    .collect()
-            })[idx as usize],
+            read_network(
+                r.slice(r.slice(r.predicates)[idx as usize]),
+                Limits::network(),
+            )
+            .expect("baked predicate")
+            .into_compound()
+            .expect("predicate object"),
         )
     }
 }

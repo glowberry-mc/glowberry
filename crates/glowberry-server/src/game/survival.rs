@@ -1274,19 +1274,17 @@ impl Game {
             None
         };
         let blocked = self.blocked(index, kind, amount, attack);
-        if blocked > 0. {
-            self.trigger(
-                index,
-                "minecraft:entity_hurt_player",
-                super::advancements::Event {
-                    damage: Some(kind.registry_name()),
-                    blocked: true,
-                    dealt: amount,
-                    ..Default::default()
-                },
-            );
-        }
+        let damage = |taken| super::advancements::Event {
+            damage: Some(kind.registry_name()),
+            source_id: attack.cause.map(|(id, _)| id),
+            direct_id: attack.direct,
+            blocked: blocked > 0.,
+            dealt: amount,
+            taken: Some(taken),
+            ..Default::default()
+        };
         if blocked > 0. && blocked == amount {
+            self.trigger(index, "minecraft:entity_hurt_player", damage(0.));
             return false;
         }
         let amount = amount - blocked;
@@ -1444,6 +1442,7 @@ impl Game {
                 motion[1] = (motion[1] * 0.5 + extra).min(0.4);
             }
         }
+        self.trigger(index, "minecraft:entity_hurt_player", damage(taken));
         if taken > 0.0 && kind.uses_armour() {
             let wear = (taken / 4.0).max(1.0) as u16;
             for (slot, event) in crate::inventory::ARMOUR.zip([49, 50, 51, 52]) {
@@ -1471,6 +1470,9 @@ impl Game {
             );
         }
         if self.players[index].vitals.is_dead() {
+            if attack.cause.is_some() {
+                self.trigger(index, "minecraft:entity_killed_player", damage(taken));
+            }
             // An arrow kill names what the shooter holds now, not the bow.
             let named = (!matches!(
                 kind,
@@ -1499,9 +1501,6 @@ impl Game {
 
     /// Send the death screen and the announcement before dropping the inventory.
     fn die(&mut self, index: usize, attacker: Option<i32>, weapon: Option<&ItemStack>) {
-        if attacker.is_some() {
-            self.trigger(index, "minecraft:entity_killed_player", Default::default());
-        }
         self.dismount(index);
         self.release_leads(self.players[index].entity_id);
         self.cut_line(index);

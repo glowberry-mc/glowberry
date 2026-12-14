@@ -45,15 +45,18 @@ fn compact_progress() {
             }
             assert!(progress.saved.done(i));
             recipes += 1;
+            if recipes == 100 {
+                println!("100 recipe unlocks: {} bytes", bytes(&progress));
+            }
         }
     }
     let full = bytes(&progress);
     println!("Advancement state in bytes: empty {empty}, {recipes} recipe unlocks {full}");
-    assert!(empty <= 1536 && full <= 20 * 1024);
+    assert!(empty <= 1536 && full <= 3328);
 }
 
 #[test]
-fn rewards_only_on_completion_and_tab_requires_visible_root() {
+fn rewards_only_on_completion_and_root_selection_survives_revocation() {
     let dir = tempfile::tempdir().unwrap();
     let mut game = open_game(dir.path());
     let _packets = join_probe(&mut game, [0.5, -60., 0.5]);
@@ -64,13 +67,16 @@ fn rewards_only_on_completion_and_tab_requires_visible_root() {
         .unwrap()
         .op(player.uuid, player.name.clone());
     let command = "advancement grant @s only adventure/overoverkill";
-    game.select_tab(0, Some("minecraft:adventure/root"));
-    assert!(game.players[0].progress.tab.is_none());
+    game.select_tab(0, "minecraft:adventure/root");
+    assert_eq!(
+        game.players[0].progress.tab,
+        tree::find("minecraft:adventure/root")
+    );
     commands::execute(&mut game, 0, command);
     commands::execute(&mut game, 0, command);
     game.tick_advancements(0, false);
     assert_eq!(game.players[0].experience.total, 50);
-    game.select_tab(0, Some("minecraft:adventure/root"));
+    game.select_tab(0, "minecraft:adventure/root");
     assert_eq!(
         game.players[0].progress.tab,
         tree::find("minecraft:adventure/root")
@@ -81,7 +87,10 @@ fn rewards_only_on_completion_and_tab_requires_visible_root() {
         "advancement revoke @s only adventure/overoverkill",
     );
     game.tick_advancements(0, false);
-    assert!(game.players[0].progress.tab.is_none());
+    assert_eq!(
+        game.players[0].progress.tab,
+        tree::find("minecraft:adventure/root")
+    );
     commands::execute(&mut game, 0, command);
     assert_eq!(game.players[0].experience.total, 100);
     game.shutdown();
@@ -206,10 +215,54 @@ fn check_step(packets: &mut crate::net::OutboundReceiver, trace: &str, step: &st
         "chat.type.advancement.challenge",
     ];
     let mut chat = [0; 3];
+    let mut feedback = rows().filter_map(|row| row.strip_prefix("feedback\t"));
+    let recorded_feedback = trace.contains("\tfeedback\t");
+    let mut tabs = rows().filter_map(|row| row.strip_prefix("tab\t"));
+    let mut book = Vec::new();
     while let Ok(bytes) = packets.try_recv() {
         let mut r = Reader::new(&bytes);
         match r.varint().unwrap() {
+            clientbound::SELECT_ADVANCEMENTS_TAB => {
+                let id = if r.bool().unwrap() {
+                    r.string(32767).unwrap()
+                } else {
+                    "null"
+                };
+                assert_eq!(tabs.next(), Some(id), "{step}: selected tab");
+                assert_eq!(r.remaining(), 0);
+            }
+            clientbound::RECIPE_BOOK_ADD => {
+                use glowberry_data::recipe_book::BookDisplay;
+                use glowberry_protocol::packets::inventory::BOOK_NOTIFY;
+                for _ in 0..r.varint().unwrap() {
+                    let before = r.remaining();
+                    let id = r.varint().unwrap();
+                    let entry = BookDisplay::get(id).unwrap().entry();
+                    r.bytes(entry.len() - (before - r.remaining())).unwrap();
+                    book.push((id, r.u8().unwrap() & BOOK_NOTIFY != 0));
+                }
+            }
             clientbound::SYSTEM_CHAT => {
+                if recorded_feedback {
+                    let message = glowberry_nbt::read_network(
+                        r.bytes(r.remaining()).unwrap(),
+                        glowberry_nbt::Limits::network(),
+                    )
+                    .unwrap();
+                    if let Some(obj) = message.as_compound()
+                        && let Some(key) = obj.str("translate")
+                        && key.starts_with("commands.advancement.")
+                    {
+                        let count = obj
+                            .list("with")
+                            .and_then(|args| args.first())
+                            .and_then(|n| n.as_int())
+                            .map(|n| n.to_string())
+                            .unwrap_or_default();
+                        let row = format!("{key}\t{count}");
+                        assert_eq!(feedback.next(), Some(row.as_str()), "{step}: feedback");
+                    }
+                }
                 for (i, key) in keys.iter().enumerate() {
                     chat[i] += usize::from(bytes.windows(key.len()).any(|s| s == key.as_bytes()));
                 }
@@ -242,6 +295,21 @@ fn check_step(packets: &mut crate::net::OutboundReceiver, trace: &str, step: &st
             _ => {}
         }
     }
+    assert!(
+        feedback.next().is_none(),
+        "{step}: missing command feedback"
+    );
+    assert!(tabs.next().is_none(), "{step}: missing tab selection");
+    let mut notifications: Vec<_> = rows()
+        .filter_map(|row| row.strip_prefix("book\t"))
+        .map(|row| {
+            let (id, notify) = row.split_once('\t').unwrap();
+            (id.parse::<i32>().unwrap(), notify.parse::<bool>().unwrap())
+        })
+        .collect();
+    book.sort_unstable();
+    notifications.sort_unstable();
+    assert_eq!(book, notifications, "{step}: recipe notifications");
     assert!(expected.next().is_none(), "{step}: missing update");
     assert_eq!(
         chat,
@@ -294,7 +362,7 @@ fn vanilla_recording() {
         .unwrap()
         .op(p.uuid, p.name.clone());
     let stack = |name| ItemStack::new(ItemId::from_name(name).unwrap(), 1, None);
-    let planks = book_recipe("minecraft:oak_planks").unwrap();
+    let planks = glowberry_data::recipe_book::book_recipe("minecraft:oak_planks").unwrap();
     let scopes = [
         "only story/mine_stone",
         "from story/iron_tools",
@@ -319,6 +387,7 @@ fn vanilla_recording() {
     for visit in ["first", "restart"] {
         let trace = fs::read_to_string(dir.join(format!("{visit}.tsv"))).unwrap();
         check_step(&mut packets, &trace, "join");
+        let tabs = trace.contains("\ttab\t");
         for step in ["biome", "log", "craft"]
             .into_iter()
             .chain(actions.iter().map(String::as_str))
@@ -351,24 +420,20 @@ fn vanilla_recording() {
                     },
                 ),
                 "sleep" => game.trigger(0, "minecraft:slept_in_bed", Event::default()),
-                "lightning" => game.trigger(
-                    0,
-                    "minecraft:lightning_strike",
-                    Event {
-                        entity: Some("minecraft:villager"),
-                        position: Some([10.5, 140., 7.5]),
-                        count: Some(0),
-                        ..Default::default()
-                    },
-                ),
-                "channel" => game.trigger(
-                    0,
-                    "minecraft:channeled_lightning",
-                    Event {
-                        victims: &["minecraft:villager"],
-                        ..Default::default()
-                    },
-                ),
+                "lightning" | "channel" => {
+                    let villager = [3., 140., 7.];
+                    let (at, cause) = if step == "lightning" {
+                        game.summon("minecraft:villager", villager, Default::default())
+                            .unwrap();
+                        ([10.5, 140., 7.5], None)
+                    } else {
+                        (villager, Some(game.players[0].entity_id))
+                    };
+                    game.strike(at, false, cause);
+                    while !game.bolts.is_empty() {
+                        game.tick_lightning();
+                    }
+                }
                 "restore" => {
                     commands::execute(&mut game, 0, "advancement grant @s only story/root");
                     commands::execute(&mut game, 0, "recipe take @s oak_planks");
@@ -382,6 +447,28 @@ fn vanilla_recording() {
             }
             game.tick_advancements(0, false);
             check_step(&mut packets, &trace, step);
+            if tabs {
+                let story = Some("minecraft:story/root");
+                let adventure = Some("minecraft:adventure/root");
+                let actions: &[(&str, Option<&str>)] = match step {
+                    "log" => &[
+                        ("open-story", story),
+                        ("close", None),
+                        ("reopen-story", story),
+                        ("open-adventure-invisible", adventure),
+                        ("open-nonroot", Some("minecraft:story/mine_stone")),
+                    ],
+                    "channel" => &[("open-adventure", adventure)],
+                    "revoke everything" => &[("reopen-revoked", adventure)],
+                    _ => &[],
+                };
+                for &(step, id) in actions {
+                    use glowberry_protocol::packets::play::Serverbound::SeenAdvancements;
+                    game.handle_packet(0, SeenAdvancements(id.map(str::to_owned)));
+                    game.tick_advancements(0, false);
+                    check_step(&mut packets, &trace, step);
+                }
+            }
             if step == "log" {
                 assert_eq!(
                     game.players[0].inventory.recipe_book().knows(planks),
@@ -392,8 +479,37 @@ fn vanilla_recording() {
                 }
             }
         }
+        if let Some(duration) = trace
+            .lines()
+            .find_map(|row| row.strip_prefix("spyglass\tduration\t"))
+        {
+            use glowberry_protocol::packets::block::{Hand, UseItem};
+            let duration: u64 = duration.parse().unwrap();
+            game.players[0].awaiting_teleport = None;
+            game.players[0].inventory.set_slot(36, stack("spyglass"));
+            game.use_equipped_item(
+                0,
+                UseItem {
+                    hand: Hand::Main,
+                    sequence: 1,
+                    yaw: 0.,
+                    pitch: 0.,
+                },
+            );
+            game.ticks += duration - 1;
+            game.tick_player_use(0);
+            assert!(game.players[0].draw.is_some());
+            game.ticks += 1;
+            game.tick_player_use(0);
+            assert!(game.players[0].draw.is_none());
+            game.players[0]
+                .inventory
+                .set_slot(36, stack("crafting_table"));
+        }
         let saved = checked_save(dir, visit, &game.players[0].progress);
         if visit == "first" {
+            // The game test server restores the advancement file without a player file.
+            *game.players[0].inventory.recipe_book_mut() = Default::default();
             *game.players[0].progress = Progress::new(saved);
             game.tick_advancements(0, true);
         }
@@ -440,6 +556,40 @@ fn disconnect_queues_progress_before_the_next_login() {
     assert!(saved.done(tree::find("minecraft:story/mine_diamond").unwrap()));
     assert!(game.players[0].progress.done(challenge));
     assert_eq!(game.players[0].experience.total, 50);
+    game.shutdown();
+}
+
+#[test]
+fn effect_removal_and_expiry_recheck_the_remaining_potions() {
+    use crate::{
+        effects::{Effect, EffectId},
+        game::effects::Living,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    let _packets = join_probe(&mut game, [0.5, -60., 0.5]);
+    let target = Living::Player(0);
+    let potions = tree::find("minecraft:nether/all_potions").unwrap();
+    let glowing = EffectId::named("minecraft:glowing").unwrap();
+    for &name in EffectId::registry().entries {
+        let id = EffectId::named(name).unwrap();
+        if !id.instant() && id != glowing {
+            game.add_effect(target, Effect::new(id, 100, 0, false));
+        }
+    }
+    assert!(game.players[0].progress.done(potions));
+    // Glowing is outside the required set. Both ways it can end should
+    // notice the still-active potions after a command clears progress.
+    for expire in [false, true] {
+        assert!(game.add_effect(target, Effect::new(glowing, 1, 0, false)));
+        assert!(game.change_advancement(0, potions, None, false));
+        if expire {
+            game.tick_player_effects(0);
+        } else {
+            assert!(game.clear_effects(target, Some(glowing)));
+        }
+        assert!(game.players[0].progress.done(potions));
+    }
     game.shutdown();
 }
 

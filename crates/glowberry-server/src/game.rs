@@ -1804,7 +1804,8 @@ impl Game {
             play::Serverbound::RecipeBookChangeSettings(packet) => {
                 self.change_book_settings(index, packet);
             }
-            play::Serverbound::SeenAdvancements(tab) => self.select_tab(index, tab.as_deref()),
+            play::Serverbound::SeenAdvancements(Some(tab)) => self.select_tab(index, &tab),
+            play::Serverbound::SeenAdvancements(None) => {}
             play::Serverbound::RecipeBookSeenRecipe(display) => self.seen_recipe(index, display),
             play::Serverbound::SetCarriedItem(slot) => {
                 let old = player.inventory.selected();

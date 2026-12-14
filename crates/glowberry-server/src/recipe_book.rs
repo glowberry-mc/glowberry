@@ -73,6 +73,7 @@ impl RecipeBook {
             .iter()
             .any(|l| {
                 l.conditions()
+                    .as_ref()
                     .and_then(|c| c.str("recipes"))
                     .is_none_or(|r| r == id)
             })

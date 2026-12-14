@@ -229,7 +229,11 @@ impl Game {
         for target in victims {
             if self.strike_living(slot, target, f32::from(stage + 1)) {
                 let poison = EffectId::named("minecraft:poison").unwrap();
-                self.add_effect(target, Effect::new(poison, i32::from(stage) * 60, 0, true));
+                self.add_effect_from(
+                    target,
+                    Effect::new(poison, i32::from(stage) * 60, 0, true),
+                    Some(self.entities.mob(slot).id),
+                );
                 if !silent {
                     match target {
                         Living::Player(i) => self.players[i].send(&play::GameEvent {
@@ -277,9 +281,10 @@ impl Game {
             .map_or(0, |e| e.duration);
         let player = Living::Player(index);
         if (0..2400).contains(&existing) {
-            self.add_effect(
+            self.add_effect_from(
                 player,
                 Effect::new(regen, (existing + 100).min(2400), 0, true),
+                Some(hunter.id),
             );
         }
         let fatigue = EffectId::named("minecraft:mining_fatigue").unwrap();
