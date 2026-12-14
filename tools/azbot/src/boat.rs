@@ -42,7 +42,7 @@ struct Track {
     both: bool,
     paddles: [bool; 2],
     wobble: [bool; 2],
-    recharged: usize,
+    first_damage: f32,
     broken: bool,
     z: f64,
     water_speed: f64,
@@ -110,10 +110,8 @@ impl Track {
                     self.wobble[0] |= direction == -1;
                     self.wobble[1] |= direction == 1;
                 }
-                // Each hit resets the hurt timer to ten. Its fifth tick
-                // marks a full fist recharge even if client ticks bunch up.
-                if timer == 5 {
-                    self.recharged += 1;
+                if self.first_damage == 0. {
+                    self.first_damage = damage;
                 }
             }
             Packet::RemoveEntities(p) if p.entity_ids.iter().any(|id| id.0 == self.boat) => {
@@ -263,17 +261,28 @@ async fn sail(bot: &Client) -> Result<()> {
     let hit = ServerboundAttack {
         entity_id: boat.minecraft_id()?,
     };
-    // Placing the boat emptied the selected slot. Allow for extra damage
-    // decay between receiving a recharge and the next punch reaching the server.
+    // Placing the boat emptied the selected slot, so the first punch is a
+    // full fist hit. Later punches land every client tick: each adds more
+    // than the one point the boat recovers per tick, however far the
+    // client lags, so the budget is in server ticks rather than punches.
     let mut punches = 0;
-    while punches < 32 && !TRACK.lock().unwrap().broken {
+    bot.write_packet(hit.clone());
+    punches += 1;
+    wait_for(bot, "missing boat damage update", || {
+        Ok(TRACK.lock().unwrap().first_damage > 0.)
+    })
+    .await?;
+    // The boat's own tick takes a point off before the update goes out, so
+    // a full fist hit arrives as 9 and a weak one as about 1.
+    let first = TRACK.lock().unwrap().first_damage;
+    ensure!(first >= 9., "first punch dealt {first}, not a full hit");
+    for _ in 0..400 {
+        if TRACK.lock().unwrap().broken {
+            break;
+        }
         bot.write_packet(hit.clone());
         punches += 1;
-        wait_for(bot, "missing boat damage update", || {
-            let t = TRACK.lock().unwrap();
-            Ok(t.broken || t.recharged == punches)
-        })
-        .await?;
+        bot.wait_ticks(1).await;
     }
     {
         let t = TRACK.lock().unwrap();
