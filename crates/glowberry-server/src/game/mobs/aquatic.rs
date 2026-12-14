@@ -9,7 +9,7 @@ use crate::{
     entity::{intersects, mob::heading},
     game::{effects::Living, ray::Ray},
 };
-use vanilla::aquatic::Appearance;
+use vanilla::aquatic::{Appearance, SwimGoal};
 
 fn expanded(bounds: Aabb, distance: f64) -> Aabb {
     Aabb {
@@ -48,10 +48,10 @@ impl Game {
         if kind.appearance == Appearance::Inflation {
             self.inflate(slot);
         }
-        if kind.amphibious {
+        if kind.goal == SwimGoal::Hunt {
             return self.axolotl_goal(slot, target);
         }
-        if kind.flop.is_some() {
+        if kind.goal == SwimGoal::AvoidPlayers {
             let mob = self.entities.mob_mut(slot);
             let nearest = self
                 .players
@@ -261,9 +261,12 @@ impl Game {
         {
             return;
         }
-        let Some(index) = self.players.iter().position(|p| {
-            p.entity_id == prey.goal_target && distance_squared(p.position, hunter.pos) <= 400.
-        }) else {
+        let area = expanded(hunter.bbox(), 20.);
+        let Some(index) = self
+            .players
+            .iter()
+            .position(|p| p.entity_id == prey.goal_target && intersects(&area, &p.hitbox()))
+        else {
             return;
         };
         let regen = EffectId::named("minecraft:regeneration").unwrap();
@@ -379,7 +382,7 @@ impl Game {
         let Some(source) = source else {
             return;
         };
-        if kind.amphibious
+        if kind.goal == SwimGoal::Hunt
             && !mob.no_ai
             && mob.health > 0.0
             && mob.state[1] == 0
@@ -426,6 +429,7 @@ impl Game {
                 particle_id,
                 override_limiter: false,
                 always_show: false,
+                uniform: false,
                 position: [x, y + 0.5, z],
                 delta: [self.rng.next_f32() - 0.5, -1.0, self.rng.next_f32() - 0.5],
                 speed: 0.1 + self.rng.next_f32() * 0.2,

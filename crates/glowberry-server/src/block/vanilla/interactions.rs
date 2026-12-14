@@ -2,20 +2,22 @@
 //! with either hand occupied goes straight to the tool.
 
 use glowberry_data::{
-    BlockId, BlockState, ItemId, block,
+    BlockId, BlockState, ItemId, SoundEventId, block,
     property::{AGE, BITES, Direction, FACING, LIT, WATERLOGGED},
     recipes::{CookingKind, find_cooking_recipe},
     tags,
 };
 use glowberry_protocol::{
     item::ItemStack,
-    packets::block::{BlockHit, BlockPos, Hand},
+    packets::block::{BlockHit, BlockPos, Hand, Sound},
 };
 
 use super::{Actor, Behaviour, BlockWorld, ItemPlacement, UseResult, flags, has, relative, set};
 use crate::{
     block::{DirectionExt, Effect, HeldItemChange, horizontal_facing},
     block_entity::BlockEntityData,
+    entity::mob::{MobRegistry, vanilla::aquatic},
+    rng::Rng,
 };
 
 fn consume(level: &mut BlockWorld<'_>, actor: &Actor<'_>, hand: Hand, item: &ItemStack) {
@@ -358,12 +360,40 @@ pub(super) fn harvest(
         }));
 }
 
-/// Players and dispensers both finish placing the fluid before releasing a mob.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Bucket {
+    Empty,
+    Water,
+    Lava,
+    Animal(&'static aquatic::Bucket),
+}
+
+impl Bucket {
+    pub(crate) fn from_item(item: ItemId, mobs: &MobRegistry) -> Option<Self> {
+        Some(match item.name() {
+            "minecraft:bucket" => Self::Empty,
+            "minecraft:water_bucket" => Self::Water,
+            "minecraft:lava_bucket" => Self::Lava,
+            _ => Self::Animal(mobs.bucket(item)?.1),
+        })
+    }
+}
+
+/// A blocked pour keeps its contents. Evaporation still empties the bucket
+/// and releases any animal at the chosen position.
 pub(crate) fn pour_at(
     level: &mut BlockWorld<'_>,
     pos: BlockPos,
-    source: BlockState,
+    bucket: Bucket,
+    except: Option<i32>,
 ) -> Option<BlockPos> {
+    const NEUTRAL: i32 = 6;
+    let (source, empty) = match bucket {
+        Bucket::Water => (block::WATER, "minecraft:item.bucket.empty"),
+        Bucket::Lava => (block::LAVA, "minecraft:item.bucket.empty_lava"),
+        Bucket::Animal(kind) => (block::WATER, kind.empty),
+        Bucket::Empty => return None,
+    };
     let old = level.block(pos);
     if old == block::VOID_AIR {
         return None;
@@ -371,20 +401,66 @@ pub(crate) fn pour_at(
     let wet = (source == block::WATER)
         .then(|| old.with(WATERLOGGED, true))
         .flatten();
-    let next = match wet {
-        Some(wet) => wet,
-        None if old.data().is_air()
-            || old.data().is_replaceable()
-            || !level.rules.counts_as_solid(old) =>
-        {
-            source
-        }
-        None => return None,
-    };
-    if old == next {
-        return Some(pos);
+    if wet.is_none()
+        && !old.data().is_air()
+        && !old.data().is_replaceable()
+        && level.rules.counts_as_solid(old)
+    {
+        return None;
     }
-    if next == source && !old.data().is_air() && old.data().fluid.is_empty() {
+    let evaporates = source == block::WATER && level.blocks().water_evaporates();
+    if evaporates {
+        use glowberry_terrain::random::Rng as _;
+        let pitch = level
+            .block_random()
+            .map_or(2.6, |rng| 2.6 + (rng.next_float() - rng.next_float()) * 0.8);
+        level.play_sound(except, pos, "minecraft:block.fire.extinguish", 0.5, pitch);
+        level.effects.push(Effect::Evaporation(pos));
+    } else {
+        if let Some(next) = wet {
+            if old != next {
+                waterlog(level, pos, next);
+            }
+        } else if old != source {
+            replace_with_fluid(level, pos, old, source)?;
+        }
+        let category = if matches!(bucket, Bucket::Animal(_)) {
+            NEUTRAL
+        } else {
+            Sound::BLOCKS
+        };
+        let sound = SoundEventId::from_name(empty).expect("registered bucket sound");
+        let centre = [pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5);
+        level.play_sound_at(except, centre, sound, category, 1., 1.);
+    }
+    if let Bucket::Animal(kind) = bucket {
+        let name = if evaporates {
+            kind.dry_release
+        } else {
+            kind.release
+        };
+        if let Some(sound) = SoundEventId::from_name(name) {
+            // Ambient pitch belongs to the animal, independent of block ticks.
+            let mut rng = Rng::new();
+            let pitch = 1. + (rng.next_f32() - rng.next_f32()) * 0.2;
+            let feet = [
+                f64::from(pos.x) + 0.5,
+                f64::from(pos.y),
+                f64::from(pos.z) + 0.5,
+            ];
+            level.play_sound_at(None, feet, sound, NEUTRAL, 1., pitch);
+        }
+    }
+    Some(pos)
+}
+
+fn replace_with_fluid(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    old: BlockState,
+    source: BlockState,
+) -> Option<()> {
+    if !old.data().is_air() && old.data().fluid.is_empty() {
         level.effects.push(Effect::Drops { pos, state: old });
         if !level.rules.is_fire(old) {
             level.level_event(
@@ -396,10 +472,5 @@ pub(crate) fn pour_at(
         }
         level.set_block(pos, block::AIR, flags::DEFAULT);
     }
-    if wet.is_some() {
-        waterlog(level, pos, next);
-        Some(pos)
-    } else {
-        level.set_block(pos, next, flags::DEFAULT).then_some(pos)
-    }
+    level.set_block(pos, source, flags::DEFAULT).then_some(())
 }

@@ -1277,7 +1277,12 @@ fn write_mob(mob: Mob) -> Compound {
             nbt.insert(key, value.clone());
         }
     }
-    if mob.ty.hooks.swimmer.is_some_and(|s| s.amphibious) {
+    if mob
+        .ty
+        .hooks
+        .swimmer
+        .is_some_and(|s| s.goal == aquatic::SwimGoal::Hunt)
+    {
         aquatic::write_memories(&mob, &mut nbt);
     }
     // Derive ordinary size-based attributes only when saving. Preserve custom bases and modifiers.

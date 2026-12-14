@@ -28,7 +28,7 @@ pub fn catch(mob: &Mob) -> Option<ItemStack> {
         data.insert("Age", mob.age);
         data.insert("AgeLocked", mob.flags.age_locked());
     }
-    if kind.amphibious && hunting_delay(mob) != 0 {
+    if kind.goal == SwimGoal::Hunt && hunting_delay(mob) != 0 {
         data.insert("HuntingCooldown", i64::from(hunting_delay(mob)));
     }
     let mut changes = SmallVec::<[_; 5]>::new();
@@ -116,7 +116,7 @@ pub fn release(stack: &ItemStack, at: BlockPos, mobs: &MobRegistry, rng: &mut Rn
         if kind.growth != Growth::Fixed {
             mob.age = data.int("Age").unwrap_or_default();
         }
-        if kind.amphibious {
+        if kind.goal == SwimGoal::Hunt {
             set_hunting_delay(
                 &mut mob,
                 data.long("HuntingCooldown")

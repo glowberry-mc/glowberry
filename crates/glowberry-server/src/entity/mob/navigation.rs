@@ -703,7 +703,7 @@ impl Mob {
                     } else if swimmer.growth == super::vanilla::aquatic::Growth::Larva {
                         12
                     } else {
-                        22
+                        30
                     }
                 } else if self.ty.hooks.flight.is_some() {
                     10

@@ -1248,6 +1248,8 @@ pub struct LevelParticles {
     pub particle_id: i32,
     pub override_limiter: bool,
     pub always_show: bool,
+    /// Sample uniformly within the box starting at `position`.
+    pub uniform: bool,
     pub position: [f64; 3],
     pub delta: [f32; 3],
     pub speed: f32,
@@ -1270,7 +1272,7 @@ impl Clientbound for LevelParticles {
         out.put_f32(self.speed);
         out.put_f32(self.speed);
         out.put_varint(self.count);
-        out.put_varint(0); // RandomizationType::DEFAULT
+        out.put_varint(i32::from(self.uniform));
     }
 }
 

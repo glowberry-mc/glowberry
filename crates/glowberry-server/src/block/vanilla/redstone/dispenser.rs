@@ -11,7 +11,13 @@ use glowberry_protocol::{
     packets::block::{BlockPos, Sound},
 };
 
-use super::{super::LOOKING_AWAY, simple::prime};
+use super::{
+    super::{
+        LOOKING_AWAY,
+        interactions::{Bucket, pour_at},
+    },
+    simple::prime,
+};
 use crate::{
     block::{Behaviour, BlockWorld, DirectionExt, Effect, flags, redstone, relative},
     block_entity::transfer::Container,
@@ -108,8 +114,9 @@ fn fire(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
             "minecraft:arrow" | "minecraft:tipped_arrow" | "minecraft:fire_charge"
         ) || kind.is_some_and(|t| t != Thrown::Pearl));
     let launch = if !dropper
-        && let Some((_, bucket)) = world.mob_registry().bucket(one.item())
-        && super::super::interactions::pour_at(level, front, glowberry_data::block::WATER).is_some()
+        && let Some(bucket @ (Bucket::Water | Bucket::Animal(_))) =
+            Bucket::from_item(one.item(), world.mob_registry())
+        && pour_at(level, front, bucket, None).is_some()
     {
         let empty = crate::loot::farm_stack("bucket", 1);
         let world = level.world_mut().unwrap();
@@ -123,31 +130,13 @@ fn fire(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
                 item: Dispense::Drop(empty),
             });
         }
-        level.play_sound(None, front, bucket.empty, 1.0, 1.0);
-        if let Some(sound) = SoundEventId::from_name(bucket.release) {
-            let rng = &mut level.world_mut().unwrap().rng;
-            let pitch = 1.0 + (rng.next_f32() - rng.next_f32()) * 0.2;
-            level.emit(Effect::Sound {
-                except: None,
-                sound: Sound {
-                    sound,
-                    source: 6,
-                    volume: 1.0,
-                    pitch,
-                    seed: 0,
-                    position: [
-                        f64::from(front.x) + 0.5,
-                        f64::from(front.y),
-                        f64::from(front.z) + 0.5,
-                    ],
-                },
+        if matches!(bucket, Bucket::Animal(_)) {
+            level.effects.push(Effect::Dispense {
+                pos,
+                facing,
+                item: Dispense::Release(front, one),
             });
         }
-        level.effects.push(Effect::Dispense {
-            pos,
-            facing,
-            item: Dispense::Release(front, one),
-        });
         None
     } else if shoot {
         let (sound, volume, pitch) = if name == "minecraft:fire_charge" {

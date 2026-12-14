@@ -213,7 +213,7 @@ struct Sample {
     n: usize,
     actual: f64,
     reference: f64,
-    squares: f64,
+    squares: [f64; 2],
 }
 
 impl Sample {
@@ -221,16 +221,24 @@ impl Sample {
         self.n += 1;
         self.actual += actual;
         self.reference += reference;
-        self.squares += reference * reference;
+        self.squares[0] += actual * actual;
+        self.squares[1] += reference * reference;
     }
 
-    // Independent random streams need room for sampling noise. Limit the
-    // allowance in blocks (or ticks) so a noisy trace cannot mask a regression.
-    fn compare(&self, label: &str, min: f64, max: f64) {
+    // The streams are independent, so the variance of the difference is
+    // the sum of both variances. Keep the measured movement bias separate
+    // from sampling error and cap the total in blocks (or ticks).
+    fn compare(&self, label: &str, bias: f64, limit: f64) {
         let n = self.n as f64;
         let (actual, reference) = (self.actual / n, self.reference / n);
-        let error = ((self.squares / n - reference * reference).max(0.) / (n - 1.)).sqrt();
-        let tolerance = (5. * error).clamp(min, max);
+        let variance = (self.squares[0] / n - actual * actual).max(0.)
+            + (self.squares[1] / n - reference * reference).max(0.);
+        let error = (variance / (n - 1.)).sqrt();
+        let tolerance = (bias + 5. * error).min(limit);
+        eprintln!(
+            "{label} over {} seeds, Glowberry {actual:.3}, vanilla {reference:.3}, standard error {error:.3}, tolerance {tolerance:.3}",
+            self.n
+        );
         assert!(
             (actual - reference).abs() <= tolerance,
             "{label}: {actual}, vanilla {reference}, tolerance {tolerance}"
@@ -252,6 +260,35 @@ fn a_follower_swims_away_even_when_its_leader_is_behind_the_player() {
         game.tick_mob(follower, 0);
     }
     assert!(game.entities.mob(follower).pos[0] > CENTRE[0]);
+}
+
+#[test]
+fn tadpoles_drift_instead_of_fleeing_a_nearby_player() {
+    let Some(reference) = trace() else { return };
+    let (_dir, mut game) = pool();
+    let _packets = player(&mut game);
+    for near in [false, true] {
+        let prefix = format!("tadpole {near} ");
+        game.players[0].position = [6.5, if near { 80. } else { 100. }, 8.5];
+        let mut drift = Sample::default();
+        for row in reference
+            .lines()
+            .filter_map(|line| line.strip_prefix(&prefix))
+        {
+            let (seed, end) = row.split_once(' ').unwrap();
+            game.rng = Rng::seeded(seed.parse::<u64>().unwrap() + 1);
+            let slot = summon(&mut game, "tadpole");
+            for _ in 0..60 {
+                game.tick_mob(slot, 0);
+            }
+            drift.record(
+                game.entities.mob(slot).pos[0] - CENTRE[0],
+                xyz(end)[0] - CENTRE[0],
+            );
+        }
+        assert_eq!(drift.n, 64);
+        drift.compare(&prefix, 0., 1.);
+    }
 }
 
 #[test]
@@ -324,13 +361,18 @@ fn schools_keep_vanilla_spacing_across_seeds() {
                     );
                 }
             }
-            assert_eq!(spacing.n, 64);
             let label = format!("{scenario} {name}");
-            spacing.compare(&format!("{label} spacing"), 0.19, 0.28);
-            displacement.compare(&format!("{label} displacement"), 0.8, 1.05);
-            if scenario == "approach" {
-                retreat.compare(&format!("{label} retreat"), 0.6, 0.7);
-            }
+            let (bias, limit) = match scenario {
+                "idle" => (0., 0.5),
+                "approach" => {
+                    retreat.compare(&format!("{label} retreat"), 0.4, 0.7);
+                    (0.55, 0.8)
+                }
+                _ => (0., 1.05),
+            };
+            assert_eq!(spacing.n, 256);
+            spacing.compare(&format!("{label} spacing"), 0.1, 0.28);
+            displacement.compare(&format!("{label} displacement"), bias, limit);
         }
     }
 }
@@ -422,12 +464,19 @@ fn swimming_beyond_the_initial_impulse_matches_vanilla() {
                 }
             }
             assert_eq!(path.n, 64);
-            progress[0].compare(&format!("{prefix}40"), 0.4, 1.1);
-            progress[1].compare(&format!("{prefix}100"), 0.4, 1.3);
-            path.compare(&format!("{prefix}path"), 0.95, 1.25);
+            progress[0].compare(&format!("{prefix}40"), 0., 1.1);
             if hit {
-                ascent.compare("rise after hit", 0.25, 0.35);
+                progress[1].compare(&format!("{prefix}100"), 0.35, 0.5);
+                ascent.compare("rise after hit", 0., 0.35);
+            } else {
+                progress[1].compare(&format!("{prefix}100"), 0., 1.3);
             }
+            let path_bias = if !hit && name.ends_with("squid") {
+                0.35
+            } else {
+                0.
+            };
+            path.compare(&format!("{prefix}path"), path_bias, 1.25);
         }
     }
 }
@@ -491,10 +540,10 @@ fn stranded_axolotls_walk_to_water_or_food() {
             }
         }
         assert_eq!(movement.n, 32);
-        movement.compare(&prefix, 0.15, 0.2);
+        movement.compare(&prefix, if tempt { 0.12 } else { 0. }, 0.2);
         if !tempt {
             assert_eq!(arrival.n, 32);
-            arrival.compare("ticks to water", 8., 10.);
+            arrival.compare("ticks to water", 0., 10.);
         }
     }
 }
@@ -746,12 +795,152 @@ fn hunting_delay_survives_bucketing_and_feeding_leaves_water() {
     assert!(child.variant == game.entities.mob(hunter).variant || matches!(child.variant, 2 | 4));
 }
 
-#[test]
-fn dispenser_only_empties_the_bucket_when_water_fits() {
+fn dispense_bucket(game: &mut Game, pos: BlockPos, item: ItemStack) -> ItemStack {
     use crate::{
         block::BlockWorld,
         block_entity::{BlockEntityData, StorageBlockEntity, StorageKind},
     };
+    let mut storage = StorageBlockEntity::new(StorageKind::Dispenser);
+    storage.items[0] = item;
+    game.world
+        .set_block_entity(pos, BlockEntityData::Storage(storage));
+    let dispenser = game.world.block(pos);
+    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    (level.behaviour(dispenser).scheduled_tick)(&mut level, pos, dispenser);
+    let effects = level.effects;
+    game.apply_effects(effects);
+    game.world
+        .block_entity(pos)
+        .unwrap()
+        .as_storage()
+        .unwrap()
+        .items[0]
+        .clone()
+}
+
+fn check_bucket_packets(packets: &mut crate::net::OutboundReceiver, expected: &str) {
+    let mut events = expected.split('/');
+    while let Ok(body) = packets.try_recv() {
+        let mut reader = Reader::new(&body);
+        let id = reader.varint().unwrap();
+        if !matches!(id, ids::SOUND | ids::LEVEL_EVENT | ids::LEVEL_PARTICLES) {
+            continue;
+        }
+        let event = events.next().expect("unexpected bucket effect");
+        match id {
+            ids::SOUND => {
+                let fields = event.split(':').collect::<Vec<_>>();
+                let sound = SoundEventId::from_name(fields[0]).unwrap();
+                assert_eq!(reader.varint().unwrap(), i32::from(sound.0) + 1, "{event}");
+                let (source, pitch) = match fields[1] {
+                    "BLOCKS" => (Sound::BLOCKS, 1.8..=3.4),
+                    "NEUTRAL" => (6, 0.8..=1.2),
+                    _ => panic!("{event}"),
+                };
+                assert_eq!(reader.varint().unwrap(), source);
+                for coordinate in xyz(fields[2]) {
+                    assert_eq!(
+                        reader.bytes(4).unwrap(),
+                        ((coordinate * 8.) as i32).to_be_bytes()
+                    );
+                }
+                assert_eq!(reader.f32().unwrap(), fields[3].parse::<f32>().unwrap());
+                for value in [reader.f32().unwrap(), fields[4].parse().unwrap()] {
+                    assert!(pitch.contains(&value), "{value} outside {pitch:?}");
+                }
+            }
+            ids::LEVEL_EVENT => {
+                let kind = i32::from_be_bytes(reader.bytes(4).unwrap().try_into().unwrap());
+                assert_eq!(
+                    BlockPos::from_packed(reader.i64().unwrap()),
+                    BlockPos::new(8, 160, 7)
+                );
+                let data = i32::from_be_bytes(reader.bytes(4).unwrap().try_into().unwrap());
+                assert_eq!(event, format!("event:{kind}:{data}"));
+            }
+            _ => {
+                let hex = reader
+                    .bytes(reader.remaining())
+                    .unwrap()
+                    .iter()
+                    .map(|v| format!("{v:02x}"))
+                    .collect::<String>();
+                assert_eq!(event, format!("particles:{hex}"));
+            }
+        }
+    }
+    assert_eq!(events.next(), None, "missing bucket effect in {expected}");
+}
+
+#[test]
+fn nether_buckets_evaporate_and_release_live_animals() {
+    use crate::world::Dimension;
+    use glowberry_data::{
+        ItemId,
+        property::{Direction, FACING},
+    };
+    use glowberry_protocol::packets::block::{Hand, UseItem};
+
+    let Some(reference) = trace() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    let mut actor = player(&mut game);
+    let mut observer = join_probe(&mut game, CENTRE);
+    game.change_dimension(0, Dimension::Nether, [8.5, 161., 8.5], None, false);
+    game.enter(Dimension::Overworld);
+    game.change_dimension(0, Dimension::Nether, [6.5, 161., 8.5], None, false);
+    game.players[0].awaiting_teleport = None;
+    game.players[0].inventory.set_creative_mode(false);
+    game.world.add_test_chunk(ChunkPos { x: 0, z: 0 }, 0);
+    let at = BlockPos::new(8, 160, 8);
+    let nozzle = BlockPos::new(8, 160, 7);
+    game.world.set_block(BlockPos::new(8, 159, 8), block::STONE);
+    game.world.set_block(
+        nozzle,
+        block::DISPENSER.with(FACING, Direction::South).unwrap(),
+    );
+    let mut cases = 0;
+    for line in reference.lines().filter(|line| line.starts_with("nether ")) {
+        let fields = line.split_whitespace().collect::<Vec<_>>();
+        let item = ItemStack::new(ItemId::from_name(fields[2]).unwrap(), 1, None);
+        game.entities.remove_where(|_, _| true);
+        while actor.try_recv().is_ok() {}
+        while observer.try_recv().is_ok() {}
+        let left = if fields[1] == "true" {
+            dispense_bucket(&mut game, nozzle, item)
+        } else {
+            game.players[0].inventory.set_slot(HOTBAR.start, item);
+            game.use_raycast_item(
+                0,
+                UseItem {
+                    hand: Hand::Main,
+                    sequence: cases,
+                    yaw: 0.,
+                    pitch: 90.,
+                },
+            );
+            game.players[0].inventory.main_hand().clone()
+        };
+        assert_eq!(game.world.block(at).block().name(), fields[3], "{line}");
+        assert_eq!(left.item().name(), fields[4], "{line}");
+        let mut animals = game.entities.mob_slots();
+        if let Some((name, state)) = fields[5].split_once('@') {
+            let mob = game.entities.mob(animals.next().expect("missing animal"));
+            let (pos, alive) = state.split_once(':').unwrap();
+            assert_eq!(mob.type_id.name(), name);
+            assert_eq!(mob.pos, xyz(pos));
+            assert_eq!(mob.health > 0., alive == "true");
+        }
+        assert!(animals.next().is_none());
+        check_bucket_packets(&mut actor, fields[6]);
+        check_bucket_packets(&mut observer, fields[7]);
+        cases += 1;
+    }
+    assert_eq!(cases, 6);
+}
+
+#[test]
+fn dispenser_only_empties_the_bucket_when_water_fits() {
     use glowberry_data::property::{Direction, FACING};
     let (_dir, mut game) = pool();
     let pos = BlockPos::new(8, 86, 8);
@@ -763,23 +952,9 @@ fn dispenser_only_empties_the_bucket_when_water_fits() {
     let item = vanilla::aquatic::catch(game.entities.mob(fish)).unwrap();
     game.entities.remove_where(|_, _| true);
     for blocked in [true, false] {
-        let mut storage = StorageBlockEntity::new(StorageKind::Dispenser);
-        storage.items[0] = item.clone();
-        game.world
-            .set_block_entity(pos, BlockEntityData::Storage(storage));
         game.world
             .set_block(front, if blocked { block::STONE } else { block::AIR });
-        let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
-        (level.behaviour(dispenser).scheduled_tick)(&mut level, pos, dispenser);
-        let effects = level.effects;
-        game.apply_effects(effects);
-        let left = &game
-            .world
-            .block_entity(pos)
-            .unwrap()
-            .as_storage()
-            .unwrap()
-            .items[0];
+        let left = dispense_bucket(&mut game, pos, item.clone());
         if blocked {
             assert_eq!(game.world.block(front), block::STONE);
             assert!(left.is_empty() && game.entities.has_items());
@@ -1050,7 +1225,9 @@ fn helpers_recover_on_the_hunters_next_turn() {
         game.tick_mob(hunter, 0);
         assert_eq!(game.entities.mob(prey).health, 1.);
         let player = &mut game.players[0];
-        player.position[0] = CENTRE[0] + fields[2].parse::<f64>().unwrap();
+        game.entities.mob_mut(hunter).pos = CENTRE;
+        let offset = xyz(fields[2]);
+        player.position = std::array::from_fn(|i| CENTRE[i] + offset[i]);
         let source = (player.entity_id, player.position);
         assert!(game.damage_mob(prey, 10., "minecraft:player_attack", Some(source), 0, false));
         assert_eq!(game.players[0].effects.level("minecraft:mining_fatigue"), 1);
@@ -1070,7 +1247,7 @@ fn helpers_recover_on_the_hunters_next_turn() {
         assert_eq!(effects.join(","), fields[3], "{line}");
         cases += 1;
     }
-    assert_eq!(cases, 7);
+    assert_eq!(cases, 18);
 }
 
 #[test]

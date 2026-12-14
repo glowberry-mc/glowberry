@@ -754,20 +754,39 @@ the saved components and puts the animal through an entity save and reload.
 glide before the first steering decision. `dry` starts with one tick of air
 left. Compare air, health and the vertical motion of a flop on each tick.
 
-The longer trials use 64 seeds and 100 ticks per seed. `roam` measures
+The solo swims use 100 ticks and 64 seeds per species. `roam` measures
 displacement after 40 and 100 ticks and total distance travelled. `escape`
 hits a squid from below and behind, then clears knockback to isolate
-swimming. For cod, salmon and tropical fish the probe follows a group of
-five. `school` starts with a player near the pool corner, `idle` puts the
-player out of range and `approach` moves them beside the school on tick 11.
-Compare leader displacement and follower spacing in all three cases and
-retreat from the approaching player in the last. The replay caps the
-difference in average spacing at 0.28 blocks. Movement is approximate.
-Fish swim away from the player in a straight line in open water, so a
-school can finish farther from a stationary player than in vanilla.
+swimming. The tadpole trials start at rest with a survival player two
+blocks away or above the pool. They measure drift away from the player
+after 60 ticks. On land, 32 trials measure how far an axolotl walks towards
+water or a bucket of tropical fish and when it reaches the water.
 
-On land, 32 trials measure how far an axolotl walks towards water or a
-bucket of tropical fish and when it reaches the water.
+Schools use 256 seeds per species. Each group has five cod, salmon or
+tropical fish. `school` starts with a player near the pool corner, `idle`
+puts the player out of range and `approach` moves them beside the school
+on tick 11. Compare leader displacement and follower spacing in all three
+cases and retreat from the approaching player in the last.
+
+Movement is approximate. The replay estimates the standard error of the
+difference between the means from both samples. It allows five standard
+errors plus a margin for the known differences below. The total tolerance
+is capped at 0.28 blocks for school spacing and 0.5 blocks for idle leader
+displacement.
+
+* In two recordings, idle leaders moved about three blocks in 100 ticks,
+  within 0.12 blocks of vanilla on average for each species. In `roam`
+  the paths of lone cod, salmon and tropical fish were about half a block
+  shorter than in vanilla.
+* Fish swim directly away from a player in open water and turn along the
+  bank. With a stationary player, salmon leaders moved about 0.3 blocks
+  further than in vanilla. In `approach` the leader moved 0.5 to 0.7 blocks
+  less and followers finished about 0.4 blocks further from the player.
+  Average spacing differed by up to 0.2 blocks across the three trials.
+* Squid travel about 0.35 blocks less along a wandering path and finish
+  about 0.35 blocks farther from their starting point after a hit.
+* After 120 ticks on land an axolotl lured by a bucket gets about 0.1
+  blocks closer to the player.
 
 The damage trials record puff size, contact at several heights, the
 victim's game event, poison, both kinds of ink, dark ticks and regeneration.
@@ -775,6 +794,17 @@ The probe holds a cod within reach of an axolotl to measure attack spacing
 and the cooldown saved in a bucket. Compare playing dead over 512 hits
 per health and damage combination. Loot trials use 2,048 kills per case,
 including burning cod and salmon and both squid with Looting III.
+
+The `assist` trials move the player after the axolotl attacks. They test
+Regeneration and Mining Fatigue at diagonal offsets and just inside and
+outside the hunter's box expanded by 20 blocks, including above and below.
+
+The Nether trials pour water, cod and axolotl buckets by hand and through
+a dispenser. They record the target block, returned bucket and live animal
+along with packets to the player and a witness. The replay compares the
+smoke bytes, sound sources, positions, volumes, pitch ranges and event
+order. The pouring player predicts the fizz. Both players receive the
+smoke and hear the released animal.
 
 The script saves the world mid-recovery and starts a second server in the
 same directory. Keep `playing-dead.nbt` beside `mobs.txt`. The replay loads

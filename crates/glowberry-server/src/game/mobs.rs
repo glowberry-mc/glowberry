@@ -344,7 +344,11 @@ impl Game {
             }
         } else if !mob.no_ai
             && mob.health > 0.0
-            && mob.ty.hooks.swimmer.is_none_or(|kind| kind.amphibious)
+            && mob
+                .ty
+                .hooks
+                .swimmer
+                .is_none_or(|kind| kind.goal == vanilla::aquatic::SwimGoal::Hunt)
         {
             find_target(mob, &self.players)
         } else {

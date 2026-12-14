@@ -1117,6 +1117,7 @@ unsafe extern "C" fn cb_send_particles(
             particle_id: particle_id as i32,
             override_limiter: false,
             always_show: false,
+            uniform: false,
             position: [x, y, z],
             delta: [dx as f32, dy as f32, dz as f32],
             speed: speed as f32,
