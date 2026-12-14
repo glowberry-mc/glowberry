@@ -1,6 +1,6 @@
 //! Making chunks the world doesn't have on disk yet.
 //!
-//! Flat chunks are cheap enough to build on the chunk IO thread. Vanilla's
+//! Flat chunks without villages stay on the chunk IO thread. Vanilla's
 //! terrain takes milliseconds a chunk, so it runs on a small pool of worker
 //! threads in two kinds of job, as vanilla's own stages do:
 //!
@@ -69,6 +69,7 @@ use super::{
     chunk::{Chunk, ChunkPos},
     flat::FlatGenerator,
     io::Request,
+    maps,
     palette::Biomes,
     scheduled::{ChunkTicks, Kind},
     storage, timing,
@@ -480,21 +481,6 @@ impl Overworld {
         self.peaceful.store(peaceful, atomic::Ordering::Relaxed);
     }
 
-    pub(super) fn exploration_target(
-        &self,
-        from: ChunkPos,
-        target: glowberry_data::villagers::MapTarget,
-        mut available: impl FnMut(&str, ChunkPos) -> bool,
-    ) -> Option<(&'static str, ChunkPos)> {
-        let (id, (x, z)) = self.structures.as_ref()?.exploration_target(
-            &Estimated::new(&self.generator),
-            (from.x, from.z),
-            target,
-            |id, (x, z)| available(id, ChunkPos { x, z }),
-        )?;
-        Some((id, ChunkPos { x, z }))
-    }
-
     pub fn nearest_stronghold(&self, from: BlockPos) -> Option<BlockPos> {
         let [x, z] = self
             .structures
@@ -590,6 +576,10 @@ impl Overworld {
 /// A dimension's generator as the worldgen pool runs it, in vanilla's
 /// stages.
 pub trait Staged: Send + Sync {
+    fn locate(&self, _: maps::Query) -> Option<maps::Candidate> {
+        None
+    }
+
     /// The chunk at `pos` with its terrain carved, ready to decorate.
     fn terrain(&self, scratch: &mut Scratch, pos: ChunkPos) -> Chunk;
 
@@ -623,6 +613,10 @@ pub trait Staged: Send + Sync {
 }
 
 impl Staged for Overworld {
+    fn locate(&self, query: maps::Query) -> Option<maps::Candidate> {
+        query.locate(self.structures.as_ref()?, &Estimated::new(&self.generator))
+    }
+
     fn terrain(&self, scratch: &mut Scratch, pos: ChunkPos) -> Chunk {
         Overworld::terrain(self, scratch, pos)
     }
@@ -742,6 +736,105 @@ impl Staged for Nether {
     }
 }
 
+/// Classic flat uses the village grid and the same templates as a normal
+/// world, without noise terrain, terrain adaptation or biome decoration.
+pub struct Villages {
+    pub(super) flat: FlatGenerator,
+    seed: i64,
+    structures: Structures,
+    randoms: LevelRandoms,
+}
+
+impl glowberry_structures::Terrain for FlatGenerator {
+    fn height(&self, _: Heightmap, _: i32, _: i32) -> i32 {
+        self.surface_y()
+    }
+
+    fn biome(&self, _: [i32; 3]) -> u16 {
+        self.biome
+    }
+
+    fn sea_level(&self) -> i32 {
+        -63
+    }
+
+    fn column(&self, _: i32, _: i32) -> Box<[Estimate]> {
+        let mut column = vec![Estimate::Air; super::chunk::HEIGHT as usize];
+        column[..(self.surface_y() - OVERWORLD.min_y) as usize].fill(Estimate::Solid);
+        column.into_boxed_slice()
+    }
+
+    fn is_cold(&self, biome: u16, pos: [i32; 3]) -> bool {
+        Ground::is_cold(self, biome, pos)
+    }
+}
+
+impl Ground for FlatGenerator {
+    fn is_cold(&self, biome: u16, pos: [i32; 3]) -> bool {
+        super::flat_is_cold(biome, pos)
+    }
+
+    fn sea_level(&self) -> i32 {
+        -63
+    }
+}
+
+impl Staged for Villages {
+    fn locate(&self, query: maps::Query) -> Option<maps::Candidate> {
+        query.locate(&self.structures, &self.flat)
+    }
+
+    fn terrain(&self, _: &mut Scratch, _: ChunkPos) -> Chunk {
+        let mut chunk = self.flat.generate();
+        chunk.freeze_worldgen_heightmaps();
+        chunk
+    }
+
+    fn begin_structures(&self, pos: ChunkPos, chunk: &mut Chunk) {
+        begin_structures(Some(&self.structures), &self.flat, pos, chunk);
+    }
+
+    fn decorate(
+        &self,
+        centre: ChunkPos,
+        chunks: &mut [Option<Box<Chunk>>; 9],
+        read_spawner: &dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
+    ) -> Decoration {
+        let at = (centre.x, centre.z);
+        let mut level = Region {
+            centre,
+            chunks,
+            written: [false; 9],
+            room_starts: Vec::new(),
+            cave_spawners: Vec::new(),
+            read_spawner,
+            ground: &self.flat,
+            bounds: OVERWORLD,
+            generation: OVERWORLD,
+            sky: true,
+            seed: self.seed,
+            random: self.randoms.of_chunk(at),
+            peaceful: false,
+        };
+        let touching = self.structures.touching(&self.flat, at);
+        level.reference(&touching);
+        let clip = Bounds::of_chunk(at);
+        let mut random = FeatureRandom::default();
+        let decoration = random.decoration_seed(self.seed, centre.x * 16, centre.z * 16);
+        for start in touching {
+            random.feature_seed(decoration, start.order(), start.step());
+            level.place(&start, &mut random, &clip);
+        }
+        Decoration {
+            written: level.written,
+            room_starts: level.room_starts,
+            cave_spawners: level.cave_spawners,
+        }
+    }
+
+    fn set_peaceful(&self, _: bool) {}
+}
+
 /// Temporary void generator until the End's terrain and features land.
 pub struct End {
     biome: u16,
@@ -824,17 +917,32 @@ impl Ground for glowberry_terrain::Nether {
 #[derive(Clone)]
 pub enum Terrain {
     Flat(FlatGenerator),
+    Villages(Arc<Villages>),
     Normal(Arc<Overworld>),
     Nether(Arc<Nether>),
     End(Arc<End>),
 }
 
 impl Terrain {
+    pub(super) fn flat(flat: FlatGenerator, seed: i64, enabled: bool) -> Self {
+        if !enabled || !flat.villages {
+            return Self::Flat(flat);
+        }
+        let structures = Structures::flat_villages(seed, flat.biome);
+        Self::Villages(Arc::new(Villages {
+            flat,
+            seed,
+            structures,
+            randoms: LevelRandoms::new(seed),
+        }))
+    }
+
     /// The generator the worldgen pool runs, unless chunks are made on the
     /// IO thread.
     pub fn staged(&self) -> Option<Arc<dyn Staged>> {
         match self {
             Self::Flat(_) => None,
+            Self::Villages(generator) => Some(generator.clone()),
             Self::Normal(overworld) => Some(overworld.clone()),
             Self::Nether(nether) => Some(nether.clone()),
             Self::End(end) => Some(end.clone()),
@@ -863,6 +971,7 @@ pub struct EncodedSave {
 
 /// A job for the worldgen pool.
 pub enum Job {
+    Locate(Box<maps::Locate>),
     Terrain(ChunkPos, Option<Box<Chunk>>),
     /// Decorate the middle of these nine chunks. A chunk that is absent
     /// (finished on disk before its neighbours were) reads as air and
@@ -1022,6 +1131,7 @@ impl Job {
     /// The job position and the radius of finished chunks that depend on it.
     pub fn target(&self) -> (ChunkPos, i32) {
         match self {
+            Self::Locate(_) => unreachable!("map searches do not depend on player views"),
             Self::Terrain(pos, _) => (*pos, 2),
             Self::Decorate(pos, _) => (*pos, 1),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1049,6 +1159,7 @@ impl Queued {
             Job::EncodeSave(..) | Job::Prelight(..) => 0,
             Job::Decorate(..) => 1,
             Job::Terrain(..) => 2,
+            Job::Locate(_) => 3,
         };
         let distance = if stage == 0 { 0 } else { self.distance };
         Reverse((distance, stage, self.serial))
@@ -1252,7 +1363,9 @@ impl Pool {
         #[cfg(not(target_arch = "wasm32"))]
         debug_assert!(self.max_threads == 0);
         let job = self.jobs.dispatch(|state| state.jobs.as_mut()?.pop())?;
-        timing::JOBS.leave();
+        if job.is_worldgen() {
+            timing::JOBS.leave();
+        }
         Some(job)
     }
 
@@ -1372,6 +1485,9 @@ fn work(generator: &dyn Staged, mut worker: WorkerGuard, done: &Sender<Request>)
     let mut relighter: Option<glowberry_light::Relighter> = None;
     while let Some(job) = worker.next(&mut scratch, &mut save_scratch, &mut relighter, IDLE) {
         match job {
+            Job::Locate(search) => {
+                let _ = search.reply.send(generator.locate(search.query));
+            }
             Job::EncodeSave(save) => {
                 let ss = SaveScratch::for_scheme(&mut save_scratch, save.compression);
                 let encoded = timing::SERIALISE.measure(|| {
@@ -1417,7 +1533,9 @@ fn work(generator: &dyn Staged, mut worker: WorkerGuard, done: &Sender<Request>)
                         &metrics.decorate_ns,
                         &metrics.decorate_jobs,
                     ),
-                    Job::EncodeSave(..) | Job::Prelight(..) => unreachable!("handled above"),
+                    Job::Locate(_) | Job::EncodeSave(..) | Job::Prelight(..) => {
+                        unreachable!("handled above")
+                    }
                 };
                 peak.fetch_max(
                     active.fetch_add(1, AtomicOrdering::Relaxed) + 1,
@@ -1454,6 +1572,7 @@ impl Job {
         read_spawner: &dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
     ) -> Done {
         match self {
+            Job::Locate(_) => unreachable!("map searches reply directly"),
             Job::Terrain(pos, saved) => {
                 let scratch = scratch.get_or_insert_with(Scratch::default);
                 let mut chunk = generator.terrain(scratch, pos);

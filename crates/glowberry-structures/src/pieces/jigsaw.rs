@@ -1018,12 +1018,59 @@ impl<'a, T: Terrain> Join<'a, T> {
 pub(super) fn begin(
     terrain: &impl Terrain,
     random: &mut CarverRandom,
-    [x, _, z]: [i32; 3],
+    corner: [i32; 3],
     seed: i64,
     settings: Settings,
     biomes: Option<TagKey>,
     allows: impl FnOnce([i32; 3]) -> bool,
 ) -> Option<Begun> {
+    let (reference, mut layout) = root(terrain, random, corner, seed, settings, biomes, allows)?;
+    while let Some((_, Reverse(i))) = layout.pending.pop() {
+        layout.spread(terrain, random, i);
+    }
+    let pieces = layout
+        .parts
+        .into_iter()
+        .map(|part| Piece {
+            bounds: part.bounds,
+            kind: PieceKind::Jigsaw(part.layout),
+        })
+        .collect();
+    Some(Begun { reference, pieces })
+}
+
+/// Map searches only need to know if the first piece fits its biome.
+/// Stop before following the connectors into houses and streets.
+pub(crate) fn fits(
+    terrain: &impl Terrain,
+    chunk: (i32, i32),
+    seed: i64,
+    settings: Settings,
+    biomes: TagKey,
+) -> bool {
+    let mut random = CarverRandom::default();
+    random.chunk_seed(seed, chunk.0, chunk.1);
+    root(
+        terrain,
+        &mut random,
+        [chunk.0 * 16, 0, chunk.1 * 16],
+        seed,
+        settings,
+        Some(biomes),
+        |reference| biomes.contains(terrain.biome(reference.map(|block| block >> 2))),
+    )
+    .is_some()
+}
+
+fn root(
+    terrain: &impl Terrain,
+    random: &mut CarverRandom,
+    [x, _, z]: [i32; 3],
+    seed: i64,
+    settings: Settings,
+    biomes: Option<TagKey>,
+    allows: impl FnOnce([i32; 3]) -> bool,
+) -> Option<([i32; 3], Layout)> {
     let [lowest, highest] = settings.heights;
     let height = if lowest == highest {
         lowest
@@ -1088,7 +1135,7 @@ pub(super) fn begin(
         depth: 0,
         space: 0,
     };
-    let mut layout = Layout {
+    let layout = Layout {
         settings,
         aliases,
         parts: vec![root],
@@ -1101,16 +1148,5 @@ pub(super) fn begin(
         children: Vec::new(),
         choices: Vec::new(),
     };
-    while let Some((_, Reverse(i))) = layout.pending.pop() {
-        layout.spread(terrain, random, i);
-    }
-    let pieces = layout
-        .parts
-        .into_iter()
-        .map(|part| Piece {
-            bounds: part.bounds,
-            kind: PieceKind::Jigsaw(part.layout),
-        })
-        .collect();
-    Some(Begun { reference, pieces })
+    Some((reference, layout))
 }

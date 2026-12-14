@@ -94,20 +94,26 @@ impl Claims {
 
 impl World {
     /// All passengers return with the root's chunk, even across a chunk edge.
-    pub(crate) fn collect_claims(&self, pos: ChunkPos, entry: &StoredEntity, into: &mut Vec<[i64; 2]>) {
+    pub(crate) fn collect_claims(
+        &self,
+        pos: ChunkPos,
+        entry: &StoredEntity,
+        into: &mut Vec<[i64; 2]>,
+    ) {
         match entry {
             StoredEntity::Tree(tree) => self.tree_claims(pos, tree, into),
             StoredEntity::Mob(mob) => {
                 let Some(v) = mob.villager() else { return };
                 let m = &v.memories;
-        for site in [m.home, m.job_site.or(m.potential_job_site), m.meeting_point]
-            .into_iter()
-            .flatten()
-        {
-            if site.dimension == self.dimension as u8 && ChunkPos::of_block(site.pos) != pos {
-                into.push([site.pos.packed(), owner(pos)]);
-            }
-        }
+                for site in [m.home, m.job_site.or(m.potential_job_site), m.meeting_point]
+                    .into_iter()
+                    .flatten()
+                {
+                    if site.dimension == self.dimension as u8 && ChunkPos::of_block(site.pos) != pos
+                    {
+                        into.push([site.pos.packed(), owner(pos)]);
+                    }
+                }
             }
             _ => (),
         }

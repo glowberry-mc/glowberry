@@ -254,13 +254,18 @@ pub(super) mod tests {
     }
 
     pub(in crate::game) fn open_game(dir: &Path) -> Game {
-        open_game_with_mobs(dir, MobRegistry::vanilla())
+        open_game_with_mobs(dir, MobRegistry::vanilla(), true)
     }
 
-    fn open_game_with_mobs(dir: &Path, mobs: MobRegistry) -> Game {
+    pub(in crate::game) fn open_game_with_mobs(
+        dir: &Path,
+        mobs: MobRegistry,
+        generate_structures: bool,
+    ) -> Game {
         let config = Config {
             world: dir.to_owned(),
             level_type: LevelType::Flat,
+            generate_structures,
             seed: Some(42),
             online_mode: false,
             ..Config::default()
@@ -343,7 +348,7 @@ pub(super) mod tests {
         let dir = TestWorld(
             std::env::temp_dir().join(format!("glowberry-mob-registry-{}", Uuid::new_v4())),
         );
-        let mut game = open_game_with_mobs(&dir.0, registry());
+        let mut game = open_game_with_mobs(&dir.0, registry(), true);
         load(&mut game, ORIGIN);
         let (out, _packets) = crate::net::play_channel();
         let uuid = Uuid::new_v4();
@@ -386,7 +391,7 @@ pub(super) mod tests {
         game.shutdown_entities();
         game.world.shutdown();
 
-        let mut game = open_game_with_mobs(&dir.0, registry());
+        let mut game = open_game_with_mobs(&dir.0, registry(), true);
         load(&mut game, ORIGIN);
         let slot = game
             .entities

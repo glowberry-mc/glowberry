@@ -1,0 +1,21 @@
+diff --git a/azalea-protocol/src/packets/game/c_map_item_data.rs b/azalea-protocol/src/packets/game/c_map_item_data.rs
+--- a/azalea-protocol/src/packets/game/c_map_item_data.rs
++++ b/azalea-protocol/src/packets/game/c_map_item_data.rs
+@@ -87,4 +87,17 @@ pub enum DecorationType {
+     BannerRed,
+     BannerBlack,
+     RedX,
++    VillageDesert,
++    VillagePlains,
++    VillageSavanna,
++    VillageSnowy,
++    VillageTaiga,
++    JungleTemple,
++    SwampHut,
++    TrialChambers,
++    AbandonedCamp,
++    AncientCity,
++    DesertPyramid,
++    Mineshaft,
++    OceanRuinWarm,
+ }

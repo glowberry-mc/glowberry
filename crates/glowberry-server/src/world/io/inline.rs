@@ -115,6 +115,10 @@ impl Io {
                 break;
             };
             let generator = driver.generator.as_deref().expect("staged terrain");
+            if let super::super::generation::Job::Locate(search) = job {
+                let _ = search.reply.send(generator.locate(search.query));
+                continue;
+            }
             let worker = RefCell::new(&mut driver.worker);
             let done = job.run(generator, &mut driver.scratch, &|spots, claim| {
                 worker.borrow_mut().claim_spawner(spots, claim)

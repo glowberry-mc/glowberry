@@ -114,15 +114,12 @@ JSON
         fi
         pid=
     }
+    # A slime can spawn before the first game rule command arrives.
+    case "$mode" in
+        village|villager|villager-breed) echo 'difficulty=peaceful' > server.properties ;;
+    esac
     if [[ $mode == village ]]; then
         export GLOWBERRY_VIEW_DISTANCE=3
-        # The flat generator does not place villages. Import an actual
-        # plains start from seed 42 into an otherwise untouched region.
-        GLOWBERRY_WORLD="$work/normal" GLOWBERRY_LEVEL_TYPE=normal GLOWBERRY_SEED=42 \
-            "$server" pregen 41 -19 41 -19 > pregen.log 2>&1
-        regions=dimensions/minecraft/overworld/region
-        mkdir -p "world/$regions"
-        cp "normal/$regions/r.1.-1.mca" "world/$regions/"
     fi
     if [[ $mode == storm ]]; then
         # Keep the spawn chunk in plains for lightning. Generate the

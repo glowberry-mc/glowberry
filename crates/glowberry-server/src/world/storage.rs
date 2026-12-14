@@ -192,8 +192,39 @@ pub fn has_structures(chunk: &Chunk) -> bool {
 }
 
 /// Keeps a structure's start with the chunk it begins in, as vanilla saves it.
-pub fn set_structure_start(chunk: &mut Chunk, id: &str, start: Compound) {
+pub fn set_structure_start(chunk: &mut Chunk, id: &str, mut start: Compound) {
+    // Placing pieces may change their flags after a map spent the reference.
+    if let Some(count) = structure_start(chunk, id).and_then(|saved| saved.int("references")) {
+        start.insert("references", count);
+    }
     structures_mut(chunk, "starts").insert(id, start);
+}
+
+/// Vanilla saves the starts of a newly located chunk before any terrain.
+pub(super) fn map_chunk(candidate: &super::maps::Candidate) -> ChunkData {
+    let mut extra = new_chunk_extra(super::chunk::SECTIONS);
+    let starts = extra
+        .compound_mut("structures")
+        .unwrap()
+        .compound_mut("starts")
+        .unwrap();
+    for start in &candidate.starts {
+        starts.insert(start.id(), start.nbt());
+    }
+    ChunkData {
+        data_version: WORLD_VERSION,
+        x: candidate.pos.x,
+        z: candidate.pos.z,
+        y: super::chunk::MIN_Y >> 4,
+        status: "minecraft:structure_starts".into(),
+        retrogen: None,
+        last_update: 0,
+        inhabited_time: 0,
+        light_on: false,
+        heightmaps: Vec::new(),
+        sections: Vec::new(),
+        extra,
+    }
 }
 
 const STRONGHOLD: &str = "minecraft:stronghold";

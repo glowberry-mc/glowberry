@@ -424,6 +424,8 @@ impl World {
         let rain_level = if weather.raining { 1.0 } else { 0.0 };
         let thunder_level = if weather.thundering { 1.0 } else { 0.0 };
         self.time = level.time();
+        let (sequences, save_sequences) =
+            sequences::load(self.io.files().expect("inline IO").data(sequences::FILE));
         self.state = Some(Box::new(LevelState {
             improved_carts: crate::packs::improved_carts(&level),
             seed,
@@ -439,12 +441,8 @@ impl World {
             rain_level,
             thunder_level,
             players_read: Vec::new(),
-            sequences: self
-                .io
-                .files()
-                .expect("inline IO")
-                .data(sequences::FILE)?
-                .unwrap_or_default(),
+            sequences,
+            save_sequences,
             sequences_changed: false,
             maps: Maps::new(
                 self.io

@@ -144,6 +144,8 @@ pub enum Request {
     SaveEntities(ChunkPos, Box<EntityWrite>),
     File(LevelFile),
     LoadMap(i32),
+    Locate(Box<maps::Locate>),
+    MapReference(Box<maps::Candidate>, bool, Sender<maps::Reference>),
     /// The dimension's portal blocks, as `portals.dat` should hold them.
     SavePortals(Vec<i32>),
     SaveClaims(glowberry_nbt::Compound),
@@ -957,6 +959,20 @@ impl Worker {
                     self.handle(Request::Load(pos));
                 }
             }
+            Request::Locate(search) => {
+                if let Generation::Staged(pipeline) = &self.generation {
+                    pipeline.locate(search);
+                }
+            }
+            Request::MapReference(candidate, skip_known, reply) => {
+                let result = self
+                    .map_reference(&candidate, skip_known)
+                    .unwrap_or_else(|error| {
+                        error!(?candidate.pos, %error, "cannot check map destination");
+                        maps::Reference::Taken
+                    });
+                let _ = reply.send(result);
+            }
             Request::Load(pos) => {
                 if let Some(loaded) = self.load(pos) {
                     self.failed |= matches!(
@@ -1475,6 +1491,40 @@ impl Worker {
                 error!(x = pos.x, z = pos.z, "saving chunk: {e}");
             }
         }
+    }
+
+    fn map_reference(
+        &mut self,
+        candidate: &maps::Candidate,
+        skip_known: bool,
+    ) -> Result<maps::Reference, String> {
+        let pos = candidate.pos;
+        if self.pending.contains_key(&pos)
+            || matches!(&self.generation, Generation::Staged(p) if p.has_partial(pos) || p.handed_off(pos))
+        {
+            // Let the owner finish. The game will use the ordinary load path.
+            return Ok(maps::Reference::Load);
+        }
+        let mut data = match self.storage.read(pos.x, pos.z).map_err(|e| e.to_string())? {
+            Some(bytes) => storage::read_data(&bytes)?,
+            None => storage::map_chunk(candidate),
+        };
+        let Some(start) = data
+            .extra
+            .compound_mut("structures")
+            .and_then(|s| s.compound_mut("starts"))
+            .and_then(|s| s.compound_mut(candidate.id))
+            .filter(|s| maps::usable(s, candidate.id, skip_known))
+        else {
+            return Ok(maps::Reference::Taken);
+        };
+        if skip_known {
+            start.insert("references", 1);
+            data.to_bytes()
+                .and_then(|bytes| write_region(&mut self.storage, pos, &bytes))
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(maps::Reference::Available)
     }
 
     fn refresh_rooms(&mut self, root: ChunkPos) -> Result<(), String> {

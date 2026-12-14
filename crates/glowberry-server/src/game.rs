@@ -233,6 +233,7 @@ struct Game {
     closing: Vec<(Dimension, std::thread::JoinHandle<()>)>,
     /// Players waiting for the far side of a portal.
     travels: Vec<portals::Travel>,
+    trade_draws: crate::entity::mob::villager::Draws,
     /// Connections waiting for their player file from the IO thread.
     joining: Vec<Joining>,
     next_entity_id: i32,
@@ -316,6 +317,7 @@ struct Player {
     open_container: Option<OpenContainer>,
     /// Next container id to assign (cycles 1..=100, as vanilla does).
     next_container_id: i32,
+    sent_maps: [i32; 2],
     /// The player's file as last read or saved, with everything Glowberry
     /// doesn't model. `None` if their file couldn't be read: it is left
     /// alone until someone repairs it.
@@ -366,6 +368,30 @@ struct Player {
 }
 
 impl Player {
+    /// The client keeps decorations by map id. A newly held map may have
+    /// to wait for its header to come back from disk after a restart.
+    fn send_map_markers(&mut self, world: &mut World) {
+        use glowberry_protocol::item::{Component, ComponentValue};
+        let hands = [self.inventory.main_hand(), self.inventory.off_hand()];
+        for (last, stack) in self.sent_maps.iter_mut().zip(hands) {
+            let Some(id) = crate::crafting::maps::id(stack) else {
+                *last = -1;
+                continue;
+            };
+            if *last == id {
+                continue;
+            }
+            if let Some(Some(Component::Other(ComponentValue::Nbt(tag)))) =
+                crate::enchantments::component(stack, "minecraft:map_decorations")
+                && let Some(markers) = tag.as_compound()
+                && let Some(packet) = world.maps().decorations(id, markers)
+            {
+                self.out.send(encode(&packet));
+                *last = id;
+            }
+        }
+    }
+
     fn send<P: Clientbound>(&self, packet: &P) {
         self.out.send(encode(packet));
     }
@@ -620,6 +646,7 @@ impl Game {
             #[cfg(not(target_arch = "wasm32"))]
             closing: Vec::new(),
             travels: Vec::new(),
+            trade_draws: Default::default(),
             joining: Vec::new(),
             next_entity_id: 1,
             ticks: 0,
@@ -945,6 +972,7 @@ impl Game {
             ack: None,
             open_container: None,
             next_container_id: 0,
+            sent_maps: [-1; 2],
         };
 
         let config = &self.shared.config;
@@ -2299,6 +2327,7 @@ impl Game {
     fn tick_dimension(&mut self) {
         self.install_entities();
         if self.dimension() == Dimension::Overworld {
+            self.finish_map_trades();
             self.skip_night();
             let step = self.world.step_time_and_weather();
             self.apply_time_weather(step);
@@ -2380,6 +2409,7 @@ impl Game {
             if let Some(sequence) = player.ack.take() {
                 player.send(&BlockChangedAck(sequence));
             }
+            player.send_map_markers(world);
             let hitbox = player.hitbox();
             let Player {
                 inventory,

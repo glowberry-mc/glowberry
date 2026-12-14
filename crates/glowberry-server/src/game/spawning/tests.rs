@@ -1,12 +1,15 @@
 use glowberry_anvil::gamerules::{RuleValue, find_rule};
 
 use super::*;
-use crate::game::entity_chunks::tests::{TestWorld, join_probe, load, open_game};
+use crate::game::entity_chunks::tests::{
+    TestWorld, join_probe, load, open_game, open_game_with_mobs,
+};
 use glowberry_data::BlockState;
 
 fn flat_game() -> (Game, TestWorld) {
     let dir = TestWorld(std::env::temp_dir().join(format!("glowberry-spawn-{}", Uuid::new_v4())));
-    let mut game = open_game(&dir.0);
+    // Village residents would count towards the population before the first spawn pass.
+    let mut game = open_game_with_mobs(&dir.0, crate::entity::mob::MobRegistry::vanilla(), false);
     let mut spawn = game.world.spawn();
     spawn.pos = [-1024, -60, -1024];
     game.world.set_spawn(spawn);

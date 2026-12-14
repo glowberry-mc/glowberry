@@ -20,7 +20,7 @@ use crate::{
         Slot,
         mob::{
             Pursuit, Target,
-            villager::{Place, job_sites, profession_at},
+            villager::{Place, RESTOCK_LIMIT, job_sites, profession_at},
         },
     },
     world::{Dimension, chunk::ChunkPos},
@@ -545,6 +545,7 @@ impl Game {
     /// its offers have been used.
     fn work_at(&mut self, slot: Slot, now: i64) {
         let day = self.world.day_time().div_euclid(24_000);
+        let trader = self.entities.mob(slot).id;
         let origin = crate::entity::mob::block_at(self.entities.mob(slot).pos);
         let Some(villager) = self.entities.mob(slot).villager() else {
             return;
@@ -560,8 +561,25 @@ impl Game {
         villager.brain.next_work = now + WORK_INTERVAL;
         villager.memories.last_worked_at_poi = Some(now);
         let profession = villager.profession_name();
-        let offers_updated =
-            villager.restock_at_work(now, day, |v| v.add_level_offers(&mut self.world, origin));
+        let prior = villager.restocks_today;
+        let offers_updated = villager.restock_at_work(now, day, |v| {
+            v.add_level_offers(
+                &mut self.world,
+                &mut self.trade_draws,
+                trader,
+                origin,
+                v.level,
+            )
+        });
+        if offers_updated
+            && villager.offers.is_none()
+            && let Some(draw) = self
+                .trade_draws
+                .iter_mut()
+                .find(|draw| draw.trader == trader)
+        {
+            draw.missed = RESTOCK_LIMIT.wrapping_sub(prior);
+        }
         let customer = villager.customer;
         if profession == "minecraft:farmer"
             && let Some(site) = villager.memories.job_site

@@ -167,6 +167,41 @@ impl Clientbound for OpenScreen<'_> {
     }
 }
 
+/// A map update with decorations and no changed pixels.
+pub struct MapItemData {
+    pub id: i32,
+    pub scale: i8,
+    pub decorations: Vec<MapDecoration>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct MapDecoration {
+    pub kind: i32,
+    pub x: i8,
+    pub z: i8,
+    pub rotation: i8,
+}
+
+impl Clientbound for MapItemData {
+    const ID: i32 = clientbound::MAP_ITEM_DATA;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.id);
+        out.put_i8(self.scale);
+        out.put_bool(false); // Unlocked
+        out.put_bool(true);
+        out.put_varint(self.decorations.len() as i32);
+        for marker in &self.decorations {
+            out.put_varint(marker.kind);
+            out.put_i8(marker.x);
+            out.put_i8(marker.z);
+            out.put_i8(marker.rotation);
+            out.put_bool(false); // No label
+        }
+        out.put_u8(0); // No colour patch
+    }
+}
+
 /// One trade in `merchant_offers`. Costs are the base prices: the client
 /// applies demand and the special price itself.
 pub struct MerchantOffer<'a> {

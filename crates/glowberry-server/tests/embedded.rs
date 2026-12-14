@@ -68,7 +68,10 @@ fn settings() -> Settings {
 #[test]
 fn play_packets_commands_and_anvil_round_trip() {
     let content = content();
-    let mut host = Embedded::open(content, settings()).unwrap();
+    // A bare flat chunk reaches the client on tick two. Villages need more generation steps.
+    let mut config = settings();
+    config.generate_structures = false;
+    let mut host = Embedded::open(content, config).unwrap();
     let player = host.join("Builder", true).unwrap();
     let login = host.drain(player).unwrap();
     assert_eq!(packets(&login, clientbound::LOGIN).count(), 1);

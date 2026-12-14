@@ -13,65 +13,176 @@ use super::{FastSet, LevelFile, Request};
 
 pub(super) const DIRECTORY: &str = "data/minecraft/maps";
 const CACHE_SIZE: usize = 128;
-const EXPLORED: &str = "glowberry:explored";
 
-impl super::World {
-    /// A failed search spends neither a map id nor a structure reference.
-    pub(crate) fn exploration_map(
-        &mut self,
-        origin: glowberry_protocol::packets::block::BlockPos,
-        target: glowberry_data::villagers::MapTarget,
-    ) -> Option<Compound> {
-        use super::{Dimension, chunk::ChunkPos, storage};
+use std::{
+    sync::{
+        Arc,
+        mpsc::{Receiver, TryRecvError, channel},
+    },
+    task::Poll,
+};
 
-        if self.dimension != Dimension::Overworld || !self.state().generate_structures {
-            return None;
+use glowberry_data::villagers::MapTarget;
+use glowberry_protocol::packets::{
+    block::BlockPos,
+    inventory::{MapDecoration, MapItemData},
+};
+use glowberry_structures::Structures;
+
+use super::{World, chunk::ChunkPos, storage};
+
+/// A search resumes after the last candidate when its reference has been
+/// spent. Limit the number of region reads as well as the grid search.
+const MAX_STARTS: u8 = 64;
+
+#[derive(Clone, Copy)]
+pub(super) struct Query {
+    from: ChunkPos,
+    target: MapTarget,
+    checked: usize,
+}
+
+pub(super) struct Candidate {
+    pub pos: ChunkPos,
+    pub id: &'static str,
+    pub starts: Vec<Arc<glowberry_structures::Start>>,
+    checked: usize,
+}
+
+impl Query {
+    pub(super) fn locate(
+        mut self,
+        structures: &Structures,
+        terrain: &impl glowberry_structures::Terrain,
+    ) -> Option<Candidate> {
+        let (id, at) = structures.exploration_target(
+            terrain,
+            (self.from.x, self.from.z),
+            self.target,
+            &mut self.checked,
+        )?;
+        Some(Candidate {
+            id,
+            pos: ChunkPos { x: at.0, z: at.1 },
+            starts: structures.starts_in(terrain, at),
+            checked: self.checked,
+        })
+    }
+}
+
+pub(super) struct Locate {
+    pub query: Query,
+    pub reply: Sender<Option<Candidate>>,
+}
+
+pub(super) enum Reference {
+    Available,
+    Taken,
+    /// Generation or a queued write already owns the chunk.
+    Load,
+}
+
+enum Waiting {
+    Searching(Receiver<Option<Candidate>>),
+    Saving(Receiver<Reference>, ChunkPos, &'static str),
+    Loading(ChunkPos, &'static str),
+}
+
+pub(crate) struct Search {
+    query: Query,
+    attempts: u8,
+    waiting: Waiting,
+}
+
+impl World {
+    pub(crate) fn searches_maps(&self) -> bool {
+        self.dimension == super::Dimension::Overworld
+            && self.state().generate_structures
+            && self.staged.is_some()
+            && self.state().maps.last != i32::MAX
+    }
+
+    fn locate(&self, query: Query) -> Waiting {
+        let (reply, result) = channel();
+        self.io
+            .send(Request::Locate(Box::new(Locate { query, reply })));
+        Waiting::Searching(result)
+    }
+
+    pub(crate) fn search_map(&self, origin: BlockPos, target: MapTarget) -> Search {
+        let query = Query {
+            from: ChunkPos::of_block(origin),
+            target,
+            checked: 0,
+        };
+        Search {
+            query,
+            attempts: 0,
+            waiting: self.locate(query),
         }
-        let from = ChunkPos::of_block(origin);
-        let known = |id: &str, pos: ChunkPos| {
-            target.skip_known
-                && self
-                    .state()
-                    .level
-                    .data
-                    .compound(EXPLORED)
-                    .and_then(|starts| starts.long_array(id))
-                    .is_some_and(|starts| starts.binary_search(&pack(pos)).is_ok())
-        };
-        let saved = |pos: ChunkPos, id: &str| {
-            self.loaded(pos)
-                .and_then(|chunk| storage::structure_start(chunk, id))
-                .is_some_and(|start| {
-                    start.str("id").is_none_or(|saved| saved == id)
-                        && start
-                            .list("Children")
-                            .is_some_and(|pieces| !pieces.is_empty())
-                        && (!target.skip_known || start.int("references").unwrap_or(0) == 0)
-                })
-        };
-        let (structure, pos) = if let Some(generator) = &self.overworld {
-            generator.exploration_target(from, target, |id, pos| {
-                !known(id, pos) && (self.loaded(pos).is_none() || saved(pos, id))
-            })?
-        } else {
-            // Flat worlds only have starts when imported from another world.
-            self.chunks
-                .keys()
-                .filter_map(|pos| {
-                    let id = target
-                        .structures
-                        .iter()
-                        .copied()
-                        .find(|id| saved(pos, id))?;
-                    Some((id, pos))
-                })
-                .min_by_key(|&(_, pos)| {
-                    let dx = i64::from(pos.x) - i64::from(from.x);
-                    let dz = i64::from(pos.z) - i64::from(from.z);
-                    (dx * dx + dz * dz, pos.x, pos.z)
-                })?
-        };
+    }
 
+    /// Only the game thread may change loaded starts. The IO thread checks
+    /// and stamps unloaded ones in queue order, before any later load.
+    pub(crate) fn poll_map(&mut self, search: &mut Search) -> Poll<Option<Compound>> {
+        let target = search.query.target;
+        let (pos, id) = match &search.waiting {
+            Waiting::Searching(result) => {
+                let candidate = match result.try_recv() {
+                    Ok(Some(found)) => found,
+                    Ok(None) | Err(TryRecvError::Disconnected) => return Poll::Ready(None),
+                    Err(TryRecvError::Empty) => return Poll::Pending,
+                };
+                let Candidate {
+                    pos, id, checked, ..
+                } = candidate;
+                search.query.checked = checked;
+                search.attempts += 1;
+                if self.loaded(pos).is_none() && !self.is_loading(pos) {
+                    let (reply, result) = channel();
+                    self.io.send(Request::MapReference(
+                        Box::new(candidate),
+                        target.skip_known,
+                        reply,
+                    ));
+                    search.waiting = Waiting::Saving(result, pos, id);
+                    return Poll::Pending;
+                }
+                (pos, id)
+            }
+            Waiting::Saving(result, pos, id) => match result.try_recv() {
+                Err(TryRecvError::Empty) => return Poll::Pending,
+                Err(TryRecvError::Disconnected) => return Poll::Ready(None),
+                Ok(Reference::Available) => return Poll::Ready(self.exploration_map(*pos, target)),
+                Ok(Reference::Taken) => return self.next_candidate(search),
+                Ok(Reference::Load) => (*pos, *id),
+            },
+            Waiting::Loading(pos, id) => (*pos, *id),
+        };
+        let Some(chunk) = self.chunk(pos) else {
+            search.waiting = Waiting::Loading(pos, id);
+            return Poll::Pending;
+        };
+        if !storage::structure_start(chunk, id)
+            .is_some_and(|start| usable(start, id, target.skip_known))
+        {
+            return self.next_candidate(search);
+        }
+        if target.skip_known {
+            storage::reference_for_map(self.chunks.get_mut(&pos).unwrap(), id);
+        }
+        Poll::Ready(self.exploration_map(pos, target))
+    }
+
+    fn next_candidate(&self, search: &mut Search) -> Poll<Option<Compound>> {
+        if search.attempts >= MAX_STARTS {
+            return Poll::Ready(None);
+        }
+        search.waiting = self.locate(search.query);
+        Poll::Pending
+    }
+
+    fn exploration_map(&mut self, pos: ChunkPos, target: MapTarget) -> Option<Compound> {
         let (x, z) = (pos.x * 16, pos.z * 16);
         let span = 128_i32 << target.zoom;
         let centre = |pos: i32| (pos + 64).div_euclid(span) * span + span / 2 - 64;
@@ -84,24 +195,6 @@ impl super::World {
             unlimited: Some(1),
         };
         let id = self.maps().create(map, false)?;
-        if target.skip_known {
-            if let Some(chunk) = self.chunks.get_mut(&pos) {
-                storage::reference_for_map(chunk, structure);
-            }
-            // A normal world's generator can find the same start again
-            // while its chunk is on disk, or before it has ever loaded.
-            if self.overworld.is_some() {
-                let level = &mut self.state_mut().level.data;
-                if level.compound(EXPLORED).is_none() {
-                    level.insert(EXPLORED, Compound::new());
-                }
-                let explored = level.compound_mut(EXPLORED).unwrap();
-                let mut starts = explored.long_array(structure).unwrap_or_default().to_vec();
-                let key = pack(pos);
-                starts.insert(starts.partition_point(|&p| p < key), key);
-                explored.insert(structure, starts);
-            }
-        }
         let marker = Compound::new()
             .with("type", target.decoration)
             .with("x", f64::from(x))
@@ -114,8 +207,14 @@ impl super::World {
     }
 }
 
-fn pack(pos: super::chunk::ChunkPos) -> i64 {
-    i64::from(pos.x as u32) | (i64::from(pos.z) << 32)
+pub(super) fn usable(start: &Compound, id: &str, skip_known: bool) -> bool {
+    // Current starts use the compound key alone. Older starts may also
+    // store the id or the INVALID sentinel inside the record.
+    start.str("id").is_none_or(|saved| saved == id)
+        && start
+            .list("Children")
+            .is_some_and(|pieces| !pieces.is_empty())
+        && (!skip_known || start.int("references").unwrap_or(0) == 0)
 }
 
 pub(crate) struct Maps {
@@ -147,18 +246,52 @@ impl Maps {
     /// None means the table must wait for a reply. Limit outstanding
     /// requests as well as cached results, retrying on the next menu sync.
     pub(crate) fn can_extend(&mut self, id: i32) -> Option<bool> {
-        if id < 0 || id > self.last || self.last == i32::MAX {
+        if self.last == i32::MAX {
             return Some(false);
         }
+        self.header(id)
+            .map(|header| header.is_some_and(|map| map.scale < 4))
+    }
+
+    pub(crate) fn decorations(&mut self, id: i32, markers: &Compound) -> Option<MapItemData> {
+        let map = self.header(id)??;
+        let types = glowberry_data::StaticRegistry::get("minecraft:map_decoration_type")?;
+        let axis = |block: f64, centre: i32| {
+            let offset = (block - f64::from(centre)) / f64::from(1 << map.scale);
+            (offset.abs() <= 63.0).then_some((2.0 * offset + 0.5) as i8)
+        };
+        let decorations = markers
+            .iter()
+            .filter_map(|(_, tag)| {
+                let marker = tag.as_compound()?;
+                Some(MapDecoration {
+                    kind: types.id_of(marker.str("type")?)? as i32,
+                    x: axis(marker.double("x")?, map.x)?,
+                    z: axis(marker.double("z")?, map.z)?,
+                    rotation: ((marker.float("rotation")? / 22.5).round() as i8) & 15,
+                })
+            })
+            .collect();
+        Some(MapItemData {
+            id,
+            scale: map.scale,
+            decorations,
+        })
+    }
+
+    fn header(&mut self, id: i32) -> Option<Option<&Header>> {
+        if id < 0 || id > self.last {
+            return Some(None);
+        }
         if let Some((_, header)) = self.headers.iter().find(|(key, _)| *key == id) {
-            return Some(header.as_ref().is_some_and(|map| map.scale < 4));
+            return Some(header.as_ref());
         }
         if self.pending.len() < CACHE_SIZE
             && self.pending.insert(id)
             && self.files.send(Request::LoadMap(id)).is_err()
         {
             self.pending.remove(&id);
-            return Some(false);
+            return Some(None);
         }
         None
     }

@@ -426,6 +426,7 @@ GLOWBERRY_RESTOCK_TRACE="$out/villager-restock/mobs.txt" \
 GLOWBERRY_TRADE_PROGRESS="$out/trade-progress" \
 GLOWBERRY_TRADE_TRACE="$out/trades" \
 GLOWBERRY_TRADE_MAPS="$out/trade-normal" \
+GLOWBERRY_TRADE_FLAT="$out/trade-maps" \
 cargo test -p glowberry-server --lib villager
 ```
 
@@ -460,14 +461,16 @@ Set `out` to an absolute path first. Keep the reports and worlds out of Git.
   to an NBT file. The replay checks all 520 compounds and the next long
   from every named sequence. Failed map searches leave room for another
   offer. `trade-normal` makes two desert cartographers per level in a normal
-  world. The same comparison covers map ids, all eight markers and the
-  exclusion of previous destinations. `trade-maps` is the vanilla flat
-  comparison. Glowberry's flat generator does not place villages, so its
-  bot fixture imports a saved village start.
+  world. `trade-maps` repeats the draws on classic flat. The replay checks
+  all eight normal destinations and the two flat plains villages at
+  (144, 176) and (-464, -336). Each `marker` row gives a map id, scale,
+  decoration type, pixel offsets and rotation. The replay checks the
+  destination markers and skips the changing player arrows. The village
+  starts in the saved flat world each have `references` set to one.
 * `trade-rebalance` runs the 520 draws separately with the optional pack.
   Comparing the saved compounds with `trades` changes all 40 armourer draws
-  and 36 librarian draws for this plains fixture. The default trace uses
-  only the standard pack.
+  and 36 librarian draws for this plains fixture. This comparison is
+  between two vanilla runs. Glowberry refuses the optional pack.
 
 ## Villager restocking
 
