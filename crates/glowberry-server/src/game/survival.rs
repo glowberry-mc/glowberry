@@ -1327,7 +1327,11 @@ impl Game {
             self.player_thorns(index, id);
         }
         if self.players[index].vitals.is_dead() {
-            self.die(index, attack.cause.map(|(id, _)| id), weapon.as_ref());
+            // An arrow kill names what the shooter holds now, not the bow.
+            let named = (kind != DamageKind::Arrow)
+                .then_some(weapon.as_ref())
+                .flatten();
+            self.die(index, attack.cause.map(|(id, _)| id), named);
         }
         if motion != [0.0; 3] {
             self.players[index].send(&play::SetEntityMotion {
