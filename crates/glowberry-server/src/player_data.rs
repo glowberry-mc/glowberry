@@ -253,8 +253,7 @@ pub fn store(data: &mut PlayerData, current: Current<'_>, name: &str) {
 fn vitals(saved: Survival) -> Vitals {
     let finite = |v: f32, default: f32| if v.is_finite() { v } else { default };
     Vitals {
-        health: finite(saved.health, crate::vitals::MAX_HEALTH)
-            .clamp(0.0, crate::vitals::MAX_HEALTH),
+        health: finite(saved.health, crate::vitals::MAX_HEALTH).clamp(0.0, 1024.0),
         food: saved.food.clamp(0, crate::vitals::MAX_FOOD),
         saturation: finite(saved.saturation, 5.0).max(0.0),
         exhaustion: finite(saved.exhaustion, 0.0).clamp(0.0, 40.0),

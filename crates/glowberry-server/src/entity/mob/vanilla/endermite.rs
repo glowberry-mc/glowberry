@@ -1,11 +1,11 @@
-//! Pearl spawns use ordinary hostile targeting but expire after two minutes.
+//! Silverfish and endermites share their size and hostile goals. Only pearl spawns expire.
 
 use super::*;
 use hostile::{Despawn, Hostile, Melee, PlayerTargeting};
 
-pub(super) const ENDERMITE: MobType = MobType {
+pub(super) const SILVERFISH: MobType = MobType {
     riding: &Riding::DEFAULT,
-    translation: "entity.minecraft.endermite",
+    translation: "entity.minecraft.silverfish",
     max_health: 8.0,
     width: 0.4_f32 as f64,
     height: 0.3_f32 as f64,
@@ -17,28 +17,7 @@ pub(super) const ENDERMITE: MobType = MobType {
     tempt_speed: 0.0,
     breeding: None,
     natural_spawn: None,
-    hostile: Some(Hostile {
-        targeting: PlayerTargeting {
-            search_interval: 5,
-            unseen_updates: 30,
-            disguise: None,
-        },
-        despawn: Despawn::MONSTER,
-        melee: Some(Melee {
-            damage: 2.0,
-            speed: 1.0,
-            interval: 20,
-            reach: 0.828_285_648_512_600_4,
-            raise_arms_after: 5,
-        }),
-        ranged: None,
-        burns_in_daylight: false,
-        water_breathing: false,
-        baby: None,
-        armour: 0.0,
-        experience: 3,
-        loot: None,
-    }),
+    hostile: Some(hostile(1., 5)),
     food: None,
     tempt_item: None,
     tracking_range: 128.0,
@@ -48,6 +27,16 @@ pub(super) const ENDERMITE: MobType = MobType {
     voice: None,
     initial_state: [0; 5],
     loot: None,
+    sounds: &sounds!("silverfish"),
+    hooks: MobHooks {
+        stroll_speed: Some(1.),
+        ..MobHooks::DEFAULT
+    },
+};
+
+pub(super) const ENDERMITE: MobType = MobType {
+    translation: "entity.minecraft.endermite",
+    hostile: Some(hostile(2., 3)),
     sounds: &sounds!("endermite"),
     hooks: MobHooks {
         read_field: Some(|mob, key, tag| {
@@ -73,7 +62,33 @@ pub(super) const ENDERMITE: MobType = MobType {
         }),
         ..MobHooks::DEFAULT
     },
+    ..SILVERFISH
 };
+
+const fn hostile(damage: f32, experience: i32) -> Hostile {
+    Hostile {
+        targeting: PlayerTargeting {
+            search_interval: 5,
+            unseen_updates: 30,
+            disguise: None,
+        },
+        despawn: Despawn::MONSTER,
+        melee: Some(Melee {
+            damage,
+            speed: 1.0,
+            interval: 20,
+            reach: 0.828_285_648_512_600_4,
+            raise_arms_after: 5,
+        }),
+        ranged: None,
+        burns_in_daylight: false,
+        water_breathing: false,
+        baby: None,
+        armour: 0.0,
+        experience,
+        loot: None,
+    }
+}
 
 fn lifetime(mob: &Mob) -> u16 {
     u16::from_ne_bytes([mob.state[0], mob.state[1]])

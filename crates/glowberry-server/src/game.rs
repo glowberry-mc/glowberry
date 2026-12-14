@@ -875,7 +875,7 @@ impl Game {
         let book = inventory.recipe_book_mut();
         *book = RecipeBook::load(saved_book, &joining.name);
         book.limited = self.world.game_rules().limited_crafting();
-        let vitals = restored
+        let mut vitals = restored
             .as_ref()
             .map(|r| r.vitals.clone())
             .unwrap_or_default();
@@ -892,6 +892,7 @@ impl Game {
             .map_or_else(crate::effects::Effects::default, |data| {
                 crate::effects::Effects::load(&data.data)
             });
+        vitals.health = vitals.health.min(effects.player_max_health());
         let air = data
             .as_ref()
             .and_then(|data| data.data.short("Air"))

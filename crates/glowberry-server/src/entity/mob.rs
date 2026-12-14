@@ -981,6 +981,11 @@ impl Mob {
         }
     }
 
+    pub fn max_health(&self) -> f32 {
+        self.effects
+            .max_health(self.attribute("minecraft:max_health", f64::from(self.ty.max_health)))
+    }
+
     pub fn speed(&self) -> f64 {
         let freezing = crate::effects::freezing_slowdown(self.frozen_ticks);
         let Some(hostile) = &self.ty.hostile else {
@@ -1318,7 +1323,9 @@ impl Mob {
             && physics::in_water(terrain, eye)
             && crate::block::bubble::drag(terrain.block(block_at(eye))).is_none()
         {
-            self.air = self.air.saturating_sub(1);
+            if self.effects.level("minecraft:breath_of_the_nautilus") == 0 {
+                self.air = self.air.saturating_sub(1);
+            }
             if self.air <= -20 {
                 self.air = 0;
                 result.damage = Some((Hazard::Drown, 2.0));
@@ -1409,6 +1416,11 @@ impl Mob {
             self.vel[1] *= 0.75;
             self.vel[2] *= f64::from(0.8_f32);
         }
+        let web = !self.ty.hooks.climbs_walls && terrain.block(block_at(self.pos)) == block::COBWEB;
+        if web {
+            self.vel = self.effects.web_motion(self.vel);
+            self.fall = 0.;
+        }
         let mut moved = collide(terrain, &b, self.vel);
         let blocked = moved.collided[0] || moved.collided[2];
         let leaving_water = wet
@@ -1436,7 +1448,7 @@ impl Mob {
         self.on_ground = moved.landed(self.vel[1]);
         for axis in 0..3 {
             self.pos[axis] += moved.delta[axis];
-            if caught || moved.collided[axis] {
+            if caught || web || moved.collided[axis] {
                 self.vel[axis] = 0.0;
             }
         }
@@ -1466,7 +1478,7 @@ impl Mob {
                 self.step_distance -= 1.65;
                 result.step = !wet && self.health > 0.0;
             }
-        } else if moved.delta[1] < 0.0 && !slow_falling && levitation == 0 {
+        } else if moved.delta[1] < 0.0 && !web && !slow_falling && levitation == 0 {
             self.fall -= moved.delta[1];
         }
         if self.pos[1] < f64::from(MIN_Y - 64) {
@@ -1491,7 +1503,9 @@ impl Mob {
             }
             0.5
         } else {
-            let friction = if wet {
+            let friction = if wet && self.effects.level("minecraft:dolphins_grace") > 0 {
+                f64::from(0.96_f32)
+            } else if wet {
                 0.8
             } else if result.flop {
                 0.91
@@ -1509,7 +1523,9 @@ impl Mob {
                     0.08
                 };
             }
-            self.vel[1] *= if self.ty.hooks.flight.is_some() || wet {
+            self.vel[1] *= if wet {
+                0.8
+            } else if self.ty.hooks.flight.is_some() {
                 friction
             } else {
                 0.98

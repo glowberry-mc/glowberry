@@ -1331,22 +1331,13 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
         extra.insert("attributes", attributes.clone());
     }
     // Size and other type-specific fields can determine the health limit.
-    let max_health = nbt
-        .list("attributes")
-        .into_iter()
-        .flatten()
-        .filter_map(Tag::as_compound)
-        .find(|entry| entry.str("id") == Some("minecraft:max_health"))
-        .and_then(|entry| entry.double("base"))
-        .filter(|value| value.is_finite())
-        .unwrap_or_else(|| mob.base_attribute("minecraft:max_health", f64::from(mob.ty.max_health)))
-        .clamp(1.0, 1024.0) as f32;
+    mob.extra = (!extra.is_empty()).then(|| Arc::new(extra));
+    let max_health = mob.max_health();
     mob.health = nbt
         .float("Health")
         .filter(|value| value.is_finite())
         .unwrap_or(max_health)
         .clamp(0.0, max_health);
-    mob.extra = (!extra.is_empty()).then(|| Arc::new(extra));
     mob.sync.base = mob.pos;
     mob.sync.velocity = mob.vel;
     mob.sync.set_on_ground(mob.on_ground);

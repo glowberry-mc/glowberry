@@ -490,7 +490,7 @@ impl Game {
     }
 
     /// The share of the block a player digs each tick.
-    fn dig_progress(&self, index: usize, state: BlockState) -> f32 {
+    pub(super) fn dig_progress(&self, index: usize, state: BlockState) -> f32 {
         let player = &self.players[index];
         let tool = player.inventory.main_hand();
         let modifiers = MiningModifiers {
@@ -1450,6 +1450,9 @@ impl Game {
             });
             self.players.iter().for_each(|p| p.send_bytes(body.clone()));
         }
+        if blocked == 0. {
+            self.infested_hit(Living::Player(index));
+        }
         let protected =
             self.players[index].vitals.is_dead() && self.protect_death(Living::Player(index), kind);
         if animate {
@@ -1734,6 +1737,10 @@ impl Game {
         spawn: [f64; 3],
         rotation: [f32; 2],
     ) {
+        // A fast respawn can remove the old body before its twentieth tick.
+        if self.players[index].vitals.is_dead() {
+            self.release_effects(Living::Player(index));
+        }
         let arrived = self.dimension() != dimension;
         let index = if arrived {
             let player = self.take_player(index, dimension);
@@ -1825,7 +1832,11 @@ impl Game {
             .world
             .game_rules()
             .get_bool("minecraft:natural_health_regeneration", true);
-        if let Some(damage) = player.vitals.tick_food(difficulty, natural_regeneration) {
+        if let Some(damage) = player.vitals.tick_food(
+            difficulty,
+            natural_regeneration,
+            player.effects.player_max_health(),
+        ) {
             self.hurt(index, DamageKind::Starve, damage);
         }
     }

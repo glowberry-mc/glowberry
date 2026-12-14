@@ -69,8 +69,8 @@ public final class ExplosionProbe {
                 System.exit(0);
             }
             var world = server.overworld();
-            if (args.length > 0 && args[0].equals("wind")) {
-                wind(world);
+            if (args.length > 0 && (args[0].equals("wind") || args[0].equals("charged"))) {
+                wind(world, args[0].equals("charged"));
                 server.close();
                 System.exit(0);
             }
@@ -332,9 +332,9 @@ public final class ExplosionProbe {
         }
     }
 
-    static void wind(ServerLevel world) throws Exception {
+    static void wind(ServerLevel world, boolean charged) throws Exception {
         loadEntities(world);
-        try (var out = new PrintWriter("wind.txt")) {
+        try (var out = new PrintWriter(charged ? "charged.txt" : "wind.txt")) {
             var profile = new GameProfile(UUID.randomUUID(), "Wind");
             var player = new ServerPlayer(world.getServer(), world, profile, ClientInformation.createDefault());
             var pushes = new java.util.ArrayList<Vec3>();
@@ -352,6 +352,34 @@ public final class ExplosionProbe {
             player.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
             player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
             world.setBlockAndUpdate(new BlockPos(8, 99, 8), Blocks.STONE.defaultBlockState());
+            if (charged) {
+                player.setPos(10.5, 100, 8.5);
+                for (int seed = -1; seed < 8; seed++) {
+                    var pig = EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND);
+                    pig.setPos(8.5, 100, 8.5);
+                    pig.setNoGravity(true);
+                    world.addFreshEntity(pig);
+                    if (seed >= 0) pig.addEffect(new net.minecraft.world.effect.MobEffectInstance(
+                        net.minecraft.world.effect.MobEffects.WIND_CHARGED, 100));
+                    pig.getRandom().setSeed(seed);
+                    world.getRandom().setSeed(seed);
+                    pig.hurtServer(world, world.damageSources().generic(), 50);
+                    int tick = 0;
+                    while (blasts.isEmpty() && tick < 20) {
+                        world.tickNonPassenger(pig);
+                        tick++;
+                    }
+                    out.printf("charged %d %d %d", seed, tick, blasts.size());
+                    for (var blast : blasts) out.printf(" %s %s %s %s %s", blast.center().y, blast.radius(),
+                        pushes.isEmpty() ? Vec3.ZERO : pushes.removeLast(),
+                        net.minecraft.core.registries.BuiltInRegistries.PARTICLE_TYPE.getKey(blast.explosionParticle().orElseThrow().getType()),
+                        blast.explosionSound().orElseThrow().value().location());
+                    out.println();
+                    blasts.clear();
+                    pig.discard();
+                }
+                return;
+            }
             for (double distance : new double[] {0, 0.5, 1, 1.5, 2, 2.4, 2.5, 3}) {
                 player.setPos(8.5 + distance, 100, 8.5);
                 player.setDeltaMovement(Vec3.ZERO);

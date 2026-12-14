@@ -189,11 +189,9 @@ fn set_size_byte(mob: &mut Mob, size: i32) {
     mob.sync.dirty = true;
 }
 
-fn set_size(mob: &mut Mob, new_size: i32) {
+pub(crate) fn set_size(mob: &mut Mob, new_size: i32) {
     set_size_byte(mob, new_size);
-    mob.health = mob
-        .attribute("minecraft:max_health", 1.0)
-        .clamp(1.0, 1024.0) as f32;
+    mob.health = mob.max_health();
 }
 
 /// Each of 1, 2 and 4 has one ticket. Regional difficulty can promote a roll by one step.

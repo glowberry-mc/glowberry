@@ -153,7 +153,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
+            boolean live = List.of("effects", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -182,6 +182,7 @@ public final class MobProbe {
                     case "jockeys" -> jockeys(server.overworld());
                     case "projectiles" -> projectiles(server.overworld());
                     case "combat" -> combat(server.overworld());
+                    case "effects" -> effects(server.overworld());
                     case "damage" -> damage(server.overworld());
                     case "bee-spawns" -> nestSpawns(server.overworld());
                     case "copper" -> copper(server.overworld());
@@ -537,6 +538,172 @@ public final class MobProbe {
         var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, player.registryAccess());
         player.getFoodData().addAdditionalSaveData(output);
         return output.buildResult().getFloatOr("foodExhaustionLevel", 0);
+    }
+
+    static void effects(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        world.getServer().setDifficulty(Difficulty.NORMAL, true);
+        var client = new CombatClient() {
+            @Override public void send(net.minecraft.network.protocol.Packet<?> packet,
+                    io.netty.channel.ChannelFutureListener listener, boolean flush) {
+                if (packet instanceof net.minecraft.network.protocol.game.ClientboundUpdateMobEffectPacket p)
+                    dump.printf("update %s %d %d%n", p.getEffect().unwrapKey().orElseThrow().identifier(),
+                        p.getEffectAmplifier(), p.getEffectDurationTicks());
+                if (packet instanceof net.minecraft.network.protocol.game.ClientboundRemoveMobEffectPacket p)
+                    dump.println("remove " + p.effect().unwrapKey().orElseThrow().identifier());
+            }
+        };
+        var player = client.join(world, "Effects");
+        player.setPos(5, 100, 5);
+        var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8, 100, 8);
+        var water = new BlockPos(5, 101, 5);
+        world.setBlockAndUpdate(water, Blocks.WATER.defaultBlockState());
+        player.doTick();
+        for (var entry : BuiltInRegistries.MOB_EFFECT.listElements().toList()) {
+            var name = entry.unwrapKey().orElseThrow().identifier();
+            entry.value().createModifiers(0, (key, mod) -> dump.printf("modifier %s %s %s %s %d %s%n",
+                name, key.unwrapKey().orElseThrow().identifier(), mod.id(), mod.amount(), mod.operation().ordinal(), key.value().isClientSyncable()));
+            for (var target : List.<net.minecraft.world.entity.LivingEntity>of(player, pig)) {
+                boolean ok = target.addEffect(new MobEffectInstance(entry, 200, 1));
+                dump.printf("apply %s %s %s %s %s %s%n", name, target == player, ok, target.getMaxHealth(),
+                    target.getAbsorptionAmount(), target.getAttributeValue(Attributes.MOVEMENT_SPEED));
+                if (target == player && List.of(MobEffects.WATER_BREATHING, MobEffects.CONDUIT_POWER,
+                        MobEffects.BREATH_OF_THE_NAUTILUS, MobEffects.DOLPHINS_GRACE).contains(entry)) {
+                    player.setAirSupply(120);
+                    player.doTick();
+                    dump.printf("air %s %d%n", name, player.getAirSupply());
+                }
+                target.removeAllEffects();
+                dump.printf("reset %s %s %s %s %s%n", name, target == player, target.getMaxHealth(),
+                    target.getAbsorptionAmount(), target.getAttributeValue(Attributes.MOVEMENT_SPEED));
+            }
+        }
+        world.setBlockAndUpdate(water, Blocks.AIR.defaultBlockState());
+        player.setPos(5, 100, 5);
+        player.doTick();
+        for (var effect : List.of(MobEffects.HASTE, MobEffects.MINING_FATIGUE, MobEffects.CONDUIT_POWER,
+                MobEffects.LUCK, MobEffects.UNLUCK, MobEffects.INVISIBILITY)) {
+            player.addEffect(new MobEffectInstance(effect, 100, 1));
+            player.doTick();
+            player.tick();
+            dump.printf("other %s %s %s %s%n", effect.unwrapKey().orElseThrow().identifier(),
+                player.getLuck(), player.getDestroySpeed(Blocks.STONE.defaultBlockState()), player.getVisibilityPercent(world, pig));
+            player.removeAllEffects();
+        }
+        var zombie = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
+        var targeting = net.minecraft.world.entity.ai.targeting.TargetingConditions.forCombat().range(16).ignoreLineOfSight();
+        for (boolean hidden : List.of(false, true)) {
+            if (hidden) player.addEffect(new MobEffectInstance(MobEffects.INVISIBILITY, 100));
+            world.tick(() -> true);
+            for (int tick = 0; tick < 4; tick++) {
+                player.tick();
+                player.doTick();
+            }
+            for (int distance : List.of(1, 2, 3, 12, 17)) {
+                zombie.setPos(player.getX() + distance, player.getY(), player.getZ());
+                dump.printf("target %s %d %s %s %s%n", hidden, distance, targeting.test(world, zombie, player),
+                    player.isInvisible(), player.getVisibilityPercent(world, zombie));
+            }
+        }
+        player.removeAllEffects();
+        player.addEffect(new MobEffectInstance(MobEffects.HEALTH_BOOST, 40));
+        player.addEffect(new MobEffectInstance(MobEffects.HEALTH_BOOST, 60));
+        player.addEffect(new MobEffectInstance(MobEffects.HEALTH_BOOST, 2, 2));
+        player.addEffect(new MobEffectInstance(MobEffects.HEALTH_BOOST, 10, 1));
+        player.setHealth(32);
+        var out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+        player.saveWithoutId(out);
+        player.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), out.buildResult()));
+        for (int i = 0; i <= 10; i++) {
+            dump.printf("clock %d %s %s%n", i, player.getHealth(), player.getMaxHealth());
+            player.doTick();
+        }
+        new ItemStack(Items.MILK_BUCKET).finishUsingItem(world, player);
+        dump.printf("milk %s %s%n", player.getHealth(), player.getMaxHealth());
+        for (int amplifier : List.of(0, 0, 1)) {
+            boolean changed = pig.addEffect(new MobEffectInstance(MobEffects.ABSORPTION, 100 + pig.tickCount, amplifier));
+            dump.printf("shield %d %s %s%n", amplifier, changed, pig.getAbsorptionAmount());
+            pig.setAbsorptionAmount(1);
+            world.tickNonPassenger(pig);
+        }
+        pig.removeAllEffects();
+        for (var effect : List.of(MobEffects.DOLPHINS_GRACE, MobEffects.WEAVING)) {
+            for (boolean enabled : List.of(false, true)) {
+                var medium = effect == MobEffects.WEAVING ? Blocks.COBWEB : Blocks.WATER;
+                var at = new BlockPos(12, 100, 12);
+                world.setBlockAndUpdate(at, medium.defaultBlockState());
+                var mover = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 12.5, 100, 12.5);
+                if (enabled) mover.addEffect(new MobEffectInstance(effect, 100));
+                world.tickNonPassenger(mover);
+                mover.setDeltaMovement(0.1, 0.1, 0);
+                world.tickNonPassenger(mover);
+                dump.printf("travel %s %s %s %s %s %s%n", effect.unwrapKey().orElseThrow().identifier(), enabled,
+                    mover.getX(), mover.getY(), mover.getDeltaMovement().x, mover.getDeltaMovement().y);
+                mover.discard();
+                world.setBlockAndUpdate(at, Blocks.AIR.defaultBlockState());
+            }
+        }
+        for (var type : List.of(EntityTypes.SLIME, EntityTypes.SILVERFISH, EntityTypes.PIG)) {
+            var mob = type.create(world, EntitySpawnReason.COMMAND);
+            dump.printf("immune %s %s %s%n", BuiltInRegistries.ENTITY_TYPE.getKey(type),
+                mob.addEffect(new MobEffectInstance(MobEffects.OOZING, 100)),
+                mob.addEffect(new MobEffectInstance(MobEffects.INFESTED, 100)));
+        }
+        var area = new net.minecraft.world.phys.AABB(3, 96, 3, 14, 105, 14);
+        pig.discard();
+        for (var effect : List.of(MobEffects.SPEED, MobEffects.OOZING, MobEffects.WEAVING, MobEffects.INFESTED)) {
+            for (int seed = 0; seed < (effect == MobEffects.INFESTED ? 128 : 16); seed++) {
+                for (var pos : BlockPos.betweenClosed(4, 99, 4, 12, 101, 12))
+                    world.setBlockAndUpdate(pos, (pos.getY() == 99 ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+                var victim = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8.5, 100, 8.5);
+                victim.addEffect(new MobEffectInstance(effect, 100));
+                victim.getRandom().setSeed(seed * 1000);
+                world.getRandom().setSeed(seed * 1000);
+                victim.hurtServer(world, world.damageSources().generic(), effect == MobEffects.INFESTED ? 1 : 50);
+                int immediate = world.getEntitiesOfClass(Mob.class, area).size() - 1;
+                for (int i = 0; i < 20 && !victim.isAlive(); i++) world.tickNonPassenger(victim);
+                victim.discard();
+                var children = world.getEntitiesOfClass(Mob.class, area);
+                dump.printf("reaction %s %d %d %d", effect.unwrapKey().orElseThrow().identifier(), seed, immediate, children.size());
+                for (var child : children) {
+                    dump.printf(" %s:%s:%s", BuiltInRegistries.ENTITY_TYPE.getKey(child.getType()), child.getMaxHealth(), child.getY());
+                    child.discard();
+                }
+                for (var pos : BlockPos.betweenClosed(4, 100, 4, 12, 101, 12))
+                    if (world.getBlockState(pos).is(Blocks.COBWEB)) dump.printf(" web:%d:%d", pos.getX(), pos.getZ());
+                dump.println();
+            }
+        }
+        for (int limit : List.of(0, 1, 2)) {
+            world.getGameRules().set(GameRules.MAX_ENTITY_CRAMMING, limit, world.getServer());
+            world.getGameRules().set(GameRules.MOB_GRIEFING, false, world.getServer());
+            var victim = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8.5, 100, 8.5);
+            victim.addEffect(new MobEffectInstance(MobEffects.OOZING, 100));
+            victim.addEffect(new MobEffectInstance(MobEffects.WEAVING, 100));
+            victim.hurtServer(world, world.damageSources().generic(), 50);
+            for (int tick = 0; tick < 20; tick++) world.tickNonPassenger(victim);
+            var children = world.getEntitiesOfClass(Mob.class, area);
+            int webs = 0;
+            for (var pos : BlockPos.betweenClosed(4, 100, 4, 12, 101, 12))
+                if (world.getBlockState(pos).is(Blocks.COBWEB)) webs++;
+            dump.printf("limit %d %d %d%n", limit, children.size(), webs);
+            children.forEach(Entity::discard);
+        }
+        world.getGameRules().set(GameRules.MAX_ENTITY_CRAMMING, 24, world.getServer());
+        world.getGameRules().set(GameRules.MOB_GRIEFING, true, world.getServer());
+        player.setPos(8.5, 100, 8.5);
+        player.addEffect(new MobEffectInstance(MobEffects.OOZING, 100));
+        player.addEffect(new MobEffectInstance(MobEffects.WEAVING, 100));
+        player.addEffect(new MobEffectInstance(MobEffects.WIND_CHARGED, 100));
+        player.hurtServer(world, world.damageSources().genericKill(), Float.MAX_VALUE);
+        for (int tick = 0; tick <= 21; tick++) {
+            if (tick == 0 || tick >= 19)
+                dump.printf("death %d %d %d%n", tick, player.getActiveEffects().size(),
+                    world.getEntitiesOfClass(Mob.class, area).size());
+            player.tick();
+            player.doTick();
+        }
+        world.getServer().getPlayerList().remove(player);
     }
 
     static void damage(ServerLevel world) throws Exception {

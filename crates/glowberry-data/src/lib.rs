@@ -339,6 +339,15 @@ pub struct DimensionType {
     pub infiniburn: TagKey,
 }
 
+/// A transient modifier per level, keyed by registry ids.
+pub struct EffectModifier {
+    pub effect: u8,
+    pub attribute: u16,
+    pub id: &'static str,
+    pub amount: f32,
+    pub operation: i32,
+}
+
 include!(concat!(env!("OUT_DIR"), "/generated.rs"));
 
 #[cfg(test)]
