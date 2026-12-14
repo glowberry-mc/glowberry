@@ -1100,24 +1100,22 @@ impl Game {
         );
         let state = self.world.block(pos);
         let ice = state.block() == glowberry_data::block::BRITTLE_ICE.block();
-        let ore = self.rules.is(state, &block::interactions::ORE)
-            && state.get(glowberry_data::property::LIT) == Some(false);
-        if !ice && !ore {
-            return;
-        }
-        let reacts = match entity {
-            Living::Player(index) => {
-                (!ore || !self.players[index].sneaking) && !self.spawn_protects(index, pos)
+        let reacts = if ice {
+            match entity {
+                Living::Player(index) => !self.spawn_protects(index, pos),
+                Living::Mob(slot) => {
+                    !tags::entity_type::DOES_NOT_BREAK_BRITTLE_ICE
+                        .contains(self.entities.mob(slot).type_id.0)
+                        && self
+                            .world
+                            .game_rules()
+                            .get_bool("minecraft:mob_griefing", true)
+                }
             }
-            Living::Mob(slot) => {
-                (!ice
-                    || !tags::entity_type::DOES_NOT_BREAK_BRITTLE_ICE
-                        .contains(self.entities.mob(slot).type_id.0))
-                    && self
-                        .world
-                        .game_rules()
-                        .get_bool("minecraft:mob_griefing", true)
-            }
+        } else {
+            self.rules.is(state, &block::interactions::ORE)
+                && state.get(glowberry_data::property::LIT) == Some(false)
+                && !matches!(entity, Living::Player(index) if self.players[index].sneaking)
         };
         if reacts {
             let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);

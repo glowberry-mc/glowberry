@@ -1047,6 +1047,7 @@ case interact_cake 120 38 -1 2 1808 0 1823 15
 case interact_plants 135 20 -1 3 1808 0 1823 15
 0 1808 -1 0 1823 -1 15 stone
 0 1812 0 4 flower_pot
+0 1812 0 6 potted_fern
 0 1813 0 4 pumpkin
 0 1810 0 4 pumpkin
 0 1814 0 4 pumpkin
@@ -1080,6 +1081,7 @@ case interact_plants 135 20 -1 3 1808 0 1823 15
 16 touch 1820 0 4 iron_hoe
 17 touch 1821 0 4 shears
 18 touch 1822 0 4 shears
+19 touch 1812 0 6 air:slot4
 
 case interact_cook 150 630 -1 2 1808 0 1823 15
 0 1808 -1 0 1823 -1 15 stone
@@ -1143,11 +1145,26 @@ case interact_lights 180 21 -1 3 1808 0 1823 15
 17 1816 0 4 candle_cake[lit=true]
 17 touch 1814 0 4 water
 18 touch 1816 0 4 stick
+19 touch 1813 0 4 random
+20 touch 1813 0 4 mobstep
 
 case interact_sponge 195 6 -1 1 1808 0 1823 15
 0 1808 -1 0 1823 1 15 stone
 0 1809 0 1 1822 0 14 water
 1 1815 0 7 sponge
+
+# A quasi-connected piston should extend only when stone replaces the wet sponge.
+case interact_sponge_bud 35 6 -1 2 1808 0 1823 15
+0 1808 -1 0 1823 -1 15 stone
+0 1809 0 4 stone
+0 1810 0 3 stone
+0 1810 0 5 stone
+0 1810 1 4 stone
+0 1811 0 4 sponge
+0 1812 0 4 piston[facing=east]
+1 1812 2 4 redstone_block
+2 1810 0 4 water
+4 1811 0 4 stone
 
 case interact_cover 215 8 -1 2 1808 0 1823 15
 0 1808 -1 0 1823 -1 15 stone

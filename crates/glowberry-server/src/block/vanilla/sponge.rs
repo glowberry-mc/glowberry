@@ -66,7 +66,8 @@ fn absorb(level: &mut BlockWorld<'_>, pos: BlockPos, _: BlockState) {
         }
     }
     if drained != 0 {
-        level.set_block(pos, block::WET_SPONGE, flags::DEFAULT);
+        // Only the drained blocks notify neighbours.
+        level.set_block(pos, block::WET_SPONGE, flags::SEND);
         level.play_sound(None, pos, "minecraft:block.sponge.absorb", 1.0, 1.0);
     }
 }

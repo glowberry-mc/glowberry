@@ -52,13 +52,20 @@ public final class FluidProbe {
         world.getChunk(0, 0);
         var runTasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
         runTasks.setAccessible(true);
+        // A forced chunk can accept fluid ticks before the server will run them.
+        // Finish loading its entities before stepping the level on its own.
+        var poll = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
+        poll.setAccessible(true);
+        var ticks = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
+        ticks.setAccessible(true);
         long deadline = System.nanoTime() + 60_000_000_000L;
-        // Fluid ticks only need the block-ticking ticket.
-        while (!world.getChunkSource().isPositionTicking(0)) {
+        while (!world.isPositionTickingWithEntitiesLoaded(0)) {
             runTasks.invoke(server);
-            for (int task = 0; task < 64 && world.getChunkSource().pollTask(); task++) {}
+            ticks.setInt(server, ticks.getInt(server) + 1);
+            for (int task = 0; task < 256 && (boolean) poll.invoke(server); task++) {}
+            for (int task = 0; task < 256 && world.getChunkSource().pollTask(); task++) {}
             world.tick(() -> true);
-            if (System.nanoTime() >= deadline) throw new IllegalStateException("Forced chunk did not start ticking blocks");
+            if (System.nanoTime() >= deadline) throw new IllegalStateException("Forced chunk did not become ready");
             Thread.sleep(1);
         }
         String inspect = System.getenv("GLOWBERRY_PROBE_TICK_ORDER");

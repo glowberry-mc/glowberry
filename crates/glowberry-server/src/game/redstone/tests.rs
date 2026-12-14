@@ -15,8 +15,9 @@ use crate::{
     },
     game::{
         Game,
-        entity_chunks::tests::{TestWorld, load, open_game},
+        entity_chunks::tests::{TestWorld, join_probe, load, open_game},
     },
+    inventory::{HOTBAR, Inventory},
     rng::Rng,
     world::{Traced, chunk::ChunkPos},
 };
@@ -431,6 +432,7 @@ fn stand_trace(out: &mut String, prefix: &str, game: &Game, pos: BlockPos, tick:
 /// Only the block, its timers, and loose items carry over to the next click.
 fn touch(game: &mut Game, pos: BlockPos, action: &str, out: &mut String, prefix: &str) {
     use crate::block::{UseResult, use_item_on};
+    use crate::game::effects::Living;
     use glowberry_data::property::{Direction, WATERLOGGED};
     use glowberry_protocol::packets::block::{BlockHit, Hand};
 
@@ -449,11 +451,21 @@ fn touch(game: &mut Game, pos: BlockPos, action: &str, out: &mut String, prefix:
         "stand" | "stand:sneak" => {
             level.behaviour(state).stood_on.unwrap()(&mut level, pos, state, 0.9375);
         }
-        "step" | "sneak" => {
-            game.step_on_block(
-                [pos.x as f64 + 0.5, pos.y as f64 + 1.0, pos.z as f64 + 0.5],
-                crate::game::effects::Living::Player(0),
-            );
+        "step" | "sneak" | "mobstep" => {
+            let feet = [pos.x as f64 + 0.5, pos.y as f64 + 1.0, pos.z as f64 + 0.5];
+            if action == "mobstep" {
+                use glowberry_anvil::{RuleValue, gamerules::find_rule};
+                let zombie = game
+                    .summon("minecraft:zombie", feet, Default::default())
+                    .unwrap();
+                let rule = find_rule("mob_griefing").unwrap();
+                game.world.set_game_rule(rule, RuleValue::Bool(false));
+                game.step_on_block(feet, Living::Mob(zombie));
+                game.world.set_game_rule(rule, RuleValue::Bool(true));
+                game.entities.remove_where(|_, slot| slot == zombie);
+            } else {
+                game.step_on_block(feet, Living::Player(0));
+            }
             return;
         }
         "random" => (level.behaviour(state).random_tick)(&mut level, pos, state, &mut game.rng),
@@ -481,9 +493,12 @@ fn touch(game: &mut Game, pos: BlockPos, action: &str, out: &mut String, prefix:
         _ => {
             let mut args = action.split(':');
             let item = ItemStack::new(ItemId::from_name(args.next().unwrap()).unwrap(), 1, None);
+            player.inventory = Inventory::new();
+            let slot = if action.ends_with(":slot4") { 4 } else { 0 };
+            player.inventory.select(slot);
             player
                 .inventory
-                .set_slot(crate::inventory::HOTBAR.start, item.clone());
+                .set_slot(HOTBAR.start + player.inventory.selected(), item.clone());
             player.vitals.food = if action.ends_with(":full") { 20 } else { 10 };
             player.vitals.saturation = 0.0;
             let hit = BlockHit {
@@ -512,13 +527,19 @@ fn touch(game: &mut Game, pos: BlockPos, action: &str, out: &mut String, prefix:
             let used = !matches!(result, UseResult::Ignored | UseResult::Refused);
             writeln!(
                 out,
-                "{prefix}u {used} {} {:?} {} {}",
+                "{prefix}u {used} {} {:?} {} {} {}",
                 player.vitals.food,
                 player.vitals.saturation,
                 after.item().name().trim_start_matches("minecraft:"),
                 after
                     .integer_component("minecraft:damage", Some(0))
-                    .unwrap()
+                    .unwrap(),
+                player
+                    .inventory
+                    .slot(HOTBAR.start)
+                    .item()
+                    .name()
+                    .trim_start_matches("minecraft:")
             )
             .unwrap();
             return;
@@ -577,7 +598,7 @@ fn run(layouts: &[Layout<'_>]) -> String {
                     load(&mut game, ChunkPos { x, z });
                 }
             }
-            crate::game::entity_chunks::tests::join_probe(&mut game, [1809.5, 100.0, 1.5]);
+            join_probe(&mut game, [1809.5, 100.0, 1.5]);
             game.set_game_mode(0, glowberry_protocol::packets::play::GameMode::Survival);
         }
         let mut previous = BTreeMap::new();
@@ -797,6 +818,52 @@ fn differences(expected: &str, actual: &str) -> Vec<String> {
         failed.extend(difference);
     }
     failed
+}
+
+fn game_at_spawn() -> (TestWorld, Game, BlockPos) {
+    let dir = TestWorld(std::env::temp_dir().join(format!("glowberry-touch-{}", Uuid::new_v4())));
+    let mut game = open_game(&dir.0);
+    let [x, y, z] = game.world.spawn().pos;
+    let pos = BlockPos::new(x, y - 1, z);
+    load(&mut game, ChunkPos::of_block(pos));
+    join_probe(&mut game, [x as f64 + 0.5, y as f64, z as f64 + 0.5]);
+    game.set_game_mode(0, glowberry_protocol::packets::play::GameMode::Survival);
+    (dir, game, pos)
+}
+
+#[test]
+fn campfire_without_a_saved_block_entity_cooks_on_first_use() {
+    let (_dir, mut game, pos) = game_at_spawn();
+    game.world.set_block(pos, glowberry_data::block::CAMPFIRE);
+    assert!(game.world.block_entity(pos).is_none());
+    touch(&mut game, pos, "beef", &mut String::new(), "");
+    assert!(game.players[0].inventory.main_hand().is_empty());
+    for _ in 0..600 {
+        game.tick_block_entities();
+    }
+    assert_eq!(game.entities.len(), 1);
+    let drop = game.entities.item(game.entities.at(0));
+    assert_eq!(drop.stack.item().name(), "minecraft:cooked_beef");
+}
+
+#[test]
+fn a_player_at_protected_spawn_lights_ore_but_cannot_crack_ice() {
+    let (_dir, mut game, pos) = game_at_spawn();
+    game.shared
+        .admin
+        .write()
+        .unwrap()
+        .op(Uuid::new_v4(), "operator".into());
+    assert!(game.spawn_protects(0, pos));
+    game.players[0].on_ground = true;
+    game.world
+        .set_block(pos, glowberry_data::block::REDSTONE_ORE);
+    game.tick_player_footing(0);
+    assert_eq!(game.world.block(pos), state("redstone_ore[lit=true]"));
+    game.world
+        .set_block(pos, glowberry_data::block::BRITTLE_ICE);
+    game.tick_player_footing(0);
+    assert_eq!(game.world.block(pos), glowberry_data::block::BRITTLE_ICE);
 }
 
 #[test]

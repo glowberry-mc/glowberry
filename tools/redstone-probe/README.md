@@ -30,16 +30,19 @@ repository.
 ## Block interactions
 
 The `interact_` layouts use a survival player. Each `touch x y z item`
-starts with a fresh stack, ten food points and no saturation. Use `air`
-for an empty hand. Suffixes select the hit face (`:down` or `:east`),
-a low click (`:low`), full hunger (`:full`) or secondary use (`:sneak`).
-Other actions are `step`, `sneak` (a crouching step), `stand` on a dripleaf, `attack`, `random`,
+starts with a fresh inventory, ten food points and no saturation. Use `air`
+for an empty hand. Add `:slot4` to click from hotbar slot four with slot
+zero free. Other suffixes select the hit face (`:down` or `:east`), a low
+click (`:low`), full hunger (`:full`) or secondary use (`:sneak`).
+Other actions are `step`, `sneak` (a crouching step), `mobstep` (a zombie
+with mob griefing off), `stand` on a dripleaf, `attack`, `random`,
 `water`, `splash`, `arrow` and `flame` (a burning arrow).
 
 The replay checks ordered writes, sounds and events together, including
 observer pulses and comparator changes. A `u` row gives the click result,
-food, saturation, held item and tool damage. Each `c` row records the four
-cooking timers, recipe times and occupied slots, including across reloads.
+food, saturation, held item, tool damage and item in slot zero. Each `c`
+row records the four cooking timers, recipe times and occupied slots,
+including across reloads.
 The probe also checks the items sent to the client. Loose items retain
 their counts but random offsets can change their order. The farm probe's
 growth run compares the distribution of berry yields.
