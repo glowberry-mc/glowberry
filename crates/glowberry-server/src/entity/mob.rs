@@ -1235,7 +1235,9 @@ impl Mob {
                 .data()
                 .friction
         });
-        if fluid.is_none() {
+        // Bees clear horizontal drift before steering so the smallest
+        // corrections towards a flower survive until the move.
+        if fluid.is_none() && (!self.ty.hooks.flying || self.type_id.name() != vanilla::bee::NAME) {
             // This also clears the small vertical pull of a nearly level lead.
             for speed in &mut self.vel {
                 if speed.abs() < 0.003 {
@@ -1406,6 +1408,15 @@ impl Mob {
             self.advance_life(rng, &mut result);
         }
         result
+    }
+
+    /// Clear residual drift before adding this tick's steering.
+    pub fn clear_drift(&mut self) {
+        for axis in [0, 2] {
+            if self.vel[axis].abs() < 0.003 {
+                self.vel[axis] = 0.0;
+            }
+        }
     }
 
     /// Returns true on the ticks that deal fire damage.

@@ -121,8 +121,8 @@ pub fn set_flower(mob: &mut Mob, pos: Option<BlockPos>) {
     }
 }
 
-/// During a flower visit, progress counts all ticks and away counts those
-/// outside hovering range. After a sting only the elapsed goal time matters.
+/// During a flower visit, progress includes the approach and hovering only
+/// counts ticks close to the flower. After a sting only progress matters.
 /// Breeding uses the other half of the shared goal memory.
 #[derive(Default)]
 pub struct Flight {
@@ -131,29 +131,34 @@ pub struct Flight {
     pub search_delay: u8,
     pub progress: u16,
     pub excluded: u16,
-    pub away: u8,
+    pub hovering: u16,
 }
 
 impl Flight {
     pub fn of(mob: &Mob) -> Self {
         let [_, lo, hi, crops, search_delay] = mob.state;
-        let [a, b, c, d, away] = mob.goals.0;
+        // Two 12-bit clocks share three bytes. A visit lasts up to 600
+        // ticks and a stung bee survives at most another 1,200.
+        let [a, b, c, d, e] = mob.goals.0;
+        let clocks = u32::from_le_bytes([a, b, c, 0]);
         Self {
             elapsed: u16::from_ne_bytes([lo, hi]),
             crops,
             search_delay,
-            progress: u16::from_ne_bytes([a, b]),
-            excluded: u16::from_ne_bytes([c, d]),
-            away,
+            progress: (clocks & 0xfff) as u16,
+            hovering: (clocks >> 12) as u16,
+            excluded: u16::from_ne_bytes([d, e]),
         }
     }
 
     pub fn store(self, mob: &mut Mob) {
         let [lo, hi] = self.elapsed.to_ne_bytes();
         mob.state = [mob.state[0], lo, hi, self.crops, self.search_delay];
-        let [a, b] = self.progress.to_ne_bytes();
-        let [c, d] = self.excluded.to_ne_bytes();
-        mob.goals.0 = [a, b, c, d, self.away];
+        debug_assert!(self.progress < 4096 && self.hovering < 4096);
+        let clocks = u32::from(self.progress) | (u32::from(self.hovering) << 12);
+        let [a, b, c, _] = clocks.to_le_bytes();
+        let [d, e] = self.excluded.to_ne_bytes();
+        mob.goals.0 = [a, b, c, d, e];
     }
 }
 

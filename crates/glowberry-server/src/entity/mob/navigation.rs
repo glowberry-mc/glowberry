@@ -62,7 +62,7 @@ pub trait Navigation: Sync {
     fn step_height(&self) -> f64;
 }
 
-pub type Edges = SmallVec<[(BlockPos, f32); 18]>;
+pub type Edges = SmallVec<[(BlockPos, f32); 26]>;
 pub type Destinations = SmallVec<[BlockPos; 10]>;
 
 /// The terrain view lasts for one search or route check.
@@ -206,7 +206,12 @@ impl SearchScratch {
         let Some(target) = evaluator.project(&mut view, place) else {
             return false;
         };
-        let (end, _) = self.search(terrain, mob, start, &[target], 48.0, Some(1));
+        let range = if mob.ty.hooks.flying {
+            mob.follow_range().max(16.0) as f32
+        } else {
+            48.0
+        };
+        let (end, _) = self.search(terrain, mob, start, &[target], range, Some(1));
         end.is_some_and(|end| manhattan(self.nodes[end].pos, target) <= 1)
     }
 
@@ -402,6 +407,10 @@ impl SearchScratch {
 }
 
 impl Mob {
+    pub fn has_path(&self) -> bool {
+        self.path.is_some()
+    }
+
     pub fn partial_path_to(&self, target: BlockPos) -> bool {
         self.path.as_ref().is_some_and(|path| {
             path.target == target && path.nodes.last().is_some_and(|&end| end != target.packed())
@@ -490,7 +499,7 @@ impl Mob {
                 {
                     new_path.carry_progress(old);
                 }
-                if self.path.is_some()
+                if self.has_path()
                     && let Some((pending_target, pending_goal)) = pending
                 {
                     self.queue_replan(pending_target, pending_goal);
@@ -835,19 +844,31 @@ impl Path {
         let mut node = BlockPos::from_packed(*self.nodes.get(usize::from(self.cursor))?);
         let mut point = evaluator.waypoint(terrain, mob, node);
         let width = mob.dimensions()[0];
-        // A flying mob has to clear the frame before turning out of a gap.
-        let tolerance = if mob.ty.hooks.flying {
-            0.2
-        } else if width > 0.75 {
+        let tolerance = if width > 0.75 {
             width / 2.0
         } else {
             0.75 - width / 2.0
         };
-        let vertical = if mob.ty.hooks.flying { tolerance } else { 0.5 };
+        let vertical = if mob.ty.hooks.flying { 1.0 } else { 0.5 };
         let reached = (mob.pos[0] - point[0]).abs() < tolerance
             && (mob.pos[2] - point[2]).abs() < tolerance
             && (mob.pos[1] - point[1]).abs() < vertical;
-        if reached {
+        // A wandering bee can aim ahead along a leg. A turn back or across an
+        // opening needs the current waypoint first.
+        let ahead = mob.ty.hooks.flying
+            && self.goal == Intent::Stroll
+            && distance_squared(mob.pos, point) < 4.0
+            && self
+                .nodes
+                .get(usize::from(self.cursor) + 1)
+                .is_some_and(|&next| {
+                    let next = evaluator.waypoint(terrain, mob, BlockPos::from_packed(next));
+                    (0..3)
+                        .map(|i| (point[i] - mob.pos[i]) * (next[i] - point[i]))
+                        .sum::<f64>()
+                        > 0.0
+                });
+        if reached || ahead {
             self.cursor += 1;
             self.node_timeout = 0;
             node = BlockPos::from_packed(*self.nodes.get(usize::from(self.cursor))?);
