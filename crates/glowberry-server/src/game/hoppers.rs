@@ -113,7 +113,7 @@ impl Game {
         last_tick: u16,
     ) -> bool {
         let Some(target) = Container::at(&self.world, &self.rules, relative(pos, facing)) else {
-            return self.push_to_cart(hopper, relative(pos, facing));
+            return self.push_to_vehicle(hopper, relative(pos, facing));
         };
         let face = facing.opposite();
         target.unpack(&mut self.world);
@@ -162,10 +162,10 @@ impl Game {
                 return success;
             }
             source.unpack(&mut self.world);
-            return super::carts::storage::pull_one(&mut self.world, source, insert);
+            return super::vehicle_storage::pull_one(&mut self.world, source, insert);
         }
-        if let Some(cart) = self.container_cart(above) {
-            return self.pull_from_cart(cart, |game, one| {
+        if let Some(vehicle) = self.container_vehicle(above) {
+            return self.pull_from_vehicle(vehicle, |game, one| {
                 hopper.insert(&mut game.world, Direction::Up, one, None) == 1
             });
         }

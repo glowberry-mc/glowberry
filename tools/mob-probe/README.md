@@ -672,3 +672,19 @@ GLOWBERRY_BEE_TRACE="$work/flight/mobs.txt" \
   GLOWBERRY_BEE_SPAWNS="$work/spawns.txt" \
   cargo test -p glowberry-server --lib mobs::bees -- --nocapture
 ```
+
+## Boats and rafts
+
+```sh
+work="$(mktemp -d)"
+tools/mob-probe/run.sh "$work" boats
+GLOWBERRY_BOAT_SEATS="$work/mobs.txt" cargo test -p glowberry-server --lib boat_seats_match_vanilla
+```
+
+A survival player interacts with each hull. A mob boards by touching it
+on the boat's tick. The probe records the passengers in seat order and
+measures their positions relative to the hull at three headings. It tries
+both orders for a pig and a player, two animals together, a spider, a bee
+and a zombie. A player boarding after a pig takes the front seat. A boat
+already driven by a player does not pick up the pig. Both chest variants
+have one seat.

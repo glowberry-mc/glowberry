@@ -113,7 +113,8 @@ impl Game {
             self.rules.item(held.item()),
             block::ItemPlacement::OnWater(_)
         );
-        if bucket.is_none() && !surface_plant && !bottle {
+        let boat = crate::entity::boat::Kind::parse(held.item().name());
+        if bucket.is_none() && !surface_plant && !bottle && boat.is_none() {
             return;
         }
         if !(player.game_mode.may_build() || (bottle && player.game_mode == GameMode::Adventure))
@@ -129,6 +130,14 @@ impl Game {
         player.pitch = packet.pitch.clamp(-90.0, 90.0);
         let actor = player.actor();
         let ray = ray::Ray::from_actor(&actor);
+        if let Some(kind) = boat {
+            if let Some((block, at)) = ray.boat_target(&self.world)
+                && !self.spawn_protects(index, block)
+            {
+                self.place_boat(index, hand, kind, at);
+            }
+            return;
+        }
         let Some((hit, face)) = ray.target(
             &self.world,
             bottle || surface_plant || bucket == Some(Bucket::Empty),

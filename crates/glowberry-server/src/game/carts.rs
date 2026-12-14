@@ -1,9 +1,8 @@
 //! Cart actions run on the cart's turn in the entity list. A block hopper
 //! below it gets its normal turn later in the block entity phase.
 use super::{
-    Game, Player,
+    Game,
     explosion::{Explosion, Interaction, Source},
-    mobs::distance_to_box,
     redstone::Present,
 };
 use crate::{
@@ -12,14 +11,12 @@ use crate::{
         CARTS, Slot,
         cart::{Cart, Kind},
         intersects,
-        item::BLOCK_DROP_DELAY,
         mob::block_at,
     },
-    inventory,
     world::chunk::ChunkPos,
 };
 use bytes::Bytes;
-use glowberry_data::{Aabb, EntityTypeId, ItemId, SoundEventId, block, property::POWERED, tags};
+use glowberry_data::{Aabb, EntityTypeId, SoundEventId, block, property::POWERED, tags};
 use glowberry_protocol::{
     encode,
     item::ItemStack,
@@ -31,7 +28,6 @@ use glowberry_protocol::{
 use smallvec::SmallVec;
 use uuid::Uuid;
 
-pub(super) mod storage;
 #[cfg(test)]
 mod tests;
 mod tracking;
@@ -93,24 +89,6 @@ impl Game {
         self.entities.add_cart(cart);
     }
 
-    pub(super) fn reachable_cart(&self, index: usize, id: i32) -> Option<Slot> {
-        let player = &self.players[index];
-        let slot = self.entities.by_id(id)?;
-        if slot.pool() != CARTS
-            || self.entities.removed(slot)
-            || !player.tracking.contains(&id)
-            || player.vitals.is_dead()
-            || player.game_mode == GameMode::Spectator
-        {
-            return None;
-        }
-        (distance_to_box(
-            player.actor().eye_position(),
-            self.entities.cart(slot).bounds(),
-        ) < 36.)
-            .then_some(slot)
-    }
-
     pub(super) fn interact_cart(&mut self, index: usize, slot: Slot, hand: Hand) {
         let cart = self.entities.cart(slot);
         let id = cart.id;
@@ -129,7 +107,7 @@ impl Game {
                 player.known_movement = [0.; 3];
                 player.vitals.fall_distance = 0.;
             }
-            Kind::Chest | Kind::Hopper => self.open_cart(index, slot),
+            Kind::Chest | Kind::Hopper => self.open_vehicle(index, slot),
             Kind::Furnace => {
                 let held = if hand == Hand::Main {
                     player.inventory.main_hand()
@@ -150,17 +128,6 @@ impl Game {
                 }
             }
             _ => {}
-        }
-    }
-
-    fn eject_cart(&mut self, id: i32) {
-        let riders: SmallVec<[_; 1]> = self.entities.links.riders(id).collect();
-        for rider in riders {
-            if let Some(index) = self.players.iter().position(|p| p.entity_id == rider) {
-                self.dismount(index);
-            } else {
-                self.unseat(rider);
-            }
         }
     }
 
@@ -188,42 +155,7 @@ impl Game {
             }
             return;
         }
-        self.destroy_cart(slot, !creative);
-    }
-
-    /// Creative breaks and /kill release the inventory without the cart item.
-    pub(super) fn destroy_cart(&mut self, slot: Slot, drop_cart: bool) {
-        let cart = self.entities.cart_mut(slot);
-        let (id, pos, kind) = (cart.id, cart.pos, cart.kind);
-        cart.removed = true;
-        self.eject_cart(id);
-        if !self
-            .world
-            .game_rules()
-            .get_bool("minecraft:entity_drops", true)
-        {
-            return;
-        }
-        self.unpack_cart(slot, 0.);
-        if let Some(items) = self.entities.cart_mut(slot).items.take() {
-            for mut stack in items.into_vec().into_iter().filter(|s| !s.is_empty()) {
-                // Pieces of one slot share an origin but scatter independently.
-                let offset = pos.map(|v| v + self.rng.next_f64() * 0.75);
-                let origin = [offset[0] - 0.375, offset[1], offset[2] - 0.375];
-                while !stack.is_empty() {
-                    let part = inventory::take(&mut stack, self.rng.between(10, 30) as i32);
-                    let velocity = [0., 0.2, 0.]
-                        .map(|v| v + 0.11485 * (self.rng.next_f64() - self.rng.next_f64()));
-                    self.spawn_item(origin, velocity, part, BLOCK_DROP_DELAY, None);
-                }
-            }
-        }
-        if drop_cart {
-            let item = ItemId::from_name(kind.name())
-                .or_else(|| ItemId::from_name("minecraft:minecart"))
-                .unwrap();
-            self.mob_drop(pos, ItemStack::new(item, 1, None));
-        }
+        self.destroy_vehicle(slot, !creative);
     }
 
     fn prime_cart(&mut self, slot: Slot, fuse: i32) {
@@ -360,7 +292,7 @@ impl Game {
         self.entities.refile(slot, before);
         let powered = path.activator == Some(true);
         if kind == Kind::Rideable && powered {
-            self.eject_cart(id);
+            self.eject_vehicle(id);
             let cart = self.entities.cart_mut(slot);
             if cart.hurt_ticks == 0 {
                 cart.hurt_ticks = 10;
@@ -384,7 +316,7 @@ impl Game {
             }
         }
         if !detectors.is_empty() {
-            self.unpack_cart(slot, 0.);
+            self.unpack_vehicle(slot, 0.);
             let view = Present {
                 entities: &self.entities,
                 players: &self.players,
@@ -566,14 +498,13 @@ impl Game {
             {
                 continue;
             }
-            let [dx, dz] = [0, 2].map(|i| player.position[i] - pos[i]);
-            let distance = dx.abs().max(dz.abs()).sqrt();
-            if distance >= 0.1 && self.entities.cart(slot).velocity != [0.; 3] {
-                let scale = f64::from(0.05_f32) / (distance * distance.max(1.));
+            if self.entities.cart(slot).velocity != [0.; 3]
+                && let Some([x, z]) = super::riding::contact_push(pos, player.position)
+            {
                 let cart = self.entities.cart_mut(slot);
                 cart.sync.impulse = true;
-                cart.velocity[0] -= dx * scale;
-                cart.velocity[2] -= dz * scale;
+                cart.velocity[0] -= x;
+                cart.velocity[2] -= z;
             }
         }
     }

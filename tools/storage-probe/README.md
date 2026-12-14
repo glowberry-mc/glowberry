@@ -26,3 +26,17 @@ The probe saves the last player ender slot and a named, locked blue shulker
 with diamonds in slot 3. It records the dropped stack as both NBT and wire
 bytes. The [redstone probe](../redstone-probe/README.md#containers) checks
 lid movement, viewer counts, pistons and transfers separately.
+
+## Chest boats and rafts
+
+```sh
+work="$(mktemp -d)"
+tools/run-java.sh tools/storage-probe/StorageProbe.java "$work" boats
+GLOWBERRY_BOAT_STORAGE="$work/vanilla.tsv" cargo test -p glowberry-server --lib chest_boat_hopper_matches_vanilla
+```
+
+A sneaking player opens an oak chest boat and a bamboo chest raft. The
+replay checks the screen id, menu type, title and 27 slots. It follows
+three diamonds from the last slot into a hopper below for 18 ticks. The
+hopper takes one on ticks 1, 9 and 17. A powered detector rail gives a
+comparator signal of zero with a loaded chest boat or raft above it.

@@ -5,9 +5,63 @@ use super::{
     mob::Mob,
     saved::{EntityTree, StoredEntity, read_uuid, uuid_words},
 };
+use crate::block_entity::StorageKind;
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 use std::{collections::BTreeMap, sync::Arc};
+
+/// Container vehicles keep unrolled loot in their saved fields and allocate
+/// the slots only on the first write.
+#[derive(Clone)]
+pub struct Cargo {
+    pub kind: Option<StorageKind>,
+    pub saved: super::saved::SavedFields,
+    pub items: Option<Box<[ItemStack]>>,
+}
+
+impl Cargo {
+    pub fn new(kind: Option<StorageKind>) -> Self {
+        Self {
+            kind,
+            saved: Default::default(),
+            items: None,
+        }
+    }
+
+    pub fn data(&self) -> Option<&Compound> {
+        self.saved.extra.as_deref()
+    }
+
+    pub fn data_mut(&mut self) -> &mut Compound {
+        Arc::make_mut(self.saved.extra.get_or_insert_with(Default::default))
+    }
+
+    pub fn slots_mut(&mut self) -> &mut [ItemStack] {
+        let count = self.kind.expect("container vehicle").slots();
+        self.items
+            .get_or_insert_with(|| vec![ItemStack::EMPTY; count].into_boxed_slice())
+    }
+
+    pub fn load(&mut self, nbt: &Compound) {
+        if self.kind.is_some()
+            && !nbt.contains("LootTable")
+            && nbt.list("Items").is_some_and(|items| !items.is_empty())
+        {
+            crate::block_entity::load_items(nbt.get("Items").cloned(), self.slots_mut());
+        }
+    }
+}
+
+#[derive(Default, Clone)]
+pub struct MotionSync {
+    pub base: [f64; 3],
+    pub velocity: [f64; 3],
+    pub rotation: [f32; 2],
+    pub dirty: bool,
+    pub impulse: bool,
+    pub on_ground: bool,
+    pub since_teleport: u16,
+}
 
 #[derive(Default)]
 pub struct Links {
@@ -163,6 +217,15 @@ impl Links {
         self.seats.insert(end, (vehicle, rider));
     }
 
+    pub fn board_player(&mut self, vehicle: i32, rider: i32, first: bool) {
+        if first {
+            self.seats
+                .insert(self.seats_of(vehicle).start, (vehicle, rider));
+        } else {
+            self.board(vehicle, rider);
+        }
+    }
+
     pub fn leave(&mut self, rider: i32) -> Option<i32> {
         let index = self.seats.iter().position(|&(_, id)| id == rider)?;
         Some(self.seats.remove(index).0)
@@ -173,6 +236,7 @@ impl Links {
 /// Keep the kind with the slot so callers cannot index the wrong pool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Vehicle {
+    Boat(Slot),
     Cart(Slot),
     Mob(Slot),
 }
@@ -180,6 +244,7 @@ pub enum Vehicle {
 impl Vehicle {
     pub fn of(slot: Slot) -> Option<Self> {
         match slot.pool() {
+            super::BOATS => Some(Self::Boat(slot)),
             super::CARTS => Some(Self::Cart(slot)),
             _ if slot.is_mob() => Some(Self::Mob(slot)),
             _ => None,
@@ -188,21 +253,22 @@ impl Vehicle {
 
     pub fn slot(self) -> Slot {
         match self {
-            Self::Cart(slot) | Self::Mob(slot) => slot,
+            Self::Boat(slot) | Self::Cart(slot) | Self::Mob(slot) => slot,
         }
     }
 
     pub fn alive(self, entities: &Entities) -> bool {
         match self {
-            Self::Cart(slot) => !entities.removed(slot),
+            Self::Boat(slot) | Self::Cart(slot) => !entities.removed(slot),
             Self::Mob(slot) => entities.mob(slot).health > 0. && !entities.removed(slot),
         }
     }
 
-    pub fn seat(self, entities: &Entities, rider: Option<Slot>) -> [f64; 3] {
+    pub fn seat(self, entities: &Entities, id: i32) -> [f64; 3] {
+        let rider = entities.by_id(id);
         let offset = rider.map_or(0.6, |slot| {
             match Self::of(slot).expect("supported passenger") {
-                Self::Cart(_) => 0.,
+                Self::Cart(_) | Self::Boat(_) => 0.,
                 Self::Mob(slot) => {
                     let mob = entities.mob(slot);
                     (mob.ty.riding.rider_offset)(mob)
@@ -210,6 +276,16 @@ impl Vehicle {
             }
         });
         match self {
+            Self::Boat(slot) => {
+                let boat = entities.boat(slot);
+                let mut seats = entities.links.riders(boat.id);
+                let first = seats.next() == Some(id);
+                let double = seats.next().is_some();
+                let forward = rider
+                    .filter(|s| s.is_mob())
+                    .map_or(0., |s| entities.mob(s).ty.riding.boat_offset);
+                boat.seat(offset, first, double, forward)
+            }
             Self::Cart(slot) => {
                 let [x, y, z] = entities.cart(slot).pos;
                 [x, y + 0.1875 - offset, z]
@@ -220,8 +296,25 @@ impl Vehicle {
 }
 
 impl Entities {
+    pub fn cargo(&self, slot: Slot) -> &Cargo {
+        match slot.pool() {
+            super::CARTS => &self.cart(slot).cargo,
+            super::BOATS => &self.boat(slot).cargo,
+            _ => unreachable!("vehicle pool"),
+        }
+    }
+
+    pub fn cargo_mut(&mut self, slot: Slot) -> &mut Cargo {
+        match slot.pool() {
+            super::CARTS => &mut self.cart_mut(slot).cargo,
+            super::BOATS => &mut self.boat_mut(slot).cargo,
+            _ => unreachable!("vehicle pool"),
+        }
+    }
+
     pub fn parent(&self, slot: Slot) -> Option<i32> {
         let id = match Vehicle::of(slot)? {
+            Vehicle::Boat(slot) => self.boat(slot).vehicle,
             Vehicle::Cart(slot) => self.cart(slot).vehicle,
             Vehicle::Mob(slot) => self.mob(slot).vehicle,
         };
@@ -230,6 +323,7 @@ impl Entities {
 
     pub fn set_parent(&mut self, slot: Slot, id: i32) {
         match Vehicle::of(slot).expect("supported passenger") {
+            Vehicle::Boat(slot) => self.boat_mut(slot).vehicle = id,
             Vehicle::Cart(slot) => self.cart_mut(slot).vehicle = id,
             Vehicle::Mob(slot) => self.mob_mut(slot).vehicle = id,
         }
@@ -243,9 +337,14 @@ impl Entities {
     }
 
     pub fn position_rider(&mut self, vehicle: Vehicle, rider: Slot, initial: bool) {
-        let pos = vehicle.seat(self, Some(rider));
-        let before = self.identity(rider).2;
+        let (id, _, before) = self.identity(rider);
+        let pos = vehicle.seat(self, id);
         match Vehicle::of(rider).expect("supported passenger") {
+            Vehicle::Boat(slot) => {
+                let boat = self.boat_mut(slot);
+                boat.pos = pos;
+                boat.velocity = [0.; 3];
+            }
             Vehicle::Cart(slot) => {
                 let cart = self.cart_mut(slot);
                 cart.pos = pos;
@@ -373,6 +472,7 @@ pub struct Riding {
     pub height: fn(&Mob) -> f64,
     pub back: f64,
     pub rider_offset: fn(&Mob) -> f64,
+    pub boat_offset: f64,
     pub leash: Option<Leash>,
     pub saddle: Option<Saddle>,
     pub jockey: Option<Jockey>,
@@ -385,6 +485,7 @@ impl Riding {
         height: |mob| mob.dimensions()[1],
         back: 0.,
         rider_offset: |_| 0.,
+        boat_offset: 0.,
         leash: None,
         saddle: None,
         jockey: None,
@@ -392,6 +493,7 @@ impl Riding {
         despawn_when_far: None,
     };
     pub const ANIMAL: Self = Self {
+        boat_offset: 0.2,
         leash: Some(Leash {
             elastic: 6.,
             snap: 12.,

@@ -541,6 +541,10 @@ pub fn collide_with_support<const LAVA: bool, const POWDER: bool>(
             }
         }
     }
+    clip_move(&boxes, bbox, delta)
+}
+
+pub(crate) fn clip_move(boxes: &[Aabb], bbox: &Aabb, delta: [f64; 3]) -> Moved {
     // Y first, then whichever horizontal axis moves further, X on a tie.
     let order = if delta[0].abs() < delta[2].abs() {
         [1, 2, 0]
@@ -553,7 +557,7 @@ pub fn collide_with_support<const LAVA: bool, const POWDER: bool>(
         if delta[axis] == 0.0 {
             continue;
         }
-        let allowed = clip(&boxes, &moving, axis, delta[axis]);
+        let allowed = clip(boxes, &moving, axis, delta[axis]);
         moving = shifted(&moving, axis, allowed);
         done[axis] = allowed;
     }

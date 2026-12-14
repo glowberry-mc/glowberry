@@ -443,8 +443,13 @@ impl super::Game {
                         if cart.kind == crate::entity::cart::Kind::Hopper {
                             write!(line, " enabled={}", cart.enabled).unwrap();
                         }
-                        for (i, stack) in
-                            cart.items.as_deref().unwrap_or_default().iter().enumerate()
+                        for (i, stack) in cart
+                            .cargo
+                            .items
+                            .as_deref()
+                            .unwrap_or_default()
+                            .iter()
+                            .enumerate()
                         {
                             if !stack.is_empty() {
                                 write!(line, " {i}:{}x{}", stack.item().name(), stack.count())
