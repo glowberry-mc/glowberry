@@ -3,6 +3,24 @@ use crate::{BLOCKS, BlockInfo, BlockState, StaticRegistry};
 include!(concat!(env!("OUT_DIR"), "/block_data.rs"));
 
 impl BlockState {
+    /// Index within a copper family. The four bare stages come first,
+    /// followed by the four waxed ones in the same order.
+    pub fn copper_finish(self) -> Option<u8> {
+        let id = crate::COPPER_FINISH[self.block().0 as usize];
+        (id != u8::MAX).then_some(id % 8)
+    }
+
+    pub fn with_copper_finish(self, finish: u8) -> Option<Self> {
+        let id = crate::COPPER_FINISH[self.block().0 as usize];
+        if id == u8::MAX {
+            return None;
+        }
+        let family = crate::COPPER_BLOCKS.get(usize::from(id / 8))?;
+        let block = BlockId(*family.get(usize::from(finish))?);
+        let offset = self.0 - self.block().info().first_state;
+        Some(Self(block.info().first_state + offset))
+    }
+
     pub fn from_id(id: u16) -> Option<Self> {
         (usize::from(id) < STATES.len()).then_some(Self(id))
     }

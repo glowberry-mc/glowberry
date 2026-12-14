@@ -413,7 +413,7 @@ impl Memories {
     }
 }
 
-fn read_place(tag: &Tag) -> Option<Place> {
+pub(super) fn read_place(tag: &Tag) -> Option<Place> {
     let place = tag.as_compound()?;
     let dimension = place.str("dimension")?;
     let dimension = DIMENSIONS.iter().position(|name| *name == dimension)? as u8;
@@ -424,7 +424,7 @@ fn read_place(tag: &Tag) -> Option<Place> {
     })
 }
 
-fn write_place(place: Place) -> Compound {
+pub(super) fn write_place(place: Place) -> Compound {
     Compound::new()
         .with("dimension", DIMENSIONS[usize::from(place.dimension)])
         .with(

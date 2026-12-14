@@ -206,13 +206,13 @@ impl Game {
                 let [x, y, z] = bolt.position;
                 let base = block_at([x, y - 1.0e-6, z]);
                 let state = self.world.block(base);
+                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
                 if tags::block::LIGHTNING_RODS.contains(state.block().0) {
-                    let mut level =
-                        BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
                     strike_rod(&mut level, base, state);
-                    let effects = level.effects;
-                    self.apply_effects(effects);
                 }
+                crate::block::copper::strike(&mut level, base);
+                let effects = level.effects;
+                self.apply_effects(effects);
             }
             bolt.wait -= 1;
             if bolt.wait < 0 {

@@ -5,6 +5,7 @@ use crate::{
     game::entity_chunks::tests::{TestWorld, join_probe, load, open_game},
     inventory::HOTBAR,
     rng::Rng,
+    world::chunk::ChunkPos,
 };
 use glowberry_data::{ItemId, block as blocks, property::HONEY_LEVEL};
 use glowberry_nbt::{Compound, Tag};

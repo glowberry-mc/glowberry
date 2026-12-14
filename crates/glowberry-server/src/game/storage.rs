@@ -42,6 +42,13 @@ impl Game {
             return;
         }
         let Some(stack) = stack else { return };
+        if tags::block::COPPER_GOLEM_STATUES.contains(block.0)
+            && let Some(Some(glowberry_protocol::item::Component::Text(name))) =
+                crate::enchantments::component(stack, "minecraft:custom_name")
+        {
+            self.name_statue(pos, name.clone());
+            return;
+        }
         if tags::block::BEEHIVES.contains(block.0) {
             if let Some(bees) = stack
                 .to_nbt(|_| {})

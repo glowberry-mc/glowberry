@@ -1583,7 +1583,7 @@ impl World {
     /// or the position is outside the world.
     ///
     /// Every block change in the world goes through here. A block entity
-    /// only outlives a change of state within the same block: anything else
+    /// survives property and copper finish changes. Anything else
     /// removes it, contents and all. Callers that should drop the contents,
     /// as a player breaking a chest does, take the block entity first.
     pub(crate) fn set_block_with_drops(
@@ -1645,7 +1645,13 @@ impl World {
             }
         }
         if old.block() != state.block() {
-            if let Some(local) = crate::block_entity::LocalPos::from_block(pos) {
+            let keeps_data = |tag: glowberry_data::TagKey| {
+                tag.contains(old.block().0) && tag.contains(state.block().0)
+            };
+            let finish_change = old.block().data().block_entity_type().is_some()
+                && (keeps_data(glowberry_data::tags::block::COPPER_CHESTS)
+                    || keeps_data(glowberry_data::tags::block::COPPER_GOLEM_STATUES));
+            if !finish_change && let Some(local) = crate::block_entity::LocalPos::from_block(pos) {
                 let removed = chunk.remove_block_entity(local);
                 if let Some(kind) = state.block().data().block_entity_type() {
                     match kind.name() {

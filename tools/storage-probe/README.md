@@ -9,6 +9,11 @@ tools/run-java.sh tools/storage-probe/StorageProbe.java "$work"
 GLOWBERRY_STORAGE_PROBE="$work/vanilla.tsv" cargo test -p glowberry-server storage_matches_vanilla
 ```
 
+For each copper pairing the player places the second chest by hand. The
+recording includes both resulting states and the menu opened from the first
+half. Plain and trapped chests stay separate. Two copper chests take the
+younger stage and keep wax only if both started waxed.
+
 A survival player in the vanilla game test world opens an ender chest and
 tries named containers with an empty hand and then two sticks. The replay
 compares screen ids, menu types and titles, the locked overlay and the

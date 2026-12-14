@@ -242,7 +242,7 @@ jobs:
         shard:
           - villager-breed end gravity craft special-crafting timber slime fire storm
           - fortress skeleton end-eye villager village breed path throw fish brew combat
-          - spawning piglin hopper storage zombie creeper mob bucket sleep bees
+          - spawning piglin hopper storage copper zombie creeper mob bucket sleep bees
           - enderman nether survival walk-seed-42 plants strider ride minecart boat recipe workstations signs interact
           - smelt spider redstone walk-flat ghast cauldron farm growth trees spread natural
     steps:

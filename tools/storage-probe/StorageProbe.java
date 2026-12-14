@@ -227,6 +227,27 @@ public final class StorageProbe {
                 if (player.containerMenu != player.inventoryMenu) player.closeContainer();
             }
         }
+        var floor = pos.east().below();
+        world.setBlockAndUpdate(floor, Blocks.STONE.defaultBlockState());
+        var place = new BlockHitResult(Vec3.atCenterOf(floor), Direction.UP, floor, false);
+        player.setYRot(0);
+        for (String first : List.of("copper_chest", "weathered_copper_chest", "waxed_exposed_copper_chest")) {
+            for (String other : List.of("chest", "trapped_chest", "copper_chest", "weathered_copper_chest",
+                    "waxed_exposed_copper_chest", "waxed_oxidized_copper_chest")) {
+                world.setBlockAndUpdate(pos.above(), Blocks.AIR.defaultBlockState());
+                world.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+                world.setBlockAndUpdate(pos.east(), Blocks.AIR.defaultBlockState());
+                commands.performPrefixedCommand(source, "setblock 0 140 0 " + first + "[facing=north]");
+                var ops = world.registryAccess().createSerializationContext(NbtOps.INSTANCE);
+                var stack = ItemStack.CODEC.parse(ops, net.minecraft.nbt.TagParser.parseCompoundFully("{id:'" + other + "'}")).getOrThrow();
+                player.setItemInHand(InteractionHand.MAIN_HAND, stack);
+                player.gameMode.useItemOn(player, world, player.getMainHandItem(), InteractionHand.MAIN_HAND, place);
+                out.println("pair\t" + first + "\t" + other + "\t" + net.minecraft.world.level.block.Block.getId(world.getBlockState(pos))
+                    + "\t" + net.minecraft.world.level.block.Block.getId(world.getBlockState(pos.east())));
+                world.getBlockState(pos).useWithoutItem(world, player, hit);
+                player.closeContainer();
+            }
+        }
         key("{items:'#minecraft:planks',components:{'minecraft:custom_name':'Key'},predicates:{'minecraft:custom_data':{key:12}}}",
             "{id:'oak_planks',components:{'minecraft:custom_name':'Key','minecraft:custom_data':{key:12,extra:1}}}");
         key("{items:['diamond_sword','diamond_pickaxe'],predicates:{'minecraft:damage':{damage:1,durability:{min:20}},'minecraft:enchantments':[{enchantments:'silk_touch',levels:1}]}}",

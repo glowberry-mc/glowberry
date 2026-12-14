@@ -6,7 +6,9 @@ mod hive;
 mod tests;
 pub(in crate::game) use hive::hive_data;
 
-use super::{Game, Mob, Pursuit, Slot, StoredEntity, Target, distance_squared, hostile, nether};
+use super::{
+    Game, Mob, Pursuit, Slot, StoredEntity, Target, distance_squared, hostile, nearest, nether,
+};
 use crate::{
     block::{self, BlockWorld},
     entity::{
@@ -17,7 +19,7 @@ use crate::{
         },
     },
     game::{effects::Living, ray::Ray},
-    world::{World, chunk::ChunkPos},
+    world::World,
 };
 use glowberry_anvil::Difficulty;
 use glowberry_data::{
@@ -38,39 +40,6 @@ fn is_hive(state: BlockState) -> bool {
 
 fn flower(state: BlockState) -> bool {
     tags::block::BEE_ATTRACTIVE.contains(state.block().0) && state.get_str("half") != Some("lower")
-}
-
-/// Search only loaded sections whose palettes contain a candidate. No flower
-/// or hive map needs updating when blocks change or chunks leave.
-fn nearest<K: PartialOrd>(
-    world: &World,
-    origin: BlockPos,
-    range: i32,
-    matches: fn(BlockState) -> bool,
-    rank: impl Fn(BlockPos) -> Option<K>,
-) -> Option<BlockPos> {
-    let mut best = None;
-    for x in (origin.x - range) >> 4..=(origin.x + range) >> 4 {
-        for z in (origin.z - range) >> 4..=(origin.z + range) >> 4 {
-            let Some(chunk) = world.loaded(ChunkPos { x, z }) else {
-                continue;
-            };
-            chunk.find_blocks(origin.y - range..=origin.y + range, matches, |dx, y, dz| {
-                let pos = BlockPos::new(x * 16 + dx as i32, y, z * 16 + dz as i32);
-                // A worker can spot a flower five blocks down and five
-                // across. The vertical bounds are already in find_blocks.
-                if (pos.x - origin.x).abs() > range || (pos.z - origin.z).abs() > range {
-                    return;
-                }
-                if let Some(key) = rank(pos)
-                    && best.as_ref().is_none_or(|(other, _)| key < *other)
-                {
-                    best = Some((key, pos));
-                }
-            });
-        }
-    }
-    best.map(|(_, pos)| pos)
 }
 
 fn find_flower(world: &World, here: BlockPos) -> Option<BlockPos> {

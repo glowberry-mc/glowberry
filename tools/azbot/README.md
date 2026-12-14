@@ -29,6 +29,10 @@ the contents on the mined stack and in the replaced box. It deposits diamonds
 in an ender chest in the Overworld and reads them in the Nether, then the
 runner restarts the server and the bot checks them again.
 
+The [copper test](src/copper.rs) checks wax, scraping, axe wear and a double
+copper chest. The bot builds an oxidised golem, keeps it waxed until seven
+diamonds reach a plain chest, then removes the wax and mines its statue.
+
 The [sleep test](src/sleep.rs) checks a daytime refusal, sleeping until
 dawn, dying and respawning beside the bed. In the Nether the bot uses two
 glowstone blocks and checks that an immediate respawn leaves one charge.

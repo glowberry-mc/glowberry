@@ -615,8 +615,17 @@ impl Game {
         let effects = std::mem::take(&mut level.effects);
         drop(level);
         let mut shulker = None;
+        let mut statue_name = None;
         let mut hive_drop = None;
         match (broke, block_entity) {
+            (Some((state, true)), Some(BlockEntityData::Unmodelled(nbt)))
+                if tags::block::COPPER_GOLEM_STATUES.contains(state.block().0) =>
+            {
+                statue_name = nbt
+                    .compound("components")
+                    .and_then(|c| c.get("minecraft:custom_name"))
+                    .cloned();
+            }
             (Some((state, true)), data) if tags::block::BEEHIVES.contains(state.block().0) => {
                 let payload = match data {
                     Some(BlockEntityData::Hive(hive)) => hive.data,
@@ -679,7 +688,13 @@ impl Game {
             for stack in drops {
                 let stack = match &shulker {
                     Some(storage) => storage.pack_shulker(stack),
-                    None => stack,
+                    None => match statue_name.take() {
+                        Some(name) => stack.with_component(
+                            ComponentType::from_name("minecraft:custom_name").unwrap(),
+                            Some(Component::Text(name)),
+                        ),
+                        None => stack,
+                    },
                 };
                 self.spawn_block_drop(pos, stack);
             }
@@ -868,6 +883,7 @@ impl Game {
                     }
                 }
                 block::Effect::Dispense { pos, facing, item } => self.dispense(pos, facing, item),
+                block::Effect::CopperGolem { pos } => self.build_copper_golem(pos),
                 block::Effect::UseRespawnBlock { entity_id, pos } => {
                     if let Some(index) = self.players.iter().position(|p| p.entity_id == entity_id)
                     {

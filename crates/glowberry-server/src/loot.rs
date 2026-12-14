@@ -789,6 +789,9 @@ pub fn mob_experience(mob: &Mob, rng: &mut Rng) -> i32 {
         return 0;
     }
     let Some(hostile) = &mob.ty.hostile else {
+        if let Some(experience) = mob.ty.hooks.experience {
+            return experience(mob);
+        }
         return if mob.age >= 0 {
             1 + rng.below(3) as i32
         } else {
@@ -819,11 +822,12 @@ pub fn mob_equipment_drops(mob: &Mob, bonus: f32, rng: &mut Rng) -> SmallVec<[It
     let mut drops = SmallVec::new();
     let hostile = mob.ty.hostile.is_some();
     let strider = mob.type_id.name() == crate::entity::mob::vanilla::strider::NAME;
-    if !hostile && !strider {
+    let copper = mob.type_id.name() == crate::entity::mob::vanilla::copper::NAME;
+    if !hostile && !strider && !copper {
         return drops;
     }
     for (_, slot, mut stack) in mob.equipped() {
-        if !hostile && slot != "saddle" {
+        if strider && slot != "saddle" {
             continue;
         }
         let chance = mob.equipment_drop_chance(slot);

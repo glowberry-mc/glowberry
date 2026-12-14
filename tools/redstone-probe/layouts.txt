@@ -1352,3 +1352,28 @@ case cart_blast 160 95 -2 2 2400 0 2415 15
 0 2405 0 7 stone
 0 2405 0 3 obsidian
 1 summon tnt_minecart 2405.5 0 5.5
+
+case copper 100 36 -2 2 3008 0 3023 15
+0 3008 -2 0 3023 -1 15 stone
+0 3010 0 3 copper_bulb
+0 3010 0 4 comparator[facing=north]
+0 3010 0 5 redstone_lamp
+0 3014 0 3 waxed_oxidized_copper_bulb
+0 3014 0 4 comparator[facing=north]
+0 3014 0 5 redstone_lamp
+0 3018 0 3 weathered_copper_chest
+0 3019 0 3 waxed_exposed_copper_chest[type=right]
+0 3018 0 4 comparator[facing=north]
+0 3019 0 4 comparator[facing=north]
+0 3019 -1 3 hopper
+0 3020 -1 3 comparator[facing=west]
+0 3018 1 3 hopper
+0 items 3018 1 3 0 iron_ingot 3
+2 3010 0 2 redstone_block
+3 3014 0 2 redstone_block
+5 3010 0 2 air
+6 3014 0 2 air
+10 3010 0 2 redstone_block
+11 3014 0 2 redstone_block
+15 3010 0 2 air
+16 3014 0 2 air
