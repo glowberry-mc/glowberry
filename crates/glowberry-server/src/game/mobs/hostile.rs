@@ -532,7 +532,7 @@ fn targetable_villager(mob: &Mob) -> bool {
 
 /// How far away a mob can pick out `player`: less when they crouch, are
 /// invisible or wear the head that disguises them from it.
-pub(super) fn visible_range(player: &Player, range: f64, disguise: Option<&str>) -> f64 {
+pub(in crate::game) fn visible_range(player: &Player, range: f64, disguise: Option<&str>) -> f64 {
     let mut visible_range = range;
     if player.effects.level("minecraft:invisibility") > 0 {
         let armour = crate::inventory::ARMOUR

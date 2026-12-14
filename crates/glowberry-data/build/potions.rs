@@ -5,6 +5,7 @@ use std::fmt::Write;
 use super::IdMaps;
 
 pub fn generate(out: &mut String, ids: &IdMaps) {
+    modifiers(out, ids);
     let potions = &ids["minecraft:potion"];
     let effects = &ids["minecraft:mob_effect"];
     let mut doses = vec![Vec::new(); potions.len()];
@@ -64,4 +65,37 @@ pub fn generate(out: &mut String, ids: &IdMaps) {
     }
     writeln!(out, "static POTION_OFFSETS: &[u16] = &{offsets:?};").unwrap();
     writeln!(out, "static POTION_EFFECTS: &[(u8, u16, u8)] = &{rows:?};").unwrap();
+}
+
+// The effect registry has no JSON definitions. The effects probe records
+// these templates at level one, including the float to double conversions.
+fn modifiers(out: &mut String, ids: &IdMaps) {
+    let effects = &ids["minecraft:mob_effect"];
+    let attributes = &ids["minecraft:attribute"];
+    writeln!(out, "pub static EFFECT_MODIFIERS: &[EffectModifier] = &[").unwrap();
+    for (effect, attribute, suffix, amount, operation) in [
+        ("speed", "movement_speed", "speed", 0.2_f32, 2),
+        ("slowness", "movement_speed", "slowness", -0.15, 2),
+        ("haste", "attack_speed", "haste", 0.1, 2),
+        ("mining_fatigue", "attack_speed", "mining_fatigue", -0.1, 2),
+        ("strength", "attack_damage", "strength", 3., 0),
+        ("weakness", "attack_damage", "weakness", -4., 0),
+        ("jump_boost", "safe_fall_distance", "jump_boost", 1., 0),
+        (
+            "invisibility",
+            "waypoint_transmit_range",
+            "waypoint_transmit_range_hide",
+            -1.,
+            2,
+        ),
+        ("health_boost", "max_health", "health_boost", 4., 0),
+        ("absorption", "max_absorption", "absorption", 4., 0),
+        ("luck", "luck", "luck", 1., 0),
+        ("unluck", "luck", "unluck", -1., 0),
+    ] {
+        let effect = effects[&format!("minecraft:{effect}")];
+        let attribute = attributes[&format!("minecraft:{attribute}")];
+        writeln!(out, "EffectModifier {{ effect: {effect}, attribute: {attribute}, id: \"minecraft:effect.{suffix}\", amount: {amount:?}, operation: {operation} }},").unwrap();
+    }
+    writeln!(out, "];").unwrap();
 }

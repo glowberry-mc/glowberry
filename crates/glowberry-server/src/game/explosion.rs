@@ -33,6 +33,7 @@ use crate::{
 pub(super) enum Interaction {
     Keep,
     Wind,
+    Charged,
     WindBurst(f32),
     RespawnBlock { water: bool },
     Mob,
@@ -60,7 +61,7 @@ impl Explosion {
     fn is_wind(&self) -> bool {
         matches!(
             self.interaction,
-            Interaction::Wind | Interaction::WindBurst(_)
+            Interaction::Wind | Interaction::Charged | Interaction::WindBurst(_)
         )
     }
 
@@ -133,7 +134,10 @@ impl Game {
         let griefing = rules.get_bool("minecraft:mob_griefing", true);
         let wind = blast.is_wind();
         let decay = match blast.interaction {
-            Interaction::Keep | Interaction::Wind | Interaction::WindBurst(_) => None,
+            Interaction::Keep
+            | Interaction::Wind
+            | Interaction::Charged
+            | Interaction::WindBurst(_) => None,
             Interaction::RespawnBlock { .. } | Interaction::Crystal => {
                 Some(rules.get_bool("minecraft:block_explosion_drop_decay", true))
             }
@@ -513,7 +517,9 @@ impl Game {
             block_count,
             particle_id: Some(particle_id),
             sound: blast.source.is_none_or(|source| !source.silent).then(|| {
-                SoundEventId::from_name(if wind {
+                SoundEventId::from_name(if matches!(blast.interaction, Interaction::Charged) {
+                    "minecraft:entity.breeze.wind_burst"
+                } else if wind {
                     "minecraft:entity.wind_charge.wind_burst"
                 } else {
                     "minecraft:entity.generic.explode"
@@ -600,7 +606,7 @@ fn trace(
                             0.
                         } else if matches!(
                             interaction,
-                            Interaction::Wind | Interaction::WindBurst(_)
+                            Interaction::Wind | Interaction::Charged | Interaction::WindBurst(_)
                         ) {
                             if tags::block::BLOCKS_WIND_CHARGE_EXPLOSIONS.contains(state.block().0)
                             {
@@ -849,6 +855,42 @@ mod tests {
                 });
             assert_eq!(hash, expected);
         }
+    }
+
+    #[test]
+    fn charged_matches_vanilla() {
+        let Ok(path) = std::env::var("GLOWBERRY_CHARGED_TRACE") else {
+            return;
+        };
+        let world = TerrainFixture(&|_| block::AIR);
+        let mut samples = 0;
+        for line in std::fs::read_to_string(path).unwrap().lines() {
+            let row = line.split_whitespace().collect::<Vec<_>>();
+            assert_eq!(row[2], "20");
+            if row[1] == "-1" {
+                assert_eq!(row[3], "0");
+                continue;
+            }
+            assert_eq!(row[3], "1");
+            let blast = Explosion {
+                centre: [8.5, row[4].parse().unwrap(), 8.5],
+                power: row[5].parse().unwrap(),
+                fire: false,
+                interaction: Interaction::Charged,
+                source: None,
+            };
+            let bounds = Aabb {
+                min: [10.2, 100., 8.2],
+                max: [10.8, 101.8, 8.8],
+            };
+            let hit = blast.impact(&world, [10.5, 100., 8.5], f64::from(1.62_f32), bounds, 0.);
+            for (value, component) in hit.impulse.into_iter().zip(&row[6..9]) {
+                let expected: f64 = component.trim_matches(['(', ')', ',']).parse().unwrap();
+                assert!((value - expected).abs() < 1e-6, "{line}: {value}");
+            }
+            samples += 1;
+        }
+        assert_eq!(samples, 8);
     }
 
     #[test]

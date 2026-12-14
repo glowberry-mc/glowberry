@@ -340,7 +340,7 @@ impl Player {
         }
         let mut travel = delta;
         if terrain.block(block_at(self.position)) == blocks::COBWEB {
-            travel = [delta[0] * 0.25, delta[1] * 0.05, delta[2] * 0.25];
+            travel = self.effects.web_motion(delta);
         }
         let mut actual = physics::sweep(terrain, &bounds, travel);
         if (actual.collided[0] || actual.collided[2]) && (self.on_ground || actual.landed(delta[1]))
@@ -566,7 +566,11 @@ impl Game {
             let [vx, _, vz] = &mut p.motion.velocity;
             if *vx != 0. || *vz != 0. {
                 let [x, y, z] = p.position;
-                let drag = if p.on_ground {
+                let drag = if p.effects.level("minecraft:dolphins_grace") > 0
+                    && physics::in_water(&terrain, p.position)
+                {
+                    0.96
+                } else if p.on_ground {
                     0.91 * terrain
                         .block(block_at([x, y - 0.01, z]))
                         .block()

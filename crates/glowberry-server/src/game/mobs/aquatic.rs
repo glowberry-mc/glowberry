@@ -393,8 +393,7 @@ impl Game {
             && mob.state[1] == 0
             && physics::in_water(&self.world, mob.pos)
             && self.rng.below(3) == 0
-            && (mob.health + damage < mob.ty.max_health / 2.0
-                || (self.rng.below(3) as f32) < damage)
+            && (mob.health + damage < mob.max_health() / 2.0 || (self.rng.below(3) as f32) < damage)
         {
             mob.goal_target = 0;
             mob.state[1] = 201;

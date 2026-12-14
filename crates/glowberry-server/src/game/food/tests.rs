@@ -397,7 +397,7 @@ fn hunger_matches_vanilla() {
             "tick" => {
                 let v = &mut game.players[0].vitals;
                 v.tick();
-                if let Some(amount) = v.tick_food(difficulty, regen) {
+                if let Some(amount) = v.tick_food(difficulty, regen, crate::vitals::MAX_HEALTH) {
                     v.hurt(DamageKind::Starve, amount, |hit| hit);
                 }
             }

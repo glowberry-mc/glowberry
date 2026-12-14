@@ -81,6 +81,7 @@ mod consume;
 mod copper;
 mod creeper;
 mod damage;
+mod effects;
 mod enchant;
 mod end;
 mod enderman;
@@ -152,6 +153,7 @@ async fn main() -> AppExit {
             "--special-crafting" => state.special_crafting = true,
             "--maps" => state.maps = true,
             "--brew" => state.brew = true,
+            "--effects" => state.effects = true,
             "--smelt" => state.smelt = true,
             "--advancements" => state.advancements = Some(false),
             "--advancements-restart" => state.advancements = Some(true),
@@ -255,6 +257,7 @@ pub struct State {
     maps: bool,
     map_wire: maps::Wire,
     brew: bool,
+    effects: bool,
     drank: Arc<AtomicBool>,
     smelt: bool,
     hopper: bool,
@@ -402,6 +405,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if let Some(role) = state.fish {
         return fish::handle(bot, event, role).await;
+    }
+    if state.effects {
+        return effects::handle(bot, event).await;
     }
     if state.brew {
         return brew::handle(bot, event, state.drank).await;

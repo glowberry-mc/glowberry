@@ -61,3 +61,15 @@ GLOWBERRY_THROW_TRACE="$work" cargo test -p glowberry-server wind_motion_and_lan
 The replay checks the block count with the probe's seed and compares the
 outgoing packets on the live impact path. The [redstone layouts](../redstone-probe/README.md#wind-charges)
 check individual block interactions.
+
+## Wind Charged
+
+Run `tools/run-java.sh tools/explosion-probe/ExplosionProbe.java "$ref" charged`
+in the repository root with a fresh absolute directory in `ref`. Set
+`GLOWBERRY_CHARGED_TRACE="$ref/charged.txt"` for
+`cargo test -p glowberry-server --lib charged_matches_vanilla`.
+The first pig is a control. Eight seeded kills record the delay, centre,
+radius, impulse at a player two blocks away, particle and sound. The replay
+uses each recorded radius to separate exposure and knockback from the
+choice of random source. The [mob probe](../mob-probe/README.md#status-effects)
+covers the other reactions.

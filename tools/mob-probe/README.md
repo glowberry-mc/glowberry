@@ -897,3 +897,29 @@ samples of 4096 spawns per type and difficulty.
 tools/mob-probe/run.sh "$ref/groups" variant-groups
 GLOWBERRY_VARIANT_GROUPS="$ref/groups/mobs.txt" cargo test -p glowberry-server --lib -- zombie_variants variant_spawns
 ```
+
+## Status effects
+
+Run from the repository root with a fresh directory outside the checkout.
+Use the level fixture for targeting. The GameTest player can receive an
+Invisibility packet while still visible to the zombie.
+
+```sh
+tools/mob-probe/run.sh "$ref/mobs" effects
+tools/run-java.sh tools/explosion-probe/ExplosionProbe.java "$ref/burst" charged
+GLOWBERRY_EFFECT_TRACE="$ref/mobs/mobs.txt" \
+GLOWBERRY_CHARGED_TRACE="$ref/burst/charged.txt" \
+  cargo test -p glowberry-server --lib -- game::effects charged_matches_vanilla
+```
+
+The recording applies and clears every registered effect on a survival
+player and a pig. It captures level one modifier templates, level two
+health, absorption and speed, air at eye depth, mining speed, luck and
+zombie targeting at five distances. Health Boost is refreshed, covered
+by two shorter doses, saved and loaded. The replay rejoins with the
+saved player, checks the effect packets as each dose expires and drinks
+milk. The final plots check immunity, damage and the tick when the
+body disappears. Infested uses a distribution across 128 seeds because
+Glowberry and vanilla use different random streams. Web positions can
+also vary. The [explosion probe](../explosion-probe/README.md#wind-charged)
+records the impulses separately.

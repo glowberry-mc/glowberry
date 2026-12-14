@@ -416,6 +416,10 @@ impl Game {
             )
         };
         let mut result = mob.tick_motion(&self.world, target.as_ref(), step, drive, &mut self.rng);
+        if mob.health <= 0.0 && mob.death_ticks == 20 {
+            self.release_effects(super::effects::Living::Mob(slot));
+        }
+        let mob = self.entities.mob(slot);
         if let Some(AttackGoal::Hop(hop)) = mob.ty.hooks.attack {
             self.cube_landing(slot, hop);
         }
@@ -760,6 +764,7 @@ impl Game {
                 }),
             );
         }
+        self.infested_hit(super::effects::Living::Mob(slot));
         let protected = hurt.killed && self.protect_death(super::effects::Living::Mob(slot), kind);
         hurt.killed &= !protected;
         if hurt.animate && !protected {
@@ -1176,7 +1181,10 @@ pub(super) fn pairing(mob: &Mob) -> SmallVec<[Bytes; 3]> {
         data: 0,
         velocity: mob.sync.velocity,
     });
-    let mut packets = smallvec::smallvec![add, metadata(mob, true)];
+    let mut packets: SmallVec<[Bytes; 3]> = smallvec::smallvec![add, metadata(mob, true)];
+    mob.effect_attributes(super::effects::AttributeUpdate::Join, |packet| {
+        packets.push(packet)
+    });
     let slots = mob
         .equipped()
         .map(|(slot, _, stack)| (slot, stack))

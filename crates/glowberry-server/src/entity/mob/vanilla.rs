@@ -35,6 +35,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(strider::NAME, &strider::STRIDER);
     registry.register("minecraft:magma_cube", &cube::MAGMA_CUBE);
     registry.register("minecraft:slime", &cube::SLIME);
+    registry.register("minecraft:silverfish", &endermite::SILVERFISH);
     registry.register(
         "minecraft:wither_skeleton",
         &wither_skeleton::WITHER_SKELETON,

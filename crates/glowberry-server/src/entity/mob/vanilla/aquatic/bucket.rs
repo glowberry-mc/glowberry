@@ -111,7 +111,7 @@ pub fn release(stack: &ItemStack, at: BlockPos, mobs: &MobRegistry, rng: &mut Rn
             extra.insert("Glowing", true);
         }
         if let Some(health) = data.float("Health").filter(|v| v.is_finite()) {
-            mob.health = health.clamp(0.0, mob.ty.max_health);
+            mob.health = health.clamp(0.0, mob.max_health());
         }
         if kind.growth != Growth::Fixed {
             mob.age = data.int("Age").unwrap_or_default();

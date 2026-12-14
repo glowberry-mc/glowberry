@@ -318,9 +318,17 @@ pub struct Effects(Option<Box<Active>>);
 struct Active {
     effects: SmallVec<[Effect; 2]>,
     absorption: f32,
+    death_ticks: u8,
 }
 
 impl Effects {
+    pub fn death_tick(&mut self) -> bool {
+        let Some(active) = &mut self.0 else {
+            return false;
+        };
+        active.death_ticks += 1;
+        active.death_ticks == 20
+    }
     pub fn load(nbt: &Compound) -> Self {
         let mut active = Active::default();
         for effect in nbt
@@ -399,7 +407,7 @@ impl Effects {
     }
 
     pub fn add(&mut self, entity_id: i32, effect: Effect) -> Option<UpdateMobEffect> {
-        let before = self.level("minecraft:absorption");
+        let absorption = effect.id.name() == "minecraft:absorption";
         let active = self.0.get_or_insert_with(Default::default);
         let packet = if let Some(current) = active
             .effects
@@ -414,10 +422,10 @@ impl Effects {
             active.effects.push(effect);
             Some(packet)
         };
-        let after = self.level("minecraft:absorption");
-        if after > before {
+        if absorption && packet.is_some() {
+            let after = self.absorption_cap();
             let active = self.0.as_mut().expect("absorption effect added");
-            active.absorption = active.absorption.max(f32::from(after) * 4.0);
+            active.absorption = active.absorption.max(after);
         }
         packet
     }
@@ -468,7 +476,7 @@ impl Effects {
     }
 
     fn trim(&mut self) {
-        let cap = f32::from(self.level("minecraft:absorption")) * 4.0;
+        let cap = self.absorption_cap();
         if let Some(active) = &mut self.0 {
             active.absorption = active.absorption.min(cap);
             if active.effects.is_empty() {
@@ -504,13 +512,65 @@ impl Effects {
         1.0 - f32::from(self.level("minecraft:resistance").min(5)) * 0.2
     }
 
+    pub fn modifiers(
+        &self,
+        attribute: u16,
+    ) -> impl Iterator<Item = glowberry_protocol::packets::play::AttributeModifier> + '_ {
+        self.iter().flat_map(move |effect| {
+            glowberry_data::EFFECT_MODIFIERS
+                .iter()
+                .filter(move |row| row.effect == effect.id.0 && row.attribute == attribute)
+                .map(
+                    move |row| glowberry_protocol::packets::play::AttributeModifier {
+                        id: row.id,
+                        operation: row.operation,
+                        amount: f64::from(row.amount) * (1.0 + f64::from(effect.amplifier)),
+                    },
+                )
+        })
+    }
+
+    /// Effect modifiers are transient. Rebuild them from the active layer
+    /// so a hidden dose never stacks with its replacement or survives milk.
+    pub fn attribute(&self, name: &str, base: f64) -> f64 {
+        if self.0.is_none() {
+            return base;
+        }
+        let id = StaticRegistry::get("minecraft:attribute")
+            .unwrap()
+            .id_of(name)
+            .unwrap();
+        let (mut sum, mut relative, mut multiplier) = (base, 0., 1.);
+        for modifier in self.modifiers(id as u16) {
+            match modifier.operation {
+                0 => sum += modifier.amount,
+                1 => relative += modifier.amount,
+                _ => multiplier *= 1. + modifier.amount,
+            }
+        }
+        sum * (1. + relative) * multiplier
+    }
+
+    pub fn max_health(&self, base: f64) -> f32 {
+        self.attribute("minecraft:max_health", base)
+            .clamp(1., 1024.) as f32
+    }
+
+    pub fn player_max_health(&self) -> f32 {
+        self.max_health(f64::from(crate::vitals::MAX_HEALTH))
+    }
+
+    fn absorption_cap(&self) -> f32 {
+        self.attribute("minecraft:max_absorption", 0.)
+            .clamp(0., 2048.) as f32
+    }
+
     pub fn attack_modifier(&self) -> f32 {
-        3.0 * f32::from(self.level("minecraft:strength"))
-            - 4.0 * f32::from(self.level("minecraft:weakness"))
+        self.attribute("minecraft:attack_damage", 0.) as f32
     }
 
     pub fn luck(&self) -> f32 {
-        f32::from(self.level("minecraft:luck")) - f32::from(self.level("minecraft:unluck"))
+        self.attribute("minecraft:luck", 0.).clamp(-1024., 1024.) as f32
     }
 
     pub fn breathes_underwater(&self) -> bool {
@@ -518,15 +578,19 @@ impl Effects {
     }
 
     pub fn attack_speed_multiplier(&self) -> f32 {
-        ((1.0 + 0.1 * f32::from(self.level("minecraft:haste")))
-            * (1.0 - 0.1 * f32::from(self.level("minecraft:mining_fatigue"))))
-        .max(0.0)
+        self.attribute("minecraft:attack_speed", 1.).max(0.) as f32
+    }
+
+    pub fn web_motion(&self, [x, y, z]: [f64; 3]) -> [f64; 3] {
+        if self.level("minecraft:weaving") > 0 {
+            [x * 0.5, y * 0.25, z * 0.5]
+        } else {
+            [x * 0.25, y * f64::from(0.05_f32), z * 0.25]
+        }
     }
 
     pub fn move_multiplier(&self) -> f64 {
-        ((1.0 + f64::from(0.2_f32) * f64::from(self.level("minecraft:speed")))
-            * (1.0 - f64::from(0.15_f32) * f64::from(self.level("minecraft:slowness"))))
-        .max(0.0)
+        self.attribute("minecraft:movement_speed", 1.).max(0.)
     }
 }
 

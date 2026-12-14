@@ -92,52 +92,130 @@ impl crate::entity::mob::Mob {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum AttributeUpdate {
+    Join,
+    Effect(EffectId),
+    Movement,
+}
+
 impl Player {
     pub(super) fn send_effects_on_join(&self) {
         if self.frozen_ticks > 0 || self.effects.iter().next().is_some() {
-            self.send_effect_attributes();
+            self.send_effect_attributes(AttributeUpdate::Join);
             for effect in self.effects.iter() {
                 self.send(&effect.packet(self.entity_id, false));
             }
         }
     }
 
-    fn send_effect_attributes(&self) {
-        let registry = StaticRegistry::get("minecraft:attribute").expect("vanilla attributes");
-        let mut movement: SmallVec<[AttributeModifier; 2]> = SmallVec::new();
-        for (effect, id, scale) in [
-            ("minecraft:speed", "minecraft:effect.speed", 0.2_f32),
-            ("minecraft:slowness", "minecraft:effect.slowness", -0.15_f32),
-        ] {
-            let level = self.effects.level(effect);
-            if level > 0 {
-                movement.push(AttributeModifier {
-                    id,
-                    amount: f64::from(scale) * f64::from(level),
+    fn send_effect_attributes(&self, changed: AttributeUpdate) {
+        send_attributes(
+            &self.effects,
+            self.entity_id,
+            changed,
+            |name| match name {
+                "minecraft:movement_speed" => Some(f64::from(self.walk_speed)),
+                "minecraft:max_health" => Some(f64::from(crate::vitals::MAX_HEALTH)),
+                "minecraft:max_absorption" | "minecraft:luck" => Some(0.),
+                "minecraft:attack_speed" => Some(4.),
+                "minecraft:safe_fall_distance" => Some(3.),
+                _ => None,
+            },
+            self.frozen_ticks,
+            self.sprinting,
+            |packet| self.send(packet),
+        );
+    }
+}
+
+impl crate::entity::mob::Mob {
+    pub(super) fn effect_attributes(
+        &self,
+        changed: AttributeUpdate,
+        mut send: impl FnMut(bytes::Bytes),
+    ) {
+        if matches!(changed, AttributeUpdate::Join)
+            && self.effects.iter().next().is_none()
+            && self.frozen_ticks == 0
+        {
+            return;
+        }
+        send_attributes(
+            &self.effects,
+            self.id,
+            changed,
+            |name| {
+                let base = match name {
+                    "minecraft:movement_speed" => self.ty.speed,
+                    "minecraft:max_health" => f64::from(self.ty.max_health),
+                    "minecraft:max_absorption" => 0.,
+                    "minecraft:safe_fall_distance" => 3.,
+                    _ => return None,
+                };
+                Some(self.attribute(name, base))
+            },
+            self.frozen_ticks,
+            false,
+            |packet| send(encode(packet)),
+        );
+    }
+}
+
+// Only send attributes the client predicts. A removal still sends the
+// base and any surviving modifiers, including sprint and powder snow.
+fn send_attributes(
+    effects: &Effects,
+    entity_id: i32,
+    changed: AttributeUpdate,
+    base: impl Fn(&str) -> Option<f64>,
+    frozen_ticks: u8,
+    sprinting: bool,
+    mut send: impl FnMut(&play::UpdateAttributes<'_>),
+) {
+    let registry = StaticRegistry::get("minecraft:attribute").unwrap();
+    let mut ids = SmallVec::<[u16; 6]>::new();
+    for row in glowberry_data::EFFECT_MODIFIERS {
+        let relevant = match changed {
+            AttributeUpdate::Join => effects.iter().any(|effect| effect.id.0 == row.effect),
+            AttributeUpdate::Effect(id) => id.0 == row.effect,
+            AttributeUpdate::Movement => false,
+        };
+        if relevant && !ids.contains(&row.attribute) {
+            ids.push(row.attribute);
+        }
+    }
+    if matches!(changed, AttributeUpdate::Movement)
+        || matches!(changed, AttributeUpdate::Join) && frozen_ticks > 0
+    {
+        let speed = registry.id_of("minecraft:movement_speed").unwrap() as u16;
+        if !ids.contains(&speed) {
+            ids.push(speed);
+        }
+    }
+    for id in ids {
+        let name = registry.entries[usize::from(id)];
+        let Some(value) = base(name) else { continue };
+        let mut modifiers: SmallVec<[AttributeModifier; 4]> = effects.modifiers(id).collect();
+        if name == "minecraft:movement_speed" {
+            if frozen_ticks > 0 {
+                modifiers.push(AttributeModifier {
+                    id: "minecraft:powder_snow",
+                    amount: freezing_slowdown(frozen_ticks),
+                    operation: 0,
+                });
+            }
+            if sprinting {
+                modifiers.push(AttributeModifier {
+                    id: "minecraft:sprinting",
+                    amount: 0.3,
                     operation: 2,
                 });
             }
         }
-        if self.frozen_ticks > 0 {
-            movement.push(AttributeModifier {
-                id: "minecraft:powder_snow",
-                amount: freezing_slowdown(self.frozen_ticks),
-                operation: 0,
-            });
-        }
-        if self.sprinting {
-            movement.push(AttributeModifier {
-                id: "minecraft:sprinting",
-                amount: 0.3,
-                operation: 2,
-            });
-        }
-        let movement_id = registry
-            .id_of("minecraft:movement_speed")
-            .expect("movement speed") as i32;
-        self.send(&play::UpdateAttributes {
-            entity_id: self.entity_id,
-            attributes: &[(movement_id, f64::from(self.walk_speed), &movement)],
+        send(&play::UpdateAttributes {
+            entity_id,
+            attributes: &[(i32::from(id), value, &modifiers)],
         });
     }
 }
@@ -196,8 +274,18 @@ impl Game {
     fn status_packet(&self, target: Living, change: Change) {
         // Vanilla sends effect packets to the affected player's own connection.
         // Other clients see the synced particle list and shared flags.
-        if let Living::Player(index) = target {
+        let id = match &change {
+            Change::Updated(packet) => EffectId(packet.effect_id as u8),
+            Change::Removed(id) => *id,
+        };
+        if let Living::Mob(slot) = target {
+            let mob = self.entities.mob(slot);
+            mob.effect_attributes(AttributeUpdate::Effect(id), |body| {
+                self.broadcast_entity(mob.id, body)
+            });
+        } else if let Living::Player(index) = target {
             let player = &self.players[index];
+            player.send_effect_attributes(AttributeUpdate::Effect(id));
             match change {
                 Change::Updated(packet) => player.send(&packet),
                 Change::Removed(id) => player.send(&play::RemoveMobEffect {
@@ -211,7 +299,8 @@ impl Game {
     fn effect_metadata_changed(&mut self, target: Living, source_id: Option<i32>) {
         match target {
             Living::Player(index) => {
-                self.players[index].send_effect_attributes();
+                let player = &mut self.players[index];
+                player.vitals.health = player.vitals.health.min(player.effects.player_max_health());
                 self.sync_player_effect_data(index);
                 self.trigger(
                     index,
@@ -222,7 +311,11 @@ impl Game {
                     },
                 );
             }
-            Living::Mob(slot) => self.entities.mob_mut(slot).sync.mark_effects_changed(),
+            Living::Mob(slot) => {
+                let mob = self.entities.mob_mut(slot);
+                mob.health = mob.health.min(mob.max_health());
+                mob.sync.mark_effects_changed();
+            }
         }
     }
 
@@ -326,13 +419,15 @@ impl Game {
     ) {
         match (target, action) {
             (Living::Player(index), Action::Heal(amount)) => {
-                self.players[index].vitals.heal(amount)
+                let player = &mut self.players[index];
+                player
+                    .vitals
+                    .heal(amount, player.effects.player_max_health())
             }
             (Living::Mob(slot), Action::Heal(amount)) => {
                 let mob = self.entities.mob_mut(slot);
                 if mob.health > 0.0 {
-                    let cap =
-                        mob.attribute("minecraft:max_health", f64::from(mob.ty.max_health)) as f32;
+                    let cap = mob.max_health();
                     mob.health = (mob.health + amount).min(cap);
                     mob.sync.dirty = true;
                 }
@@ -380,6 +475,14 @@ impl Game {
     }
 
     pub(super) fn tick_player_effects(&mut self, index: usize) {
+        if self.players[index].vitals.is_dead() {
+            if self.players[index].effects.death_tick() {
+                self.release_effects(Living::Player(index));
+                self.players[index].effects = Effects::default();
+                self.sync_player_effect_data(index);
+            }
+            return;
+        }
         let target = Living::Player(index);
         if self.players[index].effects.iter().next().is_some() {
             self.tick_effects(target, self.ticks, false);
@@ -397,6 +500,9 @@ impl Game {
         let old_air = player.air;
         let mut drown = false;
         if submerged && !player.effects.breathes_underwater() {
+            if player.effects.level("minecraft:breath_of_the_nautilus") > 0 {
+                return;
+            }
             let oxygen = crate::enchantments::attribute_value(
                 player.inventory.slot(5),
                 crate::enchantments::HEAD,
@@ -452,7 +558,7 @@ impl Game {
                 let player = &mut self.players[index];
                 player.frozen_ticks = ticks;
                 self.broadcast_in(self.dimension(), &packet);
-                self.players[index].send_effect_attributes();
+                self.players[index].send_effect_attributes(AttributeUpdate::Movement);
             }
             Living::Mob(slot) => {
                 self.entities.mob_mut(slot).frozen_ticks = ticks;
@@ -489,3 +595,128 @@ impl Game {
         }
     }
 }
+
+impl Game {
+    pub(super) fn infested_hit(&mut self, target: Living) {
+        if target.effects(self).level("minecraft:infested") == 0 || self.rng.next_f32() >= 0.1 {
+            return;
+        }
+        let bounds = target.bounds(self);
+        let centre = std::array::from_fn(|i| (bounds.min[i] + bounds.max[i]) * 0.5);
+        for _ in 0..=self.rng.below(2) {
+            self.spawn_reaction_mob("minecraft:silverfish", centre);
+        }
+    }
+
+    // Death reactions run at body removal. Discarding, unloading and
+    // saving an entity must never release its effects.
+    pub(super) fn release_effects(&mut self, target: Living) {
+        let effects = target.effects(self);
+        let oozing = effects.level("minecraft:oozing") > 0;
+        let weaving = effects.level("minecraft:weaving") > 0;
+        let charged = effects.level("minecraft:wind_charged") > 0;
+        if !oozing && !weaving && !charged {
+            return;
+        }
+        let bounds = target.bounds(self);
+        let [x, y, z] = std::array::from_fn(|i| (bounds.min[i] + bounds.max[i]) * 0.5);
+        if oozing {
+            let limit = self
+                .world
+                .game_rules()
+                .get_int("minecraft:max_entity_cramming", 24);
+            let mut count = 2;
+            if limit > 0 {
+                let area = Aabb {
+                    min: bounds.min.map(|v| v - 2.),
+                    max: bounds.max.map(|v| v + 2.),
+                };
+                let mut nearby = 0;
+                self.entities.visit_sections(&area, |slot| {
+                    if slot.is_mob() {
+                        let mob = self.entities.mob(slot);
+                        if mob.type_id.name() == "minecraft:slime"
+                            && crate::entity::intersects(&area, &mob.bbox())
+                        {
+                            nearby += 1;
+                        }
+                    }
+                });
+                count = count.min(limit - nearby);
+            }
+            for _ in 0..count {
+                self.spawn_reaction_mob("minecraft:slime", [x, bounds.min[1] + 0.5, z]);
+            }
+        }
+        if weaving
+            && (matches!(target, Living::Player(_))
+                || self
+                    .world
+                    .game_rules()
+                    .get_bool("minecraft:mob_griefing", true))
+        {
+            self.weave(crate::entity::mob::block_at([x, bounds.min[1], z]));
+        }
+        if charged {
+            let power = 3. + 2. * self.rng.next_f32();
+            self.explode(super::explosion::Explosion {
+                centre: [x, y, z],
+                power,
+                fire: false,
+                interaction: super::explosion::Interaction::Charged,
+                source: None,
+            });
+        }
+    }
+
+    fn spawn_reaction_mob(&mut self, name: &str, pos: [f64; 3]) {
+        use crate::entity::mob::{Mob, vanilla::cube};
+        let Some(ty) =
+            EntityTypeId::from_name(name).and_then(|id| self.world.mob_registry().get(id))
+        else {
+            return;
+        };
+        let mut mob = Mob::new(ty, crate::host::uuid().as_u128(), pos);
+        mob.yaw = self.rng.next_f32() * 360.;
+        mob.head_yaw = mob.yaw;
+        if name == "minecraft:slime" {
+            cube::set_size(&mut mob, 2);
+        } else {
+            let angle = f64::from(mob.yaw).to_radians();
+            mob.vel = [-angle.sin() * 0.3, 0.3, angle.cos() * 0.3];
+        }
+        mob.sync.velocity = mob.vel;
+        mob.id = self.next_entity_id;
+        self.next_entity_id += 1;
+        self.entities.add_mob(mob, self.world.mob_registry());
+    }
+
+    fn weave(&mut self, centre: BlockPos) {
+        use crate::block::{BlockWorld, Support, flags};
+        use glowberry_data::property::Direction;
+        let mut sites = SmallVec::<[BlockPos; 9]>::new();
+        for x in centre.x - 1..=centre.x + 1 {
+            for z in centre.z - 1..=centre.z + 1 {
+                let pos = BlockPos::new(x, centre.y, z);
+                let below = self.world.block(BlockPos::new(x, centre.y - 1, z));
+                if self.world.block(pos).data().is_replaceable()
+                    && self
+                        .rules
+                        .face_supports(below, Direction::Up, Support::Full)
+                {
+                    sites.push(pos);
+                }
+            }
+        }
+        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        for _ in 0..(2 + self.rng.below(2)).min(sites.len() as u32) {
+            let index = self.rng.below(sites.len() as u32) as usize;
+            level.set_block(sites.swap_remove(index), block::COBWEB, flags::DEFAULT);
+        }
+        let effects = level.effects;
+        self.apply_effects(effects);
+    }
+}
+
+#[cfg(test)]
+mod tests;
