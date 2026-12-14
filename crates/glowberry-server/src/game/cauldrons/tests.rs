@@ -482,6 +482,7 @@ fn a_registered_cauldron_and_item_exchange_use_the_normal_dispatch() {
             sound: "minecraft:item.bottle.empty",
             accepts: |_| true,
             blocked_underwater: false,
+            fills_cauldron: true,
         },
     );
     game.rules = std::sync::Arc::new(rules);

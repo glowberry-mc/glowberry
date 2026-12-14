@@ -41,6 +41,7 @@ pub(super) static ANCHOR: Behaviour = Behaviour {
         let charges = state.get(CHARGES).unwrap();
         if item.item().name() == "minecraft:glowstone" && charge(level, pos, state) {
             if !actor.creative {
+                actor.used(level, item);
                 level.effects.push(Effect::ChangeHeldItem {
                     entity_id: actor.entity_id,
                     hand,

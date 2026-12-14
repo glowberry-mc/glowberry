@@ -94,6 +94,7 @@ static PIG: MobType = MobType {
     riding: &Riding {
         height: |_| 0.86875,
         saddle: Some(Saddle {
+            distance_stat: glowberry_data::custom_stat::PIG_ONE_CM,
             sound: "minecraft:entity.pig.saddle",
             steering: Steering::Stick {
                 item: "minecraft:carrot_on_a_stick",

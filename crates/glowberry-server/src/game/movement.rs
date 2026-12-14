@@ -160,6 +160,7 @@ pub(super) struct Motion {
 
 const SWIMMING: u8 = 1;
 const GLIDE_SENT: u8 = 2;
+const SUBMERGED: u8 = 4;
 
 impl Motion {
     pub(super) fn swimming(&self) -> bool {
@@ -383,7 +384,8 @@ impl Player {
                 || terrain.block(feet) == blocks::POWDER_SNOW
                 || physics::touches_block(&terrain, self.hitbox(), blocks::COBWEB)
                 || (!self.on_ground && terrain.sliding(self.position)));
-        let submerged = wet && physics::in_water(&terrain, self.actor().eye_position());
+        // Crossing the surface changes the distance category on the next tick.
+        let submerged = wet && self.motion.flags & SUBMERGED != 0;
         let climbing = dy > 0. && terrain.climbing(feet);
         self.travel(delta, wet, submerged, climbing);
         (wet, cushioned)
@@ -625,13 +627,17 @@ impl Game {
                 *vy = (*vy - 0.08) * 0.98;
             }
         }
+        let submerged = physics::in_water(&terrain, p.actor().eye_position());
         let swimming = p.sprinting
             && !p.gliding()
             && !p.flying
             && p.controls.vehicle == 0
             && physics::in_water(&terrain, p.position)
-            && (p.motion.swimming() || physics::in_water(&terrain, p.actor().eye_position()));
+            && (p.motion.swimming() || submerged);
         p.motion.flags = if swimming { SWIMMING } else { 0 };
+        if submerged {
+            p.motion.flags |= SUBMERGED;
+        }
         // The eye check uses the previous tick's pose before a low roof forces a crawl.
         p.fit_stance(&terrain);
         if before != (p.pose(), p.shared_flags()) {

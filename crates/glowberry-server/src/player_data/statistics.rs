@@ -33,7 +33,7 @@ fn registry(kind: u8) -> Option<&'static StaticRegistry> {
 
 fn document(bytes: Option<&[u8]>) -> io::Result<Value> {
     let Some(bytes) = bytes else {
-        return Ok(json!({"DataVersion": WORLD_VERSION, "stats": {}}));
+        return Ok(json!({"stats": {}}));
     };
     let root: Value = serde_json::from_slice(bytes)?;
     let stats = &root["stats"];
@@ -70,6 +70,14 @@ impl Statistics {
         let c = self.counter(family, id);
         let new = c.value.saturating_add(amount);
         c.change(new);
+    }
+
+    /// A quick move can award an empty result. Vanilla saves the zero entry.
+    pub fn empty_craft(&mut self) {
+        self.counter(
+            family::CRAFTED,
+            glowberry_protocol::item::ItemStack::EMPTY.item().0,
+        );
     }
 
     pub fn custom(&mut self, id: u16) {
@@ -157,6 +165,7 @@ impl Statistics {
             return Ok(None);
         }
         let mut root = document(bytes)?;
+        root["DataVersion"] = WORLD_VERSION.into();
         let families = StaticRegistry::get("minecraft:stat_type").unwrap();
         for c in self.entries {
             let family = families.entries[usize::from(c.family)];
@@ -235,11 +244,12 @@ mod tests {
 
     #[test]
     fn updating_rest_preserves_other_statistics_and_leaves_bad_files_alone() {
-        let bytes = br#"{"stats":{"minecraft:custom":{"minecraft:jump":23,"minecraft:sleep_in_bed":7},"minecraft:mined":{"minecraft:stone":8,"other:ore":13}}}"#;
+        let bytes = br#"{"DataVersion":1,"stats":{"minecraft:custom":{"minecraft:jump":23,"minecraft:sleep_in_bed":7},"minecraft:mined":{"minecraft:stone":8,"other:ore":13}}}"#;
         let mut rest = Statistics::decode(Ok(Some(bytes)));
         rest.custom(glowberry_data::custom_stat::SLEEP_IN_BED);
         let updated = rest.merge(Some(bytes)).unwrap().unwrap();
         let root = document(Some(&updated)).unwrap();
+        assert_eq!(root["DataVersion"], WORLD_VERSION);
         let stats = &root["stats"];
         assert_eq!(stats["minecraft:custom"]["minecraft:sleep_in_bed"], 8);
         assert_eq!(stats["minecraft:custom"]["minecraft:jump"], 23);

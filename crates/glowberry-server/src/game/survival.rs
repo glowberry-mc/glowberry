@@ -662,8 +662,11 @@ impl Game {
         let tool_data = tool.item().tool();
         let correct = !state.data().needs_harvest_tool()
             || tool_data.is_some_and(|t| t.can_harvest(state.block()));
-        let held = self.players[index].inventory.main_hand();
-        self.damage_held_item(index, false, mining_wear(held, state));
+        // Instant breaks count a use even when they cost no durability.
+        if removed && tool_data.is_some() {
+            self.players[index].statistics.used(tool.item());
+        }
+        self.damage_held_item(index, false, mining_wear(&tool, state));
         if removed && correct {
             self.players[index].statistics.add(
                 glowberry_data::stat_type::MINED,
@@ -934,6 +937,16 @@ impl Game {
                     if let Some(index) = self.players.iter().position(|p| p.entity_id == entity_id)
                     {
                         self.open_menu(index, pos);
+                    }
+                }
+                block::Effect::AwardStat {
+                    entity_id,
+                    family,
+                    id,
+                } => {
+                    if let Some(player) = self.players.iter_mut().find(|p| p.entity_id == entity_id)
+                    {
+                        player.statistics.add(family, id, 1);
                     }
                 }
                 block::Effect::EatCake { entity_id } => {
@@ -1583,16 +1596,15 @@ impl Game {
             );
         }
         if self.players[index].vitals.is_dead() {
+            let player = &mut self.players[index];
+            if player.combat.credit > 0 {
+                player.statistics.add(
+                    glowberry_data::stat_type::KILLED_BY,
+                    player.combat.attacker_type,
+                    1,
+                );
+            }
             if attack.cause.is_some() {
-                if let Some(ty) = mob_source.or_else(|| {
-                    facing.map(|_| EntityTypeId::from_name("minecraft:player").unwrap())
-                }) {
-                    self.players[index].statistics.add(
-                        glowberry_data::stat_type::KILLED_BY,
-                        ty.0,
-                        1,
-                    );
-                }
                 self.trigger(index, "minecraft:entity_killed_player", damage(taken));
             }
             // An arrow kill names what the shooter holds now, not the bow.

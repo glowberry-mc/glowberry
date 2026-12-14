@@ -94,12 +94,13 @@ fn play(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
     }
 }
 
-fn tune(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, _: &Actor<'_>) -> bool {
+fn tune(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, actor: &Actor<'_>) -> bool {
     let Some(note) = state.get(NOTE) else {
         return false;
     };
     let tuned = set(state, NOTE, (note + 1) % 25);
     level.set_block(pos, tuned, flags::DEFAULT);
     play(level, pos, tuned);
+    actor.award(level, glowberry_data::custom_stat::TUNE_NOTEBLOCK);
     true
 }

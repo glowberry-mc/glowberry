@@ -557,8 +557,10 @@ impl Game {
         for effect in enchantments::inflicted(weapon, context, &mut self.rng) {
             self.add_effect(target, effect);
         }
-        if self.players[index].inventory.main_hand().item() == weapon.item() {
-            self.damage_held_item(index, false, u16::from(weapon.item().melee().durability));
+        let wear = weapon.item().melee().durability;
+        if wear > 0 && self.players[index].inventory.main_hand().item() == weapon.item() {
+            self.players[index].statistics.used(weapon.item());
+            self.damage_held_item(index, false, u16::from(wear));
         }
         let loss = previous - target.health(self);
         self.players[index]

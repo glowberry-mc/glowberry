@@ -39,6 +39,7 @@ pub(super) fn register(rules: &mut Rules) {
                     sound: "minecraft:item.bottle.fill",
                     accepts: |_| true,
                     blocked_underwater: false,
+                    fills_cauldron: false,
                 },
             );
         }
@@ -63,6 +64,7 @@ fn interact_item(
     } else if let Some(row) = level.rules.cauldron_exchange(state, item.item())
         && (row.accepts)(item)
     {
+        actor.used(level, item);
         level.effects.push(Effect::ChangeHeldItem {
             entity_id: actor.entity_id,
             hand,

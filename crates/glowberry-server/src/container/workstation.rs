@@ -495,16 +495,7 @@ impl MenuSlots for View<'_> {
         })
     }
 
-    fn on_take_result(&mut self, item: glowberry_data::ItemId, count: i32) {
-        if matches!(
-            self.station.kind,
-            StationKind::Smithing
-                | StationKind::Stonecutter
-                | StationKind::Cartography
-                | StationKind::Loom
-        ) {
-            self.inventory.recipe_book_mut().record_output(item, count);
-        }
+    fn on_take_result(&mut self) {
         let station = &mut self.station;
         station.used = Some(match station.kind {
             StationKind::Anvil => {

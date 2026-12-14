@@ -58,8 +58,26 @@ packet entries in sorted order because the wire map has no defined order.
 work="$(mktemp -d)"
 printf 'online-mode=false\nenforce-secure-profile=false\nview-distance=2\nsimulation-distance=2\n' > "$work/server.properties"
 tools/run-java.sh tools/velocity-probe/PlayerProbe.java "$work" stats
-GLOWBERRY_STATS_TRACE="$work/players.txt" cargo test -p glowberry-server --lib statistics_match_vanilla
+actions="$(mktemp -d)"
+cp "$work/server.properties" "$actions/"
+tools/run-java.sh tools/velocity-probe/PlayerProbe.java "$actions" actions
+GLOWBERRY_STATS_TRACE="$work/players.txt" GLOWBERRY_STATS_ACTIONS="$actions/players.txt" \
+  cargo test -p glowberry-server --lib statistics_match_vanilla
 ```
+
+The actions recording saves a JSON snapshot after each step. The replay checks
+the whole document, including time counters, tool use on instant breaks and
+failed harvests, a broken pickaxe, melee hits, kills and a fall after a
+zombie hit. It compares survival and creative block interactions, normal and
+shift-click crafting, trades, stonecutting and an anvil rename. Quick moves
+at the merchant and the stonecutter leave a zero entry for crafted air.
+Only the merchant also counts the goods transferred.
+
+The movement sequence covers sprinting, crouching, flight, a supported
+ladder, wading, walking underwater, swimming, gliding, falling and riding a
+skeleton horse. A move of 0.4 blocks across and 0.3 vertically distinguishes
+horizontal distance (40 cm) from the full distance (50 cm). Surfacing and
+diving change the distance category on the next tick.
 
 Each XP row records the level, total, bar fraction, points within the
 level, held item damage and action. The commands cross level boundaries

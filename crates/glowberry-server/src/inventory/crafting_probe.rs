@@ -203,7 +203,7 @@ fn special_crafting_matches_vanilla() {
                     }
                     inv.refresh_result();
                     check(inv.slot(0), output, line);
-                    assert!(inv.click(&click, &mut |_| {}));
+                    assert!(inv.click(&click, &mut |_| {}).handled);
                     cells(after, &inv.inner.slots[CRAFTING]);
                     check(&inv.carried, cursor, line);
                 } else {
@@ -234,7 +234,11 @@ fn special_crafting_matches_vanilla() {
                     };
                     check(result.as_ref().unwrap(), output, line);
                     click.container_id = 1;
-                    assert!(table.click(&mut inv, &mut store, &click, &mut |_| {}).0);
+                    assert!(
+                        table
+                            .click(&mut inv, &mut store, &click, &mut |_| {})
+                            .handled
+                    );
                     let ContainerKind::CraftingTable { grid, .. } = &table.kind else {
                         unreachable!()
                     };

@@ -522,6 +522,7 @@ pub struct Leash {
 }
 
 pub struct Saddle {
+    pub distance_stat: u16,
     pub sound: &'static str,
     pub steering: Steering,
     pub exit: Exit,

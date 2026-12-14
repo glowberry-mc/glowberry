@@ -1704,7 +1704,7 @@ impl Game {
                 let trader_ok = self.trader_in_reach(index);
                 let vehicle = self.menu_vehicle(index);
                 let player = &mut self.players[index];
-                let (handled, furnace_output, workstation_use) = if let Some(container) =
+                let (result, workstation_use) = if let Some(container) =
                     player.open_container.as_mut()
                     && click.container_id == container.id()
                 {
@@ -1724,7 +1724,7 @@ impl Game {
                         _ => true,
                     };
                     if eligible {
-                        let (handled, furnace) = if let Some(slot) = vehicle {
+                        let result = if let Some(slot) = vehicle {
                             container.click(
                                 &mut player.inventory,
                                 self.entities.cargo_mut(slot),
@@ -1739,7 +1739,7 @@ impl Game {
                                 &mut Player::sink(&player.out),
                             )
                         };
-                        if handled {
+                        if result.handled {
                             container.update_workstation(
                                 player.enchantment_seed,
                                 |pos| self.world.block(pos),
@@ -1751,9 +1751,9 @@ impl Game {
                             ContainerKind::Workstation(station) => station.used.take(),
                             _ => None,
                         };
-                        (handled, furnace, used)
+                        (result, used)
                     } else {
-                        (false, None, None)
+                        (Default::default(), None)
                     }
                 } else {
                     (
@@ -1761,17 +1761,16 @@ impl Game {
                             .inventory
                             .click(&click, &mut Player::sink(&player.out)),
                         None,
-                        None,
                     )
                 };
-                if !handled {
+                if !result.handled {
                     debug!(
                         slot = click.slot,
                         id = click.container_id,
                         "ignored container click"
                     );
                 }
-                if let Some(pos) = furnace_output {
+                if let Some(pos) = result.furnace {
                     self.award_smelted(index, pos);
                     self.award_furnace_output(index, pos);
                 }
@@ -1779,7 +1778,10 @@ impl Game {
                     self.finish_workstation(index, used);
                 }
                 let player = &mut self.players[index];
-                if let Some((item, count)) = player.inventory.recipe_book_mut().output.take() {
+                if result.empty_craft {
+                    player.statistics.empty_craft();
+                }
+                if let Some((item, count)) = result.output {
                     player
                         .statistics
                         .add(glowberry_data::stat_type::CRAFTED, item.0, count);
@@ -2121,21 +2123,7 @@ impl Game {
         }
         if let Some((before, result)) = interaction {
             let held = item.clone();
-            self.players[index].statistics.interaction(
-                before,
-                &held,
-                result,
-                effects_out.iter().any(|e| {
-                    matches!(
-                        e,
-                        Effect::ChangeHeldItem {
-                            change: block::HeldItemChange::Exchange { .. }
-                                | block::HeldItemChange::Replace(_),
-                            ..
-                        }
-                    )
-                }),
-            );
+            self.players[index].statistics.interaction(&held, result);
             self.block_criteria(index, pos, before, &held, result);
         }
         if wore_tool {
@@ -2737,6 +2725,7 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
             | Effect::UseSign { .. }
             | Effect::CopperGolem { .. }
             | Effect::UseRespawnBlock { .. }
+            | Effect::AwardStat { .. }
             | Effect::EatCake { .. }
             | Effect::ChangeHeldItem { .. } => {
                 continue;
