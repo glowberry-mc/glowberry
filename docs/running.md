@@ -27,7 +27,9 @@ The default x86_64 build works on baseline CPUs. No CPU override is needed for d
 
 ## Linux packages
 
-Find the Linux archives on [GitHub Releases](https://github.com/glowberry-mc/glowberry/releases) for `v*` tags. Manual builds also provide temporary workflow artefacts. Pull requests test both archives without uploading them. Extract the tar archive to keep both executables together with their permissions intact.
+Find the Linux archives on [GitHub Releases](https://github.com/glowberry-mc/glowberry/releases). Tags use `v<minecraft version>.<build>`, so `v26.4.1` and `v26.4.2` are the first two Glowberry builds for Minecraft 26.4. Choose the highest build number for your version. Tags such as `mc-26.4-final` and the older `v26.3` mark the last commit for a Minecraft version and do not publish packages.
+
+Manual builds provide temporary workflow artefacts. Pull requests that change packaging test both archives without uploading them. Extract the tar archive to keep both executables together with their permissions intact.
 
 * Choose **glowberry-linux-x86-64** by default. The workflow runs the packaged server and plugin compiler on an emulated Core 2 Duo.
 * Choose **glowberry-linux-x86-64-v3** only on machines that support the complete x86-64-v3 level. This includes the v2 features, AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE and OS support for saving AVX registers. On glibc systems, check that the dynamic loader lists `x86-64-v3` as supported when you run `/lib64/ld-linux-x86-64.so.2 --help`.

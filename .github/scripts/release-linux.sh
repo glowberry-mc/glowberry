@@ -35,6 +35,10 @@ archive="glowberry-linux-$cpu.tar.gz"
             --config .github/scripts/about.toml .github/scripts/about.hbs
     done
 } > target/THIRD-PARTY-NOTICES.txt
+if grep -inE '<(year|yyyy|owner|copyright holders?|name of copyright owner)>' target/THIRD-PARTY-NOTICES.txt; then
+    echo 'Found a placeholder copyright notice in THIRD-PARTY-NOTICES.txt' >&2
+    exit 1
+fi
 tar -czf "$archive" LICENSE -C target THIRD-PARTY-NOTICES.txt \
     -C "$target/release" glowberry glowberry-plugc
 test_dir=$(mktemp -d)

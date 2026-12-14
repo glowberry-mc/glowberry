@@ -138,7 +138,15 @@ jobs:
           cargo check --locked -p glowberry-server --no-default-features
 
       - name: Run tests
+        # The integration tests already build the server. Use the same source
+        # settings as the release workflow so the scan covers mod build inputs.
+        env:
+          GLOWBERRY_BUILD_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}.git
+          GLOWBERRY_BUILD_SOURCE_REV: ${{ github.sha }}
         run: cargo test --locked --workspace --exclude glowberry-block-updates
+
+      - name: Check the server for embedded generator output
+        run: python3 .github/scripts/check-release-data.py target/debug/glowberry
 
   # Pushes to main only run the checks: the pull request already ran the rest
   # on the same code, and main's cache keeps the Cargo downloads warm for PRs.

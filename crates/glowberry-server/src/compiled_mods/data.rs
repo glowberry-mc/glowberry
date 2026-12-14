@@ -19,7 +19,9 @@ fn cached_inputs(eula: AcceptedEula, process: &BuildProcess) -> Result<PathBuf> 
     let cache = content::cache_dir().join("mod-data");
     let key = Sha256::new()
         .chain_update(SERVER_JAR_SHA1)
-        .chain_update(glowberry_datagen::EXTRACTOR)
+        .chain_update(SERVER_JAR_SIZE.to_le_bytes())
+        .chain_update(SERVER_JAR_URL)
+        .chain_update(glowberry_datagen::FINGERPRINT)
         .finalize();
     let inputs = cache.join(hex(&key));
     if inputs.is_dir() {

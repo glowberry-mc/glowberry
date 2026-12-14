@@ -10,7 +10,8 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-pub const EXTRACTOR: &str = include_str!("../Extract.java");
+/// Changes to either half of the generator invalidate cached mod inputs.
+pub const FINGERPRINT: &str = env!("GLOWBERRY_BAKE_FINGERPRINT");
 
 pub struct Pin {
     pub url: String,
@@ -161,7 +162,7 @@ fn extract_block_data(
     let classes = work_dir.join("glowberry-extractor");
     fs::create_dir_all(&classes)?;
     let source = work_dir.join("Extract.java");
-    fs::write(&source, EXTRACTOR)?;
+    fs::write(&source, include_str!("../Extract.java"))?;
     println!("compiling the Glowberry data extractor");
     let status = run(Command::new("javac")
         .arg("-cp")
