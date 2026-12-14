@@ -60,7 +60,7 @@ With `GLOWBERRY_EXPERIMENTAL_END=true`, stepping into the portal takes you to th
 
 Each of the ten obsidian spikes on the central island has a crystal. Iron cages protect two of them. Hitting a crystal or shooting it with an arrow sets off an explosion. A blast can break nearby crystals without triggering more explosions. Beyond the void ring are the outer islands, chorus plants and return gateways.
 
-The exit opens on your first visit so you can get home without fighting the dragon. Removing it is permanent, even across restarts. **Once the exit opens, vanilla treats the save as a previous dragon kill.** Vanilla will not spawn the first dragon or award an egg.
+The exit opens on your first visit so you can get home without fighting the dragon. Removing it is permanent, even across restarts. **Once the exit opens, vanilla treats the save as a previous dragon kill.** Vanilla will not spawn the first dragon or award an egg, and neither will Glowberry once the dragon fight arrives.
 
 Use a fresh test world. Previously saved void chunks stay void. End cities, the dragon fight, placing crystals to respawn the dragon, central gateways and gateway travel are still to come. Only direct attacks, arrows and explosions damage crystals so far.
 
