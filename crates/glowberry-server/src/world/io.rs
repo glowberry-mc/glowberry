@@ -664,8 +664,11 @@ impl Worker {
             }
             let request = if let Some(request) = self.deferred.pop_front() {
                 request
-            } else if !self.order.is_empty() {
-                match requests.try_recv() {
+            } else if !self.order.is_empty()
+                || self.in_flight_writes > 0
+                || self.in_flight_prelights > 0
+            {
+                match self.receive_while_busy(&requests) {
                     Ok(request) => request,
                     Err(TryRecvError::Empty) => {
                         self.dispatch_writes();
@@ -676,11 +679,6 @@ impl Worker {
                         continue;
                     }
                     Err(TryRecvError::Disconnected) => break,
-                }
-            } else if self.in_flight_writes > 0 || self.in_flight_prelights > 0 {
-                match requests.recv() {
-                    Ok(request) => request,
-                    Err(_) => break,
                 }
             } else if self.is_generating() {
                 // Wake now and then to let go of partial chunks.
@@ -754,18 +752,33 @@ impl Worker {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    fn max_in_flight_writes(&self) -> usize {
+        match &self.generation {
+            Generation::Staged(pipeline) => (pipeline.max_threads() * 2).min(64),
+            Generation::Flat(_) => 0,
+        }
+    }
+
+    /// Poll only if we can use an idle moment to start a write. With no
+    /// encoders the IO thread writes synchronously. Full encoders wake it
+    /// through the request channel as soon as a slot becomes available.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn receive_while_busy(&self, requests: &Receiver<Request>) -> Result<Request, TryRecvError> {
+        if !self.order.is_empty()
+            && (self.in_flight_writes == 0 || self.in_flight_writes < self.max_in_flight_writes())
+        {
+            requests.try_recv()
+        } else {
+            requests.recv().map_err(|_| TryRecvError::Disconnected)
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn dispatch_writes(&mut self) {
         let Some(compression) = disk_compression(&self.storage) else {
             return;
         };
-        let Generation::Staged(pipeline) = &self.generation else {
-            return;
-        };
-        let threads = pipeline.max_threads();
-        if threads == 0 {
-            return;
-        }
-        let max_in_flight = (threads * 2).clamp(1, 64);
+        let max_in_flight = self.max_in_flight_writes();
         while self.in_flight_writes < max_in_flight {
             let Some(&pos) = self.order.front() else {
                 break;
@@ -1728,6 +1741,41 @@ mod tests {
             worker.write_next();
         }
         worker.storage.close_all();
+    }
+
+    #[test]
+    fn saturated_encoders_wait_for_a_completion_before_the_next_write() {
+        let world = TestWorld::new();
+        let (mut worker, requests, _inbox) = world.worker();
+        let slots = worker.max_in_flight_writes();
+        for x in 0..=slots as i32 {
+            worker.queue_write(
+                ChunkPos { x, z: 0 },
+                Box::new(Chunk::empty()),
+                0,
+                None,
+                None,
+            );
+        }
+        worker.dispatch_writes();
+        assert_eq!(worker.order.len(), 1);
+        assert_eq!(worker.in_flight_writes, slots);
+        // Hold the real completion back so the channel starts empty even
+        // on a fast machine. Polling would return Empty before it arrives.
+        let completion = requests.recv_timeout(Duration::from_secs(30)).unwrap();
+        let (sender, delayed) = channel();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(25));
+                sender.send(completion).unwrap();
+            });
+            worker.handle(worker.receive_while_busy(&delayed).unwrap());
+        });
+        worker.dispatch_writes();
+        assert!(worker.order.is_empty());
+        worker.flush_writes(&requests);
+        assert_eq!(worker.written, slots + 1);
+        assert!(!worker.failed);
     }
 
     /// Past their limit the copies are written before a request is looked
