@@ -17,7 +17,7 @@ pub mod spawns;
 mod tests;
 pub mod villagers;
 
-pub use bake::{IMAGE, advancements, brewing, name_translation};
+pub use bake::{DeathMessage, IMAGE, advancements, brewing, name_translation};
 pub use block_data::{
     Aabb, BlockData, BlockEntityTypeId, BlockId, BlockStateData, Blocking, DamageReduction,
     EntityTypeId, EquipmentSlot, FireProperties, FluidId, FluidState, Instrument, ItemData, ItemId,
@@ -168,18 +168,22 @@ impl DamageKind {
         data.slice(data.damage)[usize::from(self.index())].exhaustion
     }
 
-    pub fn death_message(self) -> (&'static str, &'static str) {
+    pub fn death_message(self) -> (&'static str, DeathMessage) {
         let data = bake::content();
         let record = data.slice(data.damage)[usize::from(self.index())];
-        (data.str(record.message), data.str(record.variant))
+        (
+            data.str(record.message),
+            bytemuck::checked::cast(record.variant),
+        )
     }
 
     pub fn scales(self, mob: bool) -> bool {
         let data = bake::content();
-        match data.str(data.slice(data.damage)[usize::from(self.index())].scaling) {
-            "always" => true,
-            "when_caused_by_living_non_player" => mob,
-            _ => false,
+        let record = data.slice(data.damage)[usize::from(self.index())];
+        match bytemuck::checked::cast(record.scaling) {
+            bake::Scaling::Always => true,
+            bake::Scaling::WhenCausedByLivingNonPlayer => mob,
+            bake::Scaling::Never => false,
         }
     }
 }

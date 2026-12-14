@@ -66,6 +66,7 @@ mod combat;
 #[path = "commands/mod.rs"]
 mod commands;
 mod crystals;
+mod death_protection;
 mod dimensions;
 mod effects;
 #[cfg(feature = "embedded")]
@@ -86,7 +87,6 @@ mod frames;
 mod furnaces;
 mod maps;
 // The ABI callbacks have no native loader on WASI.
-mod death_protection;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod guest;
 mod hoppers;

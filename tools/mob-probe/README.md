@@ -857,7 +857,8 @@ includes the original chestplate bytes, health, wear, exhaustion and velocity.
 A second hit checks which sources the fire, fall and drowning rules suppress.
 
 Fresh players then take fatal hits with a totem in either hand, fall after
-a player attack, or die with announcements off or inventory retention on.
+a player attack or a creeper blast, or die with announcements off or inventory
+retention on. The probe removes the creeper before the player lands.
 The recording includes the death screen translation key, entity events,
 effect levels and durations, dropped items and total XP including merged orbs.
 The boots carry Curse of Vanishing. The combat recording covers named weapons
