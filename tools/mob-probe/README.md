@@ -705,9 +705,20 @@ a statue without waiting for the earlier stages. The replay checks the
 conversion tick and dropped stack, then starts from the recorded random
 pose to compare each click, comparator output and the name on reactivation.
 
-The sorting plots hold the golem between two containers. Each tick records
-its action, hand and the two slot counts. Tick zero is the first lid opening
-after the random search delay, or tick 280 if the source stays locked or
-blocked. The plots include mismatched items, a partial stack, a removed
-destination and a player interrupting the delivery. The survival bot checks
-the walk between inventories.
+The stationary sorting plots record the action, hand and both slot counts
+each tick. Tick zero is the first lid opening after the random search
+delay, or tick 280 if the lid stays shut. The plots include mismatched
+items, a partial stack, a removed destination and a player interrupting
+the delivery. Two golems stand one block and 1.01 blocks from a chest face.
+
+The range plots hold the golem still until it chooses a path. They check
+32 and 33 blocks horizontally, the diagonal corner and staircases eight
+and nine blocks above and below. Once a path leads to the source, the
+probe restores normal speed and follows the delivery. The replay runs
+the full mob tick, checking each action change, the hand and both chests.
+It allows one second of variation per walk for differences in routing.
+Lid durations and transfers must match exactly.
+
+Each lightning plot uses a fresh golem and ticks one bolt twice. The
+replay compares health, stage and the saved weathering deadline for all
+four stages with wax, without wax and with a running clock.

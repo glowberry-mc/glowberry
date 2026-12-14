@@ -82,7 +82,7 @@ fn tick(game: &mut Game) {
 }
 
 fn generated_nest(world: &World) -> BlockPos {
-    nearest(world, BlockPos::new(8, 80, 8), 24, is_hive, |p| {
+    nearest(world, BlockPos::new(8, 80, 8), [24; 2], is_hive, |p| {
         Some(distance_squared([8., 80., 8.], centre(p)))
     })
     .unwrap()

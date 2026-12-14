@@ -163,43 +163,59 @@ public final class FarmProbe {
         return new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
     }
 
-    // Reuse the plot between draws, including the second half of a door.
     static void copper(ServerLevel world, PrintWriter out) throws Exception {
         reset(world, P.below(), Blocks.STONE.defaultBlockState());
-        for (var name : java.util.List.of("copper_block", "exposed_copper", "weathered_copper",
-                "oxidized_copper", "waxed_copper_block", "copper_door", "copper_golem_statue",
-                "lightning_rod", "copper_chest", "copper_bulb", "exposed_cut_copper_stairs")) {
-            var target = state(name);
-            boolean door = name.equals("copper_door");
-            for (var neighbour : java.util.List.of("air", "copper_block", "exposed_copper_bars",
-                    "weathered_copper", "oxidized_cut_copper_slab", "waxed_copper_block")) {
-                if (!neighbour.equals("air") && !name.equals("exposed_copper")) continue;
-                for (int distance : neighbour.equals("air") ? new int[]{0} : new int[]{4, 5}) {
-                    var near = P.offset(1, 1, distance - 2);
-                    reset(world, near, state(neighbour));
-                    var random = net.minecraft.util.RandomSource.create(42);
-                    int changes = 0;
-                    int samples = 65536;
-                    reset(world, P, target);
-                    if (door) reset(world, P.above(), state("copper_door[half=upper]"));
-                    int after = -1;
-                    for (int i = 0; i < samples; i++) {
-                        random.setSeed(i * 100003L + 42);
-                        if (target.isRandomlyTicking()) target.randomTick(world, P, random);
-                        var result = world.getBlockState(P);
-                        if (result == target) continue;
-                        changes++;
-                        after = Block.getId(result);
-                        reset(world, P, target);
-                        if (door) reset(world, P.above(), state("copper_door[half=upper]"));
-                    }
-                    out.printf("copper %d %d %d %d %d %d%n", Block.getId(target), Block.getId(state(neighbour)),
-                        distance, samples, changes, after);
-                    reset(world, near, Blocks.AIR.defaultBlockState());
-                    reset(world, P.above(), Blocks.AIR.defaultBlockState());
+        for (var block : BuiltInRegistries.BLOCK) {
+            var name = BuiltInRegistries.BLOCK.getKey(block).getPath();
+            if (!name.contains("copper") && !name.contains("lightning_rod")) continue;
+            if (!block.defaultBlockState().isRandomlyTicking()) continue;
+            if (name.endsWith("_door")) {
+                copperPair(world, out, state(name + "[half=lower]"), P.above(), state(name + "[half=upper]"));
+            } else {
+                copperTicks(world, out, block.defaultBlockState(), P.east(), Blocks.AIR.defaultBlockState(), P);
+                if (name.endsWith("_chest")) {
+                    copperPair(world, out, state(name + "[type=left]"), P.east(), state(name + "[type=right]"));
                 }
             }
         }
+        for (var name : java.util.List.of("oxidized_copper", "waxed_copper_block")) {
+            copperTicks(world, out, state(name), P.east(), Blocks.AIR.defaultBlockState(), P);
+        }
+        for (var neighbour : java.util.List.of("copper_block", "exposed_copper_bars", "weathered_copper",
+                "oxidized_cut_copper_slab", "waxed_copper_block")) {
+            for (int distance : new int[]{4, 5}) {
+                copperTicks(world, out, state("exposed_copper"), P.offset(1, 1, distance - 2), state(neighbour), P);
+            }
+        }
+    }
+
+    static void copperPair(ServerLevel world, PrintWriter out, BlockState first, BlockPos other, BlockState second) {
+        copperTicks(world, out, first, other, second, P);
+        copperTicks(world, out, first, other, second, other);
+    }
+
+    // Tick just one position and record both states after the shape updates.
+    static void copperTicks(ServerLevel world, PrintWriter out, BlockState first, BlockPos other, BlockState second, BlockPos at) {
+        var random = net.minecraft.util.RandomSource.create(42);
+        int samples = 65536, changes = 0;
+        reset(world, P, first);
+        reset(world, other, second);
+        var target = world.getBlockState(at);
+        var a = first;
+        var b = second;
+        for (int i = 0; i < samples; i++) {
+            random.setSeed(i * 100003L + 42);
+            if (target.isRandomlyTicking()) target.randomTick(world, at, random);
+            if (world.getBlockState(P) == first && world.getBlockState(other) == second) continue;
+            changes++;
+            a = world.getBlockState(P);
+            b = world.getBlockState(other);
+            reset(world, P, first);
+            reset(world, other, second);
+        }
+        out.printf("copper %d %d %d %d %d %d %d %d %d %d%n", Block.getId(first), Block.getId(second),
+            other.getX(), other.getY(), other.getZ(), at.equals(P) ? 0 : 1, samples, changes, Block.getId(a), Block.getId(b));
+        reset(world, other, Blocks.AIR.defaultBlockState());
     }
 
     static void soil(ServerLevel world, PrintWriter out, ServerPlayer player) throws Exception {

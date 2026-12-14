@@ -366,8 +366,8 @@ impl Game {
         let seen = &mob.golem().visited;
         let dimension = world.dimension() as u8;
         let rules = &self.rules;
-        super::nearest(world, here, 16, matches, |p| {
-            if here.y.abs_diff(p.y) > 8 || seen.contains(&Place { dimension, pos: p }) {
+        super::nearest(world, here, [32, 8], matches, |p| {
+            if seen.contains(&Place { dimension, pos: p }) {
                 return None;
             }
             let chest = Container::at(world, rules, p)?;
@@ -436,7 +436,8 @@ impl Game {
                     data.ttl = data.ttl.min(140);
                     return None;
                 };
-                (next, 200)
+                // Reaching the far corner on flat ground takes over 500 ticks.
+                (next, 600)
             }
             Job::Walk { pos, remaining, .. } => (pos, remaining),
             Job::Open {
@@ -463,9 +464,14 @@ impl Game {
             pursuit: Some(Pursuit::Hold),
         };
         let (primary, secondary) = chest.positions();
-        let near = std::iter::once(primary)
-            .chain(secondary)
-            .any(|at| distance_squared(centre(at), mob.pos) <= 4.);
+        let near = std::iter::once(primary).chain(secondary).any(|at| {
+            // Along a row the golem can open a chest one block from its face.
+            let centre = centre(at);
+            let [x, _, z] = centre;
+            let dx = ((mob.pos[0] - x).abs() - 0.5).max(0.);
+            let dz = ((mob.pos[2] - z).abs() - 0.5).max(0.);
+            dx * dx + dz * dz <= 1. && distance_squared(centre, mob.pos) <= 4.
+        });
         if let Job::Open { first, second, .. } = job {
             let open = &self.world.open_inventories;
             if !near

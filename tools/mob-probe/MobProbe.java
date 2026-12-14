@@ -878,10 +878,10 @@ public final class MobProbe {
         dump.printf("back %s %s%n", back.getName().getString(), saveMob(world, back).getStringOr("weather_state", ""));
         back.discard();
 
-        // Movement speed zero keeps both chests within reach. Align the clocks on
+        // Movement speed zero keeps the distance to each chest fixed. Align on
         // the first open because the initial search has a random delay.
         for (var plot : List.of("chest", "trapped_chest", "barrel", "shulker_box", "hopper", "wrong",
-                "merge", "remove", "interrupt", "blocked", "locked", "empty")) {
+                "merge", "remove", "interrupt", "blocked", "locked", "empty", "edge", "outside")) {
             run.accept("fill 6 80 6 12 81 10 air");
             String lock = plot.equals("locked") ? "lock:{items:'stick'}," : "";
             run.accept("setblock 8 80 8 copper_chest" + (plot.equals("empty") ? "" :
@@ -890,11 +890,16 @@ public final class MobProbe {
             String target = switch (plot) {
                 case "wrong" -> "chest{Items:[{Slot:3b,id:'diamond',count:12}]}";
                 case "merge" -> "chest{Items:[{Slot:3b,id:'stone',count:62}]}";
-                case "remove", "interrupt", "blocked", "locked", "empty" -> "chest";
+                case "remove", "interrupt", "blocked", "locked", "empty", "edge", "outside" -> "chest";
                 default -> plot;
             };
             run.accept("setblock 10 80 8 " + target);
-            run.accept("summon copper_golem 9.5 80 8.5 {attributes:[{id:'minecraft:movement_speed',base:0.0d}]}");
+            double x = switch (plot) {
+                case "edge" -> 7.0;
+                case "outside" -> 6.99;
+                default -> 9.5;
+            };
+            run.accept("summon copper_golem " + x + " 80 8.5 {attributes:[{id:'minecraft:movement_speed',base:0.0d}]}");
             var mob = world.getEntitiesOfClass(Mob.class, area).getFirst();
             mob.getRandom().setSeed(42);
             int start = -1;
@@ -907,9 +912,7 @@ public final class MobProbe {
                     }
                 }
                 world.tick(() -> true);
-                var data = mob.getEntityData().getNonDefaultValues();
-                String action = "IDLE";
-                if (data != null) for (var v : data) if (v.id() == 17) action = v.value().toString();
+                String action = copperAction(mob);
                 if (start < 0 && (!action.equals("IDLE") || i == 280)) start = i;
                 if (start < 0) continue;
                 var from = (net.minecraft.world.Container)world.getBlockEntity(pos);
@@ -920,6 +923,84 @@ public final class MobProbe {
             }
             mob.discard();
         }
+
+        run.accept("fill 6 80 6 12 81 10 air");
+        run.accept("setblock 8 80 10 chest");
+        for (int[] delta : new int[][]{{32,0,0}, {33,0,0}, {32,0,32}, {0,0,-33},
+                {10,8,0}, {10,9,0}, {10,-8,0}, {10,-9,0}}) {
+            int dx = delta[0], dy = delta[1], dz = delta[2];
+            // Both sides of the height limit need reachable stairs.
+            if (dy != 0) {
+                for (int x = 1; x <= dx + 1; x++) {
+                    int height = Math.clamp(dy, -x, x);
+                    for (int y = -10; y <= 9; y++) {
+                        world.setBlockAndUpdate(pos.offset(x, y, 0), (y < height ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+                    }
+                }
+            }
+            var chest = pos.offset(dx, dy, dz);
+            run.accept("setblock " + (8 + dx) + " " + (80 + dy) + " " + (8 + dz) + " copper_chest{Items:[{Slot:0b,id:'stone',count:45}]}");
+            run.accept("summon copper_golem 8.5 80 8.5 {OnGround:1b}");
+            var mob = world.getEntitiesOfClass(Mob.class, area).getFirst();
+            mob.getRandom().setSeed(42);
+            // Hold the origin fixed until the search has selected a target.
+            double speed = mob.getAttributeValue(Attributes.MOVEMENT_SPEED);
+            mob.getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(0);
+            boolean found = false;
+            for (int i = 0; i < 400 && !found; i++) {
+                world.tick(() -> true);
+                var path = mob.getNavigation().getPath();
+                found = path != null && path.getTarget().equals(chest);
+            }
+            dump.printf("range %d %d %d %s%n", dx, dy, dz, found);
+            if (found) {
+                mob.getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(speed);
+                var from = (net.minecraft.world.Container)world.getBlockEntity(chest);
+                var dest = (net.minecraft.world.Container)world.getBlockEntity(pos.south(2));
+                String last = "IDLE";
+                int start = 0;
+                for (int tick = 1; tick <= 1400; tick++) {
+                    world.tick(() -> true);
+                    String action = copperAction(mob);
+                    if (action.equals(last)) continue;
+                    dump.printf("walk %d %s %d %d %d%n", tick - start, action, mob.getMainHandItem().getCount(),
+                        from.getItem(0).getCount(), dest.getItem(0).getCount());
+                    start = tick;
+                    last = action;
+                    if (!dest.getItem(0).isEmpty()) break;
+                }
+                dest.clearContent();
+            }
+            mob.discard();
+            world.setBlockAndUpdate(chest, Blocks.AIR.defaultBlockState());
+        }
+
+        run.accept("fill 6 80 6 12 81 10 air");
+        for (var stage : List.of("unaffected", "exposed", "weathered", "oxidized")) {
+            for (long next : new long[]{-1, -2, 1234567}) {
+                run.accept("summon copper_golem 8.5 80 8.5 {NoAI:1b,OnGround:1b,weather_state:'" + stage + "',next_weather_age:" + next + "L}");
+                var mob = world.getEntitiesOfClass(Mob.class, area).getFirst();
+                var before = saveMob(world, mob);
+                var bolt = new net.minecraft.world.entity.LightningBolt(EntityTypes.LIGHTNING_BOLT, world);
+                bolt.setPos(mob.position());
+                world.addFreshEntity(bolt);
+                // A bolt can strike the same mob on consecutive ticks.
+                bolt.tick();
+                bolt.tick();
+                var after = saveMob(world, mob);
+                dump.printf("bolt %s %d %s %d %.1f%n", before.getStringOr("weather_state", ""), before.getLongOr("next_weather_age", 0),
+                    after.getStringOr("weather_state", ""), after.getLongOr("next_weather_age", 0), mob.getHealth());
+                bolt.discard();
+                mob.discard();
+                run.accept("setblock 8 80 8 air");
+            }
+        }
+    }
+
+    static String copperAction(Mob mob) {
+        var data = mob.getEntityData().getNonDefaultValues();
+        if (data != null) for (var v : data) if (v.id() == 17) return v.value().toString();
+        return "IDLE";
     }
 
     static void flatGround(ServerLevel world) throws Exception {

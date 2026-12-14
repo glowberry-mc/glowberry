@@ -266,6 +266,8 @@ pub struct MobHooks {
     pub baby_dimensions: Option<[f64; 3]>,
     /// The speed modifier for an idle stroll, 1 unless the type says.
     pub stroll_speed: Option<f64>,
+    /// Continue a visit beyond the follow range in several short paths.
+    pub partial_visits: bool,
     pub initial_metadata: Option<MetadataHook>,
     pub metadata: Option<MetadataHook>,
     /// Returns true for a field the type owns. Other fields are retained as NBT.
@@ -369,6 +371,7 @@ impl MobHooks {
         data: None,
         baby_dimensions: None,
         stroll_speed: None,
+        partial_visits: false,
         initial_metadata: None,
         metadata: None,
         read_field: None,
