@@ -2,10 +2,7 @@
 
 use glowberry_anvil::Difficulty;
 use glowberry_data::{Aabb, block};
-use glowberry_protocol::{
-    encode,
-    packets::play::{self, GameMode},
-};
+use glowberry_protocol::packets::play::GameMode;
 
 use super::{Game, Mob, Player, Pursuit, Slot, Target, distance_squared, melee_attribute};
 use crate::{
@@ -106,7 +103,6 @@ impl Game {
             || self.world.rains_at(eye)
             || self.world.rains_at(feet);
         let damage = mob.tick_fire(wet);
-        let mut broke_helmet = false;
         if daylight
             && !wet
             && self.world.block(feet) != block::POWDER_SNOW
@@ -116,25 +112,8 @@ impl Game {
             if mob.equipment("head").is_empty() {
                 mob.ignite(160);
             } else if self.rng.below(2) != 0 {
-                broke_helmet = mob.wear_helmet(&mut self.rng);
+                self.wear_mob_armour(slot, 5, "head", 1);
             }
-        }
-        let id = mob.id;
-        if broke_helmet {
-            self.broadcast_entity(
-                id,
-                encode(&play::EntityEvent {
-                    entity_id: id,
-                    event: 49,
-                }),
-            );
-            self.broadcast_entity(
-                id,
-                encode(&play::SetEquipment {
-                    entity_id: id,
-                    slots: &[(5, glowberry_protocol::item::ItemStack::EMPTY)],
-                }),
-            );
         }
         if damage {
             self.damage_mob(slot, 1.0, "minecraft:on_fire", None, 0, false);

@@ -1,79 +1,268 @@
-use glowberry_data::{StaticRegistry, block};
+use glowberry_data::{StaticRegistry, block, enchantments::Action};
 use glowberry_protocol::{
+    encode,
     item::ItemStack,
     packets::{
         block::BlockPos,
-        play::{AttributeModifier, UpdateAttributes},
+        play::{self, AttributeModifier, UpdateAttributes},
     },
 };
 use smallvec::SmallVec;
 
-use super::{Game, Player};
+use super::{Game, Player, effects::Living};
 use crate::{
     block::{BlockWorld, flags},
     enchantments::{self, FEET, HEAD, MAIN},
-    entity::{Entities, mob::block_at},
+    entity::{Entities, Slot, mob::block_at},
     vitals::DamageKind,
 };
 
-const ATTRIBUTES: [(&str, usize, u8, f64); 4] = [
-    ("minecraft:mining_efficiency", 0, MAIN, 0.0),
-    ("minecraft:submerged_mining_speed", 5, HEAD, 0.2),
-    ("minecraft:oxygen_bonus", 5, HEAD, 0.0),
-    ("minecraft:water_movement_efficiency", 8, FEET, 0.0),
+const ATTRIBUTES: [(&str, u8, f64); 5] = [
+    ("minecraft:mining_efficiency", MAIN, 0.0),
+    ("minecraft:submerged_mining_speed", HEAD, 0.2),
+    ("minecraft:oxygen_bonus", HEAD, 0.0),
+    ("minecraft:water_movement_efficiency", FEET, 0.0),
+    ("minecraft:sneaking_speed", 8, 0.3),
 ];
 
 impl Player {
-    /// The client predicts mining and swimming using the synced attributes.
-    pub(super) fn sync_enchantment_attributes(&mut self) {
-        let keys = ATTRIBUTES.map(|(name, slot, mask, _)| {
-            let stack = if slot == 0 {
-                self.inventory.main_hand()
+    pub(super) fn location_modifiers(
+        &self,
+        attribute: &'static str,
+    ) -> impl Iterator<Item = AttributeModifier<'static>> + '_ {
+        enchantments::effects(self.inventory.slot(8), FEET).filter_map(move |(level, effect)| {
+            if let Action::LocationAttribute(name, id, operation, amount) = effect.action
+                && self.location_level == level
+                && name == attribute
+            {
+                Some(AttributeModifier {
+                    id,
+                    amount: f64::from(amount.value(level)),
+                    operation: i32::from(operation),
+                })
             } else {
-                self.inventory.slot(slot)
-            };
-            enchantments::attributes(stack, mask, name)
+                None
+            }
+        })
+    }
+
+    fn set_location_level(&mut self, level: u8) {
+        if self.location_level == level {
+            return;
+        }
+        self.location_level = level;
+        self.send_effect_attributes(super::effects::AttributeUpdate::Movement);
+        let modifiers: SmallVec<[_; 2]> = self
+            .location_modifiers("minecraft:movement_efficiency")
+            .collect();
+        let id = StaticRegistry::get("minecraft:attribute")
+            .unwrap()
+            .id_of("minecraft:movement_efficiency")
+            .unwrap();
+        self.send(&UpdateAttributes {
+            entity_id: self.entity_id,
+            attributes: &[(id as i32, 0., &modifiers)],
         });
-        let values = std::array::from_fn(|index| {
-            let (_, _, _, base) = ATTRIBUTES[index];
-            keys[index]
-                .iter()
-                .fold(base, |total, (_, op, amount)| match op {
-                    0 => total + amount,
-                    1 => total + base * amount,
-                    _ => total * (1.0 + amount),
-                }) as f32
-        });
-        if values == self.sent_enchantment_attributes {
+    }
+
+    /// Compare with the equipment snapshot already kept for other viewers.
+    pub(super) fn sync_enchantment_attributes(
+        &self,
+        slot: u8,
+        previous: &ItemStack,
+        stack: &ItemStack,
+    ) {
+        if enchantments::list(previous, false) == enchantments::list(stack, false) {
             return;
         }
         let registry = StaticRegistry::get("minecraft:attribute").expect("vanilla attributes");
-        let modifiers: [_; 4] = keys.map(|entries| {
-            entries
+        for (name, mask, base) in ATTRIBUTES {
+            if mask != 1 << slot {
+                continue;
+            }
+            let entries = enchantments::attributes(stack, mask, name);
+            if entries == enchantments::attributes(previous, mask, name) {
+                continue;
+            }
+            let modifiers: SmallVec<[_; 2]> = entries
                 .into_iter()
                 .map(|(id, operation, amount)| AttributeModifier {
                     id,
                     amount,
                     operation: i32::from(operation),
                 })
-                .collect::<SmallVec<[_; 2]>>()
-        });
-        let mut updates = SmallVec::<[_; 4]>::new();
-        for (index, (name, _, _, base)) in ATTRIBUTES.into_iter().enumerate() {
-            if self.sent_enchantment_attributes[index] != values[index] {
-                let id = registry.id_of(name).expect("vanilla attribute") as i32;
-                updates.push((id, base, modifiers[index].as_slice()));
-            }
+                .collect();
+            let id = registry.id_of(name).expect("vanilla attribute") as i32;
+            self.send(&UpdateAttributes {
+                entity_id: self.entity_id,
+                attributes: &[(id, base, &modifiers)],
+            });
         }
-        self.send(&UpdateAttributes {
-            entity_id: self.entity_id,
-            attributes: &updates,
-        });
-        self.sent_enchantment_attributes = values;
     }
 }
 
 impl Game {
+    pub(super) fn tick_boots(&mut self, index: usize, changed: bool) {
+        let player = &self.players[index];
+        let boots = player.inventory.slot(8);
+        if enchantments::list(boots, false).is_empty() {
+            self.players[index].set_location_level(0);
+            return;
+        }
+        let event = enchantments::Event {
+            active: player.location_level != 0,
+            ground: player.on_ground,
+            flying: player.flying,
+            riding: player.controls.vehicle != 0,
+            tick: self.ticks,
+            ..Default::default()
+        };
+        self.boot_effects(
+            Living::Player(index),
+            boots.clone(),
+            event,
+            player.known_movement,
+            changed,
+        );
+    }
+
+    pub(super) fn mob_boots(&mut self, slot: Slot, before: [f64; 3]) {
+        let mob = self.entities.mob(slot);
+        if mob.extra.is_none() && !mob.sync.location_active() {
+            return;
+        }
+        let boots = mob.equipment("feet");
+        if enchantments::list(&boots, false).is_empty() {
+            self.entities.mob_mut(slot).sync.set_location_active(false);
+            return;
+        }
+        let event = enchantments::Event {
+            active: mob.sync.location_active(),
+            ground: mob.on_ground,
+            riding: mob.vehicle != 0,
+            tick: u64::from(mob.ticks),
+            ..Default::default()
+        };
+        let changed = block_at(mob.pos) != block_at(before);
+        let movement = std::array::from_fn(|i| mob.pos[i] - before[i]);
+        self.boot_effects(Living::Mob(slot), boots, event, movement, changed);
+    }
+
+    fn boot_effects(
+        &mut self,
+        wearer: Living,
+        boots: ItemStack,
+        mut event: enchantments::Event,
+        [dx, _, dz]: [f64; 3],
+        changed: bool,
+    ) {
+        let [x, y, z] = wearer.position(self);
+        event.speed = dx.hypot(dz) * 20.;
+        event.surface = Some(self.world.block(block_at([x, y - 0.500001, z])));
+        let context = enchantments::Context {
+            target: Some(wearer.entity_type(self).name()),
+            ..Default::default()
+        };
+        let mut next = 0;
+        for (level, effect) in enchantments::effects(&boots, FEET) {
+            match effect.action {
+                Action::LocationWear(_) if changed => (),
+                Action::Frost(_) if changed && matches!(wearer, Living::Mob(_)) => (),
+                Action::LocationAttribute(..)
+                | Action::TickParticle(..)
+                | Action::TickSound(..) => (),
+                _ => continue,
+            }
+            if !context.test(effect.condition, level, &event, &mut Some(&mut self.rng)) {
+                continue;
+            }
+            match effect.action {
+                Action::LocationAttribute(..) => next = level,
+                Action::Frost(_) => self.frost_walk([x, y, z], &boots),
+                Action::LocationWear(wear) => {
+                    let cost = wear.value(level) as u16;
+                    match wearer {
+                        Living::Player(index)
+                            if !self.players[index].game_mode.is_invulnerable() =>
+                        {
+                            self.wear_equipment(index, 8, cost, 52)
+                        }
+                        Living::Mob(slot) if self.wear_mob_armour(slot, 2, "feet", cost) => {
+                            next = 0
+                        }
+                        _ => (),
+                    }
+                }
+                Action::TickSound(sound, volume, min, max) => {
+                    let pitch = min + self.rng.next_f32() * (max - min);
+                    self.entity_sound_from(sound, [x, y, z], volume, pitch, 7);
+                }
+                Action::TickParticle(name, values) => {
+                    let Some(id) =
+                        StaticRegistry::get("minecraft:particle_type").and_then(|r| r.id_of(name))
+                    else {
+                        continue;
+                    };
+                    let mut offset = || f64::from(self.rng.next_f32() - 0.5) * 0.6;
+                    let scale = values[1].value(level);
+                    let packet = encode(&play::LevelParticles {
+                        particle_id: id as i32,
+                        override_limiter: false,
+                        always_show: false,
+                        uniform: false,
+                        position: [
+                            x + offset(),
+                            y + f64::from(values[0].value(level)),
+                            z + offset(),
+                        ],
+                        delta: [dx as f32 * scale, values[2].value(level), dz as f32 * scale],
+                        speed: values[3].value(level),
+                        count: 0,
+                    });
+                    for viewer in &self.players {
+                        if super::mobs::distance_squared([x, y, z], viewer.position) < 1024. {
+                            viewer.send_bytes(packet.clone());
+                        }
+                    }
+                }
+                _ => (),
+            }
+        }
+        match wearer {
+            Living::Player(index) => self.players[index].set_location_level(next),
+            Living::Mob(slot) => self
+                .entities
+                .mob_mut(slot)
+                .sync
+                .set_location_active(next != 0),
+        }
+    }
+
+    pub(super) fn wear_mob_armour(&mut self, slot: Slot, index: u8, name: &str, cost: u16) -> bool {
+        let mob = self.entities.mob_mut(slot);
+        if !mob.wear_armour(name, cost, &mut self.rng) {
+            return false;
+        }
+        let id = mob.id;
+        if let Some(&event) = [47, 48, 52, 51, 50, 49].get(usize::from(index)) {
+            self.broadcast_entity(
+                id,
+                encode(&play::EntityEvent {
+                    entity_id: id,
+                    event,
+                }),
+            );
+        }
+        self.broadcast_entity(
+            id,
+            encode(&play::SetEquipment {
+                entity_id: id,
+                slots: &[(index, ItemStack::EMPTY)],
+            }),
+        );
+        true
+    }
+
     pub(super) fn player_thorns(&mut self, index: usize, attacker: i32) {
         let enemy = self
             .entities

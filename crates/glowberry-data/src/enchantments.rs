@@ -65,9 +65,28 @@ pub enum Target {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub enum Flag {
+    Active,
+    Ground,
+    Flying,
+    Gliding,
+    Wet,
+    Riding,
+    Player,
+    Creative,
+    Storm,
+    Sky,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub enum Condition {
     Always,
-    Never,
+    Any(&'static [Self]),
+    Flag(Flag, bool),
+    Surface(Set),
+    MinSpeed(f32),
+    Period(u32),
+    Food(i32),
     Entity(Target, Set),
     Direct(bool),
     DamageTags(&'static [(TagKey, bool)]),
@@ -108,10 +127,33 @@ pub enum ValueKind {
     SmashDamage,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sound {
+    Spin,
+    ChargeStart,
+    ChargeMiddle,
+    ChargeEnd,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Action {
+    Sounds(Sound, &'static [&'static str]),
+    LocationAttribute(&'static str, &'static str, u8, Amount),
+    LocationWear(Amount),
+    TickParticle(&'static str, &'static [Amount; 4]),
+    TickSound(&'static str, f32, f32, f32),
+    Lightning {
+        block: bool,
+        sound: &'static str,
+        volume: f32,
+        pitch: f32,
+    },
+    Lunge {
+        amounts: &'static [Amount; 5],
+        sounds: &'static [&'static str],
+    },
     Value(ValueKind, Operation, Amount),
-    Attribute(&'static str, &'static str, u8, Amount),
+    Attribute(u8, &'static str, &'static str, u8, Amount),
     Ignite(Amount),
     WindBurst {
         min_fall: f32,
@@ -199,3 +241,17 @@ pub fn repair_materials(item: ItemId) -> Set {
 }
 
 include!(concat!(env!("OUT_DIR"), "/enchantments.rs"));
+
+#[test]
+fn every_vanilla_enchantment_bakes() {
+    let entries = &definitions().entries;
+    assert_eq!(entries.len(), 43);
+    for entry in entries {
+        // Fortune is read by loot functions and has no effect component.
+        assert!(
+            entry.name == "minecraft:fortune" || !entry.effects.is_empty(),
+            "no effects for {}",
+            entry.name
+        );
+    }
+}

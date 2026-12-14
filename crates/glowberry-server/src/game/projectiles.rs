@@ -209,21 +209,48 @@ impl Game {
         true
     }
 
-    fn channel(&mut self, slot: Slot, position: [f64; 3]) {
+    fn channel(&mut self, slot: Slot, position: [f64; 3], block: bool) {
         let trident = self.entities.arrow(slot);
-        if !self.world.storm_active()
-            || !self.world.sees_sky(block_at(position))
-            || crate::loot::enchantment_level(&trident.stack, "minecraft:channeling") == 0
-        {
+        let context = EnchantContext {
+            target: block.then_some(trident.kind.name()),
+            direct: Some(trident.kind.name()),
+            ..Default::default()
+        };
+        let pos = block_at(position);
+        let event = crate::enchantments::Event {
+            storm: self.world.storm_active(),
+            sky: self.world.sees_sky(pos),
+            surface: block.then(|| self.world.block(pos)),
+            ..Default::default()
+        };
+        let Some((sound, volume, pitch)) =
+            crate::enchantments::effects(&trident.stack, crate::enchantments::ANY).find_map(
+                |(level, effect)| {
+                    if let glowberry_data::enchantments::Action::Lightning {
+                        block: on_block,
+                        sound,
+                        volume,
+                        pitch,
+                    } = effect.action
+                        && block == on_block
+                        && context.test(effect.condition, level, &event, &mut None)
+                    {
+                        Some((sound, volume, pitch))
+                    } else {
+                        None
+                    }
+                },
+            )
+        else {
             return;
-        }
+        };
         let owner = self
             .players
             .iter()
             .find(|p| p.uuid.as_u128() == trident.owner)
             .map(|p| p.entity_id);
         self.strike(position, false, owner);
-        self.entity_sound("minecraft:item.trident.thunder", position, 5.0, 1.0);
+        self.entity_sound(sound, position, volume, pitch);
     }
 
     pub(super) fn tick_arrow(&mut self, slot: Slot) {
@@ -462,10 +489,7 @@ impl Game {
             let burning = arrow.fire > 0;
             let trident = matches!(arrow.kind, Kind::Trident { .. });
             self.arrow_hit_sound(slot);
-            if trident
-                && glowberry_data::tags::block::LIGHTNING_RODS
-                    .contains(self.world.block(pos).block().0)
-            {
+            if trident {
                 // A hit exactly on a face still belongs to the rod's block.
                 let corner = [pos.x, pos.y, pos.z].map(f64::from);
                 self.channel(
@@ -473,6 +497,7 @@ impl Game {
                     std::array::from_fn(|i| {
                         stop[i].clamp(corner[i] + 1e-5, corner[i] + 1.0 - 1e-5)
                     }),
+                    true,
                 );
             }
             if let Some(score) = self.hit_target_block(pos, stop, 20, burning) {
@@ -618,8 +643,8 @@ impl Game {
             let pos = arrow.pos;
             if landed {
                 match target {
-                    Target::Player(i) => self.channel(slot, self.players[i].position),
-                    Target::Mob(mob) => self.channel(slot, self.entities.mob(mob).pos),
+                    Target::Player(i) => self.channel(slot, self.players[i].position, false),
+                    Target::Mob(mob) => self.channel(slot, self.entities.mob(mob).pos, false),
                     Target::Crystal(_) => {}
                 }
             }

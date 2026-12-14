@@ -713,6 +713,9 @@ fn damage_effects_and_channeling_match_vanilla() {
             [8.5, 101., 6.5]
         };
         let target = game.summon("minecraft:cow", pos, Compound::new()).unwrap();
+        game.entities
+            .mob_mut(target)
+            .set_attribute("minecraft:max_health", 100.);
         game.entities.mob_mut(target).health = 100.;
         if spin {
             let player = &mut game.players[0];

@@ -464,6 +464,7 @@ impl Game {
         if swimmer.is_some_and(|s| s.appearance == vanilla::aquatic::Appearance::Inflation) {
             self.sting_contacts(slot);
         }
+        self.mob_boots(slot, before);
         self.tick_mob_contact(slot, before);
         self.bubble_particles(result.bubble_surfaces);
         if result.growth_particle {
@@ -718,13 +719,13 @@ impl Game {
         ) else {
             return false;
         };
-        let mut thorns = SmallVec::<[f32; 4]>::new();
+        let mut thorns = SmallVec::<[_; 4]>::new();
         if player_attack {
-            for (slot, _, stack) in mob.equipped() {
+            for (index, name, stack) in mob.equipped() {
                 thorns.extend(
-                    enchanting::retaliation(&stack, 1 << slot, &mut self.rng)
+                    enchanting::retaliation(&stack, 1 << index, &mut self.rng)
                         .into_iter()
-                        .map(|(damage, _)| damage),
+                        .map(|(damage, wear)| (index, name, damage, wear)),
                 );
             }
         }
@@ -889,8 +890,9 @@ impl Game {
             if !hurt.killed {
                 self.anger_from_hit(slot, index);
             }
-            for damage in thorns {
+            for (piece, name, damage, wear) in thorns {
                 self.hurt(index, crate::vitals::DamageKind::Thorns, damage);
+                self.wear_mob_armour(slot, piece, name, wear);
             }
         }
         true

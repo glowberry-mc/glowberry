@@ -103,13 +103,16 @@ impl Player {
         }
     }
 
-    fn send_effect_attributes(&self, changed: AttributeUpdate) {
+    pub(super) fn send_effect_attributes(&self, changed: AttributeUpdate) {
         send_attributes(
             &self.effects,
             self.entity_id,
             changed,
-            |name, _| match name {
-                "minecraft:movement_speed" => Some(f64::from(self.walk_speed)),
+            |name, modifiers| match name {
+                "minecraft:movement_speed" => {
+                    modifiers.extend(self.location_modifiers("minecraft:movement_speed"));
+                    Some(f64::from(self.walk_speed))
+                }
                 "minecraft:max_health" => Some(f64::from(crate::vitals::MAX_HEALTH)),
                 "minecraft:max_absorption" | "minecraft:luck" => Some(0.),
                 "minecraft:attack_speed" => Some(4.),

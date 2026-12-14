@@ -677,6 +677,16 @@ impl MobSync {
     const ARROWS_CHANGED: u8 = 4;
     const EFFECTS_CHANGED: u8 = 8;
     const BOOST_CHANGED: u8 = 16;
+    const LOCATION_ACTIVE: u8 = 32;
+
+    pub fn location_active(self) -> bool {
+        self.flags & Self::LOCATION_ACTIVE != 0
+    }
+
+    pub fn set_location_active(&mut self, active: bool) {
+        self.flags =
+            (self.flags & !Self::LOCATION_ACTIVE) | (u8::from(active) * Self::LOCATION_ACTIVE);
+    }
 
     pub fn boost_changed(self) -> bool {
         self.flags & Self::BOOST_CHANGED != 0
@@ -985,16 +995,31 @@ impl Mob {
     }
 
     pub fn speed(&self) -> f64 {
-        let freezing = crate::effects::freezing_slowdown(self.frozen_ticks);
+        let mut adjustment = crate::effects::freezing_slowdown(self.frozen_ticks);
+        if self.sync.location_active() {
+            for (level, effect) in
+                crate::enchantments::effects(&self.equipment("feet"), crate::enchantments::FEET)
+            {
+                if let glowberry_data::enchantments::Action::LocationAttribute(
+                    "minecraft:movement_speed",
+                    _,
+                    0,
+                    amount,
+                ) = effect.action
+                {
+                    adjustment += f64::from(amount.value(level));
+                }
+            }
+        }
         let Some(hostile) = &self.ty.hostile else {
             return (self.ty.speed
                 + self.ty.hooks.speed_bonus.map_or(0.0, |bonus| bonus(self))
-                + freezing)
+                + adjustment)
                 * self.effects.move_multiplier();
         };
         let speed = (self.attribute("minecraft:movement_speed", self.ty.speed)
             + self.ty.hooks.speed_bonus.map_or(0.0, |bonus| bonus(self))
-            + freezing)
+            + adjustment)
             * self.effects.move_multiplier();
         // Vanilla also saves the baby modifier in the attribute list.
         let has_baby_modifier = self

@@ -1,5 +1,6 @@
 //! Player item use, bows, crossbows and tridents.
 
+use glowberry_data::enchantments::Sound as EnchantSound;
 use glowberry_data::enchantments::ValueKind;
 use glowberry_protocol::{
     encode,
@@ -399,7 +400,13 @@ impl Game {
         player.inventory.set_slot(draw.slot, loaded);
         let pos = player.position;
         let pitch = 1.0 / (self.rng.next_f32() * 0.5 + 1.0) + 0.2;
-        self.entity_sound_from("minecraft:item.crossbow.loading_end", pos, 1.0, pitch, 7);
+        if let Some(sound) = enchanting::sound(
+            &draw.stack,
+            EnchantSound::ChargeEnd,
+            "minecraft:item.crossbow.loading_end",
+        ) {
+            self.entity_sound_from(sound, pos, 1.0, pitch, 7);
+        }
     }
 
     fn fire_crossbow(&mut self, index: usize, hand: Hand, slot: usize) {
@@ -487,20 +494,24 @@ impl Game {
             self.release_bow(index);
             return;
         }
-        let quick = crate::loot::enchantment_level(&draw.stack, "minecraft:quick_charge");
         let sound = if elapsed == duration.div_ceil(5) + 1 {
-            match quick {
-                0 => "minecraft:item.crossbow.loading_start",
-                1 => "minecraft:item.crossbow.quick_charge_1",
-                2 => "minecraft:item.crossbow.quick_charge_2",
-                _ => "minecraft:item.crossbow.quick_charge_3",
-            }
-        } else if quick == 0 && elapsed == (duration / 2) + 2 {
-            "minecraft:item.crossbow.loading_middle"
+            enchanting::sound(
+                &draw.stack,
+                EnchantSound::ChargeStart,
+                "minecraft:item.crossbow.loading_start",
+            )
+        } else if elapsed == (duration / 2) + 2 {
+            enchanting::sound(
+                &draw.stack,
+                EnchantSound::ChargeMiddle,
+                "minecraft:item.crossbow.loading_middle",
+            )
         } else {
-            return;
+            None
         };
-        self.entity_sound_from(sound, player.position, 0.5, 1.0, 7);
+        if let Some(sound) = sound {
+            self.entity_sound_from(sound, player.position, 0.5, 1.0, 7);
+        }
     }
 
     fn can_use_trident(&self, index: usize, stack: &ItemStack) -> bool {
@@ -543,6 +554,8 @@ impl Game {
 
     pub(super) fn tick_player_use(&mut self, index: usize) {
         let player = &mut self.players[index];
+        let changed = crate::entity::mob::block_at(player.last_tick_position)
+            != crate::entity::mob::block_at(player.position);
         player.known_movement = std::array::from_fn(|axis| {
             (player.position[axis] - player.last_tick_position[axis]).clamp(-10.0, 10.0)
         });
@@ -576,7 +589,7 @@ impl Game {
         self.players[index].tick_cooldowns();
         self.tick_crossbow(index);
         self.sync_hands(index);
-        self.players[index].sync_enchantment_attributes();
+        self.tick_boots(index, changed);
     }
 
     pub(super) fn start_eating(&mut self, index: usize, hand: Hand, slot: usize) -> bool {
@@ -618,9 +631,10 @@ impl Game {
         let player = &mut self.players[index];
         let mut equipment = smallvec::SmallVec::<[_; 6]>::new();
         for (slot, stack) in player.equipment() {
-            let previous = &mut player.sent_equipment[usize::from(slot)];
+            let previous = &player.sent_equipment[usize::from(slot)];
             if !same_stack(&stack, previous) {
-                *previous = stack.clone();
+                player.sync_enchantment_attributes(slot, previous, &stack);
+                player.sent_equipment[usize::from(slot)] = stack.clone();
                 equipment.push((slot, stack));
             }
         }

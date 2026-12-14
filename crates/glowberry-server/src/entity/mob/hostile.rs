@@ -285,35 +285,37 @@ impl Mob {
     }
 
     /// Mutate only the damage component so unknown saved components round-trip.
-    pub fn wear_helmet(&mut self, rng: &mut crate::rng::Rng) -> bool {
-        let helmet = self.equipment("head");
-        let Some(max) = helmet.integer_component(
+    pub fn wear_armour(&mut self, slot: &str, cost: u16, rng: &mut crate::rng::Rng) -> bool {
+        let stack = self.equipment(slot);
+        let Some(max) = stack.integer_component(
             "minecraft:max_damage",
-            helmet.item().max_damage().map(i32::from),
+            stack.item().max_damage().map(i32::from),
         ) else {
             return false;
         };
-        if helmet.has_unit_component("minecraft:unbreakable")
-            || crate::enchantments::durability(&helmet, 1, rng) == 0
-        {
+        if stack.has_unit_component("minecraft:unbreakable") {
             return false;
         }
-        let damage = helmet
+        let wear = crate::enchantments::durability(&stack, cost, rng);
+        if wear == 0 {
+            return false;
+        }
+        let damage = stack
             .integer_component("minecraft:damage", Some(0))
             .unwrap_or(0)
-            .saturating_add(1);
+            .saturating_add(wear);
         let equipment = std::sync::Arc::make_mut(self.extra.as_mut().unwrap())
             .compound_mut("equipment")
             .unwrap();
         if damage >= max {
-            equipment.remove("head");
+            equipment.remove(slot);
             return true;
         }
-        let head = equipment.compound_mut("head").unwrap();
-        if let Some(components) = head.compound_mut("components") {
+        let saved = equipment.compound_mut(slot).unwrap();
+        if let Some(components) = saved.compound_mut("components") {
             components.insert("minecraft:damage", damage);
         } else {
-            head.insert(
+            saved.insert(
                 "components",
                 glowberry_nbt::Compound::new().with("minecraft:damage", damage),
             );

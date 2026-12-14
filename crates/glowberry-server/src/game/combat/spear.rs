@@ -15,9 +15,51 @@ impl Game {
             return;
         }
         player.last_attack = Some(self.ticks);
+        let weapon = player.inventory.main_hand().clone();
         self.spear_attack(index, spear, None);
+        self.lunge(index, &weapon);
         self.combat_sound_except(index, spear.jab_sound);
         self.swing(index, Hand::Main);
+    }
+
+    fn lunge(&mut self, index: usize, weapon: &ItemStack) {
+        for (level, effect) in enchantments::effects(weapon, MAIN) {
+            let Action::Lunge { amounts, sounds } = effect.action else {
+                continue;
+            };
+            let [wear, exhaustion, impulse, volume, pitch] = *amounts;
+            let player = &mut self.players[index];
+            let event = enchantments::Event {
+                riding: player.controls.vehicle != 0,
+                gliding: player.gliding(),
+                wet: crate::entity::projectile::touches_water(&self.world, player.hitbox()),
+                creative: player.game_mode == GameMode::Creative,
+                food: player.vitals.food,
+                ..Default::default()
+            };
+            if !Context::melee("minecraft:player").test(
+                effect.condition,
+                level,
+                &event,
+                &mut Some(&mut self.rng),
+            ) {
+                continue;
+            }
+            let [x, z] = player.forward();
+            let force =
+                f64::from(impulse.value(level)) * f64::from(player.pitch).to_radians().cos();
+            player.add_exhaustion(exhaustion.value(level));
+            player.add_motion([x * force, 0., z * force]);
+            let pos = player.position;
+            self.damage_held_item(index, false, wear.value(level) as u16);
+            self.entity_sound_from(
+                enchantments::level_sound(sounds, level),
+                pos,
+                volume.value(level),
+                pitch.value(level),
+                7,
+            );
+        }
     }
 
     pub(in crate::game) fn tick_spear(&mut self, index: usize) {

@@ -1,5 +1,9 @@
 import com.mojang.authlib.GameProfile;
 import java.io.PrintWriter;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.item.enchantment.EnchantmentEffectComponents;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Optional;
@@ -58,6 +62,8 @@ public final class EnchantmentProbe {
             try (var out = new PrintWriter("vanilla.tsv")) {
                 if (args.length > 0 && args[0].equals("frost-walker")) {
                     frostWalker(out, world, player);
+                } else if (args.length > 0 && args[0].equals("effects")) {
+                    effects(out, world, player);
                 } else if (args.length > 0 && args[0].equals("projectiles")) {
                     projectiles(out, world, player);
                 } else {
@@ -184,6 +190,114 @@ public final class EnchantmentProbe {
         for (var position : new BlockPos[] {source, flowing, grate, covered, occupied}) {
             out.printf("frost-walker\t%s\t%s%n", position, world.getBlockState(position));
         }
+    }
+
+    private static float exhaustion(ServerPlayer player) {
+        var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, player.registryAccess());
+        player.getFoodData().addAdditionalSaveData(output);
+        return output.buildResult().getFloatOr("foodExhaustionLevel", 0);
+    }
+
+    private static void effects(PrintWriter out, ServerLevel world, ServerPlayer player) {
+        var pig = EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND);
+        var attack = world.damageSources().playerAttack(player);
+        var arrow = new ItemStack(Items.ARROW);
+        for (int n = 1; n <= 3; n++) {
+            var rod = enchanted(world, Items.FISHING_ROD, Enchantments.LURE, n);
+            rod.enchant(world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.LUCK_OF_THE_SEA), n);
+            var spin = enchanted(world, Items.TRIDENT, Enchantments.RIPTIDE, n);
+            var loyalty = enchanted(world, Items.TRIDENT, Enchantments.LOYALTY, n);
+            var bow = enchanted(world, Items.CROSSBOW, Enchantments.QUICK_CHARGE, n);
+            var sounds = EnchantmentHelper.pickHighestLevel(bow, EnchantmentEffectComponents.CROSSBOW_CHARGING_SOUNDS).orElseThrow();
+            var tridentSound = EnchantmentHelper.pickHighestLevel(spin, EnchantmentEffectComponents.TRIDENT_SOUND).orElseThrow();
+            out.printf("gear\t%d\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%d%n", n,
+                EnchantmentHelper.getFishingTimeReduction(world, rod, player),
+                EnchantmentHelper.getFishingLuckBonus(world, rod, player),
+                EnchantmentHelper.getTridentReturnToOwnerAcceleration(world, loyalty, player),
+                EnchantmentHelper.getTridentSpinAttackStrength(spin, player),
+                tridentSound.unwrapKey().orElseThrow().identifier(),
+                sounds.start().orElseThrow().unwrapKey().orElseThrow().identifier(), sounds.mid().isPresent(),
+                sounds.end().orElseThrow().unwrapKey().orElseThrow().identifier(),
+                EnchantmentHelper.getPiercingCount(world, enchanted(world, Items.CROSSBOW, Enchantments.PIERCING, n), arrow));
+            var mace = enchanted(world, Items.MACE, Enchantments.BREACH, n);
+            var density = enchanted(world, Items.MACE, Enchantments.DENSITY, n);
+            var sword = enchanted(world, Items.IRON_SWORD, Enchantments.SWEEPING_EDGE, n);
+            for (var slot : new EquipmentSlot[]{EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND}) {
+                double[] ratio = {0};
+                EnchantmentHelper.forEachModifier(sword, slot, (attr, mod) -> ratio[0] += mod.amount());
+                out.printf("melee\t%d\t%s\t%s\t%s\t%s%n", n, slot.getName(), ratio[0],
+                    EnchantmentHelper.modifyArmorEffectiveness(world, mace, pig, attack, 0.8f),
+                    EnchantmentHelper.modifyFallBasedDamage(world, density, pig, attack, 0f));
+            }
+            for (int food : new int[]{6, 7}) {
+                var spear = enchanted(world, Items.IRON_SPEAR, Enchantments.LUNGE, n);
+                player.setItemSlot(EquipmentSlot.MAINHAND, spear);
+                player.getFoodData().setFoodLevel(food);
+                player.setDeltaMovement(0, 0, 0);
+                player.setYRot(0);
+                player.setXRot(30);
+                float before = exhaustion(player);
+                EnchantmentHelper.doPostPiercingAttackEffects(world, player);
+                out.printf("lunge\t%d\t%d\t%d\t%s\t%s%n", n, food, spear.getDamageValue(),
+                    exhaustion(player) - before, player.getDeltaMovement().z);
+            }
+        }
+        var boots = enchanted(world, Items.IRON_BOOTS, Enchantments.SOUL_SPEED, 3);
+        player.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
+        player.setItemSlot(EquipmentSlot.FEET, boots);
+        var floor = new BlockPos(8, 99, 4);
+        for (var block : new net.minecraft.world.level.block.Block[]{Blocks.STONE, Blocks.SOUL_SAND, Blocks.AIR, Blocks.STONE, Blocks.SOUL_SOIL}) {
+            world.setBlockAndUpdate(floor, block.defaultBlockState());
+            player.setPos(8.5, 100, 4.5);
+            player.setOnGround(block != Blocks.AIR);
+            EnchantmentHelper.runLocationChangedEffects(world, player);
+            out.printf("step\t%s\t%s\t%s%n", BuiltInRegistries.BLOCK.getKey(block),
+                player.getAttributeValue(Attributes.MOVEMENT_SPEED), player.getAttributeValue(Attributes.MOVEMENT_EFFICIENCY));
+        }
+        EnchantmentHelper.stopLocationBasedEffects(player);
+        for (var entry : Arrays.asList(Enchantments.AQUA_AFFINITY, Enchantments.BLAST_PROTECTION,
+                Enchantments.DEPTH_STRIDER, Enchantments.EFFICIENCY, Enchantments.FIRE_PROTECTION,
+                Enchantments.RESPIRATION, Enchantments.SWIFT_SNEAK)) {
+            var stack = enchanted(world, Items.IRON_BOOTS, entry, 2);
+            for (var slot : new EquipmentSlot[]{EquipmentSlot.MAINHAND, EquipmentSlot.HEAD,
+                    EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET}) {
+                EnchantmentHelper.forEachModifier(stack, slot, (attribute, modifier) ->
+                    out.printf("attribute\t%s\t%s\t%s\t%s\t%s\t%d%n", entry.identifier(), slot.getName(),
+                        attribute.unwrapKey().orElseThrow().identifier(), modifier.id(), modifier.amount(), modifier.operation().ordinal()));
+            }
+        }
+        for (var item : Arrays.asList(Items.IRON_BOOTS, Items.IRON_SWORD)) {
+            var tool = enchanted(world, item, Enchantments.UNBREAKING, 3);
+            out.printf("wear\t%s\t%d%n", BuiltInRegistries.ITEM.getKey(item), EnchantmentHelper.processDurabilityChange(world, tool, 60000));
+        }
+        var sword = enchanted(world, Items.IRON_SWORD, Enchantments.FIRE_ASPECT, 2);
+        sword.enchant(world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.LOOTING), 3);
+        player.setItemSlot(EquipmentSlot.MAINHAND, sword);
+        var spider = EntityTypes.SPIDER.create(world, EntitySpawnReason.COMMAND);
+        var bane = enchanted(world, Items.IRON_SWORD, Enchantments.BANE_OF_ARTHROPODS, 2);
+        EnchantmentHelper.doPostAttackEffectsWithItemSource(world, spider, attack, bane);
+        EnchantmentHelper.doPostAttackEffectsWithItemSource(world, pig, attack, sword);
+        var flame = enchanted(world, Items.BOW, Enchantments.FLAME, 1);
+        var shot = EntityTypes.ARROW.create(world, EntitySpawnReason.COMMAND);
+        EnchantmentHelper.onProjectileSpawned(world, flame, shot, broken -> {});
+        out.printf("hit\t%d\t%d\t%d\t%s\t%s%n", pig.getRemainingFireTicks(), shot.getRemainingFireTicks(),
+            spider.getEffect(net.minecraft.world.effect.MobEffects.SLOWNESS).getAmplifier(),
+            EnchantmentHelper.processEquipmentDropChance(world, pig, attack, 0f),
+            EnchantmentHelper.modifyKnockback(world, enchanted(world, Items.IRON_SWORD, Enchantments.KNOCKBACK, 2), pig, attack, 0f));
+        var thorns = enchanted(world, Items.IRON_CHESTPLATE, Enchantments.THORNS, 10);
+        pig.setItemSlot(EquipmentSlot.CHEST, thorns);
+        EnchantmentHelper.doPostAttackEffects(world, pig, attack);
+        out.printf("thorns\t%d%n", thorns.getDamageValue());
+        var cursed = enchanted(world, Items.IRON_BOOTS, Enchantments.BINDING_CURSE, 1);
+        cursed.enchant(world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.VANISHING_CURSE), 1);
+        var infinity = enchanted(world, Items.BOW, Enchantments.INFINITY, 1);
+        out.printf("items\t%s\t%s\t%d\t%d\t%d\t%d%n",
+            EnchantmentHelper.has(cursed, EnchantmentEffectComponents.PREVENT_ARMOR_CHANGE),
+            EnchantmentHelper.has(cursed, EnchantmentEffectComponents.PREVENT_EQUIPMENT_DROP),
+            EnchantmentHelper.processAmmoUse(world, infinity, arrow, 1),
+            EnchantmentHelper.processAmmoUse(world, infinity, new ItemStack(Items.SPECTRAL_ARROW), 1),
+            EnchantmentHelper.processBlockExperience(world, enchanted(world, Items.IRON_PICKAXE, Enchantments.SILK_TOUCH, 1), 9),
+            EnchantmentHelper.modifyDurabilityToRepairFromXp(world, enchanted(world, Items.IRON_PICKAXE, Enchantments.MENDING, 1), 9));
     }
 
     private static void offers(PrintWriter out, ServerLevel world, ServerPlayer player) throws Exception {
