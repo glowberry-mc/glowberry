@@ -49,3 +49,17 @@ case both_off 210 35 -1 0 false false
 0 6 0 4 water
 0 4 0 6 lava
 0 6 0 6 lava
+
+# Remove the source after fast lava has filled the channel.
+case recede 225 200 -1 0 true false
+0 1 -1 5 13 0 7 stone
+0 2 0 6 12 0 6 air
+0 2 0 6 lava
+80 2 0 6 air
+
+# The meeting point depends on how quickly lava spreads.
+case mix 230 80 -1 0 true false
+0 1 -1 5 13 0 7 stone
+0 2 0 6 12 0 6 air
+0 2 0 6 lava
+0 8 0 6 water

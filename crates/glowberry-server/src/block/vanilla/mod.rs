@@ -196,6 +196,7 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
         "ladder" => &LADDER,
         "snow" => &SNOW_LAYER,
         "ice" => &ice::ICE,
+        "frosted_ice" => &ice::FROSTED_ICE,
         "sponge" => &sponge::DRY,
         "wet_sponge" => &sponge::WET,
         "brittle_ice" => &ice::BRITTLE_ICE,

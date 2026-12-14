@@ -7,7 +7,7 @@ use glowberry_data::{
 };
 use glowberry_protocol::packets::block::BlockPos;
 
-use crate::block::{BlockWorld, DirectionExt, flags, relative, seals_face};
+use crate::block::{BlockWorld, Blocks, DirectionExt, flags, relative, seals_face};
 
 use super::{World, scheduled::Kind};
 
@@ -121,8 +121,10 @@ impl World {
     }
 
     pub(super) fn fluid_block_changed(&mut self, pos: BlockPos, old: BlockState, new: BlockState) {
+        // Lava that solidifies on arrival never starts a fluid tick.
         if (new.block() == block::WATER.block() || new.block() == block::LAVA.block())
             && (new.data().fluid != old.data().fluid || new.block() != old.block())
+            && quenched(self, pos, new).is_none()
         {
             self.schedule_fluid(pos, new);
         }
@@ -143,28 +145,16 @@ impl World {
     }
 
     pub(crate) fn schedule_fluid(&mut self, pos: BlockPos, state: BlockState) {
-        if let Some(liquid) = Liquid::of(state) {
-            self.schedule_tick(
-                Kind::Fluid,
-                pos,
-                state.data().fluid.kind().0,
-                match liquid {
-                    Liquid::Water => 5,
-                    Liquid::Lava => self.dimension().lava_delay(),
-                },
-                0,
-            );
+        if Liquid::of(state).is_some() {
+            let id = state.data().fluid.kind();
+            self.schedule_tick(Kind::Fluid, pos, id.0, self.dimension().fluid_delay(id), 0);
         }
     }
 }
 
 /// Lava solidifies on contact with water beside or above it. When the lava
 /// instead reaches water underneath, the spreading tick makes stone there.
-pub(crate) fn quenched(
-    level: &BlockWorld<'_>,
-    pos: BlockPos,
-    state: BlockState,
-) -> Option<BlockState> {
+pub(crate) fn quenched(level: &dyn Blocks, pos: BlockPos, state: BlockState) -> Option<BlockState> {
     if state.block() != block::LAVA.block() {
         return None;
     }
@@ -199,7 +189,7 @@ pub fn tick(level: &mut BlockWorld<'_>, pos: BlockPos, kind: u16, flows: Flows) 
     let Some(liquid) = Liquid::of(state).filter(|_| state.data().fluid.kind().0 == kind) else {
         return;
     };
-    if let Some(solid) = quenched(level, pos, state) {
+    if let Some(solid) = quenched(level.blocks(), pos, state) {
         solidify(level, pos, solid);
         return;
     }

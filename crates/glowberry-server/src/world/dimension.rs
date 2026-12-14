@@ -13,7 +13,7 @@ pub fn enable_experimental_end() {
 }
 
 use glowberry_data::{
-    DimensionType, OVERWORLD_TYPE, SyncedRegistry, THE_END_TYPE, THE_NETHER_TYPE,
+    DimensionType, FluidId, OVERWORLD_TYPE, SyncedRegistry, THE_END_TYPE, THE_NETHER_TYPE,
 };
 use glowberry_light::Height;
 
@@ -95,7 +95,17 @@ impl Dimension {
         self.settings().water_evaporates
     }
 
-    pub(crate) const fn lava_delay(self) -> u32 {
+    /// Tick delay for water or lava in this dimension.
+    pub(crate) fn fluid_delay(self, fluid: FluidId) -> u32 {
+        if glowberry_data::tags::fluid::WATER.contains(fluid.0) {
+            5
+        } else {
+            self.lava_delay()
+        }
+    }
+
+    /// Ticks between lava updates, including the shorter interval in the Nether.
+    const fn lava_delay(self) -> u32 {
         if self.settings().fast_lava { 10 } else { 30 }
     }
 

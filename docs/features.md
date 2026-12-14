@@ -39,7 +39,7 @@ Set `GLOWBERRY_GENERATE_STRUCTURES=false` (or `generate-structures=false`) for a
 - **Cauldrons.** Accept water, lava and powder snow buckets. Bottles draw and return one water level, and washing dyed leather, banners and shulker boxes uses a water level. Rain, snow and pointed dripstone fill cauldrons. Pointed dripstone also dries mud above it into clay in the overworld.
 - **Plant and fixture support.** Crops and attached faces update at once when their support goes. Sugar cane, cactus, bamboo stalks and kelp collapse one segment per tick. Blocks use their normal loot tables, and water remains where a waterlogged plant or kelp segment breaks.
 - **Gravity and leaf decay.** Sand, gravel, anvils and other gravity blocks fall after a support check. Concrete powder hardens in water, unsupported hanging spikes detach, and anvils can injure mobs and players and chip on impact. Natural leaves recalculate their distance from logs and decay with normal drops on random ticks; player-placed leaves are persistent.
-- **Ice blocks.** Brittle ice cracks underfoot, while strays and frostbite cross it safely. Icicles can grow from packed ice and drop when their support breaks or their tips warm up. Ice crystals break when their support goes and leave any water they held.
+- **Ice blocks.** In the overworld and End, mining ice without Silk Touch leaves a water source if the block below stops movement or is water or lava. Brittle ice cracks underfoot, while strays and frostbite cross it safely. Icicles can grow from packed ice and drop when their support breaks or their tips warm up. Ice crystals break when their support goes and leave any water they held.
 
 ## Dimensions
 
