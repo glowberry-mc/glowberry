@@ -37,6 +37,7 @@ mod generation;
 mod io;
 mod maps;
 pub(crate) use maps::{Maps, Search as MapSearch};
+mod lodestones;
 #[cfg(test)]
 mod packet_test;
 pub mod palette;
@@ -400,6 +401,7 @@ pub struct World {
     /// Loaded daylight detectors, which look at the sky once a second.
     daylight_detectors: Vec<BlockPos>,
     portals: portals::Portals,
+    pub(crate) lodestones: lodestones::Lodestones,
     pub(crate) claims: claims::Claims,
     end_exit: end_exit::Exit,
     /// Only non-empty entity chunks and read errors need a game-thread reply.
@@ -576,6 +578,7 @@ impl World {
             portals::Portals::read(dir, dimension),
         );
         world.claims = claims::Claims::read(dir, dimension);
+        world.lodestones = lodestones::Lodestones::read(dir, dimension);
         world.overworld = overworld;
         world.staged = staged;
         world.time = state.level.time();
@@ -683,6 +686,7 @@ impl World {
                 portals::Portals::read(&self.dir, dimension),
             );
             world.claims = claims::Claims::read(&self.dir, dimension);
+            world.lodestones = lodestones::Lodestones::read(&self.dir, dimension);
             if dimension == Dimension::End {
                 world.end_exit = end_exit::Exit::read(&self.dir);
             }
@@ -744,6 +748,7 @@ impl World {
             daylight_detectors: Vec::new(),
             portals,
             claims: Default::default(),
+            lodestones: Default::default(),
             end_exit: end_exit::Exit::IDLE,
             entities_read: Vec::new(),
             state: None,
@@ -1083,11 +1088,13 @@ impl World {
                         }
                         chunk.saved_block_clocks_at =
                             running_clock.then(|| self.time.saturating_sub(1));
-                        let [has_hopper, has_daylight, has_portal] = chunk.has_any_blocks([
-                            block::HOPPER.block(),
-                            block::DAYLIGHT_DETECTOR.block(),
-                            block::NETHER_PORTAL.block(),
-                        ]);
+                        let [has_hopper, has_daylight, has_portal, has_lodestone] = chunk
+                            .has_any_blocks([
+                                block::HOPPER.block(),
+                                block::DAYLIGHT_DETECTOR.block(),
+                                block::NETHER_PORTAL.block(),
+                                block::LODESTONE.block(),
+                            ]);
                         // Older Glowberry worlds could save a hopper block
                         // placed by command without its inventory.
                         if has_hopper {
@@ -1127,6 +1134,7 @@ impl World {
                                 .filter(|entry| matches!(entry.data, BlockEntityData::Moving(_)))
                                 .map(|entry| entry.pos.world_pos(pos)),
                         );
+                        self.lodestones.loaded(pos, &chunk, has_lodestone);
                         if has_portal {
                             self.portals.chunk_loaded(pos, &chunk);
                         } else {
@@ -1144,6 +1152,10 @@ impl World {
                     }
                     io::Loaded::Cancelled(pos) => {
                         self.loading.remove(&pos);
+                        continue;
+                    }
+                    io::Loaded::Lodestone(pos, found) => {
+                        self.lodestones.checked(pos, found);
                         continue;
                     }
                     io::Loaded::Map(id, header) => {
@@ -1730,6 +1742,9 @@ impl World {
                 }
             }
             self.portals.block_changed(pos, old, state);
+            if old == block::LODESTONE || state == block::LODESTONE {
+                self.lodestones.set(pos, state == block::LODESTONE);
+            }
         }
         if old != state {
             self.claims.block_changed(pos, old, state);
@@ -2077,7 +2092,7 @@ impl World {
     /// and stall the tick.
     pub fn begin_save(&mut self) {
         let chunks = self.chunks.begin_save(self.time);
-        self.save_portals();
+        self.save_landmarks();
         info!(dimension = self.dimension.id(), chunks, "saving the world");
     }
 
@@ -2127,10 +2142,14 @@ impl World {
         }
     }
 
-    /// Queue the dimension's changed portal files in save order. The
+    /// Queue the dimension's changed landmark files in save order. The
     /// End's fight state travels with its own chunks, even on shutdown.
-    fn save_portals(&mut self) {
+    fn save_landmarks(&mut self) {
         self.save_end_exit();
+        if let Some(data) = self.lodestones.snapshot() {
+            self.io
+                .send(Request::SaveDimensionData(lodestones::FILE, data));
+        }
         if let Some(blocks) = self.portals.take_unsaved() {
             self.io.send(Request::SavePortals(blocks));
         }
@@ -2175,7 +2194,7 @@ impl World {
     fn shutdown_checked(mut self) -> bool {
         let saved = self.chunks.unload_all(self.time);
         self.save_claims(Vec::new());
-        self.save_portals();
+        self.save_landmarks();
         // The dimension holding the level's state stops last, and saves it.
         // The files join the queue behind any an autosave or a command
         // left there, and the IO thread writes them all before it stops.

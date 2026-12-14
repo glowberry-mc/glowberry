@@ -171,14 +171,16 @@ impl Active {
             self.rebuild()
         }
         for v in &mut self.viewers {
-            let decorations = if v.markers && v.delay == 0 {
-                v.delay = 5;
+            let decorations = if !v.markers {
+                None
+            } else if v.delay == 0 {
+                v.delay = 4;
                 v.markers = false;
                 Some(self.markers.as_slice())
             } else {
+                v.delay -= 1;
                 None
             };
-            v.delay = v.delay.saturating_sub(1);
             let patch = v.patch.take().map(|bounds| MapPatch {
                 pixels: &self.file.pixels,
                 min: bounds.min,
@@ -258,6 +260,7 @@ impl World {
         let Some(id) = crate::crafting::maps::id(stack) else {
             return;
         };
+        let time = self.game_time();
         let Some(map) = self.state.as_mut().unwrap().maps.open(id) else {
             return;
         };
@@ -266,7 +269,16 @@ impl World {
         let header = &map.file.header;
         let here = header.dimension.as_ref() == self.dimension.id();
         let arrow = if here && header.tracking != Some(0) {
-            header.marker("minecraft:player", position[0], position[2], yaw)
+            // Nether arrows change every ten game ticks, independently of
+            // the daylight clock. The probe fits the low 19 bits of a quadratic.
+            let angle = if self.dimension == crate::world::Dimension::Nether {
+                let step = (time / 10) as u32;
+                let spin = step.wrapping_mul(step.wrapping_mul(108_401).wrapping_add(121));
+                ((spin >> 15) & 15) as f32 * 22.5
+            } else {
+                yaw
+            };
+            header.marker("minecraft:player", position[0], position[2], angle)
         } else {
             None
         };
@@ -348,9 +360,11 @@ impl Maps {
                     })
                 })
         {
+            let [yaw, pitch] = frame.rotation();
+            let rotation = if pitch == 0. { yaw as i32 } else { 270 };
             let marker = Compound::new()
                 .with("entity_id", frame.id)
-                .with("rotation", frame.rotation()[0] as i32);
+                .with("rotation", rotation);
             map.edit_marker("frames", frame.anchor, Some(marker), false);
         }
         for entity in viewers {
@@ -359,10 +373,40 @@ impl Maps {
     }
 
     pub(crate) fn remove_frame(&mut self, frame: &crate::entity::frame::Frame) {
-        if let Some(id) = crate::crafting::maps::id(&frame.item)
-            && let Some(map) = self.open(id)
-        {
+        let Some(id) = crate::crafting::maps::id(&frame.item) else {
+            return;
+        };
+        if let Some(map) = self.active.get_mut(&id) {
             map.edit_marker("frames", frame.anchor, None, false);
+        } else if (0..=self.last).contains(&id) {
+            // A command can kill a newly loaded frame before its map arrives.
+            // Queue the edit even if the level is about to shut down.
+            if let Some(stale) = self.pending.get_mut(&id) {
+                *stale = true;
+            }
+            let _ = self
+                .files
+                .send(super::Request::RemoveMapFrame(id, frame.anchor));
         }
+    }
+}
+
+impl MapFile {
+    pub(in crate::world) fn without_frame(
+        self,
+        id: i32,
+        pos: BlockPos,
+    ) -> Option<super::LevelFile> {
+        let mut map = Active::new(self);
+        map.edit_marker("frames", pos, None, false);
+        map.dirty.then(|| {
+            super::LevelFile::Maps(Box::new(super::MapSave {
+                first: id,
+                last: id,
+                allocate: false,
+                map: map.file.header.clone(),
+                content: Some(map.file),
+            }))
+        })
     }
 }

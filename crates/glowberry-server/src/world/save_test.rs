@@ -1527,3 +1527,53 @@ fn exploration_search_cost() {
         world.shutdown();
     }
 }
+
+#[test]
+fn lodestones_survive_unload_and_a_removal_replaces_the_saved_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = flat(dir.path());
+    let (a, b) = (here(ORIGIN), there(ORIGIN));
+    let mut world = World::open(&config).unwrap();
+    load_all(&mut world, &[ORIGIN]);
+    world.set_block(a, block::LODESTONE);
+    world.set_block(b, block::LODESTONE);
+    world.shutdown();
+
+    let mut world = World::open(&config).unwrap();
+    assert!(world.loaded(ORIGIN).is_none());
+    assert!(world.lodestones.contains(a) && world.lodestones.contains(b));
+    load_all(&mut world, &[ORIGIN]);
+    world.set_block(a, block::AIR);
+    world.shutdown();
+
+    let world = World::open(&config).unwrap();
+    assert!(world.loaded(ORIGIN).is_none());
+    assert!(!world.lodestones.contains(a));
+    assert!(world.lodestones.contains(b));
+    world.shutdown();
+}
+
+#[test]
+fn imported_lodestones_are_checked_without_loading_the_chunk() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = flat(dir.path());
+    let (a, b) = (here(ORIGIN), there(ORIGIN));
+    let mut world = World::open(&config).unwrap();
+    load_all(&mut world, &[ORIGIN]);
+    world.set_block(a, block::LODESTONE);
+    world.shutdown();
+    // An imported dimension has vanilla points of interest but no index yet.
+    let dimension = Dimension::Overworld.folder(dir.path());
+    fs::remove_file(dimension.join(super::lodestones::FILE)).unwrap();
+    fs::create_dir_all(dimension.join("poi")).unwrap();
+    let mut world = World::open(&config).unwrap();
+    for (pos, missing) in [(a, false), (b, true)] {
+        assert!(!world.missing_lodestone(pos));
+        world.flush_save().recv().unwrap();
+        world.tick();
+        assert_eq!(world.missing_lodestone(pos), missing);
+        assert_eq!(world.lodestones.contains(pos), !missing);
+        assert_eq!(world.loaded_chunks(), 0);
+    }
+    world.shutdown();
+}

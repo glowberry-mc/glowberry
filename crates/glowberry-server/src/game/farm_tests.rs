@@ -875,3 +875,23 @@ fn matches_vanilla_copper_trace() {
     }
     assert!(count >= 66 && input.ends_with("end\n"));
 }
+
+#[test]
+fn a_path_turning_to_dirt_breaks_a_frame_under_the_cover() {
+    let (_dir, mut game) = farm();
+    let _packets = join_probe(&mut game, [8., 80., 10.]);
+    edit(&mut game, TOP, block::STONE);
+    game.players[0].inventory.set_slot(
+        crate::inventory::HOTBAR.start,
+        ItemStack::new(ItemId::from_name("glow_item_frame").unwrap(), 1, None),
+    );
+    assert!(game.place_frame(0, TOP, Direction::Down, Hand::Main));
+    assert_eq!(game.entities.frames().count(), 1);
+    game.world.set_block(P, block::DIRT_PATH);
+    game.world
+        .schedule_block_tick(P, block::DIRT_PATH.block(), 1);
+    game.world.tick();
+    game.run_scheduled_ticks();
+    assert_eq!(game.world.block(P), block::DIRT);
+    assert_eq!(game.entities.frames().count(), 0);
+}

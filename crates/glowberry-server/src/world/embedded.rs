@@ -181,8 +181,8 @@ impl Files {
         }
     }
 
-    pub(super) fn save_claims(&self, dimension: Dimension, data: Compound) {
-        self.write_data(&dimension_path(dimension, claims::FILE), data);
+    pub(super) fn save_dimension_data(&self, dimension: Dimension, file: &str, data: Compound) {
+        self.write_data(&dimension_path(dimension, file), data);
     }
 
     pub(super) fn save_portals(&self, dimension: Dimension, blocks: Vec<i32>) {
@@ -506,6 +506,12 @@ impl World {
             .flatten()
             .and_then(|data| data.int_array("blocks").map(portals::Portals::from_blocks))
             .unwrap_or_default();
+        let lodestones = files
+            .data(&dimension_path(dimension, lodestones::FILE))
+            .ok()
+            .flatten()
+            .map(|data| lodestones::Lodestones::decode(&data))
+            .unwrap_or_default();
         let claims = files
             .data(&dimension_path(dimension, claims::FILE))
             .ok()
@@ -528,6 +534,7 @@ impl World {
             portals,
         );
         world.claims = claims;
+        world.lodestones = lodestones;
         world.end_exit = exit;
         world.overworld = overworld;
         world.staged = staged;

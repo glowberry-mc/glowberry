@@ -99,16 +99,7 @@ public final class MapProbe {
                for (int t = 0; t < 20; t++) {
                   player.snapTo(t < 16 ? 0.5 : 24.5, 90, -0.5, 18 * t, 0);
                   map.getItem().inventoryTick(map, level, player, EquipmentSlot.MAINHAND);
-                  var packet = (ClientboundMapItemDataPacket)data.getUpdatePacket(map.get(DataComponents.MAP_ID), player);
-                  String name = scale + "-" + t;
-                  Files.write(Path.of(name + ".pixels"), data.colors);
-                  if (packet != null) {
-                     var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), server.registryAccess());
-                     ClientboundMapItemDataPacket.STREAM_CODEC.encode(buffer, packet);
-                     Files.write(Path.of(name + ".bin"), io.netty.buffer.ByteBufUtil.getBytes(buffer));
-                     buffer.release();
-                     out.println(name + " " + packet.decorations() + " " + packet.colorPatch());
-                  }
+                  record(level, player, map, scale + "-" + t, out);
                }
                for (var ingredient : new net.minecraft.world.item.Item[]{Items.PAPER, Items.MAP, Items.GLASS_PANE}) {
                   var menu = new CartographyTableMenu(1, player.getInventory(), ContainerLevelAccess.create(level, BlockPos.ZERO));
@@ -148,9 +139,53 @@ public final class MapProbe {
                out.println("compass " + compass.get(DataComponents.LODESTONE_TRACKER));
                level.removeBlock(stone, false);
             }
+            if (flat) {
+               var idle = MapItem.create(level, 0, 0, (byte)0, true, false);
+               player.setItemInHand(InteractionHand.MAIN_HAND, idle);
+               for (int t = 0; t < 30; t++) {
+                  player.snapTo(0.5, 90, -0.5, 18 * Math.max(0, t - 11), 0);
+                  idle.getItem().inventoryTick(idle, level, player, EquipmentSlot.MAINHAND);
+                  record(level, player, idle, "idle-" + t, out);
+               }
+               var nether = server.getLevel(Level.NETHER);
+               var diver = new ServerPlayer(server, nether, new GameProfile(new UUID(0, 2), "Diver"),
+                  ClientInformation.createDefault());
+               diver.connection = new ServerGamePacketListenerImpl(server, new Connection(PacketFlow.SERVERBOUND),
+                  diver, CommonListenerCookie.createInitial(diver.getGameProfile(), false));
+               var chart = MapItem.create(nether, 0, 0, (byte)0, true, false);
+               diver.setItemInHand(InteractionHand.MAIN_HAND, chart);
+               diver.snapTo(0.5, 70, -0.5, 90, 0);
+               var source = server.createCommandSourceStack().withSuppressedOutput();
+               for (int t = 0; t < 100; t++) {
+                  int time = t < 40 ? t : 24000 * (t / 40) + 10 * t;
+                  server.getWorldData().overworldData().setGameTime(time);
+                  server.getCommands().performPrefixedCommand(source, "time set " + (time * 3));
+                  chart.getItem().inventoryTick(chart, nether, diver, EquipmentSlot.MAINHAND);
+                  out.println("spin " + time + " " + MapItem.getSavedData(chart, nether).getDecorations());
+                  record(nether, diver, chart, "nether-" + t, out);
+               }
+            } else {
+               var outline = MapItem.create(level, 0, 0, (byte)2, true, true);
+               MapItem.renderBiomePreviewMap(level, outline);
+               Files.write(Path.of("outline.pixels"), MapItem.getSavedData(outline, level).colors);
+            }
          } finally {
             server.close();
          }
+      }
+   }
+
+   private static void record(net.minecraft.server.level.ServerLevel level, ServerPlayer player,
+                              ItemStack map, String name, PrintWriter out) throws Exception {
+      var data = MapItem.getSavedData(map, level);
+      var packet = (ClientboundMapItemDataPacket)data.getUpdatePacket(map.get(DataComponents.MAP_ID), player);
+      Files.write(Path.of(name + ".pixels"), data.colors);
+      if (packet != null) {
+         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), level.registryAccess());
+         ClientboundMapItemDataPacket.STREAM_CODEC.encode(buffer, packet);
+         Files.write(Path.of(name + ".bin"), io.netty.buffer.ByteBufUtil.getBytes(buffer));
+         buffer.release();
+         out.println(name + " " + packet.decorations() + " " + packet.colorPatch());
       }
    }
 

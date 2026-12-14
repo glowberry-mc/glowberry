@@ -816,7 +816,9 @@ impl Game {
                 }
                 block::Effect::DropItem { pos, stack } => self.spawn_block_drop(pos, stack),
                 block::Effect::LiftEntities { area } => {
-                    self.entities.lift_above(&area);
+                    for frame in self.entities.lift_above(&area) {
+                        self.hit_frame(frame, false, true);
+                    }
                     for player in &mut self.players {
                         if player.game_mode != GameMode::Spectator
                             && !player.vitals.is_dead()

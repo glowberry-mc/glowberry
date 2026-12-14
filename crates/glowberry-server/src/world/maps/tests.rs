@@ -90,38 +90,75 @@ fn maps_match_vanilla_pixels_and_packets() {
                     18. * t as f32,
                     true,
                 );
-                let mut body = None;
-                world.maps().finish_tick(|_, packet| {
-                    let mut bytes = bytes::BytesMut::new();
-                    packet.write(&mut bytes);
-                    body = Some(bytes.to_vec());
-                });
-                let pixels = &world.maps().active[&id].file.pixels;
-                let expected = fs::read(path.join(format!("{name}.pixels"))).unwrap();
-                let diff = expected
-                    .iter()
-                    .zip(pixels.iter())
-                    .enumerate()
-                    .filter(|(_, (a, b))| a != b)
-                    .map(|(i, (a, b))| (i % 128, i / 128, a, b))
-                    .collect::<Vec<_>>();
-                assert!(
-                    diff.is_empty(),
-                    "{terrain} {name} {} differing pixels, first {:?}",
-                    diff.len(),
-                    &diff[..diff.len().min(12)]
-                );
-                let packet = fs::read(path.join(format!("{name}.bin"))).ok();
-                assert!(
-                    body == packet,
-                    "{terrain} {name} expected {:?} got {:?}",
-                    packet.as_ref().map(|p| &p[..p.len().min(24)]),
-                    body.as_ref().map(|p| &p[..p.len().min(24)])
-                );
+                check_update(&mut world, &path, id, &name);
+            }
+        }
+        if terrain == "flat" {
+            for (id, mode, count) in [(15, "idle", 30), (16, "nether", 100)] {
+                let mut file = read(&source, id).unwrap();
+                file.pixels.fill(0);
+                world.maps().last = id;
+                world.maps().loaded(id, Some(file));
+                let stack = filled(id);
+                if mode == "nether" {
+                    let mut nether = world.open_dimension(Dimension::Nether);
+                    world.hand_over(&mut nether);
+                    // Ceiling pixels need a loaded chunk but sample no terrain.
+                    for z in -5..=4 {
+                        for x in -4..=4 {
+                            nether.add_test_chunk(ChunkPos { x, z }, 0);
+                        }
+                    }
+                    for t in 0..count {
+                        nether.time = if t < 40 { t } else { 24000 * (t / 40) + 10 * t };
+                        nether.set_day_time(nether.time * 3);
+                        nether.carry_map(&stack, 1, [0.5, 70., -0.5], 90., true);
+                        check_update(&mut nether, &path, id, &format!("{mode}-{t}"));
+                    }
+                    nether.hand_over(&mut world);
+                    nether.shutdown();
+                } else {
+                    for t in 0..count {
+                        let yaw = 18. * (t - 11).max(0) as f32;
+                        world.carry_map(&stack, 1, [0.5, 90., -0.5], yaw, true);
+                        check_update(&mut world, &path, id, &format!("{mode}-{t}"));
+                    }
+                }
             }
         }
         world.shutdown();
     }
+}
+
+fn check_update(world: &mut World, path: &Path, id: i32, name: &str) {
+    let mut body = None;
+    world.maps().finish_tick(|_, packet| {
+        let mut bytes = bytes::BytesMut::new();
+        packet.write(&mut bytes);
+        body = Some(bytes.to_vec());
+    });
+    let pixels = &world.maps().active[&id].file.pixels;
+    let expected = fs::read(path.join(format!("{name}.pixels"))).unwrap();
+    let diff = expected
+        .iter()
+        .zip(pixels.iter())
+        .enumerate()
+        .filter(|(_, (a, b))| a != b)
+        .map(|(i, (a, b))| (i % 128, i / 128, a, b))
+        .collect::<Vec<_>>();
+    assert!(
+        diff.is_empty(),
+        "{name} {} differing pixels, first {:?}",
+        diff.len(),
+        &diff[..diff.len().min(12)]
+    );
+    let packet = fs::read(path.join(format!("{name}.bin"))).ok();
+    assert!(
+        body == packet,
+        "{name} expected {:?} got {:?}",
+        packet.as_ref().map(|p| &p[..p.len().min(24)]),
+        body.as_ref().map(|p| &p[..p.len().min(24)])
+    );
 }
 
 #[test]
@@ -360,4 +397,77 @@ fn breaking_an_unopened_camp_chest_still_locates_its_map() {
         Some("filled_map.swamp_camp_map")
     );
     world.shutdown();
+}
+
+#[test]
+fn explorer_outline_matches_vanilla_before_surveying() {
+    let Some(dir) = std::env::var_os("GLOWBERRY_MAP_PROBE") else {
+        return;
+    };
+    let path = Path::new(&dir).join("normal");
+    let mut file = read(&path.join("world"), 15).unwrap();
+    file.pixels.fill(0);
+    file.outline(&glowberry_terrain::Generator::new(42));
+    let expected = fs::read(path.join("outline.pixels")).unwrap();
+    assert_eq!(
+        file.pixels
+            .iter()
+            .zip(expected.iter())
+            .filter(|(a, b)| a != b)
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn removing_a_frame_during_a_read_cannot_restore_its_marker() {
+    use crate::entity::{mob::MobRegistry, saved::StoredEntity};
+    let Some(dir) = std::env::var_os("GLOWBERRY_MAP_PROBE") else {
+        return;
+    };
+    let path = Path::new(&dir).join("flat");
+    let nbt = glowberry_nbt::read_disk_compound(
+        fs::File::open(path.join("frame.nbt")).unwrap(),
+        Limits::network(),
+    )
+    .unwrap();
+    let Ok(StoredEntity::Frame(frame)) =
+        StoredEntity::read_counting(nbt, &MobRegistry::vanilla(), &mut Default::default())
+    else {
+        panic!("missing frame");
+    };
+    let id = crate::crafting::maps::id(&frame.item).unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    fs::create_dir_all(scratch.path().join(DIRECTORY)).unwrap();
+    let name = Path::new(DIRECTORY).join(format!("{id}.dat"));
+    fs::copy(path.join("world").join(&name), scratch.path().join(&name)).unwrap();
+    let mut world = World::open(&Config {
+        world: scratch.path().to_owned(),
+        level_type: LevelType::Flat,
+        generate_structures: false,
+        ..Config::default()
+    })
+    .unwrap();
+    assert!(
+        read(scratch.path(), id)
+            .unwrap()
+            .extra
+            .list("frames")
+            .is_some_and(|list| !list.is_empty())
+    );
+    world.maps().display(&frame, std::iter::empty());
+    world.maps().remove_frame(&frame);
+    for _ in 0..2 {
+        world.flush_save().recv().unwrap();
+        world.tick();
+    }
+    assert!(world.maps().active[&id].file.extra.list("frames").is_none());
+    world.shutdown();
+    assert!(
+        read(scratch.path(), id)
+            .unwrap()
+            .extra
+            .list("frames")
+            .is_none()
+    );
 }

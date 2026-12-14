@@ -24,7 +24,7 @@ use glowberry_data::villagers::MapTarget;
 use glowberry_protocol::packets::block::BlockPos;
 use glowberry_structures::Structures;
 
-use super::{FastSet, LevelFile, Request, World, chunk::ChunkPos, storage};
+use super::{LevelFile, Request, World, chunk::ChunkPos, storage};
 use tracking::Active;
 
 pub(super) const DIRECTORY: &str = "data/minecraft/maps";
@@ -84,6 +84,25 @@ pub(super) struct Locate {
     pub reply: Sender<Option<Candidate>>,
 }
 
+pub(super) enum Work {
+    Locate(Box<Locate>),
+    Outline(Box<Header>, Sender<MapFile>),
+}
+
+impl Work {
+    pub fn run(self, generator: &dyn super::generation::Staged) -> Option<Request> {
+        match self {
+            Self::Locate(search) => search.run(generator),
+            Self::Outline(header, reply) => {
+                let mut file = MapFile::blank(*header);
+                generator.outline(&mut file);
+                let _ = reply.send(file);
+                None
+            }
+        }
+    }
+}
+
 impl Locate {
     /// Send the cheap biome match to IO first. A repeat map can skip
     /// dozens of saved villages without waiting a game tick for each one.
@@ -120,6 +139,7 @@ enum Waiting {
     Searching(Receiver<Option<Candidate>>),
     Saving(Receiver<Reference>, ChunkPos),
     Loading(ChunkPos),
+    Drawing(Receiver<MapFile>, ChunkPos),
 }
 
 pub(crate) struct Search {
@@ -147,8 +167,10 @@ impl World {
 
     fn locate(&self, query: Query) -> Waiting {
         let (reply, result) = channel();
-        self.io
-            .send(Request::Locate(Box::new(Locate { query, reply })));
+        self.io.send(Request::MapWork(Work::Locate(Box::new(Locate {
+            query,
+            reply,
+        }))));
         Waiting::Searching(result)
     }
 
@@ -190,11 +212,18 @@ impl World {
             Waiting::Saving(result, pos) => match result.try_recv() {
                 Err(TryRecvError::Empty) => return Poll::Pending,
                 Err(TryRecvError::Disconnected) => return Poll::Ready(None),
-                Ok(Reference::Available) => return Poll::Ready(self.exploration_map(*pos, target)),
+                Ok(Reference::Available) => return self.draw_map(search, *pos),
                 Ok(Reference::Taken) => return self.next_candidate(search),
                 Ok(Reference::Load) => *pos,
             },
             Waiting::Loading(pos) => *pos,
+            Waiting::Drawing(result, pos) => {
+                return match result.try_recv() {
+                    Ok(file) => Poll::Ready(self.exploration_map(*pos, target, file)),
+                    Err(TryRecvError::Empty) => Poll::Pending,
+                    Err(TryRecvError::Disconnected) => Poll::Ready(None),
+                };
+            }
         };
         let Some(chunk) = self.chunk(pos) else {
             search.waiting = Waiting::Loading(pos);
@@ -209,7 +238,7 @@ impl World {
         if target.skip_known {
             storage::reference_for_map(self.chunks.get_mut(&pos).unwrap(), id);
         }
-        Poll::Ready(self.exploration_map(pos, target))
+        self.draw_map(search, pos)
     }
 
     fn next_candidate(&self, search: &mut Search) -> Poll<Option<Compound>> {
@@ -217,7 +246,10 @@ impl World {
         Poll::Pending
     }
 
-    fn exploration_map(&mut self, pos: ChunkPos, target: MapTarget) -> Option<Compound> {
+    // Only the winning destination needs a biome survey. Send the pixels
+    // straight on to the save queue when the worker returns them.
+    fn draw_map(&self, search: &mut Search, pos: ChunkPos) -> Poll<Option<Compound>> {
+        let target = search.query.target;
         let (x, z) = (pos.x * 16, pos.z * 16);
         let span = 128_i32 << target.zoom;
         let centre = |pos: i32| (pos + 64).div_euclid(span) * span + span / 2 - 64;
@@ -230,7 +262,23 @@ impl World {
             unlimited: Some(1),
             locked: false,
         };
-        let id = self.maps().create(map, false)?;
+        let (reply, result) = channel();
+        self.io
+            .send(Request::MapWork(Work::Outline(Box::new(map), reply)));
+        search.waiting = Waiting::Drawing(result, pos);
+        Poll::Pending
+    }
+
+    fn exploration_map(
+        &mut self,
+        pos: ChunkPos,
+        target: MapTarget,
+        file: MapFile,
+    ) -> Option<Compound> {
+        let (x, z) = (pos.x * 16, pos.z * 16);
+        let id = self
+            .maps()
+            .reserve(file.header.clone(), false, Some(file))?;
         let marker = Compound::new()
             .with("type", target.decoration)
             .with("x", f64::from(x))
@@ -258,7 +306,8 @@ pub(crate) struct Maps {
     files: Sender<Request>,
     // Remember missing maps too, so a grid edit doesn't keep retrying them.
     headers: VecDeque<(i32, Option<Header>)>,
-    pending: FastSet<i32>,
+    // True when a queued frame removal overtook this read.
+    pending: HashMap<i32, bool>,
     active: HashMap<i32, Active>,
     chests: Vec<chest::Chest>,
 }
@@ -269,13 +318,17 @@ impl Maps {
             last,
             files,
             headers: VecDeque::new(),
-            pending: FastSet::default(),
+            pending: HashMap::new(),
             active: HashMap::new(),
             chests: Vec::new(),
         }
     }
 
     pub(super) fn loaded(&mut self, id: i32, data: Option<MapFile>) {
+        if self.pending.remove(&id) == Some(true) {
+            self.request(id);
+            return;
+        }
         let header = data.as_ref().map(|file| file.header.clone());
         if let Some(file) = data {
             self.active.entry(id).or_insert_with(|| Active::new(file));
@@ -285,7 +338,6 @@ impl Maps {
 
     fn remember(&mut self, id: i32, header: Option<Header>) {
         self.headers.retain(|(key, _)| *key != id);
-        self.pending.remove(&id);
         if self.headers.len() == CACHE_SIZE {
             self.headers.pop_front();
         }
@@ -347,7 +399,7 @@ impl Maps {
         }
         file.header.locked = true;
         file.extra.remove("frames");
-        let id = self.reserve(file.header.clone(), false, Some(&file))?;
+        let id = self.reserve(file.header.clone(), false, Some(file.clone()))?;
         self.active.insert(id, Active::new(file));
         Some(id)
     }
@@ -391,10 +443,10 @@ impl Maps {
 
     fn request(&mut self, id: i32) {
         if self.pending.len() < CACHE_SIZE
-            && self.pending.insert(id)
-            && self.files.send(Request::LoadMap(id)).is_err()
+            && let std::collections::hash_map::Entry::Vacant(entry) = self.pending.entry(id)
+            && self.files.send(Request::LoadMap(id)).is_ok()
         {
-            self.pending.remove(&id);
+            entry.insert(false);
         }
     }
 
@@ -414,7 +466,7 @@ impl Maps {
         self.reserve(map, shift, None)
     }
 
-    fn reserve(&mut self, map: Header, shift: bool, content: Option<&MapFile>) -> Option<i32> {
+    fn reserve(&mut self, map: Header, shift: bool, content: Option<MapFile>) -> Option<i32> {
         let first = self.last.checked_add(1)?;
         // Quick move processes both the moved stack and its copy. Only
         // the first id reaches the player, but both maps persist.
@@ -423,7 +475,7 @@ impl Maps {
             first,
             last,
             map: map.clone(),
-            content: content.cloned(),
+            content,
             allocate: true,
         };
         self.files

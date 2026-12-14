@@ -868,6 +868,7 @@ fn read_frame(nbt: &Compound, base: Base) -> Option<super::frame::Frame> {
             .transpose()
             .ok()?
             .unwrap_or_default(),
+        support_ticks: 0,
         turn: nbt.byte("ItemRotation").unwrap_or_default() as u8 & 7,
         chance: nbt.float("ItemDropChance").unwrap_or(1.),
         fixed: nbt.bool("Fixed").unwrap_or(false),

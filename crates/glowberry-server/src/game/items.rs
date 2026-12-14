@@ -382,12 +382,12 @@ fn visible(entities: &Entities, slot: Slot, player: &super::Player) -> bool {
         FALLING_BLOCKS => {
             super::falling_blocks::visible(entities.falling_block(slot), player, range)
         }
-        crate::entity::FRAMES | CRYSTALS => {
+        CRYSTALS => {
             !entities.removed(slot)
                 && (x - player.position[0]).abs() <= range.min(256.0)
                 && (z - player.position[2]).abs() <= range.min(256.0)
         }
-        crate::entity::BOATS => {
+        crate::entity::FRAMES | crate::entity::BOATS => {
             !entities.removed(slot)
                 && (x - player.position[0]).abs() <= range.min(160.)
                 && (z - player.position[2]).abs() <= range.min(160.)

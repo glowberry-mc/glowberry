@@ -90,11 +90,10 @@ fn sample(chunks: &Chunks, x: i32, z: i32, size: i32, ceiling: bool) -> Option<S
         z: z >> 4,
     })?;
     if ceiling {
-        let hash = x.wrapping_add(z.wrapping_mul(231871));
-        let bits = hash
-            .wrapping_mul(hash)
-            .wrapping_mul(31287121)
-            .wrapping_add(hash.wrapping_mul(11));
+        // Fitted to the two ceiling colours in the Nether recording.
+        // Only the low 21 bits matter. See tools/map-probe.
+        let n = x.wrapping_add(z.wrapping_mul(231_871));
+        let bits = n.wrapping_mul(n.wrapping_mul(1_926_993).wrapping_add(11));
         return Some(Sample {
             colour: if bits & (1 << 20) == 0 { 10 } else { 11 },
             height: 100.0,
@@ -226,4 +225,53 @@ pub(super) fn banner_colour(name: &str) -> Option<&str> {
     let name = name.strip_prefix("minecraft:")?;
     name.strip_suffix("_wall_banner")
         .or_else(|| name.strip_suffix("_banner"))
+}
+
+impl MapFile {
+    /// Exploration maps sample the generator at sea level without loading
+    /// any of the mapped chunks. One bit per pixel suffices for the coast.
+    pub(in crate::world) fn outline(&mut self, generator: &glowberry_terrain::Generator) {
+        use glowberry_data::tags::worldgen_biome::WATER_ON_MAP_OUTLINES;
+        let map = &self.header;
+        let step = 1 << map.scale;
+        let mut water = [0_u128; 128];
+        let mut last = None;
+        for (row, mask) in water.iter_mut().enumerate() {
+            let z = map.z + (row as i32 - 64) * step;
+            for col in 0..128 {
+                let x = map.x + (col - 64) * step;
+                let cell = generator.biome_cell(x, generator.sea_level(), z);
+                if WATER_ON_MAP_OUTLINES
+                    .contains(generator.biome_at_quart_with_previous(cell, &mut last))
+                {
+                    *mask |= 1 << col;
+                }
+            }
+        }
+
+        // The outer ring contributes to the coast but stays transparent.
+        for z in 1..127 {
+            let shift = (7. * (z as f64).sin()) as i32;
+            for x in 1..127 {
+                let wet = (water[z] >> x) & 1 != 0;
+                let neighbours = water[z - 1..=z + 1]
+                    .iter()
+                    .map(|row| ((row >> (x - 1)) & 7).count_ones())
+                    .sum::<u32>()
+                    - u32::from(wet);
+                self.pixels[z * 128 + x] = match (wet, neighbours) {
+                    (false, 0) => 0,
+                    (false, 1..=3) => 107,
+                    (false, _) => 105,
+                    (true, 0..=1) => 63,
+                    (true, 2..=5) => 60,
+                    (true, 6..=7) => 61,
+                    (true, _) if z % 2 == 1 => 0,
+                    (true, _) => {
+                        [60, 61, 62, 61, 60][((x as i32 + shift) / 8).rem_euclid(5) as usize]
+                    }
+                };
+            }
+        }
+    }
 }

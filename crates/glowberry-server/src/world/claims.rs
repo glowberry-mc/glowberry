@@ -144,7 +144,7 @@ impl World {
         if self.claims.saved || !live.is_empty() {
             self.claims.saved = !live.is_empty();
             let data = Compound::new().with("sites", Tag::long_array(live.into_flattened()));
-            self.io.send(Request::SaveClaims(data));
+            self.io.send(Request::SaveDimensionData(FILE, data));
         }
     }
 }

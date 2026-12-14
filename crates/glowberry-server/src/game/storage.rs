@@ -338,7 +338,9 @@ impl Game {
                 let area = physics::lid_space(pos, state, step * 2, (step + 1) * 2);
                 let direction = state.get(FACING).unwrap_or(Direction::Up);
                 let delta = direction.step().map(|d| f64::from(d) * 0.11);
-                self.entities.push_from_lid(&self.world, &area, delta);
+                for frame in self.entities.push_from_lid(&self.world, &area, delta) {
+                    self.hit_frame(frame, false, true);
+                }
                 for player in &mut self.players {
                     if player.game_mode == GameMode::Spectator
                         || !intersects(&area, &player.hitbox())
