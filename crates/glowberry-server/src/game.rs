@@ -2274,9 +2274,7 @@ impl Game {
         self.spawn_natural_mobs();
         self.run_random_ticks();
         self.run_block_events();
-        self.tick_leads();
         self.tick_entities();
-        self.position_players();
         self.tick_lightning();
         for i in 0..self.players.len() {
             if self.players[i].credits_pending {

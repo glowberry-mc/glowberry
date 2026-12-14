@@ -685,7 +685,7 @@ impl Entities {
             pending.next();
         }
         self.order.truncate(kept);
-        self.prune_links(&gone);
+        self.prune_links(&mut gone);
         gone
     }
 

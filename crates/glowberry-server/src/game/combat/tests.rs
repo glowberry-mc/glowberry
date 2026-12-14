@@ -509,6 +509,12 @@ fn replay_vanilla_combat() {
                 }
                 "tick" => {
                     game.ticks += 1;
+                    // The probe places both hit boxes at y 100 for each
+                    // charge tick, even when a player has taken a seat.
+                    if riding == "true" || passenger == "true" {
+                        game.players[0].position[1] = 100.;
+                        game.players[1].position[1] = 100.;
+                    }
                     game.players[1].position[2] = target_z.parse().unwrap();
                     for (i, speed) in [forward, target].into_iter().enumerate() {
                         game.tick_combat(i);

@@ -188,9 +188,8 @@ impl Game {
                     .is_some_and(|slot| visible(entities, slot, player_view))
                     && !entities
                         .links
-                        .knots
-                        .iter()
-                        .any(|k| k.id == id && super::leads::knot_visible(k, player_view))
+                        .knot(id)
+                        .is_some_and(|k| super::leads::knot_visible(k, player_view))
                 {
                     gone.push(id);
                 }
@@ -322,6 +321,10 @@ impl Game {
             return;
         }
         for player in &mut self.players {
+            // A removed vehicle leaves its passenger at the last seat position.
+            if player.controls.vehicle != 0 && gone.contains(&player.controls.vehicle) {
+                player.controls = Default::default();
+            }
             if player.bobber.is_some_and(|id| gone.contains(&id.get())) {
                 player.bobber = None;
             }

@@ -69,8 +69,8 @@ fn nested_riders_and_a_shared_knot_survive_a_chunk_crossing() {
     };
     let expected = uuids(&game);
     assert_eq!(expected.len(), 6);
-    game.tick_leads();
-    assert_eq!(game.entities.links.knots.len(), 1);
+    game.tick_entities();
+    assert_eq!(game.entities.links.knots().len(), 1);
     game.save_entities();
     // Save before the next tick has moved the passengers to the new chunk.
     let before = game.entities.mob(root).pos;
@@ -81,14 +81,14 @@ fn nested_riders_and_a_shared_knot_survive_a_chunk_crossing() {
 
     let mut game = open_game(&dir.0);
     load(&mut game, EAST);
-    game.tick_leads();
+    game.tick_entities();
     assert_eq!(game.entities.len(), 5);
-    assert!(game.entities.links.knots.is_empty());
+    assert!(game.entities.links.knots().is_empty());
     load(&mut game, WEST);
-    game.tick_leads();
+    game.tick_entities();
     assert_eq!(game.entities.len(), 6);
     assert_eq!(uuids(&game), expected);
-    let [knot] = &game.entities.links.knots[..] else {
+    let [knot] = game.entities.links.knots() else {
         panic!("expected a single knot")
     };
     assert_eq!(game.entities.links.leads.len(), 3);
@@ -152,14 +152,15 @@ fn nested_riders_and_a_shared_knot_survive_a_chunk_crossing() {
             .iter()
             .any(|(id, riders)| *id == game.entities.mob(cow).id && riders.len() == 2)
     );
+    let ticks = game.entities.mob(cow).ticks;
     game.tick_entities();
     for slot in [cow, chicken, zombie] {
-        assert_eq!(game.entities.mob(slot).ticks, 1);
+        assert_eq!(game.entities.mob(slot).ticks, ticks + 1);
     }
     game.world.set_block(fence, block::AIR);
-    game.tick_leads();
-    game.tick_leads();
-    assert!(game.entities.links.knots.is_empty());
+    game.tick_entities();
+    game.tick_entities();
+    assert!(game.entities.links.knots().is_empty());
     assert_eq!(game.entities.links.leads.len(), 1);
     assert_eq!(game.entities.links.leads[0].holder, pig_id);
     assert_eq!(
@@ -196,7 +197,6 @@ fn horse_jump_and_reported_movement_do_not_move_a_vehicle_twice() {
     game.entities.mob_mut(horse).on_ground = true;
     game.charge_jump(0, 90);
     game.tick_entities();
-    game.position_players();
     assert!(game.players[0].position[1] > -59.);
     let report = play::VehiclePosition {
         position: [7.5, -59., 8.],
@@ -297,8 +297,9 @@ fn riding_matches_vanilla() {
                 }
                 assert_eq!(blocked.len(), index.parse::<usize>().unwrap());
                 let mut grid = floor();
+                let wall = if kind == "skeleton_horse" { 3 } else { 2 };
                 for &(x, z) in &blocked {
-                    for y in [100, 101] {
+                    for y in 100..100 + wall {
                         grid.0.insert((x, y, z), block::STONE);
                     }
                 }
@@ -476,7 +477,6 @@ fn player_file_owns_the_whole_tree_until_dismount() {
     // First write an ordinary entity chunk. Mounting must clear its old copy.
     game.save_and_flush();
     game.board_player(0, seat);
-    game.position_players();
     game.save_and_flush();
     let file = || PlayerData::read(&dir.0, uuid.as_u128()).unwrap().unwrap();
     let check_tree = |data: &PlayerData| {
@@ -512,6 +512,256 @@ fn player_file_owns_the_whole_tree_until_dismount() {
     load(&mut game, WEST);
     assert_eq!(game.entities.len(), 3);
     game.shutdown();
+}
+
+#[test]
+fn failed_restore_does_not_displace_the_next_mount() {
+    use glowberry_anvil::PlayerData;
+    let dir = world();
+    let mut game = open_game(&dir.0);
+    load(&mut game, WEST);
+    let pos = [8.5, -60., 8.5];
+    let pig = game.summon("minecraft:pig", pos, Compound::new()).unwrap();
+    let duplicate = game.entities.identity(pig).1;
+    let saved = game.entities.snapshot(pig).unwrap().into_nbt().unwrap();
+    let uuid = Uuid::new_v4();
+    let mut data = PlayerData::new(uuid.as_u128(), glowberry_data::WORLD_VERSION);
+    data.data.insert(
+        "RootVehicle",
+        Compound::new()
+            .with("Attach", uuid_words(duplicate))
+            .with("Entity", saved),
+    );
+    let _rx = login(&mut game, uuid, data);
+    assert!(game.vehicle(0).is_none());
+    assert_eq!(game.entities.len(), 1);
+    let next = game
+        .summon("minecraft:strider", pos, Compound::new())
+        .unwrap();
+    let (id, expected, _) = game.entities.identity(next);
+    game.board_player(0, id);
+    game.leave(1, None);
+    game.shutdown();
+    let data = PlayerData::read(&dir.0, uuid.as_u128()).unwrap().unwrap();
+    let vehicle = data.data.compound("RootVehicle").unwrap();
+    assert_eq!(read_uuid(vehicle, "Attach"), Some(expected));
+}
+
+#[test]
+fn rider_stays_on_dying_chicken_until_removal() {
+    let dir = world();
+    let mut game = open_game(&dir.0);
+    load(&mut game, WEST);
+    let pos = [8.5, -60., 8.5];
+    let chicken = game
+        .summon(
+            "minecraft:chicken",
+            pos,
+            Compound::new().with("IsChickenJockey", true),
+        )
+        .unwrap();
+    let rider = game
+        .summon(
+            "minecraft:zombie",
+            pos,
+            Compound::new().with("IsBaby", true),
+        )
+        .unwrap();
+    game.entities.mount(chicken, rider);
+    game.world
+        .set_difficulty(glowberry_anvil::Difficulty::Normal);
+    game.world.set_day_time(18000);
+    game.damage_mob(chicken, 10., "minecraft:generic", None, 0, false);
+    for _ in 0..19 {
+        game.tick_entities();
+        game.sweep_entities();
+        assert_eq!(
+            game.entities.parent(rider),
+            Some(game.entities.identity(chicken).0)
+        );
+        assert!(game.entities.excluded_from_spawn_caps(rider));
+    }
+    let at = game.entities.mob(rider).pos;
+    game.tick_entities();
+    game.sweep_entities();
+    assert_eq!(game.entities.parent(rider), None);
+    assert_eq!(game.entities.mob(rider).pos, at);
+    game.shutdown();
+}
+
+fn replay_turns(game: &mut Game, trace: &str) {
+    game.world.set_day_time(18000);
+    let start = [8.5, 100., 8.5];
+    let floor = BlockPos::new(8, 99, 8);
+    game.world.set_block(floor, block::BEDROCK);
+    game.world
+        .set_block(BlockPos::new(11, 99, 8), block::BEDROCK);
+    game.players[0].position = [1.5, 100., 8.5];
+    let mut rows = 0;
+    for line in trace.lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        match fields[..] {
+            ["drop", when, tick, alive, attached, age, y] => {
+                if tick == "0" {
+                    game.entities.remove_where(|_, _| true);
+                    let bomb = BlockPos::new(12, 100, 8);
+                    if when == "tnt-before" {
+                        game.prime_tnt(bomb, 1, 0.);
+                    }
+                    let x = if when == "snap" { 14.6 } else { 11.5 };
+                    let cow = game
+                        .summon(
+                            "minecraft:cow",
+                            [x, 100., 8.5],
+                            Compound::new()
+                                .with("NoAI", true)
+                                .with("NoGravity", true)
+                                .with("Health", 1_f32),
+                        )
+                        .unwrap();
+                    game.players[0]
+                        .inventory
+                        .set_slot(36, crate::loot::farm_stack("lead", 1));
+                    assert!(game.lead_interaction(0, cow, Hand::Main));
+                    if when == "tnt-after" {
+                        game.prime_tnt(bomb, 1, 0.);
+                    }
+                    if when == "between" {
+                        game.damage_mob(cow, 5., "minecraft:generic", None, 0, false);
+                    }
+                }
+                game.tick_entities();
+                let cow = game.entities.mob(game.entities.mob_slots().next().unwrap());
+                assert_eq!(cow.health > 0., alive == "true", "{line}");
+                assert_eq!(cow.flags.leashed(), attached == "true", "{line}");
+                let mut leads = game
+                    .entities
+                    .slots()
+                    .map(|s| game.entities.item(s))
+                    .filter(|item| item.stack.item().name() == "minecraft:lead");
+                let lead = leads.next();
+                assert!(leads.next().is_none(), "{line}");
+                assert_eq!(
+                    lead.map_or(-1, |item| item.age),
+                    age.parse::<i16>().unwrap(),
+                    "{line}"
+                );
+                if let Some(item) = lead {
+                    assert!(
+                        (item.pos[1] - y.parse::<f64>().unwrap()).abs() < 1e-6,
+                        "{line} vs {:?}",
+                        item.pos
+                    );
+                }
+            }
+            ["orb", when, tick, pig, seat, velocity] => {
+                if tick == "0" {
+                    game.entities.remove_where(|_, _| true);
+                    let orb = [9.5, 108., 8.5];
+                    if when == "before" {
+                        game.add_experience_orb(orb, 1);
+                    }
+                    let slot = game
+                        .summon(
+                            "minecraft:pig",
+                            [8.5, 112., 8.5],
+                            Compound::new().with("NoAI", true),
+                        )
+                        .unwrap();
+                    game.board_player(0, game.entities.identity(slot).0);
+                    if when == "after" {
+                        game.add_experience_orb(orb, 1);
+                    }
+                    let slot = game.entities.orb_slots().next().unwrap();
+                    let orb = game.entities.orb_mut(slot);
+                    orb.saved.no_gravity = true;
+                    orb.velocity = [0.; 3];
+                }
+                game.tick_entities();
+                let slot = game.vehicle(0).unwrap().slot();
+                close(game.entities.mob(slot).pos, pig);
+                close(game.players[0].position, seat);
+                close(
+                    game.entities
+                        .orb(game.entities.orb_slots().next().unwrap())
+                        .velocity,
+                    velocity,
+                );
+                if tick == "4" {
+                    game.unseat(game.players[0].entity_id);
+                }
+            }
+            ["corpse", tick, removed, seated, at] => {
+                if tick == "0" {
+                    game.entities.remove_where(|_, _| true);
+                    let pig = game
+                        .summon("minecraft:pig", start, Compound::new())
+                        .unwrap();
+                    game.board_player(0, game.entities.identity(pig).0);
+                    game.damage_mob(pig, 20., "minecraft:generic", None, 0, false);
+                }
+                game.tick_entities();
+                game.sweep_entities();
+                assert_eq!(
+                    game.entities.mob_slots().next().is_none(),
+                    removed == "true",
+                    "{line}"
+                );
+                assert_eq!(
+                    game.players[0].controls.vehicle != 0,
+                    seated == "true",
+                    "{line}"
+                );
+                assert!(game.players[0].awaiting_teleport.is_none(), "{line}");
+                close(game.players[0].position, at);
+            }
+            ["landing", surface, rider, height, mount_hp, rider_hp, y] => {
+                game.entities.remove_where(|_, _| true);
+                let block = match surface {
+                    "stone" => block::STONE,
+                    "hay_block" => block::HAY_BLOCK,
+                    "slime_block" => block::SLIME_BLOCK,
+                    "white_bed" => block::WHITE_BED,
+                    _ => panic!("{line}"),
+                };
+                game.world.set_block(floor, block);
+                let pos = [8.5, 100. + height.parse::<f64>().unwrap(), 8.5];
+                let pig = game
+                    .summon("minecraft:pig", pos, Compound::new().with("NoAI", true))
+                    .unwrap();
+                game.players[0].vitals = Default::default();
+                let child = if rider == "player" {
+                    game.board_player(0, game.entities.identity(pig).0);
+                    None
+                } else {
+                    let zombie = game
+                        .summon("minecraft:zombie", pos, Compound::new().with("NoAI", true))
+                        .unwrap();
+                    game.entities.mount(pig, zombie);
+                    Some(zombie)
+                };
+                for _ in 0..40 {
+                    game.tick_entities();
+                    if game.entities.mob(pig).on_ground {
+                        break;
+                    }
+                }
+                let pig = game.entities.mob(pig);
+                assert_eq!(pig.pos[1], y.parse::<f64>().unwrap(), "{line}");
+                assert_eq!(pig.health, mount_hp.parse::<f32>().unwrap(), "{line}");
+                let health = child.map_or(game.players[0].vitals.health, |s| {
+                    game.entities.mob(s).health
+                });
+                assert_eq!(health, rider_hp.parse::<f32>().unwrap(), "{line}");
+                game.unseat(game.players[0].entity_id);
+            }
+            _ => continue,
+        }
+        rows += 1;
+    }
+    assert_eq!(rows, 12 + 10 + 20 + 32);
+    game.entities.remove_where(|_, _| true);
+    game.players[0].vitals = Default::default();
 }
 
 fn replay_actions(trace: &str) {
@@ -554,7 +804,7 @@ fn replay_actions(trace: &str) {
             );
         }
         let root = game
-            .summon(&format!("minecraft:{name}"), [8.5, 100., 8.5], nbt)
+            .summon(&format!("minecraft:{name}"), [8.5, 100., 8.5], nbt.clone())
             .unwrap();
         let rider = game
             .entities
@@ -583,21 +833,58 @@ fn replay_actions(trace: &str) {
             monsters.parse::<usize>().unwrap(),
             "{line}"
         );
-        let seated = rider.is_some_and(|s| game.entities.excluded_from_spawn_caps(s));
-        game.tick_entities();
-        assert_eq!(game.entities.removed(root), root_gone == "true", "{line}");
+        // The probe checks despawn without advancing motion or snapping the
+        // zoglin's lead. Check the rider on either side of the mount's turn.
+        let seated_gone = rider.is_some_and(|s| game.check_despawn(s, 0));
+        assert_eq!(game.check_despawn(root, 0), root_gone == "true", "{line}");
         if let Some(rider) = rider {
-            assert_eq!(game.entities.removed(rider), rider_gone == "true", "{line}");
             let counted = usize::from(!game.entities.excluded_from_spawn_caps(rider));
-            let row = format!("passenger {kind} {} {counted}", !seated);
+            let row = format!("passenger {kind} {seated_gone} {counted}");
             assert!(trace.lines().any(|s| s == row), "{row}");
+            assert_eq!(game.check_despawn(rider, 0), rider_gone == "true", "{line}");
         }
         game.entities.remove_where(|_, _| true);
+        game.players[0].position = [72.5, 100., 8.5];
+        game.rng = crate::rng::Rng::seeded(42);
+        let root = game
+            .summon(&format!("minecraft:{name}"), [8.5, 100., 8.5], nbt)
+            .unwrap();
+        let rider = game
+            .entities
+            .links
+            .riders(game.entities.identity(root).0)
+            .next()
+            .and_then(|id| game.entities.by_id(id));
+        for _ in 0..16384 {
+            if let Some(child) = rider {
+                game.check_despawn(child, 0);
+            }
+            if game.check_despawn(root, 0) {
+                break;
+            }
+        }
+        let seated_gone = rider.is_some_and(|s| game.entities.removed(s));
+        let after = rider.map_or("-".to_owned(), |s| {
+            for _ in 0..16384 {
+                if game.check_despawn(s, 0) {
+                    break;
+                }
+            }
+            game.entities.removed(s).to_string()
+        });
+        let row = format!(
+            "random {kind} {} {seated_gone} {after}",
+            game.entities.removed(root)
+        );
+        assert!(trace.lines().any(|s| s == row), "{row}");
+        game.entities.remove_where(|_, _| true);
+        game.players[0].position = [400., 100., 8.5];
     }
     game.players[0].position = [8.5, 100., 8.5];
     replay_leads(&mut game, &mut packets, trace);
     game.entities.remove_where(|_, _| true);
     replay_order(&mut game, trace);
+    replay_turns(&mut game, trace);
     let fall = trace.lines().find_map(|s| s.strip_prefix("fall ")).unwrap();
     let [distance, pig_hp, player_hp]: [f64; 3] = fall
         .split_whitespace()
@@ -662,7 +949,6 @@ fn replay_order(game: &mut Game, trace: &str) {
         )
         .unwrap();
     game.entities.mob_mut(cow).yaw = 0.;
-    game.tick_leads();
     game.tick_entities();
     close(game.entities.mob(cow).pos, pos);
     close(game.entities.mob(cow).vel, vel);
@@ -678,11 +964,9 @@ fn replay_order(game: &mut Game, trace: &str) {
         )
         .unwrap();
     game.board_player(0, game.entities.identity(pig).0);
-    game.position_players();
     close(game.players[0].position, before);
     game.entities.mob_mut(pig).pos[0] += 0.25;
     game.tick_entities();
-    game.position_players();
     close(game.entities.mob(pig).pos, vehicle);
     close(game.players[0].position, after);
     game.unseat(game.players[0].entity_id);
@@ -743,7 +1027,7 @@ fn replay_leads(game: &mut Game, packets: &mut crate::net::OutboundReceiver, tra
     let before = game.entities.mob(cow).pos;
     game.entities.mob_mut(cow).pos[0] = 21.5;
     game.entities.refile(cow, before);
-    game.tick_leads();
+    game.tick_lead(cow);
     check(packets, game, "snap");
 
     let fence = BlockPos::new(8, 100, 8);
@@ -765,7 +1049,7 @@ fn replay_leads(game: &mut Game, packets: &mut crate::net::OutboundReceiver, tra
     while packets.try_recv().is_ok() {}
     assert!(game.tie_fence(0, fence));
     check(packets, game, "tie");
-    let knot = game.entities.links.knots[0].id;
+    let knot = game.entities.links.knots()[0].id;
     for &(slot, tied) in &herd {
         let mob = game.entities.mob(slot);
         let i = game.entities.links.lead(mob.id).unwrap();
@@ -786,8 +1070,11 @@ fn replay_leads(game: &mut Game, packets: &mut crate::net::OutboundReceiver, tra
     assert!(game.tie_fence(0, fence));
     check(packets, game, "sneak");
     game.players[0].sneaking = false;
+    let knot = game.entities.links.knots()[0].id;
+    game.players[0].tracking.insert(knot);
     assert!(game.use_knot(0, knot, true));
     check(packets, game, "punch");
-    game.tick_leads();
+    game.tick_lead(keep);
     check(packets, game, "after-punch");
+    game.world.set_block(fence, block::AIR);
 }

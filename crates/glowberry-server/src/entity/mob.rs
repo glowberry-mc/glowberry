@@ -734,7 +734,7 @@ pub struct MobTick {
     pub drop: Option<PendingDrop>,
     pub ambient: bool,
     pub step: bool,
-    pub landed_from: f64,
+    pub landing: Option<crate::vitals::Landing>,
     pub growth_particle: bool,
     pub bubble_surfaces: BubbleSurfaces,
 }
@@ -1122,32 +1122,31 @@ impl Mob {
             self.fall = 0.0;
         }
         let distance = self.fall + (-dy).max(0.0);
-        result.landed_from = distance;
-        if distance > 0.0
-            && self.health > 0.0
+        if distance <= 0.0 {
+            return;
+        }
+        if self.health > 0.0
             && let Some(landed) = self.ty.hooks.landed
         {
             landed(self, distance);
         }
-        let [x, y, z] = self.pos;
-        let tip = distance > 0.0
-            && crate::block::upwards_icicle_tip(terrain.block(block_at([x, y - 0.01, z])));
-        let safe_bonus = f64::from(self.effects.level("minecraft:jump_boost"));
-        let damage = if tip {
-            crate::vitals::fall_damage(distance + 2.5 - safe_bonus, 2.0)
-        } else {
-            crate::vitals::fall_damage(distance - safe_bonus, 1.0)
-        };
         self.fall = 0.0;
-        if self.ty.fall_damage && !in_lava && distance > 0.0 && damage > 0.0 {
-            result.damage = Some((
-                if tip {
+        let [x, y, z] = self.pos;
+        let landing = crate::vitals::Landing {
+            distance,
+            floor: terrain.block(block_at([x, y - 0.01, z])),
+        };
+        result.landing = Some(landing);
+        if self.ty.fall_damage && !in_lava {
+            let (kind, damage) = landing.damage(self.effects.level("minecraft:jump_boost"), false);
+            if damage > 0.0 {
+                let hazard = if kind == crate::vitals::DamageKind::Stalagmite {
                     Hazard::Stalagmite
                 } else {
                     Hazard::Fall
-                },
-                damage,
-            ));
+                };
+                result.damage = Some((hazard, damage));
+            }
         }
     }
 

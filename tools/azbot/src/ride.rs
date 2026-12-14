@@ -136,7 +136,12 @@ async fn ride(bot: &Client) -> eyre::Result<()> {
 
     bot.write_command_packet("tp @s 12.5 -60 5.5 0 0");
     bot.write_command_packet("setblock 14 -60 12 oak_fence");
-    let cow = summoned::<Cow>(bot, "summon cow 12.5 -60 3.5 {NoAI:1b}").await?;
+    // Prevent wandering. Disabling AI would also stop the lead moving the cow.
+    let cow = summoned::<Cow>(
+        bot,
+        r#"summon cow 12.5 -60 3.5 {attributes:[{id:"minecraft:movement_speed",base:0.0d}]}"#,
+    )
+    .await?;
     let lead = select(bot, "minecraft:lead").await?;
     interact(bot, &cow)?;
     let held = || {

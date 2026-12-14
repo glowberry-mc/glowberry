@@ -347,35 +347,46 @@ GLOWBERRY_RIDING_TRACE=<directory> cargo test -p glowberry-server --lib riding_m
 ```
 
 The probe tries a saddle and an empty hand before forcing a seat for the
-offset measurement. At five headings it blocks each chosen dismount in
-turn, recording all eight pig exits and the fallback. It also tries a step
-and a low ceiling. The player normally runs vehicle physics, so the probe samples
-the speed the mount supplies each tick. It uses a fixed seed and tries a second
-boost while the first is running. The replay uses the recorded duration and
-checks 520 ticks each for a pig and a strider.
+offset measurement. At seven headings it blocks each chosen dismount in
+turn, recording all eight pig exits and the fallback. A wall three blocks
+high forces a horse to try its other side. The probe also tries a step and
+a low ceiling. The player normally runs vehicle physics, so the probe
+samples the speed the mount supplies each tick. It uses a fixed seed and
+tries a second boost while the first is running. The replay uses the
+recorded duration and checks 520 ticks each for a pig and a strider.
 
 A connected survival player attaches a lead, lets go, stretches it until it
 snaps, ties a herd to a fence, takes a lead back and punches the knot. The
 replay compares sound ids, categories, positions, volume, pitch and lead drops.
 It checks the tie range from the fence and the pull at increasing distances.
 A separate tick records how far the pull moves a cow and how fast it is
-travelling afterwards. The probe moves a pig and records the rider before
-and after the pig's turn. Glowberry compares the same positions at the end
-of its entity and passenger phases. Other entities can see the old rider
-position until the passenger phase.
+travelling afterwards. Full level ticks measure a dropped lead's age and
+height after a snap, a kill between ticks and a TNT explosion on either
+side of the cow's turn. An experience orb tracks a falling pig's rider
+before or after the pig moves. Its velocity shows when the seat moved.
+The replay also checks the seat until the dead pig disappears and the
+player's position when the seat goes.
 
 The probe records the health of a pig and its rider after a ten block fall.
 The replay sends the displacement in five movement reports. The ride bot
-also sends vehicle packets after driving from input. The probe saves the
-player's `RootVehicle` in `riding.nbt` and checks whether logout removes the
-pig. The same file holds a cow carrying a chicken and a baby zombie, once
-tied to a fence across a chunk boundary and once held by a player.
+also sends vehicle packets after driving from input. Separate falls from
+four heights onto stone, hay, slime and a bed record health on first
+contact for the pig and either a player or a zombie. The probe runs at
+night to keep the zombie out of sunlight.
+
+The probe saves the player's `RootVehicle` in `riding.nbt` and checks
+whether logout removes the pig. The same file holds a cow carrying a
+chicken and a baby zombie, once tied to a fence across a chunk boundary
+and once held by a player.
 
 For each jockey, the probe counts creatures and monsters, checks the rider
 for despawn, checks the mount, counts monsters again and rechecks the rider.
 A chicken or spider counts while its passenger is seated. The rider counts
-once the mount goes. A strider keeps its seat occupied even with the player
-far away. See the [spawn probe](../spawn-probe/README.md#jockeys) for
+once the mount goes. At 64 blocks the probe repeats up to 16,384 despawn
+checks on idle mobs. The replay compares which mobs despawn and whether
+the rider survives until the mount goes. The random streams differ, so
+the comparison ignores the exact roll. A strider keeps its seat occupied
+even with the player far away. See the [spawn probe](../spawn-probe/README.md#jockeys) for
 jockey frequencies.
 
 ## Path recomputation

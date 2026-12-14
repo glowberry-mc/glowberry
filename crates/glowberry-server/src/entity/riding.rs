@@ -7,13 +7,16 @@ use super::{
 };
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Default)]
 pub struct Links {
     seats: Vec<(i32, i32)>,
     pub leads: Vec<Lead>,
-    pub knots: Vec<Knot>,
+    // Keep the send order of network ids. Saved leads find the same knot
+    // by position even when a whole herd loads in one tick.
+    knots: Vec<Knot>,
+    fences: BTreeMap<BlockPos, i32>,
 }
 
 #[derive(Clone, Copy)]
@@ -65,6 +68,7 @@ pub struct Knot {
     pub id: i32,
     pub pos: BlockPos,
     pub uuid: uuid::Uuid,
+    pub mobs: smallvec::SmallVec<[i32; 2]>,
 }
 
 impl Links {
@@ -82,10 +86,67 @@ impl Links {
         self.leads.binary_search_by_key(&mob, |link| link.mob).ok()
     }
 
-    pub fn set_lead(&mut self, lead: Lead) {
+    pub fn knots(&self) -> &[Knot] {
+        &self.knots
+    }
+
+    fn knot_index(&self, id: i32) -> Option<usize> {
+        self.knots.binary_search_by_key(&id, |k| k.id).ok()
+    }
+
+    pub fn knot(&self, id: i32) -> Option<&Knot> {
+        self.knot_index(id).map(|i| &self.knots[i])
+    }
+
+    pub fn tie(&mut self, pos: BlockPos, mob: i32, next_id: &mut i32) -> i32 {
+        let id = *self.fences.entry(pos).or_insert_with(|| {
+            let id = *next_id;
+            *next_id += 1;
+            self.knots.push(Knot {
+                id,
+                pos,
+                uuid: crate::host::uuid(),
+                mobs: Default::default(),
+            });
+            id
+        });
+        let index = self.knot_index(id).expect("fence has a knot");
+        self.knots[index].mobs.push(mob);
+        id
+    }
+
+    pub fn remove_knot(&mut self, id: i32) {
+        if let Some(i) = self.knot_index(id) {
+            let knot = self.knots.remove(i);
+            self.fences.remove(&knot.pos);
+        }
+    }
+
+    /// A punched knot can already be gone when its leads come off.
+    pub fn untie(&mut self, lead: Lead) -> Option<i32> {
+        if !matches!(lead.target, LeadTarget::Fence(_)) {
+            return None;
+        }
+        let i = self.knot_index(lead.holder)?;
+        let mobs = &mut self.knots[i].mobs;
+        mobs.retain(|id| *id != lead.mob);
+        if !mobs.is_empty() {
+            return None;
+        }
+        self.remove_knot(lead.holder);
+        Some(lead.holder)
+    }
+
+    pub fn set_lead(&mut self, lead: Lead) -> Option<i32> {
         match self.leads.binary_search_by_key(&lead.mob, |link| link.mob) {
-            Ok(i) => self.leads[i] = lead,
-            Err(i) => self.leads.insert(i, lead),
+            Ok(i) => {
+                let old = std::mem::replace(&mut self.leads[i], lead);
+                self.untie(old)
+            }
+            Err(i) => {
+                self.leads.insert(i, lead);
+                None
+            }
         }
     }
 
@@ -192,8 +253,7 @@ impl Entities {
             || self
                 .parent(slot)
                 .and_then(|id| self.by_id(id))
-                .and_then(Vehicle::of)
-                .is_some_and(|parent| parent.alive(self))
+                .is_some_and(|parent| !self.removed(parent))
     }
 
     pub fn root(&self, mut slot: Slot) -> Slot {
@@ -261,7 +321,7 @@ impl Entities {
         Some(StoredEntity::Mob(mob))
     }
 
-    pub(super) fn prune_links(&mut self, gone: &[i32]) {
+    pub(super) fn prune_links(&mut self, gone: &mut Vec<i32>) {
         for i in 0..self.links.seats.len() {
             let (parent, rider) = self.links.seats[i];
             if self.by_id(parent).is_none()
@@ -273,13 +333,20 @@ impl Entities {
         self.links
             .seats
             .retain(|&(parent, rider)| self.by_id.contains_key(&parent) && !gone.contains(&rider));
-        self.links.leads.retain_mut(|lead| {
-            if gone.contains(&lead.holder) {
+        for i in 0..gone.len() {
+            if let Some(index) = self.links.lead(gone[i]) {
+                let lead = self.links.leads.remove(index);
+                if let Some(knot) = self.links.untie(lead) {
+                    gone.push(knot);
+                }
+            }
+        }
+        for lead in &mut self.links.leads {
+            if matches!(lead.target, LeadTarget::Entity(_)) && gone.contains(&lead.holder) {
                 lead.holder = 0;
                 lead.unresolved_ticks = 0;
             }
-            !gone.contains(&lead.mob)
-        });
+        }
     }
 }
 

@@ -217,48 +217,28 @@ impl Game {
             return;
         };
         let id = self.entities.identity(slot).0;
-        let riders: SmallVec<[_; 2]> = self
-            .entities
-            .links
-            .riders(id)
-            .filter_map(|id| self.entities.by_id(id))
-            .collect();
-        for child in riders {
-            self.entities.position_rider(vehicle, child, false);
-            self.tick_tree(child, shade);
+        let riders: SmallVec<[_; 2]> = self.entities.links.riders(id).collect();
+        for rider in riders {
+            if let Some(child) = self.entities.by_id(rider) {
+                self.entities.position_rider(vehicle, child, false);
+                self.tick_tree(child, shade);
+            } else if let Some(index) = self.players.iter().position(|p| p.entity_id == rider) {
+                self.position_player(index, vehicle);
+            }
         }
     }
 
     fn tick_mob(&mut self, slot: Slot, shade: u8) {
         let mob = self.entities.mob(slot);
-        let before = mob.pos;
-        if !self
-            .world
-            .has_entity_chunk(ChunkPos::containing(before[0], before[2]))
-        {
+        let [x, _, z] = mob.pos;
+        if !self.world.has_entity_chunk(ChunkPos::containing(x, z)) {
             return;
         }
-        if mob
-            .ty
-            .riding
-            .despawn_when_far
-            .is_some_and(|active| active(mob))
-            && !self.entities.excluded_from_spawn_caps(slot)
-            && self
-                .players
-                .iter()
-                .filter(|p| p.game_mode != GameMode::Spectator)
-                .map(|p| distance_squared(p.position, before))
-                .min_by(f64::total_cmp)
-                .is_some_and(|d| d > crate::entity::mob::hostile::Despawn::MONSTER.far.powi(2))
-        {
-            self.entities.mob_mut(slot).death_ticks = 20;
+        if self.check_despawn(slot, shade) {
             return;
         }
-        if let Some(hostile) = &mob.ty.hostile
-            && self.hostile_despawn(slot, &hostile.despawn, shade)
-        {
-            return;
+        if self.entities.mob(slot).flags.leashed() {
+            self.tick_lead(slot);
         }
         if self.entities.mob(slot).type_id.name() == storm::HORSE && self.tick_trap(slot) {
             return;
@@ -394,7 +374,9 @@ impl Game {
             self.cube_landing(slot, hop);
         }
         self.entities.refile(slot, before);
-        self.mob_landing(slot, result.landed_from);
+        if let Some(landing) = result.landing {
+            self.mob_landing(slot, landing);
+        }
         let mob = self.entities.mob(slot);
         let powder = super::effects::in_powder_snow(&self.world, mob.bbox());
         self.tick_mob_freezing(slot, powder);
@@ -727,9 +709,6 @@ impl Game {
             );
         }
         if hurt.killed {
-            self.eject_riders(id);
-            self.unseat(id);
-            self.release_leads(id);
             let mob = self.entities.mob_mut(slot);
             if mob
                 .ty
