@@ -8,6 +8,7 @@
 
 pub mod arrow;
 pub mod bobber;
+pub mod cart;
 pub mod cloud;
 pub mod eye;
 pub mod falling_block;
@@ -32,6 +33,7 @@ use crate::{
 };
 use arrow::Arrow;
 use bobber::Bobber;
+use cart::Cart;
 use cloud::Cloud;
 use eye::Eye;
 use falling_block::FallingBlock;
@@ -96,7 +98,8 @@ pub const LINGERING_POTIONS: usize = 14;
 pub const WIND_CHARGES: usize = 15;
 pub const BOBBERS: usize = 16;
 pub const CLOUDS: usize = 17;
-const FIRST_MOB: usize = CLOUDS + 1;
+pub const CARTS: usize = CLOUDS + 1;
+const FIRST_MOB: usize = CARTS + 1;
 
 struct Pool<T> {
     entries: Vec<Option<T>>,
@@ -149,6 +152,7 @@ pub struct Entities {
     thrown: [Pool<Fireball>; BOBBERS - ICE_BALLS],
     bobbers: Pool<Bobber>,
     clouds: Pool<Cloud>,
+    carts: Pool<Cart>,
     eyes: Pool<Eye>,
     mobs: Vec<Pool<Mob>>,
     pub links: riding::Links,
@@ -224,6 +228,22 @@ impl Entities {
     pub fn tnt_mut(&mut self, slot: Slot) -> &mut PrimedTnt {
         debug_assert_eq!(slot.pool(), TNT);
         self.tnt.get_mut(slot)
+    }
+
+    pub fn cart(&self, slot: Slot) -> &Cart {
+        debug_assert_eq!(slot.pool(), CARTS);
+        self.carts.get(slot)
+    }
+
+    pub fn cart_mut(&mut self, slot: Slot) -> &mut Cart {
+        debug_assert_eq!(slot.pool(), CARTS);
+        self.carts.get_mut(slot)
+    }
+
+    pub fn add_cart(&mut self, entity: Cart) -> Slot {
+        let (id, pos) = (entity.id, entity.pos);
+        let slot = self.carts.add(CARTS, entity);
+        self.insert(slot, id, pos)
     }
 
     pub fn cloud(&self, slot: Slot) -> &Cloud {
@@ -463,6 +483,10 @@ impl Entities {
                 (!entity.removed && !entity.player_pearl)
                     .then(|| StoredEntity::Fireball(entity.clone()))
             }
+            CARTS => {
+                let cart = self.cart(slot);
+                (!cart.removed).then(|| StoredEntity::Cart(cart.clone()))
+            }
             CLOUDS => {
                 let entity = self.cloud(slot);
                 (!entity.removed).then(|| StoredEntity::Cloud(entity.clone()))
@@ -483,6 +507,7 @@ impl Entities {
             ARROWS => self.arrow(slot).on_ground,
             FALLING_BLOCKS => self.falling_block(slot).on_ground,
             TNT => self.tnt(slot).on_ground,
+            CARTS => self.cart(slot).on_ground,
             CLOUDS => false,
             BOBBERS => self.bobber(slot).grounded(),
             FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES | EYES => false,
@@ -522,6 +547,10 @@ impl Entities {
                 (!entity.removed).then(|| entity.hitbox())
             }
             EYES => None,
+            CARTS => {
+                let cart = self.cart(slot);
+                (!cart.removed).then(|| cart.bounds())
+            }
             CLOUDS => {
                 let cloud = self.cloud(slot);
                 (!cloud.removed).then(|| cloud.bounds())
@@ -578,6 +607,10 @@ impl Entities {
                 let entity = self.fireball(slot);
                 (entity.id, entity.uuid, entity.pos)
             }
+            CARTS => {
+                let cart = self.cart(slot);
+                (cart.id, cart.uuid, cart.pos)
+            }
             CLOUDS => {
                 let c = self.cloud(slot);
                 (c.id, c.uuid, c.pos)
@@ -609,6 +642,7 @@ impl Entities {
                 let ball = self.fireball(slot);
                 (ball.name(), &ball.extra)
             }
+            CARTS => (self.cart(slot).kind.name(), &self.cart(slot).saved.extra),
             CLOUDS => return (cloud::NAME, None),
             BOBBERS => return (bobber::NAME, None),
             EYES => (eye::NAME, &self.eye(slot).saved.extra),
@@ -628,6 +662,7 @@ impl Entities {
             FALLING_BLOCKS => self.falling_block(slot).removed,
             TNT => self.tnt(slot).removed,
             FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => self.fireball(slot).removed,
+            CARTS => self.cart(slot).removed,
             CLOUDS => self.cloud(slot).removed,
             BOBBERS => self.bobber(slot).removed,
             EYES => self.eye(slot).expired(),
@@ -677,6 +712,7 @@ impl Entities {
                 FIREBALLS => self.fireballs.remove(slot),
                 LARGE_FIREBALLS => self.large_fireballs.remove(slot),
                 pool @ ICE_BALLS..=WIND_CHARGES => self.thrown[pool - ICE_BALLS].remove(slot),
+                CARTS => self.carts.remove(slot),
                 CLOUDS => self.clouds.remove(slot),
                 BOBBERS => self.bobbers.remove(slot),
                 EYES => self.eyes.remove(slot),
@@ -730,6 +766,7 @@ impl Entities {
                 FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
                     &mut self.fireball_mut(slot).pos
                 }
+                CARTS => &mut self.cart_mut(slot).pos,
                 CLOUDS => &mut self.cloud_mut(slot).pos,
                 BOBBERS => &mut self.bobber_mut(slot).pos,
                 EYES => continue,
@@ -741,6 +778,10 @@ impl Entities {
             }
             self.refile(slot, before);
         }
+    }
+
+    pub fn has_carts(&self) -> bool {
+        self.carts.entries.len() != self.carts.free.len()
     }
 
     pub fn has_items(&self) -> bool {

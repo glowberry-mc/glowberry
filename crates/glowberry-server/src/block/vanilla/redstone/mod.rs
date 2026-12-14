@@ -26,7 +26,7 @@ pub(in crate::block) use self::{
     rod::ROD,
     torch::{REDSTONE_TORCH, REDSTONE_WALL_TORCH},
 };
-pub use analog::read as read_analog;
+pub use analog::{inventory_signal, read as read_analog};
 pub use daylight::{is_detector as is_daylight_detector, measure as measure_daylight};
 pub(in crate::block) use diode::refresh_output;
 pub use dispenser::{Dispense, dispense_slot};

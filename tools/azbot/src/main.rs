@@ -81,6 +81,7 @@ mod fortress;
 mod ghast;
 mod gravity;
 mod hopper;
+mod minecart;
 mod nether;
 mod piglin;
 mod plants;
@@ -180,6 +181,7 @@ async fn main() -> AppExit {
             "--piglin" => state.piglin = true,
             "--fortress" => state.fortress = true,
             "--ghast" => state.ghast = true,
+            "--minecart" => state.minecart = true,
             "--ride" => state.ride = true,
             "--strider" => state.strider = true,
             "--recipe" => state.recipe = true,
@@ -256,6 +258,7 @@ pub struct State {
     fortress: bool,
     fortress_hits: fortress::Hits,
     ghast: bool,
+    minecart: bool,
     ride: bool,
     strider: bool,
     recipe: bool,
@@ -398,6 +401,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.nether {
         return nether::handle(bot, event).await;
+    }
+    if state.minecart {
+        return minecart::handle(bot, event).await;
     }
     if state.ride {
         return ride::handle(bot, event).await;

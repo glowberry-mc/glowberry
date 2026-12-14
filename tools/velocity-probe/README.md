@@ -71,3 +71,24 @@ water, in plains and jungle biomes. It gives the fishing table 2,048 seeds
 at each of three luck values and checks the item, stack size, damage,
 potion and every enchantment, including stored book enchantments. The loot
 and flight rolls are independent.
+
+## Minecarts
+
+Use a fresh directory and Java 25. The recorder runs the same courses twice,
+enabling the minecart experiment and its speed rule for the second pass.
+
+```sh
+work="$(mktemp -d)"
+tools/run-java.sh tools/velocity-probe/CartProbe.java "$work"
+GLOWBERRY_CART_TRACE="$work/carts.txt" cargo test -p glowberry-server --lib game::carts
+```
+
+Each case records the rails, positions, velocities, passenger height and
+tracking packets. The replay checks both carts in a collision and decodes
+the weighted steps from the experimental movement packets. The fast course
+uses a limit of 20 blocks per second. Without the experiment the standard
+limit still applies. The probe restricts the test server to the vanilla pack. Otherwise the
+trade rebalance pack adds a loot pool to mineshaft chests. The replay
+checks eight seeds by slot, item and count. It also checks the first
+execution of a command cart summoned by an operator, with and without
+an explicit `allow_op_features` value.

@@ -86,11 +86,21 @@ pub struct Lists {
     pub disabled: Vec<String>,
 }
 
+const CARTS: &str = "minecart_improvements";
+
+pub(crate) fn improved_carts(level: &LevelData) -> bool {
+    level.enabled_features().is_some_and(|flags| {
+        flags
+            .into_iter()
+            .any(|flag| meta::feature_id(flag) == Some(CARTS))
+    })
+}
+
 pub(crate) fn check_features(world: &Path, level: &LevelData) -> Result<(), String> {
     if let Some(flag) = level.enabled_features().and_then(|flags| {
         flags
             .into_iter()
-            .find(|flag| meta::feature_id(flag) != Some(meta::VANILLA_FLAG))
+            .find(|flag| !matches!(meta::feature_id(flag), Some(meta::VANILLA_FLAG | CARTS)))
     }) {
         return Err(format!(
             "{} was made with the experimental feature {flag}, which Glowberry doesn't have",
@@ -383,7 +393,7 @@ fn select(
     let (order, disabled) = saved.unwrap_or_else(|| (vec![VANILLA], Vec::new()));
     if let Some(experiment) = order
         .iter()
-        .find(|id| experiment_packs().any(|pack| pack == **id))
+        .find(|id| **id != CARTS && experiment_packs().any(|pack| pack == **id))
     {
         return Err(format!(
             "level.dat turns on the experimental data pack {experiment}, which Glowberry \
@@ -395,7 +405,7 @@ fn select(
     let mut on = Vec::new();
     let mut vanilla_at = None;
     for (index, id) in order.iter().enumerate() {
-        if order[..index].contains(id) {
+        if *id == CARTS || order[..index].contains(id) {
             continue;
         }
         if *id == VANILLA {
@@ -440,13 +450,16 @@ fn select(
     // A stock world keeps a level.dat without the lists, as it was.
     // The empty-selection fallback also keeps the world's explicit choice.
     let lists = (!fallback && (had_lists || !on.is_empty() || !off.is_empty())).then(|| {
+        let carts = order.contains(&CARTS);
         let mut disabled: Vec<String> = experiment_packs()
+            .filter(|pack| !carts || *pack != CARTS)
             .map(str::to_owned)
             .chain(off.iter().map(|pack| pack.id.clone()))
             .collect();
         disabled.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
         Lists {
             enabled: std::iter::once(VANILLA.to_owned())
+                .chain(carts.then(|| CARTS.to_owned()))
                 .chain(on.iter().map(|pack| pack.id.clone()))
                 .collect(),
             disabled,

@@ -436,7 +436,9 @@ fn restore_recorded_vehicle(vehicle: &Compound) {
     let mut data = glowberry_anvil::PlayerData::new(uuid.as_u128(), glowberry_data::WORLD_VERSION);
     data.data.insert("RootVehicle", vehicle.clone());
     let _rx = login(&mut game, uuid, data);
-    let Vehicle::Mob(slot) = game.vehicle(0).unwrap();
+    let Vehicle::Mob(slot) = game.vehicle(0).unwrap() else {
+        panic!("expected a mob")
+    };
     let pig = game.entities.mob(slot);
     assert_eq!(Some(pig.uuid.as_u128()), read_uuid(vehicle, "Attach"));
     assert_eq!(pig.type_id.name(), "minecraft:pig");

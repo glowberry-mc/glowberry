@@ -37,6 +37,7 @@ pub(super) enum Interaction {
     RespawnBlock { water: bool },
     Mob,
     Tnt,
+    PrimedCart,
 }
 
 #[derive(Clone, Copy)]
@@ -139,7 +140,9 @@ impl Game {
                 Some(rules.get_bool("minecraft:mob_explosion_drop_decay", true))
             }
             Interaction::Mob => None,
-            Interaction::Tnt => Some(rules.get_bool("minecraft:tnt_explosion_drop_decay", false)),
+            Interaction::Tnt | Interaction::PrimedCart => {
+                Some(rules.get_bool("minecraft:tnt_explosion_drop_decay", false))
+            }
         };
         let drops_enabled = rules.get_bool("minecraft:block_drops", true);
         let mut scratch = std::mem::take(&mut self.explosion);
@@ -254,6 +257,14 @@ impl Game {
                         orb.count = 0;
                     }
                     push(&mut orb.velocity, impact.impulse);
+                }
+                crate::entity::CARTS if !self.entities.removed(slot) => {
+                    let bounds = self.entities.cart(slot).bounds();
+                    let impact = blast.impact(&self.world, pos, 0.35, bounds, 0.);
+                    if !wind {
+                        self.hurt_cart(slot, impact.damage, false, true);
+                    }
+                    push(&mut self.entities.cart_mut(slot).velocity, impact.impulse);
                 }
                 TNT => {
                     let entity = self.entities.tnt(slot);
@@ -547,7 +558,7 @@ fn trace(
     world: &dyn Blocks,
     centre: [f64; 3],
     power: f32,
-    wind: bool,
+    interaction: Interaction,
     mut random: impl FnMut() -> f32,
     reached: &mut HashSet<BlockPos>,
 ) {
@@ -566,6 +577,7 @@ fn trace(
                 let mut energy = power * (0.7 + random() * 0.6);
                 let mut point = centre;
                 let mut previous = None;
+                let mut protected = false;
                 let mut resistance = 0.0;
                 while energy > 0.0 {
                     let pos = block_at(point);
@@ -578,7 +590,19 @@ fn trace(
                             break;
                         }
                         let state = world.block(pos);
-                        resistance = if wind {
+                        protected = matches!(interaction, Interaction::PrimedCart)
+                            && (crate::block::rails::is_rail(state)
+                                || crate::block::rails::is_rail(world.block(BlockPos::new(
+                                    pos.x,
+                                    pos.y + 1,
+                                    pos.z,
+                                ))));
+                        resistance = if protected {
+                            0.
+                        } else if matches!(
+                            interaction,
+                            Interaction::Wind | Interaction::WindBurst(_)
+                        ) {
                             if tags::block::BLOCKS_WIND_CHARGE_EXPLOSIONS.contains(state.block().0)
                             {
                                 break;
@@ -590,7 +614,7 @@ fn trace(
                         previous = Some(pos);
                     }
                     energy -= resistance;
-                    if entered && energy > 0.0 {
+                    if entered && !protected && energy > 0.0 {
                         reached.insert(pos);
                     }
                     push(&mut point, step);
@@ -630,7 +654,7 @@ impl Explosion {
                 world,
                 self.centre,
                 self.power,
-                self.is_wind(),
+                self.interaction,
                 random,
                 reached,
             );
@@ -806,7 +830,7 @@ mod tests {
                 terrain,
                 [8.5, 80.0, 8.5],
                 power,
-                false,
+                Interaction::Tnt,
                 || rng.next_f32(),
                 &mut reached,
             );
@@ -887,7 +911,7 @@ mod tests {
             &world,
             [9.5, 240.6, 8.5],
             6.0,
-            false,
+            Interaction::Tnt,
             || rng.next_f32(),
             &mut reached,
         );

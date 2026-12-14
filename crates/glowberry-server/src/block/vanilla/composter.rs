@@ -81,12 +81,12 @@ pub(super) static CONTAINER: ContainerRules = ContainerRules {
         add(level, pos, state, layers);
         true
     }),
-    pull_below: Some(|level, pos, hopper| {
+    pull_below: Some(|level, pos, insert| {
         let state = level.block(pos);
         if state.get(LEVEL) != Some(READY)
             || !level
                 .world_mut()
-                .is_some_and(|world| hopper.insert(world, Direction::Up, &meal(), None) == 1)
+                .is_some_and(|world| insert(world, &meal()))
         {
             return false;
         }

@@ -44,6 +44,11 @@ pub enum Serverbound {
     PlayerLoaded,
     ClientInformation(ClientInformation),
     SetCreativeModeSlot(SetCreativeModeSlot),
+    SetCommandMinecart {
+        entity: i32,
+        command: String,
+        track_output: bool,
+    },
     ContainerClick(ContainerClick),
     ContainerButtonClick {
         container_id: i32,
@@ -201,6 +206,11 @@ impl Serverbound {
             serverbound::CLIENT_INFORMATION => {
                 Self::ClientInformation(ClientInformation::read(&mut r)?)
             }
+            serverbound::SET_COMMAND_MINECART => Self::SetCommandMinecart {
+                entity: r.varint()?,
+                command: r.string(32767)?.to_owned(),
+                track_output: r.bool()?,
+            },
             serverbound::SET_CREATIVE_MODE_SLOT => {
                 Self::SetCreativeModeSlot(SetCreativeModeSlot::read(&mut r)?)
             }

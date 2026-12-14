@@ -173,22 +173,28 @@ impl Links {
 /// Keep the kind with the slot so callers cannot index the wrong pool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Vehicle {
+    Cart(Slot),
     Mob(Slot),
 }
 
 impl Vehicle {
     pub fn of(slot: Slot) -> Option<Self> {
-        slot.is_mob().then_some(Self::Mob(slot))
+        match slot.pool() {
+            super::CARTS => Some(Self::Cart(slot)),
+            _ if slot.is_mob() => Some(Self::Mob(slot)),
+            _ => None,
+        }
     }
 
     pub fn slot(self) -> Slot {
         match self {
-            Self::Mob(slot) => slot,
+            Self::Cart(slot) | Self::Mob(slot) => slot,
         }
     }
 
     pub fn alive(self, entities: &Entities) -> bool {
         match self {
+            Self::Cart(slot) => !entities.removed(slot),
             Self::Mob(slot) => entities.mob(slot).health > 0. && !entities.removed(slot),
         }
     }
@@ -196,6 +202,7 @@ impl Vehicle {
     pub fn seat(self, entities: &Entities, rider: Option<Slot>) -> [f64; 3] {
         let offset = rider.map_or(0.6, |slot| {
             match Self::of(slot).expect("supported passenger") {
+                Self::Cart(_) => 0.,
                 Self::Mob(slot) => {
                     let mob = entities.mob(slot);
                     (mob.ty.riding.rider_offset)(mob)
@@ -203,6 +210,10 @@ impl Vehicle {
             }
         });
         match self {
+            Self::Cart(slot) => {
+                let [x, y, z] = entities.cart(slot).pos;
+                [x, y + 0.1875 - offset, z]
+            }
             Self::Mob(slot) => seat(entities.mob(slot), offset),
         }
     }
@@ -211,6 +222,7 @@ impl Vehicle {
 impl Entities {
     pub fn parent(&self, slot: Slot) -> Option<i32> {
         let id = match Vehicle::of(slot)? {
+            Vehicle::Cart(slot) => self.cart(slot).vehicle,
             Vehicle::Mob(slot) => self.mob(slot).vehicle,
         };
         (id != 0).then_some(id)
@@ -218,6 +230,7 @@ impl Entities {
 
     pub fn set_parent(&mut self, slot: Slot, id: i32) {
         match Vehicle::of(slot).expect("supported passenger") {
+            Vehicle::Cart(slot) => self.cart_mut(slot).vehicle = id,
             Vehicle::Mob(slot) => self.mob_mut(slot).vehicle = id,
         }
     }
@@ -233,6 +246,11 @@ impl Entities {
         let pos = vehicle.seat(self, Some(rider));
         let before = self.identity(rider).2;
         match Vehicle::of(rider).expect("supported passenger") {
+            Vehicle::Cart(slot) => {
+                let cart = self.cart_mut(slot);
+                cart.pos = pos;
+                cart.velocity = [0.; 3];
+            }
             Vehicle::Mob(slot) => {
                 let mob = self.mob_mut(slot);
                 mob.pos = pos;

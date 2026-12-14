@@ -1290,3 +1290,43 @@ case honey 264 22 -1 3 1600 0 1615 15
 14 1603 0 3 beehive[honey_level=1]
 17 1603 0 3 beehive[honey_level=3]
 20 1603 0 3 beehive[honey_level=2]
+
+case cart_detector 100 27 -1 2 2400 0 2415 15
+0 2400 -1 0 2415 -1 15 stone
+0 2401 0 5 2413 0 5 rail[shape=east_west]
+0 2405 0 5 detector_rail[shape=east_west]
+0 2405 0 4 redstone_lamp
+0 2405 0 6 comparator[facing=north]
+0 place 2405 0 7 redstone_wire
+1 summon chest_minecart 2403.5 0 5.5 {Motion:[0.32d,0.0d,0.0d],Items:[{Slot:0b,id:"minecraft:stone",count:64},{Slot:1b,id:"minecraft:stone",count:64}]}
+
+case cart_hopper 112 21 -2 2 2400 0 2415 15
+0 2400 -2 0 2415 -1 15 stone
+0 2405 -1 5 hopper
+0 2405 0 5 activator_rail[shape=east_west]
+0 2405 1 5 chest
+0 items 2405 1 5 0 iron_ingot 16
+0 2405 -1 6 comparator[facing=north]
+0 2405 -2 6 stone
+1 summon hopper_minecart 2405.5 0 5.5
+4 2406 0 5 redstone_block
+11 2406 0 5 air
+
+case cart_ignition 124 10 -1 2 2400 0 2415 15
+0 2400 -1 0 2415 -1 15 stone
+0 2402 0 4 2406 0 4 powered_rail[shape=east_west]
+0 2407 0 4 2413 0 4 activator_rail[shape=east_west]
+0 2406 -1 4 redstone_block
+0 2407 -1 4 redstone_block
+1 summon tnt_minecart 2405.5 0 4.5 {Motion:[0.32d,0.0d,0.0d]}
+
+case cart_dispenser 136 10 -1 3 2400 0 2415 15
+0 2400 -1 0 2415 -1 15 stone
+0 2402 0 2 dispenser[facing=east]
+0 2403 0 2 2407 0 2 rail[shape=east_west]
+0 items 2402 0 2 0 minecart 1
+0 2402 1 6 dispenser[facing=east]
+0 2403 0 6 2407 0 6 rail[shape=east_west]
+0 items 2402 1 6 0 chest_minecart 1
+2 2401 0 2 redstone_block
+2 2401 1 6 redstone_block

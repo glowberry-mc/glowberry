@@ -15,7 +15,7 @@ use super::{super::LOOKING_AWAY, simple::prime};
 use crate::{
     block::{Behaviour, BlockWorld, DirectionExt, Effect, flags, redstone, relative},
     block_entity::transfer::Container,
-    entity::projectile::Thrown,
+    entity::{cart::Kind, projectile::Thrown},
     world::World,
 };
 
@@ -51,6 +51,8 @@ pub static DISPENSER: Behaviour = Behaviour {
 pub enum Dispense {
     /// Thrown out as an item.
     Drop(ItemStack),
+    /// A rail in front or one block below the mouth of the dispenser.
+    Cart(BlockPos, ItemStack),
     /// Shot as the projectile the item is.
     Shoot(ItemStack),
 }
@@ -134,7 +136,22 @@ fn fire(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
             seed: 0,
         })
     } else {
-        if dropper || name != "minecraft:tnt" || !prime(level, front) {
+        let rail = (!dropper && Kind::parse(name).is_some())
+            .then(|| {
+                if level.block(front).data().is_air() {
+                    relative(front, Direction::Down)
+                } else {
+                    front
+                }
+            })
+            .filter(|&at| crate::block::rails::is_rail(level.block(at)));
+        if let Some(at) = rail {
+            level.effects.push(Effect::Dispense {
+                pos,
+                facing,
+                item: Dispense::Cart(at, one),
+            });
+        } else if dropper || name != "minecraft:tnt" || !prime(level, front) {
             level.effects.push(Effect::Dispense {
                 pos,
                 facing,

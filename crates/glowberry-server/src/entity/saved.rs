@@ -9,6 +9,7 @@ use glowberry_protocol::item::ItemStack;
 
 use super::{
     arrow::{self, Arrow, Pickup},
+    cart::{Cart, Kind},
     cloud::{self, Cloud},
     eye::{self, Eye},
     falling_block::{self, FallingBlock},
@@ -79,7 +80,7 @@ impl EntityTree {
         let entity = StoredEntity::read_single(nbt, mobs)?;
         // Only simulate a stack if every pool supports riding. A known
         // standalone codec alone (such as a projectile) is insufficient.
-        if !matches!(entity, StoredEntity::Mob(_)) {
+        if !matches!(entity, StoredEntity::Mob(_) | StoredEntity::Cart(_)) {
             return None;
         }
         let mut passengers = Vec::new();
@@ -112,6 +113,7 @@ pub enum StoredEntity {
     Arrow(Arrow),
     FallingBlock(FallingBlock),
     Tnt(PrimedTnt),
+    Cart(Cart),
     Fireball(Fireball),
     Cloud(Cloud),
     Eye(Eye),
@@ -129,6 +131,7 @@ impl StoredEntity {
             Self::Arrow(arrow) => arrow.uuid,
             Self::FallingBlock(entity) => entity.uuid,
             Self::Tnt(entity) => entity.uuid,
+            Self::Cart(cart) => cart.uuid,
             Self::Fireball(entity) => entity.uuid,
             Self::Cloud(entity) => entity.uuid,
             Self::Eye(entity) => entity.uuid,
@@ -176,6 +179,9 @@ impl StoredEntity {
             }
             cloud::NAME => read_cloud(nbt, base).map(Self::Cloud),
             eye::NAME => read_eye(nbt, base).map(Self::Eye),
+            name if let Some(kind) = Kind::parse(name) => {
+                Some(Self::Cart(read_cart(kind, nbt, base)))
+            }
             name if name.contains(':') => {
                 let ty = mobs.get(EntityTypeId::from_name(name)?)?;
                 Some(Self::Mob(read_mob(nbt, base, ty)))
@@ -191,6 +197,7 @@ impl StoredEntity {
             Self::Arrow(arrow) => Ok(write_arrow(arrow)),
             Self::FallingBlock(entity) => Ok(write_falling_block(entity)),
             Self::Tnt(entity) => Ok(write_tnt(entity)),
+            Self::Cart(cart) => Ok(write_cart(cart)),
             Self::Fireball(entity) => Ok(write_fireball(entity)),
             Self::Cloud(entity) => Ok(write_cloud(entity)),
             Self::Eye(entity) => Ok(write_eye(entity)),
@@ -622,6 +629,86 @@ fn read_falling_block(nbt: &Compound, base: Base) -> Option<FallingBlock> {
     entity.no_gravity = saved.no_gravity;
     entity.extra = saved.extra;
     Some(entity)
+}
+
+fn read_cart(kind: Kind, nbt: &Compound, base: Base) -> Cart {
+    let mut cart = Cart::new(kind, base.uuid, base.pos);
+    cart.velocity = base.velocity;
+    cart.rotation = base.rotation;
+    cart.sync.rotation = base.rotation;
+    cart.sync.velocity = base.velocity;
+    cart.on_ground = base.on_ground;
+    cart.flipped = nbt.bool("FlippedRotation").unwrap_or(false);
+    cart.first = nbt.bool("HasTicked").unwrap_or(true);
+    cart.saved = SavedFields::read(
+        nbt,
+        &[
+            "Passengers",
+            "HasTicked",
+            "FlippedRotation",
+            "Items",
+            "Fuel",
+            "PushX",
+            "PushZ",
+            "Enabled",
+            "fuse",
+        ],
+        None,
+    );
+    if kind.storage().is_some()
+        && !nbt.contains("LootTable")
+        && nbt.list("Items").is_some_and(|items| !items.is_empty())
+    {
+        crate::block_entity::load_items(nbt.get("Items").cloned(), cart.slots_mut());
+    }
+    match kind {
+        Kind::Hopper => cart.enabled = nbt.bool("Enabled").unwrap_or(true),
+        Kind::Furnace => {
+            cart.fuel = nbt.short("Fuel").unwrap_or_default().max(0);
+            let [x, z] = ["PushX", "PushZ"].map(|key| {
+                nbt.double(key)
+                    .filter(|v| v.is_finite())
+                    .unwrap_or_default()
+            });
+            cart.push = [x, 0., z];
+        }
+        Kind::Tnt => cart.fuse = nbt.int("fuse").unwrap_or(-1),
+        _ => {}
+    }
+    cart
+}
+
+fn write_cart(cart: Cart) -> Compound {
+    let mut nbt = Base {
+        uuid: cart.uuid,
+        pos: cart.pos,
+        velocity: cart.velocity,
+        rotation: cart.rotation,
+        on_ground: cart.on_ground,
+    }
+    .write(cart.kind.name(), cart.saved);
+    nbt.remove("Health");
+    nbt.insert("HasTicked", cart.first);
+    nbt.insert("FlippedRotation", cart.flipped);
+    if cart.kind.storage().is_some() && !nbt.contains("LootTable") {
+        nbt.insert("Items", Tag::list(vec![]));
+        crate::block_entity::save_items(&mut nbt, cart.items.as_deref().unwrap_or_default());
+    }
+    match cart.kind {
+        Kind::Hopper => {
+            nbt.insert("Enabled", cart.enabled);
+        }
+        Kind::Furnace => {
+            nbt.insert("Fuel", cart.fuel);
+            nbt.insert("PushX", cart.push[0]);
+            nbt.insert("PushZ", cart.push[2]);
+        }
+        Kind::Tnt => {
+            nbt.insert("fuse", cart.fuse);
+        }
+        _ => {}
+    }
+    nbt
 }
 
 fn read_tnt(nbt: &Compound, base: Base) -> PrimedTnt {
@@ -1441,6 +1528,7 @@ mod tests {
                         | StoredEntity::Fireball(_)
                         | StoredEntity::Cloud(_)
                         | StoredEntity::Eye(_)
+                        | StoredEntity::Cart(_)
                         | StoredEntity::Tnt(_) => {}
                         StoredEntity::Raw(_) => raw += 1,
                     }

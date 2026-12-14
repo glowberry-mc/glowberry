@@ -1,6 +1,5 @@
-//! Monster spawner blocks. With a player near, one counts down and then
-//! places mobs around itself. Its NBT stays as vanilla saves it, so the
-//! timer and the mob it picks next live there and nowhere else.
+//! Block and cart spawners count down and place mobs while a player is
+//! nearby. The saved NBT holds both the timer and the next mob.
 
 use glowberry_data::{Aabb, EntityTypeId, block};
 use glowberry_light::{Channel, LitChunk};
@@ -118,16 +117,42 @@ impl Game {
             return;
         }
         for pos in self.world.spawner_positions() {
-            self.tick_spawner(pos);
+            self.tick_spawner(pos, None);
         }
     }
 
-    fn tick_spawner(&mut self, pos: BlockPos) {
+    fn spawner_data(&self, pos: BlockPos, cart: Option<crate::entity::Slot>) -> Option<&Compound> {
+        match cart {
+            Some(slot) => self.entities.cart(slot).data(),
+            None => self.world.spawner_nbt(pos),
+        }
+    }
+
+    fn spawner_data_mut(
+        &mut self,
+        pos: BlockPos,
+        cart: Option<crate::entity::Slot>,
+    ) -> Option<&mut Compound> {
+        match cart {
+            Some(slot) => Some(self.entities.cart_mut(slot).data_mut()),
+            None => self.world.spawner_nbt_mut(pos),
+        }
+    }
+
+    pub(super) fn tick_spawner(&mut self, pos: BlockPos, cart: Option<crate::entity::Slot>) {
+        if cart.is_some()
+            && !self
+                .world
+                .game_rules()
+                .get_bool("minecraft:spawner_blocks_work", true)
+        {
+            return;
+        }
+        let read = self.spawner_data(pos, cart);
         // Read only until a player is near: taking the NBT to change makes
         // a save under way copy the chunk first.
-        let Some(nbt) = self.world.spawner_nbt(pos) else {
-            return;
-        };
+        let empty = Compound::new();
+        let nbt = read.unwrap_or(&empty);
         let settings = Settings::read(nbt);
         let fill_defaults = needs_complete(nbt);
         let centre = [pos.x, pos.y, pos.z].map(|axis| f64::from(axis) + 0.5);
@@ -144,30 +169,29 @@ impl Game {
             return;
         }
         if fill_defaults {
-            let Some(nbt) = self.world.spawner_nbt_mut(pos) else {
+            let Some(nbt) = self.spawner_data_mut(pos, cart) else {
                 return;
             };
             complete(nbt);
         }
         let mut delay = settings.delay;
         if delay == -1 {
-            delay = self.restart_spawner(pos);
+            delay = self.restart_spawner(pos, cart);
         }
         if delay > 0 {
-            if let Some(nbt) = self.world.spawner_nbt_mut(pos) {
+            if let Some(nbt) = self.spawner_data_mut(pos, cart) {
                 nbt.insert("Delay", (delay - 1) as i16);
             }
             return;
         }
 
         let entity = self
-            .world
-            .spawner_nbt(pos)
+            .spawner_data(pos, cart)
             .and_then(|nbt| nbt.compound("SpawnData")?.compound("entity").cloned());
         let mut spawned = false;
         for _ in 0..settings.count.max(0) {
             let Some(entity) = entity.clone() else {
-                self.restart_spawner(pos);
+                self.restart_spawner(pos, cart);
                 return;
             };
             let kind = entity.str("id").map(str::to_owned);
@@ -178,20 +202,20 @@ impl Game {
             // A mob Glowberry doesn't simulate can't be placed, so the spawner
             // just waits out its delay again.
             let (Some(kind), Some((type_id, ty))) = (kind, ty) else {
-                self.restart_spawner(pos);
+                self.restart_spawner(pos, cart);
                 return;
             };
             match self.spawner_attempt(pos, &settings, (type_id, ty), &kind, entity) {
                 Attempt::Spawned => spawned = true,
                 Attempt::Blocked => {}
                 Attempt::Crowded => {
-                    self.restart_spawner(pos);
+                    self.restart_spawner(pos, cart);
                     return;
                 }
             }
         }
         if spawned {
-            self.restart_spawner(pos);
+            self.restart_spawner(pos, cart);
         }
     }
 
@@ -325,8 +349,12 @@ impl Game {
     /// Starts the wait for the next spawn: a random time between the
     /// spawner's minimum and maximum, and then the next mob drawn from its
     /// weighted list, if it has one. Returns the new delay.
-    fn restart_spawner(&mut self, pos: BlockPos) -> i32 {
-        let Some(nbt) = self.world.spawner_nbt_mut(pos) else {
+    fn restart_spawner(&mut self, pos: BlockPos, cart: Option<crate::entity::Slot>) -> i32 {
+        let nbt = match cart {
+            Some(slot) => Some(self.entities.cart_mut(slot).data_mut()),
+            None => self.world.spawner_nbt_mut(pos),
+        };
+        let Some(nbt) = nbt else {
             return 0;
         };
         complete(nbt);
@@ -374,7 +402,18 @@ impl Game {
                 nbt.insert("SpawnData", data);
             }
         }
-        self.send_block_event(pos, DELAY_RESET, 0);
+        if let Some(slot) = cart {
+            let id = self.entities.cart(slot).id;
+            self.broadcast_entity(
+                id,
+                encode(&play::EntityEvent {
+                    entity_id: id,
+                    event: DELAY_RESET,
+                }),
+            );
+        } else {
+            self.send_block_event(pos, DELAY_RESET, 0);
+        }
         delay
     }
 }

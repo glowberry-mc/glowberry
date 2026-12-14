@@ -113,7 +113,7 @@ impl Game {
         last_tick: u16,
     ) -> bool {
         let Some(target) = Container::at(&self.world, &self.rules, relative(pos, facing)) else {
-            return false;
+            return self.push_to_cart(hopper, relative(pos, facing));
         };
         let face = facing.opposite();
         target.unpack(&mut self.world);
@@ -149,30 +149,23 @@ impl Game {
     fn pull_hopper(&mut self, pos: BlockPos, hopper: Container, cover: BlockState) -> bool {
         let above = relative(pos, Direction::Up);
         if let Some(source) = Container::at_state(&self.world, &self.rules, above, cover) {
+            // The hopper itself sets its cooldown after a successful pull.
+            let mut insert =
+                |world: &mut crate::world::World, one: &glowberry_protocol::item::ItemStack| {
+                    hopper.insert(world, Direction::Up, one, None) == 1
+                };
             if let Some(pull) = source.rules.pull_below {
                 let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-                let success = pull(&mut level, above, hopper);
+                let success = pull(&mut level, above, &mut insert);
                 let effects = level.effects;
                 self.apply_effects(effects);
                 return success;
             }
             source.unpack(&mut self.world);
-            for &slot in source.slots(Direction::Down) {
-                let stack = source.get(&self.world, slot);
-                if stack.is_empty() || !source.can_pull(Direction::Down, slot, stack) {
-                    continue;
-                }
-                let one = stack.with_count(1);
-                let rest = stack.with_count(stack.count() - 1);
-                // The hopper sets its own cooldown after the pull, regardless
-                // of where in the block entity list the source sits.
-                if hopper.insert(&mut self.world, Direction::Up, &one, None) == 1 {
-                    source.set(&mut self.world, slot, rest);
-                    source.changed(&mut self.world);
-                    return true;
-                }
-            }
-            return false;
+            return super::carts::storage::pull_one(&mut self.world, source, insert);
+        }
+        if let Some(cart) = self.container_cart(above) {
+            return self.pull_from_cart(hopper, cart);
         }
         if !self.entities.has_items() {
             return false;

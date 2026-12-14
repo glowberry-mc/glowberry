@@ -24,7 +24,7 @@ pub(crate) mod ice;
 mod plants;
 pub(crate) use plants::bee_growth;
 pub mod portal;
-mod rails;
+pub(crate) mod rails;
 pub(in crate::block) mod redstone;
 mod simple;
 mod sponge;

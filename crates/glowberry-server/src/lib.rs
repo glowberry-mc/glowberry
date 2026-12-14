@@ -215,6 +215,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     memory::trim();
 
     let (events, receiver) = std::sync::mpsc::channel();
+    let improved_carts = world.cart_speed_limit().is_some();
     let game_shared = shared.clone();
     let guest_payloads = matches!(launch_plan, guest_launcher::LaunchPlan::Tier1 { .. });
     // A guest owns thread-local state. Wait for that thread to finish
@@ -249,7 +250,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     let shutdown_shared = shared.clone();
     let result = runtime.block_on(async {
         tokio::select! {
-            result = net::serve(shared, events, guest_payloads) => result,
+            result = net::serve(shared, events, guest_payloads, improved_carts) => result,
             () = shutdown_signal() => {
                 info!("stopping the server");
                 Ok(())

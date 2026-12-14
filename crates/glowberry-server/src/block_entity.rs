@@ -668,7 +668,7 @@ fn parse_storage(kind: StorageKind, nbt: Compound) -> StorageBlockEntity {
     storage
 }
 
-fn load_items(tag: Option<Tag>, slots: &mut [ItemStack]) {
+pub(crate) fn load_items(tag: Option<Tag>, slots: &mut [ItemStack]) {
     let Some(Tag::List(items)) = tag else { return };
     for entry in items {
         let Tag::Compound(item_nbt) = entry else {
@@ -686,7 +686,7 @@ fn load_items(tag: Option<Tag>, slots: &mut [ItemStack]) {
     }
 }
 
-fn save_items(nbt: &mut Compound, slots: &[ItemStack]) {
+pub(crate) fn save_items(nbt: &mut Compound, slots: &[ItemStack]) {
     let mut items = Vec::new();
     for (slot, stack) in slots.iter().enumerate() {
         if let Some(mut item) = stack.to_nbt(|ty| {

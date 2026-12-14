@@ -203,6 +203,38 @@ impl Clientbound for SetEntityMotion {
     }
 }
 
+/// One weighted segment of a minecart's path in the movement experiment.
+#[derive(Clone, Copy, Debug)]
+pub struct CartStep {
+    pub position: [f64; 3],
+    pub velocity: [f64; 3],
+    pub rotation: [f32; 2],
+    pub weight: f32,
+}
+
+pub struct MoveMinecart<'a> {
+    pub entity_id: i32,
+    pub steps: &'a [CartStep],
+}
+
+impl Clientbound for MoveMinecart<'_> {
+    const ID: i32 = clientbound::MOVE_MINECART_ALONG_TRACK;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.entity_id);
+        out.put_varint(self.steps.len() as i32);
+        for step in self.steps {
+            for axis in step.position.into_iter().chain(step.velocity) {
+                out.put_f64(axis);
+            }
+            for angle in step.rotation {
+                out.put_u8(pack_angle(angle));
+            }
+            out.put_f32(step.weight);
+        }
+    }
+}
+
 /// Adds an impulse to an entity's existing velocity.
 pub struct AddEntityMotion {
     pub entity_id: i32,
