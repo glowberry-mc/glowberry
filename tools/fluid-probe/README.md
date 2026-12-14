@@ -72,7 +72,7 @@ visit all three dimensions. The replay compares the final block, held
 item, count and wear, sounds, level events and particle packets. Cases cover
 water and lava buckets, a dry slab, filling and draining a cauldron,
 placing a wet sponge, mining ice over stone, water, air, a waterlogged
-light block, kelp and seagrass, Silk Touch,
+light block, kelp, seagrass, a bubble column and lava, Silk Touch,
 creative mode, and melting ordinary and frosted ice beside glowstone.
 Only the playback seed is ignored when comparing sounds.
 

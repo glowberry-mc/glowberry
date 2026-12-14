@@ -258,7 +258,7 @@ public final class FluidProbe {
                 world.setBlockAndUpdate(at.below(2), Blocks.STONE.defaultBlockState());
                 for (String action : List.of("pour", "slab", "lava", "sponge", "fill", "drain",
                         "break", "unsupported", "floating", "waterlogged", "kelp", "seagrass",
-                        "silk", "creative", "break_frost", "melt", "frost")) {
+                        "bubble", "over_lava", "silk", "creative", "break_frost", "melt", "frost")) {
                     var support = switch (action) {
                         case "unsupported" -> Blocks.AIR.defaultBlockState();
                         case "waterlogged" -> Blocks.LIGHT.defaultBlockState()
@@ -266,15 +266,21 @@ public final class FluidProbe {
                         case "kelp" -> Blocks.KELP.defaultBlockState();
                         case "seagrass" -> Blocks.SEAGRASS.defaultBlockState();
                         case "floating" -> Blocks.WATER.defaultBlockState();
+                        case "bubble" -> Blocks.BUBBLE_COLUMN.defaultBlockState();
+                        case "over_lava" -> Blocks.LAVA.defaultBlockState();
                         default -> Blocks.STONE.defaultBlockState();
                     };
+                    // Clear the last row's water first so it can't quench a lava support.
+                    world.setBlockAndUpdate(at, Blocks.AIR.defaultBlockState());
+                    world.setBlockAndUpdate(at.below(2), (action.equals("bubble")
+                        ? Blocks.SOUL_SAND : Blocks.STONE).defaultBlockState());
                     player.setGameMode(action.equals("creative") ? GameType.CREATIVE : GameType.SURVIVAL);
                     world.setBlockAndUpdate(at.below(), support);
                     var initial = switch (action) {
                         case "slab" -> Blocks.OAK_SLAB;
                         case "fill" -> Blocks.CAULDRON;
                         case "drain" -> Blocks.WATER_CAULDRON;
-                        case "break", "unsupported", "floating", "waterlogged", "kelp", "seagrass",
+                        case "break", "unsupported", "floating", "waterlogged", "kelp", "seagrass", "bubble", "over_lava",
                             "silk", "creative", "melt" -> Blocks.ICE;
                         case "frost", "break_frost" -> Blocks.FROSTED_ICE;
                         default -> Blocks.AIR;
@@ -300,7 +306,7 @@ public final class FluidProbe {
                     actor.effects.clear();
                     watcher.effects.clear();
                     switch (action) {
-                        case "break", "unsupported", "floating", "waterlogged", "kelp", "seagrass",
+                        case "break", "unsupported", "floating", "waterlogged", "kelp", "seagrass", "bubble", "over_lava",
                             "silk", "creative", "break_frost" -> {
                             if (!world.getBlockState(at.below()).is(support.getBlock()))
                                 throw new IllegalStateException("Missing support for " + action);
