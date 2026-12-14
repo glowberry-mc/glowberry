@@ -202,3 +202,18 @@ tools/spawn-probe/run.sh water-spawns > "$work/water.txt"
 GLOWBERRY_WATER_SPAWNS="$work/water.txt" \
   cargo test -p glowberry-server --lib aquatic_packs_and_placements_match_vanilla
 ```
+
+## Zombie variants
+
+```sh
+tools/spawn-probe/run.sh variant-spawns > "$ref/variant-spawns.txt"
+GLOWBERRY_VARIANT_SPAWNS="$ref/variant-spawns.txt" cargo test -p glowberry-server --lib variant_spawns
+```
+
+The probe tests dry ground, water over stone and deep water at four heights
+in river and ocean biomes. It varies sky exposure independently of light,
+using 1,024 draws from seed 1 for each legal placement. It also finalises
+1,024 natural spawns per type and records equipment counts and the first
+passenger tree for each mount. The replay checks placement counts and the
+weapons and seat order of the mounted groups. The frequency samples vary
+with the mobs' individual random streams.

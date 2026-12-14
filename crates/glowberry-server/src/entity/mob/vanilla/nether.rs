@@ -395,7 +395,7 @@ const PIGLIN_HOSTILE: Hostile = Hostile {
     ranged: Some(hostile::Ranged {
         weapon: CROSSBOW,
         projectile: &crate::entity::projectile::ARROW,
-        ammunition: crate::entity::arrow::plain_arrow,
+        ammunition: |_| crate::entity::arrow::plain_arrow(),
         range: 8.0,
         speed: 1.0,
         draw: 25,

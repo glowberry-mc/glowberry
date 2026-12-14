@@ -938,3 +938,114 @@ fn aquatic_packs_and_placements_match_vanilla() {
     }
     assert!((matching[0] - matching[1]).abs() < 90, "{matching:?}");
 }
+
+#[test]
+fn variant_spawns_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_VARIANT_SPAWNS") else {
+        return;
+    };
+    let biomes = glowberry_data::SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
+    let registry = crate::entity::mob::MobRegistry::vanilla();
+    let mut rows = 0;
+    for line in std::fs::read_to_string(path).unwrap().lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        let ["spawn", name, region, y, sky, light, floor, expected] = fields[..] else {
+            continue;
+        };
+        let ty = registry
+            .get(glowberry_data::EntityTypeId::from_name(name).unwrap())
+            .unwrap();
+        let kind = ty.natural_spawn().unwrap();
+        let biome = biomes.id_of(&format!("minecraft:{region}")).unwrap() as u16;
+        let height = y.parse::<i32>().unwrap() - 63;
+        let light = light.parse::<u8>().unwrap();
+        let mut random = CarverRandom::new(1);
+        let rule = monster_light_rule(crate::world::Dimension::Overworld);
+        let count = (0..1024)
+            .filter(|_| {
+                monster_light(light, || light, 0, &mut random, rule)
+                    && match kind {
+                        NaturalSpawn::Submerged { .. } => {
+                            floor == "deep" && drowned_roll(biome, height, &mut random)
+                        }
+                        NaturalSpawn::Exposed { .. } => floor == "dry" && sky == "true",
+                        NaturalSpawn::Monster { .. } => floor == "dry",
+                        _ => panic!("unexpected placement for {name}"),
+                    }
+            })
+            .count();
+        assert_eq!(count, expected.parse::<usize>().unwrap(), "{line}");
+        rows += 1;
+    }
+    assert_eq!(rows, 384);
+}
+
+#[test]
+fn variant_spawns_install_the_recorded_jockeys() {
+    let Some(path) = std::env::var_os("GLOWBERRY_VARIANT_SPAWNS") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (mut game, _dir) = flat_game();
+    let mut random = FeatureRandom::new(42);
+    for (kind, mount, weapon) in [
+        (
+            "minecraft:husk",
+            "minecraft:camel_husk",
+            "minecraft:iron_spear",
+        ),
+        (
+            "minecraft:drowned",
+            "minecraft:zombie_nautilus",
+            "minecraft:trident",
+        ),
+    ] {
+        let recorded = trace
+            .lines()
+            .find(|line| line.starts_with("mount ") && line.contains(mount))
+            .unwrap();
+        assert!(recorded.contains(weapon));
+        let mut found = false;
+        for _ in 0..512 {
+            let slot = game
+                .summon(kind, [8.5, 50., 8.5], glowberry_nbt::Compound::new())
+                .unwrap();
+            game.entities.mob_mut(slot).set_generated(0, 0, &mut random);
+            SpawnWorld {
+                terrain: &game.world,
+                entities: &mut game.entities,
+                next_id: &mut game.next_entity_id,
+                entity_chunks: &game.entity_chunks,
+            }
+            .jockey(slot, 0, &mut random);
+            let root = game.entities.root(slot);
+            if root == slot {
+                continue;
+            }
+            let vehicle = game.entities.mob(root);
+            assert_eq!(vehicle.type_id.name(), mount);
+            let seats: Vec<_> = game
+                .entities
+                .links
+                .riders(vehicle.id)
+                .map(|id| game.entities.mob(game.entities.by_id(id).unwrap()))
+                .collect();
+            assert_eq!(seats[0].equipment("mainhand").item().name(), weapon);
+            if kind == "minecraft:husk" {
+                assert!(
+                    recorded.contains("minecraft:parched") && recorded.contains("minecraft:bow")
+                );
+                assert_eq!(seats[1].type_id.name(), "minecraft:parched");
+                assert_eq!(
+                    seats[1].equipment("mainhand").item().name(),
+                    "minecraft:bow"
+                );
+                assert_ne!(seats[0].pos, seats[1].pos);
+            }
+            found = true;
+            break;
+        }
+        assert!(found, "missing {mount}");
+    }
+    game.world.shutdown();
+}

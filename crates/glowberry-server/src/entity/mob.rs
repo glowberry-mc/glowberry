@@ -200,6 +200,12 @@ pub enum NaturalSpawn {
         baby_chance: f32,
         sky_above_powder_snow: bool,
     },
+    Exposed {
+        baby_chance: f32,
+    },
+    Submerged {
+        baby_chance: f32,
+    },
     /// A monster that spawns in any light, such as a blaze.
     AnyLightMonster,
     /// Slime chunks underground or moonlit swamps.
@@ -277,7 +283,7 @@ type PendingDrop = fn(&Mob) -> MobDrop;
 type HostilePursuitHook = fn(&mut Mob, bool, Option<f64>, &dyn Fn(&Mob) -> bool) -> bool;
 type TickHook = fn(&mut Mob, &mut Rng) -> Option<PendingDrop>;
 /// An effect's registry name and ticks.
-type HitEffect = fn(glowberry_anvil::Difficulty) -> Option<(&'static str, i32)>;
+type HitEffect = fn(&Mob, glowberry_anvil::Difficulty, f32) -> Option<(&'static str, i32)>;
 
 /// Rolls a mob's drops from its looting level.
 type DropsFn = fn(&Mob, u8, &mut Rng) -> SmallVec<[ItemStack; 4]>;
@@ -315,6 +321,7 @@ pub struct MobHooks {
     pub voice_volume: f32,
     pub sound: Option<fn(&Mob, MobSound) -> &'static str>,
     pub speed_bonus: Option<fn(&Mob) -> f64>,
+    pub preferred_weapons: Option<TagKey>,
     pub picks_up_loot: bool,
     /// Immune to everything in the `is_fire` damage tag, and never alight.
     pub fire_immune: bool,
@@ -324,6 +331,10 @@ pub struct MobHooks {
     pub flight: Option<FlightGoal>,
     /// Aquatic breathing, movement and interaction rules for this type.
     pub swimmer: Option<&'static Swimmer>,
+    /// Uses water paths and only hunts submerged players by day.
+    pub aquatic_hunter: bool,
+    /// Replacement type and level event after sustained immersion.
+    pub water_conversion: Option<(&'static str, i32)>,
     pub lava_walker: bool,
     /// Replaces the ordinary melee or ranged goal.
     pub attack: Option<AttackGoal>,
@@ -418,11 +429,14 @@ impl MobHooks {
         voice_volume: 1.0,
         sound: None,
         speed_bonus: None,
+        preferred_weapons: None,
         picks_up_loot: false,
         fire_immune: false,
         water_sensitive: false,
         flight: None,
         swimmer: None,
+        aquatic_hunter: false,
+        water_conversion: None,
         lava_walker: false,
         attack: None,
         drops: None,
@@ -475,7 +489,7 @@ pub struct MobDrop {
 
 pub struct MobInteraction {
     pub convert_to: Option<&'static str>,
-    pub drops: Option<(ItemStack, u8)>,
+    pub drops: SmallVec<[ItemStack; 5]>,
     pub sound: &'static str,
     pub pitch: f32,
     pub tool_damage: u16,
@@ -1135,7 +1149,7 @@ impl Mob {
                 return Some(TravelFluid::Water);
             }
             feet.y += 1;
-            return (self.ty.hooks.swimmer.is_some()
+            return ((self.ty.hooks.swimmer.is_some() || self.ty.hooks.aquatic_hunter)
                 && terrain.block(feet).data().fluid.is_water())
             .then_some(TravelFluid::Water);
         }
@@ -1593,7 +1607,19 @@ impl Mob {
     ) {
         let panicking = self.panicking();
         self.panic_ticks = self.panic_ticks.saturating_sub(1);
-        if wet && rng.below(5) != 0 {
+        if self.ty.hooks.aquatic_hunter {
+            // The trident goal leaves the strafe byte free. The pool recording
+            // reaches cruising speed after about thirty strokes.
+            self.state[1] = if wet && step.is_some() {
+                self.state[1].saturating_add(1).min(30)
+            } else {
+                0
+            };
+            if wet && let Some(next) = step.as_ref() {
+                let lift = (next.point[1] - self.pos[1] - 0.25).clamp(-1.0, 1.0);
+                self.vel[1] += 0.02 + lift * 0.025;
+            }
+        } else if wet && rng.below(5) != 0 {
             self.vel[1] = (self.vel[1] + 0.04).min(0.3);
         }
         let strafing =
@@ -1611,7 +1637,9 @@ impl Mob {
                 } else {
                     f64::from(speed.clamp(0.0, 1.0))
                 };
-                let acceleration = if wet {
+                let acceleration = if wet && self.ty.hooks.aquatic_hunter {
+                    step.speed * 0.042 * f64::from(self.state[1]) / 30.0
+                } else if wet {
                     let swim = step.speed * if self.on_ground { 0.45 } else { 0.08 };
                     if strafing { swim * input } else { swim }
                 } else {

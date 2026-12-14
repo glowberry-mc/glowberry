@@ -16,7 +16,7 @@ const LOOT: Loot = Loot {
 const BOW: Ranged = Ranged {
     weapon: "minecraft:bow",
     projectile: &projectile::ARROW,
-    ammunition: arrow::plain_arrow,
+    ammunition: |_| arrow::plain_arrow(),
     range: 15.0,
     speed: 1.0,
     draw: 20,
@@ -93,7 +93,7 @@ pub(super) static STRAY: MobType = MobType {
     }),
     hostile: Some(Hostile {
         ranged: Some(Ranged {
-            ammunition: || arrow::slowness_arrow(false, 1),
+            ammunition: |_| arrow::slowness_arrow(false, 1),
             ..BOW
         }),
         loot: Some(Loot {
@@ -139,3 +139,94 @@ fn equip_default_bow(mob: &mut Mob) {
         mob.extra = Some(Arc::clone(default));
     }
 }
+
+const fn archer(
+    ammunition: fn(&ItemStack) -> ItemStack,
+    bonus: fn(u8, &mut Rng) -> ItemStack,
+    burns: bool,
+) -> Hostile {
+    Hostile {
+        burns_in_daylight: burns,
+        ranged: Some(Ranged {
+            ammunition,
+            intervals: [70, 50],
+            ..BOW
+        }),
+        loot: Some(Loot {
+            player_bonus: Some(bonus),
+            ..LOOT
+        }),
+        ..HOSTILE
+    }
+}
+
+fn tipped(effect: &'static str, looting: u8, rng: &mut Rng) -> ItemStack {
+    let count = (rng.below(2) as i32 + (rng.next_f32() * f32::from(looting)).round() as i32).min(1);
+    arrow::effect_arrow(effect, 0, true, count)
+}
+
+pub(super) static PARCHED: MobType = MobType {
+    translation: "entity.minecraft.parched",
+    max_health: 16.0,
+    natural_spawn: Some(NaturalSpawn::Exposed { baby_chance: 0.0 }),
+    hostile: Some(archer(
+        |_| arrow::effect_arrow("minecraft:weakness", 600, false, 1),
+        |level, rng| tipped("minecraft:weakness", level, rng),
+        false,
+    )),
+    sounds: &sounds!("parched"),
+    ..SKELETON
+};
+
+pub(super) static BOGGED: MobType = MobType {
+    translation: "entity.minecraft.bogged",
+    max_health: 16.0,
+    hostile: Some(archer(
+        |_| arrow::effect_arrow("minecraft:poison", 100, false, 1),
+        |level, rng| tipped("minecraft:poison", level, rng),
+        true,
+    )),
+    sounds: &sounds!("bogged"),
+    hooks: MobHooks {
+        // The bow goal owns the first four bytes.
+        metadata: Some(|mob, values| values.push((16, EntityData::Bool(mob.state[4] != 0)))),
+        read_field: Some(|mob, key, value| {
+            if key != "sheared" {
+                return false;
+            }
+            mob.state[4] = u8::from(value.as_bool() == Some(true));
+            true
+        }),
+        write_fields: Some(|mob, data| {
+            data.insert("sheared", mob.state[4] != 0);
+        }),
+        interact: Some(|mob, item, rng| {
+            if item.name() != "minecraft:shears" || mob.state[4] != 0 {
+                return None;
+            }
+            mob.state[4] = 1;
+            mob.sync.dirty = true;
+            Some(MobInteraction {
+                convert_to: None,
+                drops: (0..2)
+                    .map(|_| {
+                        farm_stack(
+                            if rng.below(2) == 0 {
+                                "brown_mushroom"
+                            } else {
+                                "red_mushroom"
+                            },
+                            1,
+                        )
+                    })
+                    .collect(),
+                sound: "minecraft:entity.bogged.shear",
+                pitch: 1.0,
+                tool_damage: 1,
+                consume: false,
+            })
+        }),
+        ..SKELETON.hooks
+    },
+    ..SKELETON
+};

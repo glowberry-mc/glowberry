@@ -196,7 +196,7 @@ fn ignite(mob: &mut Mob, item: ItemId, rng: &mut Rng) -> Option<MobInteraction> 
     set(mob, IGNITED, true);
     Some(MobInteraction {
         convert_to: None,
-        drops: None,
+        drops: SmallVec::new(),
         sound,
         pitch: rng.next_f32() * 0.4 + 0.8,
         tool_damage,

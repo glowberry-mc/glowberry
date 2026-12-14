@@ -240,19 +240,23 @@ pub fn plain_arrow() -> ItemStack {
 }
 
 pub fn slowness_arrow(tipped: bool, count: i32) -> ItemStack {
+    effect_arrow("minecraft:slowness", 600, tipped, count)
+}
+
+pub fn effect_arrow(effect: &'static str, duration: i32, tipped: bool, count: i32) -> ItemStack {
     if count == 0 {
         return ItemStack::EMPTY;
     }
     let (name, contents) = if tipped {
         (
             "minecraft:tipped_arrow",
-            Compound::new().with("potion", "minecraft:slowness"),
+            Compound::new().with("potion", effect),
         )
     } else {
-        // Strays add an effect to the arrow they fire, independently of their loot.
+        // Archers add an effect to the arrow they fire, independently of their loot.
         let effect = Compound::new()
-            .with("id", "minecraft:slowness")
-            .with("duration", 600_i32)
+            .with("id", effect)
+            .with("duration", duration)
             .with("show_icon", true);
         (
             NAME,
@@ -263,5 +267,5 @@ pub fn slowness_arrow(tipped: bool, count: i32) -> ItemStack {
         "components",
         Compound::new().with("minecraft:potion_contents", contents),
     ))
-    .expect("vanilla slowness arrow")
+    .expect("vanilla effect arrow")
 }

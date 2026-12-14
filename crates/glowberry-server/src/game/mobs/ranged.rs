@@ -79,6 +79,30 @@ impl Game {
         visible: bool,
         mut target: Target,
     ) -> Target {
+        if ranged.projectile.name == crate::entity::projectile::TRIDENT.name {
+            let mob = self.entities.mob_mut(slot);
+            let using = hand_state(mob);
+            let [sight, _, draw, ..] = mob.state;
+            let sight = if visible { sight.saturating_add(1) } else { 0 };
+            let release = draw == ranged.draw && visible;
+            if sight < 5 || distance_squared(mob.pos, target.feet) > ranged.range.powi(2) {
+                target.pursuit = Some(Pursuit::Ranged);
+            } else {
+                target.pursuit = Some(Pursuit::Hold);
+            }
+            mob.state[0] = sight;
+            mob.state[2] = if release {
+                1
+            } else {
+                draw.saturating_add(1).min(ranged.draw)
+            };
+            mob.set_aggressive(true);
+            mob.sync.dirty |= using != hand_state(mob);
+            if release {
+                self.shoot_mob_arrow(slot, player, ranged, hand, target.feet);
+            }
+            return target;
+        }
         if ranged.weapon == CROSSBOW {
             return self.crossbow_goal(slot, player, ranged, hand, visible, target);
         }
@@ -211,7 +235,7 @@ impl Game {
                 base_damage,
                 critical: false,
                 pickup: crate::entity::arrow::Pickup::Disallowed,
-                ammunition: (ranged.ammunition)(),
+                ammunition: (ranged.ammunition)(&weapon),
                 weapon,
             },
         );

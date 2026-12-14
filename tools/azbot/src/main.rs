@@ -117,6 +117,7 @@ mod villager;
 mod villager_breed;
 mod workstations;
 mod zombie;
+mod zombie_variants;
 
 static TICKS: AtomicU32 = AtomicU32::new(0);
 static RAM_READY: AtomicBool = AtomicBool::new(false);
@@ -184,6 +185,7 @@ async fn main() -> AppExit {
             "--breed" => state.breed = true,
             "--path" => state.path = true,
             "--zombie" => state.zombie = true,
+            "--zombie-variants" => state.zombie_variants = true,
             "--storm" => state.storm = true,
             "--creeper" => state.creeper = true,
             "--skeleton" => state.skeleton = true,
@@ -277,6 +279,7 @@ pub struct State {
     breed: bool,
     path: bool,
     zombie: bool,
+    zombie_variants: bool,
     storm: bool,
     creeper: bool,
     skeleton: bool,
@@ -417,6 +420,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.villager_breed {
         return villager_breed::handle(bot, event, state.villager_breed_wire).await;
+    }
+    if state.zombie_variants {
+        return zombie_variants::handle(bot, event).await;
     }
     if state.zombie {
         return zombie::handle(bot, event).await;

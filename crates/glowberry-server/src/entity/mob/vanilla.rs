@@ -13,6 +13,12 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(storm::HORSE, &storm::SKELETON_HORSE);
     registry.register("minecraft:sheep", &SHEEP);
     registry.register("minecraft:chicken", &CHICKEN);
+    registry.register("minecraft:camel_husk", &zombie::CAMEL);
+    registry.register("minecraft:zombie_nautilus", &zombie::NAUTILUS);
+    registry.register("minecraft:husk", &zombie::HUSK);
+    registry.register("minecraft:drowned", &zombie::DROWNED);
+    registry.register("minecraft:bogged", &skeleton::BOGGED);
+    registry.register("minecraft:parched", &skeleton::PARCHED);
     registry.register("minecraft:zombie", &zombie::ZOMBIE);
     registry.register(frostbite::NAME, &frostbite::FROSTBITE);
     registry.register("minecraft:creeper", &creeper::CREEPER);
@@ -493,7 +499,9 @@ fn shear(mob: &mut Mob, item: ItemId, rng: &mut Rng) -> Option<MobInteraction> {
     mob.sync.dirty = true;
     Some(MobInteraction {
         convert_to: None,
-        drops: Some((sheep_wool(mob.state[0], 1), 1 + rng.below(3) as u8)),
+        drops: (0..=rng.below(3))
+            .map(|_| sheep_wool(mob.state[0], 1))
+            .collect(),
         sound: "minecraft:entity.sheep.shear",
         pitch: 1.0,
         tool_damage: 1,

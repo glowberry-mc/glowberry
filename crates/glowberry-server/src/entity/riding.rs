@@ -290,7 +290,18 @@ impl Vehicle {
                 let [x, y, z] = entities.cart(slot).pos;
                 [x, y + 0.1875 - offset, z]
             }
-            Self::Mob(slot) => seat(entities.mob(slot), offset),
+            Self::Mob(slot) => {
+                let mount = entities.mob(slot);
+                let mut point = seat(mount, offset);
+                if let Some(distance) = mount.ty.riding.rear_seat
+                    && entities.links.riders(mount.id).next() != Some(id)
+                {
+                    let (sin, cos) = f64::from(mount.yaw).to_radians().sin_cos();
+                    point[0] += distance * sin;
+                    point[2] -= distance * cos;
+                }
+                point
+            }
         }
     }
 }
@@ -471,6 +482,7 @@ impl Entities {
 pub struct Riding {
     pub height: fn(&Mob) -> f64,
     pub back: f64,
+    pub rear_seat: Option<f64>,
     pub rider_offset: fn(&Mob) -> f64,
     pub boat_offset: f64,
     pub leash: Option<Leash>,
@@ -484,6 +496,7 @@ impl Riding {
     pub const DEFAULT: Self = Self {
         height: |mob| mob.dimensions()[1],
         back: 0.,
+        rear_seat: None,
         rider_offset: |_| 0.,
         boat_offset: 0.,
         leash: None,
@@ -533,6 +546,8 @@ pub enum Exit {
 #[derive(Clone, Copy)]
 pub enum Jockey {
     BabyZombie,
+    Husk,
+    Drowned,
     Spider,
     Strider,
 }

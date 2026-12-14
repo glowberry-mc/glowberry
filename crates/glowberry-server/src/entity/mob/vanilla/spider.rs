@@ -101,7 +101,7 @@ pub(super) const CAVE_SPIDER: MobType = MobType {
     eye_height: 0.45_f32 as f64,
     hooks: MobHooks {
         stroll_speed: Some(0.8),
-        hit_effect: Some(|difficulty| match difficulty {
+        hit_effect: Some(|_, difficulty, _| match difficulty {
             glowberry_anvil::Difficulty::Normal => Some((POISON, 7 * 20)),
             glowberry_anvil::Difficulty::Hard => Some((POISON, 15 * 20)),
             _ => None,

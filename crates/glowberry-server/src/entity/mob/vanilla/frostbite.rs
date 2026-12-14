@@ -27,6 +27,8 @@ pub(super) static FROSTBITE: MobType = MobType {
     initial_state: [0, 0, 1, 0, 0],
     sounds: &sounds!("frostbite"),
     hooks: MobHooks {
+        water_conversion: Some(("minecraft:zombie", 1057)),
+        preferred_weapons: Some(tags::item::FROSTBITE_PREFERRED_WEAPONS),
         attack: Some(AttackGoal::IceBalls),
         metadata: Some(|mob, values| {
             values.push((16, EntityData::Bool(mob.age < 0)));
@@ -41,25 +43,6 @@ pub(super) static FROSTBITE: MobType = MobType {
             "FrostbiteConversionTime" | "FreezingTime" => false,
             "CanPickUpLoot" => {
                 set_pickup(mob, tag.as_bool() == Some(true));
-                true
-            }
-            "DrownedConversionTime" => {
-                if let Some(ticks) = tag.as_int().filter(|&ticks| ticks >= 0) {
-                    zombie::load_countdown(mob, DROWNING_EXPOSURE, ticks);
-                }
-                true
-            }
-            "InWaterTime" => {
-                if zombie::conversion_progress(mob, DROWNING_EXPOSURE) <= DROWNING_EXPOSURE {
-                    let ticks = tag.as_int().unwrap_or(-1);
-                    zombie::set_conversion_progress(
-                        mob,
-                        DROWNING_EXPOSURE,
-                        ticks
-                            .saturating_add(1)
-                            .clamp(0, i32::from(DROWNING_EXPOSURE)) as u16,
-                    );
-                }
                 true
             }
             _ => ZOMBIE.hooks.read_field.unwrap()(mob, key, tag),
@@ -90,7 +73,7 @@ pub(super) static FROSTBITE: MobType = MobType {
                 farm_stack("ice_ball", count(3)),
             ])
         }),
-        hit_effect: Some(|_| Some(("minecraft:freezing", 60))),
+        hit_effect: Some(|_, _, _| Some(("minecraft:freezing", 60))),
         ..MobHooks::DEFAULT
     },
     ..ZOMBIE

@@ -391,6 +391,8 @@ impl Cycle {
                     | NaturalSpawn::Ghast
                     | NaturalSpawn::LavaCreature => mob.set_generated(biome, 0, &mut individual),
                     NaturalSpawn::Monster { baby_chance, .. }
+                    | NaturalSpawn::Exposed { baby_chance }
+                    | NaturalSpawn::Submerged { baby_chance }
                     | NaturalSpawn::NetherMonster {
                         baby_group_chance: baby_chance,
                     } => {
@@ -410,7 +412,7 @@ impl Cycle {
                         &mut individual,
                     );
                 }
-                if mob.type_id.name() == frostbite::NAME {
+                if mob.ty.hooks.preferred_weapons.is_some() {
                     let chance = 0.55
                         * world
                             .terrain
@@ -486,10 +488,15 @@ impl SpawnWorld<'_> {
             state.allows_spawn_inside()
                 || (permits_powder_snow && state == glowberry_data::block::POWDER_SNOW)
         };
-        if !ty.has_spawn_ground(below)
-            || !allows_spawn(pos)
-            || !allows_spawn(BlockPos::new(pos.x, pos.y + 1, pos.z))
-        {
+        let above = BlockPos::new(pos.x, pos.y + 1, pos.z);
+        if matches!(kind, NaturalSpawn::Submerged { .. }) {
+            if !below.data().fluid.is_water()
+                || !self.terrain.block(pos).data().fluid.is_water()
+                || self.terrain.block(above).blocks_spawn_column()
+            {
+                return false;
+            }
+        } else if !ty.has_spawn_ground(below) || !allows_spawn(pos) || !allows_spawn(above) {
             return false;
         }
         match kind {
@@ -508,10 +515,9 @@ impl SpawnWorld<'_> {
                 unreachable!("fluid placement checked above")
             }
             NaturalSpawn::NetherMonster { .. } => below != block::NETHER_WART_BLOCK,
-            NaturalSpawn::Monster {
-                sky_above_powder_snow,
-                ..
-            } => {
+            NaturalSpawn::Monster { .. }
+            | NaturalSpawn::Exposed { .. }
+            | NaturalSpawn::Submerged { .. } => {
                 let chunk = self
                     .terrain
                     .loaded(ChunkPos::of_block(pos))
@@ -530,7 +536,15 @@ impl SpawnWorld<'_> {
                     shade,
                     random,
                     monster_light_rule(self.terrain.dimension()),
-                ) && (!sky_above_powder_snow || self.sees_sky_above_powder_snow(pos))
+                ) && match kind {
+                    NaturalSpawn::Exposed { .. } => self.terrain.sees_sky(pos),
+                    NaturalSpawn::Submerged { .. } => drowned_roll(
+                        self.terrain.biome([pos.x, pos.y, pos.z]),
+                        pos.y - self.terrain.sea_level(),
+                        random,
+                    ),
+                    _ => !permits_powder_snow || self.sees_sky_above_powder_snow(pos),
+                }
             }
         }
     }
@@ -552,6 +566,14 @@ impl SpawnWorld<'_> {
             }
         });
         obstructed
+    }
+}
+
+fn drowned_roll(biome: u16, height: i32, random: &mut CarverRandom) -> bool {
+    if tags::worldgen_biome::MORE_FREQUENT_DROWNED_SPAWNS.contains(biome) {
+        random.below(15) == 0
+    } else {
+        random.below(40) == 0 && height < -5
     }
 }
 

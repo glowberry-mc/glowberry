@@ -40,7 +40,7 @@ pub struct PlayerTargeting {
 pub struct Ranged {
     pub weapon: &'static str,
     pub projectile: &'static crate::entity::projectile::ProjectileType,
-    pub ammunition: fn() -> glowberry_protocol::item::ItemStack,
+    pub ammunition: fn(&glowberry_protocol::item::ItemStack) -> glowberry_protocol::item::ItemStack,
     pub range: f64,
     pub speed: f64,
     pub draw: u8,

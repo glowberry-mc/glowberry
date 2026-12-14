@@ -1,4 +1,4 @@
-use glowberry_data::{EquipmentSlot, tags};
+use glowberry_data::{EquipmentSlot, TagKey};
 use glowberry_protocol::{encode, item::ItemStack, packets::play};
 
 use super::{Game, Slot, Target, distance_squared};
@@ -103,32 +103,32 @@ impl Game {
         target
     }
 
-    pub(super) fn tick_ice_conversion(&mut self, slot: Slot, powder: bool) -> bool {
+    pub(super) fn tick_zombie_conversion(&mut self, slot: Slot, powder: bool) -> bool {
         let mob = self.entities.mob(slot);
         if mob.no_ai || mob.health <= 0.0 {
             return false;
         }
-        let (exposure, afflicted, target, event) = match mob.type_id.name() {
-            "minecraft:zombie" => (
+        let Some((target, event)) = mob.ty.hooks.water_conversion else {
+            return false;
+        };
+        let wet = physics::in_water(
+            &self.world,
+            [mob.pos[0], mob.pos[1] + mob.dimensions()[2], mob.pos[2]],
+        );
+        let mob = self.entities.mob_mut(slot);
+        let (target, event) = if zombie::tick_conversion(mob, zombie::DROWNING_EXPOSURE, wet) {
+            (target, event)
+        } else if mob.type_id.name() == "minecraft:zombie"
+            && zombie::tick_conversion(
+                mob,
                 zombie::FREEZING_EXPOSURE,
                 powder && !mob.freeze_immune_wearables(),
-                frostbite::NAME,
-                1056,
-            ),
-            frostbite::NAME => (
-                zombie::DROWNING_EXPOSURE,
-                physics::in_water(
-                    &self.world,
-                    [mob.pos[0], mob.pos[1] + mob.dimensions()[2], mob.pos[2]],
-                ),
-                "minecraft:zombie",
-                1057,
-            ),
-            _ => return false,
-        };
-        if !zombie::tick_conversion(self.entities.mob_mut(slot), exposure, afflicted) {
+            )
+        {
+            (frostbite::NAME, 1056)
+        } else {
             return false;
-        }
+        };
         let (position, silent) = self.convert_mob(slot, target, false);
         if !silent {
             let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
@@ -139,7 +139,7 @@ impl Game {
         true
     }
 
-    pub(super) fn frostbite_pickup(&mut self, slot: Slot) {
+    pub(super) fn pick_up_equipment(&mut self, slot: Slot, preferred: TagKey) {
         let mob = self.entities.mob(slot);
         if mob.health <= 0.0
             || mob.no_ai
@@ -176,7 +176,7 @@ impl Game {
                     Some(EquipmentSlot::Body | EquipmentSlot::Saddle) => return None,
                 };
                 let held = mob.equipment(name);
-                better_equipment(equipment, &item.stack, &held).then_some((
+                better_equipment(preferred, equipment, &item.stack, &held).then_some((
                     slot,
                     name,
                     network_slot,
@@ -228,24 +228,26 @@ impl Game {
     }
 }
 
-fn better_equipment(slot: Option<EquipmentSlot>, candidate: &ItemStack, held: &ItemStack) -> bool {
+fn better_equipment(
+    preferred: TagKey,
+    slot: Option<EquipmentSlot>,
+    candidate: &ItemStack,
+    held: &ItemStack,
+) -> bool {
     if held.is_empty() {
         return true;
     }
     let order = match slot {
-        None | Some(EquipmentSlot::Mainhand) => {
-            let preferred = tags::item::FROSTBITE_PREFERRED_WEAPONS;
-            preferred
-                .contains(candidate.item().0)
-                .cmp(&preferred.contains(held.item().0))
-                .then_with(|| {
-                    candidate
-                        .item()
-                        .melee()
-                        .damage
-                        .total_cmp(&held.item().melee().damage)
-                })
-        }
+        None | Some(EquipmentSlot::Mainhand) => preferred
+            .contains(candidate.item().0)
+            .cmp(&preferred.contains(held.item().0))
+            .then_with(|| {
+                candidate
+                    .item()
+                    .melee()
+                    .damage
+                    .total_cmp(&held.item().melee().damage)
+            }),
         Some(EquipmentSlot::Offhand) => return false,
         _ => {
             let [armour, toughness] = candidate.item().armour();
@@ -624,7 +626,7 @@ mod tests {
             )
             .unwrap();
             let ground = game.entities.slots().last().unwrap();
-            game.frostbite_pickup(mob);
+            game.pick_up_equipment(mob, glowberry_data::tags::item::FROSTBITE_PREFERRED_WEAPONS);
             let stack = game.entities.mob(mob).equipment(equipment);
             assert_eq!(
                 (stack.item().name(), stack.count()),
@@ -685,7 +687,7 @@ mod tests {
             let powder = state == block::POWDER_SNOW;
             for tick in 1..=wait + 300 {
                 assert!(
-                    !game.tick_ice_conversion(old, powder),
+                    !game.tick_zombie_conversion(old, powder),
                     "early conversion at tick {tick}"
                 );
                 if [wait - 1, wait, wait + 300].contains(&tick) {
@@ -697,7 +699,7 @@ mod tests {
                     assert_eq!(nbt.int(keys.1), Some(countdown));
                 }
             }
-            assert!(game.tick_ice_conversion(old, powder));
+            assert!(game.tick_zombie_conversion(old, powder));
             let new = game.entities.mob(game.entities.mob_slots().last().unwrap());
             assert_eq!(new.type_id.name(), target);
             assert_eq!(

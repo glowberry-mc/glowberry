@@ -20,7 +20,7 @@ enum Partner {
 
 fn roll(kind: Option<Jockey>, baby: bool, random: &mut FeatureRandom) -> Option<Partner> {
     match kind? {
-        Jockey::BabyZombie if baby => {
+        Jockey::BabyZombie | Jockey::Husk | Jockey::Drowned if baby => {
             if random.next_f32() < 0.05 {
                 Some(Partner::NearbyChicken)
             } else if random.next_f32() < 0.05 {
@@ -44,8 +44,57 @@ fn roll(kind: Option<Jockey>, baby: bool, random: &mut FeatureRandom) -> Option<
 }
 
 impl SpawnWorld<'_> {
+    fn mounted_group(&mut self, rider: Slot, biome: u16, random: &mut FeatureRandom, name: &str) {
+        let registry = self.terrain.mob_registry();
+        let mob = self.entities.mob(rider);
+        let (pos, yaw) = (mob.pos, mob.yaw);
+        let mut spawn = |name: &str| {
+            let ty = registry.get(EntityTypeId::from_name(name)?)?;
+            let mut other = Mob::new(ty, crate::host::uuid().as_u128(), pos);
+            other.id = *self.next_id;
+            *self.next_id += 1;
+            other.yaw = yaw;
+            other.head_yaw = yaw;
+            other.set_generated(biome, 0, random);
+            Some(self.entities.add_mob(other, registry))
+        };
+        let Some(mount) = spawn(name) else {
+            return;
+        };
+        let desert = name == "minecraft:camel_husk";
+        let archer = if desert {
+            spawn("minecraft:parched")
+        } else {
+            None
+        };
+        if desert {
+            static SPEAR: OnceLock<Arc<glowberry_nbt::Compound>> = OnceLock::new();
+            nether::equip_mainhand(self.entities.mob_mut(rider), &SPEAR, "minecraft:iron_spear");
+        }
+        self.entities.mount(mount, rider);
+        if let Some(archer) = archer {
+            self.entities.mount(mount, archer);
+        }
+    }
+
     pub(super) fn jockey(&mut self, slot: Slot, biome: u16, random: &mut FeatureRandom) {
         let mob = self.entities.mob(slot);
+        if mob.age >= 0 {
+            match mob.ty.riding.jockey {
+                Some(Jockey::Husk) if random.next_f32() < 0.1 => {
+                    self.mounted_group(slot, biome, random, "minecraft:camel_husk");
+                    return;
+                }
+                Some(Jockey::Drowned)
+                    if mob.equipment("mainhand").item().name() == "minecraft:trident"
+                        && random.next_f32() < 0.5 =>
+                {
+                    self.mounted_group(slot, biome, random, "minecraft:zombie_nautilus");
+                    return;
+                }
+                _ => {}
+            }
+        }
         let Some(partner) = roll(mob.ty.riding.jockey, mob.age < 0, random) else {
             return;
         };
