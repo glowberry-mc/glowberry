@@ -103,7 +103,11 @@ impl Game {
                     shot.direction,
                 );
                 ball.thrown = if ty.pool == crate::entity::ROCKETS {
-                    Some(super::fireballs::rocket(&shot.ammunition, &mut self.rng))
+                    Some(super::fireballs::rocket(
+                        &shot.ammunition,
+                        projectile::RocketFlight::Shot,
+                        &mut self.rng,
+                    ))
                 } else {
                     projectile::Thrown::from_item(shot.ammunition.item())
                 };
@@ -117,23 +121,7 @@ impl Game {
                 (ball.owner_id, ball.owner) = shot.owner;
                 ball.velocity = std::array::from_fn(|axis| velocity[axis] + shot.inherited[axis]);
                 ball.rotation = projectile::angles(ball.velocity);
-                if shot.ammunition.patch().is_some()
-                    && let Some(stack) = shot.ammunition.to_nbt(|component| {
-                        tracing::warn!(
-                            component = component.name(),
-                            "projectile component has no saved form"
-                        );
-                    })
-                {
-                    ball.extra = Some(std::sync::Arc::new(glowberry_nbt::Compound::new().with(
-                        if ty.pool == crate::entity::ROCKETS {
-                            "FireworksItem"
-                        } else {
-                            "Item"
-                        },
-                        stack,
-                    )));
-                }
+                ball.carry(&shot.ammunition);
                 self.entities.add_fireball(ball);
             }
             _ => unreachable!("unregistered projectile pool"),

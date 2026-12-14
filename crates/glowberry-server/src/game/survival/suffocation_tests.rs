@@ -67,7 +67,7 @@ fn suffocation_matches_vanilla_trace() {
             _ => 8.5,
         };
         let z = if case == "corner" { x } else { 8.5 };
-        let eye_on_face = f64::from(head.y) - Stance::Standing.eye_height();
+        let eye_on_face = f64::from(head.y) - f64::from(Stance::Standing.eye_height());
         let y = match case {
             "eye_below" => eye_on_face - 0.000001,
             "eye_on_face" => eye_on_face,

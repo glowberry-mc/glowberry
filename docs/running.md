@@ -49,6 +49,7 @@ On first start, Glowberry writes `server.properties` in its working directory wi
 | `server-ip`, `server-port` | Blank IP (all IPv4 interfaces), `25565` | `GLOWBERRY_BIND` takes an IP and port |
 | `motd`, `status-contact-details` | `A Minecraft Server`, no contact text | `GLOWBERRY_MOTD`, `GLOWBERRY_CONTACT` |
 | `view-distance`, `simulation-distance` | `10` each, both accept 2 to 32 chunks | `GLOWBERRY_VIEW_DISTANCE` |
+| `allow-flight` | `false` | `GLOWBERRY_ALLOW_FLIGHT` |
 | `online-mode`, `white-list` | `true` each | `GLOWBERRY_ONLINE_MODE`, `GLOWBERRY_WHITELIST` |
 | `level-name` | `world` | `GLOWBERRY_WORLD` |
 | `level-type`, `level-seed`, `generate-structures` | `minecraft:normal`, random seed, `true` | `GLOWBERRY_LEVEL_TYPE`, `GLOWBERRY_SEED`, `GLOWBERRY_GENERATE_STRUCTURES` |
@@ -58,6 +59,8 @@ On first start, Glowberry writes `server.properties` in its working directory wi
 | `spawn-protection` | `16` blocks around Overworld spawn with operators present. `0` disables it | |
 | `network-compression-threshold` | `256` bytes. A negative value disables compression | |
 | `connection-burst` | `8` connections per address before throttling. `0` disables the per-address throttle and pending connection cap | `GLOWBERRY_CONNECTION_BURST` |
+
+Setting `allow-flight=true` disables the floating kick. Only creative and spectator players have the flight ability.
 
 Online mode checks players with Mojang's session server. Set `online-mode=false` for offline UUIDs and no account checks. With the whitelist enabled, add allowed players to `whitelist.json` or set `white-list=false` to allow players without an entry. Operators can join either way. Changes from `/difficulty` and `/whitelist on` or `off` are saved to the file. If a write fails, the server logs a warning and uses the settings for the current session. Environment overrides apply on each start and are kept out of the file.
 

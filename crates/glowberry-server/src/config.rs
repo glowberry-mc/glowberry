@@ -38,6 +38,7 @@ pub struct Config {
     /// Encrypt connections and check players with Mojang's session server, as
     /// vanilla's `online-mode` does. Off, players get offline UUIDs and no skins.
     pub online_mode: bool,
+    pub allow_flight: bool,
     pub whitelist_enabled: bool,
     pub spawn_protection: u32,
     pub difficulty: Difficulty,
@@ -227,6 +228,8 @@ impl Config {
         let view_distance = distance_in_chunks(key, &distance)?;
         let (key, online) = get("online-mode", "true", "GLOWBERRY_ONLINE_MODE");
         let online_mode = boolean(key, &online)?;
+        let (key, flight) = get("allow-flight", "false", "GLOWBERRY_ALLOW_FLIGHT");
+        let allow_flight = boolean(key, &flight)?;
         let (key, burst) = get("connection-burst", "8", "GLOWBERRY_CONNECTION_BURST");
         let connection_burst = parse(key, &burst)?;
         let (key, level_type) = get("level-type", "minecraft:normal", "GLOWBERRY_LEVEL_TYPE");
@@ -270,6 +273,7 @@ impl Config {
             )?,
             compression_threshold,
             online_mode,
+            allow_flight,
             whitelist_enabled: whitelist.eq_ignore_ascii_case("true"),
             spawn_protection: parse::<i32>(
                 "spawn-protection",

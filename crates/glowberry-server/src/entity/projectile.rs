@@ -92,6 +92,13 @@ pub const TYPES: &[ProjectileType] = &[
     WIND,
 ];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RocketFlight {
+    Shot,
+    Rising,
+    Attached,
+}
+
 /// The carried item is implicit except for coloured eggs and component patches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Thrown {
@@ -103,7 +110,11 @@ pub enum Thrown {
     Lingering,
     Pearl,
     Wind,
-    Rocket { age: u16, lifetime: u16 },
+    Rocket {
+        flight: RocketFlight,
+        age: u16,
+        lifetime: u16,
+    },
 }
 
 impl Thrown {

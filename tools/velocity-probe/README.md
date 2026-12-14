@@ -14,6 +14,37 @@ tools/run-java.sh tools/velocity-probe/VelocityProbe.java "$(mktemp -d)"
 Keep the server files and probe output outside version control. The Rust
 tests store just the expected bytes for the chosen inputs.
 
+## Player movement and gliding
+
+`PlayerProbe.java` runs a stock 26.4 dedicated server offline. Two in-process
+connections play the pilot and the observer. The pilot feeds movement and
+gliding packets to the server. The observer records the tracker’s pose and
+shared flags. Run in a fresh directory, once with each value of `allow-flight`.
+
+```sh
+for flight in false true; do
+    work="$(mktemp -d)"
+    printf 'level-seed=42\ngenerate-structures=false\nonline-mode=false\nallow-flight=%s\n' "$flight" > "$work/server.properties"
+    tools/run-java.sh tools/velocity-probe/PlayerProbe.java "$work"
+    GLOWBERRY_PLAYER_TRACE="$work/players.txt" cargo test -p glowberry-server --lib game::movement
+done
+```
+
+The trace covers corrections with both movement rules, stepping, jumping,
+climbing, sneaking at a ledge, slow blocks, falls and sliding. It records
+eye and hitbox dimensions with each pose. A crawl has the swimming pose
+without the swimming flag. A low ceiling can force the crouching pose
+without setting the sneaking flag.
+
+The two 41 tick flights hold the reported position still to isolate the
+server’s velocity. One changes pitch and the other uses a rocket. The replay
+uses the lifetime rolled by vanilla and compares the rocket’s removal,
+velocity and position, wear every 20 ticks and damage at five impact speeds.
+The hovering client is kicked after 81 ticks with flight disabled. The
+[glide bot](../../AGENTS.md) checks the moving client and its observer.
+Azalea simulates gliding and the bot adds the predicted boost for the
+lifetime of the attachment sent by the server.
+
 ## Thrown items
 
 Run from the repository root with Java 25 after data generation. Use a fresh
