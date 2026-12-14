@@ -347,17 +347,36 @@ GLOWBERRY_RIDING_TRACE=<directory> cargo test -p glowberry-server --lib riding_m
 ```
 
 The probe tries a saddle and an empty hand before forcing a seat for the
-offset measurement. It checks dismounts at five headings with up to two
-blocked exits. The player normally runs vehicle physics, so the probe samples
+offset measurement. At five headings it blocks each chosen dismount in
+turn, recording all eight pig exits and the fallback. It also tries a step
+and a low ceiling. The player normally runs vehicle physics, so the probe samples
 the speed the mount supplies each tick. It uses a fixed seed and tries a second
 boost while the first is running. The replay uses the recorded duration and
 checks 520 ticks each for a pig and a strider.
 
-The same run measures a cow's initial pull at increasing distances, takes
-back a lead from a knot and saves and reloads a cow carrying a chicken and a
-baby zombie. `riding.nbt` holds both forms of the tree, one tied to a fence
-across a chunk boundary and one held by a player. See the
-[spawn probe](../spawn-probe/README.md#jockeys) for jockey frequencies.
+A connected survival player attaches a lead, lets go, stretches it until it
+snaps, ties a herd to a fence, takes a lead back and punches the knot. The
+replay compares sound ids, categories, positions, volume, pitch and lead drops.
+It checks the tie range from the fence and the pull at increasing distances.
+A separate tick records how far the pull moves a cow and how fast it is
+travelling afterwards. The probe moves a pig and records the rider before
+and after the pig's turn. Glowberry compares the same positions at the end
+of its entity and passenger phases. Other entities can see the old rider
+position until the passenger phase.
+
+The probe records the health of a pig and its rider after a ten block fall.
+The replay sends the displacement in five movement reports. The ride bot
+also sends vehicle packets after driving from input. The probe saves the
+player's `RootVehicle` in `riding.nbt` and checks whether logout removes the
+pig. The same file holds a cow carrying a chicken and a baby zombie, once
+tied to a fence across a chunk boundary and once held by a player.
+
+For each jockey, the probe counts creatures and monsters, checks the rider
+for despawn, checks the mount, counts monsters again and rechecks the rider.
+A chicken or spider counts while its passenger is seated. The rider counts
+once the mount goes. A strider keeps its seat occupied even with the player
+far away. See the [spawn probe](../spawn-probe/README.md#jockeys) for
+jockey frequencies.
 
 ## Path recomputation
 

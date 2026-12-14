@@ -2,6 +2,10 @@ use super::*;
 use hostile::{Baby, Despawn, Hostile, Loot, Melee, PlayerTargeting};
 
 pub(super) const ZOMBIE: MobType = MobType {
+    riding: &Riding {
+        height: |_| 2.0125,
+        ..UNDEAD_RIDER
+    },
     translation: "entity.minecraft.zombie",
     max_health: 20.0,
     width: 0.6_f32 as f64,

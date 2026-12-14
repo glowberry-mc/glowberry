@@ -216,8 +216,14 @@ fn flat_world_spawns_creatures_on_tick_400_and_zombies_at_night() {
     for mob in monsters {
         if mob.vehicle != 0 {
             let vehicle = game.entities.mob(game.entities.by_id(mob.vehicle).unwrap());
-            assert_eq!(mob.pos, crate::entity::riding::seat(vehicle, Some(mob)));
-            assert!(mob.excluded_from_spawn_caps());
+            assert_eq!(
+                mob.pos,
+                crate::entity::riding::seat(vehicle, (mob.ty.riding.rider_offset)(mob))
+            );
+            assert!(
+                game.entities
+                    .excluded_from_spawn_caps(game.entities.by_id(mob.id).unwrap())
+            );
             continue;
         }
         let distance = distance_squared(mob.pos, game.players[0].position);

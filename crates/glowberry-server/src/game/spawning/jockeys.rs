@@ -1,7 +1,11 @@
 //! Special spawns use the individual mob's random stream so that a rider
 //! cannot change the walk or size of the rest of the pack.
 use super::{BABY_AGE, FeatureRandom, Mob, SpawnWorld};
-use crate::entity::{Slot, mob::nether, riding::put_on_saddle};
+use crate::entity::{
+    Slot,
+    mob::nether,
+    riding::{Jockey, put_on_saddle},
+};
 use glowberry_data::EntityTypeId;
 use std::sync::{Arc, OnceLock};
 
@@ -14,9 +18,9 @@ enum Partner {
     Piglin,
 }
 
-fn roll(name: &str, baby: bool, random: &mut FeatureRandom) -> Option<Partner> {
-    match name {
-        "minecraft:zombie" | nether::ZOMBIFIED | "minecraft:frostbite" if baby => {
+fn roll(kind: Option<Jockey>, baby: bool, random: &mut FeatureRandom) -> Option<Partner> {
+    match kind? {
+        Jockey::BabyZombie if baby => {
             if random.next_f32() < 0.05 {
                 Some(Partner::NearbyChicken)
             } else if random.next_f32() < 0.05 {
@@ -25,8 +29,8 @@ fn roll(name: &str, baby: bool, random: &mut FeatureRandom) -> Option<Partner> {
                 None
             }
         }
-        "minecraft:spider" if random.below(100) == 0 => Some(Partner::Skeleton),
-        "minecraft:strider" if !baby => {
+        Jockey::Spider if random.below(100) == 0 => Some(Partner::Skeleton),
+        Jockey::Strider if !baby => {
             if random.below(30) == 0 {
                 Some(Partner::Piglin)
             } else if random.below(10) == 0 {
@@ -42,7 +46,7 @@ fn roll(name: &str, baby: bool, random: &mut FeatureRandom) -> Option<Partner> {
 impl SpawnWorld<'_> {
     pub(super) fn jockey(&mut self, slot: Slot, biome: u16, random: &mut FeatureRandom) {
         let mob = self.entities.mob(slot);
-        let Some(partner) = roll(mob.type_id.name(), mob.age < 0, random) else {
+        let Some(partner) = roll(mob.ty.riding.jockey, mob.age < 0, random) else {
             return;
         };
         if partner == Partner::NearbyChicken {
@@ -68,7 +72,7 @@ impl SpawnWorld<'_> {
             });
             if let Some(chicken) = found {
                 self.entities.mob_mut(chicken).state[4] = 1;
-                self.entities.mount_mob(chicken, slot);
+                self.entities.mount(chicken, slot);
             }
             return;
         }
@@ -103,9 +107,9 @@ impl SpawnWorld<'_> {
         }
         let extra = self.entities.add_mob(other, registry);
         if partner == Partner::Chicken {
-            self.entities.mount_mob(extra, slot);
+            self.entities.mount(extra, slot);
         } else {
-            self.entities.mount_mob(slot, extra);
+            self.entities.mount(slot, extra);
         }
     }
 }
@@ -113,6 +117,13 @@ impl SpawnWorld<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn jockey(kind: &str) -> Option<Jockey> {
+        Mob::new(crate::entity::mob::test_type(kind), 1, [0.; 3])
+            .ty
+            .riding
+            .jockey
+    }
 
     #[test]
     fn natural_jockeys_install_both_mobs_with_their_equipment() {
@@ -151,7 +162,9 @@ mod tests {
         {
             let baby = partner == Partner::Chicken;
             let seed = (0..10000)
-                .find(|&seed| roll(kind, baby, &mut FeatureRandom::new(seed)) == Some(partner))
+                .find(|&seed| {
+                    roll(jockey(kind), baby, &mut FeatureRandom::new(seed)) == Some(partner)
+                })
                 .unwrap();
             let pos = [8.5, -60., 4.5 + index as f64];
             let slot = game
@@ -220,8 +233,9 @@ mod tests {
             let samples = count.parse::<usize>().unwrap();
             let young = babies.parse::<usize>().unwrap();
             let mut observed = [0.; 4];
+            let rule = jockey(kind);
             for i in 0..samples {
-                match roll(kind, i < young, &mut random) {
+                match roll(rule, i < young, &mut random) {
                     Some(Partner::Chicken) => observed[0] += 1.,
                     Some(Partner::Skeleton) => observed[1] += 1.,
                     Some(Partner::Strider) => observed[2] += 1.,

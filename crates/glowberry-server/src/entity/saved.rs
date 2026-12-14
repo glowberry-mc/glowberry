@@ -61,40 +61,48 @@ impl SavedFields {
 
 /// Only a snapshot or an incoming tree owns its children. The live pools
 /// store ids so riding does not displace a mob's species-specific state.
-pub struct MobTree {
-    pub mob: Mob,
-    pub passengers: Vec<MobTree>,
+pub struct EntityTree {
+    pub entity: StoredEntity,
+    pub passengers: Vec<EntityTree>,
 }
 
-impl MobTree {
-    fn read(nbt: &Compound, mobs: &MobRegistry, depth: usize) -> Option<Self> {
+impl EntityTree {
+    pub fn contains_uuid(&self, uuid: u128) -> bool {
+        self.entity.uuid() == Some(uuid) || self.passengers.iter().any(|p| p.contains_uuid(uuid))
+    }
+
+    pub fn read(nbt: &Compound, mobs: &MobRegistry, depth: usize) -> Option<Self> {
         // Keep excessively deep or partially unsupported trees intact on disk.
         if depth >= 32 {
             return None;
         }
-        let ty = mobs.get(EntityTypeId::from_name(nbt.str("id")?)?)?;
-        let mob = read_mob(nbt, Base::read(nbt)?, ty);
+        let entity = StoredEntity::read_single(nbt, mobs)?;
+        // Only simulate a stack if every pool supports riding. A known
+        // standalone codec alone (such as a projectile) is insufficient.
+        if !matches!(entity, StoredEntity::Mob(_)) {
+            return None;
+        }
         let mut passengers = Vec::new();
         if nbt.contains("Passengers") {
             for child in nbt.list("Passengers")? {
                 passengers.push(Self::read(child.as_compound()?, mobs, depth + 1)?);
             }
         }
-        Some(Self { mob, passengers })
+        Some(Self { entity, passengers })
     }
 
-    fn into_nbt(self) -> Compound {
-        let mut nbt = write_mob(self.mob);
+    pub fn into_nbt(self) -> glowberry_anvil::Result<Compound> {
+        let mut nbt = self.entity.into_nbt()?;
         if !self.passengers.is_empty() {
             nbt.insert(
                 "Passengers",
                 self.passengers
                     .into_iter()
-                    .map(|child| Tag::compound(child.into_nbt()))
-                    .collect::<Vec<_>>(),
+                    .map(|child| child.into_nbt().map(Tag::compound))
+                    .collect::<glowberry_anvil::Result<Vec<_>>>()?,
             );
         }
-        nbt
+        Ok(nbt)
     }
 }
 
@@ -108,11 +116,27 @@ pub enum StoredEntity {
     Cloud(Cloud),
     Eye(Eye),
     Mob(Mob),
-    Tree(Box<MobTree>),
+    Tree(Box<EntityTree>),
     Raw(Arc<[u8]>),
 }
 
 impl StoredEntity {
+    pub fn uuid(&self) -> Option<u128> {
+        Some(match self {
+            Self::Mob(mob) => mob.uuid.as_u128(),
+            Self::Item(item) => item.uuid,
+            Self::Orb(orb) => orb.uuid,
+            Self::Arrow(arrow) => arrow.uuid,
+            Self::FallingBlock(entity) => entity.uuid,
+            Self::Tnt(entity) => entity.uuid,
+            Self::Fireball(entity) => entity.uuid,
+            Self::Cloud(entity) => entity.uuid,
+            Self::Eye(entity) => entity.uuid,
+            Self::Tree(tree) => return tree.entity.uuid(),
+            Self::Raw(_) => return None,
+        })
+    }
+
     pub fn read_counting(
         nbt: Compound,
         mobs: &MobRegistry,
@@ -128,8 +152,12 @@ impl StoredEntity {
 
     fn read_live(nbt: &Compound, mobs: &MobRegistry) -> Option<Self> {
         if nbt.contains("Passengers") {
-            return Some(Self::Tree(Box::new(MobTree::read(nbt, mobs, 0)?)));
+            return Some(Self::Tree(Box::new(EntityTree::read(nbt, mobs, 0)?)));
         }
+        Self::read_single(nbt, mobs)
+    }
+
+    fn read_single(nbt: &Compound, mobs: &MobRegistry) -> Option<Self> {
         let name = nbt.str("id")?;
         let base = Base::read(nbt)?;
         match name {
@@ -167,7 +195,7 @@ impl StoredEntity {
             Self::Cloud(entity) => Ok(write_cloud(entity)),
             Self::Eye(entity) => Ok(write_eye(entity)),
             Self::Mob(mob) => Ok(write_mob(mob)),
-            Self::Tree(tree) => Ok(tree.into_nbt()),
+            Self::Tree(tree) => tree.into_nbt(),
             Self::Raw(bytes) => Ok(glowberry_nbt::read_disk_compound_slice(
                 &mut &bytes[..],
                 Limits::unlimited(),

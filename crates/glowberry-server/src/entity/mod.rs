@@ -418,7 +418,7 @@ impl Entities {
         let target = riding::LeadTarget::take(&mut entity);
         entity.flags.set_leashed(target.is_some());
         if let Some(target) = target {
-            self.links.leads.push(riding::Lead {
+            self.links.set_lead(riding::Lead {
                 mob: id,
                 holder: 0,
                 unresolved_ticks: 0,
@@ -436,7 +436,7 @@ impl Entities {
         slot
     }
 
-    pub fn snapshot(&mut self, slot: Slot) -> Option<StoredEntity> {
+    fn snapshot_single(&mut self, slot: Slot) -> Option<StoredEntity> {
         match slot.pool() {
             ITEMS => {
                 let item = self.item(slot);

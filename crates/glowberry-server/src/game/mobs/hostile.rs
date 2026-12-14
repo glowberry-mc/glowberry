@@ -24,9 +24,9 @@ use crate::{
 
 impl Game {
     pub(super) fn hostile_despawn(&mut self, slot: Slot, rules: &Despawn, shade: u8) -> bool {
+        let persistent = self.entities.excluded_from_spawn_caps(slot);
         let mob = self.entities.mob_mut(slot);
         let peaceful = rules.in_peaceful && self.world.difficulty() == Difficulty::Peaceful;
-        let persistent = mob.excluded_from_spawn_caps();
         let mut discard = peaceful;
         let mut state = mob.goals.hostile();
         if persistent {

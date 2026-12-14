@@ -38,6 +38,7 @@ use crate::{
             vanilla::{cube as cubes, storm, strider},
         },
         physics, projectile,
+        riding::Vehicle,
         saved::{self, StoredEntity},
         tnt,
     },
@@ -92,95 +93,54 @@ impl Game {
             self.world.mob_registry(),
         )
         .ok_or(SummonError::InvalidData)?;
-        let uuid = match &entry {
-            StoredEntity::Mob(mob) => mob.uuid.as_u128(),
-            StoredEntity::Tree(tree) => {
-                let mut seen = std::collections::HashSet::new();
-                let mut stack = vec![tree.as_ref()];
-                while let Some(node) = stack.pop() {
-                    let id = node.mob.uuid.as_u128();
-                    if !seen.insert(id)
-                        || self.players.iter().any(|p| p.uuid.as_u128() == id)
-                        || self
-                            .entities
-                            .all_slots()
-                            .any(|slot| self.entities.identity(slot).1 == id)
-                    {
-                        return Err(SummonError::DuplicateUuid);
-                    }
-                    stack.extend(&node.passengers);
-                }
-                tree.mob.uuid.as_u128()
+        if let StoredEntity::Tree(tree) = &entry {
+            if !self.tree_uuids_available(tree) {
+                return Err(SummonError::DuplicateUuid);
             }
-            StoredEntity::Item(item) => item.uuid,
-            StoredEntity::Orb(orb) => orb.uuid,
-            StoredEntity::Arrow(arrow) => arrow.uuid,
-            StoredEntity::FallingBlock(entity) => entity.uuid,
-            StoredEntity::Tnt(entity) => entity.uuid,
-            StoredEntity::Fireball(entity) => entity.uuid,
-            StoredEntity::Cloud(entity) => entity.uuid,
-            StoredEntity::Eye(entity) => entity.uuid,
-            StoredEntity::Raw(_) => return Err(SummonError::InvalidData),
-        };
-        if self.players.iter().any(|p| p.uuid.as_u128() == uuid)
-            || (0..self.entities.len())
-                .any(|index| self.entities.identity(self.entities.at(index)).1 == uuid)
-        {
+        } else if !self.uuid_available(entry.uuid().ok_or(SummonError::InvalidData)?) {
             return Err(SummonError::DuplicateUuid);
         }
         let id = self.next_entity_id;
         self.next_entity_id += 1;
-        Ok(match entry {
-            StoredEntity::Tree(mut tree) => {
-                self.prepare_summon_tree(&mut tree, &nbt);
-                self.install_tree(*tree, id)
+        let mut entry = entry;
+        match &mut entry {
+            StoredEntity::Tree(tree) => self.prepare_summon_tree(tree, &nbt),
+            StoredEntity::Mob(mob) => self.prepare_summon(mob, &nbt),
+            StoredEntity::Item(item) if item.stack.is_empty() => {
+                return Err(SummonError::InvalidData);
             }
-            StoredEntity::Mob(mut mob) => {
-                mob.id = id;
-                self.prepare_summon(&mut mob, &nbt);
-                self.entities.add_mob(mob, self.world.mob_registry())
-            }
-            StoredEntity::Item(mut item) => {
-                if item.stack.is_empty() {
-                    return Err(SummonError::InvalidData);
-                }
-                item.id = id;
-                self.entities.add_item(item)
-            }
-            StoredEntity::Orb(mut orb) => {
-                orb.id = id;
-                self.entities.add_orb(orb)
-            }
-            StoredEntity::Arrow(mut arrow) => {
-                arrow.id = id;
-                self.entities.add_arrow(arrow)
-            }
-            StoredEntity::FallingBlock(mut entity) => {
-                entity.id = id;
-                self.entities.add_falling_block(entity)
-            }
-            StoredEntity::Tnt(mut entity) => {
-                entity.id = id;
-                self.entities.add_tnt(entity)
-            }
-            StoredEntity::Fireball(mut entity) => {
-                entity.id = id;
-                self.entities.add_fireball(entity)
-            }
-            StoredEntity::Cloud(mut entity) => {
-                entity.id = id;
-                self.entities.add_cloud(entity)
-            }
-            StoredEntity::Eye(mut entity) => {
-                entity.id = id;
-                self.entities.add_eye(entity)
-            }
-            StoredEntity::Raw(_) => unreachable!("raw entity rejected above"),
-        })
+            _ => {}
+        }
+        Ok(self.install_entity(entry, id))
     }
 
-    fn prepare_summon_tree(&mut self, tree: &mut saved::MobTree, nbt: &Compound) {
-        self.prepare_summon(&mut tree.mob, nbt);
+    fn uuid_available(&self, uuid: u128) -> bool {
+        !self.players.iter().any(|p| p.uuid.as_u128() == uuid)
+            && !self
+                .entities
+                .all_slots()
+                .any(|slot| self.entities.identity(slot).1 == uuid)
+    }
+
+    pub(super) fn tree_uuids_available(&self, tree: &saved::EntityTree) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        let mut stack = vec![tree];
+        while let Some(node) = stack.pop() {
+            let Some(id) = node.entity.uuid() else {
+                return false;
+            };
+            if !seen.insert(id) || !self.uuid_available(id) {
+                return false;
+            }
+            stack.extend(&node.passengers);
+        }
+        true
+    }
+
+    fn prepare_summon_tree(&mut self, tree: &mut saved::EntityTree, nbt: &Compound) {
+        if let StoredEntity::Mob(mob) = &mut tree.entity {
+            self.prepare_summon(mob, nbt);
+        }
         // The decoder has checked every child and kept the original order.
         for (child, tag) in tree
             .passengers
@@ -230,29 +190,33 @@ impl Game {
         // Drops appended during this pass get their first tick next time.
         for index in 0..self.entities.len() {
             let slot = self.entities.at(index);
-            match slot.pool() {
-                ITEMS => self.tick_item(slot),
-                ORBS => self.tick_orb(slot),
-                ARROWS => {
-                    let before = self.entities.arrow(slot).pos;
-                    self.tick_arrow(slot);
-                    self.tick_arrow_cauldron(slot, before);
-                }
-                FALLING_BLOCKS => self.tick_falling_block(slot),
-                TNT => self.tick_tnt(slot),
-                FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => self.tick_fireball(slot),
-                CLOUDS => self.tick_cloud(slot),
-                BOBBERS => self.tick_bobber(slot),
-                EYES => self.tick_eye(slot),
-                _ if self.entities.mob(slot).vehicle == 0 => self.tick_tree(slot, shade),
-                _ => {}
+            if self.entities.parent(slot).is_none() {
+                self.tick_tree(slot, shade);
             }
         }
     }
 
     fn tick_tree(&mut self, slot: Slot, shade: u8) {
-        self.tick_mob(slot, shade);
-        let id = self.entities.mob(slot).id;
+        match slot.pool() {
+            ITEMS => self.tick_item(slot),
+            ORBS => self.tick_orb(slot),
+            ARROWS => {
+                let before = self.entities.arrow(slot).pos;
+                self.tick_arrow(slot);
+                self.tick_arrow_cauldron(slot, before);
+            }
+            FALLING_BLOCKS => self.tick_falling_block(slot),
+            TNT => self.tick_tnt(slot),
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => self.tick_fireball(slot),
+            CLOUDS => self.tick_cloud(slot),
+            BOBBERS => self.tick_bobber(slot),
+            EYES => self.tick_eye(slot),
+            _ => self.tick_mob(slot, shade),
+        }
+        let Some(vehicle) = Vehicle::of(slot) else {
+            return;
+        };
+        let id = self.entities.identity(slot).0;
         let riders: SmallVec<[_; 2]> = self
             .entities
             .links
@@ -260,16 +224,7 @@ impl Game {
             .filter_map(|id| self.entities.by_id(id))
             .collect();
         for child in riders {
-            let pos = crate::entity::riding::seat(
-                self.entities.mob(slot),
-                Some(self.entities.mob(child)),
-            );
-            let rider = self.entities.mob_mut(child);
-            let before = rider.pos;
-            rider.pos = pos;
-            rider.vel = [0.; 3];
-            rider.fall = 0.;
-            self.entities.refile(child, before);
+            self.entities.position_rider(vehicle, child, false);
             self.tick_tree(child, shade);
         }
     }
@@ -281,6 +236,23 @@ impl Game {
             .world
             .has_entity_chunk(ChunkPos::containing(before[0], before[2]))
         {
+            return;
+        }
+        if mob
+            .ty
+            .riding
+            .despawn_when_far
+            .is_some_and(|active| active(mob))
+            && !self.entities.excluded_from_spawn_caps(slot)
+            && self
+                .players
+                .iter()
+                .filter(|p| p.game_mode != GameMode::Spectator)
+                .map(|p| distance_squared(p.position, before))
+                .min_by(f64::total_cmp)
+                .is_some_and(|d| d > crate::entity::mob::hostile::Despawn::MONSTER.far.powi(2))
+        {
+            self.entities.mob_mut(slot).death_ticks = 20;
             return;
         }
         if let Some(hostile) = &mob.ty.hostile
@@ -422,10 +394,7 @@ impl Game {
             self.cube_landing(slot, hop);
         }
         self.entities.refile(slot, before);
-        let mob = self.entities.mob(slot);
-        if result.landed_from > 0.5 && mob.health > 0.0 {
-            self.land_on_block(mob.bbox(), result.landed_from, false);
-        }
+        self.mob_landing(slot, result.landed_from);
         let mob = self.entities.mob(slot);
         let powder = super::effects::in_powder_snow(&self.world, mob.bbox());
         self.tick_mob_freezing(slot, powder);
@@ -965,6 +934,7 @@ impl Game {
         mob.sync.dirty = false;
         mob.sync.clear_arrows_changed();
         mob.sync.clear_effects_changed();
+        mob.sync.clear_boost_changed();
         let sync = &mut mob.sync;
         // Tracking starts at tick zero, before the first movement tick is counted.
         if sync.urgent() || dirty || mob.ticks.saturating_sub(1).is_multiple_of(3) || !has_viewers {
@@ -1092,7 +1062,9 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
     let name = if full { custom_name(mob) } else { None };
     let particles = mob.effects.particles();
     let mut values = Metadata::new();
-    if let Some(duration) = super::riding::boost_duration(mob) {
+    if (full || mob.sync.boost_changed())
+        && let Some(duration) = super::riding::boost_duration(mob)
+    {
         values.push((18, EntityData::VarInt(i32::from(duration))));
     }
     if full && mob.frozen_ticks > 0 {

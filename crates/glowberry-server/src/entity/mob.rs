@@ -152,6 +152,7 @@ pub struct MobType {
     pub food: Option<TagKey>,
     pub tempt_item: Option<&'static str>,
     pub tracking_range: f64,
+    pub riding: &'static super::riding::Riding,
     pub fall_damage: bool,
     pub descent_scale: Option<f64>,
     pub appearance: Option<Variant>,
@@ -534,6 +535,7 @@ impl GoalMemory {
     }
 }
 
+/// All eight bits are in use. Tracking changes have their own byte in MobSync.
 #[derive(Clone, Copy, Default)]
 pub struct MobFlags(u8);
 
@@ -610,6 +612,20 @@ impl MobSync {
     const URGENT: u8 = 2;
     const ARROWS_CHANGED: u8 = 4;
     const EFFECTS_CHANGED: u8 = 8;
+    const BOOST_CHANGED: u8 = 16;
+
+    pub fn boost_changed(self) -> bool {
+        self.flags & Self::BOOST_CHANGED != 0
+    }
+
+    pub fn mark_boost_changed(&mut self) {
+        self.dirty = true;
+        self.flags |= Self::BOOST_CHANGED;
+    }
+
+    pub fn clear_boost_changed(&mut self) {
+        self.flags &= !Self::BOOST_CHANGED;
+    }
 
     pub fn on_ground(self) -> bool {
         self.flags & Self::ON_GROUND != 0
@@ -850,8 +866,7 @@ impl Mob {
     }
 
     pub fn excluded_from_spawn_caps(&self) -> bool {
-        self.vehicle != 0
-            || self.flags.leashed()
+        self.flags.leashed()
             || self
                 .extra
                 .as_deref()
@@ -1082,6 +1097,60 @@ impl Mob {
         self.tick_motion(terrain, target, step, None, rng)
     }
 
+    /// A controlling client supplies the displacement in place of a physics
+    /// step. Keep its fall on the mount through changes of driver.
+    pub fn reported_fall(&mut self, terrain: &dyn Terrain, dy: f64) -> MobTick {
+        let mut result = MobTick::default();
+        if self.travel_fluid(terrain).is_some()
+            || self.effects.level("minecraft:slow_falling") > 0 && dy <= 0.
+            || self.effects.level("minecraft:levitation") > 0
+            || self.ty.hooks.lava_walker && physics::is_lava(terrain.block(block_at(self.pos)))
+        {
+            self.fall = 0.;
+        } else if self.on_ground {
+            self.land(terrain, dy, false, &mut result);
+        } else if dy < 0. {
+            self.fall -= dy;
+        }
+        result
+    }
+
+    fn land(&mut self, terrain: &dyn Terrain, dy: f64, in_lava: bool, result: &mut MobTick) {
+        // Entering a bush and landing can be the same move. Only that
+        // move still counts towards damage and trampling.
+        if self.fall > 0.0 && terrain.in_berry_bush(self.bbox()) {
+            self.fall = 0.0;
+        }
+        let distance = self.fall + (-dy).max(0.0);
+        result.landed_from = distance;
+        if distance > 0.0
+            && self.health > 0.0
+            && let Some(landed) = self.ty.hooks.landed
+        {
+            landed(self, distance);
+        }
+        let [x, y, z] = self.pos;
+        let tip = distance > 0.0
+            && crate::block::upwards_icicle_tip(terrain.block(block_at([x, y - 0.01, z])));
+        let safe_bonus = f64::from(self.effects.level("minecraft:jump_boost"));
+        let damage = if tip {
+            crate::vitals::fall_damage(distance + 2.5 - safe_bonus, 2.0)
+        } else {
+            crate::vitals::fall_damage(distance - safe_bonus, 1.0)
+        };
+        self.fall = 0.0;
+        if self.ty.fall_damage && !in_lava && distance > 0.0 && damage > 0.0 {
+            result.damage = Some((
+                if tip {
+                    Hazard::Stalagmite
+                } else {
+                    Hazard::Fall
+                },
+                damage,
+            ));
+        }
+    }
+
     pub fn tick_motion(
         &mut self,
         terrain: &dyn Terrain,
@@ -1168,9 +1237,10 @@ impl Mob {
                 .friction
         });
         if fluid.is_none() {
-            for axis in [0, 2] {
-                if self.vel[axis].abs() < 0.003 {
-                    self.vel[axis] = 0.0;
+            // This also clears the small vertical pull of a nearly level lead.
+            for speed in &mut self.vel {
+                if speed.abs() < 0.003 {
+                    *speed = 0.0;
                 }
             }
         }
@@ -1266,39 +1336,7 @@ impl Mob {
             self.sync.dirty = true;
         }
         if self.on_ground {
-            // Entering a bush and landing can be the same move. Only that
-            // move still counts towards damage and trampling.
-            if self.fall > 0.0 && terrain.in_berry_bush(self.bbox()) {
-                self.fall = 0.0;
-            }
-            let distance = self.fall + (-moved.delta[1]).max(0.0);
-            result.landed_from = distance;
-            if distance > 0.0
-                && self.health > 0.0
-                && let Some(landed) = self.ty.hooks.landed
-            {
-                landed(self, distance);
-            }
-            let [x, y, z] = self.pos;
-            let tip = distance > 0.0
-                && crate::block::upwards_icicle_tip(terrain.block(block_at([x, y - 0.01, z])));
-            let safe_bonus = f64::from(self.effects.level("minecraft:jump_boost"));
-            let damage = if tip {
-                crate::vitals::fall_damage(distance + 2.5 - safe_bonus, 2.0)
-            } else {
-                crate::vitals::fall_damage(distance - safe_bonus, 1.0)
-            };
-            self.fall = 0.0;
-            if self.ty.fall_damage && !in_lava && distance > 0.0 && damage > 0.0 {
-                result.damage = Some((
-                    if tip {
-                        Hazard::Stalagmite
-                    } else {
-                        Hazard::Fall
-                    },
-                    damage,
-                ));
-            }
+            self.land(terrain, moved.delta[1], in_lava, &mut result);
             self.step_distance += moved.delta[0].hypot(moved.delta[2]) as f32;
             if self.step_distance >= 1.65 {
                 self.step_distance -= 1.65;

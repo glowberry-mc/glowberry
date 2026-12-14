@@ -843,15 +843,209 @@ public final class MobProbe {
         dump.println();
     }
 
+    // Count the two categories before either half has had a chance to despawn.
+    static void despawnJockeys(ServerLevel world, ServerPlayer player) {
+        var chunk = world.getChunk(0, 0);
+        NaturalSpawner.ChunkGetter loaded = (pos, consume) -> {
+            if (pos == chunk.getPos().pack()) consume.accept(chunk);
+        };
+        player.setPos(400, 100, 8.5);
+        for (var kind : List.of("chicken", "plain", "spider", "strider", "zoglin")) {
+            Mob root = switch (kind) {
+                case "spider" -> EntityTypes.SPIDER.create(world, EntitySpawnReason.NATURAL);
+                case "strider" -> EntityTypes.STRIDER.create(world, EntitySpawnReason.NATURAL);
+                case "zoglin" -> EntityTypes.ZOGLIN.create(world, EntitySpawnReason.NATURAL);
+                default -> EntityTypes.CHICKEN.create(world, EntitySpawnReason.NATURAL);
+            };
+            Mob rider = switch (kind) {
+                case "chicken" -> EntityTypes.ZOMBIE.create(world, EntitySpawnReason.NATURAL);
+                case "spider" -> EntityTypes.SKELETON.create(world, EntitySpawnReason.NATURAL);
+                case "strider" -> EntityTypes.ZOMBIFIED_PIGLIN.create(world, EntitySpawnReason.NATURAL);
+                default -> null;
+            };
+            if (kind.equals("chicken")) {
+                ((net.minecraft.world.entity.animal.chicken.Chicken) root).setChickenJockey(true);
+                rider.setBaby(true);
+            }
+            if (kind.equals("zoglin")) root.setLeashedTo(player, false);
+            root.setPos(8.5, 100, 8.5);
+            world.addFreshEntity(root);
+            if (rider != null) {
+                rider.setPos(8.5, 101, 8.5);
+                world.addFreshEntity(rider);
+                if (!rider.startRiding(root, true, false)) throw new IllegalStateException(kind);
+            }
+            var counts = NaturalSpawner.createState(289, world, loaded,
+                new LocalMobCapCalculator(world.getChunkSource().chunkMap)).getMobCategoryCounts();
+            if (rider != null) rider.checkDespawn();
+            boolean seatedGone = rider != null && rider.isRemoved();
+            root.checkDespawn();
+            if (rider != null) {
+                var after = NaturalSpawner.createState(289, world, loaded,
+                    new LocalMobCapCalculator(world.getChunkSource().chunkMap)).getMobCategoryCounts();
+                dump.printf("passenger %s %s %d%n", kind, seatedGone, after.getInt(MobCategory.MONSTER));
+                if (!rider.isRemoved()) rider.checkDespawn();
+            }
+            dump.printf("despawn %s %d %d %s %s%n", kind, counts.getInt(MobCategory.CREATURE),
+                counts.getInt(MobCategory.MONSTER), root.isRemoved(), rider == null ? "-" : rider.isRemoved());
+            root.discard();
+            if (rider != null) rider.discard();
+        }
+    }
+
+    static int droppedLeads(ServerLevel world) {
+        var items = world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+            new net.minecraft.world.phys.AABB(-16, 90, -16, 32, 110, 32), e -> e.getItem().is(Items.LEAD));
+        int count = 0;
+        for (var e : items) {
+            count += e.getItem().getCount();
+            e.discard();
+        }
+        return count;
+    }
+
+    static void mountedPlayer(ServerLevel world, CompoundTag group) {
+        world.getServer().setDifficulty(Difficulty.NORMAL, true);
+        var client = new CombatClient() {
+            @Override public void send(net.minecraft.network.protocol.Packet<?> packet,
+                    io.netty.channel.ChannelFutureListener listener, boolean flush) {
+                if (packet instanceof ClientboundSoundPacket p) {
+                    events.add(p.getSound().value().location().getPath() + " " + p.getSource() + " " +
+                        vector(new Vec3(p.getX(), p.getY(), p.getZ())) + " " + p.getVolume() + " " + p.getPitch());
+                } else if (packet instanceof ClientboundBundlePacket bundle) bundle.subPackets().forEach(this::send);
+            }
+        };
+        var p = client.join(world, "Rider");
+        despawnJockeys(world, p);
+        var hand = InteractionHand.MAIN_HAND;
+        p.setPos(8.5, 100, 8.5);
+        var cow = placeMob(world, EntityTypes.COW.create(world, EntitySpawnReason.COMMAND), 10.5, 100, 8.5);
+        client.drain();
+        p.setItemInHand(hand, new ItemStack(Items.LEAD));
+        p.interactOn(cow, hand, Vec3.ZERO);
+        dump.printf("sound attach %d %s%n", droppedLeads(world), client.drain());
+        p.setItemInHand(hand, ItemStack.EMPTY);
+        p.interactOn(cow, hand, Vec3.ZERO);
+        dump.printf("sound release %d %s%n", droppedLeads(world), client.drain());
+        cow.setLeashedTo(p, true);
+        cow.setPos(21.5, 100, 8.5);
+        client.drain();
+        net.minecraft.world.entity.Leashable.tickLeash(world, cow);
+        dump.printf("sound snap %d %s%n", droppedLeads(world), client.drain());
+        cow.discard();
+
+        var fence = new BlockPos(8, 100, 8);
+        world.setBlockAndUpdate(fence, Blocks.OAK_FENCE.defaultBlockState());
+        var hit = new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(fence), net.minecraft.core.Direction.UP, fence, false);
+        p.setPos(8.5, 100, 14.5);
+        var herd = new ArrayList<Mob>();
+        for (double dz : new double[]{8, -7.6, -11.9, -12, -12.1}) {
+            var animal = placeMob(world, EntityTypes.COW.create(world, EntitySpawnReason.COMMAND), 8.5, 100, 8.5 + dz);
+            animal.setLeashedTo(p, true);
+            herd.add(animal);
+        }
+        client.drain();
+        world.getBlockState(fence).useWithoutItem(world, p, hit);
+        dump.printf("sound tie %d %s%n", droppedLeads(world), client.drain());
+        for (var animal : herd) {
+            dump.println("range " + (animal.getZ() - 8.5) + " " + (animal.getLeashHolder() != p));
+            animal.discard();
+        }
+        var knot = net.minecraft.world.entity.decoration.LeashFenceKnotEntity.getOrCreateKnot(world, fence);
+        cow = placeMob(world, EntityTypes.COW.create(world, EntitySpawnReason.COMMAND), 10.5, 100, 8.5);
+        cow.setLeashedTo(knot, true);
+        p.setPos(9.5, 100, 9.5);
+        client.drain();
+        p.interactOn(knot, hand, Vec3.ZERO);
+        dump.printf("sound take %d %s%n", droppedLeads(world), client.drain());
+        p.setShiftKeyDown(true);
+        p.gameMode.useItemOn(p, world, p.getItemInHand(hand), hand, hit);
+        p.setShiftKeyDown(false);
+        dump.printf("sound sneak %d %s%n", droppedLeads(world), client.drain());
+        if (cow.getLeashHolder() == p) world.getBlockState(fence).useWithoutItem(world, p, hit);
+        knot = net.minecraft.world.entity.decoration.LeashFenceKnotEntity.getOrCreateKnot(world, fence);
+        client.drain();
+        p.attack(knot);
+        dump.printf("sound punch %d %s%n", droppedLeads(world), client.drain());
+        net.minecraft.world.entity.Leashable.tickLeash(world, cow);
+        dump.printf("sound after-punch %d %s%n", droppedLeads(world), client.drain());
+        cow.discard();
+        world.setBlockAndUpdate(fence, Blocks.AIR.defaultBlockState());
+
+        var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8.5, 100, 8.5);
+        p.setItemInHand(hand, new ItemStack(Items.SADDLE));
+        p.interactOn(pig, hand, Vec3.ZERO);
+        p.setItemInHand(hand, new ItemStack(Items.CARROT_ON_A_STICK));
+        p.startRiding(pig, true, false);
+        pig.causeFallDamage(10., 1.f, world.damageSources().fall());
+        dump.printf("fall 10 %s %s%n", pig.getHealth(), p.getHealth());
+        var out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+        p.saveWithoutId(out);
+        group.put("vehicle", out.buildResult().get("RootVehicle"));
+        world.getServer().getPlayerList().remove(p);
+        dump.println("logout " + pig.isRemoved());
+    }
+
+    // Obstruct the actual exit chosen on the last attempt, in each direction.
+    static void exits(ServerLevel world, Mob mob, ServerPlayer player, String name, int yaw) {
+        var blocked = new ArrayList<BlockPos>();
+        for (int i = 0; i < 9; ++i) {
+            var at = mob.getDismountLocationForPassenger(player);
+            dump.println("exit " + name + " " + yaw + " " + i + " " + vector(at));
+            var pos = BlockPos.containing(at);
+            if (pos.getY() != 100 || pos.equals(mob.blockPosition()) || blocked.contains(pos)) break;
+            blocked.add(pos);
+            for (int h = 0; h < 2; ++h) world.setBlockAndUpdate(pos.above(h), Blocks.STONE.defaultBlockState());
+        }
+        for (var pos : blocked) for (int h = 0; h < 2; ++h)
+            world.setBlockAndUpdate(pos.above(h), Blocks.AIR.defaultBlockState());
+        if (yaw == 0) for (int h : new int[]{0, 1}) {
+            var pos = new BlockPos(7, 100 + h, 8);
+            world.setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState());
+            dump.println("obstacle " + name + " " + h + " " + vector(mob.getDismountLocationForPassenger(player)));
+            world.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+        }
+    }
+
+    // Sample the first movement of a taut lead and a moving player's seat
+    // independently of the client's vehicle physics.
+    static void ridingOrder(ServerLevel world, ServerPlayer player) {
+        player.setPos(8.5, 100, 8.5);
+        var cow = placeMob(world, EntityTypes.COW.create(world, EntitySpawnReason.COMMAND), 15.5, 100, 8.5);
+        cow.setNoGravity(false);
+        cow.setYRot(0);
+        cow.setYBodyRot(0);
+        cow.setLeashedTo(player, false);
+        world.tickNonPassenger(cow);
+        dump.println("pull-tick " + vector(cow.position()) + " " + vector(cow.getDeltaMovement()));
+        cow.discard();
+
+        var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8.5, 100, 8.5);
+        pig.setNoAi(true);
+        player.startRiding(pig, true, false);
+        pig.positionRider(player);
+        var before = vector(player.position());
+        pig.setPos(8.75, 100, 8.5);
+        world.tickNonPassenger(pig);
+        dump.println("seat-tick " + before + " " + vector(pig.position()) + " " + vector(player.position()));
+        player.stopRiding();
+        pig.discard();
+        player.setPos(8.5, 100, 8.5);
+    }
+
     static void riding(ServerLevel world) throws Exception {
         world.getGameRules().set(GameRules.SPAWN_MOBS, false, world.getServer());
         loadArena(world);
+        var group = new CompoundTag();
+        mountedPlayer(world, group);
         var player = anchor(world, 700, 8.5, 100, 8.5, false);
         player.setGameMode(GameType.SURVIVAL);
         var hand = InteractionHand.MAIN_HAND;
         for (int x = 3; x < 15; ++x) for (int z = 3; z < 16; ++z) {
             world.setBlockAndUpdate(new BlockPos(x, 99, z), Blocks.STONE.defaultBlockState());
         }
+        ridingOrder(world, player);
+        dump.println("motion");
         // Vehicle travel is local to the controlling client. Query the
         // resulting speed on the server after each mounted tick.
         var speed = LivingEntity.class.getDeclaredMethod("getRiddenSpeed", net.minecraft.world.entity.player.Player.class);
@@ -883,15 +1077,7 @@ public final class MobProbe {
             if (mounted) for (int yaw : new int[]{0, 90, 180, -90, 45}) {
                 mob.setYRot(yaw);
                 player.setYRot(yaw);
-                for (int blocked = 0; blocked < 3; ++blocked) {
-                    for (int h = 0; h < 2; ++h) {
-                        world.setBlockAndUpdate(new BlockPos(7, 100 + h, 8), (blocked >= 1 ? Blocks.STONE : Blocks.AIR).defaultBlockState());
-                        world.setBlockAndUpdate(new BlockPos(9, 100 + h, 8), (blocked >= 2 ? Blocks.STONE : Blocks.AIR).defaultBlockState());
-                    }
-                    dump.println("exit " + name + " " + yaw + " " + blocked + " " + vector(mob.getDismountLocationForPassenger(player)));
-                }
-                for (int x : new int[]{7, 9}) for (int h = 0; h < 2; ++h)
-                    world.setBlockAndUpdate(new BlockPos(x, 100 + h, 8), Blocks.AIR.defaultBlockState());
+                exits(world, mob, player, name, yaw);
             }
             player.stopRiding();
             player.setPos(8.5, 100, 8.5);
@@ -964,7 +1150,6 @@ public final class MobProbe {
                 rider.stopRiding();
             }
         }
-        var group = new CompoundTag();
         for (var holder : List.<Entity>of(player, net.minecraft.world.entity.decoration.LeashFenceKnotEntity.getOrCreateKnot(world, fence))) {
             cow.setLeashedTo(holder, false);
             var data = saveMob(world, cow);

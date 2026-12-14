@@ -73,9 +73,9 @@ impl Game {
             [spear.margin; 3],
         );
         let mut hits = self.nearby(index, area);
-        let vehicle = self.entities.links.vehicle(player.entity_id);
+        let vehicle = player.controls.vehicle;
         hits.retain(|target| {
-            if vehicle == Some(target.id(self)) {
+            if vehicle == target.id(self) {
                 return false;
             }
             let bounds = inflate(target.bounds(self), [spear.margin; 3]);

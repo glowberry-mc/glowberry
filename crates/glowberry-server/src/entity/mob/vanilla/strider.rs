@@ -8,6 +8,20 @@ pub const NAME: &str = "minecraft:strider";
 const SPEED: f64 = 0.175_f32 as f64;
 
 pub(super) static STRIDER: MobType = MobType {
+    riding: &Riding {
+        saddle: Some(Saddle {
+            sound: "minecraft:entity.strider.saddle",
+            steering: Steering::Stick {
+                item: "minecraft:warped_fungus_on_a_stick",
+                wear: 1,
+                scale: |mob| if cold(mob) { 0.35 } else { 0.55 },
+            },
+            exit: Exit::Ahead,
+        }),
+        jockey: Some(Jockey::Strider),
+        follows_rider: true,
+        ..Riding::ANIMAL
+    },
     translation: "entity.minecraft.strider",
     max_health: 20.0,
     width: 0.9_f32 as f64,

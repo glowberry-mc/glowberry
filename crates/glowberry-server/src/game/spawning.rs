@@ -121,7 +121,9 @@ impl Cycle {
             };
             let [x, _, z] = mob.pos;
             let chunk = ChunkPos::containing(x, z);
-            if mob.excluded_from_spawn_caps() || !world.terrain.has_entity_chunk(chunk) {
+            if world.entities.excluded_from_spawn_caps(slot)
+                || !world.terrain.has_entity_chunk(chunk)
+            {
                 continue;
             }
             total[category as usize] += 1;

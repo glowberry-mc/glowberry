@@ -35,3 +35,5 @@ again.
   from completing a pending request to open a container.
 - `0013-decode-chunks-before-respawn.patch` decodes queued chunks with the
   old world's height before a respawn switches the client to the new world.
+- `0090-report-vehicle-ground.patch` sends the on-ground flag after the
+  vehicle position and rotation so the ride bot can report a landing.

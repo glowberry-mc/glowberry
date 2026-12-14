@@ -4,6 +4,7 @@ use super::*;
 use hostile::{Despawn, Hostile, Melee, PlayerTargeting};
 
 pub(super) const ENDERMITE: MobType = MobType {
+    riding: &Riding::DEFAULT,
     translation: "entity.minecraft.endermite",
     max_health: 8.0,
     width: 0.4_f32 as f64,

@@ -1042,7 +1042,8 @@ impl Game {
         .color("yellow");
         player.out.release_login();
         self.restore_pearls(&mut player);
-        self.add_player(player);
+        let index = self.add_player(player);
+        self.restore_vehicle(index);
         self.shared.online.store(self.online(), Ordering::Relaxed);
         if !guest_join
             .is_some_and(|(conn, uuid, name)| self.guest_player_join(conn, uuid, &name, first_join))
@@ -1325,7 +1326,14 @@ impl Game {
         if let Some(reason) = kick_reason {
             player.send(&play::Disconnect(&Text::plain(reason.to_owned())));
         }
-        self.save_player(&mut player);
+        if let Some(root) = self.save_player(&mut player) {
+            let gone = self
+                .entities
+                .remove_where(|entities, slot| entities.root(slot) == root);
+            self.untrack_entities(&gone);
+        } else if player.controls.vehicle != 0 {
+            self.unseat(player.entity_id);
+        }
         self.discard_pearls(player.uuid.as_u128());
         // Dropping `player` drops its queue, which closes the connection.
         info!(name = %player.name, "left");
@@ -1347,10 +1355,11 @@ impl Game {
 
     /// Queues a player's file to be written, unless their file couldn't be
     /// read this session.
-    fn save_player(&self, player: &mut Player) {
+    fn save_player(&mut self, player: &mut Player) -> Option<crate::entity::Slot> {
+        let vehicle = self.save_vehicle(player);
         let Some(data) = player.data.as_mut() else {
             warn!(name = %player.name, "not saving this player: their file couldn't be read");
-            return;
+            return None;
         };
         let current = player_data::Current {
             dimension: self.world.dimension(),
@@ -1377,8 +1386,13 @@ impl Game {
         let mut snapshot = data.clone();
         player.sleep.save(&mut snapshot);
         self.save_pearls(player.uuid.as_u128(), &mut snapshot);
+        let root = vehicle.map(|(root, tree)| {
+            snapshot.data.insert("RootVehicle", tree);
+            root
+        });
         self.world
             .save_player(player.uuid.as_u128(), snapshot, player.rest);
+        root
     }
 
     /// Saves every player in this dimension, as vanilla's autosave and
@@ -2095,7 +2109,7 @@ impl Game {
         if player.awaiting_teleport.is_some() || player.sleep.bed.is_some() {
             return;
         }
-        if self.entities.links.vehicle(player.entity_id).is_some() {
+        if player.controls.vehicle != 0 {
             if let Some([yaw, pitch]) = movement.rotation
                 && yaw.is_finite()
                 && pitch.is_finite()

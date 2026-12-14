@@ -11,6 +11,7 @@ const UNSEEN: u8 = 0x7f;
 const FIRST_OFFSET: f32 = 0.5;
 
 pub(super) static BLAZE: MobType = MobType {
+    riding: &Riding::DEFAULT,
     translation: "entity.minecraft.blaze",
     max_health: 20.0,
     width: 0.6_f32 as f64,
