@@ -410,6 +410,65 @@ settled state and queues the delayed replan for once the 20-tick cooldown has
 elapsed, matching vanilla's replan sequence. Set `GLOWBERRY_PATH_TRACE` to the
 resulting `mobs.txt` when running `path_recompute_matches_vanilla_probe`.
 
+## Village claims, work and trades
+
+Record each mode in a fresh directory outside the checkout. The worlds use
+26.4 and seed 42. Reusing a world advances the saved random sequences.
+
+```sh
+for mode in village village-work villager-restock trade-progress trades trade-normal trade-maps trade-rebalance
+do
+    tools/mob-probe/run.sh "$out/$mode" "$mode"
+done
+GLOWBERRY_VILLAGE_WORK="$out/village-work/mobs.txt" \
+GLOWBERRY_VILLAGE_TRACE="$out/village" \
+GLOWBERRY_RESTOCK_TRACE="$out/villager-restock/mobs.txt" \
+GLOWBERRY_TRADE_PROGRESS="$out/trade-progress" \
+GLOWBERRY_TRADE_TRACE="$out/trades" \
+GLOWBERRY_TRADE_MAPS="$out/trade-normal" \
+cargo test -p glowberry-server --lib villager
+```
+
+Set `out` to an absolute path first. Keep the reports and worlds out of Git.
+
+* `village` ticks two villagers beside a bed, bell and composter. It moves
+  the owner across the chunk boundary, hides its entity section and saves.
+  In each `claims` row the three booleans report the job, home and meeting
+  memories. The three counts report POIs with room left at those positions.
+  Vanilla saves the memories in the entity region and the free tickets in
+  the POI region. Neither the bed nor the composter had space after 48,000
+  ticks of competition. A bell starts with 32 tickets. Replacing the
+  composter freed the job. The replay checks settled claims, then loads the
+  owner and follows it through sleep and waking.
+* `village-work` holds farmers near a mature wheat crop and a composter with
+  10, 11, 30 or 64 seeds and 15 wheat. Watch the crop turn to air and then
+  age zero on the following tick. The first work visit makes three loaves,
+  the second two. The farmer reserves ten seeds of each type for planting.
+  A meeting passes a minor negative rumour of 60 on at 40. The last rows
+  give positions every ten ticks with a zombie four, eight or nine blocks
+  away. Work starts, individual compost rolls and flight paths vary with
+  the mob's random stream. The replay compares the cumulative distribution
+  of composter levels over 256 vanilla visits with 1,024 Glowberry visits.
+  Each starts with an empty composter and 30 wheat seeds. Allow a gap of
+  15 percentage points at each level.
+* `trade-progress` opens a seed 42 farmer's menu with eight XP, 60 minor
+  negative gossip and Hero of the Village I. The beetroot price goes from
+  15 to 14. The trade immediately gives two villager XP and two new offers.
+  The replay compares the saved offers, including use counts and discounts.
+* `trades` draws eight consecutive villagers at each of 65 profession levels
+  with structures disabled. Each draw writes the complete `Offers` compound
+  to an NBT file. The replay checks all 520 compounds and the next long
+  from every named sequence. Failed map searches leave room for another
+  offer. `trade-normal` makes two desert cartographers per level in a normal
+  world. The same comparison covers map ids, all eight markers and the
+  exclusion of previous destinations. `trade-maps` is the vanilla flat
+  comparison. Glowberry's flat generator does not place villages, so its
+  bot fixture imports a saved village start.
+* `trade-rebalance` runs the 520 draws separately with the optional pack.
+  Comparing the saved compounds with `trades` changes all 40 armourer draws
+  and 36 librarian draws for this plains fixture. The default trace uses
+  only the standard pack.
+
 ## Villager restocking
 
 Run `tools/mob-probe/run.sh <directory> villager-restock`. Each `restock` row

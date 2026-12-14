@@ -470,3 +470,398 @@ fn a_bed_occupied_by_a_sleeper_can_still_be_claimed_by_a_child() {
 
     assert_eq!(game.bed_for_child(slot).unwrap().pos, SPARE);
 }
+
+#[test]
+fn offers_match_vanilla_sequences() {
+    compare_offers("GLOWBERRY_TRADE_TRACE", false);
+}
+
+#[test]
+fn maps_match_vanilla_sequences() {
+    compare_offers("GLOWBERRY_TRADE_MAPS", true);
+}
+
+fn compare_offers(variable: &str, maps: bool) {
+    use glowberry_terrain::random::Rng as _;
+    let Some(dir) = std::env::var_os(variable) else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    let (_world, mut game) = village();
+    let slot = summon(&mut game, FIRST, 0);
+    if maps {
+        let config = crate::config::Config {
+            world: _world.0.join("normal"),
+            seed: Some(42),
+            generate_structures: true,
+            ..Default::default()
+        };
+        game.world = crate::world::World::open(&config).unwrap();
+        let v = game.entities.mob_mut(slot).villager_mut().unwrap();
+        v.finalized = false;
+        v.settle_kind("minecraft:desert");
+    }
+    let mut draws = 0;
+    let mut mismatches = Vec::new();
+    for row in std::fs::read_to_string(dir.join("mobs.txt"))
+        .unwrap()
+        .lines()
+    {
+        let mut fields = row.split_whitespace();
+        match fields.next() {
+            Some("offers") => {
+                let job = fields.next().unwrap();
+                let level = fields.next().unwrap().parse::<i32>().unwrap();
+                let draw = fields.next().unwrap();
+                let v = game.entities.mob_mut(slot).villager_mut().unwrap();
+                v.set_profession(&format!("minecraft:{job}"));
+                v.level = level;
+                v.offers = None;
+                v.add_level_offers(&mut game.world, JOB_SITE);
+                let name = format!("{job}-{level}-{draw}");
+                let expected = glowberry_nbt::read_disk_compound(
+                    std::fs::File::open(dir.join(format!("{name}.nbt"))).unwrap(),
+                    glowberry_nbt::Limits::network(),
+                )
+                .unwrap();
+                let saved = game.entities.snapshot(slot).unwrap().into_nbt().unwrap();
+                if saved.compound("Offers") != Some(&expected) {
+                    mismatches.push(name);
+                }
+                draws += 1;
+            }
+            Some("next") => {
+                let id = fields.next().unwrap();
+                if game.world.sequence(id).next_long()
+                    != fields.next().unwrap().parse::<i64>().unwrap()
+                {
+                    mismatches.push(id.to_owned());
+                }
+            }
+            _ => (),
+        }
+    }
+    assert!(mismatches.is_empty(), "{mismatches:?}");
+    assert_eq!(draws, if maps { 10 } else { 65 * 8 });
+}
+
+#[test]
+fn restock_generates_missing_offers_before_applying_demand() {
+    let (_dir, mut game) = village();
+    let slot = summon(&mut game, FIRST, 0);
+    for (last, missed) in [(13_000, 0), (0, 2)] {
+        let farmer = game.entities.mob_mut(slot).villager_mut().unwrap();
+        farmer.set_profession("minecraft:farmer");
+        farmer.level = 2;
+        farmer.last_restock = last;
+        farmer.offers = None;
+        assert_eq!(
+            farmer.restock_at_work(13_000, 1, |v| v.add_level_offers(&mut game.world, JOB_SITE)),
+            missed > 0
+        );
+        let offers = farmer.offers.as_ref().unwrap();
+        assert_eq!(
+            (farmer.restocks_today, farmer.last_restock, offers.len()),
+            (0, 13_000, 2)
+        );
+        for offer in offers {
+            assert_eq!(
+                (offer.uses, offer.demand, offer.special_price),
+                (0, -missed * offer.max_uses, 0)
+            );
+        }
+    }
+}
+
+#[test]
+fn village_day_across_save_and_return() {
+    let (dir, mut game) = village();
+    let east = ChunkPos { x: 1, z: 0 };
+    load(&mut game, east);
+    let site = BlockPos::new(17, -60, 8);
+    let home = BlockPos::new(17, -60, 10);
+    let bell = BlockPos::new(17, -60, 6);
+    game.world.set_block(site, block::COMPOSTER);
+    game.world.set_block(bell, block::BELL);
+    bed(&mut game, home, false);
+
+    let owner = summon(&mut game, [16.5, -60.0, 8.5], 0);
+    let rival = summon(&mut game, [18.5, -60.0, 8.5], 0);
+    let mut rows = Vec::new();
+    let record = |game: &Game, slot, stage: &str| {
+        let m = &game.entities.mob(slot).villager().unwrap().memories;
+        format!(
+            "claims {stage} {} {} {}",
+            m.job_site == Some(place(site)),
+            m.home == Some(place(home)),
+            m.meeting_point == Some(place(bell))
+        )
+    };
+    game.world.set_day_time(3000);
+    for slot in [owner, rival] {
+        game.entities
+            .mob_mut(slot)
+            .villager_mut()
+            .unwrap()
+            .brain
+            .next_search = 0;
+        game.villager_goal(slot);
+    }
+    for tick in 1000..1400 {
+        game.world.tick_at(tick);
+        game.villager_goal(owner);
+        game.villager_goal(rival);
+    }
+    rows.push(record(&game, owner, "owner"));
+    rows.push(record(&game, rival, "rival"));
+    assert_eq!(rows[0], "claims owner true true true");
+    assert_eq!(rows[1], "claims rival false false true");
+    let farmer = game.entities.mob(owner).villager().unwrap();
+    assert!(farmer.memories.last_worked_at_poi.is_some());
+    assert_eq!(
+        farmer.offers.as_ref().unwrap()[0].sell.item().name(),
+        "minecraft:bread"
+    );
+
+    move_to(&mut game, owner, [15.5, -60.0, 8.5]);
+    game.save_and_flush();
+    game.shutdown_entities();
+    game.world.shutdown();
+
+    let mut game = open_game(&dir.0);
+    load(&mut game, east);
+    let rival = game.entities.mob_slots().next().unwrap();
+    assert!(game.world.loaded(CHUNK).is_none());
+    for pos in [site, home, bell] {
+        assert_eq!(game.world.claims.count(pos), 1);
+    }
+    // Keep the owner absent for two whole days. No ticket times out.
+    for elapsed in 1..=48_000 {
+        game.world.tick_at(1400 + elapsed);
+        game.world.set_day_time(3400 + elapsed);
+        game.villager_goal(rival);
+        if elapsed == 200 || elapsed % 12000 == 0 {
+            rows.push(record(&game, rival, &format!("unloaded_{elapsed}")));
+        }
+    }
+    assert_eq!(
+        rows.last().unwrap(),
+        "claims unloaded_48000 false false true"
+    );
+    game.world.set_block(site, block::AIR);
+    game.world.set_block(site, block::COMPOSTER);
+    for tick in 49_401..=49_800 {
+        game.world.tick_at(tick);
+        game.villager_goal(rival);
+    }
+    rows.push(record(&game, rival, "replaced"));
+    assert_eq!(rows.last().unwrap(), "claims replaced true false true");
+    let buyer = game.entities.mob(rival).villager().unwrap();
+    assert_eq!(
+        buyer.offers.as_ref().unwrap()[0].buy.item().name(),
+        "minecraft:potato"
+    );
+    if let Some(dir) = std::env::var_os("GLOWBERRY_VILLAGE_TRACE") {
+        let trace = std::fs::read_to_string(std::path::Path::new(&dir).join("mobs.txt")).unwrap();
+        for row in rows {
+            assert!(trace.lines().any(|line| line.starts_with(&row)), "{row}");
+        }
+    }
+    load(&mut game, CHUNK);
+    let owner = game
+        .entities
+        .mob_slots()
+        .find(|&slot| slot != rival)
+        .unwrap();
+    assert_eq!(game.world.claims.count(home), 0);
+    move_to(&mut game, owner, [16.5, -60.0, 10.5]);
+    for tick in 49_801..=73_800 {
+        game.world.tick_at(tick);
+        game.world.set_day_time(tick - 49_801);
+        game.villager_goal(owner);
+        if tick == 64_000 {
+            assert_eq!(
+                game.entities.mob(owner).villager().unwrap().sleeping,
+                Some(home)
+            );
+        }
+    }
+    game.world.set_day_time(25_000);
+    game.villager_goal(owner);
+    let v = game.entities.mob(owner).villager().unwrap();
+    assert_eq!(v.memories.job_site, None);
+    assert_eq!(v.memories.meeting_point, Some(place(bell)));
+    assert!(v.memories.last_woken.is_some());
+    assert_eq!(game.world.block(home).get(OCCUPIED), Some(false));
+}
+
+#[test]
+fn farmer_bakes_composts_and_replants_after_the_harvest() {
+    use glowberry_data::property::{AGE, LEVEL};
+    let (_dir, mut game) = village();
+    let slot = farmer_with_sold_out_offer(&mut game);
+    let crop = BlockPos::new(6, -60, 7);
+    game.world
+        .set_block(BlockPos::new(6, -61, 7), block::FARMLAND);
+    game.world
+        .set_block(crop, block::WHEAT.with(AGE, 7).unwrap());
+    let inventory = &mut game
+        .entities
+        .mob_mut(slot)
+        .villager_mut()
+        .unwrap()
+        .inventory;
+    for (item, count) in [("wheat_seeds", 11), ("wheat", 15)] {
+        inventory.add(ItemStack::new(
+            ItemId::from_name(item).unwrap(),
+            count,
+            None,
+        ));
+    }
+    game.world.set_day_time(3000);
+    game.world.tick_at(1000);
+    game.villager_goal(slot);
+    assert_eq!(game.world.block(crop), block::AIR);
+    for tick in 1001..1050 {
+        game.world.tick_at(tick);
+        game.villager_goal(slot);
+    }
+    assert_eq!(game.world.block(crop), block::WHEAT);
+    let inventory = &mut game
+        .entities
+        .mob_mut(slot)
+        .villager_mut()
+        .unwrap()
+        .inventory;
+    assert_eq!(inventory.food_points(), 12);
+    assert_eq!(inventory.slots_mut()[1].count(), 6);
+    // Ten seeds after planting, so the farmer leaves all ten alone.
+    assert_eq!(inventory.slots_mut()[0].count(), 10);
+    assert_eq!(game.world.block(JOB_SITE).get(LEVEL), Some(0));
+    inventory.add(ItemStack::new(
+        ItemId::from_name("wheat_seeds").unwrap(),
+        1,
+        None,
+    ));
+    game.work_composter(slot, JOB_SITE);
+    assert_eq!(game.world.block(JOB_SITE).get(LEVEL), Some(1));
+    let inventory = &mut game
+        .entities
+        .mob_mut(slot)
+        .villager_mut()
+        .unwrap()
+        .inventory;
+    assert_eq!(inventory.slots_mut()[0].count(), 10);
+    assert_eq!(inventory.food_points(), 20);
+}
+
+#[test]
+fn meeting_passes_on_gossip_and_visible_danger_interrupts_it() {
+    use crate::entity::mob::villager::GossipKind;
+    let (_dir, mut game) = village();
+    let a = summon(&mut game, FIRST, 0);
+    let b = summon(&mut game, SECOND, 0);
+    let v = game.entities.mob_mut(a).villager_mut().unwrap();
+    v.add_gossip(7, GossipKind::MinorNegative, 60);
+    v.add_gossip(8, GossipKind::MajorPositive, 20);
+    game.world.tick_at(3000);
+    game.world.set_day_time(9500);
+    game.villager_goal(a);
+    let v = game.entities.mob(b).villager().unwrap();
+    assert_eq!(v.reputation(7), -40);
+    assert_eq!(v.reputation(8), 0);
+    let zombie = game.next_entity_id;
+    game.summon("minecraft:zombie", [14.5, -60.0, 6.5], Compound::new())
+        .unwrap();
+    let zombie = game.entities.by_id(zombie).unwrap();
+    assert!(game.villager_goal(a).unwrap().feet[0] < FIRST[0]);
+    game.world
+        .set_block(BlockPos::new(10, -59, 6), block::STONE);
+    assert_eq!(game.villager_goal(a).unwrap().feet, SECOND);
+    game.world.set_block(BlockPos::new(10, -59, 6), block::AIR);
+    move_to(&mut game, zombie, [15.5, -60.0, 6.5]);
+    assert_eq!(game.villager_goal(a).unwrap().feet, SECOND);
+}
+
+#[test]
+fn a_discounted_trade_levels_the_farmer_and_rewards_the_customer() {
+    use crate::entity::mob::villager::GossipKind;
+    let (_dir, mut game) = village();
+    let slot = summon(&mut game, FIRST, 0);
+    let _packets = join_probe(&mut game, SECOND);
+    let hero = EffectId::named("minecraft:hero_of_the_village").unwrap();
+    game.add_effect(Living::Player(0), Effect::new(hero, 200, 0, true));
+    let v = game.entities.mob_mut(slot).villager_mut().unwrap();
+    v.set_profession("minecraft:farmer");
+    v.add_gossip(
+        game.players[0].uuid.as_u128(),
+        GossipKind::MinorNegative,
+        60,
+    );
+    v.xp = 8;
+    assert!(game.use_villager(0, slot, true));
+    let v = game.entities.mob(slot).villager().unwrap();
+    let offer = &v.offers.as_ref().unwrap()[1];
+    assert_eq!((offer.buy.count(), offer.cost_a()), (15, 14));
+    game.settle_trade(0, slot, 1);
+    let v = game.entities.mob(slot).villager().unwrap();
+    let offers = v.offers.as_ref().unwrap();
+    assert_eq!((v.xp, v.level, offers.len(), offers[1].uses), (10, 2, 4, 1));
+    let reward: i32 = game
+        .entities
+        .orb_slots()
+        .map(|slot| {
+            let orb = game.entities.orb(slot);
+            orb.points * orb.count
+        })
+        .sum();
+    assert!((8..=11).contains(&reward));
+    if let Some(dir) = std::env::var_os("GLOWBERRY_TRADE_PROGRESS") {
+        let dir = std::path::Path::new(&dir);
+        let trace = std::fs::read_to_string(dir.join("mobs.txt")).unwrap();
+        assert!(trace.contains("price 15 14\nprogress 0 10 2 4 1 14"));
+        let expected = glowberry_nbt::read_disk_compound(
+            std::fs::File::open(dir.join("progress.nbt")).unwrap(),
+            glowberry_nbt::Limits::network(),
+        )
+        .unwrap();
+        let saved = game.entities.snapshot(slot).unwrap().into_nbt().unwrap();
+        assert_eq!(saved.compound("Offers"), Some(&expected));
+    }
+}
+
+#[test]
+fn compost_levels_follow_the_vanilla_distribution() {
+    use glowberry_data::property::LEVEL;
+    let Some(path) = std::env::var_os("GLOWBERRY_VILLAGE_WORK") else {
+        return;
+    };
+    let mut vanilla = [0_i32; 8];
+    for line in std::fs::read_to_string(path).unwrap().lines() {
+        if let Some(data) = line.strip_prefix("compost ") {
+            let (level, count) = data.split_once(' ').unwrap();
+            vanilla[level.parse::<usize>().unwrap()] = count.parse().unwrap();
+        }
+    }
+    assert_eq!(vanilla.iter().sum::<i32>(), 256);
+    let (_dir, mut game) = village();
+    let farmer = farmer_with_sold_out_offer(&mut game);
+    game.world.rng = Rng::seeded(42);
+    let seeds = ItemId::from_name("wheat_seeds").unwrap();
+    let mut observed = [0_i32; 8];
+    for _ in 0..1024 {
+        game.world.set_block(JOB_SITE, block::COMPOSTER);
+        let v = game.entities.mob_mut(farmer).villager_mut().unwrap();
+        v.inventory = Default::default();
+        v.inventory.add(ItemStack::new(seeds, 30, None));
+        game.work_composter(farmer, JOB_SITE);
+        observed[usize::from(game.world.block(JOB_SITE).get(LEVEL).unwrap())] += 1;
+    }
+    // Compare cumulative frequencies. The two samples use independent
+    // random streams, so allow a 15 percentage point gap at each level.
+    let mut difference = 0;
+    for level in 0..8 {
+        difference += observed[level] - 4 * vanilla[level];
+        assert!(difference.abs() <= 154, "{observed:?} vs {vanilla:?}");
+    }
+}

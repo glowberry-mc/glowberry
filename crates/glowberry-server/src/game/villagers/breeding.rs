@@ -26,7 +26,7 @@ fn distance_squared(a: [f64; 3], b: [f64; 3]) -> f64 {
     (0..3).map(|axis| (a[axis] - b[axis]).powi(2)).sum()
 }
 
-fn eye(mob: &Mob) -> [f64; 3] {
+pub(super) fn eye(mob: &Mob) -> [f64; 3] {
     let [x, y, z] = mob.pos;
     [x, y + mob.dimensions()[2], z]
 }
@@ -280,6 +280,15 @@ impl Game {
         if distance > TALK_RANGE_SQUARED {
             return Some(walk);
         }
+        let now = self.world.game_time();
+        let speaker = mob.villager()?;
+        let exchange = (speaker.brain.next_gossip <= now && recipient.brain.next_gossip <= now)
+            .then(|| {
+                (
+                    speaker.rumours(&mut self.rng),
+                    recipient.rumours(&mut self.rng),
+                )
+            });
         let target_food = recipient.inventory.food_points();
         let recipient = recipient.profession_rules();
         let target_pos = target.pos;
@@ -293,6 +302,13 @@ impl Game {
         let villager = mob.villager_mut()?;
         let profession = villager.profession_rules();
         let stacks = villager.inventory.share(target_food, profession, recipient);
+        if let Some((outgoing, incoming)) = exchange {
+            villager.hear(&incoming, now);
+            self.entities
+                .mob_mut(other)
+                .villager_mut()?
+                .hear(&outgoing, now);
+        }
         for stack in stacks {
             self.spawn_item(
                 [x, y - 0.3, z],

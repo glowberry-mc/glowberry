@@ -20,6 +20,7 @@ use crate::{
 
 mod brain;
 mod breeding;
+mod farming;
 #[cfg(test)]
 mod tests;
 
@@ -56,8 +57,10 @@ impl Game {
             level => Some((level - 1) as u8),
         };
         let mob = self.entities.mob_mut(slot);
+        let origin = crate::entity::mob::block_at(mob.pos);
         let villager = mob.villager_mut().expect("villager data");
-        if villager.offers(&mut self.rng).is_empty() {
+        villager.ensure_offers(&mut self.world, origin);
+        if villager.offers.as_ref().is_none_or(Vec::is_empty) {
             if main_hand {
                 self.refuse_trade(slot);
             }
@@ -229,7 +232,7 @@ impl Game {
         let levelled = villager.can_level_up();
         if levelled {
             villager.level += 1;
-            villager.add_level_offers(&mut self.rng);
+            villager.add_level_offers(&mut self.world, crate::entity::mob::block_at(pos));
             orb += 5;
         }
         mob.sync.dirty = true;

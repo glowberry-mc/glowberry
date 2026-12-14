@@ -154,12 +154,14 @@ public final class MobProbe {
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
             boolean live = List.of("bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "winter-data",
-                "winter-review", "villager-restock").contains(args[0]);
+                "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
             boolean fixture = live || netherMobs || List.of("rules", "ghast", "strider").contains(args[0]);
             boolean real = fixture || args[0].equals("normal") || args[0].equals("survey");
-            var server = real ? probeServer(storage, packs, fixture ? 42 : Long.parseLong(args[1]), fixture)
+            mapsEnabled = args[0].equals("trade-maps") || args[0].equals("trade-normal");
+            rebalance = args[0].equals("trade-rebalance");
+            var server = real ? probeServer(storage, packs, fixture ? 42 : Long.parseLong(args[1]), fixture && !args[0].equals("trade-normal"))
                 : GameTestServer.create(Thread.currentThread(), storage, packs, Optional.empty(), false, 1);
             var initialise = real ? MinecraftServer.class.getDeclaredMethod("createLevels")
                 : GameTestServer.class.getDeclaredMethod("initServer");
@@ -196,6 +198,10 @@ public final class MobProbe {
                     case "frostbite" -> frostbite(server.overworld());
                     case "winter-data" -> winterData(server.overworld());
                     case "winter-review" -> winterReview(server.overworld());
+                    case "village-work" -> villageWork(server.overworld());
+                    case "trade-progress" -> tradeProgress(server.overworld());
+                    case "village" -> village(server.overworld());
+                    case "trades", "trade-rebalance", "trade-maps", "trade-normal" -> trades(server.overworld(), mapsEnabled);
                     case "villager-restock" -> villagerRestock(server.overworld());
                     default -> throw new IllegalArgumentException(args[0]);
                 }
@@ -208,8 +214,14 @@ public final class MobProbe {
         System.exit(0);
     }
 
+    static boolean mapsEnabled, rebalance;
+
     static GameTestServer probeServer(LevelStorageSource.LevelStorageAccess storage, PackRepository packs, long seed, boolean flat) throws Exception {
-        var packConfig = new WorldLoader.PackConfig(packs, WorldDataConfiguration.DEFAULT, false, true);
+        var configData = WorldDataConfiguration.DEFAULT;
+        if (rebalance) configData = new WorldDataConfiguration(
+            new net.minecraft.world.level.DataPackConfig(List.of("vanilla", "trade_rebalance"), List.of()),
+            configData.enabledFeatures());
+        var packConfig = new WorldLoader.PackConfig(packs, configData, false, true);
         var config = new WorldLoader.InitConfig(packConfig, Commands.CommandSelection.DEDICATED, PermissionSet.ALL_PERMISSIONS);
         var stem = Util.blockUntilDone(executor -> WorldLoader.load(config, context -> {
             var dimensions = flat
@@ -232,7 +244,7 @@ public final class MobProbe {
             var data = new PrimaryLevelData(settings, baked.specialWorldProperty(), com.mojang.serialization.Lifecycle.stable());
             // Skip spawn preparation so every requested chunk is still a protochunk.
             data.setInitialized(true);
-            var options = new WorldOptions(seed, false, false);
+            var options = new WorldOptions(seed, mapsEnabled, false);
             var generation = new WorldGenSettings(options, dimensions);
             return new WorldLoader.DataLoadOutput<>(new WorldDataAndGenSettings(data, generation), baked.dimensionsRegistryAccess());
         }, WorldStem::new, Util.backgroundExecutor(), executor)).get();
@@ -1168,6 +1180,232 @@ public final class MobProbe {
         throw new IllegalStateException("No hive retry after losing it at tick " + forgot);
     }
 
+    static Villager villager(ServerLevel world, String job, int level, CompoundTag nbt) {
+        var data = new CompoundTag();
+        data.putString("type", mapsEnabled ? "minecraft:desert" : "minecraft:plains");
+        data.putString("profession", "minecraft:" + job);
+        data.putInt("level", level);
+        nbt.put("VillagerData", data);
+        var mob = EntityTypes.VILLAGER.create(world, EntitySpawnReason.COMMAND);
+        mob.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), nbt));
+        mob.setPos(8.5, -60, 8.5);
+        return mob;
+    }
+
+    static void trades(ServerLevel world, boolean maps) throws Exception {
+        world.getChunk(0, 0);
+        for (var job : List.of("armorer", "butcher", "cartographer", "cleric", "farmer", "fisherman",
+                               "fletcher", "leatherworker", "librarian", "mason", "shepherd", "toolsmith", "weaponsmith")) {
+            if (maps && !job.equals("cartographer")) continue;
+            for (int level = 1; level <= 5; level++) {
+                var name = Identifier.parse("trade_set/" + job + "/level_" + level);
+                for (int draw = 0; draw < (maps ? 2 : 8); draw++) {
+                    var trader = villager(world, job, level, new CompoundTag());
+                    var offers = trader.getOffers();
+                    var saved = saveMob(world, trader).getCompoundOrEmpty("Offers").getListOrEmpty("Recipes");
+                    dump.printf("offers %s %d %d %d%n", job, level, draw, offers.size());
+                    for (var offer : saved) dump.println(offer);
+                    NbtIo.write(saveMob(world, trader).getCompoundOrEmpty("Offers"),
+                        Path.of(job + "-" + level + "-" + draw + ".nbt"));
+                    dump.flush();
+                }
+                dump.printf("next %s %d%n", name, world.getServer().getRandomSequence(name).nextLong());
+            }
+        }
+        world.getServer().saveAllChunks(false, true, false);
+    }
+
+    static void villageWork(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        var time = server.getWorldData().overworldData();
+        world.getGameRules().set(GameRules.ADVANCE_TIME, false, server);
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        world.getGameRules().set(GameRules.MOB_GRIEFING, true, server);
+        restockClock(world, "work", 1000, 3000);
+        world.getChunk(0, 0);
+        var manager = ServerLevel.class.getDeclaredField("entityManager");
+        manager.setAccessible(true);
+        var sections = (PersistentEntitySectionManager<?>) manager.get(world);
+        sections.updateChunkStatus(new ChunkPos(0, 0), Visibility.TRACKED);
+        var job = new BlockPos(9, -60, 8);
+        var crop = new BlockPos(8, -60, 9);
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        for (int seeds : new int[]{10, 11, 30, 64}) {
+            world.setBlockAndUpdate(job, Blocks.COMPOSTER.defaultBlockState());
+            world.setBlockAndUpdate(crop.below(), Blocks.FARMLAND.defaultBlockState());
+            server.getCommands().performPrefixedCommand(source, "setblock 8 -60 9 wheat[age=7]");
+            var farmer = restockTrader(world, 4, 0, 1000, job);
+            var saved = saveMob(world, farmer);
+            var inventory = new ListTag();
+            for (var stack : List.of(new ItemStack(Items.WHEAT_SEEDS, seeds), new ItemStack(Items.WHEAT, 15))) {
+                inventory.add(ItemStack.CODEC.encodeStart(world.registryAccess().createSerializationContext(
+                    net.minecraft.nbt.NbtOps.INSTANCE), stack).getOrThrow());
+            }
+            saved.put("Inventory", inventory);
+            farmer.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), saved));
+            placeMob(world, farmer, 8.5, -60, 8.5);
+            String last = "";
+            for (int tick = 1000; tick < 3000; tick++) {
+                time.setGameTime(tick);
+                farmer.setPos(8.5, -60, 9.2);
+                farmer.setDeltaMovement(Vec3.ZERO);
+                farmer.setOnGround(true);
+                world.tickNonPassenger(farmer);
+                var now = saveMob(world, farmer);
+                String line = world.getBlockState(crop) + " " + world.getBlockState(job) + " "
+                    + now.getListOrEmpty("Inventory") + " " + now.getIntOr("RestocksToday", 0);
+                if (!line.equals(last)) dump.printf("farm %d %d %s%n", seeds, tick, line);
+                last = line;
+            }
+            farmer.discard();
+        }
+        // Compare the distribution of one visit. Give each farmer 20
+        // spare seeds, with nothing to plant or pick up in the pen.
+        world.setBlockAndUpdate(crop.below(), Blocks.DIRT.defaultBlockState());
+        world.setBlockAndUpdate(crop, Blocks.AIR.defaultBlockState());
+        var visits = new int[8];
+        for (int sample = 0; sample < 256; sample++) {
+            world.setBlockAndUpdate(job, Blocks.COMPOSTER.defaultBlockState());
+            var farmer = restockTrader(world, 4, 0, 1000, job);
+            var saved = saveMob(world, farmer);
+            var inventory = new ListTag();
+            var seeds = new ItemStack(Items.WHEAT_SEEDS, 30);
+            inventory.add(ItemStack.CODEC.encodeStart(world.registryAccess().createSerializationContext(
+                net.minecraft.nbt.NbtOps.INSTANCE), seeds).getOrThrow());
+            saved.put("Inventory", inventory);
+            farmer.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), saved));
+            placeMob(world, farmer, 8.5, -60, 8.5);
+            for (int tick = 1000; tick < 1100; tick++) {
+                time.setGameTime(tick);
+                farmer.setPos(8.5, -60, 8.5);
+                farmer.setDeltaMovement(Vec3.ZERO);
+                farmer.setOnGround(true);
+                world.tickNonPassenger(farmer);
+                if (farmer.getOffers().getFirst().getUses() == 0) break;
+            }
+            visits[world.getBlockState(job).getValue(net.minecraft.world.level.block.ComposterBlock.LEVEL)]++;
+            farmer.discard();
+        }
+        for (int i = 0; i < visits.length; i++) dump.printf("compost %d %d%n", i, visits[i]);
+        world.setBlockAndUpdate(job, Blocks.AIR.defaultBlockState());
+        var nbt = new CompoundTag();
+        var gossip = new CompoundTag();
+        gossip.putString("Type", "minor_negative");
+        gossip.putInt("Value", 60);
+        gossip.putIntArray("Target", new int[]{1,2,3,4});
+        var list = new ListTag();
+        list.add(gossip);
+        nbt.put("Gossips", list);
+        var a = placeMob(world, villager(world, "none", 1, nbt), 8.5, -60, 8.5);
+        var b = placeMob(world, villager(world, "none", 1, new CompoundTag()), 9.5, -60, 8.5);
+        restockClock(world, "meet", 3000, 9500);
+        for (int tick = 3000; tick < 5000; tick++) {
+            time.setGameTime(tick);
+            for (var v : List.of(a,b)) {
+                v.setPos(v == a ? 8.5 : 9.5, -60, 8.5);
+                v.setOnGround(true);
+                world.tickNonPassenger(v);
+            }
+            var news = saveMob(world, b).getListOrEmpty("Gossips");
+            if (!news.isEmpty()) {
+                dump.printf("gossip %d %s%n", tick, news);
+                break;
+            }
+        }
+        a.discard();
+        b.discard();
+        var zombie = placeMob(world, EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND), 12.5, -60, 8.5);
+        zombie.setNoAi(true);
+        for (int distance : new int[]{4, 8, 9}) {
+            zombie.setPos(6.5 + distance, -60, 8.5);
+            var v = placeMob(world, villager(world, "none", 1, new CompoundTag()), 6.5, -60, 8.5);
+            for (int i = 0; i < 100; i++) {
+                time.setGameTime(5000 + i);
+                v.setOnGround(true);
+                world.tickNonPassenger(v);
+                if (i % 10 == 9) dump.printf("danger %d %d %s%n", distance, i+1, vector(v.position()));
+            }
+            v.discard();
+        }
+    }
+
+    static void village(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        var time = server.getWorldData().overworldData();
+        world.getGameRules().set(GameRules.ADVANCE_TIME, false, server);
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        restockClock(world, "village", 1000, 3000);
+        var manager = ServerLevel.class.getDeclaredField("entityManager");
+        manager.setAccessible(true);
+        var sections = (PersistentEntitySectionManager<?>) manager.get(world);
+        var job = new BlockPos(17, -60, 8);
+        var bed = job.south(2);
+        var bell = job.north(2);
+        world.getChunk(0, 0);
+        world.getChunk(1, 0);
+        world.setBlockAndUpdate(job, Blocks.COMPOSTER.defaultBlockState());
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        server.getCommands().performPrefixedCommand(source, "setblock 17 -60 11 red_bed[facing=north,part=foot]");
+        server.getCommands().performPrefixedCommand(source, "setblock 17 -60 10 red_bed[facing=north,part=head]");
+        world.setBlockAndUpdate(bell, Blocks.BELL.defaultBlockState());
+        var a = placeMob(world, villager(world, "none", 1, new CompoundTag()), 16.5, -60, 8.5);
+        var b = placeMob(world, villager(world, "none", 1, new CompoundTag()), 18.5, -60, 8.5);
+        sections.updateChunkStatus(a.chunkPosition(), Visibility.TRACKED);
+        for (int i = 0; i < 400; i++) {
+            time.setGameTime(1000 + i);
+            for (var v : i < 100 ? List.of(a) : List.of(a, b)) {
+                v.setPos(v == a ? 16.5 : 18.5, -60, 8.5);
+                v.setDeltaMovement(Vec3.ZERO);
+                v.setOnGround(true);
+                world.tickNonPassenger(v);
+            }
+        }
+        var owner = memories(world, a).contains("minecraft:job_site") ? a : b;
+        var rival = owner == a ? b : a;
+        claimRow(world, "owner", owner, job, bed, bell);
+        if (!memories(world, owner).contains("minecraft:job_site")) throw new IllegalStateException("No job");
+        claimRow(world, "rival", rival, job, bed, bell);
+        rival.discard();
+        var other = placeMob(world, villager(world, "none", 1, new CompoundTag()), 18.5, -60, 8.5);
+        owner.setPos(15.5, -60, 8.5);
+        sections.updateChunkStatus(owner.chunkPosition(), Visibility.TRACKED);
+        sections.updateChunkStatus(owner.chunkPosition(), Visibility.HIDDEN);
+        sections.saveAll();
+        if (!owner.isRemoved()) throw new IllegalStateException("Owner still active");
+        server.saveAllChunks(false, true, false);
+        for (int i = 1; i <= 48000; i++) {
+            time.setGameTime(1400 + i);
+            other.setPos(18.5, -60, 8.5);
+            other.setDeltaMovement(Vec3.ZERO);
+            other.setOnGround(true);
+            world.tickNonPassenger(other);
+            if (i == 1 || i == 200 || i % 12000 == 0) claimRow(world, "unloaded_" + i, other, job, bed, bell);
+        }
+        world.setBlockAndUpdate(job, Blocks.AIR.defaultBlockState());
+        world.setBlockAndUpdate(job, Blocks.COMPOSTER.defaultBlockState());
+        for (int i = 1; i <= 400; i++) {
+            time.setGameTime(49400 + i);
+            other.setPos(18.5, -60, 8.5);
+            other.setOnGround(true);
+            world.tickNonPassenger(other);
+        }
+        claimRow(world, "replaced", other, job, bed, bell);
+    }
+
+    static CompoundTag memories(ServerLevel world, Villager v) {
+        return saveMob(world, v).getCompoundOrEmpty("Brain").getCompoundOrEmpty("memories");
+    }
+
+    static void claimRow(ServerLevel world, String stage, Villager v, BlockPos... sites) {
+        var mem = memories(world, v);
+        dump.printf("claims %s %b %b %b", stage, mem.contains("minecraft:job_site"),
+            mem.contains("minecraft:home"), mem.contains("minecraft:meeting_point"));
+        for (var site : sites) dump.printf(" %d", world.getPoiManager().getCountInRange(type -> true, site, 0, net.minecraft.world.entity.ai.village.poi.PoiManager.Occupancy.HAS_SPACE));
+        dump.println();
+        dump.println(mem);
+        dump.flush();
+    }
+
     static void villagerRestock(ServerLevel world) {
         var server = world.getServer();
         var time = server.getWorldData().overworldData();
@@ -1255,6 +1493,45 @@ public final class MobProbe {
         }
         restockOpenMenu(world, feet, near, "open_refill", 1000, 1000, true);
         restockOpenMenu(world, feet, near, "open_missed", 13_000, 0, false);
+    }
+
+    static void tradeProgress(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        world.getChunk(0, 0);
+        var profile = new GameProfile(new UUID(1, 2), "TradeProbe");
+        var player = new ServerPlayer(server, world, profile, ClientInformation.createDefault());
+        player.connection = new ServerGamePacketListenerImpl(server, new Connection(PacketFlow.SERVERBOUND),
+            player, CommonListenerCookie.createInitial(profile, false)) {
+            @Override public void send(net.minecraft.network.protocol.Packet<?> packet) {}
+        };
+        player.setPos(8.5, -60, 9.5);
+        player.addEffect(new MobEffectInstance(MobEffects.HERO_OF_THE_VILLAGE, 200));
+        var nbt = new CompoundTag();
+        var gossip = new CompoundTag();
+        gossip.putString("Type", "minor_negative");
+        gossip.putInt("Value", 60);
+        gossip.putIntArray("Target", new int[]{0,1,0,2});
+        var list = new ListTag();
+        list.add(gossip);
+        nbt.put("Gossips", list);
+        nbt.putInt("Xp", 8);
+        var trader = villager(world, "farmer", 1, nbt);
+        trader.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+        var offer = trader.getOffers().stream().filter(o -> o.getXp() == 2).findFirst().orElseThrow();
+        dump.printf("price %d %d%n", offer.getBaseCostA().getCount(), offer.getCostA().getCount());
+        trader.notifyTrade(offer);
+        for (int i = 0; i <= 55; i++) {
+            if (i == 10) player.closeContainer();
+            trader.setPos(8.5, -60, 8.5);
+            trader.setDeltaMovement(Vec3.ZERO);
+            trader.setOnGround(true);
+            if (i > 0) trader.tick();
+            var saved = saveMob(world, trader);
+            dump.printf("progress %d %d %d %d %d %d%n", i, trader.getVillagerXp(),
+                saved.getCompoundOrEmpty("VillagerData").getIntOr("level", 1), trader.getOffers().size(),
+                offer.getUses(), offer.getCostA().getCount());
+            if (i == 55) NbtIo.write(saved.getCompoundOrEmpty("Offers"), Path.of("progress.nbt"));
+        }
     }
 
     static void restockOpenMenu(ServerLevel world, BlockPos feet, BlockPos site,

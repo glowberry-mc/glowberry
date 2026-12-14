@@ -49,6 +49,7 @@
 //! diffing.
 //! With `--spawning` it checks natural zombies at night and their absence on peaceful.
 //! With `--villager` it trades with a farmer and checks a baby villager refuses.
+//! With `--village` and `--village-restart` it checks claims and a cartographer map.
 //! With `--villager-breed` it feeds villagers and checks they need a bed to breed.
 //! With `--fortress` it fights a blaze, a wither skeleton and a magma cube, and
 //! checks a monster spawner.
@@ -198,7 +199,9 @@ async fn main() -> AppExit {
             "--slime" => state.slime = true,
             "--spider" => state.spider = true,
             "--enderman" => state.enderman = true,
-            "--villager" => state.villager = true,
+            "--villager" => state.villager = Some(villager::Visit::Trade),
+            "--village" => state.villager = Some(villager::Visit::Claim),
+            "--village-restart" => state.villager = Some(villager::Visit::Return),
             "--villager-breed" => state.villager_breed = true,
             "--stay" => state.stay = true,
             "--cmd" => {
@@ -269,7 +272,7 @@ pub struct State {
     slime: bool,
     spider: bool,
     enderman: bool,
-    villager: bool,
+    villager: Option<villager::Visit>,
     villager_wire: villager::Wire,
     villager_breed: bool,
     villager_breed_wire: villager_breed::Wire,
@@ -369,8 +372,8 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     if state.sleep {
         return sleep::handle(bot, event).await;
     }
-    if state.villager {
-        return villager::handle(bot, event, state.villager_wire).await;
+    if let Some(visit) = state.villager {
+        return villager::handle(bot, event, state.villager_wire, visit).await;
     }
     if state.villager_breed {
         return villager_breed::handle(bot, event, state.villager_breed_wire).await;

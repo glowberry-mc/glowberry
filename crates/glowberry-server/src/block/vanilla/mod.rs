@@ -10,7 +10,7 @@ mod attachments;
 mod cauldron;
 pub(crate) mod hive;
 pub use cauldron::{CAULDRON, CauldronExchange};
-mod composter;
+pub(crate) mod composter;
 mod connecting;
 mod coral;
 mod dripstone;

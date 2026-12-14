@@ -480,6 +480,21 @@ impl Overworld {
         self.peaceful.store(peaceful, atomic::Ordering::Relaxed);
     }
 
+    pub(super) fn exploration_target(
+        &self,
+        from: ChunkPos,
+        target: glowberry_data::villagers::MapTarget,
+        mut available: impl FnMut(&str, ChunkPos) -> bool,
+    ) -> Option<(&'static str, ChunkPos)> {
+        let (id, (x, z)) = self.structures.as_ref()?.exploration_target(
+            &Estimated::new(&self.generator),
+            (from.x, from.z),
+            target,
+            |id, (x, z)| available(id, ChunkPos { x, z }),
+        )?;
+        Some((id, ChunkPos { x, z }))
+    }
+
     pub fn nearest_stronghold(&self, from: BlockPos) -> Option<BlockPos> {
         let [x, z] = self
             .structures

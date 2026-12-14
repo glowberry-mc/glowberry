@@ -2,11 +2,8 @@
 //! as its schedule says, working, sleeping, opening doors on its way and
 //! running from zombies.
 //!
-//! Glowberry keeps no points of interest. A villager looks for a block by
-//! reading only the loaded sections around it whose palette holds one, and
-//! a block is taken while a loaded villager remembers it, so the world
-//! keeps nothing extra for them. A villager in an unloaded chunk holds no
-//! claim, where vanilla's store would keep it.
+//! Search loaded palettes, accounting for the reservations that still
+//! belong to villagers in other, unloaded chunks.
 
 use glowberry_data::{
     Aabb, BlockState,
@@ -163,6 +160,11 @@ impl Game {
                 }),
             });
         }
+        if mob.panicking() {
+            self.end_courtship(slot);
+            self.wake_villager(slot, now);
+            return None;
+        }
         if let Some(bed) = villager.sleeping {
             let state = self.world.block(bed);
             if activity == Activity::Rest
@@ -192,13 +194,15 @@ impl Game {
         let here_place =
             |place: Option<Place>| place.filter(|p| p.dimension == here).map(|p| p.pos);
         if let Some(site) = here_place(villager.memories.potential_job_site) {
-            if now - villager.brain.chose_job_site > JOB_SITE_PATIENCE {
+            if now.saturating_sub(villager.brain.chose_job_site) > JOB_SITE_PATIENCE {
                 self.entities
                     .mob_mut(slot)
                     .villager_mut()?
                     .memories
                     .potential_job_site = None;
-            } else if closer_than(site, pos, 2.0) {
+            } else if self.world.loaded(ChunkPos::of_block(site)).is_some()
+                && closer_than(site, pos, 2.0)
+            {
                 self.take_job_site(slot, site);
             } else {
                 return Some(visit(site, WALK, 1.0));
@@ -209,6 +213,11 @@ impl Game {
         match activity {
             Activity::Work => {
                 if let Some(site) = here_place(villager.memories.job_site) {
+                    if villager.profession_name() == "minecraft:farmer"
+                        && self.tend_crops(slot, now)
+                    {
+                        return Some(hold);
+                    }
                     if closer_than(site, pos, WORK_REACH) {
                         self.work_at(slot, now);
                         return Some(hold);
@@ -267,6 +276,11 @@ impl Game {
             if mob.health > 0.0
                 && distance <= range * range
                 && nearest.is_none_or(|(best, _)| distance < best)
+                && !crate::game::ray::Ray::between(
+                    super::breeding::eye(self.entities.mob(slot)),
+                    super::breeding::eye(mob),
+                )
+                .hits_collision(&self.world)
             {
                 nearest = Some((distance, mob.pos));
             }
@@ -274,8 +288,7 @@ impl Game {
         nearest.map(|(_, pos)| pos)
     }
 
-    /// Looks for a bed, a bell and, for one without a profession, a job
-    /// site, then waits a second or two before looking again.
+    /// Experienced workers can only take another site of the same trade.
     fn villager_search(&mut self, slot: Slot, here: u8, now: i64) {
         let delay = 20 + i64::from(self.rng.below(20));
         let mob = self.entities.mob(slot);
@@ -286,8 +299,9 @@ impl Game {
         };
         let needs_home = villager.memories.home.is_none();
         let needs_bell = villager.memories.meeting_point.is_none();
+        let profession = villager.profession_name();
         let needs_job = adult
-            && villager.profession_name() == "minecraft:none"
+            && profession != "minecraft:nitwit"
             && villager.memories.job_site.is_none()
             && villager.memories.potential_job_site.is_none();
         let home = needs_home
@@ -297,7 +311,13 @@ impl Game {
             .then(|| self.find_place(slot, origin, Kind::Bell))
             .flatten();
         let job = needs_job
-            .then(|| self.find_place(slot, origin, Kind::JobSite(None)))
+            .then(|| {
+                self.find_place(
+                    slot,
+                    origin,
+                    Kind::JobSite((profession != "minecraft:none").then_some(profession)),
+                )
+            })
             .flatten();
         let mob = self.entities.mob_mut(slot);
         let id = mob.id;
@@ -333,13 +353,30 @@ impl Game {
         }
     }
 
-    /// The nearest block of a kind within reach that no other loaded
-    /// villager has claimed. Bells are shared.
-    fn find_place(&self, slot: Slot, origin: BlockPos, kind: Kind) -> Option<BlockPos> {
-        self.places_near(origin, kind)
-            .into_iter()
-            .map(|(_, pos)| pos)
-            .find(|&pos| kind == Kind::Bell || !self.claimed(Some(slot), pos))
+    /// A block in a sealed room cannot be reserved through its wall.
+    fn find_place(&mut self, slot: Slot, origin: BlockPos, kind: Kind) -> Option<BlockPos> {
+        let mut tried = 0;
+        for (_, pos) in self.places_near(origin, kind) {
+            if self.claimed(Some(slot), pos, kind) {
+                continue;
+            }
+            // A villager beside the site can already use it, even when
+            // the far side of that block is outside the loaded world.
+            let adjacent =
+                origin.y == pos.y && origin.x.abs_diff(pos.x) + origin.z.abs_diff(pos.z) <= 1;
+            if adjacent
+                || self
+                    .pathfinder
+                    .can_reach_place(&self.world, self.entities.mob(slot), pos)
+            {
+                return Some(pos);
+            }
+            tried += 1;
+            if tried == 5 {
+                break;
+            }
+        }
+        None
     }
 
     fn places_near(&self, origin: BlockPos, kind: Kind) -> Vec<(i64, BlockPos)> {
@@ -377,7 +414,7 @@ impl Game {
             .into_iter()
             .map(|(_, pos)| pos)
             .find(|&pos| {
-                !self.claimed(None, pos)
+                !self.claimed(None, pos, Kind::Bed)
                     && self
                         .pathfinder
                         .can_reach_place(&self.world, self.entities.mob(slot), pos)
@@ -385,25 +422,52 @@ impl Game {
             .map(|pos| Place { dimension, pos })
     }
 
-    /// Whether another loaded villager remembers `pos` as its own.
-    fn claimed(&self, except: Option<Slot>, pos: BlockPos) -> bool {
+    fn claimed(&self, except: Option<Slot>, pos: BlockPos, kind: Kind) -> bool {
         let here = dimension_index(self.world.dimension());
-        self.entities.mob_slots().any(|other| {
+        let capacity = if kind == Kind::Bell { 32 } else { 1 };
+        let mut count = self.world.claims.count(pos);
+        if count >= capacity {
+            return true;
+        }
+        for other in self.entities.mob_slots() {
             let mob = self.entities.mob(other);
-            Some(other) != except
-                && mob.health > 0.0
-                && mob.villager().is_some_and(|villager| {
-                    let memories = &villager.memories;
-                    [
-                        memories.home,
-                        memories.job_site,
-                        memories.potential_job_site,
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .any(|place| place.dimension == here && place.pos == pos)
-                })
-        })
+            if Some(other) == except || mob.health <= 0.0 {
+                continue;
+            }
+            let Some(v) = mob.villager() else { continue };
+            let m = &v.memories;
+            if [m.home, m.job_site, m.potential_job_site, m.meeting_point].contains(&Some(Place {
+                dimension: here,
+                pos,
+            })) {
+                count += 1;
+                if count == capacity {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// A site may have been broken and claimed anew during the absence
+    /// of this villager. Do not let its old memory evict the new owner.
+    pub(in crate::game) fn restore_villager_claims(
+        &self,
+        v: &mut crate::entity::mob::villager::Villager,
+    ) {
+        let here = dimension_index(self.world.dimension());
+        let m = &mut v.memories;
+        for (site, kind) in [
+            (&mut m.home, Kind::Bed),
+            (&mut m.meeting_point, Kind::Bell),
+            (&mut m.job_site, Kind::JobSite(None)),
+            (&mut m.potential_job_site, Kind::JobSite(None)),
+        ] {
+            if site.is_some_and(|p| p.dimension == here && self.claimed(None, p.pos, kind)) {
+                *site = None;
+            }
+        }
+        v.brain.chose_job_site = self.world.game_time();
     }
 
     /// Forgets remembered blocks that have gone, and a profession that
@@ -481,6 +545,7 @@ impl Game {
     /// its offers have been used.
     fn work_at(&mut self, slot: Slot, now: i64) {
         let day = self.world.day_time().div_euclid(24_000);
+        let origin = crate::entity::mob::block_at(self.entities.mob(slot).pos);
         let Some(villager) = self.entities.mob(slot).villager() else {
             return;
         };
@@ -495,8 +560,14 @@ impl Game {
         villager.brain.next_work = now + WORK_INTERVAL;
         villager.memories.last_worked_at_poi = Some(now);
         let profession = villager.profession_name();
-        let offers_updated = villager.restock_at_work(now, day, &mut self.rng);
+        let offers_updated =
+            villager.restock_at_work(now, day, |v| v.add_level_offers(&mut self.world, origin));
         let customer = villager.customer;
+        if profession == "minecraft:farmer"
+            && let Some(site) = villager.memories.job_site
+        {
+            self.work_composter(slot, site.pos);
+        }
         if let Some(path) = profession.strip_prefix("minecraft:") {
             self.villager_says(slot, &format!("minecraft:entity.villager.work_{path}"));
         }

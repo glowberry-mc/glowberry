@@ -169,7 +169,9 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
             })
         }
         "custom_name" | "item_name" => Component::Text(tag.clone()),
-        "lock" | "container_loot" => Component::Other(ComponentValue::Nbt(tag.clone())),
+        "lock" | "container_loot" | "map_decorations" => {
+            Component::Other(ComponentValue::Nbt(tag.clone()))
+        }
         "lore" => Component::Lore(tag.as_list()?.into()),
         "enchantments" | "stored_enchantments" => Component::Enchantments(
             tag.as_compound()?

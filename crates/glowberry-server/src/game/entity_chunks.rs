@@ -35,6 +35,7 @@ impl Game {
             match result {
                 Err(()) => state.failed = true,
                 Ok(read) => {
+                    self.world.claims.returned(pos);
                     state.extra = read.extra;
                     state.raw_counts = read.raw_counts;
                     for entry in read.entries {
@@ -92,6 +93,9 @@ impl Game {
                 self.entities.add_eye(entity)
             }
             StoredEntity::Mob(mut mob) => {
+                if let Some(villager) = mob.villager_mut() {
+                    self.restore_villager_claims(villager);
+                }
                 self.prepare_loaded_bastion_mob(&mut mob);
                 mob.id = id;
                 self.entities.add_mob(mob, self.world.mob_registry())
@@ -134,6 +138,7 @@ impl Game {
         let world = &self.world;
         let selected = |entities: &Entities, pos| selected(world, &self.players, entities, pos);
         let mut chunks = HashMap::<_, Vec<_>>::new();
+        let mut claims = Vec::new();
         let mut add = |id, [x, _, z]: [f64; 3], entry| {
             chunks
                 .entry(ChunkPos::containing(x, z))
@@ -186,6 +191,9 @@ impl Game {
                 );
                 state.extra.clone()
             };
+            for (_, entry) in &entries {
+                self.world.collect_claims(pos, entry, &mut claims);
+            }
             self.world.save_entities(
                 pos,
                 EntityWrite {
@@ -202,6 +210,7 @@ impl Game {
                 state.saved_live || state.failed || !state.raw.is_empty() || state.extra.is_some()
             }
         });
+        self.world.snapshot_claims(unload, claims);
         self.untrack_entities(&gone);
     }
 }

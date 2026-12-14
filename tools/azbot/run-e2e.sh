@@ -26,7 +26,7 @@ case "$mode" in
     walk-seed-42) level=normal; args=() ;;
     nether) level=normal; structures=false ;;
     piglin|ghast|strider|spawning) level=normal ;;
-    survival|craft|special-crafting|brew|smelt|bucket|hopper|storage|cauldron|plants|bees|farm|interact|growth|trees|spread|fire|natural|gravity|villager|villager-breed|breed|mob|path|zombie|creeper|skeleton|slime|spider|enderman|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
+    survival|craft|special-crafting|brew|smelt|bucket|hopper|storage|cauldron|plants|bees|farm|interact|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|mob|path|zombie|creeper|skeleton|slime|spider|enderman|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
     *) echo "Unknown bot mode: $mode" >&2; exit 2 ;;
 esac
 
@@ -114,6 +114,16 @@ JSON
         fi
         pid=
     }
+    if [[ $mode == village ]]; then
+        export GLOWBERRY_VIEW_DISTANCE=3
+        # The flat generator does not place villages. Import an actual
+        # plains start from seed 42 into an otherwise untouched region.
+        GLOWBERRY_WORLD="$work/normal" GLOWBERRY_LEVEL_TYPE=normal GLOWBERRY_SEED=42 \
+            "$server" pregen 41 -19 41 -19 > pregen.log 2>&1
+        regions=dimensions/minecraft/overworld/region
+        mkdir -p "world/$regions"
+        cp "normal/$regions/r.1.-1.mca" "world/$regions/"
+    fi
     if [[ $mode == storm ]]; then
         # Keep the spawn chunk in plains for lightning. Generate the
         # adjacent snow plot with the same layers in snowy plains.
@@ -134,9 +144,9 @@ settings.write_bytes(gzip.compress(data.replace(old, string(b"minecraft:snowy_pl
 PYTHON
     fi
     run_visit "${args[@]}"
-    if [[ $mode == storage && $status == 0 ]]; then
+    if [[ ( $mode == storage || $mode == village ) && $status == 0 ]]; then
         mv server.log first-server.log
-        run_visit --storage-restart
+        run_visit "--$mode-restart"
     fi
 fi
 
@@ -178,6 +188,10 @@ case "$mode" in
             echo 'The Timber test did not finish' >&2
             exit 1
         fi
+        ;;
+    village)
+        grep -Fq 'one farmer claimed the composter' bot.txt
+        grep -Fq 'unloaded claim survived and map points to the village' bot.txt
         ;;
     storage)
         if [[ $(grep -Fc 'found 7 diamonds in the Nether ender chest' bot.txt) != 2 ]]; then

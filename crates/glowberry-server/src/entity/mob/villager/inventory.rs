@@ -85,6 +85,37 @@ impl Inventory {
         stack
     }
 
+    pub fn slots_mut(&mut self) -> &mut [ItemStack] {
+        self.0
+            .as_mut()
+            .map_or(&mut [], |slots| slots.as_mut_slice())
+    }
+
+    /// A visit to the composter turns up to nine wheat into bread.
+    pub fn bake_bread(&mut self) -> ItemStack {
+        let bread = ItemId::from_name("bread").unwrap();
+        let slots = self.slots_mut();
+        let count = |item| {
+            slots
+                .iter()
+                .filter(|s| s.item() == item)
+                .map(ItemStack::count)
+                .sum::<i32>()
+        };
+        let loaves = (count(*WHEAT) / 3).min(3);
+        if loaves == 0 || count(bread) > 36 {
+            return ItemStack::EMPTY;
+        }
+        let mut left = loaves * 3;
+        for slot in slots.iter_mut().filter(|s| s.item() == *WHEAT) {
+            left -= take(slot, left).count();
+            if left == 0 {
+                break;
+            }
+        }
+        self.add(ItemStack::new(bread, loaves, None))
+    }
+
     pub fn food_points(&self) -> i32 {
         self.0
             .iter()

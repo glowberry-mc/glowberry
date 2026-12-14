@@ -22,6 +22,7 @@
 pub mod bench;
 pub mod chunk;
 mod chunks;
+mod claims;
 mod dimension;
 #[cfg(feature = "embedded")]
 pub(crate) mod embedded;
@@ -47,6 +48,7 @@ pub mod pregen;
 #[cfg(test)]
 mod save_test;
 pub(crate) mod scheduled;
+mod sequences;
 pub(crate) mod sky;
 mod spawn;
 mod storage;
@@ -216,6 +218,8 @@ struct LevelState {
     /// Player files read since the game thread last asked.
     players_read: Vec<PlayerRead>,
     maps: Maps,
+    sequences: glowberry_nbt::Compound,
+    sequences_changed: bool,
     /// The overworld's IO thread, which also keeps `level.dat` and the
     /// player files, so a save and the read after it stay in order.
     files: Sender<Request>,
@@ -393,6 +397,7 @@ pub struct World {
     /// Loaded daylight detectors, which look at the sky once a second.
     daylight_detectors: Vec<BlockPos>,
     portals: portals::Portals,
+    pub(crate) claims: claims::Claims,
     /// Only non-empty entity chunks and read errors need a game-thread reply.
     entities_read: Vec<(ChunkPos, Result<Box<EntityRead>, ()>)>,
     /// `None` while the game thread is working in another dimension.
@@ -518,6 +523,10 @@ impl World {
             .flatten()
             .is_none_or(|settings| settings.generates_structures());
         let dimension = Dimension::Overworld;
+        let sequences = glowberry_anvil::world_state::read_saved_data(&dir.join(sequences::FILE))
+            .map_err(|error| format!("cannot read random sequences: {error}"))?
+            .map(|(data, _)| data)
+            .unwrap_or_default();
         let last_map = maps::last_id(dir).unwrap_or_else(|error| {
             // Exhaust the id space to protect maps whose ids we could not read.
             tracing::warn!(%error, "cannot read map ids, disabling map extension");
@@ -544,6 +553,8 @@ impl World {
             rain_level,
             thunder_level,
             players_read: Vec::new(),
+            sequences,
+            sequences_changed: false,
             maps: Maps::new(last_map, io.requests()),
             files: io.requests(),
             _lock: Some(lock),
@@ -558,6 +569,7 @@ impl World {
             Arc::new(crate::block::Rules::vanilla()),
             portals::Portals::read(dir, dimension),
         );
+        world.claims = claims::Claims::read(dir, dimension);
         world.overworld = overworld;
         world.staged = staged;
         world.time = state.level.time();
@@ -597,6 +609,8 @@ impl World {
             rain_level: 0.0,
             thunder_level: 0.0,
             players_read: Vec::new(),
+            sequences: Default::default(),
+            sequences_changed: false,
             maps: Maps::new(-1, io.requests()),
             files: io.requests(),
             _lock: None,
@@ -661,6 +675,7 @@ impl World {
                 self.block_rules.clone(),
                 portals::Portals::read(&self.dir, dimension),
             );
+            world.claims = claims::Claims::read(&self.dir, dimension);
             world.staged = staged;
             world.time = self.time;
             world
@@ -718,6 +733,7 @@ impl World {
             bounds: None,
             daylight_detectors: Vec::new(),
             portals,
+            claims: Default::default(),
             entities_read: Vec::new(),
             state: None,
         }
@@ -1668,6 +1684,7 @@ impl World {
             self.portals.block_changed(pos, old, state);
         }
         if old != state {
+            self.claims.block_changed(pos, old, state);
             self.fluid_block_changed(pos, old, state);
         }
         Some(old)
@@ -2114,6 +2131,9 @@ impl World {
     /// Saves `level.dat` and the files beside it as they stand now.
     pub fn save_level_files(&mut self) {
         self.save_level();
+        if std::mem::take(&mut self.state_mut().sequences_changed) {
+            self.save_file(LevelFile::Sequences(self.state().sequences.clone()));
+        }
         let state = self.state();
         self.save_file(LevelFile::GameRules(Box::new(state.game_rules.clone())));
         self.save_file(LevelFile::Clocks(Box::new(state.clocks.clone())));
@@ -2145,6 +2165,7 @@ impl World {
     /// has removed the failed positions from the live chunk set.
     fn shutdown_checked(mut self) -> bool {
         let saved = self.chunks.unload_all(self.time);
+        self.save_claims(Vec::new());
         self.save_portals();
         // The dimension holding the level's state stops last, and saves it.
         // The files join the queue behind any an autosave or a command

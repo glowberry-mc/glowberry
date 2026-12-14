@@ -24,10 +24,27 @@ use azalea::{
 
 pub(super) type Wire = Arc<Mutex<Option<ClientboundMerchantOffers>>>;
 
-pub(super) async fn handle(bot: Client, event: Event, wire: Wire) -> eyre::Result<()> {
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Visit {
+    Trade,
+    Claim,
+    Return,
+}
+
+pub(super) async fn handle(
+    bot: Client,
+    event: Event,
+    wire: Wire,
+    visit: Visit,
+) -> eyre::Result<()> {
     match event {
         Event::Spawn => {
-            if let Err(error) = check(&bot, &wire).await {
+            let result = match visit {
+                Visit::Trade => check(&bot, &wire).await,
+                Visit::Claim => claim(&bot).await,
+                Visit::Return => return_visit(&bot, &wire).await,
+            };
+            if let Err(error) = result {
                 eprintln!("[{}] villager test failed: {error:#}", bot.username());
                 std::process::exit(1);
             }
@@ -281,4 +298,103 @@ async fn sleep(bot: &Client) -> eyre::Result<()> {
         bot.wait_ticks(1).await;
     }
     eyre::bail!("the villager slept on into the day")
+}
+
+/// A composter on the western edge of chunk seven, one adult either side.
+async fn claim(bot: &Client) -> eyre::Result<()> {
+    bot.write_command_packet("gamerule spawn_mobs false");
+    bot.write_command_packet("time set 3000");
+    bot.write_command_packet("tp @s 112.5 -60 104.5");
+    bot.wait_ticks(35).await;
+    for command in [
+        "fill 110 -61 105 114 -58 107 glass",
+        "fill 111 -60 106 113 -59 106 air",
+        "setblock 112 -60 106 composter",
+        "setblock 112 -59 106 glass",
+        "summon villager 111.5 -60 106.5",
+        "summon villager 113.5 -60 106.5",
+    ] {
+        bot.write_command_packet(command);
+    }
+    bot.wait_ticks(100).await;
+    for (x, expected) in [
+        (111.5, VillagerProfession::Farmer),
+        (113.5, VillagerProfession::None),
+    ] {
+        let villager = bot
+            .nearest_entity_by::<&Position, With<Villager>>(|p: &Position| (p.x - x).abs() < 0.6)?
+            .ok_or_else(|| eyre::eyre!("missing villager at {x}"))?;
+        eyre::ensure!(
+            villager.component::<VillagerVillagerData>()?.0.profession == expected,
+            "unexpected job at {x}"
+        );
+    }
+    // A view distance of three leaves only the eastern villager in view.
+    bot.write_command_packet("tp @s 162.5 -60 106.5");
+    bot.wait_ticks(60).await;
+    bot.write_command_packet("save-all flush");
+    bot.wait_ticks(20).await;
+    println!("[{}] one farmer claimed the composter", bot.username());
+    Ok(())
+}
+
+async fn return_visit(bot: &Client, wire: &Wire) -> eyre::Result<()> {
+    use azalea::registry::item::components::{MapDecorations, MapId};
+
+    // The tracking range ends one chunk inside the view. Give the rival
+    // five seconds alone before moving close enough to read its metadata.
+    eyre::ensure!(bot.position()?.x >= 160.0, "owner's chunk loaded on login");
+    for expected in [VillagerProfession::None, VillagerProfession::Farmer] {
+        if expected == VillagerProfession::Farmer {
+            bot.write_command_packet("tp @s 162.5 -60 106.5");
+            bot.wait_ticks(40).await;
+            bot.write_command_packet("setblock 112 -60 106 air");
+            bot.write_command_packet("setblock 112 -60 106 composter");
+        }
+        bot.wait_ticks(100).await;
+        bot.write_command_packet("tp @s 137.5 -60 106.5");
+        bot.wait_ticks(40).await;
+        let rival = bot
+            .nearest_entity_by::<&Position, With<Villager>>(|p: &Position| p.x > 113.0)?
+            .ok_or_else(|| eyre::eyre!("missing rival after restart"))?;
+        eyre::ensure!(
+            rival.component::<VillagerVillagerData>()?.0.profession == expected,
+            "expected the rival's job to be {expected:?}"
+        );
+    }
+
+    bot.write_command_packet("tp @s 616.5 -60 -302.5");
+    bot.wait_ticks(60).await;
+    bot.write_command_packet(r#"summon villager ~ ~ ~2 {NoAI:1b,VillagerData:{type:"minecraft:desert",profession:"minecraft:cartographer",level:2}}"#);
+    bot.wait_ticks(20).await;
+    let trader = bot
+        .nearest_entity_by::<&VillagerVillagerData, With<Villager>>(
+            |data: &VillagerVillagerData| data.0.profession == VillagerProfession::Cartographer,
+        )?
+        .ok_or_else(|| eyre::eyre!("missing cartographer"))?;
+    let offers = open(bot, wire, trader.minecraft_id()?.0).await?;
+    let map = &offers
+        .offers
+        .iter()
+        .find(|o| o.result.kind() == ItemKind::PlainsVillageMap)
+        .ok_or_else(|| eyre::eyre!("no village map in {offers:?}"))?
+        .result;
+    eyre::ensure!(map.get_component::<MapId>().is_some(), "missing map id");
+    let marker = map
+        .get_component::<MapDecorations>()
+        .and_then(|d| d.decorations.compound("+"))
+        .ok_or_else(|| eyre::eyre!("missing map decoration"))?;
+    eyre::ensure!(
+        marker.double("x") == Some(656.0)
+            && marker.double("z") == Some(-304.0)
+            && marker
+                .string("type")
+                .is_some_and(|s| s.to_string() == "minecraft:village_plains"),
+        "wrong village marker {marker:?}"
+    );
+    println!(
+        "[{}] unloaded claim survived and map points to the village",
+        bot.username()
+    );
+    Ok(())
 }

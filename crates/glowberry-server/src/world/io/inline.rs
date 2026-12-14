@@ -260,6 +260,7 @@ impl RegionStorage {
             Request::LoadMap(id) => {
                 let _ = loaded.send(Loaded::Map(id, files.map_header(id)));
             }
+            Request::SaveClaims(data) => files.save_claims(dimension, data),
             Request::SavePortals(blocks) => files.save_portals(dimension, blocks),
             Request::LoadPlayer { conn, uuid } => {
                 let data = files.player(uuid);

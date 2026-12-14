@@ -161,6 +161,7 @@ impl Files {
 
     pub(super) fn save_level(&self, file: LevelFile) {
         match file {
+            LevelFile::Sequences(data) => self.write_data(sequences::FILE, data),
             LevelFile::Maps(save) => {
                 let dir = maps::DIRECTORY;
                 for id in save.first..=save.last {
@@ -175,6 +176,10 @@ impl Files {
             LevelFile::Clocks(clocks) => self.write_data(CLOCKS, clocks.data),
             LevelFile::Weather(weather) => self.write_data(WEATHER, weather.to_data()),
         }
+    }
+
+    pub(super) fn save_claims(&self, dimension: Dimension, data: Compound) {
+        self.write_data(&dimension_path(dimension, claims::FILE), data);
     }
 
     pub(super) fn save_portals(&self, dimension: Dimension, blocks: Vec<i32>) {
@@ -434,6 +439,13 @@ impl World {
             rain_level,
             thunder_level,
             players_read: Vec::new(),
+            sequences: self
+                .io
+                .files()
+                .expect("inline IO")
+                .data(sequences::FILE)?
+                .unwrap_or_default(),
+            sequences_changed: false,
             maps: Maps::new(
                 self.io
                     .files()
@@ -474,6 +486,12 @@ impl World {
             .flatten()
             .and_then(|data| data.int_array("blocks").map(portals::Portals::from_blocks))
             .unwrap_or_default();
+        let claims = files
+            .data(&dimension_path(dimension, claims::FILE))
+            .ok()
+            .flatten()
+            .map(|data| claims::Claims::decode(&data))
+            .unwrap_or_default();
         let io = Io::in_memory(files, dimension, terrain, mobs.clone());
         let mut world = Self::empty(
             dimension,
@@ -484,6 +502,7 @@ impl World {
             rules,
             portals,
         );
+        world.claims = claims;
         world.overworld = overworld;
         world.staged = staged;
         world
