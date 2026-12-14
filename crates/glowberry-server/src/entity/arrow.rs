@@ -6,7 +6,7 @@ use glowberry_data::{Aabb, BlockState, ItemId};
 use glowberry_nbt::Compound;
 use glowberry_protocol::item::ItemStack;
 
-use super::projectile::{Flight, angles, length_squared};
+use super::projectile::{self, Flight, angles, length_squared};
 
 pub const NAME: &str = "minecraft:arrow";
 
@@ -34,8 +34,56 @@ impl Pickup {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Kind {
+    #[default]
+    Arrow,
+    Spectral {
+        duration: i32,
+    },
+    Trident {
+        loyalty: u8,
+        dealt: bool,
+        returning: bool,
+    },
+}
+
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Arrow => NAME,
+            Self::Spectral { .. } => projectile::SPECTRAL.name,
+            Self::Trident { .. } => projectile::TRIDENT.name,
+        }
+    }
+
+    pub fn trident(stack: &ItemStack, dealt: bool) -> Self {
+        let loyalty = crate::enchantments::projectile_value(
+            stack,
+            glowberry_data::enchantments::ValueKind::Loyalty,
+            0.0,
+        ) as u8;
+        Self::Trident {
+            loyalty,
+            dealt,
+            returning: false,
+        }
+    }
+
+    pub fn returning(self) -> bool {
+        matches!(
+            self,
+            Self::Trident {
+                returning: true,
+                ..
+            }
+        )
+    }
+}
+
 #[derive(Clone)]
 pub struct Arrow {
+    pub kind: Kind,
     pub uuid: u128,
     pub owner: u128,
     pub pos: [f64; 3],
@@ -53,7 +101,7 @@ pub struct Arrow {
     pub last_block: Option<BlockState>,
     pub fire: i16,
     pub life: i16,
-    pub potion_ticks: u16,
+    pub ground_ticks: u16,
     pub flight_ticks: u8,
     pub shake: u8,
     pub pierce: u8,
@@ -71,6 +119,7 @@ pub struct Arrow {
 impl Arrow {
     pub fn new(uuid: u128, pos: [f64; 3], velocity: [f64; 3]) -> Self {
         Self {
+            kind: Kind::Arrow,
             uuid,
             pos,
             velocity,
@@ -88,7 +137,7 @@ impl Arrow {
             last_block: None,
             fire: 0,
             life: 0,
-            potion_ticks: 0,
+            ground_ticks: 0,
             flight_ticks: 0,
             shake: 0,
             pierce: 0,
@@ -117,6 +166,24 @@ impl Arrow {
         self.stack = stack;
     }
 
+    pub fn weapon_stack(&self) -> &ItemStack {
+        if matches!(self.kind, Kind::Trident { .. }) {
+            &self.stack
+        } else {
+            &self.weapon
+        }
+    }
+
+    pub fn hit_sound(&self) -> &'static str {
+        if matches!(self.kind, Kind::Trident { .. }) {
+            "minecraft:item.trident.hit_ground"
+        } else if self.weapon.item().name() == "minecraft:crossbow" {
+            "minecraft:item.crossbow.hit"
+        } else {
+            "minecraft:entity.arrow.hit"
+        }
+    }
+
     pub fn next_position(&self) -> [f64; 3] {
         std::array::from_fn(|axis| self.pos[axis] + self.velocity[axis])
     }
@@ -133,15 +200,23 @@ impl Arrow {
     }
 
     pub fn damage(&self, context: crate::enchantments::Context, rng: &mut crate::rng::Rng) -> f32 {
-        let power = length_squared(self.velocity).sqrt() as f32;
+        let trident = matches!(self.kind, Kind::Trident { .. });
         let damage = crate::enchantments::modify(
-            &self.weapon,
+            self.weapon_stack(),
             crate::enchantments::MAIN,
             glowberry_data::enchantments::ValueKind::Damage,
-            self.base_damage as f32,
+            if trident {
+                8.0
+            } else {
+                self.base_damage as f32
+            },
             context,
             None,
         );
+        if trident {
+            return damage;
+        }
+        let power = length_squared(self.velocity).sqrt() as f32;
         let base = (f64::from(power) * f64::from(damage)).ceil() as i32;
         let base = base.max(0);
         if self.critical {

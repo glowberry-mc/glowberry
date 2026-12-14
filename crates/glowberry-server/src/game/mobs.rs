@@ -547,9 +547,12 @@ impl Game {
         if amount == 0.0 && source != "minecraft:thrown" && !potion {
             return false;
         }
-        let arrow = source == "minecraft:arrow";
+        let arrow = matches!(source, "minecraft:arrow" | "minecraft:trident");
         let melee = enchanting::damage_tag(source, tags::damage_type::IS_PLAYER_ATTACK);
-        let thrown = matches!(source, "minecraft:thrown" | "minecraft:wind_charge");
+        let thrown = matches!(
+            source,
+            "minecraft:thrown" | "minecraft:wind_charge" | "minecraft:fireworks"
+        );
         let attacker = attack
             .cause
             .and_then(|(id, _)| self.players.iter().find(|p| p.entity_id == id));
@@ -575,7 +578,14 @@ impl Game {
                     .is_some_and(|slot| slot.pool() == crate::entity::LARGE_FIREBALLS)
             });
         let context = if arrow {
-            EnchantContext::arrow(victim, attacker.map(|_| "minecraft:player"))
+            EnchantContext {
+                damage: Some(source),
+                direct: attack
+                    .direct
+                    .and_then(|id| self.entities.by_id(id))
+                    .map(|slot| self.entities.description(slot).0),
+                ..EnchantContext::arrow(victim, attacker.map(|_| "minecraft:player"))
+            }
         } else if melee {
             EnchantContext::melee(victim)
         } else if thrown {
@@ -600,7 +610,7 @@ impl Game {
                 .direct
                 .and_then(|id| self.entities.by_id(id))
                 .filter(|slot| slot.pool() == crate::entity::ARROWS)
-                .map(|slot| self.entities.arrow(slot).weapon.clone())
+                .map(|slot| self.entities.arrow(slot).weapon_stack().clone())
         } else if thrown {
             None
         } else {
@@ -626,7 +636,10 @@ impl Game {
             return false;
         }
         let resistance = mob.effects.resistance(source);
-        let explosion = matches!(source, "minecraft:explosion" | "minecraft:player_explosion");
+        let explosion = matches!(
+            source,
+            "minecraft:explosion" | "minecraft:player_explosion" | "minecraft:fireworks"
+        );
         let falling = matches!(
             source,
             "minecraft:falling_anvil" | "minecraft:falling_stalactite" | "minecraft:falling_block"

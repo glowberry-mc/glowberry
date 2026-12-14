@@ -1,7 +1,7 @@
 //! Projectile targeting, impacts and tracking on the game thread.
 
 use bytes::Bytes;
-use glowberry_data::{Aabb, EntityTypeId};
+use glowberry_data::{Aabb, EntityTypeId, enchantments::ValueKind};
 use glowberry_protocol::{
     encode,
     item::ItemStack,
@@ -15,14 +15,14 @@ use crate::{
     enchantments::{self as enchanting, Context as EnchantContext},
     entity::{
         ARROWS, Entities, ICE_BALLS, Slot, WIND_CHARGES,
-        arrow::{self, Arrow, FLIGHT, Pickup},
+        arrow::{self, Arrow, FLIGHT, Kind, Pickup},
         intersects,
         mob::block_at,
         physics,
         projectile::{self, ProjectileType, length_squared},
     },
     vitals::DamageKind,
-    world::chunk::{ChunkPos, MIN_Y},
+    world::chunk::ChunkPos,
 };
 
 pub(super) struct Shot {
@@ -80,6 +80,15 @@ impl Game {
                 arrow.base_damage = shot.base_damage;
                 arrow.critical = shot.critical;
                 arrow.pickup = shot.pickup;
+                arrow.kind = if ty.name == projectile::TRIDENT.name {
+                    Kind::trident(&shot.ammunition, false)
+                } else if shot.ammunition.item().name() == projectile::SPECTRAL.name {
+                    Kind::Spectral { duration: 200 }
+                } else {
+                    Kind::Arrow
+                };
+                arrow.pierce = enchanting::projectile_value(&shot.weapon, ValueKind::Piercing, 0.0)
+                    .clamp(0.0, 127.0) as u8;
                 arrow.set_stack(shot.ammunition);
                 arrow.fire = enchanting::projectile_fire_ticks(&shot.weapon);
                 arrow.weapon = shot.weapon;
@@ -93,7 +102,11 @@ impl Game {
                     shot.position,
                     shot.direction,
                 );
-                ball.thrown = projectile::Thrown::from_item(shot.ammunition.item());
+                ball.thrown = if ty.pool == crate::entity::ROCKETS {
+                    Some(super::fireballs::rocket(&shot.ammunition, &mut self.rng))
+                } else {
+                    projectile::Thrown::from_item(shot.ammunition.item())
+                };
                 ball.player_pearl = ty.pool == crate::entity::PEARLS && shot.owner.0 != 0;
                 self.views_changed |= ball.player_pearl;
                 if ty.pool == WIND_CHARGES {
@@ -112,9 +125,14 @@ impl Game {
                         );
                     })
                 {
-                    ball.extra = Some(std::sync::Arc::new(
-                        glowberry_nbt::Compound::new().with("Item", stack),
-                    ));
+                    ball.extra = Some(std::sync::Arc::new(glowberry_nbt::Compound::new().with(
+                        if ty.pool == crate::entity::ROCKETS {
+                            "FireworksItem"
+                        } else {
+                            "Item"
+                        },
+                        stack,
+                    )));
                 }
                 self.entities.add_fireball(ball);
             }
@@ -150,6 +168,78 @@ impl Game {
         })
     }
 
+    /// Loyalty starts on the tick after an entity hit or after five full ticks embedded.
+    fn tick_loyalty(&mut self, slot: Slot) -> bool {
+        let arrow = self.entities.arrow_mut(slot);
+        let Kind::Trident {
+            loyalty,
+            dealt,
+            returning,
+        } = &mut arrow.kind
+        else {
+            return false;
+        };
+        *dealt |= arrow.in_ground && arrow.ground_ticks >= 5;
+        if !*dealt || *loyalty == 0 {
+            return false;
+        }
+        let Some(owner) = self
+            .players
+            .iter()
+            .find(|p| p.uuid.as_u128() == arrow.owner)
+        else {
+            return false;
+        };
+        if owner.vitals.is_dead() || owner.game_mode == GameMode::Spectator {
+            arrow.removed = true;
+            if arrow.pickup == Pickup::Allowed {
+                let (pos, stack) = (arrow.pos, arrow.stack.clone());
+                self.spawn_item(pos, [0.; 3], stack, 10, None);
+            }
+            return true;
+        }
+        let start = arrow.pos;
+        let eye = owner.actor().eye_position();
+        arrow.owner_id = owner.entity_id;
+        let delta: [f64; 3] = std::array::from_fn(|i| eye[i] - start[i]);
+        let distance = length_squared(delta).sqrt();
+        let strength = f64::from(*loyalty);
+        let first = !*returning;
+        *returning = true;
+        arrow.changed |= first;
+        arrow.shake = arrow.shake.saturating_sub(1);
+        arrow.pos[1] += delta[1] * strength * 0.015;
+        for (speed, toward) in arrow.velocity.iter_mut().zip(delta) {
+            *speed = *speed * 0.95 + toward / distance.max(1e-4) * strength * 0.05;
+        }
+        arrow.pos = arrow.next_position();
+        FLIGHT.apply_drag(&mut arrow.velocity, false);
+        if first {
+            self.entity_sound("minecraft:item.trident.return", start, 10.0, 1.0);
+        }
+        self.entities.refile(slot, start);
+        true
+    }
+
+    fn channel(&mut self, slot: Slot, position: [f64; 3]) {
+        let trident = self.entities.arrow(slot);
+        if !self.world.storm_active()
+            || !self.world.sees_sky(block_at(position))
+            || crate::loot::enchantment_level(&trident.stack, "minecraft:channeling") == 0
+        {
+            return;
+        }
+        let owner = self
+            .players
+            .iter()
+            .find(|p| p.uuid.as_u128() == trident.owner)
+            .map(|p| p.entity_id);
+        let [x, y, z] = position;
+        let at = [x.floor() + 0.5, y.floor(), z.floor() + 0.5];
+        self.strike(at, false, owner);
+        self.entity_sound("minecraft:item.trident.thunder", position, 5.0, 1.0);
+    }
+
     pub(super) fn tick_arrow(&mut self, slot: Slot) {
         let arrow = self.entities.arrow(slot);
         let before = arrow.pos;
@@ -160,6 +250,10 @@ impl Game {
         {
             return;
         }
+        if self.tick_loyalty(slot) {
+            return;
+        }
+        let arrow = self.entities.arrow(slot);
         let ground_pos = block_at(before);
         let wet = (!arrow.in_ground || arrow.fire > 0)
             && projectile::touches_water(&self.world, arrow.hitbox());
@@ -201,7 +295,7 @@ impl Game {
                 {
                     arrow.in_ground = false;
                     arrow.life = 0;
-                    arrow.potion_ticks = 0;
+                    arrow.ground_ticks = 0;
                     arrow.velocity = arrow
                         .velocity
                         .map(|v| v * f64::from(self.rng.next_f32() * 0.2));
@@ -211,23 +305,27 @@ impl Game {
                 // Support cannot change between block edits or chunk changes.
                 arrow.support_revision = revision;
             }
+            arrow.ground_ticks = arrow.ground_ticks.saturating_add(1);
+            if matches!(arrow.kind, Kind::Trident { loyalty: 1.., .. })
+                && arrow.pickup == Pickup::Allowed
+            {
+                return;
+            }
             arrow.life = arrow.life.saturating_add(1);
             arrow.flight_ticks = arrow.flight_ticks.saturating_add(1);
             arrow.removed = arrow.life >= 1200;
-            if arrow.colour != -1 {
-                arrow.potion_ticks += 1;
-                if arrow.potion_ticks == 600 {
-                    let id = arrow.id;
-                    arrow.set_stack(arrow::plain_arrow());
-                    arrow.changed = true;
-                    self.broadcast_entity(
-                        id,
-                        encode(&play::EntityEvent {
-                            entity_id: id,
-                            event: 0,
-                        }),
-                    );
-                }
+            if arrow.colour != -1 && arrow.ground_ticks == 600 && matches!(arrow.kind, Kind::Arrow)
+            {
+                let id = arrow.id;
+                arrow.set_stack(arrow::plain_arrow());
+                arrow.changed = true;
+                self.broadcast_entity(
+                    id,
+                    encode(&play::EntityEvent {
+                        entity_id: id,
+                        event: 0,
+                    }),
+                );
             }
             return;
         }
@@ -242,7 +340,11 @@ impl Game {
                 .mul_add(0.2, -36.0);
         }
         if wet {
-            FLIGHT.apply_drag(&mut arrow.velocity, true);
+            if matches!(arrow.kind, Kind::Trident { .. }) {
+                arrow.velocity = arrow.velocity.map(|v| v * f64::from(0.99_f32));
+            } else {
+                FLIGHT.apply_drag(&mut arrow.velocity, true);
+            }
         }
         self.move_arrow(slot, end);
         let arrow = self.entities.arrow_mut(slot);
@@ -251,7 +353,7 @@ impl Game {
             arrow.fire -= 1;
             arrow.changed |= arrow.fire == 0;
         }
-        arrow.removed |= arrow.pos[1] < f64::from(MIN_Y - 64);
+        arrow.removed |= arrow.pos[1] < f64::from(self.world.min_y() - 64);
         self.entities.refile(slot, before);
     }
 
@@ -284,12 +386,14 @@ impl Game {
             .filter(|(_, _, _, player)| *player)
             .and_then(|(id, ..)| self.players.iter().find(|p| p.entity_id == id));
         let margin = f64::from((f32::from(arrow.flight_ticks.saturating_sub(1)) / 20.0).min(0.3));
+        let spent = matches!(arrow.kind, Kind::Trident { dealt: true, .. });
         let mut hit = None;
         let mut consider = |target, id, position: [f64; 3], bounds: Aabb| {
-            if arrow
-                .pierced
-                .as_ref()
-                .is_some_and(|hits| hits.contains(&id))
+            if spent
+                || arrow
+                    .pierced
+                    .as_ref()
+                    .is_some_and(|hits| hits.contains(&id))
                 || !intersects(&area, &bounds)
             {
                 return;
@@ -375,7 +479,21 @@ impl Game {
             arrow.pierced = None;
             arrow.changed = true;
             let burning = arrow.fire > 0;
+            let trident = matches!(arrow.kind, Kind::Trident { .. });
             self.arrow_hit_sound(slot);
+            if trident
+                && glowberry_data::tags::block::LIGHTNING_RODS
+                    .contains(self.world.block(pos).block().0)
+            {
+                self.channel(
+                    slot,
+                    [
+                        f64::from(pos.x) + 0.5,
+                        f64::from(pos.y + 1),
+                        f64::from(pos.z) + 0.5,
+                    ],
+                );
+            }
             self.hit_target_block(pos, stop, 20, burning);
         } else {
             arrow.pos = end;
@@ -406,8 +524,18 @@ impl Game {
                 .filter(|&slot| Entities::is_mob(slot))
                 .map(|slot| self.entities.mob(slot).type_id.name())
         });
-        let context = EnchantContext::arrow(target_type, attacker);
         let arrow = self.entities.arrow_mut(slot);
+        let trident = matches!(arrow.kind, Kind::Trident { .. });
+        let kind = if trident {
+            DamageKind::Trident
+        } else {
+            DamageKind::Arrow
+        };
+        let context = EnchantContext {
+            direct: Some(arrow.kind.name()),
+            damage: Some(kind.registry_name()),
+            ..EnchantContext::arrow(target_type, attacker)
+        };
         let piercing = arrow.pierce as i8 > 0;
         if piercing {
             let hit = std::sync::Arc::make_mut(arrow.pierced.get_or_insert_with(Default::default));
@@ -451,8 +579,8 @@ impl Game {
                 } else {
                     damage
                 };
-                let landed = self.hurt_with_source(index, DamageKind::Arrow, damage, source);
-                if landed {
+                let landed = self.hurt_with_source(index, kind, damage, source);
+                if landed && !trident {
                     self.arrow_stuck_in_player(index, !piercing, burning);
                     if let Some((owner_id, _, _, true)) = owner
                         && self.players[index].entity_id != owner_id
@@ -474,10 +602,10 @@ impl Game {
                     mob.ignite(100);
                 }
                 let landed =
-                    self.damage_mob_from(victim, damage, "minecraft:arrow", source, 0, false);
+                    self.damage_mob_from(victim, damage, kind.registry_name(), source, 0, false);
                 let mob = self.entities.mob_mut(victim);
                 if landed {
-                    if !piercing {
+                    if !piercing && !trident {
                         mob.stick_arrow();
                     }
                     if push != [0.0; 3] {
@@ -498,6 +626,25 @@ impl Game {
                 landed
             }
         };
+        if trident {
+            let arrow = self.entities.arrow_mut(slot);
+            if let Kind::Trident { dealt, .. } = &mut arrow.kind {
+                *dealt = true;
+            }
+            arrow.changed = true;
+            let [x, y, z] = arrow.velocity;
+            arrow.velocity = [-x * 0.01, -y * 0.03, -z * 0.01];
+            let pos = arrow.pos;
+            if landed {
+                match target {
+                    Target::Player(i) => self.channel(slot, self.players[i].position),
+                    Target::Mob(mob) => self.channel(slot, self.entities.mob(mob).pos),
+                    Target::Crystal(_) => {}
+                }
+            }
+            self.entity_sound("minecraft:item.trident.hit", pos, 1.0, 1.0);
+            return false;
+        }
         if landed {
             let ammunition = self.entities.arrow(slot).stack.clone();
             let living = match target {
@@ -506,6 +653,10 @@ impl Game {
                 Target::Crystal(_) => None,
             };
             if let Some(living) = living {
+                if let Kind::Spectral { duration } = self.entities.arrow(slot).kind {
+                    let glow = crate::effects::EffectId::named("minecraft:glowing").unwrap();
+                    self.add_effect(living, crate::effects::Effect::new(glow, duration, 0, true));
+                }
                 for effect in crate::potion::scaled(&ammunition) {
                     self.add_effect(living, effect);
                 }
@@ -543,9 +694,7 @@ impl Game {
         let name = source
             .and_then(|nbt| nbt.str("SoundEvent"))
             .and_then(|name| sounds.id_of(name))
-            .map_or("minecraft:entity.arrow.hit", |id| {
-                sounds.entries[id as usize]
-            });
+            .map_or_else(|| arrow.hit_sound(), |id| sounds.entries[id as usize]);
         let position = arrow.pos;
         let pitch = 1.2 / (self.rng.next_f32() * 0.2 + 0.9);
         self.entity_sound(name, position, 1.0, pitch);
@@ -569,7 +718,10 @@ impl Game {
             if slot.pool() == ARROWS {
                 let arrow = self.entities.arrow(slot);
                 if !arrow.removed
-                    && arrow.in_ground
+                    && (arrow.in_ground || arrow.kind.returning())
+                    && (!matches!(arrow.kind, Kind::Trident { .. })
+                        || arrow.owner == 0
+                        || arrow.owner == player.uuid.as_u128())
                     && arrow.shake == 0
                     && intersects(&area, &arrow.hitbox())
                 {
@@ -613,7 +765,9 @@ impl Game {
             return;
         }
         let id = arrow.id;
-        if changed || (!arrow.in_ground && self.ticks.is_multiple_of(20)) {
+        if changed
+            || ((!arrow.in_ground || arrow.kind.returning()) && self.ticks.is_multiple_of(20))
+        {
             let motion = encode(&play::SetEntityMotion {
                 entity_id: id,
                 velocity: arrow.velocity,
@@ -639,7 +793,7 @@ pub(super) fn pairing(arrow: &Arrow) -> [Bytes; 2] {
     let add = encode(&play::AddEntity {
         entity_id: arrow.id,
         uuid: Uuid::from_u128(arrow.uuid),
-        kind: i32::from(EntityTypeId::from_name(arrow::NAME).unwrap().0),
+        kind: i32::from(EntityTypeId::from_name(arrow.kind.name()).unwrap().0),
         position: arrow.pos,
         pitch: arrow.rotation[1],
         yaw: arrow.rotation[0],
@@ -651,22 +805,31 @@ pub(super) fn pairing(arrow: &Arrow) -> [Bytes; 2] {
 }
 
 fn metadata(arrow: &Arrow) -> Bytes {
+    let flags = u8::from(arrow.critical) | (u8::from(arrow.kind.returning()) << 1);
+    let mut values = SmallVec::<[_; 7]>::from_slice(&[
+        (
+            play::ENTITY_SHARED_FLAGS,
+            EntityData::Byte(u8::from(arrow.fire > 0)),
+        ),
+        (play::ENTITY_NO_GRAVITY, EntityData::Bool(arrow.no_gravity)),
+        (play::ARROW_FLAGS, EntityData::Byte(flags)),
+        (play::ARROW_PIERCE_LEVEL, EntityData::Byte(arrow.pierce)),
+        (play::ARROW_IN_GROUND, EntityData::Bool(arrow.in_ground)),
+    ]);
+    match arrow.kind {
+        Kind::Arrow => values.push((play::ARROW_EFFECT_COLOUR, EntityData::VarInt(arrow.colour))),
+        Kind::Spectral { .. } => {}
+        Kind::Trident { loyalty, .. } => {
+            values.push((play::TRIDENT_LOYALTY, EntityData::Byte(loyalty)));
+            values.push((
+                play::TRIDENT_FOIL,
+                EntityData::Bool(crate::inventory::is_enchanted(&arrow.stack)),
+            ));
+        }
+    }
     encode(&play::SetEntityData {
         entity_id: arrow.id,
-        values: &[
-            (
-                play::ENTITY_SHARED_FLAGS,
-                EntityData::Byte(u8::from(arrow.fire > 0)),
-            ),
-            (play::ENTITY_NO_GRAVITY, EntityData::Bool(arrow.no_gravity)),
-            (
-                play::ARROW_FLAGS,
-                EntityData::Byte(u8::from(arrow.critical)),
-            ),
-            (play::ARROW_PIERCE_LEVEL, EntityData::Byte(arrow.pierce)),
-            (play::ARROW_IN_GROUND, EntityData::Bool(arrow.in_ground)),
-            (play::ARROW_EFFECT_COLOUR, EntityData::VarInt(arrow.colour)),
-        ],
+        values: &values,
     })
 }
 

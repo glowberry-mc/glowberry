@@ -172,7 +172,7 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
             })
         }
         "custom_name" | "item_name" => Component::Text(tag.clone()),
-        "lock" | "container_loot" | "map_decorations" => {
+        "intangible_projectile" | "lock" | "container_loot" | "map_decorations" => {
             Component::Other(ComponentValue::Nbt(tag.clone()))
         }
         "lore" => Component::Lore(tag.as_list()?.into()),
@@ -291,7 +291,7 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
         "dye" | "base_color" | "tropical_fish/base_color" | "tropical_fish/pattern_color" => {
             Component::Other(ComponentValue::VarInt(super::dye_id(tag.as_str()?)?))
         }
-        "bundle_contents" => Component::Other(ComponentValue::List(
+        "charged_projectiles" | "bundle_contents" => Component::Other(ComponentValue::List(
             tag.as_list()?.iter().map(template).collect::<Option<_>>()?,
         )),
         "pot_decorations" => {

@@ -94,6 +94,13 @@ pub enum ValueKind {
     ItemDamage,
     RepairWithXp,
     AmmoUse,
+    ChargeTime,
+    ProjectileCount,
+    ProjectileSpread,
+    Piercing,
+    Loyalty,
+    SpinStrength,
+
     BlockExperience,
     EquipmentDrops,
     FishingTimeReduction,

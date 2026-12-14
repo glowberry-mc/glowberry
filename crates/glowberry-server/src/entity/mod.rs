@@ -99,9 +99,10 @@ pub const BOTTLES: usize = 11;
 pub const PEARLS: usize = 12;
 pub const SPLASH_POTIONS: usize = 13;
 pub const LINGERING_POTIONS: usize = 14;
-pub const WIND_CHARGES: usize = 15;
-pub const BOBBERS: usize = 16;
-pub const CLOUDS: usize = 17;
+pub const ROCKETS: usize = 15;
+pub const WIND_CHARGES: usize = 16;
+pub const BOBBERS: usize = 17;
+pub const CLOUDS: usize = 18;
 pub const CARTS: usize = CLOUDS + 1;
 pub const CRYSTALS: usize = CARTS + 1;
 pub const BOATS: usize = CRYSTALS + 1;
@@ -701,7 +702,7 @@ impl Entities {
         let (kind, extra) = match slot.pool() {
             ITEMS => (saved::ITEM, &self.item(slot).saved.extra),
             ORBS => (saved::ORB, &self.orb(slot).saved.extra),
-            ARROWS => (arrow::NAME, &self.arrow(slot).extra),
+            ARROWS => (self.arrow(slot).kind.name(), &self.arrow(slot).extra),
             FALLING_BLOCKS => (falling_block::NAME, &self.falling_block(slot).extra),
             TNT => (tnt::NAME, &self.tnt(slot).extra),
             FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {

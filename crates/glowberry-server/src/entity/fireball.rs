@@ -98,10 +98,26 @@ impl Fireball {
     pub fn stack(&self, kind: Thrown) -> ItemStack {
         self.extra
             .as_ref()
-            .and_then(|nbt| nbt.compound("Item"))
+            .and_then(|nbt| {
+                nbt.compound(if matches!(kind, Thrown::Rocket { .. }) {
+                    "FireworksItem"
+                } else {
+                    "Item"
+                })
+            })
             .and_then(|stack| ItemStack::from_nbt(stack).ok())
             .filter(|stack| !stack.is_empty())
             .unwrap_or_else(|| ItemStack::new(kind.item(), 1, None))
+    }
+
+    pub fn stars(&self) -> usize {
+        self.extra
+            .as_ref()
+            .and_then(|data| data.compound("FireworksItem"))
+            .and_then(|item| item.compound("components"))
+            .and_then(|components| components.compound("minecraft:fireworks"))
+            .and_then(|fireworks| fireworks.list("explosions"))
+            .map_or(0, |stars| stars.len())
     }
 
     pub fn ice_damage(&self) -> f32 {
@@ -130,7 +146,7 @@ impl Fireball {
     pub fn accelerate(&mut self, wet: bool) {
         if let Some(kind) = self.thrown {
             self.flight_ticks = self.flight_ticks.saturating_add(1);
-            if kind == Thrown::Wind {
+            if matches!(kind, Thrown::Wind | Thrown::Rocket { .. }) {
                 return;
             }
             if !self.no_gravity {

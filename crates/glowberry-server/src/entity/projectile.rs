@@ -18,6 +18,19 @@ pub const ARROW: ProjectileType = ProjectileType {
     pool: super::ARROWS,
 };
 
+pub const SPECTRAL: ProjectileType = ProjectileType {
+    name: "minecraft:spectral_arrow",
+    pool: super::ARROWS,
+};
+pub const TRIDENT: ProjectileType = ProjectileType {
+    name: "minecraft:trident",
+    pool: super::ARROWS,
+};
+pub const ROCKET: ProjectileType = ProjectileType {
+    name: "minecraft:firework_rocket",
+    pool: super::ROCKETS,
+};
+
 pub const SMALL_FIREBALL: ProjectileType = ProjectileType {
     name: fireball::SMALL_NAME,
     pool: super::FIREBALLS,
@@ -64,6 +77,9 @@ pub const WIND: ProjectileType = ProjectileType {
 
 pub const TYPES: &[ProjectileType] = &[
     ARROW,
+    SPECTRAL,
+    TRIDENT,
+    ROCKET,
     SMALL_FIREBALL,
     LARGE_FIREBALL,
     ICE_BALL,
@@ -87,6 +103,7 @@ pub enum Thrown {
     Lingering,
     Pearl,
     Wind,
+    Rocket { age: u16, lifetime: u16 },
 }
 
 impl Thrown {
@@ -114,6 +131,7 @@ impl Thrown {
             Self::Lingering => &LINGERING,
             Self::Pearl => &PEARL,
             Self::Wind => &WIND,
+            Self::Rocket { .. } => &ROCKET,
         }
     }
 

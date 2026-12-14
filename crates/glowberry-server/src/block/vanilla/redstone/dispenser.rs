@@ -111,7 +111,10 @@ fn fire(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
     let shoot = !dropper
         && (matches!(
             name,
-            "minecraft:arrow" | "minecraft:tipped_arrow" | "minecraft:fire_charge"
+            "minecraft:arrow"
+                | "minecraft:spectral_arrow"
+                | "minecraft:tipped_arrow"
+                | "minecraft:fire_charge"
         ) || kind.is_some_and(|t| t != Thrown::Pearl));
     let launch = if !dropper
         && let Some(bucket @ (Bucket::Water | Bucket::Animal(_))) =

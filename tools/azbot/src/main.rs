@@ -30,6 +30,7 @@
 //! With `--path` it leads a cow around a wall with wheat.
 //! With `--zombie` it checks pursuit, melee, experience and daylight burning.
 //! With `--fish` it hooks a pig, swaps off the rod and reels in a catch.
+//! With `--projectiles` it checks crossbows, spectral arrows, Loyalty and fireworks.
 //! With `--throw` it checks snowballs, eggs, experience bottles, pearls and wind charges.
 //! With `--creeper` it checks swelling, blast damage, the crater and defusing.
 //! With `--skeleton` it takes an arrow hit and kills a skeleton with a bow.
@@ -90,6 +91,7 @@ mod minecart;
 mod nether;
 mod piglin;
 mod plants;
+mod projectiles;
 mod recipe;
 mod redstone;
 mod ride;
@@ -178,6 +180,7 @@ async fn main() -> AppExit {
             "--sleep" => state.sleep = true,
             "--fish" => state.fish = Some(fish::Role::Angler),
             "--fish-watch" => state.fish = Some(fish::Role::Observer),
+            "--projectiles" => state.projectiles = true,
             "--throw" => state.throw = true,
             "--nether" => state.nether = true,
             "--end" => state.end = true,
@@ -264,6 +267,7 @@ pub struct State {
     enchant_wire: enchant::Wire,
     sleep: bool,
     fish: Option<fish::Role>,
+    projectiles: bool,
     throw: bool,
     nether: bool,
     end: bool,
@@ -377,6 +381,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.brew {
         return brew::handle(bot, event, state.drank).await;
+    }
+    if state.projectiles {
+        return projectiles::handle(bot, event).await;
     }
     if state.throw {
         return throw::handle(bot, event).await;

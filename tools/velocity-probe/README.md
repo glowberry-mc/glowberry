@@ -145,3 +145,27 @@ For the steering cases the probe keeps simulation on the server with a
 player aboard and invokes steering just before the move. The replay feeds
 the same keys through the normal game tick, covering clients that never
 send vehicle positions. The two-client bot run checks the whole crossing.
+
+## Crossbows and tridents
+
+Record three vanilla 26.4 runs outside the checkout, then replay them together.
+
+```sh
+ref=$(mktemp -d)
+tools/velocity-probe/record-projectiles.sh "$ref"
+GLOWBERRY_PROJECTILE_TRACE="$ref" cargo test -p glowberry-server --lib game::bows
+```
+
+The `projectiles` mode of `ThrowProbe` records the launch and saved entity,
+including the sideways motion inherited from a moving player. It then
+fixes the initial velocity to remove random spread. Each tick in
+`flight.txt` gives position, velocity, ground contact, removal and the
+number of cows hit. The runs include two Piercing hits in one tick,
+spectral arrows, rocket bursts on contact with a wall or cow, tridents
+in air and water and two Loyalty levels returning from a wall. The Riptide rows measure the lift and velocity on
+release and the spin flag and wear through tick 21. A connected player
+reports their own movement after launch.
+
+The [mob probe](../mob-probe/README.md#projectile-impacts) supplies
+`mobs.txt` and the [enchantment probe](../enchantment-probe/README.md#crossbows)
+supplies `vanilla.tsv`. Keep the recordings and worlds out of Git.
