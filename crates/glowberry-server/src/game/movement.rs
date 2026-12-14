@@ -525,12 +525,12 @@ impl Game {
         let mut impact = 0.;
         let mut wear = false;
         if p.gliding() {
-            // A ladder or scaffold accepts the request, then takes over travel
-            // on this tick. Vines also have the climbable tag but allow flight.
-            let feet = terrain.block(block_at(p.position)).block();
+            // A climbable block accepts the request, then takes over travel on
+            // this tick, unless it is tagged as one a glider passes through.
+            let feet = block_at(p.position);
             if !p.can_glide()
-                || feet == blocks::LADDER.block()
-                || feet == blocks::SCAFFOLDING.block()
+                || (terrain.climbing(feet)
+                    && !tags::block::CAN_GLIDE_THROUGH.contains(terrain.block(feet).block().0))
             {
                 p.motion.wing = 0;
                 p.motion.velocity = [0.; 3];
