@@ -70,12 +70,12 @@ impl Stance {
         }
     }
 
-    fn eye_height(self) -> f64 {
-        f64::from(match self {
+    pub(super) fn eye_height(self) -> f32 {
+        match self {
             Self::Standing => 1.62_f32,
             Self::Crouching => 1.27_f32,
             Self::Crawling => 0.4_f32,
-        })
+        }
     }
 }
 
@@ -274,6 +274,7 @@ impl Game {
         player.send(&player.abilities());
         let uuid = player.uuid;
         if crouching != player.crouching() {
+            self.fit_stance(index);
             self.sync_player_use(index);
         }
         self.broadcast(&play::PlayerInfoGameMode(&[(uuid, mode)]));
@@ -1009,7 +1010,8 @@ impl Game {
         let player = &mut self.players[index];
         let to = player.position;
         let delta: [f64; 3] = std::array::from_fn(|i| to[i] - from[i]);
-        let in_water = physics::in_water(&self.world, [to[0], to[1] + 0.1, to[2]]);
+        let (in_water, cushioned) =
+            player.move_contacts(&self.world, delta[1], self.shared.config.allow_flight);
         if was_on_ground && !player.on_ground && delta[1] > 0.0 {
             // A jump.
             let cost = if player.sprinting { 0.2 } else { 0.05 };
@@ -1041,6 +1043,7 @@ impl Game {
             || in_water
             || slow_falling
             || levitating
+            || cushioned
             || (player.vitals.fall_distance > 0.0 && self.world.in_berry_bush(player.hitbox()))
         {
             player.vitals.fall_distance = 0.0;
@@ -1051,7 +1054,7 @@ impl Game {
         let landed = player.vitals.fall(
             delta[1],
             player.on_ground,
-            in_water || slow_falling || levitating,
+            in_water || slow_falling || levitating || cushioned,
         );
         // A wind jump only costs the height lost below the point of the burst.
         // Ground packets can still be in flight when the impulse goes out.
@@ -1102,7 +1105,13 @@ impl Game {
             let floor = self
                 .world
                 .block(crate::entity::mob::block_at([x, y - 0.2, z]));
-            self.hurt_from_landing(index, vitals::Landing { distance, floor });
+            // In the packet trace sneaking suppresses the bounce, but
+            // neither player landing on slime takes damage.
+            if floor == glowberry_data::block::SLIME_BLOCK {
+                self.players[index].bounce();
+            } else {
+                self.hurt_from_landing(index, vitals::Landing { distance, floor });
+            }
         }
         let player = &self.players[index];
         if player.on_ground
@@ -1552,6 +1561,7 @@ impl Game {
                 DamageKind::Drown => "death.attack.drown.player",
                 DamageKind::Starve => "death.attack.starve.player",
                 DamageKind::Explosion => "death.attack.explosion.player",
+                DamageKind::FlyIntoWall => "death.attack.flyIntoWall.player",
                 DamageKind::InWall => "death.attack.inWall.player",
                 DamageKind::Wither => "death.attack.wither.player",
                 DamageKind::Magic => "death.attack.magic.player",
@@ -1722,13 +1732,13 @@ impl Game {
         if !player.vitals.is_dead()
             && player.sleep.bed.is_none()
             && !player.game_mode.is_invulnerable()
-            && physics::eyes_in_wall(&self.world, [x, y + player.stance.eye_height(), z], 0.6)
+            && physics::eyes_in_wall(&self.world, [x, y + f64::from(player.eye_height()), z], 0.6)
         {
             self.hurt(index, DamageKind::InWall, 1.0);
         }
     }
 
-    /// The void, pose changes, hunger and healing for one player.
+    /// The void, hunger and healing for one player.
     pub(super) fn tick_vitals(&mut self, index: usize) {
         let player = &mut self.players[index];
         if player.position[1] < f64::from(self.world.min_y() - 64) {
@@ -1738,26 +1748,6 @@ impl Game {
         let player = &mut self.players[index];
         if player.vitals.is_dead() {
             return;
-        }
-        // The new pose takes effect after this tick's eye check. A player can
-        // duck under a head-height block if their feet still have room.
-        let desired = if player.crouching() {
-            Stance::Crouching
-        } else {
-            Stance::Standing
-        };
-        let fits = |stance: Stance| {
-            !physics::is_stuck(
-                &self.world,
-                &block::bounding_box(player.position, stance.height()),
-            )
-        };
-        if player.game_mode == GameMode::Spectator || fits(desired) {
-            player.stance = desired;
-        } else if matches!(desired, Stance::Standing) && fits(Stance::Crouching) {
-            player.stance = Stance::Crouching;
-        } else if fits(Stance::Crawling) {
-            player.stance = Stance::Crawling;
         }
         let natural_regeneration = self
             .world

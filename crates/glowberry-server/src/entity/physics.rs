@@ -479,7 +479,16 @@ fn colliders(terrain: &dyn Terrain, area: &Aabb) -> SmallVec<[Aabb; 8]> {
 }
 
 /// How far `moving` can go along `axis` before hitting one of `boxes`.
-pub(super) fn clip(boxes: &[Aabb], moving: &Aabb, axis: usize, mut distance: f64) -> f64 {
+pub(super) fn clip(boxes: &[Aabb], moving: &Aabb, axis: usize, distance: f64) -> f64 {
+    clip_axis(boxes.iter().copied(), moving, axis, distance)
+}
+
+fn clip_axis(
+    boxes: impl Iterator<Item = Aabb>,
+    moving: &Aabb,
+    axis: usize,
+    mut distance: f64,
+) -> f64 {
     let others = [(axis + 1) % 3, (axis + 2) % 3];
     for b in boxes {
         let overlaps = others
@@ -551,6 +560,23 @@ pub fn collide_with_support<const LAVA: bool, const POWDER: bool>(
 }
 
 pub(crate) fn clip_move(boxes: &[Aabb], bbox: &Aabb, delta: [f64; 3]) -> Moved {
+    clip_by(bbox, delta, |moving, axis, distance| {
+        clip(boxes, moving, axis, distance)
+    })
+}
+
+/// Stream each narrow sweep. A long diagonal packet never builds a list
+/// of every collision shape in the box between the two positions.
+pub(crate) fn sweep(terrain: &dyn Terrain, bbox: &Aabb, delta: [f64; 3]) -> Moved {
+    clip_by(bbox, delta, |moving, axis, distance| {
+        let mut area = *moving;
+        area.min[axis] += distance.min(0.);
+        area.max[axis] += distance.max(0.);
+        clip_axis(block_collisions(terrain, &area), moving, axis, distance)
+    })
+}
+
+fn clip_by(bbox: &Aabb, delta: [f64; 3], clip: impl Fn(&Aabb, usize, f64) -> f64) -> Moved {
     // Y first, then whichever horizontal axis moves further, X on a tie.
     let order = if delta[0].abs() < delta[2].abs() {
         [1, 2, 0]
@@ -563,7 +589,7 @@ pub(crate) fn clip_move(boxes: &[Aabb], bbox: &Aabb, delta: [f64; 3]) -> Moved {
         if delta[axis] == 0.0 {
             continue;
         }
-        let allowed = clip(boxes, &moving, axis, delta[axis]);
+        let allowed = clip(&moving, axis, delta[axis]);
         moving = shifted(&moving, axis, allowed);
         done[axis] = allowed;
     }

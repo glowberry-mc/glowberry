@@ -95,6 +95,26 @@ impl Fireball {
         }
     }
 
+    pub fn carry(&mut self, stack: &ItemStack) {
+        if stack.patch().is_some()
+            && let Some(stack) = stack.to_nbt(|component| {
+                tracing::warn!(
+                    component = component.name(),
+                    "projectile component has no saved form"
+                );
+            })
+        {
+            self.extra = Some(std::sync::Arc::new(glowberry_nbt::Compound::new().with(
+                if matches!(self.thrown, Some(Thrown::Rocket { .. })) {
+                    "FireworksItem"
+                } else {
+                    "Item"
+                },
+                stack,
+            )));
+        }
+    }
+
     pub fn stack(&self, kind: Thrown) -> ItemStack {
         self.extra
             .as_ref()
@@ -146,6 +166,17 @@ impl Fireball {
     pub fn accelerate(&mut self, wet: bool) {
         if let Some(kind) = self.thrown {
             self.flight_ticks = self.flight_ticks.saturating_add(1);
+            if matches!(
+                kind,
+                Thrown::Rocket {
+                    flight: super::projectile::RocketFlight::Rising,
+                    ..
+                }
+            ) {
+                self.velocity[0] *= 1.15;
+                self.velocity[1] += 0.04;
+                self.velocity[2] *= 1.15;
+            }
             if matches!(kind, Thrown::Wind | Thrown::Rocket { .. }) {
                 return;
             }

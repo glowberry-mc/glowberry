@@ -27,7 +27,7 @@ use glowberry_protocol::{
         config::ClientInformation,
         inventory::{SetHeldSlot, UpdateRecipes},
         login::ProfileProperty,
-        play::{self, EntityData, GameMode, MovePlayer, PlayerListEntry},
+        play::{self, EntityData, GameMode, PlayerListEntry},
     },
 };
 use tracing::{debug, error, info, warn};
@@ -93,6 +93,7 @@ mod items;
 mod leads;
 mod lightning;
 pub(crate) mod mobs;
+mod movement;
 mod orbs;
 mod pearls;
 #[cfg(feature = "plugins")]
@@ -332,6 +333,7 @@ struct Player {
     sneaking: bool,
     controls: riding::Controls,
     stance: survival::Stance,
+    motion: movement::Motion,
     sprinting: bool,
     flying: bool,
     fly_speed: f32,
@@ -411,7 +413,7 @@ impl Player {
             yaw: self.yaw,
             pitch: self.pitch,
             sneaking: self.sneaking,
-            crouching: self.crouching(),
+            eye_height: self.eye_height(),
             main_hand: self.inventory.main_hand(),
             off_hand: self.inventory.off_hand(),
             creative: self.game_mode == GameMode::Creative,
@@ -423,9 +425,13 @@ impl Player {
     fn pose(&self) -> play::EntityPose {
         if self.sleep.bed.is_some() {
             play::EntityPose::Sleeping
+        } else if self.gliding() {
+            play::EntityPose::FallFlying
         } else if self.in_spin_pose() {
             play::EntityPose::SpinAttack
-        } else if self.crouching() {
+        } else if self.motion.swimming || matches!(self.stance, survival::Stance::Crawling) {
+            play::EntityPose::Swimming
+        } else if matches!(self.stance, survival::Stance::Crouching) {
             play::EntityPose::Crouching
         } else {
             play::EntityPose::Standing
@@ -441,7 +447,9 @@ impl Player {
                     max: [x + 0.1, y + 0.2, z + 0.1],
                 };
             }
-            play::EntityPose::SpinAttack => 0.6,
+            play::EntityPose::SpinAttack
+            | play::EntityPose::Swimming
+            | play::EntityPose::FallFlying => 0.6,
             play::EntityPose::Crouching => 1.5,
             _ => 1.8,
         };
@@ -933,6 +941,7 @@ impl Game {
             sneaking: false,
             controls: Default::default(),
             stance: survival::Stance::Standing,
+            motion: movement::Motion::default(),
             sprinting: false,
             flying: match game_mode {
                 GameMode::Spectator => true,
@@ -1530,6 +1539,7 @@ impl Game {
         let player = &mut self.players[index];
         if player.sneaking != sneaking {
             player.sneaking = sneaking;
+            self.fit_stance(index);
             self.sync_player_use(index);
         }
     }
@@ -1834,10 +1844,12 @@ impl Game {
                 let crouching = player.crouching();
                 player.flying = flying && player.may_fly();
                 if crouching != player.crouching() {
+                    self.fit_stance(index);
                     self.sync_player_use(index);
                 }
             }
             play::Serverbound::PlayerCommand(command) => match command {
+                play::PlayerCommand::StartGliding => self.start_gliding(index),
                 play::PlayerCommand::OpenInventory => self.open_ridden_boat(index),
                 play::PlayerCommand::Jump(strength) => self.charge_jump(index, strength),
                 play::PlayerCommand::LeaveBed => self.wake_player(index),
@@ -1889,6 +1901,7 @@ impl Game {
         player.wind_origin = None;
         player.position = position;
         player.last_tick_position = position;
+        player.motion.reset_position();
         player.known_movement = [0.0; 3];
         player.yaw = angles[0] + if relative[3] { previous[0] } else { 0.0 };
         player.pitch = (angles[1] + if relative[4] { previous[1] } else { 0.0 }).clamp(-90.0, 90.0);
@@ -2118,7 +2131,21 @@ impl Game {
         }
         if pass {
             let slot = bows::hand_slot(&self.players[index], packet.hand);
-            self.start_eating(index, packet.hand, slot);
+            if self.players[index].inventory.slot(slot).item().name()
+                == crate::entity::projectile::ROCKET.name
+            {
+                use crate::block::DirectionExt;
+                let normal = hit.face.step();
+                self.use_rocket(
+                    index,
+                    packet.hand,
+                    Some(std::array::from_fn(|i| {
+                        location[i] + f64::from(normal[i]) * 0.15
+                    })),
+                );
+            } else {
+                self.start_eating(index, packet.hand, slot);
+            }
         }
     }
 
@@ -2209,60 +2236,6 @@ impl Game {
                     .for_each(|body| viewer.send_bytes(body.clone()));
             }
         }
-    }
-
-    fn move_player(&mut self, index: usize, movement: MovePlayer) {
-        let player = &mut self.players[index];
-        if player.awaiting_teleport.is_some() || player.sleep.bed.is_some() {
-            return;
-        }
-        if player.controls.vehicle != 0 {
-            if let Some([yaw, pitch]) = movement.rotation
-                && yaw.is_finite()
-                && pitch.is_finite()
-            {
-                player.yaw = yaw;
-                player.pitch = pitch.clamp(-90., 90.);
-                player.moved = true;
-            }
-            return;
-        }
-        let (from, was_on_ground) = (player.position, player.on_ground);
-        if let Some(position) = movement.position {
-            if position.iter().any(|v| !v.is_finite() || v.abs() > 3.0e7) {
-                let conn = player.conn;
-                self.leave(conn, Some("Invalid move player packet received"));
-                return;
-            }
-            // A client that jumps across the map every packet would otherwise
-            // keep asking for fresh terrain. Server teleports reset this origin.
-            let origin = player.last_tick_position;
-            let distance_squared: f64 = (0..3).map(|i| (position[i] - origin[i]).powi(2)).sum();
-            if distance_squared > 30.0_f64.powi(2)
-                && self
-                    .world
-                    .game_rules()
-                    .get_bool("minecraft:player_movement_check", true)
-            {
-                let rotation = [player.yaw, player.pitch];
-                self.teleport_player(index, origin, rotation, [false; 5]);
-                return;
-            }
-            player.position = position;
-        }
-        if let Some([yaw, pitch]) = movement.rotation
-            && yaw.is_finite()
-            && pitch.is_finite()
-        {
-            player.yaw = yaw;
-            player.pitch = pitch.clamp(-90.0, 90.0);
-        }
-        player.on_ground = movement.on_ground;
-        player.moved = true;
-        if !player.vitals.is_dead() && player.game_mode != GameMode::Spectator {
-            self.moved(index, from, was_on_ground);
-        }
-        self.update_view_centre(index);
     }
 
     fn update_view_centre(&mut self, index: usize) {
@@ -2411,6 +2384,7 @@ impl Game {
             self.tick_digging(i);
             self.tick_player_suffocation(i);
             self.tick_player_effects(i);
+            self.tick_movement(i);
             self.tick_vitals(i);
             self.tick_player_use(i);
             self.tick_player_projectiles(i);
@@ -2539,11 +2513,15 @@ impl Game {
         for player in &mut self.players {
             player.command_spam = player.command_spam.saturating_sub(1);
             player.creative_drop_spam = player.creative_drop_spam.saturating_sub(1);
+            if player.floating_too_long(self.shared.config.allow_flight) {
+                timed_out.push((player.conn, "Flying is not enabled on this server"));
+                continue;
+            }
             if now - player.keep_alive_sent < KEEP_ALIVE_INTERVAL {
                 continue;
             }
             if player.keep_alive_pending.is_some() {
-                timed_out.push(player.conn);
+                timed_out.push((player.conn, "Timed out"));
             } else {
                 let id = (now - self.started).as_millis() as i64;
                 player.keep_alive_pending = Some(id);
@@ -2551,8 +2529,8 @@ impl Game {
                 player.send(&play::KeepAlive(id));
             }
         }
-        for conn in timed_out {
-            self.leave(conn, Some("Timed out"));
+        for (conn, reason) in timed_out {
+            self.leave(conn, Some(reason));
         }
 
         if self.ticks.is_multiple_of(20) {

@@ -187,12 +187,6 @@ impl StoredEntity {
             {
                 Some(Self::Arrow(read_arrow(nbt, base, name)))
             }
-            // Only free rockets fired from crossbows follow this flight path.
-            name if name == projectile::ROCKET.name
-                && !nbt.bool("ShotAtAngle").unwrap_or(false) =>
-            {
-                None
-            }
             name if projectile::TYPES.iter().any(|ty| ty.name == name) => {
                 Some(Self::Fireball(read_fireball(nbt, base, name)))
             }
@@ -1106,6 +1100,12 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
     }
     if name == projectile::ROCKET.name {
         entity.thrown = Some(projectile::Thrown::Rocket {
+            flight: if nbt.bool("ShotAtAngle").unwrap_or(false) {
+                projectile::RocketFlight::Shot
+            } else {
+                // The attachment is a network id, never part of the save.
+                projectile::RocketFlight::Rising
+            },
             age: nbt.int("Life").unwrap_or_default().clamp(0, 65534) as u16,
             lifetime: nbt.int("LifeTime").unwrap_or_default().clamp(0, 65534) as u16,
         });
@@ -1167,10 +1167,15 @@ pub(crate) fn write_fireball(entity: Fireball) -> Compound {
     if entity.left_owner {
         nbt.insert("LeftOwner", true);
     }
-    if let Some(projectile::Thrown::Rocket { age, lifetime }) = entity.thrown {
+    if let Some(projectile::Thrown::Rocket {
+        flight,
+        age,
+        lifetime,
+    }) = entity.thrown
+    {
         nbt.insert("Life", i32::from(age));
         nbt.insert("LifeTime", i32::from(lifetime));
-        nbt.insert("ShotAtAngle", true);
+        nbt.insert("ShotAtAngle", flight == projectile::RocketFlight::Shot);
         if !nbt.contains("FireworksItem") {
             nbt.insert(
                 "FireworksItem",

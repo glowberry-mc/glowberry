@@ -950,3 +950,70 @@ fn star_rocket_contact_matches_vanilla() {
     assert_eq!(bursts, 2);
     game.shutdown();
 }
+
+#[test]
+fn hand_rockets_save_their_stars_and_only_boost_the_attached_player() {
+    use crate::entity::projectile::{RocketFlight, Thrown};
+    use glowberry_protocol::packets::block::{BlockHit, UseItemOn};
+    let (_dir, mut game) = fixture();
+    let player = &mut game.players[0];
+    player.spawn_protection = 0;
+    player.inventory.set_slot(6, item("elytra"));
+    let rockets = ItemStack::from_nbt(&rocket_item(1)).unwrap().with_count(2);
+    player.inventory.set_slot(OFF_HAND, rockets);
+    use_item(&mut game, Hand::Off, 0.);
+    assert_eq!(game.players[0].inventory.off_hand().count(), 2);
+    let floor = BlockPos::new(8, 99, 4);
+    game.world.set_block(floor, block::STONE);
+    game.use_item_on(
+        0,
+        UseItemOn {
+            hand: Hand::Off,
+            sequence: 2,
+            hit: BlockHit {
+                pos: floor,
+                face: glowberry_data::property::Direction::Up,
+                cursor: [0.5, 1., 0.5],
+                inside: false,
+                world_border: false,
+            },
+        },
+    );
+    let slot = game.entities.at(0);
+    game.tick_fireball(slot);
+    let rocket = game.entities.fireball(slot);
+    close(rocket.pos[1], "100.24");
+    let data = StoredEntity::Fireball(rocket.clone()).into_nbt().unwrap();
+    assert_eq!(data.compound("FireworksItem"), Some(&rocket_item(1)));
+    let StoredEntity::Fireball(restored) =
+        StoredEntity::read_counting(data, game.world.mob_registry(), &mut Default::default())
+            .unwrap()
+    else {
+        panic!("missing hand rocket")
+    };
+    assert_eq!(restored.owner, game.players[0].uuid.as_u128());
+    assert_eq!(restored.thrown, rocket.thrown);
+    assert_eq!(restored.stars(), 1);
+
+    game.players[0].on_ground = false;
+    game.start_gliding(0);
+    use_item(&mut game, Hand::Off, 0.);
+    assert!(game.players[0].inventory.off_hand().is_empty());
+    let attached = game.entities.at(1);
+    assert!(matches!(
+        game.entities.fireball(attached).thrown,
+        Some(Thrown::Rocket {
+            flight: RocketFlight::Attached,
+            lifetime: 20..=31,
+            ..
+        })
+    ));
+    game.players[0].position[2] += 6.;
+    for _ in 0..32 {
+        game.tick_fireball(attached);
+    }
+    assert!(game.entities.removed(attached));
+    assert!(!game.entities.removed(slot));
+    assert_eq!(game.players[0].vitals.health, 13.);
+    game.shutdown();
+}

@@ -5,7 +5,7 @@ use glowberry_data::{Aabb, EntityTypeId};
 use glowberry_protocol::{
     encode,
     packets::{
-        block::UseItem,
+        block::{Hand, UseItem},
         play::{self, EntityData, GameMode},
     },
 };
@@ -27,7 +27,7 @@ use crate::{
         LARGE_FIREBALLS, Slot,
         fireball::{self, Fireball},
         intersects,
-        projectile::{self, Thrown, length_squared},
+        projectile::{self, RocketFlight, Thrown, length_squared},
     },
     vitals::DamageKind,
     world::chunk::ChunkPos,
@@ -53,6 +53,7 @@ pub(super) enum Impact {
 
 pub(super) fn rocket(
     stack: &glowberry_protocol::item::ItemStack,
+    flight: RocketFlight,
     rng: &mut crate::rng::Rng,
 ) -> Thrown {
     use glowberry_protocol::item::{Component, ComponentValue};
@@ -64,12 +65,47 @@ pub(super) fn rocket(
         _ => 1,
     };
     Thrown::Rocket {
+        flight,
         age: 0,
         lifetime: 10 * (duration + 1) + rng.below(6) as u16 + rng.below(7) as u16,
     }
 }
 
 impl Game {
+    pub(super) fn use_rocket(&mut self, index: usize, hand: Hand, launch: Option<[f64; 3]>) {
+        let player = &mut self.players[index];
+        if player.vitals.is_dead()
+            || player.game_mode == GameMode::Spectator
+            || player.awaiting_teleport.is_some()
+        {
+            return;
+        }
+        let stack = player
+            .inventory
+            .slot(super::bows::hand_slot(player, hand))
+            .with_count(1);
+        let mut ball = Fireball::new(
+            crate::host::uuid().as_u128(),
+            launch.unwrap_or(player.position),
+            [0.; 3],
+        );
+        ball.id = self.next_entity_id;
+        self.next_entity_id += 1;
+        ball.owner = player.uuid.as_u128();
+        ball.owner_id = player.entity_id;
+        let flight = if launch.is_some() {
+            RocketFlight::Rising
+        } else {
+            RocketFlight::Attached
+        };
+        ball.thrown = Some(rocket(&stack, flight, &mut self.rng));
+        ball.carry(&stack);
+        let mut drift = || (self.rng.next_f64() - self.rng.next_f64()) * 0.002297;
+        ball.velocity = [drift(), 0.05, drift()];
+        self.entities.add_fireball(ball);
+        player.inventory.consume(hand == Hand::Off, 1);
+    }
+
     pub(super) fn use_throwable(
         &mut self,
         index: usize,
@@ -238,6 +274,39 @@ impl Game {
         if fireball.removed {
             return;
         }
+        if matches!(
+            fireball.thrown,
+            Some(Thrown::Rocket {
+                flight: RocketFlight::Attached,
+                ..
+            })
+        ) {
+            let Some(pilot) = self
+                .players
+                .iter_mut()
+                .find(|p| p.entity_id == fireball.owner_id && !p.vitals.is_dead())
+            else {
+                self.entities.fireball_mut(slot).removed = true;
+                return;
+            };
+            let ball = self.entities.fireball_mut(slot);
+            ball.velocity = pilot.boost_glider();
+            ball.pos = pilot.position;
+            if pilot.gliding() {
+                // The rocket trails beside the glider's dominant arm.
+                let side = match pilot.client.main_hand {
+                    glowberry_protocol::packets::config::MainHand::Right => 1.,
+                    glowberry_protocol::packets::config::MainHand::Left => -1.,
+                };
+                let angle = f64::from((10. - side * pilot.yaw).to_radians());
+                ball.pos[0] -= f64::from(side * crate::block::table_cos(angle)) * 0.5;
+                ball.pos[2] += f64::from(crate::block::table_sin(angle)) * 0.5;
+            }
+            ball.has_been_shot = true;
+            self.tick_rocket(slot, false);
+            self.entities.refile(slot, before);
+            return;
+        }
         let ticket = fireball.player_pearl.then(|| Ticket::new(fireball));
         if let Some(ticket) = ticket
             && !ticket.prepare(&mut self.world)
@@ -333,36 +402,14 @@ impl Game {
 
         let fireball = self.entities.fireball_mut(slot);
         fireball.has_been_shot = true;
-        if let Some(Thrown::Rocket { mut age, lifetime }) = thrown {
+        if matches!(thrown, Some(Thrown::Rocket { .. })) {
             let movement = crate::entity::physics::collide(&self.world, &bounds, fireball.velocity);
             fireball.pos = std::array::from_fn(|i| before[i] + movement.delta[i]);
-            age = age.saturating_add(1);
-            fireball.thrown = Some(Thrown::Rocket { age, lifetime });
-            let burst =
-                hit.is_some() || age > lifetime || (block.is_some() && fireball.stars() != 0);
-            if age == 1 {
-                let position = fireball.pos;
-                self.apply_effects([crate::block::Effect::Sound {
-                    except: None,
-                    sound: glowberry_protocol::packets::block::Sound {
-                        sound: glowberry_data::SoundEventId::from_name(
-                            "minecraft:entity.firework_rocket.launch",
-                        )
-                        .unwrap(),
-                        source: 8,
-                        position,
-                        volume: 3.0,
-                        pitch: 1.0,
-                        seed: 0,
-                    },
-                }]);
-            }
+            let hit_rocket = hit.is_some() || (block.is_some() && fireball.stars() != 0);
             if let Some((pos, _, _)) = block {
                 self.hit_target_block(pos, stop, 8, false);
             }
-            if burst {
-                self.burst_rocket(slot);
-            }
+            self.tick_rocket(slot, hit_rocket);
         } else if let Some((victim, time, _)) = hit {
             fireball.pos = path.point(time);
             if let Some(kind) = thrown {
@@ -413,11 +460,47 @@ impl Game {
         self.entities.refile(slot, before);
     }
 
+    fn tick_rocket(&mut self, slot: Slot, hit: bool) {
+        let fireball = self.entities.fireball_mut(slot);
+        let Some(Thrown::Rocket { age, lifetime, .. }) = &mut fireball.thrown else {
+            unreachable!()
+        };
+        *age = age.saturating_add(1);
+        let burst = hit || *age > *lifetime;
+        if *age == 1 {
+            let position = fireball.pos;
+            self.apply_effects([crate::block::Effect::Sound {
+                except: None,
+                sound: glowberry_protocol::packets::block::Sound {
+                    sound: glowberry_data::SoundEventId::from_name(
+                        "minecraft:entity.firework_rocket.launch",
+                    )
+                    .unwrap(),
+                    source: 8,
+                    position,
+                    volume: 3.0,
+                    pitch: 1.0,
+                    seed: 0,
+                },
+            }]);
+        }
+        if burst {
+            self.burst_rocket(slot);
+        }
+    }
+
     fn burst_rocket(&mut self, slot: Slot) {
         let rocket = self.entities.fireball_mut(slot);
         rocket.removed = true;
         let (id, pos, owner) = (rocket.id, rocket.pos, rocket.owner);
         let stars = rocket.stars();
+        let attached = matches!(
+            rocket.thrown,
+            Some(Thrown::Rocket {
+                flight: RocketFlight::Attached,
+                ..
+            })
+        );
         self.broadcast_entity(
             id,
             encode(&play::EntityEvent {
@@ -452,7 +535,13 @@ impl Game {
         let cause = self.fireball_shooter(owner);
         for target in targets {
             let point = target.position(self);
-            let distance = super::mobs::distance_squared(pos, point).sqrt();
+            let rider = attached
+                && matches!(target, Living::Player(i) if self.players[i].uuid.as_u128() == owner);
+            let distance = if rider {
+                0.
+            } else {
+                super::mobs::distance_squared(pos, point).sqrt()
+            };
             if distance >= 5.0 {
                 continue;
             }
@@ -461,9 +550,10 @@ impl Game {
                 (point[1] + target.bounds(self).max[1]) * 0.5,
                 point[2],
             ];
-            if [point, middle]
-                .into_iter()
-                .all(|end| Ray::between(pos, end).hits_collision(&self.world))
+            if !rider
+                && [point, middle]
+                    .into_iter()
+                    .all(|end| Ray::between(pos, end).hits_collision(&self.world))
             {
                 continue;
             }
@@ -832,8 +922,17 @@ pub(super) fn pairing(fireball: &Fireball) -> [Bytes; 2] {
     };
     let mut values = smallvec::SmallVec::<[_; 3]>::new();
     values.push(value);
-    if matches!(fireball.thrown, Some(Thrown::Rocket { .. })) {
-        values.push((play::FIREWORK_SHOT_AT_ANGLE, EntityData::Bool(true)));
+    if let Some(Thrown::Rocket { flight, .. }) = fireball.thrown {
+        match flight {
+            RocketFlight::Attached => values.push((
+                play::FIREWORK_ATTACHED_TO,
+                EntityData::OptionalUnsignedInt(Some(fireball.owner_id as u32)),
+            )),
+            RocketFlight::Shot => {
+                values.push((play::FIREWORK_SHOT_AT_ANGLE, EntityData::Bool(true)))
+            }
+            RocketFlight::Rising => {}
+        }
     }
     if fireball.no_gravity {
         values.push((play::ENTITY_NO_GRAVITY, EntityData::Bool(true)));

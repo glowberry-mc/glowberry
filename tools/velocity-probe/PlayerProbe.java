@@ -1,0 +1,430 @@
+import com.mojang.authlib.GameProfile;
+import com.mojang.serialization.Lifecycle;
+import java.io.PrintWriter;
+import java.nio.file.Path;
+import java.util.*;
+import java.util.function.Predicate;
+import net.minecraft.SharedConstants;
+import net.minecraft.commands.Commands;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.network.*;
+import net.minecraft.network.protocol.*;
+import net.minecraft.network.protocol.game.*;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.server.Services;
+import net.minecraft.server.WorldLoader;
+import net.minecraft.server.WorldStem;
+import net.minecraft.server.dedicated.DedicatedPlayerList;
+import net.minecraft.server.dedicated.DedicatedServer;
+import net.minecraft.server.dedicated.DedicatedServerSettings;
+import net.minecraft.server.level.*;
+import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.notifications.NotificationManager;
+import net.minecraft.server.packs.repository.PackRepository;
+import net.minecraft.server.packs.repository.ServerPacksSource;
+import net.minecraft.server.players.NameAndId;
+import net.minecraft.server.players.UserNameToIdResolver;
+import net.minecraft.util.datafix.DataFixers;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.*;
+import net.minecraft.world.entity.player.Abilities;
+import net.minecraft.world.entity.player.Input;
+import net.minecraft.world.item.*;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.LevelSettings;
+import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.block.*;
+import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.level.levelgen.WorldDimensions;
+import net.minecraft.world.level.levelgen.WorldGenSettings;
+import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.world.level.storage.LevelDataAndDimensions;
+import net.minecraft.world.level.storage.LevelStorageSource;
+import net.minecraft.world.level.storage.PrimaryLevelData;
+import net.minecraft.world.phys.*;
+
+/** Two offline connections to a stock dedicated server. No client prediction. */
+public class PlayerProbe {
+    public static void main(String[] args) {
+        try {
+            SharedConstants.tryDetectVersion();
+            Bootstrap.bootStrap();
+            var settings = new DedicatedServerSettings(Path.of("server.properties"));
+            try (var storage = LevelStorageSource.createDefault(Path.of(".")).validateAndCreateAccess("world")) {
+                var packs = ServerPacksSource.createPackRepository(storage);
+                try (var server = new OfflineServer(storage, packs, loadWorld(packs, settings), settings);
+                     var out = new PrintWriter("players.txt")) {
+                    server.open(storage);
+                    server.overworld().getChunk(0, 0);
+                    record(server.overworld(), out);
+                    if (out.checkError()) throw new IllegalStateException("Writing players.txt");
+                }
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+            System.exit(1);
+        }
+        System.exit(0);
+    }
+
+    static class Client extends Connection implements ServerEntity.Synchronizer {
+        ClientboundPlayerPositionPacket correction;
+        int flags, pose;
+        boolean kicked;
+        @Override public void disconnectNonBlocking(DisconnectionDetails reason) { kicked = true; }
+        @Override public void disconnect(DisconnectionDetails reason) { kicked = true; }
+        ServerPlayer player;
+        Client(ServerLevel level, String name) {
+            super(PacketFlow.SERVERBOUND);
+            var server = level.getServer();
+            var profile = new GameProfile(UUID.randomUUID(), name);
+            player = new ServerPlayer(server, level, profile, ClientInformation.createDefault());
+            server.getPlayerList().placeNewPlayer(this, player, CommonListenerCookie.createInitial(profile, false));
+            player.setGameMode(GameType.SURVIVAL);
+            player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+            ack();
+        }
+        void ack() {
+            if (correction == null) return;
+            var pos = correction.change().position();
+            player.connection.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(
+                correction.id(), pos.x, pos.y, pos.z, 0, 0));
+            correction = null;
+        }
+        @Override public <T extends PacketListener> void setupInboundProtocol(ProtocolInfo<T> protocol, T listener) {}
+        @Override public boolean isConnected() { return true; }
+        @Override public void flushChannel() {}
+        @Override public void send(Packet<?> packet, io.netty.channel.ChannelFutureListener listener, boolean flush) {
+            if (packet instanceof net.minecraft.network.protocol.common.ClientboundDisconnectPacket) kicked = true;
+            if (packet instanceof ClientboundPlayerPositionPacket p) correction = p;
+            if (packet instanceof ClientboundSetEntityDataPacket data && data.id() != player.getId()) {
+                for (var field : data.packedItems()) {
+                    if (field.id() == 0) flags = Byte.toUnsignedInt((Byte)field.value());
+                    if (field.id() == 6) pose = ((Pose)field.value()).ordinal();
+                }
+            }
+        }
+        public void sendToTrackingPlayers(Packet<? super ClientGamePacketListener> packet) { send(packet); }
+        public void sendToTrackingPlayersAndSelf(Packet<? super ClientGamePacketListener> packet) { send(packet); }
+        public void sendToTrackingPlayersFiltered(Packet<? super ClientGamePacketListener> packet, Predicate<ServerPlayer> filter) {
+            if (filter.test(player)) send(packet);
+        }
+        void reset(double z, boolean ground) {
+            ack();
+            player.stopFallFlying();
+            shift(false);
+            player.setSprinting(false);
+            player.setPos(8.5, 100, z);
+            player.setYRot(0);
+            player.setXRot(0);
+            player.setOldPosAndRot();
+            player.setDeltaMovement(Vec3.ZERO);
+            player.setOnGround(ground);
+            player.setHealth(20);
+            player.setInvulnerableTime(0);
+            player.fallDistance = 0;
+            step();
+        }
+        void step() {
+            player.tick();
+            player.connection.tick();
+        }
+        void shift(boolean down) {
+            player.connection.handlePlayerInput(new ServerboundPlayerInputPacket(
+                new Input(false, false, false, false, false, down, false)));
+        }
+        void glide() {
+            player.connection.handlePlayerCommand(new ServerboundPlayerCommandPacket(player,
+                ServerboundPlayerCommandPacket.Action.START_FALL_FLYING));
+        }
+        void move(double y, double z, boolean ground) {
+            player.connection.handleMovePlayer(new ServerboundMovePlayerPacket.Pos(8.5, y, z, ground, false));
+            player.connection.handleClientTickEnd(ServerboundClientTickEndPacket.INSTANCE);
+        }
+    }
+
+    static void record(ServerLevel world, PrintWriter out) {
+        var pilot = new Client(world, "Pilot");
+        var observer = new Client(world, "Viewer");
+        var p = pilot.player;
+        observer.reset(2.5, true);
+        var tracker = new ServerEntity(world, p, UpdateInterval.periodic(1), true, observer);
+        var floor = new BlockPos(8, 99, 8);
+        var obstacle = new BlockPos(8, 100, 9);
+        var feet = floor.above();
+        world.setBlockAndUpdate(floor, Blocks.STONE.defaultBlockState());
+        for (String name : List.of("clear", "fast", "unchecked", "wall", "through", "offwall", "slab",
+                "jump", "edge", "ladder", "vine", "web", "berry", "powder", "soul", "honey", "slime")) {
+            boolean checks = !name.equals("unchecked") && !name.equals("offwall");
+            world.getGameRules().set(GameRules.PLAYER_MOVEMENT_CHECK, checks, world.getServer());
+            var block = switch (name) {
+                case "wall", "through", "offwall" -> Blocks.STONE;
+                case "slab" -> Blocks.STONE_SLAB;
+                default -> Blocks.AIR;
+            };
+            world.setBlock(obstacle, block.defaultBlockState(), 2);
+            var cover = switch (name) {
+                case "ladder" -> Blocks.LADDER;
+                case "vine" -> Blocks.VINE;
+                case "web" -> Blocks.COBWEB;
+                case "berry" -> Blocks.SWEET_BERRY_BUSH;
+                case "powder" -> Blocks.POWDER_SNOW;
+                default -> Blocks.AIR;
+            };
+            var soil = switch (name) {
+                case "soul" -> Blocks.SOUL_SAND;
+                case "honey" -> Blocks.HONEY_BLOCK;
+                case "slime" -> Blocks.SLIME_BLOCK;
+                default -> Blocks.STONE;
+            };
+            world.setBlock(floor, soil.defaultBlockState(), 2);
+            world.setBlock(feet, cover.defaultBlockState(), 2);
+            pilot.reset(8.5, true);
+            pilot.shift(name.equals("edge"));
+            double z = switch (name) {
+                case "fast", "unchecked" -> 19;
+                case "through" -> 10.5;
+                case "jump", "ladder", "vine" -> 8.5;
+                default -> 9.5;
+            };
+            double y = switch (name) {
+                case "jump" -> 100.42;
+                case "ladder", "vine" -> 100.2;
+                case "slab" -> 100.5;
+                default -> 100;
+            };
+            pilot.move(y, z, y == 100 || y == 100.5);
+            out.printf("move %s %s %s %s %s %s %s%n", name, y, z, pilot.correction != null, p.getY(), p.getZ(),
+                pilot.correction == null ? "-" : pilot.correction.relatives());
+        }
+        world.setBlock(floor, Blocks.AIR.defaultBlockState(), 2);
+        for (int packets : List.of(1, 2, 5, 6)) {
+            pilot.reset(8.5, false);
+            for (int i = 1; i < packets; i++) pilot.move(100, 8.5 + i * 0.1, false);
+            pilot.move(100, 20.5, false);
+            out.printf("batch %d %s %s%n", packets, pilot.correction != null, p.getZ());
+        }
+        // End the last unsupported move before ticking the stationary pose tests.
+        pilot.reset(8.5, false);
+        pilot.move(99.9, 8.5, false);
+        for (String name : List.of("stand", "shift", "crawl", "duck", "swim", "glide", "land")) {
+            world.setBlock(feet.above(), Blocks.AIR.defaultBlockState(), 2);
+            world.setBlock(feet, Blocks.AIR.defaultBlockState(), 2);
+            if (!name.equals("land")) pilot.reset(8.5, false);
+            if (name.equals("crawl")) world.setBlock(feet.above(), Blocks.STONE.defaultBlockState(), 2);
+            if (name.equals("duck")) world.setBlock(feet.above(), Blocks.STONE_SLAB.defaultBlockState()
+                .setValue(SlabBlock.TYPE, net.minecraft.world.level.block.state.properties.SlabType.TOP), 2);
+            if (name.equals("shift")) pilot.shift(true);
+            if (name.equals("swim")) {
+                world.setBlock(feet, Blocks.WATER.defaultBlockState(), 2);
+                world.setBlock(feet.above(), Blocks.WATER.defaultBlockState(), 2);
+                p.setSprinting(true);
+            }
+            if (name.equals("glide")) {
+                p.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.ELYTRA));
+                pilot.glide();
+            }
+            if (name.equals("land")) p.setOnGround(true);
+            for (int i = 0; i < 3; i++) pilot.step();
+            tracker.sendChanges();
+            out.printf("pose %s %d %d %s %s %s%n", name, observer.pose, observer.flags,
+                p.getEyeHeight(), p.getBbWidth(), p.getBbHeight());
+        }
+        world.setBlock(floor, Blocks.STONE.defaultBlockState(), 2);
+        pilot.reset(8.5, true);
+        var rockets = new ItemStack(Items.FIREWORK_ROCKET, 2);
+        p.setItemInHand(InteractionHand.MAIN_HAND, rockets);
+        p.gameMode.useItemOn(p, world, rockets, InteractionHand.MAIN_HAND,
+            new BlockHitResult(p.position(), net.minecraft.core.Direction.UP, floor, false));
+        var ground = world.getEntities(p, p.getBoundingBox().inflate(2)).getFirst();
+        var saved = net.minecraft.world.level.storage.TagValueOutput.createWithContext(
+            net.minecraft.util.ProblemReporter.DISCARDING, world.registryAccess());
+        ground.saveWithoutId(saved);
+        var tag = saved.buildResult();
+        out.printf("ground %d %s %s %s %s %s%n", rockets.getCount(), ground.getY(),
+            ground.getDeltaMovement().y, tag.contains("Owner"), tag.getInt("LifeTime").orElseThrow(),
+            tag.contains("FireworksItem"));
+        ground.setDeltaMovement(0.001, 0.05, 0);
+        for (int t = 1; !ground.isRemoved() && t <= 40; t++) {
+            world.tickNonPassenger(ground);
+            out.printf("rocket %d %s %s %s %s%n", t, ground.getY(), ground.getDeltaMovement().x,
+                ground.getDeltaMovement().y, ground.isRemoved());
+        }
+        world.setBlock(floor, Blocks.AIR.defaultBlockState(), 2);
+        for (boolean boost : List.of(false, true)) {
+            pilot.reset(8.5, false);
+            var wings = new ItemStack(Items.ELYTRA);
+            p.setItemSlot(EquipmentSlot.CHEST, wings);
+            p.setDeltaMovement(0, -0.2, 0.3);
+            pilot.glide();
+            Entity rocket = null;
+            if (boost) {
+                var stack = new ItemStack(Items.FIREWORK_ROCKET, 2);
+                p.setItemInHand(InteractionHand.MAIN_HAND, stack);
+                p.gameMode.useItem(p, world, stack, InteractionHand.MAIN_HAND);
+                rocket = world.getEntities(p, p.getBoundingBox().inflate(2)).getFirst();
+            }
+            for (int i = 1; i <= 41; i++) {
+                if (rocket != null && !rocket.isRemoved()) {
+                    world.tickNonPassenger(rocket);
+                    if (i == 1) {
+                        var data = net.minecraft.world.level.storage.TagValueOutput.createWithContext(
+                            net.minecraft.util.ProblemReporter.DISCARDING, world.registryAccess());
+                        rocket.saveWithoutId(data);
+                        out.printf("attached %s %s %s %s %d%n", rocket.getX(), rocket.getY(),
+                            rocket.getZ(), rocket.getDeltaMovement().z, data.buildResult().getInt("LifeTime").orElseThrow());
+                    }
+                }
+                if (!boost && i == 21) p.setXRot(-30);
+                if (!boost && i == 31) p.setXRot(45);
+                pilot.step();
+                var v = p.getDeltaMovement();
+                out.printf("fly %s %d %s %s %s %s %s %d %s%n", boost, i, p.isFallFlying(), p.getY(),
+                    p.getZ(), v.y, v.z, wings.getDamageValue(), rocket != null && !rocket.isRemoved());
+            }
+        }
+        world.setBlock(obstacle, Blocks.STONE.defaultBlockState(), 2);
+        for (double speed : List.of(0.2, 0.4, 0.8, 1.2, 1.6)) {
+            pilot.reset(8.69, false);
+            for (int t = 0; t < 22; t++) pilot.step();
+            pilot.glide();
+            p.setDeltaMovement(0, 0, speed);
+            pilot.step();
+            out.printf("wall %s %s %s %s%n", speed, p.getZ(), p.getDeltaMovement().z, 20 - p.getHealth());
+        }
+        world.setBlock(obstacle, Blocks.AIR.defaultBlockState(), 2);
+        for (boolean check : List.of(true, false)) {
+            world.getGameRules().set(GameRules.ELYTRA_MOVEMENT_CHECK, check, world.getServer());
+            for (double distance : List.of(11., 17., 18., 31.)) {
+                pilot.reset(8.5, false);
+                pilot.glide();
+                pilot.move(100, 8.5 + distance, false);
+                out.printf("limit %s %s %s%n", check, distance, pilot.correction != null);
+            }
+        }
+        for (String test : List.of("ground", "air", "broken", "empty", "water", "flying")) {
+            world.setBlock(feet, (test.equals("water") ? Blocks.WATER : Blocks.AIR).defaultBlockState(), 2);
+            var wings = new ItemStack(Items.ELYTRA);
+            if (test.equals("broken")) wings.setDamageValue(wings.getMaxDamage() - 1);
+            p.setItemSlot(EquipmentSlot.CHEST, test.equals("empty") ? ItemStack.EMPTY : wings);
+            pilot.reset(8.5, test.equals("ground"));
+            p.getAbilities().flying = test.equals("flying");
+            pilot.glide();
+            boolean immediate = p.isFallFlying();
+            pilot.step();
+            out.printf("start %s %s %s%n", test, immediate, p.isFallFlying());
+        }
+        p.getAbilities().flying = false;
+        for (String name : List.of("stone", "sneak", "slime", "honey", "web", "ladder", "berry", "powder")) {
+            var soil = switch (name) {
+                case "slime", "sneak" -> Blocks.SLIME_BLOCK;
+                case "honey" -> Blocks.HONEY_BLOCK;
+                default -> Blocks.STONE;
+            };
+            var cover = switch (name) {
+                case "web" -> Blocks.COBWEB;
+                case "ladder" -> Blocks.LADDER;
+                case "berry" -> Blocks.SWEET_BERRY_BUSH;
+                case "powder" -> Blocks.POWDER_SNOW;
+                default -> Blocks.AIR;
+            };
+            world.setBlock(floor, soil.defaultBlockState(), 2);
+            world.setBlock(feet, cover.defaultBlockState(), 2);
+            pilot.reset(8.5, false);
+            pilot.shift(name.equals("sneak"));
+            p.setPos(8.5, 110, 8.5);
+            p.setDeltaMovement(Vec3.ZERO);
+            for (int t = 0; t < 22; t++) pilot.step();
+            p.fallDistance = 0;
+            p.setDeltaMovement(Vec3.ZERO);
+            double speed = 0;
+            for (double y = 110; y > 100;) {
+                speed = (speed - 0.08) * 0.98;
+                y = Math.max(100, y + speed);
+                pilot.move(y, 8.5, y == 100);
+                pilot.step();
+            }
+            out.printf("fall %s %s %s %s%n", name, p.getY(), 20 - p.getHealth(), p.getDeltaMovement().y);
+        }
+        world.setBlock(floor, Blocks.AIR.defaultBlockState(), 2);
+        world.setBlock(feet, Blocks.AIR.defaultBlockState(), 2);
+        pilot.reset(8.5, false);
+        var side = new BlockPos(9, 100, 8);
+        world.setBlock(side, Blocks.HONEY_BLOCK.defaultBlockState(), 2);
+        p.setPos(8.75, 100.5, 8.5);
+        p.setDeltaMovement(0, -0.5, 0);
+        p.fallDistance = 8;
+        pilot.step();
+        out.printf("slide %s %s%n", p.fallDistance, p.getDeltaMovement().y);
+        world.setBlock(side, Blocks.AIR.defaultBlockState(), 2);
+        for (GameType mode : GameType.values()) {
+            p.setGameMode(mode);
+            var requested = new Abilities();
+            for (boolean enabled : List.of(true, false)) {
+                requested.flying = enabled;
+                p.connection.handlePlayerAbilities(new ServerboundPlayerAbilitiesPacket(requested));
+                out.printf("ability %s %s %s %s%n", mode.getName(), enabled, p.getAbilities().mayfly,
+                    p.getAbilities().flying);
+            }
+        }
+        observer.reset(8.5, false);
+        observer.move(100.01, 8.5, false);
+        int t = 0;
+        while (!observer.kicked && t < 100) {
+            observer.move(100.01, 8.5, false);
+            observer.step();
+            t++;
+        }
+        out.printf("float %s %s %d%n", world.getServer().allowFlight(), observer.kicked, t);
+        world.getServer().getPlayerList().remove(p);
+        world.getServer().getPlayerList().remove(observer.player);
+    }
+
+    private static WorldStem loadWorld(PackRepository packs, DedicatedServerSettings settings) {
+        var config = new WorldLoader.InitConfig(
+            new WorldLoader.PackConfig(packs, WorldDataConfiguration.DEFAULT, false, true),
+            Commands.CommandSelection.DEDICATED, settings.getProperties().functionPermissions);
+        return WorldLoader.load(config, context -> {
+            var dimensions = WorldPresets.createNormalWorldDimensions(context.datapackWorldRegistries())
+                .bake(context.datapackDimensions().lookupOrThrow(Registries.LEVEL_STEM));
+            var options = settings.getProperties().worldOptions;
+            var worldSettings = new LevelSettings("Player movement", GameType.SURVIVAL,
+                new LevelSettings.DifficultySettings(Difficulty.NORMAL, false, false),
+                true, context.dataConfiguration());
+            var data = new PrimaryLevelData(worldSettings, dimensions.specialWorldProperty(), Lifecycle.stable());
+            // Skip spawn selection, which otherwise requests chunks before the area.
+            data.setInitialized(true);
+            var generation = new WorldGenSettings(options, new WorldDimensions(dimensions.dimensions()));
+            return new WorldLoader.DataLoadOutput<>(
+                new LevelDataAndDimensions.WorldDataAndGenSettings(data, generation),
+                dimensions.dimensionsRegistryAccess());
+        }, WorldStem::new, Runnable::run, Runnable::run).join();
+    }
+
+    private static final class OfflineNames implements UserNameToIdResolver {
+        public void add(NameAndId entry) {}
+        public Optional<NameAndId> get(UUID id) { return Optional.empty(); }
+        public Optional<NameAndId> get(String name) { return Optional.empty(); }
+        public void resolveOfflineUsers(boolean enabled) {}
+        public void save() {}
+    }
+
+    private static final class OfflineServer extends DedicatedServer {
+        private final WorldStem stem;
+
+        OfflineServer(LevelStorageSource.LevelStorageAccess storage, PackRepository packs,
+                          WorldStem stem, DedicatedServerSettings settings) {
+            super(Thread.currentThread(), storage, packs, stem, Optional.empty(), settings,
+                DataFixers.getDataFixer(), new Services(null, null, null, new OfflineNames(), null),
+                null, new NotificationManager());
+            this.stem = stem;
+        }
+
+        void open(LevelStorageSource.LevelStorageAccess storage) {
+            setPlayerList(new DedicatedPlayerList(this, stem.registries(), storage.createPlayerStorage()));
+            createLevels();
+        }
+    }
+}

@@ -86,6 +86,7 @@ mod farm;
 mod fish;
 mod fortress;
 mod ghast;
+mod glide;
 mod gravity;
 mod hopper;
 mod maps;
@@ -171,6 +172,8 @@ async fn main() -> AppExit {
             "--suffocate" => state.suffocate = true,
             "--signs" => state.signs = Some(Default::default()),
             "--redstone" => state.redstone = true,
+            "--glide" => state.glide = Some(glide::Role::Pilot),
+            "--glide-watch" => state.glide = Some(glide::Role::Viewer),
             "--combat" => state.combat = Some(combat::Role::Attacker),
             "--combat-watch" => state.combat = Some(combat::Role::Defender),
             "--mob" => state.mob = true,
@@ -263,6 +266,7 @@ pub struct State {
     redstone: bool,
     signs: Option<signs::Wire>,
     mob: bool,
+    glide: Option<glide::Role>,
     combat: Option<combat::Role>,
     breed: bool,
     path: bool,
@@ -380,6 +384,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.enderman {
         return enderman::handle(bot, event).await;
+    }
+    if let Some(role) = state.glide {
+        return glide::handle(bot, event, role).await;
     }
     if let Some(role) = state.combat {
         return combat::handle(bot, event, role).await;

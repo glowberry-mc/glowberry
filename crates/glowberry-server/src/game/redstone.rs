@@ -28,7 +28,7 @@ pub(super) fn builder(pos: BlockPos, hand: &ItemStack) -> crate::block::Actor<'_
         yaw: 0.0,
         pitch: 0.0,
         sneaking: false,
-        crouching: false,
+        eye_height: 1.62,
         main_hand: hand,
         off_hand: &EMPTY,
         creative: true,

@@ -21,7 +21,7 @@ level=flat
 structures=true
 args=("--$mode")
 case "$mode" in
-    sleep|throw|projectiles|fish|combat|ride|minecart|boat) ;;
+    sleep|glide|throw|projectiles|fish|combat|ride|minecart|boat) ;;
     storm) structures=false ;;
     walk-flat) args=() ;;
     walk-seed-42) level=normal; args=() ;;
@@ -89,8 +89,9 @@ JSON
             sleep 1
         done
 
-        if [[ $mode == fish || $mode == combat || ${1:-} == --boat ]]; then
+        if [[ $mode == glide || $mode == fish || $mode == combat || ${1:-} == --boat ]]; then
             local ready='Watching for a fishing line'
+            if [[ $mode == glide ]]; then ready='Watching for a glider'; fi
             if [[ $mode == combat ]]; then ready='Ready for combat'; fi
             if [[ $mode == boat ]]; then ready='Watching for a boat'; fi
             timeout 90 "$bot" observer "$address" "--$mode-watch" > observer.log 2>&1 &

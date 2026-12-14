@@ -269,7 +269,8 @@ impl Serverbound {
                     2 => PlayerCommand::StopSprinting,
                     3 => PlayerCommand::Jump(strength.clamp(0, 100) as u8),
                     5 => PlayerCommand::OpenInventory,
-                    4 | 6 => PlayerCommand::Other,
+                    4 => PlayerCommand::Other,
+                    6 => PlayerCommand::StartGliding,
                     _ => return Err(DecodeError::Invalid("player command action")),
                 };
                 Self::PlayerCommand(action)
@@ -355,7 +356,8 @@ pub enum PlayerCommand {
     StartSprinting,
     StopSprinting,
     Jump(u8),
-    /// Ending a jump, opening a mount's inventory and starting to glide.
+    StartGliding,
+    /// Ending a mount jump.
     Other,
 }
 
@@ -1341,6 +1343,7 @@ pub const CLOUD_RADIUS: u8 = 8;
 pub const CLOUD_WAITING: u8 = 9;
 pub const CLOUD_PARTICLE: u8 = 10;
 pub const THROWN_ITEM: u8 = 8;
+pub const FIREWORK_ATTACHED_TO: u8 = 9;
 pub const FIREWORK_SHOT_AT_ANGLE: u8 = 10;
 /// Zero for a free hook, otherwise the hooked entity's network id plus one.
 pub const BOBBER_TARGET: u8 = 8;

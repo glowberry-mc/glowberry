@@ -56,6 +56,7 @@ pub enum DamageKind {
     /// A fireball whose shooter is gone.
     UnattributedFireball,
     Drown,
+    FlyIntoWall,
     InWall,
     Magic,
     IndirectMagic,
@@ -100,6 +101,7 @@ impl DamageKind {
             DamageKind::Fireball => "minecraft:fireball",
             DamageKind::UnattributedFireball => "minecraft:unattributed_fireball",
             DamageKind::Drown => "minecraft:drown",
+            DamageKind::FlyIntoWall => "minecraft:fly_into_wall",
             DamageKind::InWall => "minecraft:in_wall",
             DamageKind::Magic => "minecraft:magic",
             DamageKind::IndirectMagic => "minecraft:indirect_magic",
@@ -398,6 +400,7 @@ pub fn death_message_key(kind: DamageKind, fall_distance: f64) -> &'static str {
         DamageKind::BerryBush => "death.attack.sweetBerryBush",
         DamageKind::GenericKill => "death.attack.genericKill",
         DamageKind::Drown => "death.attack.drown",
+        DamageKind::FlyIntoWall => "death.attack.flyIntoWall",
         DamageKind::InWall => "death.attack.inWall",
         DamageKind::Magic => "death.attack.magic",
         DamageKind::IndirectMagic => "death.attack.indirectMagic",

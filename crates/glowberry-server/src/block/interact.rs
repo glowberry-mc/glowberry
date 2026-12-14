@@ -17,8 +17,7 @@ pub struct Actor<'a> {
     pub pitch: f32,
     /// Holding sneak, which vanilla calls secondary use.
     pub sneaking: bool,
-    /// Sneaking while not flying, which lowers the eyes and the hitbox.
-    pub crouching: bool,
+    pub eye_height: f32,
     pub main_hand: &'a ItemStack,
     pub off_hand: &'a ItemStack,
     /// Creative players reach further and break blocks outright.
@@ -31,9 +30,8 @@ pub struct Actor<'a> {
 
 impl Actor<'_> {
     pub fn eye_position(&self) -> [f64; 3] {
-        let eye = if self.crouching { 1.27f32 } else { 1.62f32 };
         let [x, y, z] = self.position;
-        [x, y + f64::from(eye), z]
+        [x, y + f64::from(self.eye_height), z]
     }
 
     /// Whether the nearest point of the block at `pos` is within reach of the

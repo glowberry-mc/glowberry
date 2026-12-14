@@ -185,7 +185,10 @@ impl Player {
 
     pub(super) fn shared_flags(&self) -> u8 {
         u8::from(self.projectile_fire > 0)
+            | (u8::from(self.sneaking) << 1)
             | (u8::from(self.sprinting) << 3)
+            | (u8::from(self.motion.swimming) << 4)
+            | (u8::from(self.gliding()) << 7)
             | self.effects.shared_flags()
     }
 
@@ -239,6 +242,16 @@ impl Game {
         if bow.item().name() == "minecraft:written_book" {
             self.acknowledge(index, packet.sequence);
             self.open_book(index, slot, packet.hand);
+            return;
+        }
+        if bow.item().name() == projectile::ROCKET.name {
+            self.acknowledge(index, packet.sequence);
+            let player = &mut self.players[index];
+            if player.gliding() && packet.yaw.is_finite() && packet.pitch.is_finite() {
+                player.yaw = packet.yaw % 360.;
+                player.pitch = packet.pitch.clamp(-90., 90.);
+                self.use_rocket(index, packet.hand, None);
+            }
             return;
         }
         if bow.item().name() == "minecraft:fishing_rod" {
