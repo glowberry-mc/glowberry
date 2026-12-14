@@ -832,8 +832,12 @@ for water placement.
 
 `tools/mob-probe/run.sh "$ref" projectiles` records loading sounds and the
 loaded Multishot stack on the wire. It measures Glowing, Impaling on a
-cow and a squid, Riptide in water and rain at two attack strengths and Channeling in
-rain, in a thunderstorm and under cover. The burst rows compare damage
+cow and a squid, and Riptide in water and rain at two attack strengths.
+The spin cases include a player protected by the PvP rule and a pending
+teleport with and without a cow in reach. Channeling runs in rain, in a
+thunderstorm and under cover. The probe records bolt positions on an
+off-centre cow and on the side and top of a rod, plus the rod's power
+after the first flash. The burst rows compare damage
 at four distances for rockets carrying zero, one, three or seven stars.
 Use the [combined recording](../velocity-probe/README.md#crossbows-and-tridents)
 to replay the results.

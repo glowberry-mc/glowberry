@@ -10,7 +10,7 @@ use glowberry_protocol::{
     Text,
     packets::{
         block::BlockPos,
-        play::{self, EntityData, EntityPose, GameMode},
+        play::{self, EntityData, GameMode},
     },
 };
 
@@ -54,21 +54,6 @@ impl Sleep {
             .into_iter()
             .all(|n| n.unsigned_abs() < 30_000_000)
             .then_some(BlockPos::new(x, y, z))
-    }
-
-    pub(super) fn metadata(&self) -> [(u8, EntityData<'static>); 2] {
-        let pose = if self.bed.is_some() {
-            EntityPose::Sleeping
-        } else {
-            EntityPose::Standing
-        };
-        [
-            (play::ENTITY_POSE, EntityData::Pose(pose)),
-            (
-                play::LIVING_SLEEPING_POS,
-                EntityData::OptionalBlockPos(self.bed),
-            ),
-        ]
     }
 }
 
@@ -318,7 +303,13 @@ impl Game {
             self.dimension(),
             &play::SetEntityData {
                 entity_id: player.entity_id,
-                values: &player.sleep.metadata(),
+                values: &[
+                    (play::ENTITY_POSE, EntityData::Pose(player.pose())),
+                    (
+                        play::LIVING_SLEEPING_POS,
+                        EntityData::OptionalBlockPos(player.sleep.bed),
+                    ),
+                ],
             },
         );
     }

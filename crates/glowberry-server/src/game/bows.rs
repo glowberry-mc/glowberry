@@ -195,22 +195,13 @@ impl Player {
             .as_ref()
             .map_or(0, |draw| 1 | (u8::from(draw.hand == Hand::Off) << 1))
             | (u8::from(self.combat.spin.is_some()) << 2);
-        let pose = if self.combat.spin.is_some() {
-            play::EntityPose::SpinAttack
-        } else if self.sleep.bed.is_some() {
-            play::EntityPose::Sleeping
-        } else if self.crouching() {
-            play::EntityPose::Crouching
-        } else {
-            play::EntityPose::Standing
-        };
         [
             (
                 play::ENTITY_TICKS_FROZEN,
                 EntityData::VarInt(i32::from(self.frozen_ticks)),
             ),
             (play::LIVING_HAND_STATES, EntityData::Byte(hands)),
-            (play::ENTITY_POSE, EntityData::Pose(pose)),
+            (play::ENTITY_POSE, EntityData::Pose(self.pose())),
             (
                 play::ENTITY_SHARED_FLAGS,
                 EntityData::Byte(self.shared_flags()),
@@ -511,9 +502,8 @@ impl Game {
                 .inventory
                 .set_slot(draw.slot, stack.with_count(stack.count() - 1));
         }
-        let pos = player.position;
         self.launch_projectile(&projectile::TRIDENT, shot);
-        self.entity_sound_from("minecraft:item.trident.throw", pos, 1.0, 1.0, 7);
+        self.combat_sound_except(index, "minecraft:item.trident.throw");
     }
 
     pub(super) fn tick_player_use(&mut self, index: usize) {

@@ -394,9 +394,10 @@ public final class MobProbe {
                 dump.println("wire " + stackBytes(world, bow));
             }
         }
-        for (String test : List.of("spectral", "plain", "impaling", "aquatic", "spin", "spinFull", "spinRain", "rain", "thunder", "roof")) {
+        for (String test : List.of("spectral", "plain", "impaling", "aquatic", "spin", "spinFull", "spinRain", "rain", "thunder", "rodSide", "rodTop", "roof")) {
             boolean spin = test.startsWith("spin");
-            boolean storm = test.equals("thunder") || test.equals("roof");
+            boolean rod = test.startsWith("rod");
+            boolean storm = rod || test.equals("thunder") || test.equals("roof");
             boolean spectral = test.equals("spectral");
             player.getInventory().clearContent();
             player.setPos(8.5, 100, 4.5);
@@ -434,11 +435,29 @@ public final class MobProbe {
             client.drain();
             player.releaseUsingItem();
             var shot = world.getEntities(player, area).stream().findFirst().orElse(null);
+            if (rod) {
+                boolean side = test.equals("rodSide");
+                var pos = side ? new BlockPos(8, 101, 13) : new BlockPos(8, 95, 9);
+                var block = BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.withDefaultNamespace("lightning_rod"));
+                world.setBlockAndUpdate(pos, block.defaultBlockState());
+                shot.setPos(8.5, side ? 101.3 : 99.5, side ? 6.5 : 9.5);
+                shot.setDeltaMovement(0, side ? 0 : -2.5, side ? 2.5 : 0);
+                for (int t = 0; t < (side ? 3 : 2); t++) world.tickNonPassenger(shot);
+                var bolt = world.getEntities(player, area).stream()
+                    .filter(e -> e.getType() == EntityTypes.LIGHTNING_BOLT).findFirst().orElseThrow();
+                world.tickNonPassenger(bolt);
+                dump.printf("rod %s %s %s%n", test, vector(bolt.position()),
+                    world.getBlockState(pos).getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.POWERED));
+                world.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+                world.getEntities(player, area).forEach(Entity::discard);
+                continue;
+            }
             Mob mob = test.equals("aquatic") ? EntityTypes.SQUID.create(world, EntitySpawnReason.COMMAND)
                 : EntityTypes.COW.create(world, EntitySpawnReason.COMMAND);
             mob.getAttribute(Attributes.MAX_HEALTH).setBaseValue(100);
             mob.setHealth(100);
-            placeMob(world, mob, 8.5, spin ? 100 : 101, spin ? 4.8 : 6.5);
+            if (test.equals("thunder")) placeMob(world, mob, 8.8, 101.4, 6.7);
+            else placeMob(world, mob, 8.5, spin ? 100 : 101, spin ? 4.8 : 6.5);
             if (spin) {
                 player.doTick();
             } else {
@@ -446,10 +465,11 @@ public final class MobProbe {
                 world.tickNonPassenger(shot);
             }
             var effect = mob.getEffect(MobEffects.GLOWING);
-            var bolts = world.getEntities(player, area).stream().filter(e -> e.getType() == EntityTypes.LIGHTNING_BOLT).count();
+            var bolts = world.getEntities(player, area).stream().filter(e -> e.getType() == EntityTypes.LIGHTNING_BOLT).toList();
             dump.printf("hit %s %s %d %d %d %s %s%n", test, 100 - mob.getHealth(),
-                effect == null ? 0 : effect.getDuration(), bolts, weapon.getDamageValue(),
+                effect == null ? 0 : effect.getDuration(), bolts.size(), weapon.getDamageValue(),
                 vector(shot == null ? player.getDeltaMovement() : shot.getDeltaMovement()), client.drain());
+            for (var bolt : bolts) dump.printf("bolt %s %s%n", test, vector(bolt.position()));
             world.getEntities(player, area).forEach(Entity::discard);
         }
         var server = world.getServer();
@@ -474,6 +494,33 @@ public final class MobProbe {
             }
             rocket.discard();
         }
+        var other = new CombatClient().join(world, "Target");
+        world.getGameRules().set(GameRules.PVP, false, server);
+        world.setBlockAndUpdate(new BlockPos(8, 100, 4), Blocks.WATER.defaultBlockState());
+        for (String test : List.of("protected", "pending", "pendingHit")) {
+            player.setPos(8.5, 100, 4.5);
+            player.setDeltaMovement(Vec3.ZERO);
+            other.setPos(8.5, 100, 12.5);
+            player.doTick();
+            var weapon = new ItemStack(Items.TRIDENT);
+            weapon.enchant(enchantments.getOrThrow(Enchantments.RIPTIDE), 2);
+            player.setItemInHand(hand, weapon);
+            player.gameMode.useItem(player, world, weapon, hand);
+            for (int t = 0; t < 10; t++) player.doTick();
+            player.setOnGround(false);
+            player.releaseUsingItem();
+            if (!player.isAutoSpinAttack()) throw new IllegalStateException("No spin");
+            if (test.equals("protected")) other.setPos(8.5, 100, 4.8);
+            else server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), "tp Shooter 8.5 100 4.5");
+            var cow = test.equals("pendingHit")
+                ? placeMob(world, EntityTypes.COW.create(world, EntitySpawnReason.COMMAND), 8.5, 100, 4.8) : null;
+            player.doTick();
+            dump.printf("spinEnd %s %s %s %s%n", test, player.isAutoSpinAttack(),
+                vector(player.getDeltaMovement()), cow == null ? other.getHealth() : cow.getHealth());
+            if (cow != null) cow.discard();
+            for (int t = 0; t < 20; t++) player.doTick();
+        }
+        server.getPlayerList().remove(other);
         world.getServer().getPlayerList().remove(player);
     }
 

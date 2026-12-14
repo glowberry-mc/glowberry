@@ -99,6 +99,40 @@ fn close(got: f64, expected: &str) {
 }
 
 #[test]
+fn observer_sees_the_archer_stand_up_after_cancelling_a_draw() {
+    use glowberry_protocol::packets::block::PlayerInput;
+
+    let (_dir, mut game) = fixture();
+    let mut observer = join_probe(&mut game, [9.5, 100., 4.5]);
+    game.players[0].inventory.set_slot(36, item("bow"));
+    game.players[0].inventory.set_slot(OFF_HAND, item("arrow"));
+    game.handle_packet(0, play::Serverbound::PlayerInput(PlayerInput(32)));
+    use_item(&mut game, Hand::Main, 0.);
+    assert!(game.players[0].draw.is_some());
+    game.cancel_bow(0);
+    let mut check_pose = |player: &Player, pose| {
+        let mut values = player.hands_metadata();
+        let (_, value) = values
+            .iter_mut()
+            .find(|(key, _)| *key == play::ENTITY_POSE)
+            .unwrap();
+        *value = EntityData::Pose(pose);
+        let expected = encode(&play::SetEntityData {
+            entity_id: player.entity_id,
+            values: &values,
+        });
+        let last = std::iter::from_fn(|| observer.try_recv().ok())
+            .filter(|body| Reader::new(body).varint().unwrap() == ids::SET_ENTITY_DATA)
+            .last();
+        assert_eq!(last, Some(expected));
+    };
+    check_pose(&game.players[0], play::EntityPose::Crouching);
+    game.handle_packet(0, play::Serverbound::PlayerInput(PlayerInput(0)));
+    check_pose(&game.players[0], play::EntityPose::Standing);
+    game.shutdown();
+}
+
+#[test]
 fn cancelled_draw_and_saved_multishot_preserve_the_ammunition() {
     let (_dir, mut game) = fixture();
     let bow = enchanted("crossbow", "multishot", 1);
@@ -384,7 +418,17 @@ fn flights_and_returns_match_vanilla() {
             };
             assert!((dx - f[3].parse::<f64>().unwrap()).abs() < 0.15, "{row}");
             if f[1] == "rocket" {
-                game.entities.fireball_mut(slot).velocity = velocity;
+                let rocket = game.entities.fireball_mut(slot);
+                rocket.velocity = velocity;
+                // Remove random spread from the starting angles too.
+                let launch = crate::game::commands::probe_tag(f[4]);
+                for (angle, saved) in rocket
+                    .rotation
+                    .iter_mut()
+                    .zip(launch.list("Rotation").unwrap())
+                {
+                    *angle = saved.as_float().unwrap();
+                }
             } else {
                 game.entities.arrow_mut(slot).velocity = velocity;
             }
@@ -403,6 +447,22 @@ fn flights_and_returns_match_vanilla() {
         let (pos, v, ground) = if f[1] == "rocket" {
             game.tick_fireball(slot);
             let rocket = game.entities.fireball(slot);
+            if f[2] == "5" {
+                let reference = rows
+                    .lines()
+                    .find_map(|line| line.strip_prefix("saved rocket "))
+                    .unwrap();
+                let expected = crate::game::commands::probe_tag(reference);
+                let actual = StoredEntity::Fireball(rocket.clone()).into_nbt().unwrap();
+                for (a, b) in actual
+                    .list("Rotation")
+                    .unwrap()
+                    .iter()
+                    .zip(expected.list("Rotation").unwrap())
+                {
+                    assert!((a.as_float().unwrap() - b.as_float().unwrap()).abs() < 1e-5);
+                }
+            }
             (rocket.pos, rocket.velocity, false)
         } else {
             game.tick_arrow(slot);
@@ -476,9 +536,78 @@ fn riptide_launch_and_spin_window_match_vanilla() {
             wear(game.players[0].inventory.main_hand()),
             f[7].parse::<i32>().unwrap()
         );
+        let player = &game.players[0];
+        assert_eq!(
+            player.pose() == play::EntityPose::SpinAttack,
+            f[8] == "SPIN_ATTACK",
+            "{row}"
+        );
+        let bounds = player.hitbox();
+        close(bounds.max[1] - bounds.min[1], f[9]);
         ticks += 1;
     }
     assert_eq!(ticks, 66);
+    game.shutdown();
+}
+
+#[test]
+fn spin_contacts_during_teleport_and_with_pvp_off_match_vanilla() {
+    use glowberry_anvil::gamerules::{RuleValue, find_rule};
+
+    let Some(rows) = trace("mobs.txt") else {
+        return;
+    };
+    let (_dir, mut game) = fixture();
+    game.world
+        .set_game_rule(find_rule("pvp").unwrap(), RuleValue::Bool(false));
+    game.world.set_block(BlockPos::new(8, 100, 4), block::WATER);
+    join_probe(&mut game, START);
+    game.players[1].game_mode = GameMode::Survival;
+    game.players[1].spawn_protection = 0;
+    let mut cases = 0;
+    for row in rows.lines().filter(|line| line.starts_with("spinEnd ")) {
+        let f: Vec<_> = row.split_whitespace().collect();
+        let player = &mut game.players[0];
+        player.on_ground = false;
+        player.awaiting_teleport = None;
+        player.known_movement = [0.; 3];
+        player
+            .inventory
+            .set_slot(36, enchanted("trident", "riptide", 2));
+        player.update_attack_item(game.ticks);
+        use_item(&mut game, Hand::Main, 0.);
+        release(&mut game, 10);
+        assert!(game.players[0].combat.spin.is_some());
+        let near = [8.5, 100., 4.8];
+        if f[1] == "protected" {
+            game.players[1].position = near;
+        } else {
+            game.players[1].position = [8.5, 100., 12.5];
+            game.teleport_player(0, START, [0.; 2], [false; 5]);
+        }
+        let cow = (f[1] == "pendingHit")
+            .then(|| game.summon("minecraft:cow", near, Compound::new()).unwrap());
+        game.tick_combat(0);
+        assert_eq!(
+            game.players[0].combat.spin.is_some(),
+            f[2] == "true",
+            "{row}"
+        );
+        if f[1] == "protected" {
+            // The client applies its own water drag. Check the direction of the bounce.
+            let z: f64 = f[3].rsplit(',').next().unwrap().parse().unwrap();
+            assert_eq!(game.players[0].known_movement[2].signum(), z.signum());
+        }
+        let hp = cow.map_or(game.players[1].vitals.health, |slot| {
+            game.entities.mob(slot).health
+        });
+        close(f64::from(hp), f[4]);
+        for _ in 0..20 {
+            game.tick_combat(0);
+        }
+        cases += 1;
+    }
+    assert_eq!(cases, 3);
     game.shutdown();
 }
 
@@ -578,6 +707,8 @@ fn damage_effects_and_channeling_match_vanilla() {
         );
         let pos = if spin {
             [8.5, 100., 4.8]
+        } else if test == "thunder" {
+            [8.8, 101.4, 6.7]
         } else {
             [8.5, 101., 6.5]
         };
@@ -640,8 +771,69 @@ fn damage_effects_and_channeling_match_vanilla() {
             .map_or(0, |e| e.duration);
         assert_eq!(glow, f[3].parse::<i32>().unwrap(), "{row}");
         assert_eq!(game.bolts.len(), f[4].parse::<usize>().unwrap(), "{row}");
+        if let Some(bolt) = game.bolts.first() {
+            let expected = rows
+                .lines()
+                .find_map(|line| line.strip_prefix("bolt thunder "))
+                .unwrap();
+            for (got, want) in bolt.position.into_iter().zip(expected.split(',')) {
+                close(got, want);
+            }
+        }
     }
     assert_eq!(hits, 10);
+    game.shutdown();
+}
+
+#[test]
+fn channeling_rod_strikes_match_vanilla() {
+    let Some(rows) = trace("mobs.txt") else {
+        return;
+    };
+    let (_dir, mut game) = fixture();
+    game.world.set_weather(0, 6000, true, true);
+    for _ in 0..100 {
+        game.world.step_time_and_weather();
+    }
+    let mut cases = 0;
+    for row in rows.lines().filter(|line| line.starts_with("rod ")) {
+        let f: Vec<_> = row.split_whitespace().collect();
+        let (rod, pos, velocity, ticks) = match f[1] {
+            "rodSide" => (
+                BlockPos::new(8, 101, 13),
+                [8.5, 101.3, 6.5],
+                [0., 0., 2.5],
+                3,
+            ),
+            "rodTop" => (BlockPos::new(8, 95, 9), [8.5, 99.5, 9.5], [0., -2.5, 0.], 2),
+            _ => panic!("{row}"),
+        };
+        game.world.set_block(rod, block::LIGHTNING_ROD);
+        let slot = launch(
+            &mut game,
+            enchanted("trident", "channeling", 1),
+            ItemStack::EMPTY,
+        );
+        let arrow = game.entities.arrow_mut(slot);
+        arrow.pos = pos;
+        arrow.velocity = velocity;
+        for _ in 0..ticks {
+            game.tick_arrow(slot);
+        }
+        assert_eq!(game.bolts.len(), 1, "{row}");
+        for (got, want) in game.bolts[0].position.into_iter().zip(f[2].split(',')) {
+            close(got, want);
+        }
+        game.tick_lightning();
+        assert_eq!(
+            game.world.block(rod).get(glowberry_data::property::POWERED),
+            Some(f[3] == "true")
+        );
+        game.bolts.clear();
+        game.world.set_block(rod, block::AIR);
+        cases += 1;
+    }
+    assert_eq!(cases, 2);
     game.shutdown();
 }
 

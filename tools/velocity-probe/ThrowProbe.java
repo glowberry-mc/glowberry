@@ -202,8 +202,8 @@ public class ThrowProbe {
             if (spin) {
                 for (int t = 0; t <= 21; t++) {
                     var v = player.getDeltaMovement();
-                    out.printf("spin %s %d %s %s %s %s %d%n", test, t, player.getY(), v.y, v.z,
-                        player.isAutoSpinAttack(), weapon.getDamageValue());
+                    out.printf("spin %s %d %s %s %s %s %d %s %s%n", test, t, player.getY(), v.y, v.z,
+                        player.isAutoSpinAttack(), weapon.getDamageValue(), player.getPose(), player.getBoundingBox().getYsize());
                     player.doTick();
                 }
                 continue;

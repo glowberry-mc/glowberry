@@ -441,20 +441,30 @@ impl Player {
         }
     }
 
-    fn hitbox(&self) -> Aabb {
+    fn pose(&self) -> play::EntityPose {
         if self.sleep.bed.is_some() {
-            let [x, y, z] = self.position;
-            return Aabb {
-                min: [x - 0.1, y, z - 0.1],
-                max: [x + 0.1, y + 0.2, z + 0.1],
-            };
-        }
-        let height = if self.combat.spin.is_some() {
-            0.6
+            play::EntityPose::Sleeping
+        } else if self.in_spin_pose() {
+            play::EntityPose::SpinAttack
         } else if self.crouching() {
-            1.5
+            play::EntityPose::Crouching
         } else {
-            1.8
+            play::EntityPose::Standing
+        }
+    }
+
+    fn hitbox(&self) -> Aabb {
+        let height = match self.pose() {
+            play::EntityPose::Sleeping => {
+                let [x, y, z] = self.position;
+                return Aabb {
+                    min: [x - 0.1, y, z - 0.1],
+                    max: [x + 0.1, y + 0.2, z + 0.1],
+                };
+            }
+            play::EntityPose::SpinAttack => 0.6,
+            play::EntityPose::Crouching => 1.5,
+            _ => 1.8,
         };
         block::bounding_box(self.position, height)
     }
@@ -502,7 +512,10 @@ impl Player {
     fn pairing_data(&self) -> Option<Bytes> {
         let mut values = Vec::from(self.hands_metadata());
         if self.sleep.bed.is_some() {
-            values.extend(self.sleep.metadata());
+            values.push((
+                play::LIVING_SLEEPING_POS,
+                EntityData::OptionalBlockPos(self.sleep.bed),
+            ));
         }
         let particles = self.effects.particles();
         if !particles.is_empty() {
@@ -1526,6 +1539,14 @@ impl Game {
         }
     }
 
+    fn set_sneaking(&mut self, index: usize, sneaking: bool) {
+        let player = &mut self.players[index];
+        if player.sneaking != sneaking {
+            player.sneaking = sneaking;
+            self.sync_player_use(index);
+        }
+    }
+
     fn handle_packet(&mut self, index: usize, packet: play::Serverbound) {
         let player = &mut self.players[index];
         if player.credits_pending {
@@ -1801,7 +1822,7 @@ impl Game {
                 hand,
                 secondary,
             } => {
-                player.sneaking = secondary;
+                self.set_sneaking(index, secondary);
                 self.interact_mob(index, entity_id, hand);
             }
             play::Serverbound::UseItem(packet) => self.use_equipped_item(index, packet),
@@ -1813,14 +1834,18 @@ impl Game {
             }
             play::Serverbound::PaddleBoat(paddles) => self.paddle_boat(index, paddles),
             play::Serverbound::PlayerInput(input) => {
-                player.sneaking = input.shift();
                 player.controls.input = input;
+                self.set_sneaking(index, input.shift());
                 if input.shift() {
                     self.dismount(index);
                 }
             }
             play::Serverbound::PlayerAbilities { flying } => {
+                let crouching = player.crouching();
                 player.flying = flying && player.may_fly();
+                if crouching != player.crouching() {
+                    self.sync_player_use(index);
+                }
             }
             play::Serverbound::PlayerCommand(command) => match command {
                 play::PlayerCommand::OpenInventory => self.open_ridden_boat(index),

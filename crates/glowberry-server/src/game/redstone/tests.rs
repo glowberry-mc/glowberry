@@ -728,12 +728,23 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
             // An arrow's own sounds go straight to players, past the blocks.
             continue;
         }
+        if case == "rocket_dispensers"
+            && (kind == "n" || rest.starts_with("entity.firework_rocket.launch "))
+        {
+            // Random spread moves a rocket less than 0.02 blocks in these two ticks.
+            let mut parts: Vec<_> = rest.split_whitespace().map(str::to_owned).collect();
+            for axis in &mut parts[1..4] {
+                let value = axis.parse::<f64>().unwrap();
+                *axis = format!("{:.1}", (value * 10.).round() / 10.);
+            }
+            rest = parts.join(" ");
+        }
         if kind == "p" {
             // Pitch is often random: the sound, place and volume have to match.
             let fields: Vec<&str> = rest.split(' ').collect();
             rest = fields[..5].join(" ");
         }
-        if kind == "n" {
+        if kind == "n" && case != "rocket_dispensers" {
             rest = entity_summary(case, &rest);
         }
         if kind == "x" {
@@ -750,7 +761,11 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
                 || case.starts_with("interact_")
                 || matches!(
                     case,
-                    "trapped_viewers" | "crafter_slots" | "honey" | "aquatic_buckets"
+                    "trapped_viewers"
+                        | "crafter_slots"
+                        | "honey"
+                        | "aquatic_buckets"
+                        | "rocket_dispensers"
                 ))
                 && matches!(kind, "s" | "l" | "e" | "p"))
         {

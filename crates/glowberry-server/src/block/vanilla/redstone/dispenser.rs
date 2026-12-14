@@ -115,6 +115,7 @@ fn fire(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
                 | "minecraft:spectral_arrow"
                 | "minecraft:tipped_arrow"
                 | "minecraft:fire_charge"
+                | "minecraft:firework_rocket"
         ) || kind.is_some_and(|t| t != Thrown::Pearl));
     let launch = if !dropper
         && let Some(bucket @ (Bucket::Water | Bucket::Animal(_))) =
@@ -144,6 +145,8 @@ fn fire(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
     } else if shoot {
         let (sound, volume, pitch) = if name == "minecraft:fire_charge" {
             ("minecraft:item.firecharge.use", 1.0, 1.0)
+        } else if name == "minecraft:firework_rocket" {
+            ("minecraft:entity.firework_rocket.shoot", 1.0, 1.2)
         } else if kind == Some(Thrown::Wind) {
             (
                 "minecraft:entity.wind_charge.throw",

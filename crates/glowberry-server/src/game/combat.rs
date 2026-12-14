@@ -47,7 +47,14 @@ pub(super) struct Combat {
     pub disabled: Option<(ItemId, NonZeroU16)>,
 }
 
+const SPIN_TICKS: u8 = 20;
+
 impl Player {
+    // The hand flag changes on release. The pose and hitbox follow one tick later.
+    pub(super) fn in_spin_pose(&self) -> bool {
+        matches!(self.combat.spin, Some((ticks, _)) if ticks < SPIN_TICKS)
+    }
+
     fn charge(&self, tick: u64) -> f32 {
         let weapon = self.inventory.main_hand();
         let speed = melee_attribute(
@@ -67,10 +74,13 @@ impl Player {
     }
 
     fn can_attack(&self) -> bool {
+        self.awaiting_teleport.is_none() && self.can_fight()
+    }
+
+    fn can_fight(&self) -> bool {
         !self.vitals.is_dead()
             && self.game_mode != GameMode::Spectator
             && !self.credits_pending
-            && self.awaiting_teleport.is_none()
             && self.sleep.bed.is_none()
     }
 
@@ -169,7 +179,7 @@ impl Game {
             2 => "minecraft:item.trident.riptide_2",
             _ => "minecraft:item.trident.riptide_3",
         };
-        player.combat.spin = Some((20, weapon));
+        player.combat.spin = Some((SPIN_TICKS, weapon));
         self.combat_sound_except(index, sound);
         self.sync_player_use(index);
     }
@@ -179,29 +189,29 @@ impl Game {
         let Some((ticks, _)) = player.combat.spin else {
             return;
         };
+        if !player.can_fight() {
+            self.players[index].combat.spin = None;
+            self.sync_player_use(index);
+            return;
+        }
         let mut area = player.hitbox();
         for i in 0..3 {
             let delta = player.last_tick_position[i] - player.position[i];
             area.min[i] += delta.min(0.0);
             area.max[i] += delta.max(0.0);
         }
-        let active = player.can_attack();
-        let target = if active {
-            self.nearby(index, area)
-                .into_iter()
-                .find(|target| match *target {
-                    Living::Player(i) => self.pvp_allowed(player, &self.players[i]),
-                    Living::Mob(_) => true,
-                })
-        } else {
-            None
-        };
-        if active && ticks > 1 && target.is_none() {
+        // A pending teleport blocks attack packets, not an ongoing spin.
+        let target = self.nearby(index, area).into_iter().next();
+        if ticks > 1 && target.is_none() {
             self.players[index].combat.spin.as_mut().unwrap().0 -= 1;
+            if ticks == SPIN_TICKS {
+                self.sync_player_use(index);
+            }
             return;
         }
         let (_, weapon) = self.players[index].combat.spin.take().unwrap();
         if let Some(target) = target {
+            // PvP protection can prevent damage, but the collision still ends the spin.
             self.attack_living(index, target, Some(weapon));
             let player = &mut self.players[index];
             player.known_movement = player.known_movement.map(|v| v * -0.2);
