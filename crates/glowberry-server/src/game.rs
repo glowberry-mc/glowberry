@@ -2071,7 +2071,7 @@ impl Game {
         let mut interaction = None;
         let mut consumed = false;
         let mut pass = false;
-        let mut wore_tool = false;
+        let mut wear = 0;
         if can_use && !handled {
             let obstacles: Vec<Aabb> = players.iter().map(Player::hitbox).collect();
             let before = world.block(pos);
@@ -2097,7 +2097,9 @@ impl Game {
             }
             consumed = result == UseResult::Consumed;
             pass = result == UseResult::Ignored;
-            wore_tool = result == UseResult::WoreTool;
+            if let UseResult::WoreTool(cost) = result {
+                wear = cost;
+            }
             effects_out = level.effects;
             // Vanilla checks the top of the world twice over, and says so twice.
             let placing = !matches!(result, UseResult::Done | UseResult::DefaultAction)
@@ -2126,8 +2128,8 @@ impl Game {
             self.players[index].statistics.interaction(&held, result);
             self.block_criteria(index, pos, before, &held, result);
         }
-        if wore_tool {
-            self.damage_held_item(index, packet.hand == Hand::Off, 1);
+        if wear != 0 {
+            self.damage_held_item(index, packet.hand == Hand::Off, wear);
         }
         if consumed {
             self.players[index]

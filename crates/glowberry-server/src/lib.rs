@@ -199,11 +199,18 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     };
 
     // Refuse an unusable world before initialising a guest or accepting logins.
+    let mut custom_transformers = linked.is_some();
     let world = match world::World::open_with_content(
         &shared.config,
         entity::mob::MobRegistry::vanilla(),
         std::path::Path::new(packs::MODS_DIR),
-        |recipes| content::open(eula, None, linked.as_ref(), recipes),
+        |resources| {
+            use glowberry_bake::Source;
+            custom_transformers |= resources
+                .as_ref()
+                .is_some_and(|pack| pack.list("data/minecraft/block_transformer").is_ok());
+            content::open(eula, None, linked.as_ref(), resources)
+        },
     ) {
         Ok(world) => world,
         Err(message) => {
@@ -251,7 +258,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     let shutdown_shared = shared.clone();
     let result = runtime.block_on(async {
         tokio::select! {
-            result = net::serve(shared, events, guest_payloads, improved_carts) => result,
+            result = net::serve(shared, events, guest_payloads, improved_carts, custom_transformers) => result,
             () = shutdown_signal() => {
                 info!("stopping the server");
                 Ok(())

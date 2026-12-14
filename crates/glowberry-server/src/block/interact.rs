@@ -91,8 +91,8 @@ pub enum UseResult {
     DefaultAction,
     /// Keep the actual target. Placing a block can also reshape its support.
     Placed(BlockPos),
-    /// Using a tool costs one point of durability.
-    WoreTool,
+    /// Durability cost of a successful use.
+    WoreTool(u16),
     /// A survival player used up one of the held items.
     Consumed,
 }

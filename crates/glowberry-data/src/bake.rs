@@ -13,6 +13,7 @@ pub(crate) mod loot;
 mod nbt;
 pub(crate) mod recipe_book;
 pub(crate) mod recipes;
+pub mod transform;
 pub(crate) mod workstations;
 
 use std::sync::OnceLock;
@@ -29,6 +30,7 @@ type RecipeFiles = [(String, Value)];
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct DataRoot {
+    transform: transform::Root,
     pub damage: Span<Damage>,
     /// Every synced registry entry's contents as network NBT, for clients
     /// without vanilla's data pack: `SYNCED_REGISTRIES`' entries in order,
@@ -107,7 +109,9 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     let registry_nbt = registry_nbt(source, out, &mut damage)?;
     let damage = out.slice(&damage);
     let compost = recipes::compost(source, out)?;
+    let transform = transform::bake(source, out)?;
     out.root(&DataRoot {
+        transform,
         registry_nbt,
         damage,
         compost,

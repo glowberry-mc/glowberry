@@ -27,7 +27,7 @@ case "$mode" in
     walk-seed-42) level=normal; args=() ;;
     nether) level=normal; structures=false ;;
     piglin|ghast|strider|spawning) level=normal ;;
-    stats|advancements|survival|craft|special-crafting|maps|effects|brew|smelt|bucket|aquatic|hopper|storage|copper|cauldron|plants|bees|farm|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|mob|path|zombie|zombie-variants|creeper|skeleton|slime|spider|enderman|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
+    stats|advancements|survival|craft|special-crafting|maps|effects|brew|smelt|bucket|aquatic|hopper|storage|copper|cauldron|plants|bees|farm|transform|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|mob|path|zombie|zombie-variants|creeper|skeleton|slime|spider|enderman|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
     *) echo "Unknown bot mode: $mode" >&2; exit 2 ;;
 esac
 
@@ -190,6 +190,7 @@ case "$mode" in
             exit 1
         fi
         ;;
+    transform) grep -Fq "Stripped, tilled, flattened, extinguished, scraped and waxed with expected wear" bot.txt ;;
     maps) grep -Fq "explored, zoomed, locked and framed a map and checked both compass targets" bot.txt ;;
     village)
         grep -Fq 'one farmer claimed the composter' bot.txt

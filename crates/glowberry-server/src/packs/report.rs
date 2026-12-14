@@ -84,7 +84,7 @@ pub fn classify(rest: &str) -> Kind<'_> {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Report {
-    /// Advancements and supported recipes in the same layout as the server jar.
+    /// Advancements, block transformers and supported recipes in the same layout as the server jar.
     pub recipes: BTreeMap<String, Vec<u8>>,
     /// Files that stop the world opening, counted by kind.
     pub refused: BTreeMap<String, usize>,
@@ -109,6 +109,11 @@ impl Report {
             };
             let kind = classify(rest);
             let label = match kind {
+                Kind::Element("block_transformer") if is_baked_resource(&path) => {
+                    let bytes = resource(pack, &path, &mut archive)?;
+                    report.recipes.insert(format!("data/{path}"), bytes);
+                    continue;
+                }
                 Kind::Element("advancement") => {
                     let bytes = resource(pack, &path, &mut archive)?;
                     if let Ok(doc) = serde_json::from_slice::<serde_json::Value>(&bytes)
