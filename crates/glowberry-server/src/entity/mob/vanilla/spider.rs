@@ -106,7 +106,7 @@ pub(super) const CAVE_SPIDER: MobType = MobType {
             glowberry_anvil::Difficulty::Hard => Some((POISON, 15 * 20)),
             _ => None,
         }),
-        generated: Some(|mob, _, _| mob.follow_bonus = f64::NAN),
+        generated: Some(|mob, _, _, _| mob.follow_bonus = f64::NAN),
         ..HOOKS
     },
     ..SPIDER

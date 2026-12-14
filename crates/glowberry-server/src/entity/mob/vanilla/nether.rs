@@ -97,7 +97,7 @@ pub(super) static ZOMBIFIED_PIGLIN: MobType = MobType {
                 equip_zombified(mob);
             }
         }),
-        generated: Some(|mob, _, random| {
+        generated: Some(|mob, _, _, random| {
             if random.next_f32() < 0.05 {
                 equip_spear(mob);
             } else {
@@ -285,7 +285,7 @@ pub(super) const HOGLIN_TYPE: MobType = MobType {
             write_conversion(mob, nbt);
             nbt.insert("CannotBeHunted", mob.state[2] & 2 != 0);
         }),
-        generated: Some(|mob, _, random| {
+        generated: Some(|mob, _, _, random| {
             if random.next_f32() < 0.25 {
                 mob.set_age(BABY_AGE);
             }
@@ -480,7 +480,12 @@ pub(super) const PIGLIN_TYPE: MobType = MobType {
     },
 };
 
-fn generated_piglin(mob: &mut Mob, _: u16, random: &mut FeatureRandom) {
+fn generated_piglin(
+    mob: &mut Mob,
+    _: u16,
+    _: glowberry_anvil::Difficulty,
+    random: &mut FeatureRandom,
+) {
     if random.next_f32() < 0.2 {
         mob.set_age(BABY_AGE);
         return;

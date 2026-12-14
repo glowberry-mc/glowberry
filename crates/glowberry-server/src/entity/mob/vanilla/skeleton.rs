@@ -80,7 +80,7 @@ pub(super) const SKELETON: MobType = MobType {
     sounds: &sounds!("skeleton"),
     hooks: MobHooks {
         summoned: Some(equip_bow),
-        generated: Some(|mob, _, _| equip_default_bow(mob)),
+        generated: Some(|mob, _, _, _| equip_default_bow(mob)),
         ..MobHooks::DEFAULT
     },
 };

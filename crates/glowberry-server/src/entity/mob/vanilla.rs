@@ -343,7 +343,7 @@ static CHICKEN: MobType = MobType {
         read_field: Some(read_chicken),
         write_fields: Some(write_chicken),
         summoned: Some(summoned_chicken),
-        generated: Some(|mob, _, random| set_egg_timer(mob, 6000 + random.below(6000))),
+        generated: Some(|mob, _, _, random| set_egg_timer(mob, 6000 + random.below(6000))),
         tick: Some(lay_egg),
         sound: Some(chicken_sound),
         ..MobHooks::DEFAULT
@@ -474,7 +474,12 @@ fn write_sheep(mob: &Mob, nbt: &mut Compound) {
     nbt.insert("Sheared", sheared(mob));
 }
 
-fn generated_sheep(mob: &mut Mob, biome: u16, random: &mut FeatureRandom) {
+fn generated_sheep(
+    mob: &mut Mob,
+    biome: u16,
+    _: glowberry_anvil::Difficulty,
+    random: &mut FeatureRandom,
+) {
     let climate = |tag: TagKey| tag.contains(biome);
     let (common, uncommon) = if climate(tags::worldgen_biome::SPAWNS_COLD_VARIANT_FARM_ANIMALS) {
         (15, [0, 7, 8, 12])

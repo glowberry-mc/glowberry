@@ -174,7 +174,14 @@ pub fn fill_container(
 
 enum Origin<'a> {
     Block(&'a Breaking<'a>),
-    Fishing { open: bool },
+    Fishing {
+        open: bool,
+    },
+    Mob {
+        victim: &'a Mob,
+        vehicle: Option<&'static str>,
+        looting: u8,
+    },
     Barter,
     Reward,
 }
@@ -550,6 +557,30 @@ fn all<R: LootRandom>(
 
 fn test<R: LootRandom>(condition: LootCondition, context: &Context<'_>, rng: &mut R) -> bool {
     match condition {
+        LootCondition::KilledByPlayer => {
+            matches!(context.origin, Origin::Mob { victim, .. } if victim.player_damage_ticks > 0)
+        }
+        LootCondition::Vehicle(name) => {
+            matches!(context.origin, Origin::Mob { vehicle: Some(id), .. } if id == name)
+        }
+        LootCondition::OnFire => {
+            matches!(context.origin, Origin::Mob { victim, .. } if victim.fire > 0)
+        }
+        LootCondition::LootingChance {
+            unenchanted,
+            base,
+            step,
+        } => {
+            let Origin::Mob { looting, .. } = context.origin else {
+                return false;
+            };
+            rng.fraction()
+                < if looting == 0 {
+                    unenchanted
+                } else {
+                    base + step * f32::from(looting - 1)
+                }
+        }
         LootCondition::SurvivesExplosion => context
             .explosion_radius()
             .is_none_or(|radius| rng.fraction() <= radius.recip()),
@@ -582,7 +613,7 @@ fn test<R: LootRandom>(condition: LootCondition, context: &Context<'_>, rng: &mu
         }
         LootCondition::EntityPresent => match context.origin {
             Origin::Block(b) => b.breaker,
-            Origin::Fishing { .. } | Origin::Reward => true,
+            Origin::Mob { .. } | Origin::Fishing { .. } | Origin::Reward => true,
             Origin::Barter => false,
         },
         LootCondition::MatchTool(matcher) => matches_tool(&matcher, context.tool),
@@ -642,6 +673,20 @@ fn modify<R: LootRandom>(
             continue;
         }
         match function.kind {
+            LootFunctionKind::LootingIncrease(count) => {
+                if let Origin::Mob { looting, .. } = context.origin
+                    && looting > 0
+                {
+                    drop.count += (float(count, rng) * f32::from(looting)).round() as i64;
+                }
+            }
+            LootFunctionKind::Smelt => {
+                use glowberry_data::recipes::{CookingKind, find_cooking_recipe};
+                if let Some(recipe) = find_cooking_recipe(CookingKind::Smelting, drop.item) {
+                    drop.item = recipe.result;
+                    drop.count *= i64::from(recipe.count);
+                }
+            }
             LootFunctionKind::ExplorationMap(target) => drop.map = Some(target),
             LootFunctionKind::MapName(key) => drop.name = Some(key),
             LootFunctionKind::DiscardUnlocated => drop.discard_unlocated = true,
@@ -791,7 +836,45 @@ pub struct MobLoot {
     pub extra: Option<fn(&Mob) -> Option<ItemStack>>,
 }
 
+#[cfg(test)]
 pub fn mob_drops(mob: &Mob, looting: u8, rng: &mut Rng) -> impl Iterator<Item = ItemStack> + use<> {
+    death_drops(mob, None, looting, rng)
+}
+
+pub fn death_drops(
+    mob: &Mob,
+    vehicle: Option<&'static str>,
+    looting: u8,
+    rng: &mut Rng,
+) -> impl Iterator<Item = ItemStack> + use<> {
+    let mut drops = SmallVec::<[ItemStack; 4]>::new();
+    if let Some(name) = mob.ty.hooks.loot_table {
+        if let Some(table) = named_table(name) {
+            let context = Context {
+                tool: &ItemStack::EMPTY,
+                luck: 0.0,
+                biome: None,
+                origin: Origin::Mob {
+                    victim: mob,
+                    vehicle,
+                    looting,
+                },
+            };
+            roll_table(table, &context, rng, &mut |drop| {
+                split(drop, &mut |stack| drops.push(stack))
+            });
+        }
+        return drops.into_iter();
+    }
+    drops.extend(intrinsic_drops(mob, looting, rng));
+    drops.into_iter()
+}
+
+fn intrinsic_drops(
+    mob: &Mob,
+    looting: u8,
+    rng: &mut Rng,
+) -> impl Iterator<Item = ItemStack> + use<> {
     let stacks = if let Some(drops) = mob.ty.hooks.drops {
         let mut stacks = drops(mob, looting, rng).into_iter();
         [stacks.next(), stacks.next(), stacks.next(), stacks.next()]
@@ -861,7 +944,7 @@ pub fn mob_experience(mob: &Mob, rng: &mut Rng) -> i32 {
     }
     let Some(hostile) = &mob.ty.hostile else {
         if let Some(experience) = mob.ty.hooks.experience {
-            return experience(mob);
+            return experience(mob, rng);
         }
         return if mob.age >= 0 {
             1 + rng.below(3) as i32
@@ -873,7 +956,7 @@ pub fn mob_experience(mob: &Mob, rng: &mut Rng) -> i32 {
         .ty
         .hooks
         .experience
-        .map_or(hostile.experience, |experience| experience(mob));
+        .map_or(hostile.experience, |experience| experience(mob, rng));
     if mob.age < 0
         && let Some(baby) = hostile.baby
     {

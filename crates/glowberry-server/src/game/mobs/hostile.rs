@@ -159,6 +159,10 @@ impl Game {
     }
 
     pub(super) fn hostile_goal(&mut self, slot: Slot, hostile: &Hostile) -> Option<Target> {
+        if hostile.targeting.search_interval == 0 {
+            self.entities.mob_mut(slot).goal_target = 0;
+            return None;
+        }
         if self.entities.mob(slot).ty.hooks.attack == Some(AttackGoal::Gaze) {
             return self.enderman_goal(slot, hostile);
         }
@@ -179,7 +183,7 @@ impl Game {
             attackable(player)
                 && super::nether::may_target(mob, player, now)
                 && (!mob.ty.hooks.aquatic_hunter
-                    || (12542..23460).contains(&self.world.day_time().rem_euclid(24000))
+                    || !physics::Terrain::bright_outside(&self.world)
                     || physics::in_water(&self.world, player.position))
         };
         let mut sight = None;
@@ -220,7 +224,7 @@ impl Game {
                 };
                 state.unseen <= hostile.targeting.unseen_updates
             });
-            let interval = hostile.targeting.search_interval.max(1);
+            let interval = hostile.targeting.search_interval;
             let shy = mob.ty.hooks.shy_in_light && super::spider::too_bright(&self.world, mob);
             if target.is_none() && !shy && self.rng.below(interval) == 0 {
                 target = self

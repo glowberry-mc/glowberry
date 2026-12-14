@@ -153,6 +153,14 @@ pub enum LootNumber {
 
 #[derive(Debug)]
 pub enum LootCondition {
+    KilledByPlayer,
+    Vehicle(&'static str),
+    OnFire,
+    LootingChance {
+        unenchanted: f32,
+        base: f32,
+        step: f32,
+    },
     SurvivesExplosion,
     AnyOf(LootList<ConditionRecord>),
     AllOf(LootList<ConditionRecord>),
@@ -214,6 +222,8 @@ pub struct LootFunction {
 
 #[derive(Debug)]
 pub enum LootFunctionKind {
+    LootingIncrease(LootNumber),
+    Smelt,
     ExplorationMap(crate::villagers::MapTarget),
     MapName(&'static str),
     DiscardUnlocated,

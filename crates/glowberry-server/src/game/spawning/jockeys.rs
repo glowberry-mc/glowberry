@@ -20,7 +20,7 @@ enum Partner {
 
 fn roll(kind: Option<Jockey>, baby: bool, random: &mut FeatureRandom) -> Option<Partner> {
     match kind? {
-        Jockey::BabyZombie | Jockey::Husk | Jockey::Drowned if baby => {
+        Jockey::BabyZombie | Jockey::Group(_) if baby => {
             if random.next_f32() < 0.05 {
                 Some(Partner::NearbyChicken)
             } else if random.next_f32() < 0.05 {
@@ -44,7 +44,13 @@ fn roll(kind: Option<Jockey>, baby: bool, random: &mut FeatureRandom) -> Option<
 }
 
 impl SpawnWorld<'_> {
-    fn mounted_group(&mut self, rider: Slot, biome: u16, random: &mut FeatureRandom, name: &str) {
+    fn mounted_group(
+        &mut self,
+        rider: Slot,
+        biome: u16,
+        random: &mut FeatureRandom,
+        group: &crate::entity::riding::MountedGroup,
+    ) {
         let registry = self.terrain.mob_registry();
         let mob = self.entities.mob(rider);
         let (pos, yaw) = (mob.pos, mob.yaw);
@@ -55,45 +61,33 @@ impl SpawnWorld<'_> {
             *self.next_id += 1;
             other.yaw = yaw;
             other.head_yaw = yaw;
-            other.set_generated(biome, 0, random);
+            other.set_generated(biome, 0, self.terrain.difficulty(), random);
             Some(self.entities.add_mob(other, registry))
         };
-        let Some(mount) = spawn(name) else {
+        let Some(mount) = spawn(group.mount) else {
             return;
         };
-        let desert = name == "minecraft:camel_husk";
-        let archer = if desert {
-            spawn("minecraft:parched")
-        } else {
-            None
-        };
-        if desert {
-            static SPEAR: OnceLock<Arc<glowberry_nbt::Compound>> = OnceLock::new();
-            nether::equip_mainhand(self.entities.mob_mut(rider), &SPEAR, "minecraft:iron_spear");
+        let passenger = group.passenger.and_then(spawn);
+        if let Some(equip) = group.equip {
+            equip(self.entities.mob_mut(rider));
         }
         self.entities.mount(mount, rider);
-        if let Some(archer) = archer {
-            self.entities.mount(mount, archer);
+        if let Some(passenger) = passenger {
+            self.entities.mount(mount, passenger);
         }
     }
 
     pub(super) fn jockey(&mut self, slot: Slot, biome: u16, random: &mut FeatureRandom) {
         let mob = self.entities.mob(slot);
-        if mob.age >= 0 {
-            match mob.ty.riding.jockey {
-                Some(Jockey::Husk) if random.next_f32() < 0.1 => {
-                    self.mounted_group(slot, biome, random, "minecraft:camel_husk");
-                    return;
-                }
-                Some(Jockey::Drowned)
-                    if mob.equipment("mainhand").item().name() == "minecraft:trident"
-                        && random.next_f32() < 0.5 =>
-                {
-                    self.mounted_group(slot, biome, random, "minecraft:zombie_nautilus");
-                    return;
-                }
-                _ => {}
-            }
+        if mob.age >= 0
+            && let Some(Jockey::Group(group)) = mob.ty.riding.jockey
+            && group
+                .requires
+                .is_none_or(|item| mob.equipment("mainhand").item().name() == item)
+            && random.next_f32() < group.chance
+        {
+            self.mounted_group(slot, biome, random, group);
+            return;
         }
         let Some(partner) = roll(mob.ty.riding.jockey, mob.age < 0, random) else {
             return;
@@ -140,7 +134,7 @@ impl SpawnWorld<'_> {
         *self.next_id += 1;
         other.yaw = mob.yaw;
         other.head_yaw = mob.yaw;
-        other.set_generated(biome, 0, random);
+        other.set_generated(biome, 0, self.terrain.difficulty(), random);
         match partner {
             Partner::Chicken => other.state[4] = 1,
             Partner::Strider => other.set_age(BABY_AGE),

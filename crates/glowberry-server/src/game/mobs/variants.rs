@@ -347,3 +347,167 @@ fn zombie_variants_pursue_a_submerged_target() {
     }
     game.world.shutdown();
 }
+
+#[test]
+fn zombie_variants_replay_groups() {
+    let Some(path) = std::env::var_os("GLOWBERRY_VARIANT_GROUPS") else {
+        return;
+    };
+    let dir = TestWorld(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+    let mut game = open_game(&dir.0);
+    game.world.set_difficulty(Difficulty::Normal);
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    let _packets = join_probe(&mut game, [10.5, 90., 2.5]);
+    game.players[0].game_mode = GameMode::Survival;
+    game.players[0].spawn_protection = 0;
+    let mut rows = [0; 3];
+    let mut rng = crate::rng::Rng::seeded(42);
+    for line in std::fs::read_to_string(path).unwrap().lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        match fields[..] {
+            ["target", hour, weather, name, bright, first, _] => {
+                game.world
+                    .set_weather(0, 10000, weather != "clear", weather == "thunder");
+                for _ in 0..105 {
+                    game.world.step_time_and_weather();
+                }
+                game.world.set_day_time(match hour {
+                    "noon" => 6000,
+                    "midnight" => 18000,
+                    _ => hour.parse().unwrap(),
+                });
+                game.world.step_time_and_weather();
+                assert_eq!(
+                    game.world.sky_darken() < 4,
+                    bright == "bright=true",
+                    "{line}"
+                );
+                let slot = game.summon(name, [4.5, 90., 2.5], Compound::new()).unwrap();
+                let hostile = game.entities.mob(slot).ty.hostile.as_ref().unwrap();
+                let targeted = (0..60).any(|_| {
+                    game.hostile_goal(slot, hostile);
+                    game.entities.mob(slot).goal_target != 0
+                });
+                assert_eq!(targeted, first != "first=-1", "{line}");
+                rows[0] += 1;
+            }
+            ["seat", kind, yaw, ref riders @ ..] => {
+                let name = if kind == "nautilus" {
+                    "minecraft:zombie_nautilus"
+                } else {
+                    "minecraft:camel_husk"
+                };
+                let mount = game.summon(name, [0., 90., 0.], Compound::new()).unwrap();
+                game.entities.mob_mut(mount).yaw = yaw[4..].parse().unwrap();
+                for rider in riders {
+                    let (name, offset) = rider.split_once('=').unwrap();
+                    let slot = game
+                        .summon(&format!("minecraft:{name}"), [0., 90., 0.], Compound::new())
+                        .unwrap();
+                    game.entities.mount(mount, slot);
+                    let [x, y, z] = game.entities.mob(slot).pos;
+                    for (got, expected) in [x, y - 90., z].into_iter().zip(offset.split(',')) {
+                        assert!(
+                            (got - expected.parse::<f64>().unwrap()).abs() < 0.0001,
+                            "{line} {got}"
+                        );
+                    }
+                }
+                rows[1] += 1;
+            }
+            ["drops", name, mounted, ..] => {
+                let mut mob = Mob::new(test_type(name), 1, [0.; 3]);
+                let vehicle = (mounted == "mounted=true").then_some("minecraft:camel_husk");
+                if name == "minecraft:zombie_nautilus" {
+                    assert_eq!(loot::death_drops(&mob, None, 0, &mut rng).count(), 0);
+                }
+                mob.player_damage_ticks = 100;
+                let mut totals = std::collections::HashMap::new();
+                for _ in 0..256 {
+                    for stack in loot::death_drops(&mob, vehicle, 0, &mut rng) {
+                        *totals
+                            .entry(stack.item().name().trim_start_matches("minecraft:"))
+                            .or_insert(0) += stack.count();
+                    }
+                    *totals.entry("xp").or_insert(0) += loot::mob_experience(&mob, &mut rng);
+                }
+                for key in ["rotten_flesh", "xp", "rabbit_foot"] {
+                    let expected = line.split_once(&format!("{key}=")).map_or(0, |(_, s)| {
+                        s.split([',', '}']).next().unwrap().parse::<i32>().unwrap()
+                    });
+                    let got = totals.get(key).copied().unwrap_or(0);
+                    assert!(
+                        (got - expected).abs() <= if expected == 0 { 0 } else { 60 },
+                        "{line} {key} {got}"
+                    );
+                }
+                rows[2] += 1;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(rows, [24, 9, 4]);
+    game.world.shutdown();
+}
+
+#[test]
+fn zombie_variants_cross_the_bank() {
+    let Some(path) = std::env::var_os("GLOWBERRY_VARIANT_GROUPS") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let dir = TestWorld(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+    let mut game = open_game(&dir.0);
+    game.world.set_difficulty(Difficulty::Normal);
+    game.rng = crate::rng::Rng::seeded(42);
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    for x in 0..16 {
+        for z in 0..16 {
+            for y in 59..63 {
+                game.world.set_block(
+                    BlockPos::new(x, y, z),
+                    if y == 59 || x < 8 {
+                        block::STONE
+                    } else {
+                        block::WATER
+                    },
+                );
+            }
+        }
+    }
+    for line in trace.lines().filter(|s| s.starts_with("bank ")) {
+        let day = line.starts_with("bank noon");
+        let expected = line
+            .split_whitespace()
+            .last()
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        game.world.set_day_time(if day { 6000 } else { 18000 });
+        game.world.step_time_and_weather();
+        let mut crossed = 0_usize;
+        for _ in 0..32 {
+            let slot = game
+                .summon(
+                    "minecraft:drowned",
+                    if day {
+                        [4.5, 63., 8.5]
+                    } else {
+                        [11.5, 62., 8.5]
+                    },
+                    Compound::new(),
+                )
+                .unwrap();
+            for _ in 0..400 {
+                game.tick_mob(slot, game.world.sky_darken());
+                let x = game.entities.mob(slot).pos[0];
+                if (x >= 8.) == day {
+                    crossed += 1;
+                    break;
+                }
+            }
+        }
+        assert!(crossed.abs_diff(expected) <= 8, "{line} crossed {crossed}");
+    }
+    game.world.shutdown();
+}

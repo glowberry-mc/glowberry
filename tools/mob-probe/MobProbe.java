@@ -153,7 +153,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "winter-data",
+            boolean live = List.of("copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -209,6 +209,7 @@ public final class MobProbe {
                     case "potions" -> potions(server.overworld());
                     case "variant-spawns" -> variantSpawns(server.overworld());
                     case "zombie-variants" -> zombieVariants(server.overworld());
+                    case "variant-groups" -> variantGroups(server.overworld());
                     case "frostbite" -> frostbite(server.overworld());
                     case "winter-data" -> winterData(server.overworld());
                     case "winter-review" -> winterReview(server.overworld());
@@ -5052,6 +5053,151 @@ public final class MobProbe {
                 mob.discard();
             }
             dump.printf("equipment %s %s%n", name, counts);
+        }
+    }
+
+
+    static void platform(ServerLevel world, int x0, int z0, int x1, int z1, int y) {
+        for (var at : BlockPos.betweenClosed(x0, y, z0, x1, y, z1)) world.setBlock(at, Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
+    }
+
+    static void variantGroups(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        server.setDifficulty(Difficulty.NORMAL, true);
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        forceArea(world, 3);
+        server.getCommands().performPrefixedCommand(source, "gamerule minecraft:spawn_mobs false");
+        platform(world, -40, -40, 40, 40, 199);
+        var client = new CombatClient();
+        var player = client.join(world, "Target");
+        player.setGameMode(GameType.SURVIVAL);
+        // 1. Drowned and mount targeting on land by time and weather.
+        String[][] cases = {{"noon","clear"}, {"noon","thunder"}, {"noon","rain"},
+                            {"midnight","clear"}, {"13000","clear"}, {"23000","clear"}};
+        for (var c : cases) {
+            server.getCommands().performPrefixedCommand(source, "time set " + c[0]);
+            server.getCommands().performPrefixedCommand(source, "weather " + c[1]);
+            for (int i = 0; i < 400; i++) { world.tick(() -> true); }
+            world.environmentAttributes().invalidateTickCache();
+            for (var type : List.of(EntityTypes.DROWNED, EntityTypes.CAMEL_HUSK, EntityTypes.ZOMBIE_NAUTILUS, EntityTypes.HUSK)) {
+                player.teleportTo(10.5, 200, 0.5);
+                player.setHealth(20);
+                var mob = type.create(world, EntitySpawnReason.COMMAND);
+                mob.setPos(4.5, 200, 0.5);
+                world.addFreshEntity(mob);
+                double x0 = mob.getX();
+                int first = -1;
+                for (int t = 1; t <= 60; t++) {
+                    world.tickNonPassenger(mob);
+                    if (first < 0 && mob.getTarget() != null) first = t;
+                }
+                dump.printf("target %s %s %s bright=%s first=%d moved=%.3f%n", c[0], c[1], BuiltInRegistries.ENTITY_TYPE.getKey(type),
+                    world.isBrightOutside(), first, mob.getX() - x0);
+                mob.discard();
+            }
+        }
+        server.getCommands().performPrefixedCommand(source, "weather clear");
+        server.getCommands().performPrefixedCommand(source, "time set midnight");
+        server.getPlayerList().remove(player);
+        // A three-block deep pool with a level bank at sea level.
+        platform(world, -12, -12, 12, 12, 59);
+        for (var at : BlockPos.betweenClosed(-12, 60, -12, 12, 67, 12)) {
+            var block = at.getY() >= 63 ? Blocks.AIR : at.getX() < 0 ? Blocks.STONE : Blocks.WATER;
+            world.setBlock(at, block.defaultBlockState(), Block.UPDATE_CLIENTS);
+        }
+        for (var hour : List.of("noon", "midnight")) {
+            server.getCommands().performPrefixedCommand(source, "time set " + hour);
+            world.tick(() -> true);
+            world.environmentAttributes().invalidateTickCache();
+            int crossed = 0;
+            boolean day = hour.equals("noon");
+            for (int i = 0; i < 32; i++) {
+                var mob = placeMob(world, EntityTypes.DROWNED.create(world, EntitySpawnReason.COMMAND),
+                    day ? -3.5 : 3.5, day ? 63 : 62, 0.5);
+                for (int t = 0; t < 400; t++) {
+                    world.tickNonPassenger(mob);
+                    if (day ? mob.getX() > 0 : mob.getX() < 0) { crossed++; break; }
+                }
+                mob.discard();
+            }
+            dump.printf("bank %s %d%n", hour, crossed);
+        }
+        // 2. Hand equipment by difficulty.
+        for (var difficulty : List.of(Difficulty.NORMAL, Difficulty.HARD)) {
+            server.setDifficulty(difficulty, true);
+            for (var type : List.of(EntityTypes.HUSK, EntityTypes.ZOMBIE, EntityTypes.DROWNED)) {
+                var counts = new java.util.TreeMap<String, Integer>();
+                for (int i = 0; i < 4096; i++) {
+                    var mob = type.create(world, EntitySpawnReason.NATURAL);
+                    mob.setPos(8.5, 50, 8.5);
+                    mob.finalizeSpawn(world, world.getCurrentDifficultyAt(mob.blockPosition()), EntitySpawnReason.NATURAL, null);
+                    String key = BuiltInRegistries.ITEM.getKey(mob.getMainHandItem().getItem()).getPath() + (mob.isPassenger() ? "+mounted" : "")
+                        + (mob.getItemBySlot(EquipmentSlot.HEAD).isEmpty() ? "" : "+armour");
+                    counts.merge(key, 1, Integer::sum);
+                    var vehicle = mob.getVehicle(); if (vehicle != null) { vehicle.getPassengers().forEach(Entity::discard); vehicle.discard(); }
+                    mob.discard();
+                }
+                dump.printf("equip %s %s %s%n", difficulty, BuiltInRegistries.ENTITY_TYPE.getKey(type), counts);
+            }
+        }
+        server.setDifficulty(Difficulty.NORMAL, true);
+        // 3. Drops when a player kills each mount, and a husk riding a camel husk.
+        var killer = new CombatClient().join(world, "Killer");
+        killer.teleportTo(0.5, 200, -10.5);
+        for (var type : List.of(EntityTypes.CAMEL_HUSK, EntityTypes.ZOMBIE_NAUTILUS, EntityTypes.HUSK)) {
+            for (boolean mounted : List.of(false, true)) {
+                if (mounted && type != EntityTypes.HUSK) continue;
+                var totals = new java.util.TreeMap<String, Integer>();
+                for (int i = 0; i < 256; i++) {
+                    var mob = placeMob(world, type.create(world, EntitySpawnReason.COMMAND), 20.5, 200, 20.5);
+                    Mob camel = null;
+                    if (mounted) {
+                        camel = placeMob(world, EntityTypes.CAMEL_HUSK.create(world, EntitySpawnReason.COMMAND), 20.5, 200, 20.5);
+                        mob.startRiding(camel, true, true);
+                    }
+                    mob.hurtServer(world, world.damageSources().playerAttack(killer), 1000);
+                    for (var item : world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, mob.getBoundingBox().inflate(4))) {
+                        totals.merge(BuiltInRegistries.ITEM.getKey(item.getItem().getItem()).getPath(), item.getItem().getCount(), Integer::sum);
+                        item.discard();
+                    }
+                    for (var orb : world.getEntitiesOfClass(net.minecraft.world.entity.ExperienceOrb.class, mob.getBoundingBox().inflate(4))) {
+                        totals.merge("xp", orb.getValue(), Integer::sum);
+                        orb.discard();
+                    }
+                    if (camel != null) camel.discard();
+                    mob.discard();
+                }
+                dump.printf("drops %s mounted=%s %s%n", BuiltInRegistries.ENTITY_TYPE.getKey(type), mounted, totals);
+            }
+        }
+        server.getPlayerList().remove(killer);
+        // 4. Seat offsets.
+        for (float yaw : new float[]{0, 90, 37}) {
+            var camel = placeMob(world, EntityTypes.CAMEL_HUSK.create(world, EntitySpawnReason.COMMAND), 0.5, 200, 0.5);
+            camel.setYRot(yaw); camel.yBodyRot = yaw; camel.yRotO = yaw;
+            var husk = EntityTypes.HUSK.create(world, EntitySpawnReason.COMMAND);
+            husk.setPos(0.5, 200, 0.5); world.addFreshEntity(husk); husk.startRiding(camel, true, true);
+            var parched = EntityTypes.PARCHED.create(world, EntitySpawnReason.COMMAND);
+            parched.setPos(0.5, 200, 0.5); world.addFreshEntity(parched); parched.startRiding(camel, true, true);
+            camel.positionRider(husk); camel.positionRider(parched);
+            dump.printf(java.util.Locale.ROOT, "seat camel yaw=%.0f husk=%.4f,%.4f,%.4f parched=%.4f,%.4f,%.4f%n", yaw,
+                husk.getX() - camel.getX(), husk.getY() - camel.getY(), husk.getZ() - camel.getZ(),
+                parched.getX() - camel.getX(), parched.getY() - camel.getY(), parched.getZ() - camel.getZ());
+            camel.ejectPassengers(); husk.discard(); parched.discard();
+            var solo = EntityTypes.HUSK.create(world, EntitySpawnReason.COMMAND);
+            solo.setPos(0.5, 200, 0.5); world.addFreshEntity(solo); solo.startRiding(camel, true, true);
+            camel.positionRider(solo);
+            dump.printf(java.util.Locale.ROOT, "seat camel-solo yaw=%.0f husk=%.4f,%.4f,%.4f%n", yaw,
+                solo.getX() - camel.getX(), solo.getY() - camel.getY(), solo.getZ() - camel.getZ());
+            camel.ejectPassengers(); solo.discard(); camel.discard();
+            var nautilus = placeMob(world, EntityTypes.ZOMBIE_NAUTILUS.create(world, EntitySpawnReason.COMMAND), 0.5, 200, 0.5);
+            nautilus.setYRot(yaw); nautilus.yBodyRot = yaw; nautilus.yRotO = yaw;
+            var drowned = EntityTypes.DROWNED.create(world, EntitySpawnReason.COMMAND);
+            drowned.setPos(0.5, 200, 0.5); world.addFreshEntity(drowned); drowned.startRiding(nautilus, true, true);
+            nautilus.positionRider(drowned);
+            dump.printf(java.util.Locale.ROOT, "seat nautilus yaw=%.0f drowned=%.4f,%.4f,%.4f%n", yaw,
+                drowned.getX() - nautilus.getX(), drowned.getY() - nautilus.getY(), drowned.getZ() - nautilus.getZ());
+            nautilus.ejectPassengers(); drowned.discard(); nautilus.discard();
         }
     }
 

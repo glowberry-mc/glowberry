@@ -59,7 +59,7 @@ pub(super) static FROSTBITE: MobType = MobType {
                 nbt,
             );
         }),
-        generated: Some(|mob, _, rng| {
+        generated: Some(|mob, _, _, rng| {
             if rng.next_f32() > 0.75 {
                 equip_default(mob);
             }

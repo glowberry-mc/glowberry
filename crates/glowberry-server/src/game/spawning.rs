@@ -379,17 +379,23 @@ impl Cycle {
                         mob.set_generated(
                             biome,
                             if species.jet { placed } else { 0 },
+                            world.terrain.difficulty(),
                             &mut individual,
                         );
                         school.join(&mut mob, placed, &mut individual);
                     }
-                    NaturalSpawn::Animal { .. } => {
-                        mob.set_generated(biome, placed, &mut individual)
-                    }
+                    NaturalSpawn::Animal { .. } => mob.set_generated(
+                        biome,
+                        placed,
+                        world.terrain.difficulty(),
+                        &mut individual,
+                    ),
                     NaturalSpawn::AnyLightMonster
                     | NaturalSpawn::Slime
                     | NaturalSpawn::Ghast
-                    | NaturalSpawn::LavaCreature => mob.set_generated(biome, 0, &mut individual),
+                    | NaturalSpawn::LavaCreature => {
+                        mob.set_generated(biome, 0, world.terrain.difficulty(), &mut individual)
+                    }
                     NaturalSpawn::Monster { baby_chance, .. }
                     | NaturalSpawn::Exposed { baby_chance }
                     | NaturalSpawn::Submerged { baby_chance }
@@ -399,7 +405,7 @@ impl Cycle {
                         if placed == 0 && baby_chance > 0.0 {
                             baby_group = self.random.next_f32() < baby_chance;
                         }
-                        mob.set_generated(biome, 0, &mut individual);
+                        mob.set_generated(biome, 0, world.terrain.difficulty(), &mut individual);
                         if baby_group {
                             mob.set_age(BABY_AGE);
                         }
@@ -455,6 +461,34 @@ impl SpawnWorld<'_> {
         kind: NaturalSpawn,
         shade: u8,
         random: &mut CarverRandom,
+    ) -> bool {
+        self.placement_allows(pos, ty, kind, shade, random, || {
+            let chunk = self
+                .terrain
+                .loaded(ChunkPos::of_block(pos))
+                .expect("spawn chunk loaded");
+            let level = |channel| {
+                chunk
+                    .light()
+                    .level(channel, (pos.x & 15) as usize, pos.y, (pos.z & 15) as usize)
+            };
+            (
+                level(Channel::Sky),
+                level(Channel::Block),
+                self.terrain.sees_sky(pos),
+                self.terrain.sea_level(),
+            )
+        })
+    }
+
+    fn placement_allows(
+        &self,
+        pos: BlockPos,
+        ty: RegisteredMob,
+        kind: NaturalSpawn,
+        shade: u8,
+        random: &mut CarverRandom,
+        environment: impl FnOnce() -> (u8, u8, bool, i32),
     ) -> bool {
         if let NaturalSpawn::Water(species) = kind {
             let column =
@@ -518,29 +552,18 @@ impl SpawnWorld<'_> {
             NaturalSpawn::Monster { .. }
             | NaturalSpawn::Exposed { .. }
             | NaturalSpawn::Submerged { .. } => {
-                let chunk = self
-                    .terrain
-                    .loaded(ChunkPos::of_block(pos))
-                    .expect("spawn chunk loaded");
-                let level = |channel| {
-                    chunk.light().level(
-                        channel,
-                        (pos.x & 15) as usize,
-                        pos.y,
-                        (pos.z & 15) as usize,
-                    )
-                };
+                let (sky, block, exposed, sea_level) = environment();
                 monster_light(
-                    level(Channel::Sky),
-                    || level(Channel::Block),
+                    sky,
+                    || block,
                     shade,
                     random,
                     monster_light_rule(self.terrain.dimension()),
                 ) && match kind {
-                    NaturalSpawn::Exposed { .. } => self.terrain.sees_sky(pos),
+                    NaturalSpawn::Exposed { .. } => exposed,
                     NaturalSpawn::Submerged { .. } => drowned_roll(
                         self.terrain.biome([pos.x, pos.y, pos.z]),
-                        pos.y - self.terrain.sea_level(),
+                        pos.y - sea_level,
                         random,
                     ),
                     _ => !permits_powder_snow || self.sees_sky_above_powder_snow(pos),

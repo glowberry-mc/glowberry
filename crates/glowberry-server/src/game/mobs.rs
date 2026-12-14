@@ -806,7 +806,12 @@ impl Game {
                 .get_bool("minecraft:mob_drops", true)
             {
                 let mob = self.entities.mob(slot);
-                let drops = loot::mob_drops(mob, looting, &mut self.rng);
+                let vehicle = self
+                    .entities
+                    .by_id(mob.vehicle)
+                    .filter(|&slot| Entities::is_mob(slot))
+                    .map(|slot| self.entities.mob(slot).type_id.name());
+                let drops = loot::death_drops(mob, vehicle, looting, &mut self.rng);
                 let equipped = loot::mob_equipment_drops(mob, drop_bonus, &mut self.rng);
                 for stack in drops.chain(equipped) {
                     self.mob_drop(pos, stack);

@@ -546,10 +546,17 @@ pub enum Exit {
 #[derive(Clone, Copy)]
 pub enum Jockey {
     BabyZombie,
-    Husk,
-    Drowned,
+    Group(&'static MountedGroup),
     Spider,
     Strider,
+}
+
+pub struct MountedGroup {
+    pub mount: &'static str,
+    pub passenger: Option<&'static str>,
+    pub requires: Option<&'static str>,
+    pub equip: Option<fn(&mut Mob)>,
+    pub chance: f32,
 }
 
 /// The rider's feet sit below the anchor. The player's offset is 0.6.

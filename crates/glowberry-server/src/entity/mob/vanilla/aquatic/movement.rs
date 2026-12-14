@@ -18,6 +18,22 @@ fn open(view: &View<'_>, pos: BlockPos) -> bool {
     state.fluid.is_water() && state.collision.boxes().is_empty()
 }
 
+// A bank is solid at the waterline with space for the drowned above it.
+fn bank(view: &View<'_>, pos: BlockPos) -> bool {
+    if !view.loaded(pos) {
+        return false;
+    }
+    let state = |dy| {
+        view.terrain
+            .block(BlockPos::new(pos.x, pos.y + dy, pos.z))
+            .data()
+    };
+    !state(0).fluid.is_water()
+        && state(0).collision.boxes().is_empty()
+        && !state(-1).collision.boxes().is_empty()
+        && state(1).collision.boxes().is_empty()
+}
+
 impl Navigation for Water {
     fn can_plan(&self, terrain: &dyn Terrain, mob: &Mob) -> bool {
         !mob.ty.hooks.swimmer.is_some_and(|kind| kind.jet)
@@ -49,7 +65,17 @@ impl Navigation for Water {
             .into_iter()
             .filter_map(|face| {
                 let next = relative(from, face);
-                open(view, next).then_some((next, 0.0))
+                if open(view, next) {
+                    return Some((next, 0.0));
+                }
+                if mob.ty.hooks.seeks_shore
+                    && next.y == from.y
+                    && !open(view, BlockPos::new(from.x, from.y + 1, from.z))
+                {
+                    let step = BlockPos::new(next.x, next.y + 1, next.z);
+                    return bank(view, step).then_some((step, 0.0));
+                }
+                None
             })
             .collect()
     }
@@ -69,6 +95,9 @@ impl Navigation for Water {
         let at = block_at(mob.pos);
         let mut points = Destinations::new();
         if self.amphibious && !physics::in_water(view.terrain, mob.pos) {
+            if mob.ty.hooks.seeks_shore && !view.terrain.bright_outside() {
+                return navigation::FARM_GROUND.sample(view, mob, rng, false);
+            }
             // Look for a shore on this level or a short drop below it.
             let mut best = i32::MAX;
             for dx in -6..=6 {
@@ -88,6 +117,30 @@ impl Navigation for Water {
                 return points;
             }
             return navigation::FARM_GROUND.sample(view, mob, rng, false);
+        }
+        if mob.ty.hooks.seeks_shore && !view.terrain.bright_outside() {
+            // A resting drowned sinks before the next route search. Look for
+            // the waterline above it, then for a walkable bank at that height.
+            let mut surface = at;
+            while surface.y < at.y + 8 && open(view, BlockPos::new(at.x, surface.y + 1, at.z)) {
+                surface.y += 1;
+            }
+            for radius in 1..=8 {
+                for offset in -radius..radius {
+                    for (x, z) in [
+                        (radius, offset),
+                        (-radius, -offset),
+                        (offset, -radius),
+                        (-offset, radius),
+                    ] {
+                        let pos = BlockPos::new(at.x + x, surface.y + 1, at.z + z);
+                        if bank(view, pos) {
+                            points.push(pos);
+                            return points;
+                        }
+                    }
+                }
+            }
         }
         for _ in 0..10 {
             let pos = BlockPos::new(
