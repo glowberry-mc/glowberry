@@ -575,6 +575,9 @@ impl Overworld {
 /// A dimension's generator as the worldgen pool runs it, in vanilla's
 /// stages.
 pub trait Staged: Send + Sync {
+    // The classic flat generator has no coastlines.
+    fn outline(&self, _: &mut maps::MapFile) {}
+
     fn locate(&self, _: maps::Query) -> Option<maps::Candidate> {
         None
     }
@@ -612,6 +615,10 @@ pub trait Staged: Send + Sync {
 }
 
 impl Staged for Overworld {
+    fn outline(&self, map: &mut maps::MapFile) {
+        map.outline(&self.generator);
+    }
+
     fn locate(&self, query: maps::Query) -> Option<maps::Candidate> {
         query.locate(self.structures.as_ref()?, &Estimated::new(&self.generator))
     }
@@ -1008,7 +1015,7 @@ pub struct EncodedSave {
 
 /// A job for the worldgen pool.
 pub enum Job {
-    Locate(Box<maps::Locate>),
+    MapWork(maps::Work),
     Terrain(ChunkPos, Option<Box<Chunk>>),
     /// Decorate the middle of these nine chunks. A chunk that is absent
     /// (finished on disk before its neighbours were) reads as air and
@@ -1168,7 +1175,7 @@ impl Job {
     /// The job position and the radius of finished chunks that depend on it.
     pub fn target(&self) -> (ChunkPos, i32) {
         match self {
-            Self::Locate(_) => unreachable!("map searches do not depend on player views"),
+            Self::MapWork(_) => unreachable!("map searches do not depend on player views"),
             Self::Terrain(pos, _) => (*pos, 2),
             Self::Decorate(pos, _) => (*pos, 1),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1196,7 +1203,7 @@ impl Queued {
             Job::EncodeSave(..) | Job::Prelight(..) => 0,
             Job::Decorate(..) => 1,
             Job::Terrain(..) => 2,
-            Job::Locate(_) => 3,
+            Job::MapWork(_) => 3,
         };
         let distance = if stage == 0 { 0 } else { self.distance };
         Reverse((distance, stage, self.serial))
@@ -1522,7 +1529,7 @@ fn work(generator: &dyn Staged, mut worker: WorkerGuard, done: &Sender<Request>)
     let mut relighter: Option<glowberry_light::Relighter> = None;
     while let Some(job) = worker.next(&mut scratch, &mut save_scratch, &mut relighter, IDLE) {
         match job {
-            Job::Locate(search) => {
+            Job::MapWork(search) => {
                 if let Some(request) = search.run(generator) {
                     let _ = done.send(request);
                 }
@@ -1572,7 +1579,7 @@ fn work(generator: &dyn Staged, mut worker: WorkerGuard, done: &Sender<Request>)
                         &metrics.decorate_ns,
                         &metrics.decorate_jobs,
                     ),
-                    Job::Locate(_) | Job::EncodeSave(..) | Job::Prelight(..) => {
+                    Job::MapWork(_) | Job::EncodeSave(..) | Job::Prelight(..) => {
                         unreachable!("handled above")
                     }
                 };
@@ -1611,7 +1618,7 @@ impl Job {
         read_spawner: &dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
     ) -> Done {
         match self {
-            Job::Locate(_) => unreachable!("map searches reply directly"),
+            Job::MapWork(_) => unreachable!("map searches reply directly"),
             Job::Terrain(pos, saved) => {
                 let scratch = scratch.get_or_insert_with(Scratch::default);
                 let mut chunk = generator.terrain(scratch, pos);

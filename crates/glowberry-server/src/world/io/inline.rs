@@ -121,7 +121,7 @@ impl Io {
                 break;
             };
             let generator = driver.generator.as_deref().expect("staged terrain");
-            if let super::super::generation::Job::Locate(search) = job {
+            if let super::super::generation::Job::MapWork(search) = job {
                 if let Some(request) = search.run(generator) {
                     driver.worker.handle(request);
                 }
@@ -269,10 +269,20 @@ impl RegionStorage {
         };
         match request {
             Request::File(file) => files.save_level(file),
+            Request::RemoveMapFrame(id, pos) => {
+                if let Some(file) = files
+                    .map_file(id)
+                    .and_then(|map| map.without_frame(id, pos))
+                {
+                    files.save_level(file);
+                }
+            }
             Request::LoadMap(id) => {
                 let _ = loaded.send(Loaded::Map(id, files.map_file(id)));
             }
-            Request::SaveClaims(data) => files.save_claims(dimension, data),
+            Request::SaveDimensionData(file, data) => {
+                files.save_dimension_data(dimension, file, data)
+            }
             Request::SavePortals(blocks) => files.save_portals(dimension, blocks),
             Request::LoadPlayer { conn, uuid } => {
                 let data = files.player(uuid);

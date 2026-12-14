@@ -51,6 +51,15 @@ pub(super) fn pairing(frame: &Frame) -> SmallVec<[Bytes; 3]> {
 }
 
 impl Game {
+    fn frame_sound(&mut self, glow: bool, action: &str, pos: [f64; 3]) {
+        let kind = if glow {
+            "glow_item_frame"
+        } else {
+            "item_frame"
+        };
+        self.entity_sound_from(&format!("minecraft:entity.{kind}.{action}"), pos, 1., 1., 4);
+    }
+
     pub(super) fn place_frame(
         &mut self,
         index: usize,
@@ -84,6 +93,7 @@ impl Game {
             glow,
             item: ItemStack::EMPTY,
             turn: 0,
+            support_ticks: 0,
             chance: 1.,
             fixed: false,
             invisible: false,
@@ -91,10 +101,12 @@ impl Game {
             saved: Default::default(),
         };
         self.next_entity_id += 1;
+        let pos = frame.position();
         self.entities.add_frame(frame);
         if !player.inventory.creative() {
             self.players[index].inventory.consume(hand == Hand::Off, 1)
         }
+        self.frame_sound(glow, "place", pos);
         true
     }
 
@@ -112,7 +124,7 @@ impl Game {
         {
             return true;
         }
-        if frame.item.is_empty() {
+        let action = if frame.item.is_empty() {
             let stack = player.inventory.slot(hand_slot(player, hand));
             if stack.is_empty() {
                 return true;
@@ -121,11 +133,15 @@ impl Game {
             if !player.inventory.creative() {
                 player.inventory.consume(hand == Hand::Off, 1)
             }
+            "add_item"
         } else {
             frame.turn = (frame.turn + 1) & 7;
-        }
+            "rotate_item"
+        };
+        let (glow, pos) = (frame.glow, frame.position());
         let packet = metadata(frame);
         self.broadcast_entity(id, packet);
+        self.frame_sound(glow, action, pos);
         true
     }
 
@@ -137,6 +153,7 @@ impl Game {
         let pos = frame.position();
         let id = frame.id;
         let name = frame.name();
+        let glow = frame.glow;
         self.world.maps().remove_frame(frame);
         let item = std::mem::take(&mut frame.item);
         let chance = frame.chance;
@@ -147,6 +164,7 @@ impl Game {
             let packet = metadata(frame);
             self.broadcast_entity(id, packet);
         }
+        self.frame_sound(glow, if broken { "break" } else { "remove_item" }, pos);
         if !creative
             && self
                 .world
@@ -166,11 +184,15 @@ impl Game {
     }
 
     pub(super) fn tick_frame(&mut self, slot: Slot) {
-        let frame = self.entities.frame(slot);
+        let frame = self.entities.frame_mut(slot);
         if frame.removed {
             return;
         }
-        if !frame.fixed && self.ticks.is_multiple_of(100) {
+        if !frame.fixed {
+            frame.support_ticks += 1;
+        }
+        if frame.support_ticks == 100 && !frame.fixed {
+            frame.support_ticks = 0;
             let support = relative(frame.anchor, frame.face.opposite());
             if self
                 .world

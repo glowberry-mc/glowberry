@@ -13,6 +13,7 @@ pub struct Frame {
     pub glow: bool,
     pub item: ItemStack,
     pub turn: u8,
+    pub support_ticks: u8,
     pub chance: f32,
     pub fixed: bool,
     pub invisible: bool,

@@ -80,7 +80,7 @@ fn bind(stack: &ItemStack, target: Option<(&str, BlockPos)>) -> ItemStack {
     )
 }
 
-fn missing_target(world: &World, stack: &ItemStack) -> bool {
+fn missing_target(world: &mut World, stack: &ItemStack) -> bool {
     let Some(Some(Component::Other(V::Record(record)))) =
         crate::enchantments::component(stack, TRACKER)
     else {
@@ -96,14 +96,7 @@ fn missing_target(world: &World, stack: &ItemStack) -> bool {
         return false;
     };
     let pos = BlockPos::from_packed(*packed);
-    // An unloaded chunk cannot tell us that a lodestone has gone.
-    dimension.as_ref() == world.dimension().id()
-        && (pos.y < world.min_y()
-            || pos.y > world.max_y()
-            || world
-                .loaded(crate::world::chunk::ChunkPos::of_block(pos))
-                .is_some()
-                && world.block(pos).block().name() != "minecraft:lodestone")
+    dimension.as_ref() == world.dimension().id() && world.missing_lodestone(pos)
 }
 
 impl Game {
@@ -204,15 +197,15 @@ mod tests {
             &bind(&plain, Some(("minecraft:overworld", pos))),
             &bound
         ));
-        assert!(!missing_target(&game.world, &bound));
+        assert!(!missing_target(&mut game.world, &bound));
         game.world.set_block(pos, block::AIR);
-        assert!(missing_target(&game.world, &bound));
+        assert!(missing_target(&mut game.world, &bound));
         assert!(crate::inventory::same_stack(
             &bind(&bound, None),
             &compass(&read("player-1.nbt"))
         ));
         assert!(!missing_target(
-            &game.world,
+            &mut game.world,
             &bind(&plain, Some(("minecraft:the_nether", pos)))
         ));
         let fixed = ItemStack::from_nbt(
@@ -230,7 +223,7 @@ mod tests {
             ),
         )
         .unwrap();
-        assert!(!missing_target(&game.world, &fixed));
+        assert!(!missing_target(&mut game.world, &fixed));
         let original = read("frame.nbt");
         let stored = StoredEntity::read_counting(
             original.clone(),

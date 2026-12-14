@@ -847,16 +847,26 @@ impl Entities {
     }
 
     /// A rising block can move an entity across a section boundary. Finish
-    /// the spatial query before changing any of the section lists.
-    pub fn lift_above(&mut self, area: &Aabb) {
-        self.displace(area, |bounds| [0.0, area.max[1] - bounds.min[1], 0.0]);
+    /// the spatial query before changing any of the section lists. Return
+    /// displaced frames for the game to break once the borrow ends.
+    pub fn lift_above(&mut self, area: &Aabb) -> smallvec::SmallVec<[Slot; 4]> {
+        self.displace(area, |bounds| [0.0, area.max[1] - bounds.min[1], 0.0])
     }
 
-    pub fn push_from_lid(&mut self, world: &crate::world::World, area: &Aabb, delta: [f64; 3]) {
-        self.displace(area, |bounds| physics::collide(world, bounds, delta).delta);
+    pub fn push_from_lid(
+        &mut self,
+        world: &crate::world::World,
+        area: &Aabb,
+        delta: [f64; 3],
+    ) -> smallvec::SmallVec<[Slot; 4]> {
+        self.displace(area, |bounds| physics::collide(world, bounds, delta).delta)
     }
 
-    fn displace(&mut self, area: &Aabb, movement: impl Fn(&Aabb) -> [f64; 3]) {
+    fn displace(
+        &mut self,
+        area: &Aabb,
+        movement: impl Fn(&Aabb) -> [f64; 3],
+    ) -> smallvec::SmallVec<[Slot; 4]> {
         let mut lifted = smallvec::SmallVec::<[Slot; 4]>::new();
         self.visit_sections(area, |slot| {
             if self
@@ -866,7 +876,7 @@ impl Entities {
                 lifted.push(slot);
             }
         });
-        for slot in lifted {
+        lifted.retain(|&mut slot| {
             let delta = movement(&self.bounds(slot).unwrap());
             let pos = match slot.pool() {
                 ITEMS => &mut self.item_mut(slot).pos,
@@ -881,7 +891,8 @@ impl Entities {
                 BOATS => &mut self.boat_mut(slot).pos,
                 CLOUDS => &mut self.cloud_mut(slot).pos,
                 BOBBERS => &mut self.bobber_mut(slot).pos,
-                EYES | CRYSTALS => continue,
+                EYES | CRYSTALS => return false,
+                FRAMES => return true,
                 _ => &mut self.mob_mut(slot).pos,
             };
             let before = *pos;
@@ -889,7 +900,9 @@ impl Entities {
                 pos[i] += delta[i];
             }
             self.refile(slot, before);
-        }
+            false
+        });
+        lifted
     }
 
     pub fn has_boats(&self) -> bool {

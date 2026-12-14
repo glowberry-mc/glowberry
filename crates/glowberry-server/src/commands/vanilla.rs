@@ -289,8 +289,11 @@ fn kill(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
     for dimension in Dimension::ALL {
         if discard.iter().any(|&(dim, _)| dim == dimension) {
             game.enter(dimension);
-            let gone = game.entities.remove_where(|_, slot| {
+            let gone = game.entities.remove_where(|entities, slot| {
                 let remove = discard.remove(&(dimension, slot));
+                if remove && slot.pool() == crate::entity::FRAMES {
+                    game.world.maps().remove_frame(entities.frame(slot));
+                }
                 game.views_changed |= remove && slot.pool() == crate::entity::PEARLS;
                 remove
             });

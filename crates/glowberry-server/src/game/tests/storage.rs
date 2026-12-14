@@ -615,3 +615,71 @@ fn storage_matches_vanilla() {
         }
     }
 }
+
+#[test]
+fn opening_a_shulker_box_breaks_the_frame_on_its_lid() {
+    let (_dir, mut game, _packets) = plot();
+    game.world.set_block(POS, block::SHULKER_BOX);
+    game.players[0]
+        .inventory
+        .set_slot(HOTBAR.start, stack("item_frame", 1));
+    assert!(game.place_frame(0, POS, Direction::Up, Hand::Main));
+    assert_eq!(game.entities.frames().count(), 1);
+    game.open_menu(0, POS);
+    game.tick_shulker_lids();
+    assert_eq!(game.entities.frames().count(), 0);
+    game.entities.sweep();
+    assert_eq!(only_drop(&game).item().name(), "minecraft:item_frame");
+}
+
+#[test]
+fn killing_frames_clears_both_vertical_map_markers() {
+    let (_dir, mut game, _packets) = plot();
+    game.shared
+        .admin
+        .write()
+        .unwrap()
+        .op(game.players[0].uuid, "alice".into());
+    game.world.set_block(POS, block::STONE);
+    let map = game
+        .world
+        .maps()
+        .survey("minecraft:overworld", POS)
+        .unwrap();
+    let item = ItemStack::from_nbt(
+        &glowberry_nbt::Compound::new()
+            .with("id", "minecraft:filled_map")
+            .with(
+                "components",
+                glowberry_nbt::Compound::new().with("minecraft:map_id", map),
+            ),
+    )
+    .unwrap();
+    for face in [Direction::Up, Direction::Down] {
+        game.players[0]
+            .inventory
+            .set_slot(HOTBAR.start, stack("item_frame", 1));
+        let id = game.next_entity_id;
+        assert!(game.place_frame(0, POS, face, Hand::Main));
+        let slot = game.entities.by_id(id).unwrap();
+        game.entities.frame_mut(slot).item = item.clone();
+        game.tick_frame(slot);
+    }
+    let view = |game: &mut Game| {
+        game.world.carry_map(&item, 1, [0., 0., 0.], 0., false);
+        let mut rotations = None;
+        game.world.maps().finish_tick(|_, packet| {
+            rotations = packet
+                .decorations
+                .map(|markers| markers.iter().map(|m| m.rotation).collect::<Vec<_>>());
+        });
+        rotations
+    };
+    assert_eq!(view(&mut game), Some(vec![12, 12, 0]));
+    commands::execute(&mut game, 0, "kill @e[type=item_frame]");
+    assert_eq!(game.entities.frames().count(), 0);
+    for _ in 0..4 {
+        assert_eq!(view(&mut game), None);
+    }
+    assert_eq!(view(&mut game), Some(vec![0]));
+}

@@ -48,6 +48,7 @@ mod inline;
 pub(super) use glowberry_anvil::RegionStorage;
 use glowberry_data::villagers::MapTarget;
 use glowberry_light::Height;
+use glowberry_protocol::packets::block::BlockPos;
 #[cfg(feature = "embedded")]
 pub(super) use inline::RegionStorage;
 use tracing::{debug, error, info};
@@ -145,12 +146,14 @@ pub enum Request {
     SaveEntities(ChunkPos, Box<EntityWrite>),
     File(LevelFile),
     LoadMap(i32),
-    Locate(Box<maps::Locate>),
+    RemoveMapFrame(i32, BlockPos),
+    CheckLodestone(BlockPos),
+    MapWork(maps::Work),
     InspectMap(Box<maps::Locate>, ChunkPos),
     MapReference(Box<maps::Candidate>, MapTarget, Sender<maps::Reference>),
     /// The dimension's portal blocks, as `portals.dat` should hold them.
     SavePortals(Vec<i32>),
-    SaveClaims(glowberry_nbt::Compound),
+    SaveDimensionData(&'static str, glowberry_nbt::Compound),
     /// Reads a player's file for the connection `conn`.
     LoadPlayer {
         conn: u64,
@@ -394,6 +397,7 @@ pub enum Loaded {
     Cancelled(ChunkPos),
     Player(PlayerRead),
     Map(i32, Option<maps::MapFile>),
+    Lodestone(BlockPos, Option<bool>),
 }
 
 /// A player's file as read for a joining connection.
@@ -972,9 +976,9 @@ impl Worker {
                     self.handle(Request::Load(pos));
                 }
             }
-            Request::Locate(search) => {
+            Request::MapWork(work) => {
                 if let Generation::Staged(pipeline) = &self.generation {
-                    pipeline.locate(search);
+                    pipeline.map_work(work);
                 }
             }
             Request::InspectMap(mut search, pos) => {
@@ -995,7 +999,7 @@ impl Worker {
                     Err(error) => error!(?pos, %error, "cannot check map destination"),
                 }
                 if let Generation::Staged(pipeline) = &self.generation {
-                    pipeline.locate(search);
+                    pipeline.map_work(maps::Work::Locate(search));
                 }
             }
             Request::MapReference(candidate, target, reply) => {
@@ -1006,6 +1010,24 @@ impl Worker {
                         maps::Reference::Taken
                     });
                 let _ = reply.send(result);
+            }
+            Request::CheckLodestone(at) => {
+                let pos = ChunkPos::of_block(at);
+                let found = read(
+                    &mut self.storage,
+                    &self.pending,
+                    pos,
+                    self.height,
+                    &timing::READS,
+                )
+                .ok()
+                .map(|chunk| {
+                    chunk.is_some_and(|c| {
+                        c.block((at.x & 15) as usize, at.y, (at.z & 15) as usize)
+                            == glowberry_data::block::LODESTONE
+                    })
+                });
+                let _ = self.loaded.send(Loaded::Lodestone(at, found));
             }
             Request::Load(pos) => {
                 if let Some(loaded) = self.load(pos) {
@@ -1046,20 +1068,28 @@ impl Worker {
             #[cfg(not(target_arch = "wasm32"))]
             Request::File(file) => self.failed |= !file.write(&self.world),
             #[cfg(not(target_arch = "wasm32"))]
-            Request::SaveClaims(data) => {
-                let path = self.dimension.folder(&self.world).join(super::claims::FILE);
+            Request::SaveDimensionData(file, data) => {
+                let path = self.dimension.folder(&self.world).join(file);
                 if let Err(error) = glowberry_anvil::world_state::write_saved_data(
                     &path,
                     &data,
                     glowberry_data::WORLD_VERSION,
                 ) {
                     self.failed = true;
-                    error!(%error, "saving villager claims");
+                    error!(%error, file, "saving dimension data");
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
             Request::SavePortals(blocks) => {
                 self.failed |= !super::portals::write(&self.world, self.dimension, blocks);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Request::RemoveMapFrame(id, pos) => {
+                if let Some(file) =
+                    maps::read(&self.world, id).and_then(|map| map.without_frame(id, pos))
+                {
+                    self.failed |= !file.write(&self.world);
+                }
             }
             #[cfg(not(target_arch = "wasm32"))]
             Request::LoadMap(id) => {
@@ -1102,7 +1132,8 @@ impl Worker {
             #[cfg(target_arch = "wasm32")]
             Request::File(_)
             | Request::LoadMap(_)
-            | Request::SaveClaims(_)
+            | Request::RemoveMapFrame(..)
+            | Request::SaveDimensionData(..)
             | Request::SavePortals(_)
             | Request::LoadPlayer { .. }
             | Request::SavePlayer { .. } => {

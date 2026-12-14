@@ -535,6 +535,8 @@ One distinct active map id costs 16,384 bytes of pixels and a 144 byte record on
 
 Carried maps, loaded frames and a pending lock preview keep the pixels available. An unreferenced dirty map stays until its save. The overworld IO queue can hold a temporary snapshot while the game continues drawing. The next tick drops unused clean pixels. The separate 128 entry header cache holds no pixels. Surveying uses fixed colour counts and encounter order on the stack, with a single byte per block state in the binary for its colour and top face.
 
+An exploration map uses a temporary 2 KiB bitmap on the worldgen worker's stack to mark water at sea level. The worker sends the finished pixel array back for saving. Drawing the outline keeps no additional pixels resident.
+
 ### Chunk residency
 
 Kept, because behaviour depends on it: the simulation area and every other simulation ticket (forced, portal, ender pearl, dragon) with the same timeouts, the one-tick ticket for chunks game logic touches, and every chunk inside a player's view distance.
@@ -597,6 +599,9 @@ with it.
 - A Nether chunk has 16 sections against the overworld's 24.
 - The portal list holds 12 bytes per portal block, grouped by chunk. A
   dimension with no portals has an empty map and writes no file.
+- The lodestone list holds one eight byte packed position per stone, sorted by
+  chunk. Its empty vector needs no allocation. A dimension checks at most
+  one unknown compass target at a time when importing a vanilla world.
 - A player carries two more `u32`s, the time spent in a portal and the
   cooldown. A `Travel` exists only while a player waits for the far side.
 
