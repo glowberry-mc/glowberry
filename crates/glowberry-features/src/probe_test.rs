@@ -33,6 +33,7 @@ struct Layered {
     boxes: Vec<([i32; 4], Vec<BlockState>)>,
     changed: HashMap<[i32; 3], BlockState>,
     entities: BTreeMap<[i32; 3], Compound>,
+    crystals: Vec<[f64; 3]>,
     /// Where a fluid tick was scheduled.
     fluid_ticks: BTreeSet<[i32; 3]>,
     post_processing: Vec<[i32; 3]>,
@@ -76,6 +77,7 @@ impl Layered {
             boxes,
             changed: HashMap::new(),
             entities: BTreeMap::new(),
+            crystals: Vec::new(),
             fluid_ticks: BTreeSet::new(),
             post_processing: Vec::new(),
             biome: biomes.id_of(biome).unwrap() as u16,
@@ -122,6 +124,10 @@ impl FeatureWorld for Layered {
 
     fn set_block_entity(&mut self, pos: [i32; 3], id: &str, data: Compound) {
         self.entities.insert(pos, with_metadata(pos, id, data));
+    }
+
+    fn spawn_crystal(&mut self, pos: [f64; 3], _: f32) {
+        self.crystals.push(pos);
     }
 
     fn schedule_block_tick(&mut self, _: i32, _: i32, _: i32, _: BlockId) {}
@@ -1108,6 +1114,7 @@ struct Trial {
     blocks: BTreeMap<[i32; 3], String>,
     next_random: Option<i64>,
     entities: BTreeMap<[i32; 3], Compound>,
+    crystals: Vec<[f64; 3]>,
 }
 
 /// Runs every experiment of every dump and lists those whose blocks differ.
@@ -1146,11 +1153,23 @@ fn places_match_vanilla() {
         let mut runs: HashMap<String, VecDeque<Trial>> = HashMap::new();
         let mut current = None;
         for line in output.lines() {
+            let line = line
+                .rsplit_once("[STDOUT]: ")
+                .map_or(line, |(_, line)| line);
             if let Some(rest) = line.strip_prefix("experiment ") {
                 runs.entry(rest.to_owned())
                     .or_default()
                     .push_back(Trial::default());
                 current = Some(rest.to_owned());
+            } else if let Some(rest) = line.strip_prefix("entity ")
+                && let Some(trial) = current
+                    .as_ref()
+                    .and_then(|name| runs.get_mut(name)?.back_mut())
+            {
+                let mut coords = rest.split_whitespace();
+                trial.crystals.push(std::array::from_fn(|_| {
+                    coords.next().unwrap().parse().unwrap()
+                }));
             } else if let Some(rest) = line.strip_prefix("final ")
                 && let Some(finals) = current
                     .as_ref()
@@ -1235,6 +1254,7 @@ fn places_match_vanilla() {
                     let actual = random.next_i64();
                     (actual != expected).then_some((actual, expected))
                 });
+                assert_eq!(level.crystals, trial.crystals, "{name} crystal positions");
                 let theirs = trial.blocks;
                 let ours: BTreeMap<[i32; 3], String> = level
                     .changed

@@ -20,7 +20,7 @@ const MAX_Y: i32 = 319;
 const MARGIN: i32 = 2;
 const USAGE: &str = "usage: cargo xtask worlddiff [--seed 42,123 | --sweep N --sweep-seed U64] [--radius 8] \
                      [--center 0,0] [--slice -20,0,40] [--exact-order] [--twice] [--structures] \
-                     [--dimension overworld|the_nether] \
+                     [--dimension overworld|the_nether|the_end] \
                      [--out /tmp/new-directory]";
 
 /// The dimension whose chunks are compared.
@@ -29,6 +29,7 @@ pub enum Dimension {
     #[default]
     Overworld,
     Nether,
+    End,
 }
 
 impl Dimension {
@@ -37,6 +38,7 @@ impl Dimension {
         match self {
             Self::Overworld => "overworld",
             Self::Nether => "the_nether",
+            Self::End => "the_end",
         }
     }
 
@@ -49,7 +51,7 @@ impl Dimension {
     pub fn heights(self) -> std::ops::RangeInclusive<i32> {
         match self {
             Self::Overworld => MIN_Y..=MAX_Y,
-            Self::Nether => 0..=255,
+            Self::Nether | Self::End => 0..=255,
         }
     }
 }
@@ -146,10 +148,13 @@ impl Options {
                 "--sweep-seed" => sweep_seed = Some(value.parse()?),
                 "--slice" => options.slices = number_list(&value)?,
                 "--dimension" => {
-                    options.square.dimension = [Dimension::Overworld, Dimension::Nether]
-                        .into_iter()
-                        .find(|d| value.strip_prefix("minecraft:").unwrap_or(&value) == d.name())
-                        .ok_or("--dimension must be overworld or the_nether")?;
+                    options.square.dimension =
+                        [Dimension::Overworld, Dimension::Nether, Dimension::End]
+                            .into_iter()
+                            .find(|d| {
+                                value.strip_prefix("minecraft:").unwrap_or(&value) == d.name()
+                            })
+                            .ok_or("--dimension must be overworld, the_nether or the_end")?;
                 }
                 "--out" => options.out = value.into(),
                 _ => return Err(format!("unknown argument {arg}\n{USAGE}").into()),

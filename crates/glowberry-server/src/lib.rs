@@ -154,7 +154,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     if config.experimental_end {
         world::enable_experimental_end();
         warn!(
-            "Experimental End enabled until terrain generation lands. Saved void chunks will stay void."
+            "Experimental End enabled. The exit opens without a dragon fight. Saved void chunks stay void."
         );
     }
     if pregen {

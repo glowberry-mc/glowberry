@@ -119,6 +119,13 @@ pub fn write(
     ] {
         match_row(&mut md, name, stat)?;
     }
+    if saved.end_crystals.total > 0 {
+        match_row(
+            &mut md,
+            "End crystal positions by occupied chunk",
+            &saved.end_crystals,
+        )?;
+    }
     let [vanilla_lit, glowberry_lit] = saved.chunks_with_light_on;
     writeln!(
         md,

@@ -76,6 +76,9 @@ pub trait FeatureWorld {
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockState);
     /// Attaches save data to a block already placed at this position.
     fn set_block_entity(&mut self, pos: [i32; 3], id: &str, data: Compound);
+    /// Decoration can leave entities in a partially generated chunk.
+    /// Live growth and other worlds without entity storage ignore them.
+    fn spawn_crystal(&mut self, _at: [f64; 3], _yaw: f32) {}
     /// Schedules a tick to run when the chunk begins ticking. Neither has a
     /// default, so a level wrapping another can't drop them unnoticed.
     fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, id: BlockId);
@@ -177,6 +180,9 @@ impl<L: FeatureWorld> FeatureWorld for Seeded<'_, L> {
     }
     fn set_block_entity(&mut self, pos: [i32; 3], id: &str, data: Compound) {
         self.0.set_block_entity(pos, id, data);
+    }
+    fn spawn_crystal(&mut self, at: [f64; 3], yaw: f32) {
+        self.0.spawn_crystal(at, yaw);
     }
     fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, id: BlockId) {
         self.0.schedule_block_tick(x, y, z, id);
@@ -349,6 +355,10 @@ impl Features {
         Worldgen::load().nether_features(seed)
     }
 
+    pub fn end(seed: i64) -> Self {
+        Worldgen::load().features(seed, "end_biomes")
+    }
+
     fn lists(&self, biome: u16, feature: usize) -> bool {
         self.listed
             .get(usize::from(biome))
@@ -446,9 +456,23 @@ mod tests {
             return;
         };
         let text = std::fs::read_to_string(format!("{dir}/order.txt")).unwrap();
-        let features = Features::overworld(0);
+        check_order(&text, Features::overworld(0));
+    }
+
+    #[test]
+    fn end_order_matches_vanilla() {
+        let Some(path) = std::env::var_os("GLOWBERRY_END_ORDER") else {
+            return;
+        };
+        check_order(&std::fs::read_to_string(path).unwrap(), Features::end(0));
+    }
+
+    fn check_order(text: &str, features: Features) {
         let mut lines = 0;
         for line in text.lines() {
+            let line = line
+                .rsplit_once("[STDOUT]: ")
+                .map_or(line, |(_, line)| line);
             let fields: Vec<&str> = line.split(' ').collect();
             let [step, index, name] = fields[..] else {
                 continue;

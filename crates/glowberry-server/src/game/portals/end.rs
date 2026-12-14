@@ -205,6 +205,42 @@ impl Game {
         true
     }
 
+    /// The fountain belongs to the fight, outside biome decoration. Until
+    /// the dragon is implemented the first player gets the active exit.
+    pub(in crate::game) fn prepare_end_exit(&mut self) {
+        let origin = ChunkPos { x: 0, z: 0 };
+        if !load_exit(&mut self.world, &mut [origin; 2], BlockPos::new(0, 0, 0), 3) {
+            return;
+        }
+        self.end_exit_checked = true;
+        let y = self.world.loaded(origin).unwrap().height(0, 0, 0) - 1;
+        // Preserve old void chunks, player builds and existing fountains,
+        // including inactive ones in imported worlds.
+        if y <= 0
+            || ![-1, 0].into_iter().all(|x| {
+                [-1, 0]
+                    .into_iter()
+                    .all(|z| self.world.block(BlockPos::new(x, y - 2, z)) == block::END_STONE)
+            })
+        {
+            return;
+        }
+        let mut natural = true;
+        glowberry_features::end::podium([0, y, 0], true, |[x, y, z], _| {
+            let state = self.world.block(BlockPos::new(x, y, z));
+            natural &= state == block::END_STONE || state.data().is_air();
+        });
+        if !natural {
+            return;
+        }
+        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        glowberry_features::end::podium([0, y, 0], true, |[x, y, z], state| {
+            level.set_block(BlockPos::new(x, y, z), state, flags::DEFAULT);
+        });
+        let effects = level.effects;
+        self.apply_effects(effects);
+    }
+
     fn build_end_platform(&mut self) {
         for z in -2..=2 {
             for x in -2..=2 {
@@ -292,6 +328,66 @@ mod tests {
             game.change_dimension(0, dimension, position, [0.0; 2], false);
         }
         game.players[0].awaiting_teleport = None;
+    }
+
+    #[test]
+    fn first_visit_builds_the_exit_once_across_four_chunks() {
+        let (_dir, mut game) = portal_game(true);
+        game.enter(Dimension::End);
+        for x in -1..=0 {
+            for z in -1..=0 {
+                load(&mut game, ChunkPos { x, z });
+            }
+        }
+        game.prepare_end_exit();
+        let y = 61;
+        for x in [-1, 1] {
+            for z in [-1, 1] {
+                let pos = BlockPos::new(x, y, z);
+                assert_eq!(game.world.block(pos), block::END_PORTAL);
+                assert!(game.world.block_entity(pos).is_some());
+            }
+            assert_eq!(
+                game.world.block(BlockPos::new(x, y + 2, 0)).block(),
+                block::WALL_TORCH.block()
+            );
+        }
+        let pos = BlockPos::new(1, y, 0);
+        game.world.set_block(pos, block::AIR);
+        game.prepare_end_exit();
+        assert_eq!(game.world.block(pos), block::AIR);
+        game.world.shutdown();
+    }
+
+    #[test]
+    fn the_exit_does_not_rebuild_a_saved_void_chunk() {
+        let (dir, mut game) = portal_game(true);
+        game.enter(Dimension::End);
+        // A build in one of the old generator's void chunks, with no
+        // neighbours on disk. The other three will have natural terrain.
+        let corner = ChunkPos { x: -1, z: -1 };
+        let marker = BlockPos::new(-8, 40, -8);
+        let biome = glowberry_data::SyncedRegistry::get("minecraft:worldgen/biome")
+            .unwrap()
+            .id_of("minecraft:the_end")
+            .unwrap();
+        game.world.add_test_chunk(corner, biome as u16);
+        game.world.set_block(marker, block::GLASS);
+        game.save_and_flush();
+        game.shutdown();
+
+        let mut game = open_game(&dir.0);
+        game.enter(Dimension::End);
+        for x in -1..=0 {
+            for z in -1..=0 {
+                load(&mut game, ChunkPos { x, z });
+            }
+        }
+        game.prepare_end_exit();
+        assert_eq!(game.world.block(marker), block::GLASS);
+        assert_eq!(game.world.block(BlockPos::new(-1, 61, -1)), block::AIR);
+        assert_eq!(game.world.block(BlockPos::new(0, 61, 0)), block::END_STONE);
+        game.shutdown();
     }
 
     #[test]

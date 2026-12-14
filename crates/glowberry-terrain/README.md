@@ -1,6 +1,6 @@
 # glowberry-terrain
 
-Vanilla 26.4 overworld terrain, block for block. This crate handles biomes,
+Vanilla 26.4 terrain for all three dimensions, block for block. This crate handles biomes,
 noise terrain, aquifers, ore veins, surface rules, eroded badlands pillars and
 frozen ocean icebergs. Carvers and features live in
 `glowberry-features`, which works on this crate's chunks through the carving
@@ -111,6 +111,20 @@ the overworld under `<dir>/nether/`: 66 chunks over four seeds, 414 density
 points and the noises. The `nether::tests` read them and every value
 matches.
 
+## The End
+
+`End::new(seed).generate(chunk_x, chunk_z)` returns 16 sections from y 0.
+The noise settings fill only the bottom eight. The generator evaluates
+nine columns of 33 lattice points, interpolates on 8 by 4 by 8 cells and
+fills positive density with End stone. The outer islands use a legacy
+simplex field. The central island and its vertical profile come from the
+baked density functions.
+
+Each chunk has a single noise biome. At a biome boundary the shared zoom
+samples the adjacent chunks as well, at every block height. The
+[worldgen harness](../../tools/worldgen-harness/README.md) compares the
+five biomes both before and after zoom, including near the world border.
+
 ## The clean-room method
 
 The biome search, noise and density evaluation, aquifers, ore veins, surface
@@ -165,17 +179,19 @@ Some of what came out:
 ## Parity tests
 
 ```sh
-tools/worldgen-harness/run.sh /tmp/worldgen-ref          # everything, a few minutes
-tools/worldgen-harness/run.sh /tmp/worldgen-ref nether all
-GLOWBERRY_WORLDGEN_REF=/tmp/worldgen-ref cargo test --release -p glowberry-terrain
-tools/worldgen-harness/run.sh /tmp/worldgen-ref wide      # replace the overworld chunk index
-GLOWBERRY_WORLDGEN_REF=/tmp/worldgen-ref cargo test --release -p glowberry-terrain
+ref=$(mktemp -d)
+tools/worldgen-harness/run.sh "$ref"
+tools/worldgen-harness/run.sh "$ref" nether all
+tools/worldgen-harness/run.sh "$ref" end all
+GLOWBERRY_WORLDGEN_REF="$ref" cargo test --release -p glowberry-terrain
+tools/worldgen-harness/run.sh "$ref" wide  # replace the overworld chunk index
+GLOWBERRY_WORLDGEN_REF="$ref" cargo test --release -p glowberry-terrain
 ```
 
 Without `GLOWBERRY_WORLDGEN_REF` the tests that need dumps print a note and
 pass. `GLOWBERRY_REF_ONLY=<text>` limits the chunk tests to lines of
-`chunks.txt` containing it. The dumps are Mojang's output: keep them under
-`/tmp` and never commit them.
+`chunks.txt` containing it. Keep Mojang's output outside the checkout and
+never commit it.
 
 | File | Holds | Test |
 |---|---|---|

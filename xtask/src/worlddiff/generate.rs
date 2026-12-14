@@ -74,6 +74,9 @@ pub fn glowberry(
         .env("GLOWBERRY_GENERATE_STRUCTURES", structures.to_string())
         .env("GLOWBERRY_ONLINE_MODE", "false")
         .env("GLOWBERRY_WORLDGEN_THREADS", "2");
+    if square.dimension == Dimension::End {
+        command.env("GLOWBERRY_EXPERIMENTAL_END", "true");
+    }
     if square.dimension != Dimension::Overworld {
         let id = format!("minecraft:{}", square.dimension.name());
         command.args(["--dimension", &id]);

@@ -42,7 +42,7 @@ use std::{
 };
 
 use glowberry_data::{
-    BlockId, BlockState, FluidId, SyncedRegistry, block,
+    BlockId, BlockState, FluidId, block,
     property::{Direction, THICKNESS, Thickness, VERTICAL_DIRECTION, VerticalDirection},
 };
 use glowberry_features::{
@@ -70,7 +70,6 @@ use super::{
     flat::FlatGenerator,
     io::Request,
     maps,
-    palette::Biomes,
     scheduled::{ChunkTicks, Kind},
     storage, timing,
 };
@@ -686,19 +685,25 @@ impl Nether {
 
 impl Staged for Nether {
     fn terrain(&self, _: &mut Scratch, pos: ChunkPos) -> Chunk {
-        let density = self.structures.as_ref().and_then(|structures| {
-            structures.density(&EstimatedNether(&self.generator), (pos.x, pos.z))
+        let density = timing::STARTS.measure(|| {
+            self.structures.as_ref().and_then(|structures| {
+                structures.density(&EstimatedNether(&self.generator), (pos.x, pos.z))
+            })
         });
-        let mut generated = self
-            .generator
-            .generate_with_density(pos.x, pos.z, density.as_ref());
-        let terrain = &mut NetherCarved {
-            chunk: &mut generated,
-            sea_level: self.generator.sea_level(),
-        };
-        self.carvers
-            .carve(self.seed, (pos.x, pos.z), NETHER_GENERATION, terrain);
-        convert(&generated, Dimension::Nether.height())
+        timing::TERRAIN.measure(|| {
+            let mut generated =
+                self.generator
+                    .generate_with_density(pos.x, pos.z, density.as_ref());
+            let terrain = &mut NetherCarved {
+                chunk: &mut generated,
+                sea_level: self.generator.sea_level(),
+            };
+            timing::CARVING.measure(|| {
+                self.carvers
+                    .carve(self.seed, (pos.x, pos.z), NETHER_GENERATION, terrain)
+            });
+            convert(&generated, Dimension::Nether.height())
+        })
     }
 
     fn begin_structures(&self, pos: ChunkPos, chunk: &mut Chunk) {
@@ -835,43 +840,75 @@ impl Staged for Villages {
     fn set_peaceful(&self, _: bool) {}
 }
 
-/// Temporary void generator until the End's terrain and features land.
+/// The End has neither carvers nor supported structure starts. In particular,
+/// never save an End city start until its pieces can actually be placed.
 pub struct End {
-    biome: u16,
+    generator: glowberry_terrain::End,
+    features: Features,
+    seed: i64,
 }
 
 impl End {
-    pub fn new() -> Self {
-        let biome = SyncedRegistry::get("minecraft:worldgen/biome")
-            .and_then(|biomes| biomes.id_of("minecraft:the_end"))
-            .expect("vanilla has the End biome") as u16;
-        Self { biome }
+    pub fn new(seed: i64) -> Self {
+        Self {
+            generator: glowberry_terrain::End::new(seed),
+            features: Features::end(seed),
+            seed,
+        }
+    }
+}
+
+impl Ground for End {
+    fn is_cold(&self, _: u16, _: [i32; 3]) -> bool {
+        false
+    }
+    fn sea_level(&self) -> i32 {
+        0
     }
 }
 
 impl Staged for End {
-    fn terrain(&self, _: &mut Scratch, _: ChunkPos) -> Chunk {
-        let mut chunk = Chunk::empty_in(Dimension::End.height());
-        for section in &mut chunk.sections {
-            section.biomes = Biomes::Uniform(self.biome);
-        }
-        chunk.prime_heightmaps([true; 4]);
-        chunk.dirty = true;
-        chunk
+    fn terrain(&self, _: &mut Scratch, pos: ChunkPos) -> Chunk {
+        timing::TERRAIN.measure(|| {
+            convert(
+                &self.generator.generate(pos.x, pos.z),
+                Dimension::End.height(),
+            )
+        })
     }
 
     fn begin_structures(&self, _: ChunkPos, _: &mut Chunk) {}
 
     fn decorate(
         &self,
-        _: ChunkPos,
-        _: &mut [Option<Box<Chunk>>; 9],
-        _: &dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
+        centre: ChunkPos,
+        region: &mut [Option<Box<Chunk>>; 9],
+        read_spawner: &dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
     ) -> Decoration {
-        Decoration {
+        let at = (centre.x, centre.z);
+        let mut level = Region {
+            centre,
+            chunks: region,
             written: [false; 9],
             room_starts: Vec::new(),
             cave_spawners: Vec::new(),
+            read_spawner,
+            ground: self,
+            bounds: bounds(Dimension::End.height()),
+            generation: Heights {
+                min_y: 0,
+                max_y: 127,
+            },
+            sky: Dimension::End.height().sky,
+            seed: self.seed,
+            random: LevelRandoms::new(self.seed).of_chunk(at),
+            peaceful: false,
+        };
+        timing::DECORATION.measure(|| self.features.decorate(at, &mut level));
+        Decoration {
+            written: level.written,
+            room_starts: level.room_starts,
+            cave_spawners: level.cave_spawners,
         }
     }
 
@@ -1839,6 +1876,18 @@ impl glowberry_structures::World for Region<'_> {
 }
 
 impl FeatureWorld for Region<'_> {
+    fn spawn_crystal(&mut self, at: [f64; 3], yaw: f32) {
+        let crystal = Compound::new()
+            .with("id", "minecraft:end_crystal")
+            .with("Pos", Tag::list(at.map(Tag::Double).to_vec()))
+            .with(
+                "Rotation",
+                Tag::list(vec![Tag::Float(yaw), Tag::Float(0.0)]),
+            )
+            .with("ShowBottom", true);
+        glowberry_structures::World::add_entity(self, crystal);
+    }
+
     #[inline]
     fn block(&self, x: i32, y: i32, z: i32) -> BlockState {
         if !self.bounds.contains(y) {
@@ -2111,7 +2160,7 @@ mod tests {
     #[test]
     fn submission_during_retirement_replaces_the_last_worker() {
         let (done, results) = channel();
-        let pool = Pool::start(Arc::new(End::new()), 1, done);
+        let pool = Pool::start(Arc::new(End::new(42)), 1, done);
         let mut worker = WorkerGuard::reserve(&pool.jobs, &mut pool.jobs.pending.lock().unwrap());
         let mut scratch = Some(Scratch::default());
         let mut save_scratch = None;
@@ -2138,7 +2187,7 @@ mod tests {
     #[test]
     fn one_waiter_cannot_cover_a_whole_burst() {
         let (done, results) = channel();
-        let pool = Pool::start(Arc::new(End::new()), 2, done);
+        let pool = Pool::start(Arc::new(End::new(42)), 2, done);
         // Hold one worker in the state between notification and waking.
         let mut state = pool.jobs.pending.lock().unwrap();
         let waiter = WorkerGuard::reserve(&pool.jobs, &mut state);

@@ -12,6 +12,12 @@ the old one.
 
 ## What it tests
 
+Run `tools/azbot/run-end.sh --end <server> <bot>` from the repository root
+to check both trips through an End portal. The [End test](src/end.rs)
+checks the obsidian platform, End stone and the generated fountain, then
+enters the exit and acknowledges the credits. The second trip skips them.
+Use `--end-eye` to check a thrown eye on a normal world as well.
+
 In the [hopper test](src/hopper.rs), the bot builds a smelting line. Hoppers
 feed raw iron and coal into a furnace. The test fails if an iron ingot never
 reaches the barrel below. The bot also checks that a powered hopper stays

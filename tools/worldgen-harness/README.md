@@ -7,15 +7,24 @@ generation from the local vanilla server jar as a black box.
 and the server's generation test:
 
 ```sh
-tools/worldgen-harness/run.sh /tmp/worldgen-ref          # everything, a few minutes
-tools/worldgen-harness/run.sh /tmp/worldgen-ref nether all
-GLOWBERRY_WORLDGEN_REF=/tmp/worldgen-ref cargo test --release -p glowberry-terrain
-tools/worldgen-harness/run.sh /tmp/worldgen-ref wide      # replace the overworld chunk index
-GLOWBERRY_WORLDGEN_REF=/tmp/worldgen-ref cargo test --release -p glowberry-terrain
+ref=$(mktemp -d)
+tools/worldgen-harness/run.sh "$ref"
+tools/worldgen-harness/run.sh "$ref" nether all
+tools/worldgen-harness/run.sh "$ref" end all
+GLOWBERRY_WORLDGEN_REF="$ref" cargo test --release -p glowberry-terrain
+tools/worldgen-harness/run.sh "$ref" wide  # replace the overworld chunk index
+GLOWBERRY_WORLDGEN_REF="$ref" cargo test --release -p glowberry-terrain
 ```
 
-Put `nether` before the mode (`run.sh /tmp/worldgen-ref nether all`) for the
-Nether's noise settings and biomes; its files go under `nether/`.
+Put `nether` before the mode for the Nether's noise settings and biomes.
+Its files go under `nether/`.
+For the End, `tools/worldgen-harness/run.sh "$ref" end all` writes
+`end/density.txt`, the biome index and 66 chunks over four seeds.
+Each chunk appends the zoomed biome id for every block to the usual
+terrain record, in y, z, x order. Run
+`GLOWBERRY_WORLDGEN_REF="$ref" cargo test --release -p glowberry-terrain end::tests`
+to replay just the End files. The full suite needs all three dimensions.
+
 Use `run.sh /tmp/worldgen-one chunk 0 5 7` to dump a single chosen chunk.
 
 `run.sh` also takes `random`, `noise`, `simplex`, `temperature`, `fluids`,

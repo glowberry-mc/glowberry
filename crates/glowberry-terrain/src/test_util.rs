@@ -41,6 +41,16 @@ impl ReferenceChunk {
         Self::read("nether", 0, 256)
     }
 
+    pub fn end() -> Vec<Self> {
+        Self::read("end", 0, 256)
+    }
+
+    /// The End dump appends the zoomed biome of every block.
+    pub fn block_biome(&self, section: usize, index: usize) -> &str {
+        let offset = self.height * (4 + 512) + 256;
+        &self.biome_names[usize::from(self.values[offset + section * 4096 + index])]
+    }
+
     fn read(folder: &str, min_y: i32, height: usize) -> Vec<Self> {
         let Some(dir) = reference_dir().map(|dir| dir.join(folder)) else {
             eprintln!("GLOWBERRY_WORLDGEN_REF unset: no reference chunks");

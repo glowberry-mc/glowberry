@@ -644,7 +644,7 @@ impl World {
             Dimension::Nether => {
                 Terrain::Nether(Arc::new(Nether::new(state.seed, state.generate_structures)))
             }
-            Dimension::End => Terrain::End(Arc::new(generation::End::new())),
+            Dimension::End => Terrain::End(Arc::new(generation::End::new(state.seed))),
         };
         info!(dimension = dimension.id(), "opening a dimension");
         #[cfg(feature = "embedded")]

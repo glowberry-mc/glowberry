@@ -57,22 +57,7 @@ pub fn run(config: &Config, args: impl Iterator<Item = String>) -> Result<(), St
     fs::create_dir(&config.world)
         .map_err(|e| format!("creating fresh world {}: {e}", config.world.display()))?;
     let mut world = World::open(config)?;
-    // The overworld keeps the level's files, so it stays open and stops last.
-    let mut overworld = None;
-    if dimension != Dimension::Overworld {
-        let mut other = world.open_dimension(dimension);
-        world.hand_over(&mut other);
-        overworld = Some(std::mem::replace(&mut world, other));
-    }
-    let shutdown = |mut world: World| {
-        if let Some(mut overworld) = overworld {
-            world.hand_over(&mut overworld);
-            world.shutdown();
-            overworld.shutdown();
-        } else {
-            world.shutdown();
-        }
-    };
+    let shutdown = select_dimension(&mut world, dimension);
     if let Some(order) = order {
         generate_in_order(&mut world, positions, order)?;
         shutdown(world);
@@ -104,6 +89,24 @@ pub fn run(config: &Config, args: impl Iterator<Item = String>) -> Result<(), St
         return Err(format!("could not load {failed} chunks"));
     }
     Ok(())
+}
+
+/// Keep the overworld open for the level files and always stop it last.
+fn select_dimension(world: &mut World, dimension: Dimension) -> impl FnOnce(World) -> bool + use<> {
+    let overworld = (dimension != Dimension::Overworld).then(|| {
+        let mut other = world.open_dimension(dimension);
+        world.hand_over(&mut other);
+        std::mem::replace(world, other)
+    });
+    move |mut world| {
+        if let Some(mut overworld) = overworld {
+            world.hand_over(&mut overworld);
+            let saved = world.shutdown_checked();
+            overworld.shutdown_checked() && saved
+        } else {
+            world.shutdown_checked()
+        }
+    }
 }
 
 fn read_order(
@@ -227,7 +230,7 @@ fn save_entities(
     );
 }
 
-const PREGEN_BENCH_USAGE: &str = "usage: glowberry pregen-bench [--seed N] [--threads N] [--warmup-blocks N] [--centre-x N] [--centre-z N] [--radius-blocks N] [--world DIR] [--keep-world] [--json] [--fingerprint | --record-reference FILE | --check-reference FILE]";
+const PREGEN_BENCH_USAGE: &str = "usage: glowberry pregen-bench [--dimension ID] [--seed N] [--threads N] [--warmup-blocks N] [--centre-x N] [--centre-z N] [--radius-blocks N] [--world DIR] [--keep-world] [--json] [--fingerprint | --record-reference FILE | --check-reference FILE]";
 
 /// Full-server pregeneration benchmark (terrain, decoration, light, entity
 /// saves, region compression, disk flush and shutdown). Verify both squares
@@ -236,6 +239,7 @@ pub fn run_bench(
     base_config: &Config,
     mut args: impl Iterator<Item = String>,
 ) -> Result<(), String> {
+    let mut dimension = Dimension::Overworld;
     let mut seed: i64 = 114_862_964_781_274_189;
     let mut threads: usize = base_config.worldgen_threads;
     let mut warmup_blocks: i32 = 512;
@@ -249,6 +253,14 @@ pub fn run_bench(
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--dimension" => {
+                let id = args.next().ok_or("--dimension needs a dimension id")?;
+                // Benchmarks only create temporary worlds and never read server settings.
+                dimension = Dimension::ALL
+                    .into_iter()
+                    .find(|d| d.id() == id)
+                    .ok_or_else(|| format!("unknown dimension {id}"))?;
+            }
             "--seed" => {
                 seed = args
                     .next()
@@ -319,11 +331,14 @@ pub fn run_bench(
         }
     }
 
-    let workload = serde_json::json!({
+    let mut workload = serde_json::json!({
         "seed": seed, "warmup_blocks": warmup_blocks,
         "centre_x": centre_x, "centre_z": centre_z,
         "radius_blocks": radius_blocks, "structures": true,
     });
+    if dimension != Dimension::Overworld {
+        workload["dimension"] = dimension.id().into();
+    }
     if let Some(gate) = &gate {
         gate.validate(&workload)?;
     }
@@ -349,9 +364,10 @@ pub fn run_bench(
     let result = (|| -> Result<(), String> {
         let mut world =
             World::open_with_packs(&config, MobRegistry::vanilla(), &temp_dir.join("mods"))?;
+        let shutdown = select_dimension(&mut world, dimension);
         let structures = world.state().generate_structures;
-        let warmup = (warmup_blocks > 0).then(|| Square::new(0, 0, warmup_blocks));
-        let timed = Square::new(centre_x, centre_z, radius_blocks);
+        let warmup = (warmup_blocks > 0).then(|| Square::new(dimension, 0, 0, warmup_blocks));
+        let timed = Square::new(dimension, centre_x, centre_z, radius_blocks);
 
         // Always join the worker, including on an early load or flush error.
         // Otherwise it can keep writing while the trial directory is removed.
@@ -374,7 +390,7 @@ pub fn run_bench(
             Ok((bytes_before, writes_before, cpu_before, started))
         })();
         let rss_bytes = crate::rss_bytes().unwrap_or(0);
-        let saved = world.shutdown_checked();
+        let saved = shutdown(world);
         let end = Instant::now();
         let (bytes_before, writes_before, cpu_before, started) = measurement?;
         timing::stop(end);
@@ -424,6 +440,7 @@ pub fn run_bench(
                 "seed": seed,
                 "threads": threads,
                 "level_type": "minecraft:normal",
+                "dimension": dimension.id(),
                 "structures": structures,
                 "warmup_blocks": warmup_blocks,
                 "warmup_chunks": warmup_chunks,
@@ -443,7 +460,8 @@ pub fn run_bench(
         } else {
             let cpu = cpu_ms.map_or_else(|| "unavailable".to_string(), |ms| format!("{ms:.1}ms"));
             println!(
-                "pregen-bench level=minecraft:normal structures={structures} threads={threads} seed={seed} warmup={warmup_chunks}ch chunks={chunks} elapsed={elapsed_ms:.1}ms rate={chunks_per_sec:.1}ch/s timed_cpu={cpu} peak_rss={:.1}MiB settled_rss={:.1}MiB directory_growth={:.2}MiB",
+                "pregen-bench level=minecraft:normal dimension={} structures={structures} threads={threads} seed={seed} warmup={warmup_chunks}ch chunks={chunks} elapsed={elapsed_ms:.1}ms rate={chunks_per_sec:.1}ch/s timed_cpu={cpu} peak_rss={:.1}MiB settled_rss={:.1}MiB directory_growth={:.2}MiB",
+                dimension.id(),
                 peak_rss_bytes as f64 / (1024.0 * 1024.0),
                 settled_rss_bytes as f64 / (1024.0 * 1024.0),
                 growth as f64 / (1024.0 * 1024.0),
@@ -472,10 +490,12 @@ fn verify_ordered(
     config.world = dir.path().to_owned();
     let mut world =
         World::open_with_packs(&config, MobRegistry::vanilla(), &dir.path().join("mods"))?;
+    let dimension = squares.clone().next().expect("the timed square").dimension;
+    let shutdown = select_dimension(&mut world, dimension);
     let generated = squares
         .clone()
         .try_for_each(|square| square.generate(&mut world, Schedule::Ordered));
-    let saved = world.shutdown_checked();
+    let saved = shutdown(world);
     generated?;
     if !saved {
         return Err("ordered pregeneration IO failed, see the server log".into());
@@ -490,6 +510,7 @@ enum Schedule {
 
 #[derive(Clone, Copy)]
 struct Square {
+    dimension: Dimension,
     min_x: i32,
     min_z: i32,
     max_x: i32,
@@ -497,13 +518,14 @@ struct Square {
 }
 
 impl Square {
-    fn new(x: i32, z: i32, radius: i32) -> Self {
+    fn new(dimension: Dimension, x: i32, z: i32, radius: i32) -> Self {
         let (x, z, r) = (
             x.div_euclid(16),
             z.div_euclid(16),
             radius.div_euclid(16).max(1),
         );
         Self {
+            dimension,
             min_x: x - r,
             min_z: z - r,
             max_x: x + r,
@@ -520,6 +542,7 @@ impl Square {
             min_z,
             max_x,
             max_z,
+            ..
         } = self;
         match schedule {
             Schedule::Live => {
@@ -652,7 +675,7 @@ impl Square {
         mut visit: impl FnMut(glowberry_anvil::ChunkData) -> Result<(), String>,
     ) -> Result<(), String> {
         let mut regions = glowberry_anvil::RegionStorage::new(
-            Dimension::Overworld.folder(world).join("region"),
+            self.dimension.folder(world).join("region"),
             glowberry_anvil::Compression::default(),
             4,
         );
@@ -716,7 +739,7 @@ mod tests {
 
     #[test]
     fn a_delayed_first_row_holds_back_the_window() {
-        let square = Square::new(0, 0, 80);
+        let square = Square::new(Dimension::Overworld, 0, 0, 80);
         let mut waiting = HashSet::from([ChunkPos { x: 4, z: -5 }, ChunkPos { x: -5, z: 1 }]);
         assert_eq!(square.first_incomplete(-5, 3, &waiting), -5);
         waiting.remove(&ChunkPos { x: 4, z: -5 });
@@ -741,7 +764,7 @@ mod tests {
             let mut world =
                 World::open_with_packs(&config, MobRegistry::vanilla(), &root.path().join("mods"))
                     .unwrap();
-            let square = Square::new(0, 0, radius);
+            let square = Square::new(Dimension::Overworld, 0, 0, radius);
             let at = ChunkPos {
                 x: square.min_x,
                 z: square.min_z,
@@ -775,7 +798,19 @@ mod tests {
 
     #[test]
     fn saved_generation_matches_across_worker_counts() {
-        let squares = [Square::new(0, 0, 16), Square::new(1_000_000, 1_000_000, 16)];
+        compare_workers(Dimension::Overworld);
+    }
+
+    #[test]
+    fn saved_end_matches_across_worker_counts() {
+        compare_workers(Dimension::End);
+    }
+
+    fn compare_workers(dimension: Dimension) {
+        let squares = [
+            Square::new(dimension, 0, 0, 16),
+            Square::new(dimension, 1_000_000, 1_000_000, 16),
+        ];
         let generate = |threads| {
             let root =
                 std::env::temp_dir().join(format!("glowberry-pregen-{}", uuid::Uuid::new_v4()));
@@ -790,12 +825,13 @@ mod tests {
             let mut world =
                 World::open_with_packs(&config, MobRegistry::vanilla(), &root.join("mods"))
                     .unwrap();
+            let shutdown = select_dimension(&mut world, dimension);
             for square in squares {
                 square.generate(&mut world, Schedule::Live).unwrap();
             }
             // A flush must include the dirty margin as well as the full square.
             let regions = || {
-                fs::read_dir(Dimension::Overworld.folder(&root).join("region"))
+                fs::read_dir(dimension.folder(&root).join("region"))
                     .unwrap()
                     .map(|entry| {
                         let file = entry.unwrap().path();
@@ -812,7 +848,7 @@ mod tests {
                     .collect::<HashMap<_, _>>()
             };
             let flushed = regions();
-            assert!(world.shutdown_checked());
+            assert!(shutdown(world));
             assert!(
                 regions() == flushed,
                 "shutdown rewrote a region after flush"
@@ -851,7 +887,11 @@ mod tests {
         world.unload_unless(|_| false);
         world.flush_save().recv().unwrap();
         assert!(!world.shutdown_checked());
-        assert!(Square::new(0, 0, 16).verify(&root, |_| Ok(())).is_err());
+        assert!(
+            Square::new(Dimension::Overworld, 0, 0, 16)
+                .verify(&root, |_| Ok(()))
+                .is_err()
+        );
         fs::remove_dir_all(root).unwrap();
     }
 }

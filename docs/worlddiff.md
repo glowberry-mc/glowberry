@@ -54,6 +54,36 @@ lack a dry column, a normal world places its spawn at the centre of the
 starting chunk at y 64. The flooded noise probe measured that height with the
 water surface set to 90.
 
+## The End
+
+```sh
+cargo xtask worlddiff --dimension the_end --seed 42,0,12345 --radius 6 --exact-order
+cargo xtask worlddiff --dimension the_end --seed 42,0,12345 --radius 5 --center -54,-36 --exact-order
+cargo xtask worlddiff --dimension the_end --seed 42 --radius 3 --center -78,-47 --exact-order
+cargo xtask worlddiff --dimension the_end --seed 42 --radius 4 --center 100,-100 --exact-order
+cargo xtask worlddiff --dimension the_end --seed 42 --radius 4 --center 100,-100 --twice
+```
+
+The first square covers the spikes and the arrival platform. The other
+squares cover the outer islands, including a return gateway near
+block (-1233, -749) on seed 42. The tool enables the End for its temporary
+worlds and compares all 256 blocks of height. It also compares saved
+crystal positions in each chunk where either side has one. Offline runs have no
+players, so the dragon fight never puts down an exit fountain.
+The [End bot](../tools/azbot/README.md) checks the live exit separately.
+Leave structures off for terrain parity. Glowberry does not start End cities.
+
+On 2026-12-14 the four recorded-order commands above matched all
+65,536,000 block states and block biomes across 1,000 chunks. The four
+heightmaps, both light channels, block entities, tick queues and all 30
+crystal positions also matched. The gateway square had one return gateway,
+1,211 chorus stems and 150 flowers.
+
+With live tickets at (100, -100), reversing the requests changed no blocks
+or biomes on either side. Of 7,962,624 sky light values, 25 differed
+between servers and 37 between vanilla runs. Glowberry's two runs matched.
+Replaying the recorded order on that square gave identical lighting.
+
 ## The Nether
 
 `--dimension the_nether` compares Nether chunks of the same world instead:

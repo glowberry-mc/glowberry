@@ -53,7 +53,7 @@ pub struct Config {
     /// Whether a new world gets structures, vanilla's `generate-structures`.
     /// An existing world keeps the setting it was made with.
     pub generate_structures: bool,
-    /// Temporary opt-in while new End chunks generate as void.
+    /// Opt in to the End while the dragon fight is missing.
     pub experimental_end: bool,
     /// Threads that generate terrain for chunks not on disk yet.
     pub worldgen_threads: usize,

@@ -26,6 +26,7 @@ use crate::{
 pub enum Modifier {
     Count(IntProvider),
     InSquare,
+    Fixed(Box<[[i32; 3]]>),
     Heightmap(Heightmap),
     /// Keeps positions whose biome lists the placed feature being run.
     Biome,
@@ -82,6 +83,9 @@ impl Modifier {
         match json["type"].as_str().expect("a modifier type") {
             "minecraft:count" => Self::Count(int("count")),
             "minecraft:in_square" => Self::InSquare,
+            "minecraft:fixed_placement" => Self::Fixed(
+                serde_json::from_value(json["positions"].clone()).expect("fixed block positions"),
+            ),
             "minecraft:heightmap" => Self::Heightmap(Heightmap::parse(&json["heightmap"])),
             "minecraft:biome" => Self::Biome,
             "minecraft:block_predicate_filter" => {
@@ -160,6 +164,13 @@ impl Modifier {
             Self::Count(count) => {
                 for _ in 0..count.sample(random) {
                     next(level, random, pos);
+                }
+            }
+            Self::Fixed(positions) => {
+                for &[px, py, pz] in positions {
+                    if (px >> 4, pz >> 4) == (x >> 4, z >> 4) {
+                        next(level, random, [px, py, pz]);
+                    }
                 }
             }
             Self::InSquare => {

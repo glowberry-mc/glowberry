@@ -23,7 +23,7 @@ Glowberry is one of several Minecraft servers written in Rust, and some of them 
 
 - **The whole game, today.** [Paper](https://papermc.io) or [Purpur](https://purpurmc.org) with their plugins, [Fabric](https://fabricmc.net) or [NeoForge](https://neoforged.net) for mods. If your machine has the RAM, run one of these. Glowberry's survival is only just getting started.
 - **A Rust server with far more of the game in it.** [Pumpkin](https://github.com/Pumpkin-MC/Pumpkin) has inventories, hunger, mobs and a plugin API, ships prebuilt binaries and is adding Bedrock.
-- **Vanilla's full world generation.** [SteelMC](https://github.com/Steel-Foundation/SteelMC) tests its terrain block for block against vanilla in all three dimensions. Glowberry generates the overworld and the Nether, and still has differences in finished overworld chunks. Newly generated End chunks are temporarily void.
+- **Complete world generation.** Glowberry [checks terrain against vanilla](worlddiff.md) in all three dimensions. Finished overworld chunks can still differ, and the experimental End has no cities.
 - **Speed and easy setup.** [Temper](https://github.com/temper-mc/temper), which started as a fork of [FerrumC](https://github.com/ferrumc-rs/ferrumc).
 - **Your own game instead of vanilla's.** [Valence](https://github.com/valence-rs/valence) in Rust or [Minestom](https://minestom.net) in Java. Both give you the parts and leave the rules to you.
 - **Redstone computers.** [MCHPRS](https://github.com/MCHPR/MCHPRS) compiles redstone and runs each plot on its own thread.
