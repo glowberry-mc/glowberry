@@ -254,6 +254,22 @@ pub(super) fn landing(
     safe: bool,
     height: f32,
 ) -> Option<[f64; 3]> {
+    let centre = [
+        f64::from(pos.x) + 0.5,
+        f64::from(pos.y),
+        f64::from(pos.z) + 0.5,
+    ];
+    landing_at(terrain, centre, safe, height)
+}
+
+/// Check clearance at the actual exit point, including neighbouring blocks.
+pub(super) fn landing_at(
+    terrain: &dyn Terrain,
+    point: [f64; 3],
+    safe: bool,
+    height: f32,
+) -> Option<[f64; 3]> {
+    let pos = crate::entity::mob::block_at(point);
     let here = terrain.block(pos);
     let below = terrain.block(relative(pos, Direction::Down));
     let floor = floor_top(here).or_else(|| {
@@ -271,11 +287,7 @@ pub(super) fn landing(
     {
         return None;
     }
-    let position = [
-        f64::from(pos.x) + 0.5,
-        f64::from(pos.y) + floor,
-        f64::from(pos.z) + 0.5,
-    ];
+    let position = [point[0], f64::from(pos.y) + floor, point[2]];
     let body = bounding_box(position, height);
     let border = super::WORLD_BORDER;
     let within_border = [0, 2]

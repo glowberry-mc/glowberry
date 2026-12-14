@@ -126,7 +126,6 @@ impl Game {
             return;
         }
         let (id, _, pos) = self.entities.identity(slot);
-        let kind = self.entities.description(slot).0;
         if slot.pool() == BOATS {
             self.entities.boat_mut(slot).removed = true;
         } else {
@@ -155,10 +154,18 @@ impl Game {
             }
         }
         if drop_vehicle {
+            let (kind, name) = self.entities.description(slot);
             let item = ItemId::from_name(kind)
                 .or_else(|| ItemId::from_name("minecraft:minecart"))
                 .unwrap();
-            self.mob_drop(pos, ItemStack::new(item, 1, None));
+            let mut stack = ItemStack::new(item, 1, None);
+            if let Some(name) = name {
+                stack = stack.with_component(
+                    ComponentType::from_name("minecraft:custom_name").unwrap(),
+                    Some(Component::Text(name.clone())),
+                );
+            }
+            self.mob_drop(pos, stack);
         }
     }
 
@@ -618,16 +625,21 @@ impl Game {
                 let boat = self.entities.boat(slot);
                 let [x, y, z] = boat.pos;
                 let top = y + crate::entity::boat::HEIGHT;
-                let (sin, cos) = f64::from(p.yaw).to_radians().sin_cos();
-                let reach = (crate::entity::boat::WIDTH + 0.6) * 0.5 / sin.abs().max(cos.abs());
-                let pos = block_at([x - sin * reach, top, z + cos * reach]);
-                let below = BlockPos::new(pos.x, pos.y - 1, pos.z);
+                // Clear the hull's diagonal and the player's half width.
+                let [dx, dz] = crate::entity::boat::heading(p.yaw).map(f64::from);
+                let diagonal = (crate::entity::boat::WIDTH * std::f64::consts::SQRT_2) as f32;
+                let radius = f64::from(diagonal) * 0.5 + f64::from(0.3_f32) + f64::from(5e-6_f32);
+                let reach = radius / dx.abs().max(dz.abs());
+                let (out_x, out_z) = (x + dx * reach, z + dz * reach);
+                let below = block_at([out_x, top - 1., out_z]);
                 if self.world.block(below).data().fluid.is_water() {
                     [x, top, z]
                 } else {
-                    [pos, below]
+                    [top, top - 1.]
                         .into_iter()
-                        .find_map(|at| respawn::landing(&self.world, at, true, 1.8))
+                        .find_map(|y| {
+                            respawn::landing_at(&self.world, [out_x, y, out_z], true, 1.8)
+                        })
                         .unwrap_or([x, top, z])
                 }
             }

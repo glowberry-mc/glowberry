@@ -61,12 +61,14 @@ impl Game {
         let id = boat.id;
         let player = &self.players[index];
         let full = self.entities.links.riders(id).count() >= boat.kind.capacity();
-        if player.sneaking || full {
+        if player.sneaking || full || boat.submerged != 0 {
             if boat.kind.chest() {
                 self.open_vehicle(index, slot);
             }
-        } else if player.controls.vehicle == 0 && player.sleep.bed.is_none() && boat.submerged == 0
-        {
+        } else if player.controls.vehicle != id && player.sleep.bed.is_none() {
+            if player.controls.vehicle != 0 {
+                self.unseat(player.entity_id);
+            }
             self.board_player(index, id);
             self.send_seats(id);
             let player = &mut self.players[index];
@@ -181,9 +183,11 @@ impl Game {
         }
         self.entities.visit_sections(&area, |other| {
             if other != slot
-                && other.pool() == BOATS
+                && (other.is_mob() || matches!(other.pool(), BOATS | CARTS))
+                && !self.entities.removed(other)
                 && let Some(b) = self.entities.bounds(other)
                 && intersects(&area, &b)
+                && self.entities.root(other) != slot
             {
                 obstacles.push(b);
             }
@@ -231,7 +235,10 @@ impl Game {
         boat.age = boat.age.wrapping_add(1);
         boat.sync.dirty |= boat.hurt_ticks > 0 || boat.hurt > 0.;
         boat.hurt_ticks = boat.hurt_ticks.saturating_sub(1);
-        boat.hurt = (boat.hurt - 1.).max(0.);
+        // The final whole point can leave a fractional deficit for the next hit.
+        if boat.hurt > 0. {
+            boat.hurt -= 1.;
+        }
         let eject = boat.advance(&self.world, pilot, &obstacles);
         let gone = boat.pos[1] < f64::from(self.world.min_y()) - 64.;
         boat.removed = gone;
@@ -251,8 +258,11 @@ impl Game {
             area.min[i] -= 0.2;
             area.max[i] += 0.2;
         }
-        area.min[1] += 0.01;
-        area.max[1] -= 0.01;
+        // Hulls push only where their sides overlap. The measured inset
+        // still allows contact at a rise of 0.5525 blocks.
+        let inset = f64::from(0.01_f32);
+        area.min[1] += inset;
+        area.max[1] -= inset;
         let mut contacts = SmallVec::<[Slot; 4]>::new();
         self.entities.visit_sections(&area, |other| {
             if slot != other
@@ -282,6 +292,7 @@ impl Game {
                 continue;
             }
             let at = self.entities.identity(other).2;
+            // Non-boats must also be at or below the keel.
             if other.pool() != BOATS && at[1] > pos[1] {
                 continue;
             }

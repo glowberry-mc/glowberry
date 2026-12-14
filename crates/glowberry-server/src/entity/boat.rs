@@ -139,27 +139,39 @@ impl Boat {
         self.paddles = paddles;
     }
 
-    pub fn steer(&mut self, input: PlayerInput) {
-        let [forward, backward, left, right] = [1, 2, 4, 8].map(|mask| input.0 & mask != 0);
-        self.turn += f32::from(u8::from(right)) - f32::from(u8::from(left));
-        self.rotation[0] += self.turn;
-        let mut thrust = if left != right && !forward && !backward {
-            0.005_f32
-        } else {
-            0.
+    fn steer(&mut self, input: PlayerInput) {
+        // The input trace separates the yaw increment from thrust. Opposite
+        // turns cancel, but forward and reverse together still propel the boat.
+        let turn = match input.0 & 12 {
+            4 => -1.,
+            8 => 1.,
+            _ => 0.,
         };
-        if forward {
-            thrust += 0.04;
-        }
-        if backward {
-            thrust -= 0.005;
-        }
-        let step = (f64::from(self.rotation[0]) * 65536. / 360.).round();
-        let (sin, cos) = (step * std::f64::consts::TAU / 65536.).sin_cos();
-        self.velocity[0] -= f64::from(sin as f32 * thrust);
-        self.velocity[2] += f64::from(cos as f32 * thrust);
-        self.set_paddles([forward || right && !left, forward || left && !right]);
+        let thrust = match input.0 & 3 {
+            1 => 0.04,
+            2 => -0.005,
+            3 => 0.035,
+            _ if turn != 0. => 0.005,
+            _ => 0.,
+        };
+        self.set_paddles(if input.0 & 1 != 0 {
+            [true; 2]
+        } else {
+            [turn > 0., turn < 0.]
+        });
+        self.turn += turn;
+        self.rotation[0] += self.turn;
+        let [dx, dz] = heading(self.rotation[0]).map(|d| f64::from(d * thrust));
+        self.velocity[0] += dx;
+        self.velocity[2] += dz;
     }
+}
+
+/// Both the paddle impulse and the dismount point use a 16-bit heading.
+pub fn heading(yaw: f32) -> [f32; 2] {
+    let step = (f64::from(yaw) * 65536. / 360.).round();
+    let (sin, cos) = (step * std::f64::consts::TAU / 65536.).sin_cos();
+    [-sin as f32, cos as f32]
 }
 
 /// The keel and the rim can be in different cells. A sloping stream
@@ -174,7 +186,7 @@ struct Water {
 }
 
 impl Water {
-    fn sample(world: &dyn Terrain, bounds: Aabb) -> Self {
+    fn sample(world: &dyn Terrain, bounds: Aabb, mut after_move: Option<&mut f64>) -> Self {
         let mut water = Self::default();
         let [x0, y0, z0] = bounds.min.map(|n| n.floor() as i32);
         let [x1, _, z1] = bounds.max.map(|n| n.ceil() as i32);
@@ -188,8 +200,8 @@ impl Water {
                     if !fluid.is_water() {
                         continue;
                     }
-                    let above = world.block(BlockPos::new(x, y + 1, z)).data().fluid;
-                    let height = if above.is_water() {
+                    let above = world.block(BlockPos::new(x, y + 1, z)).data();
+                    let height = if above.fluid.is_water() {
                         1.
                     } else {
                         f32::from(fluid.amount()) / 9.
@@ -199,10 +211,18 @@ impl Water {
                         water.under = true;
                         water.flowing |= !fluid.is_source();
                     }
-                    if above.is_empty()
-                        && let Some(down) = crate::block::bubble::drag(state)
-                    {
-                        water.column = Some(down);
+                    if let Some(down) = crate::block::bubble::drag(state) {
+                        if above.fluid.is_empty() && above.collision.boxes().is_empty() {
+                            water.column = Some(down);
+                        } else if let Some(v) = after_move.as_deref_mut() {
+                            // A covered cell gives an immediate push instead of
+                            // starting the surface countdown.
+                            *v = if down {
+                                (*v - 0.06).max(-0.3)
+                            } else {
+                                (*v + 0.12).min(0.7)
+                            };
+                        }
                     }
                     if top <= bounds.min[1] {
                         continue;
@@ -256,7 +276,7 @@ fn grip(world: &dyn Terrain, hull: Aabb) -> Option<f32> {
 
 impl Boat {
     pub fn advance(&mut self, world: &dyn Terrain, pilot: Pilot, obstacles: &[Aabb]) -> bool {
-        let water = Water::sample(world, self.bounds());
+        let water = Water::sample(world, self.bounds(), None);
         self.submerged = if water.under {
             self.submerged.saturating_add(1)
         } else {
@@ -292,7 +312,7 @@ impl Boat {
                     self.velocity[axis] = 0.;
                 }
             }
-            let contact = Water::sample(world, self.bounds());
+            let contact = Water::sample(world, self.bounds(), Some(&mut self.velocity[1]));
             self.record_fall(moved.delta[1], contact.surface.is_some());
             return self.bubble(contact.column, pilot) || eject;
         }
@@ -300,7 +320,10 @@ impl Boat {
     }
 
     pub fn report(&mut self, world: &dyn Terrain, dy: f64) {
-        self.record_fall(dy, Water::sample(world, self.bounds()).surface.is_some());
+        self.record_fall(
+            dy,
+            Water::sample(world, self.bounds(), None).surface.is_some(),
+        );
     }
 
     fn record_fall(&mut self, dy: f64, wet: bool) {
@@ -323,37 +346,42 @@ impl Boat {
             self.velocity[0] += cx / length * 0.014;
             self.velocity[2] += cz / length * 0.014;
         }
-        let mut drag = 0.9_f32;
-        let mut lift = 0.;
-        let mut down = gravity;
-        if let Some(surface) = water.surface {
+        let drag = if let Some(surface) = water.surface {
             if self.airborne {
-                self.pos[1] = surface.ceil() - HEIGHT + 0.101;
+                // First contact in the splash trace leaves the keel 0.4615
+                // blocks below the upper face of the water cell.
+                self.pos[1] = surface.ceil() - 0.4615;
                 self.velocity[1] = 0.;
                 self.airborne = false;
                 return;
             }
             if water.flowing {
-                down = 0.0007;
-            } else if water.under {
-                drag = 0.45;
-                lift = f64::from(0.01_f32);
+                self.velocity[1] -= 0.0007;
+                0.9
             } else {
-                lift = (surface - self.pos[1]) / HEIGHT;
+                // Still water behaves like a damped spring. The trace settles
+                // with 65% of the hull below water. Once swamped the restoring
+                // force stops depending on depth.
+                const DRAFT: f64 = HEIGHT * 0.65;
+                let depth = if water.under {
+                    HEIGHT * f64::from(0.01_f32)
+                } else {
+                    surface - self.pos[1]
+                };
+                let displacement = depth - DRAFT;
+                self.velocity[1] =
+                    0.75 * self.velocity[1] + (0.75 * gravity / DRAFT) * displacement;
+                if water.under { 0.45 } else { 0.9 }
             }
-        } else if let Some(friction) = grip(world, self.bounds()) {
-            drag = friction;
-            self.airborne = false;
         } else {
-            self.airborne = true;
-        }
+            self.velocity[1] -= gravity;
+            let ground = grip(world, self.bounds());
+            self.airborne = ground.is_none();
+            ground.unwrap_or(0.9)
+        };
         self.turn *= drag;
         self.velocity[0] *= f64::from(drag);
         self.velocity[2] *= f64::from(drag);
-        self.velocity[1] -= down;
-        if lift > 0. {
-            self.velocity[1] = (self.velocity[1] + lift * gravity / 0.65) * 0.75;
-        }
     }
 
     fn bubble(&mut self, column: Option<bool>, pilot: Pilot) -> bool {

@@ -6,9 +6,11 @@ import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.network.Connection;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.game.*;
@@ -23,12 +25,16 @@ import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.packs.repository.ServerPacksSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.UpdateInterval;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.entity.vehicle.boat.AbstractBoat;
+import net.minecraft.world.entity.vehicle.boat.Boat;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
@@ -96,35 +102,39 @@ public class BoatProbe {
         player.setGameMode(GameType.SURVIVAL);
         placeAndBreak(world, out, player);
         landings(world, out, player);
-        // The dedicated server waits for a driver's movement reports. Exercise
-        // the shared steering step in isolation too, after the normal free tick.
-        var control = AbstractBoat.class.getDeclaredMethod("controlBoat");
-        control.setAccessible(true);
+        dismounts(world, out, player);
+        interactions(world, out, player);
+        punches(world, out, player);
         for (String test : List.of("water", "flow", "waterfall", "ice", "packed_ice", "blue_ice", "stone",
-                "wall", "swamped", "up", "down", "fall", "splash", "collision", "bystander")) {
+                "wall", "swamped", "up", "down", "fall", "splash", "collision", "bystander",
+                "capped", "capped_down", "minecart", "chicken", "skeleton_horse")) {
             for (String rider : List.of("empty", "pig", "player", "steer")) {
                 boolean steer = rider.equals("steer");
+                boolean obstacle = List.of("minecart", "chicken", "skeleton_horse").contains(test);
+                if ((obstacle || test.startsWith("capped")) && !rider.equals("empty") && !steer) continue;
                 if (test.equals("bystander") && rider.equals("player")) continue;
-                if (steer && !List.of("water", "ice", "packed_ice", "blue_ice", "stone").contains(test)) continue;
+                if (steer && !List.of("water", "ice", "packed_ice", "blue_ice", "stone", "minecart").contains(test)) continue;
                 course(world, test);
                 if (test.equals("bystander")) player.setPos(7.5, 100, 8.5);
                 else player.setPos(2.5, 100, 3.5);
-                var boat = (AbstractBoat) summon(world, "oak_boat", switch (test) {
+                var boat = steer ? steeringBoat(world, test) : (AbstractBoat) summon(world, "oak_boat", switch (test) {
                     case "fall", "splash" -> "5.5 110 8.5";
                     case "swamped", "waterfall" -> "5.5 102 8.5";
-                    case "water", "flow", "up", "down", "collision" -> "5.5 100.65 8.5";
+                    case "water", "flow", "up", "down", "collision", "capped", "capped_down" -> "5.5 100.65 8.5";
                     default -> "5.5 100 8.5";
                 });
-                var pig = (rider.equals("pig") || steer) ? summon(world, "pig", "5.5 100 8.5 {NoAI:1b}") : null;
+                var pig = rider.equals("pig") ? summon(world, "pig", "5.5 100 8.5 {NoAI:1b}") : null;
                 var other = test.equals("collision") ? summon(world, "oak_boat", "7.5 100.65 8.5") : null;
+                if (obstacle) other = summon(world, test, "11.5 100 8.5 {NoAI:1b,NoGravity:1b}");
                 if (pig != null) pig.startRiding(boat, true, false);
+                if (steer || rider.equals("player")) player.startRiding(boat, true, false);
                 if (rider.equals("player")) {
-                    player.startRiding(boat, true, false);
                     player.setLastClientInput(new Input(true, false, false, false, false, false, false));
                     player.connection.handlePaddleBoat(new ServerboundPaddleBoatPacket(true, true));
                 }
                 boat.setDeltaMovement(switch (test) {
-                    case "up", "down", "fall", "splash" -> 0;
+                    case "up", "down", "fall", "splash", "capped", "capped_down" -> 0;
+                    case "minecart", "chicken", "skeleton_horse" -> 1;
                     case "wall", "bystander" -> 1.6;
                     default -> 0.32;
                 }, 0, 0);
@@ -140,17 +150,15 @@ public class BoatProbe {
                     default -> 20;
                 };
                 for (int tick = 1; tick <= ticks; tick++) {
+                    if (steer) boat.setInput(tick >= 8 && tick <= 10, tick >= 15, tick <= 12 || tick == 20, tick >= 18);
                     world.tickNonPassenger(boat);
-                    if (steer) {
-                        boat.setInput(tick >= 8 && tick <= 10, tick >= 15, tick <= 12, tick >= 18);
-                        control.invoke(boat);
-                    }
-                    if (other != null) world.tickNonPassenger(other);
+                    if (other != null && !obstacle) world.tickNonPassenger(other);
                     var v = boat.getDeltaMovement();
                     out.printf("tick %d %s %s %s %s %s %s %s %b %b %b %s%n", tick,
                             boat.getX(), boat.getY(), boat.getZ(), v.x, v.y, v.z, boat.getYRot(),
                             boat.onGround(), boat.isVehicle(), boat.isRemoved(), boat.fallDistance);
-                    if (other != null) out.println("other " + other.getX() + " " + other.getDeltaMovement().x);
+                    if (other != null) out.printf("other %s %s %b%n", other.getX(),
+                        other.getDeltaMovement().x, other.isPassenger());
                     tracker.sendChanges();
                     if (boat.isRemoved()) break;
                 }
@@ -160,6 +168,106 @@ public class BoatProbe {
                 boat.discard();
             }
         }
+    }
+
+    // A dedicated server expects a player to report positions. For the input
+    // runs, keep physics local and supply steering at the movement boundary.
+    static Boat steeringBoat(ServerLevel world, String test) throws Exception {
+        var control = AbstractBoat.class.getDeclaredMethod("controlBoat");
+        control.setAccessible(true);
+        var boat = new Boat(EntityTypes.OAK_BOAT, world, () -> Items.OAK_BOAT) {
+            @Override public boolean isClientAuthoritative() { return false; }
+            @Override public void move(MoverType cause, Vec3 delta) {
+                if (cause == MoverType.SELF) {
+                    try {
+                        control.invoke(this);
+                    } catch (ReflectiveOperationException failure) {
+                        throw new IllegalStateException(failure);
+                    }
+                    delta = getDeltaMovement();
+                }
+                super.move(cause, delta);
+            }
+        };
+        boat.setPos(5.5, test.equals("water") ? 100.65 : 100, 8.5);
+        world.addFreshEntity(boat);
+        return boat;
+    }
+
+    static void dismounts(ServerLevel world, PrintWriter out, ServerPlayer player) {
+        for (String surface : List.of("water", "shore", "land", "bank")) {
+            course(world, surface);
+            double y = surface.equals("land") ? 101 : 100.65;
+            var boat = summon(world, "oak_boat", "6.2 " + y + " 8.5");
+            for (int heading : new int[]{0, 90, 37}) {
+                for (int look : new int[]{0, 90, 180, 270, 45, 200}) {
+                    boat.setYRot(heading);
+                    player.setPos(6.2, y, 8.5);
+                    player.startRiding(boat, true, false);
+                    player.setYRot(look);
+                    player.stopRiding();
+                    out.printf("exit %s %d %d %s %s %s%n", surface, heading, look,
+                        player.getX(), player.getY(), player.getZ());
+                }
+            }
+            boat.discard();
+        }
+    }
+
+    static void interactions(ServerLevel world, PrintWriter out, ServerPlayer player) {
+        course(world, "swamped");
+        for (String type : List.of("oak_boat", "oak_chest_boat")) {
+            for (int ticks : new int[]{0, 1, 5, 59, 61}) {
+                var boat = summon(world, type, "5.5 100 8.5");
+                for (int t = 0; t < ticks; t++) world.tickNonPassenger(boat);
+                player.setPos(5.5, 100, 6.5);
+                player.interactOn(boat, InteractionHand.MAIN_HAND, Vec3.ZERO);
+                out.printf("use %s %d %b %b%n", type, ticks, player.getVehicle() == boat,
+                    player.containerMenu != player.inventoryMenu);
+                player.stopRiding();
+                player.closeContainer();
+                boat.discard();
+            }
+        }
+        course(world, "stone");
+        var cart = summon(world, "minecart", "5.5 100 6.5");
+        var boat = summon(world, "oak_boat", "5.5 100 8.5");
+        player.startRiding(cart, true, false);
+        player.interactOn(boat, InteractionHand.MAIN_HAND, Vec3.ZERO);
+        out.printf("switch %b %b%n", cart.isVehicle(), player.getVehicle() == boat);
+        player.stopRiding();
+        cart.discard();
+        boat.discard();
+
+        player.setPos(2.5, 100, 3.5);
+        for (double rise : new double[]{0.25, 0.5525, 0.555, 0.5625}) {
+            var lower = summon(world, "oak_boat", "5.5 100 8.5");
+            var upper = summon(world, "oak_boat", "6.9 " + (100 + rise) + " 8.5");
+            world.tickNonPassenger(lower);
+            out.printf("push %s %s %s%n", rise, lower.getDeltaMovement().x, upper.getDeltaMovement().x);
+            lower.discard();
+            upper.discard();
+        }
+    }
+
+    static void punches(ServerLevel world, PrintWriter out, ServerPlayer player) {
+        course(world, "stone");
+        player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        var boat = (AbstractBoat) summon(world, "oak_boat", "5.5 100 8.5");
+        // Include a weak second hit, wait for full decay, then hit on cooldown.
+        for (int tick = -10; tick <= 70 && !boat.isRemoved(); tick++) {
+            player.setPos(5.5, 100, 6.5);
+            player.setDeltaMovement(Vec3.ZERO);
+            player.tick();
+            player.doTick();
+            world.tickNonPassenger(boat);
+            if (tick < 0) continue;
+            boolean hit = tick == 0 || tick == 3 || tick >= 20 && tick % 5 == 0;
+            if (hit) player.connection.handleAttack(new ServerboundAttackPacket(boat.getId()));
+            out.printf("fist %d %b %d %d %s %b%n", tick, hit, boat.getHurtTime(),
+                boat.getHurtDir(), boat.getDamage(), boat.isRemoved());
+        }
+        boat.discard();
     }
 
     static void placeAndBreak(ServerLevel world, PrintWriter out, ServerPlayer player) {
@@ -173,6 +281,7 @@ public class BoatProbe {
                 player.setYRot(0);
                 player.setXRot(45);
                 var stack = new ItemStack(item);
+                stack.set(DataComponents.CUSTOM_NAME, Component.literal("Named"));
                 player.setItemInHand(InteractionHand.MAIN_HAND, stack);
                 player.gameMode.useItem(player, world, stack, InteractionHand.MAIN_HAND);
                 var found = world.getEntities((Entity) null, area, e -> e instanceof AbstractBoat);
@@ -192,6 +301,7 @@ public class BoatProbe {
                 for (var drop : drops) {
                     var dropped = ((ItemEntity) drop).getItem();
                     out.printf(" %s %d", BuiltInRegistries.ITEM.getKey(dropped.getItem()).getPath(), dropped.getCount());
+                    out.print(" " + dropped.getOrDefault(DataComponents.CUSTOM_NAME, Component.empty()).getString());
                     drop.discard();
                 }
                 out.println();
@@ -226,20 +336,28 @@ public class BoatProbe {
             var block = y == 99 ? switch (test) {
                 case "ice" -> Blocks.ICE;
                 case "packed_ice" -> Blocks.PACKED_ICE;
-                case "blue_ice" -> Blocks.BLUE_ICE;
-                case "up" -> Blocks.SOUL_SAND;
-                case "down" -> Blocks.MAGMA_BLOCK;
+                case "blue_ice", "minecart", "chicken", "skeleton_horse" -> Blocks.BLUE_ICE;
+                case "up", "capped" -> Blocks.SOUL_SAND;
+                case "down", "capped_down" -> Blocks.MAGMA_BLOCK;
                 default -> Blocks.STONE;
             } : switch (test) {
                 case "wall" -> p.getX() == 8 ? Blocks.STONE : Blocks.AIR;
                 case "swamped", "waterfall" -> Blocks.WATER;
                 case "water", "flow", "splash", "collision" -> y == 100 ? Blocks.WATER : Blocks.AIR;
+                case "capped", "capped_down" -> switch (y) {
+                    case 100 -> p.getX() == 5 && p.getZ() == 8 ? Blocks.BUBBLE_COLUMN : Blocks.WATER;
+                    case 101 -> Blocks.STONE;
+                    default -> Blocks.AIR;
+                };
+                case "shore" -> y == 100 ? (p.getX() >= 7 ? Blocks.STONE : Blocks.WATER) : Blocks.AIR;
+                case "land" -> y == 100 ? Blocks.STONE : Blocks.AIR;
+                case "bank" -> p.getX() == 7 ? Blocks.STONE : y == 100 ? Blocks.WATER : Blocks.AIR;
                 case "up", "down" -> y == 100 ? Blocks.BUBBLE_COLUMN : Blocks.AIR;
                 default -> Blocks.AIR;
             };
             var state = block.defaultBlockState();
             if (block == Blocks.BUBBLE_COLUMN) {
-                state = state.setValue(BubbleColumnBlock.DRAG_DOWN, test.equals("down"));
+                state = state.setValue(BubbleColumnBlock.DRAG_DOWN, test.endsWith("down"));
             } else if (block == Blocks.WATER && test.equals("waterfall")) {
                 state = state.setValue(LiquidBlock.LEVEL, 8);
             } else if (block == Blocks.WATER && test.equals("flow")) {
