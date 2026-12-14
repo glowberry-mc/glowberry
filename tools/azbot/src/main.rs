@@ -77,6 +77,7 @@ mod brew;
 mod buckets;
 mod cauldrons;
 mod combat;
+mod consume;
 mod copper;
 mod creeper;
 mod damage;
@@ -164,6 +165,7 @@ async fn main() -> AppExit {
             "--bees" => state.farm = Some(farm::Mode::Bees),
             "--farm" => state.farm = Some(farm::Mode::Farm),
             "--interact" => state.farm = Some(farm::Mode::Interact),
+            "--consume" => state.consume = true,
             "--growth" => state.farm = Some(farm::Mode::Growth),
             "--trees" => state.farm = Some(farm::Mode::Trees),
             "--spread" => state.farm = Some(farm::Mode::Spread),
@@ -262,6 +264,7 @@ pub struct State {
     cauldron: bool,
     plants: bool,
     farm: Option<farm::Mode>,
+    consume: bool,
     gravity: bool,
     suffocate: bool,
     damage: bool,
@@ -462,6 +465,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.fortress {
         return fortress::handle(bot, event, state.fortress_hits).await;
+    }
+    if state.consume {
+        return consume::handle(bot, event).await;
     }
     if let Some(mode) = state.farm {
         return farm::handle(bot, event, mode).await;

@@ -46,6 +46,15 @@ pub(super) struct Combat {
     pub credit: u8,
     pub spin: Option<(u8, ItemStack)>,
     pub disabled: Option<(ItemId, NonZeroU16)>,
+    // Fits beside the shield cooldown in the existing alignment padding.
+    pub consume_cooldown: Option<(ItemId, NonZeroU16)>,
+}
+
+/// Shield cooldowns tick before player actions, consumables just after use.
+pub(super) fn tick_cooldown(slot: &mut Option<(ItemId, NonZeroU16)>) -> Option<play::Cooldown> {
+    let (item, remaining) = (*slot)?;
+    *slot = NonZeroU16::new(remaining.get() - 1).map(|ticks| (item, ticks));
+    slot.is_none().then_some(play::Cooldown { item, ticks: 0 })
 }
 
 const SPIN_TICKS: u8 = 20;
@@ -225,11 +234,8 @@ impl Game {
         let player = &mut self.players[index];
         let state = &mut player.combat;
         state.credit = state.credit.saturating_sub(1);
-        if let Some((item, remaining)) = state.disabled {
-            state.disabled = NonZeroU16::new(remaining.get() - 1).map(|ticks| (item, ticks));
-            if state.disabled.is_none() {
-                player.send(&play::Cooldown { item, ticks: 0 });
-            }
+        if let Some(packet) = tick_cooldown(&mut state.disabled) {
+            player.send(&packet);
         }
     }
 

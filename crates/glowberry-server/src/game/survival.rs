@@ -1013,7 +1013,14 @@ impl Game {
         let horizontal = (delta[0] * delta[0] + delta[2] * delta[2]).sqrt();
         let centimetres = |d: f64| (d * 100.0).round() as i32;
         if in_water {
-            let distance = (horizontal * horizontal + delta[1] * delta[1]).sqrt();
+            // Wading counts horizontal travel. A swimmer also pays for diving.
+            let distance = if player.motion.swimming()
+                || crate::entity::physics::in_water(&self.world, player.actor().eye_position())
+            {
+                (horizontal * horizontal + delta[1] * delta[1]).sqrt()
+            } else {
+                horizontal
+            };
             let cm = centimetres(distance);
             if cm > 0 {
                 player.add_exhaustion(0.01 * cm as f32 * 0.01);

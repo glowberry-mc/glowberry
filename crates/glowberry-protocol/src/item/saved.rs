@@ -276,6 +276,37 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
                 V::Bool(data.byte("tracked").unwrap_or(1) != 0),
             ])))
         }
+        "ominous_bottle_amplifier" => {
+            let level = tag.as_int()?;
+            if !(0..=4).contains(&level) {
+                return None;
+            }
+            Component::Other(ComponentValue::VarInt(level))
+        }
+        "use_remainder" => Component::Other(template(tag)?),
+        "use_cooldown" => {
+            use ComponentValue as V;
+            let cooldown = tag.as_compound()?;
+            Component::Other(V::Record(
+                [
+                    V::Float(cooldown.float("seconds")?.to_bits()),
+                    optional(cooldown, "cooldown_group", string)?,
+                ]
+                .into(),
+            ))
+        }
+        "food" => {
+            use ComponentValue as V;
+            let food = tag.as_compound()?;
+            Component::Other(V::Record(
+                [
+                    V::VarInt(food.int("nutrition")?),
+                    V::Float(food.float("saturation")?.to_bits()),
+                    V::Bool(food.bool("can_always_eat").unwrap_or(false)),
+                ]
+                .into(),
+            ))
+        }
         "map_id" => Component::Other(ComponentValue::VarInt(tag.as_int()?)),
         "trim" => {
             let trim = tag.as_compound()?;
