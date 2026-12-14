@@ -327,7 +327,7 @@ impl Game {
         } else if let Some((pos, face, _)) = block {
             fireball.pos = stop;
             if let Some(kind) = thrown {
-                self.hit_target_block(pos, stop, 8);
+                self.hit_target_block(pos, stop, 8, false);
                 self.break_throwable(slot, kind, Impact::Block(pos, face), before);
             } else if slot.pool() == LARGE_FIREBALLS {
                 let cause = self.fireball_shooter(owner).map(|(id, _)| id);

@@ -1020,3 +1020,235 @@ case brew_last_tick 160 402 -1 1 1200 0 1215 8
 0 items 1203 0 4 3 nether_wart 1
 0 items 1203 0 4 4 blaze_powder 1
 401 items 1203 0 4 3 sugar 1
+
+case interact_cake 120 38 -1 2 1808 0 1823 15
+0 1808 -1 0 1823 -1 15 stone
+0 1812 0 4 cake
+0 1813 0 4 comparator[facing=west]
+0 place 1814 0 4 redstone_wire
+0 1812 0 5 observer[facing=north]
+3 touch 1812 0 4 air:full
+4 touch 1812 0 4 red_candle
+6 touch 1812 0 4 flint_and_steel
+7 touch 1812 0 4 air
+9 touch 1812 0 4 fire_charge
+10 touch 1812 0 4 air:low
+13 touch 1812 0 4 stick
+16 touch 1812 0 4 air:sneak
+19 touch 1812 0 4 stick:sneak
+20 touch 1812 0 4 air
+24 touch 1812 0 4 air
+27 touch 1812 0 4 air
+30 touch 1812 0 4 air
+33 1812 0 4 cake
+34 touch 1812 0 4 candle:full
+35 touch 1812 0 4 air:full
+
+case interact_plants 135 20 -1 3 1808 0 1823 15
+0 1808 -1 0 1823 -1 15 stone
+0 1812 0 4 flower_pot
+0 1813 0 4 pumpkin
+0 1810 0 4 pumpkin
+0 1814 0 4 pumpkin
+0 1815 0 4 twisting_vines
+0 1816 0 4 kelp
+0 1817 1 4 stone
+0 1817 0 4 weeping_vines
+0 1818 1 4 stone
+0 1818 0 4 cave_vines[berries=true]
+0 1819 0 4 rooted_dirt
+0 1820 0 4 coarse_dirt
+0 1821 1 4 1822 1 4 stone
+0 1821 0 4 pale_hanging_moss
+0 1822 0 4 vine[up=true]
+1 touch 1812 0 4 air
+2 touch 1812 0 4 dandelion
+3 touch 1812 0 4 poppy
+4 touch 1812 0 4 air
+5 touch 1812 0 4 cactus
+6 touch 1812 0 4 stick
+7 touch 1813 0 4 shears:east
+8 touch 1810 0 4 shears
+8 touch 1814 0 4 shears:sneak
+9 touch 1815 0 4 shears:sneak
+10 touch 1815 0 4 shears
+11 touch 1816 0 4 shears
+12 touch 1817 0 4 shears
+13 touch 1818 0 4 shears
+14 touch 1818 0 4 shears
+15 touch 1819 0 4 iron_hoe:down
+16 touch 1820 0 4 iron_hoe
+17 touch 1821 0 4 shears
+18 touch 1822 0 4 shears
+
+case interact_cook 150 630 -1 2 1808 0 1823 15
+0 1808 -1 0 1823 -1 15 stone
+0 1812 0 4 campfire
+0 1813 0 4 observer[facing=west]
+1 touch 1812 0 4 beef
+2 touch 1812 0 4 cod:sneak
+3 touch 1812 0 4 air
+4 touch 1812 0 4 potato
+5 touch 1812 0 4 charcoal
+6 touch 1812 0 4 chicken
+7 touch 1812 0 4 porkchop
+8 touch 1812 0 4 cod
+11 touch 1812 0 4 iron_shovel:down
+12 touch 1812 0 4 iron_shovel
+14 reload 1812 0 4
+15 touch 1812 0 4 iron_shovel
+16 touch 1812 0 4 flint_and_steel
+18 1812 -1 4 hay_block
+20 reload 1812 0 4
+616 kill
+616 touch 1812 0 4 rabbit
+618 touch 1812 0 4 water
+623 1812 0 4 air
+
+case interact_cook_soul 165 612 -1 2 1808 0 1823 15
+0 1808 -1 0 1823 -1 15 stone
+0 1812 0 4 soul_campfire[lit=false]
+1 touch 1812 0 4 beef
+3 touch 1812 0 4 fire_charge
+4 touch 1812 0 4 salmon
+6 touch 1812 0 4 iron_shovel
+9 touch 1812 0 4 fire_charge
+10 touch 1812 0 4 kelp
+11 touch 1812 0 4 cod
+
+case interact_lights 180 21 -1 3 1808 0 1823 15
+0 1808 -1 0 1823 -1 15 stone
+0 1812 0 4 redstone_ore
+0 1813 0 4 deepslate_redstone_ore
+0 1814 0 4 candle[candles=4]
+0 1815 0 4 candle[waterlogged=true]
+0 1816 0 4 red_candle_cake
+1 touch 1812 0 4 air
+2 touch 1812 0 4 random
+3 touch 1812 0 4 step
+4 touch 1812 0 4 random
+5 touch 1812 0 4 sneak
+6 touch 1813 0 4 attack
+7 touch 1813 0 4 random
+8 touch 1813 0 4 stick:sneak
+9 touch 1813 0 4 stick
+9 touch 1812 0 4 stone
+10 touch 1814 0 4 flint_and_steel
+11 touch 1814 0 4 stick
+12 touch 1814 0 4 air
+13 touch 1814 0 4 air
+14 touch 1814 0 4 fire_charge
+15 touch 1815 0 4 flint_and_steel
+16 touch 1816 0 4 air
+17 1816 0 4 candle_cake[lit=true]
+17 touch 1814 0 4 water
+18 touch 1816 0 4 stick
+
+case interact_sponge 195 6 -1 1 1808 0 1823 15
+0 1808 -1 0 1823 1 15 stone
+0 1809 0 1 1822 0 14 water
+1 1815 0 7 sponge
+
+case interact_cover 215 8 -1 2 1808 0 1823 15
+0 1808 -1 0 1823 -1 15 stone
+0 1810 0 4 1814 0 4 dirt
+0 1815 0 4 1818 0 4 dirt_path
+0 1819 0 4 1822 0 4 farmland
+1 touch 1810 0 4 iron_shovel
+1 touch 1811 0 4 iron_shovel:down
+1 touch 1812 0 4 iron_hoe
+2 1813 1 4 stone
+2 touch 1813 0 4 iron_shovel
+2 touch 1813 0 4 iron_hoe
+3 1815 1 4 1822 1 4 stone
+3 1816 1 4 air
+3 1820 1 4 air
+3 1817 1 4 oak_fence_gate
+3 1821 1 4 oak_fence_gate
+
+case interact_egg 235 2 -8 8 1800 -8 1830 22
+0 1800 -1 -8 1830 -1 22 stone
+0 1815 0 7 dragon_egg
+1 touch 1815 0 7 air
+2 1815 0 7 dragon_egg
+2 touch 1815 0 7 attack
+
+case interact_failures 260 19 -1 2 1808 0 1823 15
+0 1808 -1 0 1823 -1 15 stone
+0 1811 0 4 cake
+0 1812 0 4 candle_cake
+0 1813 0 4 candle_cake[lit=true]
+0 1814 0 4 candle_cake[lit=true]
+0 1815 0 4 redstone_ore
+0 1816 0 4 flower_pot
+0 1817 0 4 flower_pot
+0 1818 0 4 red_candle_cake[lit=true]
+0 1819 0 4 soul_campfire
+0 1820 0 4 candle[lit=true]
+0 1821 0 4 campfire
+1 touch 1811 0 4 air
+2 touch 1811 0 4 candle
+3 touch 1812 0 4 air:low
+4 touch 1813 0 4 air:full
+5 touch 1814 0 4 flint_and_steel
+6 touch 1815 0 4 iron_shovel
+7 touch 1816 0 4 stick
+8 touch 1817 0 4 azalea
+9 touch 1817 0 4 air
+10 touch 1818 0 4 air:low:full
+11 touch 1819 0 4 water
+12 touch 1820 0 4 water
+13 touch 1821 0 4 rabbit
+14 1821 0 4 air
+15 kill
+15 touch 1819 0 4 flint_and_steel
+16 touch 1819 0 4 mutton
+
+case interact_splash 285 4 -1 2 1808 0 1823 15
+0 1808 -1 0 1823 -1 15 stone
+0 1811 0 4 1813 0 4 stone
+0 1812 0 3 1812 0 5 stone
+0 1811 1 4 campfire
+0 1813 1 4 soul_campfire
+0 1812 1 3 candle[lit=true]
+0 1812 1 5 blue_candle_cake[lit=true]
+1 touch 1812 0 4 splash
+
+case interact_no_landing 300 2 -8 8 1800 -8 1830 22
+0 1815 0 7 dragon_egg
+1 touch 1815 0 7 air
+2 touch 1815 0 7 attack
+2 1815 0 7 air
+
+case interact_dripleaf 88 125 -1 2 1808 0 1823 15
+0 1808 -1 0 1823 -1 15 clay
+0 1810 0 4 big_dripleaf
+0 1812 0 4 big_dripleaf
+0 1814 0 4 big_dripleaf
+0 1816 0 4 big_dripleaf
+0 1818 0 4 big_dripleaf
+0 1819 0 4 redstone_block
+1 touch 1810 0 4 stand
+1 touch 1812 0 4 stand:sneak
+1 touch 1814 0 4 arrow
+1 touch 1816 0 4 stand
+1 touch 1818 0 4 stand
+2 touch 1818 0 4 arrow
+16 1817 0 4 redstone_block
+
+case interact_arrows 315 3 -1 2 1808 0 1823 15
+0 1808 -1 0 1823 -1 15 stone
+0 1810 0 4 campfire[lit=false]
+0 1811 0 4 soul_campfire[lit=false]
+0 1812 0 4 campfire[lit=false,waterlogged=true]
+0 1813 0 4 candle
+0 1814 0 4 blue_candle_cake
+0 1815 0 4 candle[waterlogged=true]
+1 touch 1810 0 4 arrow
+1 touch 1813 0 4 arrow
+2 touch 1810 0 4 flame
+2 touch 1811 0 4 flame
+2 touch 1812 0 4 flame
+2 touch 1813 0 4 flame
+2 touch 1814 0 4 flame
+2 touch 1815 0 4 flame

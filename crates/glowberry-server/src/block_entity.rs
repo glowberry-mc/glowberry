@@ -22,6 +22,7 @@ use tracing::warn;
 use crate::world::chunk::{ChunkPos, HEIGHT, MIN_Y};
 
 pub mod brewing;
+pub mod campfire;
 pub mod furnace;
 pub mod writing;
 pub use writing::{Lectern, Sign};
@@ -497,6 +498,7 @@ impl MovingBlock {
 pub enum BlockEntityData {
     Storage(StorageBlockEntity),
     Furnace(Box<Furnace>),
+    Campfire(Box<campfire::Campfire>),
     /// A comparator's output level, which vanilla keeps beside the block.
     Comparator(u8),
     Moving(MovingBlock),
@@ -512,6 +514,7 @@ impl BlockEntityData {
         matches!(
             self,
             Self::Furnace(_)
+                | Self::Campfire(_)
                 | Self::Storage(StorageBlockEntity {
                     kind: StorageKind::Hopper | StorageKind::BrewingStand,
                     ..
@@ -527,6 +530,8 @@ impl BlockEntityData {
             Self::Furnace(Box::new(Furnace::from_nbt(kind, *nbt)))
         } else if matches!(id, "minecraft:sign" | "minecraft:hanging_sign") {
             Self::Sign(Box::new(Sign::load(*nbt)))
+        } else if id == campfire::ID {
+            Self::Campfire(Box::new(campfire::Campfire::load(*nbt)))
         } else if id == "minecraft:lectern" {
             Self::Lectern(Box::new(Lectern::load(*nbt)))
         } else if id == COMPARATOR_ID {
@@ -729,6 +734,7 @@ impl BlockEntityData {
                 }
                 nbt
             }
+            Self::Campfire(fire) => fire.save(base(campfire::ID)),
             Self::Furnace(furnace) => {
                 let mut nbt = base(furnace.kind.id());
                 furnace.write_nbt(&mut nbt);
@@ -772,6 +778,9 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
     for be in block_entities {
         let type_id = match &be.data {
             BlockEntityData::Storage(s) => s.kind.network_type_id(),
+            BlockEntityData::Campfire(_) => StaticRegistry::get("minecraft:block_entity_type")
+                .and_then(|r| r.id_of(campfire::ID))
+                .map(|id| id as i32),
             BlockEntityData::Furnace(furnace) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of(furnace.kind.id()))
                 .map(|id| id as i32),
@@ -828,6 +837,8 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
             Tag::compound(update).write_network(out);
         } else if let BlockEntityData::Sign(sign) = &be.data {
             sign.update().write_network(out);
+        } else if let BlockEntityData::Campfire(fire) = &be.data {
+            fire.update().write_network(out);
         } else if let BlockEntityData::Moving(moving) = &be.data {
             // A client that gets the chunk mid-move carries on from here.
             let mut update = Compound::new();

@@ -54,7 +54,12 @@ fn custom(item: &str, scale: Option<f32>) -> ItemStack {
     ItemStack::from_nbt(&Compound::new().with("id", item).with("components", patch)).unwrap()
 }
 
-fn launch(game: &mut Game, ty: &ProjectileType, position: [f64; 3], ammunition: ItemStack) -> Slot {
+pub(in crate::game) fn launch(
+    game: &mut Game,
+    ty: &ProjectileType,
+    position: [f64; 3],
+    ammunition: ItemStack,
+) -> Slot {
     let player = &game.players[0];
     game.launch_projectile(
         ty,

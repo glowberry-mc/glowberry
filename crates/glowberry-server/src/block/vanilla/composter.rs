@@ -21,7 +21,8 @@ const FULL: u8 = 7;
 const READY: u8 = 8;
 
 pub(super) static COMPOSTER: Behaviour = Behaviour {
-    interact_item: |level, pos, state, actor, hand, item| {
+    interact_item: |level, hit, state, actor, hand, item| {
+        let pos = hit.pos;
         let n = state.get(LEVEL).unwrap();
         if n == READY || item.is_empty() {
             return false;

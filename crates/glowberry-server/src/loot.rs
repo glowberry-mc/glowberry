@@ -1,4 +1,4 @@
-//! Evaluates the block, chest and fishing loot tables `glowberry-data` compiles in.
+//! Evaluates the block, interaction, chest and fishing loot tables `glowberry-data` compiles in.
 //!
 //! Covered: item, alternatives and dynamic entries (dynamic drops nothing
 //! until block entities exist); conditions `survives_explosion`, `any_of`,
@@ -127,6 +127,20 @@ pub fn for_block_drop(context: &Breaking<'_>, rng: &mut Rng, mut drop: impl FnMu
             split(stack, &mut drop)
         });
     }
+}
+
+pub fn interaction_drops(
+    table: &str,
+    context: &Breaking<'_>,
+    rng: &mut Rng,
+) -> SmallVec<[ItemStack; 2]> {
+    let mut drops = SmallVec::new();
+    if let Some(table) = named_table(table) {
+        roll_table(table, &Context::block(context), rng, &mut |stack| {
+            split(stack, &mut |item| drops.push(item))
+        });
+    }
+    drops
 }
 
 /// Fills the free slots using the loot seed and vanilla's stack splitting and slot order.

@@ -7,7 +7,7 @@ use glowberry_data::{
 };
 use glowberry_protocol::{
     item::{Component, ComponentType, ComponentValue, ItemStack},
-    packets::block::{BlockPos, Hand},
+    packets::block::{BlockHit, BlockPos, Hand},
 };
 
 use super::dripstone;
@@ -247,7 +247,7 @@ pub(super) fn register_exchanges(rules: &mut Rules) {
 
 fn interact_item(
     level: &mut BlockWorld<'_>,
-    pos: BlockPos,
+    BlockHit { pos, .. }: BlockHit,
     state: BlockState,
     actor: &Actor<'_>,
     hand: Hand,

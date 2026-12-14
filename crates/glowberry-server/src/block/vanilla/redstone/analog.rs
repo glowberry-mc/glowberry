@@ -21,7 +21,6 @@ pub fn read(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> u8 {
     let flag = |name: &str| state.get_str(name) == Some("true");
     let name = state.block().name().trim_start_matches("minecraft:");
     match name {
-        "cake" => (7 - number("bites").min(7)) * 2,
         "composter" => number("level"),
         "water_cauldron" | "powder_snow_cauldron" => number("level"),
         "lava_cauldron" => 3,

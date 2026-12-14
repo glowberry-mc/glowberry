@@ -100,6 +100,17 @@ public final class FluidProbe {
                             }
                         }
                     }
+                    if (layout.name().startsWith("sponge_")) {
+                        var pending = (LevelChunkTicks<?>) world.getChunk(0, 0).getFluidTicks();
+                        for (var entry : pending.getAll().sorted(Comparator.comparingLong(ScheduledTick::subTickOrder)).toList()) {
+                            var pos = entry.pos();
+                            int y = pos.getY() - layout.y();
+                            if (layout.bottom() <= y && y <= layout.top()) {
+                                trace.write(" t=" + pos.getX() + "," + y + "," + pos.getZ() + ":" +
+                                    (entry.triggerTick() - world.getGameTime()));
+                            }
+                        }
+                    }
                     trace.newLine();
                     if (layout.name().equals(inspect)) dumpTicks(world, layout, tick);
                 }

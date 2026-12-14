@@ -42,6 +42,10 @@ pub(super) static PRESSURE_PLATE: Behaviour = Behaviour {
 };
 
 static CAKE: Behaviour = Behaviour {
+    interact_item: super::interactions::cake,
+    comparator_output: |_, _, state| {
+        (7 - state.get(glowberry_data::property::BITES).unwrap_or(0)) * 2
+    },
     supported: |level, pos, _| {
         level
             .block(relative(pos, Direction::Down))

@@ -353,6 +353,7 @@ fn placement_matches_vanilla() {
             main_hand: &item,
             off_hand: &empty,
             creative: true,
+            hungry: false,
             may_build: true,
         };
         let result = use_item_on(
@@ -435,6 +436,7 @@ impl Player {
             main_hand: item,
             off_hand: empty,
             creative: true,
+            hungry: false,
             may_build: true,
         }
     }

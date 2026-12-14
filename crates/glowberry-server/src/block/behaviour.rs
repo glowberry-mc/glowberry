@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use glowberry_data::{Aabb, BlockId, BlockState, ItemId, property::Direction};
 use glowberry_protocol::{
     item::ItemStack,
-    packets::block::{BlockPos, Hand},
+    packets::block::{BlockHit, BlockPos, Hand},
 };
 
 use super::{
@@ -106,7 +106,7 @@ pub enum Precipitation {
 pub type Interact = fn(&mut BlockWorld<'_>, BlockPos, BlockState, &Actor<'_>) -> bool;
 
 pub type InteractItem =
-    fn(&mut BlockWorld<'_>, BlockPos, BlockState, &Actor<'_>, Hand, &ItemStack) -> bool;
+    fn(&mut BlockWorld<'_>, BlockHit, BlockState, &Actor<'_>, Hand, &ItemStack) -> bool;
 
 /// A neighbour of `pos` changed.
 #[derive(Clone, Copy, Debug)]

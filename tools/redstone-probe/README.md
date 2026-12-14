@@ -27,6 +27,46 @@ trace recorded from it, to run a few cases, and `GLOWBERRY_REDSTONE_ACTUAL` to a
 scratch file to keep Glowberry's trace for a diff. Keep traces and test worlds outside the
 repository.
 
+## Block interactions
+
+The `interact_` layouts use a survival player. Each `touch x y z item`
+starts with a fresh stack, ten food points and no saturation. Use `air`
+for an empty hand. Suffixes select the hit face (`:down` or `:east`),
+a low click (`:low`), full hunger (`:full`) or secondary use (`:sneak`).
+Other actions are `step`, `sneak` (a crouching step), `stand` on a dripleaf, `attack`, `random`,
+`water`, `splash`, `arrow` and `flame` (a burning arrow).
+
+The replay checks ordered writes, sounds and events together, including
+observer pulses and comparator changes. A `u` row gives the click result,
+food, saturation, held item and tool damage. Each `c` row records the four
+cooking timers, recipe times and occupied slots, including across reloads.
+The probe also checks the items sent to the client. Loose items retain
+their counts but random offsets can change their order. The farm probe's
+growth run compares the distribution of berry yields.
+
+To replay the interaction layouts alone, run the following.
+
+```sh
+work="$(mktemp -d)"
+awk '/^case / {keep=$2 ~ /^interact_/} keep' tools/redstone-probe/layouts.txt > "$work/layouts.txt"
+tools/redstone-probe/run.sh "$work" "$work/layouts.txt"
+GLOWBERRY_REDSTONE_LAYOUTS="$work/layouts.txt" GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
+  cargo test -p glowberry-server matches_vanilla_redstone_traces
+```
+
+For the farm probe’s harvest distributions and dripleaf timings, keep the
+end marker from each complete recording when selecting its rows.
+
+```sh
+work="$(mktemp -d)"
+tools/farm-probe/run.sh "$work/fruit" growth
+tools/farm-probe/run.sh "$work/leaves" spread
+grep -E '^pick |^end$' "$work/fruit/growth.txt" > "$work/picks.txt"
+grep -E '^tilt |^end$' "$work/leaves/spread.txt" > "$work/tilts.txt"
+GLOWBERRY_GROWTH_TRACE="$work/picks.txt" GLOWBERRY_SPREAD_TRACE="$work/tilts.txt" \
+  cargo test -p glowberry-server --lib -- matches_vanilla_growth_trace matches_vanilla_spread_trace
+```
+
 ## Lecterns
 
 `book x y z pages` inserts a book and quill with the given number of pages.

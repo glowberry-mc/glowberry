@@ -186,7 +186,7 @@ impl SettledWires {
 }
 
 impl Changes {
-    fn record(&mut self, pos: BlockPos, send: bool) {
+    pub(crate) fn record(&mut self, pos: BlockPos, send: bool) {
         let changed = self.chunks.entry(ChunkPos::of_block(pos)).or_default();
         if send {
             let relative = ((pos.x & 15) << 8 | (pos.z & 15) << 4 | (pos.y & 15)) as u16;
@@ -200,6 +200,7 @@ impl Changes {
 pub enum HeldItemChange {
     /// Edit the held stack in place in all game modes.
     Replace(ItemStack),
+    Give(ItemStack),
     /// Consume one held item and give back the result. Creative keeps its held stack.
     Exchange {
         result: ItemStack,
@@ -216,7 +217,10 @@ pub enum Effect {
         event: LevelEvent,
     },
     /// A sound for everyone in earshot except `except`.
-    Sound { except: Option<i32>, sound: Sound },
+    Sound {
+        except: Option<i32>,
+        sound: Sound,
+    },
     /// The block at `pos` wants its scheduled tick in `delay` ticks.
     ScheduleTick {
         pos: BlockPos,
@@ -231,13 +235,27 @@ pub enum Effect {
     },
     /// A block broke on its own, as a torch does when its wall goes, and
     /// drops its loot with no tool.
-    Drops { pos: BlockPos, state: BlockState },
+    Drops {
+        pos: BlockPos,
+        state: BlockState,
+    },
     /// An interaction produced a loose item without breaking the block.
-    DropItem { pos: BlockPos, stack: ItemStack },
+    DropItem {
+        pos: BlockPos,
+        stack: ItemStack,
+    },
     /// A rising surface pushes entities out of the space it filled.
-    LiftEntities { area: Aabb },
+    LiftEntities {
+        area: Aabb,
+    },
+    EatCake {
+        entity_id: i32,
+    },
     /// A player right-clicked a block that opens a container screen.
-    OpenMenu { entity_id: i32, pos: BlockPos },
+    OpenMenu {
+        entity_id: i32,
+        pos: BlockPos,
+    },
     PutBook {
         entity_id: i32,
         pos: BlockPos,
@@ -249,7 +267,10 @@ pub enum Effect {
         hand: Hand,
     },
     /// A player used a bed or charged anchor. The game owns their spawn point.
-    UseRespawnBlock { entity_id: i32, pos: BlockPos },
+    UseRespawnBlock {
+        entity_id: i32,
+        pos: BlockPos,
+    },
     ChangeHeldItem {
         entity_id: i32,
         hand: Hand,
@@ -262,7 +283,10 @@ pub enum Effect {
         block_entity: Option<Box<Compound>>,
     },
     /// The TNT block that stood at `pos` was set off and becomes an entity.
-    PrimeTnt { pos: BlockPos, angle: f64 },
+    PrimeTnt {
+        pos: BlockPos,
+        angle: f64,
+    },
     /// A dispenser or dropper at `pos` let an item out of its `facing` side.
     Dispense {
         pos: BlockPos,
@@ -302,6 +326,15 @@ pub trait Blocks {
     }
     /// Sets a block and returns the old one, or `None` where blocks can't be set.
     fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState>;
+    /// Live replacements may also release items held by the old block.
+    fn replace_block(
+        &mut self,
+        pos: BlockPos,
+        state: BlockState,
+        _effects: &mut Vec<Effect>,
+    ) -> Option<BlockState> {
+        self.set_block(pos, state)
+    }
     /// The live world behind this, for scheduled ticks, block events and
     /// block entities. A scratch area has none.
     fn world(&self) -> Option<&World> {
@@ -363,12 +396,28 @@ impl Blocks for World {
     }
 
     fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState> {
-        let old = World::set_block(self, pos, state)?;
+        self.replace_block(pos, state, &mut Vec::new())
+    }
+
+    fn replace_block(
+        &mut self,
+        pos: BlockPos,
+        state: BlockState,
+        effects: &mut Vec<Effect>,
+    ) -> Option<BlockState> {
+        let old = self.set_block_with_drops(pos, state, |stack| {
+            effects.push(Effect::DropItem { pos, stack })
+        })?;
         if old.block() != state.block()
             && state.block().data().block_entity_type().is_some()
             && let Some(kind) = FurnaceKind::from_id(state.block().name())
         {
             self.set_block_entity(pos, BlockEntityData::Furnace(Box::new(Furnace::new(kind))));
+        }
+        if old.block() != state.block()
+            && glowberry_data::tags::block::CAMPFIRES.contains(state.block().0)
+        {
+            self.set_block_entity(pos, BlockEntityData::Campfire(Box::default()));
         }
         if old.block() != state.block() && state.block() == block::BREWING_STAND.block() {
             use crate::block_entity::{StorageBlockEntity, StorageKind};
@@ -539,7 +588,11 @@ impl<'a> BlockWorld<'a> {
         flags: u32,
         budget: u32,
     ) -> bool {
-        let Some(old) = self.world.set_block(pos, state).filter(|&old| old != state) else {
+        let Some(old) = self
+            .world
+            .replace_block(pos, state, &mut self.effects)
+            .filter(|&old| old != state)
+        else {
             return false;
         };
         if redstone::only_wire_level_differs(old, state) {
@@ -902,6 +955,18 @@ impl<'a> BlockWorld<'a> {
         base.with(LEVEL, level).unwrap_or(base)
     }
 
+    /// Remember where the request occurred among the writes. The game
+    /// delivers the queued sounds and level events after block updates.
+    fn emit(&mut self, effect: Effect) {
+        #[cfg(test)]
+        if let Some(world) = self.world.world_mut()
+            && let Some(trace) = &mut world.trace
+        {
+            trace.push(crate::world::Traced::Queued(self.effects.len()));
+        }
+        self.effects.push(effect);
+    }
+
     /// A block sound at the centre of `pos`, for everyone but `except`, who
     /// plays it themselves.
     pub fn play_sound(
@@ -916,7 +981,7 @@ impl<'a> BlockWorld<'a> {
             return;
         };
         let position = [pos.x, pos.y, pos.z].map(|c| f64::from(c) + 0.5);
-        self.effects.push(Effect::Sound {
+        self.emit(Effect::Sound {
             except,
             sound: Sound {
                 sound,
@@ -940,7 +1005,7 @@ impl<'a> BlockWorld<'a> {
         pitch: f32,
     ) {
         let position = [pos.x, pos.y, pos.z].map(|c| f64::from(c) + 0.5);
-        self.effects.push(Effect::Sound {
+        self.emit(Effect::Sound {
             except: None,
             sound: Sound {
                 sound,
@@ -982,13 +1047,17 @@ impl<'a> BlockWorld<'a> {
             .push(Effect::ScheduleFluid { pos, fluid, delay });
     }
 
+    pub fn sync_block_entity(&mut self, pos: BlockPos) {
+        self.changes.record(pos, true);
+    }
+
     pub fn open_menu(&mut self, entity_id: i32, pos: BlockPos) {
         self.effects.push(Effect::OpenMenu { entity_id, pos });
     }
 
     /// A `level_event` for players within 64 blocks.
     pub fn level_event(&mut self, except: Option<i32>, event: i32, pos: BlockPos, data: i32) {
-        self.effects.push(Effect::Event {
+        self.emit(Effect::Event {
             except,
             event: LevelEvent {
                 event,

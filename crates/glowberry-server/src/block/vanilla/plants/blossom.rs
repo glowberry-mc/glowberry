@@ -20,7 +20,7 @@ pub(super) static FLOWER: Behaviour = Behaviour {
 
 pub(super) static POTTED: Behaviour = Behaviour {
     random_tick: tick,
-    ..Behaviour::DEFAULT
+    ..super::super::interactions::POT
 };
 
 fn clock(level: &BlockWorld<'_>) -> Option<i64> {

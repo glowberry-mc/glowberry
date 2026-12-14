@@ -23,6 +23,7 @@ pub struct Actor<'a> {
     pub off_hand: &'a ItemStack,
     /// Creative players reach further and break blocks outright.
     pub creative: bool,
+    pub hungry: bool,
     /// Survival and creative players may place blocks and retune repeaters;
     /// adventure and spectator players may not.
     pub may_build: bool,
@@ -95,7 +96,7 @@ pub fn use_item_on(
     let holding = !actor.main_hand.is_empty() || !actor.off_hand.is_empty();
     if !(actor.sneaking && holding) {
         let state = level.block(hit.pos);
-        if (level.rules.behaviour(state).interact_item)(level, hit.pos, state, actor, hand, item)
+        if (level.rules.behaviour(state).interact_item)(level, hit, state, actor, hand, item)
             || (level.rules.interact(state))(level, hit.pos, state, actor)
         {
             return UseResult::Done;
@@ -188,7 +189,22 @@ fn place(
             _ => UseResult::Refused,
         };
     };
-    place_chosen(level, item, placement, pos, state)
+    let result = place_chosen(level, item, placement, pos, state);
+    // Powder snow plays its bucket sound during the inventory exchange.
+    let group = state.block().data().sound_group();
+    if matches!(result, UseResult::Placed(_))
+        && item.item().name() != "minecraft:powder_snow_bucket"
+        && let Some(sound) = group.place_sound
+    {
+        level.play_sound(
+            Some(actor.entity_id),
+            pos,
+            sound.name(),
+            (group.volume + 1.0) * 0.5,
+            group.pitch * 0.8,
+        );
+    }
+    result
 }
 
 #[cfg(feature = "block-updates")]

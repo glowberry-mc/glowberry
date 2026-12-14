@@ -213,21 +213,25 @@ impl Game {
         self.send_sign(pos);
     }
 
-    pub(super) fn sign_packet(&self, pos: BlockPos) -> Option<Bytes> {
-        let sign = self.world.block_entity(pos)?.sign()?;
+    pub(super) fn block_entity_packet(&self, pos: BlockPos) -> Option<Bytes> {
+        let (id, tag) = match &self.world.block_entity(pos)?.data {
+            BlockEntityData::Sign(sign) => (sign.id(), sign.update()),
+            BlockEntityData::Campfire(fire) => (crate::block_entity::campfire::ID, fire.update()),
+            _ => return None,
+        };
         let kind = StaticRegistry::get("minecraft:block_entity_type")
             .unwrap()
-            .id_of(sign.id())
+            .id_of(id)
             .unwrap();
         Some(encode(&play::BlockEntityUpdate {
             pos,
             kind: kind as i32,
-            tag: &sign.update(),
+            tag: &tag,
         }))
     }
 
     pub(super) fn send_sign(&self, pos: BlockPos) {
-        let Some(body) = self.sign_packet(pos) else {
+        let Some(body) = self.block_entity_packet(pos) else {
             return;
         };
         let chunk = ChunkPos::of_block(pos);

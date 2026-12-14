@@ -150,3 +150,23 @@ case natural_waterlogging 286 30 -1 2 true
 12 7 -1 8 air
 12 9 -1 8 air
 12 11 -1 8 air
+
+case sponge_limit 146 15 -1 1 true
+0 0 -1 0 15 1 15 stone
+0 1 0 1 14 0 14 water
+1 7 0 7 sponge
+8 7 0 7 sponge
+
+case sponge_plants 166 18 -1 2 true
+0 0 -1 0 15 2 15 stone
+0 1 0 7 14 0 7 water
+0 6 0 7 seagrass
+0 7 0 7 tall_seagrass[half=lower]
+0 7 1 7 tall_seagrass[half=upper]
+0 9 0 7 water[level=3]
+0 10 0 7 stone_slab[waterlogged=true]
+0 8 0 8 campfire[waterlogged=true,lit=false]
+0 8 0 6 sea_pickle[waterlogged=true]
+1 8 0 7 sponge
+3 3 0 6 sponge
+6 3 0 7 water

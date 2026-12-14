@@ -32,6 +32,7 @@ pub(super) fn builder(pos: BlockPos, hand: &ItemStack) -> crate::block::Actor<'_
         main_hand: hand,
         off_hand: &EMPTY,
         creative: true,
+        hungry: false,
         may_build: true,
     }
 }
@@ -143,11 +144,20 @@ impl super::Game {
         self.apply_effects(effects);
     }
 
-    /// Projectiles pulse the target for a duration matching their type.
-    pub(super) fn hit_target_block(&mut self, pos: BlockPos, point: [f64; 3], duration: u32) {
+    /// Projectiles tilt dripleaves and pulse targets. Burning arrows can also ignite a dry block.
+    pub(super) fn hit_target_block(
+        &mut self,
+        pos: BlockPos,
+        point: [f64; 3],
+        duration: u32,
+        burning: bool,
+    ) {
         let state = self.world.block(pos);
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-        if let Some(hit) = level.behaviour(state).projectile_hit {
+        if burning && crate::block::interactions::lightable(state) {
+            let lit = state.with(glowberry_data::property::LIT, true).unwrap();
+            level.set_block(pos, lit, crate::block::flags::DEFAULT);
+        } else if let Some(hit) = level.behaviour(state).projectile_hit {
             hit(&mut level, pos, state);
         } else if is_target(state) {
             hit_target(&mut level, pos, state, point, duration);

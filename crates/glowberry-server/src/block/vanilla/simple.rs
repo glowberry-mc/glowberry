@@ -210,6 +210,10 @@ pub static WITHER_ROSE: Behaviour = Behaviour {
 /// a block when placed into each other. Vanilla only checks the support
 /// when placing: a candle stays put when the block under it goes.
 pub static CANDLE: Behaviour = Behaviour {
+    interact_item: |level, hit, state, actor, _, item| {
+        item.is_empty() && actor.may_build && super::interactions::snuff(level, hit.pos, state)
+    },
+    schedule_neighbour_ticks: super::plants::schedule_water,
     placement: |context, block| {
         let existing = context.block(context.pos());
         match existing.get(CANDLES) {
@@ -339,6 +343,8 @@ pub static ANVIL: Behaviour = Behaviour {
 
 /// Campfires face the player, go out in water and signal over hay.
 pub static CAMPFIRE: Behaviour = Behaviour {
+    interact_item: super::interactions::cook,
+    schedule_neighbour_ticks: super::plants::schedule_water,
     placement: |context, block| {
         let wet = context.in_water();
         let below = context.block(relative(context.pos(), Direction::Down));

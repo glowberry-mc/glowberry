@@ -96,10 +96,10 @@ impl Game {
             for pos in [
                 origin,
                 at,
-                relative(origin, Direction::West),
+                relative(origin, Direction::North),
                 relative(origin, Direction::East),
                 relative(origin, Direction::South),
-                relative(origin, Direction::North),
+                relative(origin, Direction::West),
             ] {
                 let state = level.block(pos);
                 let id = state.block().0;
@@ -110,8 +110,7 @@ impl Game {
                         || tags::block::CANDLE_CAKES.contains(id)
                         || tags::block::CAMPFIRES.contains(id))
                 {
-                    level.set_block(pos, state.with(LIT, false).unwrap(), flags::DEFAULT);
-                    level.play_sound(None, pos, "minecraft:block.fire.extinguish", 1.0, 1.0);
+                    crate::block::interactions::douse(&mut level, pos, state);
                 }
             }
         }
@@ -271,4 +270,4 @@ pub(super) fn pairing(cloud: &Cloud) -> [Bytes; 2] {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

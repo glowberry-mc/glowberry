@@ -367,12 +367,8 @@ impl Game {
             return;
         }
         let mob = self.entities.mob(slot);
-        if mob.on_ground
-            && mob.health > 0.0
-            && !glowberry_data::tags::entity_type::DOES_NOT_BREAK_BRITTLE_ICE
-                .contains(mob.type_id.0)
-        {
-            self.step_on_brittle_ice(mob.pos, None);
+        if mob.on_ground && mob.health > 0.0 {
+            self.step_on_block(mob.pos, super::effects::Living::Mob(slot));
         }
         if let Some((kind, amount)) = result.damage {
             let source = match kind {

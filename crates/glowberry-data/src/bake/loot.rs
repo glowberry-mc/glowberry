@@ -435,10 +435,10 @@ pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<LootRoot, Er
         by_block.push(index);
     }
     let mut tables = Vec::new();
-    for dir in ["chests", "gameplay"] {
+    for dir in ["chests", "gameplay", "carve", "harvest", "till"] {
         for file in source.resources(&format!("loot_table/{dir}"))? {
             let (namespace, path) = file.id.split_once(':').unwrap();
-            if dir == "chests" || path == "fishing" || path.starts_with("fishing/") {
+            if dir != "gameplay" || path == "fishing" || path.starts_with("fishing/") {
                 tables.push((format!("{namespace}:{dir}/{path}"), file.path));
             }
         }
