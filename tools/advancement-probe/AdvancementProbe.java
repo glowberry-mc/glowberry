@@ -6,10 +6,13 @@ import java.nio.file.Path;
 import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.SharedConstants;
+import net.minecraft.commands.CommandSource;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.network.Connection;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
@@ -85,6 +88,8 @@ public final class AdvancementProbe {
                     for (var id : update.removed()) out.println(action + "\tremove\t" + id);
                     update.progress().forEach((id, progress) ->
                         out.printf("%s\tprogress\t%s\t%b\t%b%n", action, id, progress.isDone(), update.showAdvancements()));
+                } else if (packet instanceof ClientboundSelectAdvancementsTabPacket tab) {
+                    out.println(action + "\ttab\t" + tab.getTab());
                 } else if (packet instanceof ClientboundSystemChatPacket chat && !chat.overlay()) {
                     out.println(action + "\tchat\t" + chat.content().toString().replace("\n", " "));
                 } else if (packet instanceof ClientboundRecipeBookAddPacket add) {
@@ -100,7 +105,19 @@ public final class AdvancementProbe {
 
     private void command(String command) {
         var server = world.getServer();
-        server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), command);
+        var source = server.createCommandSourceStack().withSource(new CommandSource() {
+            public boolean acceptsSuccess() { return true; }
+            public boolean acceptsFailure() { return true; }
+            public boolean shouldInformAdmins() { return false; }
+            public void sendSystemMessage(Component message) {
+                if (message.getContents() instanceof TranslatableContents text
+                        && text.getKey().startsWith("commands.advancement.")) {
+                    var first = text.getArgs()[0];
+                    out.printf("%s\tfeedback\t%s\t%s%n", action, text.getKey(), first instanceof Number ? first : "");
+                }
+            }
+        });
+        server.getCommands().performPrefixedCommand(source, command);
     }
 
     private void tick() {
@@ -117,6 +134,15 @@ public final class AdvancementProbe {
         var id = world.getBiome(player.blockPosition()).unwrapKey().orElseThrow().identifier();
         out.println(action + "\tbiome\t" + id);
         for (int i = 0; i < 24; i++) tick();
+    }
+
+    private void tab(String step, String id) {
+        action = step;
+        var tabs = world.getServer().getAdvancements();
+        player.connection.handleSeenAdvancements(id == null
+            ? ServerboundSeenAdvancementsPacket.closedScreen()
+            : ServerboundSeenAdvancementsPacket.openedTab(tabs.get(net.minecraft.resources.Identifier.parse(id))));
+        tick();
     }
 
     private void run(boolean restart) throws Exception {
@@ -141,6 +167,12 @@ public final class AdvancementProbe {
         player.addItem(new ItemStack(Items.OAK_LOG));
         tick();
         if (!restart) {
+            out.println("spyglass\tduration\t" + new ItemStack(Items.SPYGLASS).getUseDuration(player));
+            tab("open-story", "minecraft:story/root");
+            tab("close", null);
+            tab("reopen-story", "minecraft:story/root");
+            tab("open-adventure-invisible", "minecraft:adventure/root");
+            tab("open-nonroot", "minecraft:story/mine_stone");
             action = "craft";
             player.getInventory().clearContent();
             for (int i = 1; i <= 4; i++) player.inventoryMenu.getSlot(i).set(new ItemStack(Items.OAK_PLANKS));
@@ -186,6 +218,7 @@ public final class AdvancementProbe {
             direct.setCause(player);
             for (int i = 0; !direct.isRemoved() && i < 100; i++) direct.tick();
             tick();
+            tab("open-adventure", "minecraft:adventure/root");
             player.tickCount = 1;
             for (String scope : new String[]{"only story/mine_stone", "from story/iron_tools", "until story/smelt_iron",
                     "through story/obtain_armor", "only story/shiny_gear diamond_boots", "everything"}) {
@@ -195,6 +228,7 @@ public final class AdvancementProbe {
                     tick();
                 }
             }
+            tab("reopen-revoked", "minecraft:adventure/root");
             action = "restore";
             command("advancement grant Probe only story/root");
             command("recipe take Probe oak_planks");

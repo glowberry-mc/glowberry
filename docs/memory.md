@@ -512,7 +512,8 @@ ruins' archaeology shuffle.
 
 - Chunk view is a centre and a radius, as in vanilla. The pending send list is a `VecDeque<ChunkPos>` bounded by the view area.
 - Each player keeps a set of the entity ids its client knows. The entity stores its last broadcast movement inline and the game thread encodes each broadcast once.
-- Advancements store only criteria with progress. The recipe book is two bitsets (about 180 B each). Statistics are a sparse map.
+- Advancement progress uses bitsets and a palette of completion dates. Each distinct second and UTC offset costs eight bytes. Each earned criterion uses one byte for the palette index, widening to two above 256 dates. Revoking the last criterion for a date frees its slot. On 64-bit Linux the stock tree costs 1,424 B per player with no progress and 3,223 B with all 1,791 recipes awarded in one second. Unknown pack progress is kept separately.
+- The recipe book is two bitsets (about 180 B each). Statistics are a sparse map.
 
 ### Chunk residency
 

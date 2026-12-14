@@ -87,7 +87,7 @@ impl Clientbound for UpdateAdvancements<'_> {
             if let Some(display) = display {
                 display.write(out, entry.hidden());
             }
-            out.put_varint(entry.requirements().len() as i32);
+            out.put_varint(entry.requirements().count() as i32);
             for group in entry.requirements() {
                 out.put_varint(group.len() as i32);
                 for &c in group {

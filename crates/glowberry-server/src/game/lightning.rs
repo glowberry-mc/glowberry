@@ -256,6 +256,23 @@ impl Game {
                 victims.push(slot);
             }
         });
+        if let Some(cause) = bolt.cause {
+            // Resolve the entire flash together, before a conversion can
+            // replace one of its victims or remove its equipment.
+            let mut hit = SmallVec::<[i32; 8]>::new();
+            hit.extend(victims.iter().map(|&slot| self.entities.identity(slot).0));
+            hit.extend(
+                self.players
+                    .iter()
+                    .filter(|p| {
+                        p.game_mode != GameMode::Spectator
+                            && !p.vitals.is_dead()
+                            && intersects(&area, &p.hitbox())
+                    })
+                    .map(|p| p.entity_id),
+            );
+            self.channelled_lightning(cause, &hit);
+        }
         for slot in victims {
             let id = self.entities.identity(slot).0;
             let first = !bolt.hit.contains(&id);
@@ -278,12 +295,6 @@ impl Game {
                     }
                 }
                 _ if slot.is_mob() => {
-                    if first
-                        && let Some(cause) = bolt.cause
-                        && self.entities.mob(slot).villager().is_some()
-                    {
-                        self.channelled_villager(cause);
-                    }
                     self.strike_mob(slot, first);
                 }
                 _ => {}

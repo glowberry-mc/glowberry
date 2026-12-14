@@ -477,14 +477,18 @@ fn only_the_first_completion_announces_an_advancement() {
         count
     };
     let id = game.players[0].entity_id;
-    game.channelled_villager(id);
-    game.channelled_villager(id);
+    let villager = game
+        .summon("minecraft:villager", foot(P), Compound::new())
+        .unwrap();
+    let victims = [game.entities.identity(villager).0];
+    game.channelled_lightning(id, &victims);
+    game.channelled_lightning(id, &victims);
     assert_eq!(announcements(), 1);
     game.world.set_game_rule(
         find_rule("show_advancement_messages").unwrap(),
         RuleValue::Bool(false),
     );
-    game.channelled_villager(game.players[1].entity_id);
+    game.channelled_lightning(game.players[1].entity_id, &victims);
     assert!(game.players[1].progress.done(
         glowberry_data::advancements::find("minecraft:adventure/very_very_frightening").unwrap()
     ));

@@ -3,7 +3,7 @@
 
 use super::Game;
 use crate::{
-    entity::{BOATS, Slot},
+    entity::Slot,
     game::storage::lock::{matches as item, member, range},
     world::Dimension,
 };
@@ -28,6 +28,11 @@ pub(in crate::game) struct Event<'a> {
     pub parents: Option<[Slot; 2]>,
     pub direct: Option<&'a str>,
     pub victims: &'a [&'a str],
+    pub bystanders: &'a [i32],
+    pub struck: &'a [i32],
+    pub source_id: Option<i32>,
+    pub direct_id: Option<i32>,
+    pub taken: Option<f32>,
     pub damage: Option<&'a str>,
     pub dealt: f32,
     pub blocked: bool,
@@ -112,22 +117,25 @@ struct Subject<'a> {
     kind: &'a str,
     position: Point,
     slot: Option<Slot>,
+    player: Option<usize>,
 }
 
 impl<'a> Subject<'a> {
     fn entity(game: &Game, id: i32) -> Option<Self> {
-        let slot = game.entities.by_id(id)?;
-        let kind = if slot.is_mob() {
-            game.entities.mob(slot).type_id.name()
-        } else if slot.pool() == BOATS {
-            game.entities.boat(slot).kind.name()
-        } else {
-            return None;
-        };
+        if let Some(slot) = game.entities.by_id(id) {
+            return Some(Self {
+                kind: game.entities.description(slot).0,
+                position: game.entities.identity(slot).2,
+                slot: Some(slot),
+                player: None,
+            });
+        }
+        let index = game.players.iter().position(|p| p.entity_id == id)?;
         Some(Self {
-            kind,
-            position: game.entities.identity(slot).2,
-            slot: Some(slot),
+            kind: "minecraft:player",
+            position: game.players[index].position,
+            slot: None,
+            player: Some(index),
         })
     }
 }
@@ -143,6 +151,7 @@ impl<'a> Check<'a> {
         Subject {
             kind: "minecraft:player",
             position: self.game.players[self.index].position,
+            player: Some(self.index),
             slot: None,
         }
     }
@@ -150,6 +159,7 @@ impl<'a> Check<'a> {
         Subject {
             kind,
             position: self.event.position.unwrap_or(self.player().position),
+            player: None,
             slot: None,
         }
     }
@@ -158,6 +168,7 @@ impl<'a> Check<'a> {
         Subject {
             kind: mob.type_id.name(),
             position: mob.pos,
+            player: None,
             slot: Some(slot),
         }
     }
@@ -166,6 +177,11 @@ impl<'a> Check<'a> {
         self.event
             .mob
             .map(|slot| self.mob(slot))
+            .or_else(|| {
+                self.event
+                    .source_id
+                    .and_then(|id| Subject::entity(self.game, id))
+            })
             .or_else(|| self.event.entity.map(|name| self.subject(name)))
     }
 
@@ -195,6 +211,7 @@ impl<'a> Check<'a> {
                 if subject.kind != "minecraft:player" {
                     return false;
                 }
+                let p = subject.player.map_or(p, |index| &g.players[index]);
                 let stack = match slot {
                     "mainhand" => p.inventory.main_hand(),
                     "offhand" => p.inventory.off_hand(),
@@ -206,7 +223,9 @@ impl<'a> Check<'a> {
                 };
                 item(wanted, stack)
             }),
-            "vehicle" => Subject::entity(g, p.controls.vehicle)
+            "vehicle" => subject
+                .player
+                .and_then(|i| Subject::entity(g, g.players[i].controls.vehicle))
                 .is_some_and(|vehicle| self.properties(v, vehicle)),
             "passenger" => subject.slot.is_some_and(|s| {
                 g.entities
@@ -291,8 +310,13 @@ impl<'a> Check<'a> {
         fields(test, |key, v| match key {
             "direct_entity" => self
                 .event
-                .direct
-                .is_some_and(|kind| self.properties(v, self.subject(kind))),
+                .direct_id
+                .and_then(|id| Subject::entity(self.game, id))
+                .or_else(|| self.event.direct.map(|kind| self.subject(kind)))
+                .is_some_and(|subject| self.properties(v, subject)),
+            "source_entity" => self
+                .entity()
+                .is_some_and(|subject| self.properties(v, subject)),
             "tags" => all(v, |test| {
                 let Some(obj) = test.as_compound() else {
                     return false;
@@ -320,7 +344,10 @@ impl<'a> Check<'a> {
                 let slot = parents[usize::from(key == "partner")];
                 self.condition(v, self.mob(slot))
             }),
-            "child" | "entity" | "bystander" | "source" | "cause" => self
+            "bystander" => e.bystanders.iter().any(|&id| {
+                Subject::entity(g, id).is_some_and(|subject| self.condition(v, subject))
+            }),
+            "child" | "entity" | "source" | "cause" => self
                 .entity()
                 .is_some_and(|entity| self.condition(v, entity)),
             "lightning" => self.condition(v, self.subject("minecraft:lightning_bolt")),
@@ -345,6 +372,9 @@ impl<'a> Check<'a> {
             }),
             "ingredients" => distinct(v, e.ingredients, item),
             "item" | "fired_from_weapon" => e.item.is_some_and(|s| item(v, s)),
+            "victims" if !e.struck.is_empty() => distinct(v, e.struck, |test, &id| {
+                Subject::entity(g, id).is_some_and(|subject| self.condition(test, subject))
+            }),
             "victims" => distinct(v, e.victims, |test, name| {
                 self.condition(test, self.subject(name))
             }),
@@ -360,6 +390,10 @@ impl<'a> Check<'a> {
             "damage" => fields(v, |k, t| match k {
                 "type" => self.damage_type(t),
                 "dealt" => range(t, e.dealt),
+                "taken" => e.taken.is_some_and(|n| range(t, n)),
+                "source_entity" => self
+                    .entity()
+                    .is_some_and(|subject| self.properties(t, subject)),
                 "blocked" => t.as_bool() == Some(e.blocked),
                 _ => false,
             }),
@@ -375,6 +409,12 @@ impl<'a> Check<'a> {
             "level" | "num_bees_inside" | "count" | "signal_strength" => {
                 e.count.is_some_and(|n| range(v, n))
             }
+            "state" => e.state.is_some_and(|s| {
+                fields(v, |key, value| {
+                    s.get_str(key)
+                        .is_some_and(|actual| Some(actual) == value.as_str())
+                })
+            }),
             "blocks" => e
                 .state
                 .is_some_and(|s| member("minecraft:block", v, s.block().name())),
@@ -532,6 +572,8 @@ impl Game {
             );
         }
         let mut lava = false;
+        let mut visited = SmallVec::<[BlockState; 12]>::new();
+        let generic = glowberry_data::advancements::listeners("minecraft:enter_block");
         let low = hitbox.min.map(|n| (n + 1e-5).floor() as i32);
         let high = hitbox.max.map(|n| (n - 1e-5).floor() as i32);
         for x in low[0]..=high[0] {
@@ -540,16 +582,20 @@ impl Game {
                     let at = BlockPos::new(x, y, z);
                     let state = self.world.block(at);
                     let name = state.block().name();
-                    if matches!(name, "minecraft:water" | "minecraft:end_gateway") {
-                        self.trigger(
-                            index,
-                            "minecraft:enter_block",
-                            Event {
-                                at: Some(at),
-                                state: Some(state),
-                                ..Default::default()
-                            },
-                        );
+                    if !visited.contains(&state) {
+                        visited.push(state);
+                        let listeners = glowberry_data::advancements::for_block(name);
+                        if !listeners.is_empty() || !generic.is_empty() {
+                            self.dispatch(
+                                index,
+                                listeners.iter().chain(generic),
+                                Event {
+                                    at: Some(at),
+                                    state: Some(state),
+                                    ..Default::default()
+                                },
+                            );
+                        }
                     }
                     // The client reports the descent. A honey block's
                     // collision face is inset one sixteenth from its cell.

@@ -1199,6 +1199,29 @@ fn playing_dead_resumes_from_a_vanilla_save_and_expires() {
 }
 
 #[test]
+fn helping_an_axolotl_earns_progress_when_it_grants_regeneration() {
+    let (_dir, mut game) = pool();
+    let _packets = player(&mut game);
+    let hunter = summon(&mut game, "axolotl");
+    let prey = game
+        .summon(
+            "minecraft:cod",
+            [8.7, 80., 8.5],
+            Compound::new().with("NoAI", true),
+        )
+        .unwrap();
+    game.tick_mob(hunter, 0);
+    game.players[0].position = CENTRE;
+    let source = (game.players[0].entity_id, CENTRE);
+    assert!(game.damage_mob(prey, 10., "minecraft:player_attack", Some(source), 0, false));
+    let id = glowberry_data::advancements::find("minecraft:husbandry/kill_axolotl_target").unwrap();
+    assert!(!game.players[0].progress.done(id));
+    game.tick_mob(hunter, 0);
+    assert!(game.players[0].progress.done(id));
+    game.shutdown();
+}
+
+#[test]
 fn helpers_recover_on_the_hunters_next_turn() {
     let Some(reference) = trace() else { return };
     let (_dir, mut game) = pool();

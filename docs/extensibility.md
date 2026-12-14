@@ -353,7 +353,7 @@ The refusal and reporting policy lives in `packs::policy`. The build bakes a sor
 
 **`/reload`** rediscovers packs and rebuilds tags, recipes and loot on a worker thread. The game thread waits for running worldgen jobs, swaps the generation at a tick boundary, resends tags, recipes and each player's recipe book, and writes the pack lists to `level.dat`. A failed reload changes nothing. A player who configured against the old generation is sent the new tags on joining. Synced registry entries and worldgen wait for a restart, as in vanilla.
 
-**Worldgen packs** are deferred. Terrain and features already parse vanilla's JSON when a generator is built, so an override is a merge before parsing, but the parsers trust their input, types vanilla doesn't use aren't written, biome placement is baked from the generator's report, and structures are static tables with hand-written pieces. Functions need a command VM and advancements an advancement system. Each is its own design.
+**Worldgen packs** are deferred. Terrain and features already parse vanilla's JSON when a generator is built, so an override is a merge before parsing, but the parsers trust their input, types vanilla doesn't use aren't written, biome placement is baked from the generator's report, and structures are static tables with hand-written pieces. Function rewards still need a command VM.
 
 RAM: a pack costs roughly its compact size, a few hundred bytes per recipe or loot table and two bytes per tag member in each order. The risk is the transient parse, so files are parsed one at a time and the heap is trimmed afterwards.
 
