@@ -610,6 +610,7 @@ fn matches_vanilla_bee_cycle() {
     };
     let text = std::fs::read_to_string(path).unwrap();
     let (_dir, mut game) = plot();
+    bee_ground(&mut game);
     fill(&mut game, blocks::BEE_NEST, 0, false, &[598]);
     game.world.set_block(BlockPos::new(8, 79, 9), blocks::DIRT);
     game.world.set_block(FLOWER, blocks::POPPY);
@@ -843,40 +844,111 @@ fn compare_samples(trial: &str, mut reference: Vec<i32>, mut observed: Vec<i32>,
     assert!(error <= tolerance, "{trial} mean quantile error {error}");
 }
 
-/// Count arrivals before the block entity phase, so a simultaneous departure
-/// cannot mask one. Reset honey immediately after each delivery on both sides.
-fn farm_run(blocks: &[(BlockPos, BlockState)], seed: u64) -> [i32; 2] {
-    let (_dir, mut game) = plot();
-    for x in -1..=1 {
-        for z in -1..=1 {
-            load(&mut game, ChunkPos { x, z });
+fn bee_ground(game: &mut Game) {
+    for x in -3..=3 {
+        for z in -3..=3 {
+            load(game, ChunkPos { x, z });
         }
     }
     game.world.finish_inventory_ticks();
-    game.rng = Rng::seeded(seed);
-    for &(pos, state) in blocks {
-        game.world.set_block(pos, state);
-    }
-    let &(pos, _) = blocks.iter().find(|(_, state)| is_hive(*state)).unwrap();
-    stock(&mut game, pos, false, &[590, 595, 600]);
-    let mut deliveries = 0;
-    let mut returns = 0;
-    for _ in 0..12_000 {
-        game.world.tick();
-        let before = hive::occupants(&game.world, pos).len();
-        game.tick_entities();
-        game.sweep_entities();
-        returns += (hive::occupants(&game.world, pos).len() - before) as i32;
-        game.tick_block_entities();
-        let hive = game.world.block(pos);
-        let honey = hive.get(HONEY_LEVEL).unwrap();
-        if honey > 0 {
-            deliveries += i32::from(honey);
+    for x in -48..64 {
+        for z in -48..64 {
+            game.world.set_block(BlockPos::new(x, 78, z), blocks::DIRT);
             game.world
-                .set_block(pos, hive.with(HONEY_LEVEL, 0).unwrap());
+                .set_block(BlockPos::new(x, 79, z), blocks::GRASS_BLOCK);
         }
     }
-    [deliveries, returns]
+}
+
+#[derive(Default)]
+struct Farm {
+    honey: Vec<i32>,
+    returns: Vec<i32>,
+    trips: Vec<u32>,
+    range: Vec<f64>,
+}
+
+impl Farm {
+    fn run(&mut self, game: &mut Game, pos: BlockPos, seed: u64) {
+        game.discard_entities_for_trace();
+        game.rng = Rng::seeded(seed * 7919 + 11);
+        game.world.rng = Rng::seeded(seed * 104_729 + 3);
+        game.world.set_day_time(6000);
+        stock(game, pos, false, &[590, 595, 600]);
+        let mut deliveries = 0;
+        let mut farthest = 0.0_f64;
+        let start = self.trips.len();
+        for _ in 0..12_000 {
+            game.world.tick();
+            game.tick_entities();
+            // A worker is removed on entry, before the hive can release another.
+            for slot in game.entities.mob_slots() {
+                let mob = game.entities.mob(slot);
+                farthest = farthest.max(distance_squared(mob.pos, centre(pos)));
+                if mob.death_ticks == 20 {
+                    self.trips.push(mob.ticks + 1);
+                }
+            }
+            game.sweep_entities();
+            game.tick_block_entities();
+            let hive = game.world.block(pos);
+            let honey = hive.get(HONEY_LEVEL).unwrap();
+            if honey > 0 {
+                deliveries += i32::from(honey);
+                game.world
+                    .set_block(pos, hive.with(HONEY_LEVEL, 0).unwrap());
+            }
+        }
+        self.honey.push(deliveries);
+        self.returns.push((self.trips.len() - start) as i32);
+        self.range.push(farthest.sqrt());
+    }
+
+    fn compare(mut self, mut vanilla: Self, name: &str) {
+        assert_eq!(vanilla.returns.len(), 12);
+        assert_eq!(
+            vanilla.trips.len() as i32,
+            vanilla.returns.iter().sum::<i32>()
+        );
+        compare_samples(&format!("{name} honey"), vanilla.honey, self.honey, 2.0);
+        compare_samples(
+            &format!("{name} returns"),
+            vanilla.returns,
+            self.returns,
+            2.0,
+        );
+
+        // Workers can overtake each other. Compare individual flights,
+        // including long trips, even when the total number of entries differs.
+        self.trips.sort_unstable();
+        vanilla.trips.sort_unstable();
+        let percentile = |trips: &[u32], p: usize| trips[p * trips.len() / 100];
+        for p in [10, 50, 90] {
+            let expected = percentile(&vanilla.trips, p);
+            let actual = percentile(&self.trips, p);
+            eprintln!("{name} p{p} vanilla {expected}, Glowberry {actual}");
+            // A few long searches can move the 90th percentile between
+            // groups of trips. Allow five percentile points either side
+            // and up to one initial flower search (60 ticks).
+            let low = percentile(&vanilla.trips, p - 5);
+            let high = percentile(&vanilla.trips, p + 5);
+            assert!(
+                percentile(&self.trips, p + 5) + 60 >= low
+                    && percentile(&self.trips, p - 5) <= high + 60,
+                "{name} p{p} vanilla {expected}, Glowberry {actual}"
+            );
+        }
+        eprintln!(
+            "{name} range vanilla {:.1?}, Glowberry {:.1?}",
+            vanilla.range, self.range
+        );
+        if vanilla.range.iter().any(|&d| d > 24.) {
+            assert!(
+                self.range.iter().any(|&d| d > 24.),
+                "{name}: no long flights"
+            );
+        }
+    }
 }
 
 #[test]
@@ -886,45 +958,98 @@ fn matches_vanilla_bee_farms() {
     };
     let text = std::fs::read_to_string(path).unwrap();
     let mut plots = 0;
-    for plot in text.split("plot ").skip(1) {
-        let mut lines = plot.lines();
+    for section in text.split("plot ").skip(1) {
+        let mut lines = section.lines();
         let name = lines.next().unwrap();
-        let mut blocks = Vec::new();
-        let mut reference = Vec::new();
-        let mut observed = Vec::new();
+        let (_dir, mut game) = plot();
+        bee_ground(&mut game);
+        let mut hive = None;
+        let mut reference = Farm::default();
+        let mut observed = Farm::default();
         for line in lines {
             let f: Vec<_> = line.split_ascii_whitespace().collect();
             match f[0] {
-                "block" => blocks.push((
-                    BlockPos::new(
+                "block" => {
+                    let pos = BlockPos::new(
                         f[1].parse().unwrap(),
                         f[2].parse().unwrap(),
                         f[3].parse().unwrap(),
-                    ),
-                    BlockState(f[4].parse().unwrap()),
-                )),
+                    );
+                    let state = BlockState(f[4].parse().unwrap());
+                    game.world.set_block(pos, state);
+                    if is_hive(state) {
+                        hive = Some(pos);
+                    }
+                }
+                "trip" => reference.trips.push(f[2].parse().unwrap()),
                 "farm" => {
                     assert_eq!(f[1], name);
-                    reference.push([f[3].parse::<i32>().unwrap(), f[4].parse().unwrap()]);
-                    observed.push(farm_run(&blocks, f[2].parse().unwrap()));
+                    reference.honey.push(f[3].parse().unwrap());
+                    reference.returns.push(f[4].parse().unwrap());
+                    reference.range.push(f[5].parse().unwrap());
+                    observed.run(&mut game, hive.unwrap(), f[2].parse().unwrap());
                 }
                 _ => panic!("{line}"),
             }
         }
-        eprintln!("{name} [honey, returns] vanilla {reference:?}, Glowberry {observed:?}");
-        assert_eq!(reference.len(), 4);
-        // One worker can make four deliveries. Missing the one-block
-        // entrance can cost a whole worker's trips in a vanilla trial.
-        let tolerance = if name == "hole" { 4.0 } else { 2.0 };
-        for (i, count) in ["honey", "returns"].into_iter().enumerate() {
-            compare_samples(
-                &format!("{name} {count}"),
-                reference.iter().map(|row| row[i]).collect(),
-                observed.iter().map(|row| row[i]).collect(),
-                tolerance,
-            );
-        }
+        observed.compare(reference, name);
         plots += 1;
     }
     assert_eq!(plots, 4);
+}
+
+#[test]
+fn an_unreachable_hive_is_forgotten_before_the_worker_searches_again() {
+    let (_dir, mut game) = plot();
+    let home = BlockPos::new(8, 84, 3);
+    game.world.set_block(
+        home,
+        blocks::BEEHIVE.with(FACING, Direction::South).unwrap(),
+    );
+    let floor = |game: &mut Game, state| {
+        for x in 0..16 {
+            for z in 0..16 {
+                game.world.set_block(BlockPos::new(x, 83, z), state);
+            }
+        }
+    };
+    floor(&mut game, blocks::GLASS);
+    let pos = [8.5, 82.25, 4.5];
+    let slot = game
+        .summon(
+            bee::NAME,
+            pos,
+            Compound::new()
+                .with("hive_pos", bee::coordinates(home))
+                .with("HasNectar", true),
+        )
+        .unwrap();
+    // Remove the obstacle after the first attempt. Holding the bee at
+    // the same place separates the search delay from the flight time.
+    let mut forgot = None;
+    let mut found = None;
+    for t in 1..=600 {
+        let worker = game.entities.mob_mut(slot);
+        worker.pos = pos;
+        worker.vel = [0.; 3];
+        tick(&mut game);
+        let worker = game.entities.mob(slot);
+        if bee::home(worker).is_none() {
+            if forgot.is_none() {
+                assert!(worker.path_doorway().is_none());
+                forgot = Some(t);
+                floor(&mut game, blocks::AIR);
+            }
+        } else if forgot.is_some() {
+            found = Some(t);
+            break;
+        }
+    }
+    let timings = format!("blocked {} {}", forgot.unwrap(), found.unwrap());
+    let trace =
+        std::env::var_os("GLOWBERRY_BEE_TRACE").map(|path| std::fs::read_to_string(path).unwrap());
+    let expected = trace.as_deref().map_or("blocked 1 201", |text| {
+        text.lines().find(|l| l.starts_with("blocked ")).unwrap()
+    });
+    assert_eq!(timings, expected);
 }

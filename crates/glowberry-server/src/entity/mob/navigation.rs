@@ -247,12 +247,16 @@ impl SearchScratch {
             goal,
             Intent::Parent | Intent::Tempt | Intent::Breed | Intent::Melee | Intent::Ranged
         );
-        // Melee routes end at the target block. Falling short is still useful
-        // when the target is standing somewhere the mob cannot enter.
-        let reach = if mob.ty.hooks.flying && target.is_some() {
-            // A distant hive or flower can take several flights of one search radius.
-            Some(0)
+        let reach = if mob.ty.hooks.flying {
+            match target {
+                // A wander flight can end one block short. Partial routes
+                // help on long flights, but a local visit needs a full path.
+                None => Some(1),
+                Some(pos) if distance(start, pos) >= range => Some(0),
+                Some(_) => None,
+            }
         } else {
+            // A melee target can be standing somewhere the mob cannot enter.
             pursuit.then_some(u32::from(goal != Intent::Melee))
         };
         let (end, expanded) = self.search(terrain, mob, start, &destinations, range, reach);
@@ -663,7 +667,7 @@ impl Mob {
         } else if !self.ty.navigation.can_plan(terrain, self) {
             false
         } else {
-            goal != Intent::Stroll || rng.below(60) == 0
+            goal != Intent::Stroll || rng.below(if self.ty.hooks.flying { 10 } else { 60 }) == 0
         };
         if should_search {
             self.nav_delay = match goal {

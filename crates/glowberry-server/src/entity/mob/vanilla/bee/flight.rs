@@ -65,27 +65,46 @@ impl Navigation for Air {
 
     fn sample(&self, view: &mut View<'_>, mob: &Mob, rng: &mut Rng, _: bool) -> Destinations {
         let start = block_at(mob.pos);
-        let mut centre = start;
+        // Flight traces show a forward half-circle, turning back towards
+        // home only on longer excursions. The median horizontal leg is 6.4.
+        let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
+        let mut forward = [-sin, cos];
         if let Some(hive) = home(mob) {
-            // Bias distant excursions back towards the nest before losing
-            // it from memory. Look below the canopy when searching for flowers.
-            centre.x = start.x.clamp(hive.x - 8, hive.x + 8);
-            centre.z = start.z.clamp(hive.z - 8, hive.z + 8);
-            centre.y = start.y.clamp(hive.y - 8, hive.y);
-        }
-        // Stay close until the first flower search.
-        let radius = if mob.ticks < 60 { 2 } else { 6 };
-        for _ in 0..10 {
-            let at = BlockPos::new(
-                centre.x + rng.between(-radius, radius) as i32,
-                centre.y + rng.between(-3, 2) as i32,
-                centre.z + rng.between(-radius, radius) as i32,
-            );
-            if open(view, at) {
-                return smallvec![at];
+            let dx = hive.x - start.x;
+            let dz = hive.z - start.z;
+            if f64::from(dx).hypot(f64::from(dz)) >= 24.0 {
+                forward = [f64::from(dx), f64::from(dz)];
             }
         }
-        Destinations::new()
+        let mut fallback = Destinations::new();
+        for _ in 0..10 {
+            let dx = rng.between(-8, 8) as i32;
+            let dz = rng.between(-8, 8) as i32;
+            if f64::from(dx) * forward[0] + f64::from(dz) * forward[1] < 0.0 {
+                continue;
+            }
+            let mut at = BlockPos::new(start.x + dx, start.y, start.z + dz);
+            let dy = rng.between(-6, 4) as i32;
+            // Keep the endpoint on this side of a floor or ceiling.
+            for _ in 0..dy.abs() {
+                let next = BlockPos::new(at.x, at.y + dy.signum(), at.z);
+                if !open(view, next) {
+                    break;
+                }
+                at = next;
+            }
+            if !open(view, at) {
+                continue;
+            }
+            // Prefer targets near the surface, especially under a canopy.
+            if (1..=5).any(|depth| !open(view, BlockPos::new(at.x, at.y - depth, at.z))) {
+                return smallvec![at];
+            }
+            if fallback.is_empty() {
+                fallback.push(at);
+            }
+        }
+        fallback
     }
 
     fn step_height(&self) -> f64 {
