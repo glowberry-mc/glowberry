@@ -39,7 +39,12 @@ pub(super) fn populate(
             let mut mob = Mob::new(ty, uuid, at);
             mob.yaw = yaw;
             mob.head_yaw = yaw;
-            mob.set_generated(biome(at.map(|axis| axis.floor() as i32)), ordinal, random);
+            mob.set_generated(
+                biome(at.map(|axis| axis.floor() as i32)),
+                ordinal,
+                glowberry_anvil::Difficulty::Normal,
+                random,
+            );
             entries.push(StoredEntity::Mob(mob));
         },
     );

@@ -142,6 +142,10 @@ impl ChangeLog {
 
 /// Read access to blocks, so physics runs against the world or a test grid.
 pub trait Terrain {
+    fn bright_outside(&self) -> bool {
+        true
+    }
+
     fn rains_at(&self, _pos: BlockPos) -> bool {
         false
     }
@@ -194,6 +198,10 @@ pub trait Terrain {
 }
 
 impl Terrain for crate::world::World {
+    fn bright_outside(&self) -> bool {
+        self.sky_darken() < 4
+    }
+
     fn rains_at(&self, pos: BlockPos) -> bool {
         self.rains_at(pos)
     }

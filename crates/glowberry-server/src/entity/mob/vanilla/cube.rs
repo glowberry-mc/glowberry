@@ -127,7 +127,7 @@ pub(super) const SLIME: MobType = MobType {
         }),
         attack: Some(AttackGoal::Hop(&SLIME_HOP)),
         loot_condition: Some(|mob| size(mob) == 1),
-        experience: Some(size),
+        experience: Some(|mob, _| size(mob)),
         scale: Some(|mob| size(mob) as f32),
         // A cube is checked for room as if it were a size 4.
         spawn_scale: 4.0,

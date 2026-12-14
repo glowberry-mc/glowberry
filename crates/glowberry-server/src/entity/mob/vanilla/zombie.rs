@@ -65,6 +65,24 @@ pub(super) const ZOMBIE: MobType = MobType {
     loot: None,
     sounds: &sounds!("zombie"),
     hooks: MobHooks {
+        generated: Some(|mob, _, difficulty, rng| {
+            use std::sync::{Arc, OnceLock};
+            static SWORD: OnceLock<Arc<Compound>> = OnceLock::new();
+            static SHOVEL: OnceLock<Arc<Compound>> = OnceLock::new();
+            static SPEAR: OnceLock<Arc<Compound>> = OnceLock::new();
+            let chance = if difficulty == glowberry_anvil::Difficulty::Hard {
+                0.05
+            } else {
+                0.01
+            };
+            if rng.next_f32() < chance {
+                match rng.below(6) {
+                    0 => nether::equip_mainhand(mob, &SWORD, "minecraft:iron_sword"),
+                    1 => nether::equip_mainhand(mob, &SPEAR, "minecraft:iron_spear"),
+                    _ => nether::equip_mainhand(mob, &SHOVEL, "minecraft:iron_shovel"),
+                }
+            }
+        }),
         water_conversion: Some(("minecraft:drowned", 1040)),
         metadata: Some(|mob, values| {
             values.push((16, EntityData::Bool(mob.age < 0)));
@@ -194,7 +212,17 @@ pub fn tick_conversion(mob: &mut Mob, exposure: u16, afflicted: bool) -> bool {
 pub(super) static HUSK: MobType = MobType {
     translation: "entity.minecraft.husk",
     riding: &Riding {
-        jockey: Some(Jockey::Husk),
+        jockey: Some(Jockey::Group(&crate::entity::riding::MountedGroup {
+            mount: "minecraft:camel_husk",
+            passenger: Some("minecraft:parched"),
+            requires: None,
+            chance: 0.1,
+            equip: Some(|mob| {
+                static SPEAR: std::sync::OnceLock<std::sync::Arc<Compound>> =
+                    std::sync::OnceLock::new();
+                nether::equip_mainhand(mob, &SPEAR, "minecraft:iron_spear");
+            }),
+        })),
         height: |_| 2.0125,
         ..UNDEAD_RIDER
     },
@@ -205,20 +233,8 @@ pub(super) static HUSK: MobType = MobType {
     natural_spawn: Some(NaturalSpawn::Exposed { baby_chance: 0.05 }),
     sounds: &sounds!("husk"),
     hooks: MobHooks {
+        loot_table: Some("minecraft:entities/husk"),
         water_conversion: Some(("minecraft:zombie", 1041)),
-        generated: Some(|mob, _, rng| {
-            use std::sync::{Arc, OnceLock};
-            static SWORD: OnceLock<Arc<Compound>> = OnceLock::new();
-            static SHOVEL: OnceLock<Arc<Compound>> = OnceLock::new();
-            static SPEAR: OnceLock<Arc<Compound>> = OnceLock::new();
-            if rng.next_f32() < 0.01 {
-                match rng.below(4) {
-                    0 => nether::equip_mainhand(mob, &SWORD, "minecraft:iron_sword"),
-                    1 => nether::equip_mainhand(mob, &SPEAR, "minecraft:iron_spear"),
-                    _ => nether::equip_mainhand(mob, &SHOVEL, "minecraft:iron_shovel"),
-                }
-            }
-        }),
         hit_effect: Some(|mob, _, regional| {
             mob.equipment("mainhand")
                 .is_empty()
@@ -232,7 +248,13 @@ pub(super) static HUSK: MobType = MobType {
 pub(super) static DROWNED: MobType = MobType {
     translation: "entity.minecraft.drowned",
     riding: &Riding {
-        jockey: Some(Jockey::Drowned),
+        jockey: Some(Jockey::Group(&crate::entity::riding::MountedGroup {
+            mount: "minecraft:zombie_nautilus",
+            passenger: None,
+            requires: Some("minecraft:trident"),
+            chance: 0.5,
+            equip: None,
+        })),
         height: |_| 2.0125,
         ..UNDEAD_RIDER
     },
@@ -270,6 +292,7 @@ pub(super) static DROWNED: MobType = MobType {
     }),
     hooks: MobHooks {
         aquatic_hunter: true,
+        seeks_shore: true,
         preferred_weapons: Some(tags::item::DROWNED_PREFERRED_WEAPONS),
         metadata: Some(|mob, values| values.push((16, EntityData::Bool(mob.age < 0)))),
         read_field: Some(|mob, key, tag| match key {
@@ -284,7 +307,7 @@ pub(super) static DROWNED: MobType = MobType {
             data.insert("IsBaby", mob.age < 0);
             data.insert("CanPickUpLoot", frostbite::picks_up_loot(mob));
         }),
-        generated: Some(|mob, _, rng| {
+        generated: Some(|mob, _, _, rng| {
             use std::sync::{Arc, OnceLock};
             static SETS: [OnceLock<Arc<Compound>>; 6] = [const { OnceLock::new() }; 6];
             let hand = if rng.next_f32() <= 0.9 {
@@ -331,15 +354,24 @@ const MOUNT: MobType = MobType {
     natural_spawn: None,
     initial_state: [0; 5],
     hostile: Some(Hostile {
+        targeting: PlayerTargeting {
+            search_interval: 0,
+            unseen_updates: 0,
+            disguise: None,
+        },
         melee: None,
         ranged: None,
         burns_in_daylight: false,
         baby: None,
         armour: 0.0,
+        experience: 0,
         loot: None,
         ..ZOMBIE.hostile.unwrap()
     }),
-    hooks: MobHooks::DEFAULT,
+    hooks: MobHooks {
+        experience: Some(|_, rng| 1 + rng.below(3) as i32),
+        ..MobHooks::DEFAULT
+    },
     ..ZOMBIE
 };
 
@@ -353,6 +385,7 @@ pub(super) static CAMEL: MobType = MobType {
     sounds: &sounds!("camel_husk"),
     riding: &Riding {
         follows_rider: true,
+        height: |_| 2.0,
         back: -0.5,
         rear_seat: Some(1.2),
         ..Riding::DEFAULT
@@ -361,7 +394,8 @@ pub(super) static CAMEL: MobType = MobType {
         write_fields: Some(|_, nbt| {
             nbt.insert("Tame", true);
         }),
-        ..MobHooks::DEFAULT
+        loot_table: Some("minecraft:entities/camel_husk"),
+        ..MOUNT.hooks
     },
     ..MOUNT
 };
@@ -376,12 +410,14 @@ pub(super) static NAUTILUS: MobType = MobType {
     sounds: &sounds!("zombie_nautilus"),
     riding: &Riding {
         follows_rider: true,
+        height: |_| 1.1375,
         ..Riding::DEFAULT
     },
     navigation: &aquatic::AMPHIBIOUS,
     hooks: MobHooks {
         aquatic_hunter: true,
-        ..MobHooks::DEFAULT
+        loot_table: Some("minecraft:entities/zombie_nautilus"),
+        ..MOUNT.hooks
     },
     ..MOUNT
 };

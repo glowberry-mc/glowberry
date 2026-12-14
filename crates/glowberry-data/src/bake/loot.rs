@@ -181,6 +181,10 @@ impl ConditionRecord {
     const MATCH_TOOL: u8 = 10;
     const OPEN_WATER: u8 = 11;
     const BIOME: u8 = 12;
+    const PLAYER: u8 = 13;
+    const VEHICLE: u8 = 14;
+    const FIRE: u8 = 15;
+    const LOOTING: u8 = 16;
 }
 
 impl LootRecord for ConditionRecord {
@@ -208,6 +212,17 @@ impl LootRecord for ConditionRecord {
                 block: block(),
             },
             Self::OPEN_WATER => LootCondition::OpenWater(self.expected != 0),
+            Self::PLAYER => LootCondition::KilledByPlayer,
+            Self::VEHICLE => LootCondition::Vehicle(image.str(self.name)),
+            Self::FIRE => LootCondition::OnFire,
+            Self::LOOTING => {
+                let chances = image.slice(self.chances);
+                LootCondition::LootingChance {
+                    unenchanted: self.chance,
+                    base: chances[0],
+                    step: chances[1],
+                }
+            }
             Self::BIOME => LootCondition::Biome(image.str(self.name)),
             Self::ENTITY_PRESENT => LootCondition::EntityPresent,
             Self::MATCH_TOOL => LootCondition::MatchTool(ToolMatch {
@@ -307,6 +322,8 @@ impl FunctionRecord {
     const EXPLORATION_MAP: u8 = 13;
     const MAP_NAME: u8 = 14;
     const DISCARD_UNLOCATED: u8 = 15;
+    const LOOTING: u8 = 16;
+    const SMELT: u8 = 17;
 }
 
 impl LootRecord for FunctionRecord {
@@ -318,6 +335,8 @@ impl LootRecord for FunctionRecord {
             formula,
         };
         let kind = match self.kind {
+            Self::LOOTING => LootFunctionKind::LootingIncrease(self.count.decode()),
+            Self::SMELT => LootFunctionKind::Smelt,
             Self::EXPLORATION_MAP => {
                 // Expand the small set of structure tags once, only when a
                 // chest actually selects a map. Searches outlive the roll.
@@ -476,6 +495,12 @@ pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<LootRoot, Er
             }
         }
     }
+    for file in source.resources("loot_table/entities")? {
+        let (namespace, path) = file.id.split_once(':').unwrap();
+        if matches!(path, "camel_husk" | "zombie_nautilus" | "husk") {
+            tables.push((format!("{namespace}:entities/{path}"), file.path));
+        }
+    }
     tables.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     let mut named = Vec::with_capacity(tables.len());
     for (name, path) in tables {
@@ -622,6 +647,19 @@ impl Baker<'_> {
                 raw.terms = self.out.slice_shared(&[term]);
                 ConditionRecord::INVERTED
             }
+            "minecraft:killed_by_player" => ConditionRecord::PLAYER,
+            "minecraft:random_chance_with_enchanted_bonus"
+                if condition["enchantment"] == "minecraft:looting"
+                    && condition["enchanted_chance"]["type"] == "minecraft:linear" =>
+            {
+                let chance = &condition["enchanted_chance"];
+                raw.chance = condition["unenchanted_chance"].as_f64().unwrap() as f32;
+                raw.chances = self.out.slice(
+                    &["base", "per_level_above_first"]
+                        .map(|key| chance[key].as_f64().unwrap() as f32),
+                );
+                ConditionRecord::LOOTING
+            }
             "minecraft:random_chance" => {
                 raw.chance = condition["chance"].as_f64().unwrap() as f32;
                 ConditionRecord::RANDOM_CHANCE
@@ -682,6 +720,16 @@ impl Baker<'_> {
                 let predicate = &condition["predicate"];
                 let hook = &predicate["minecraft:type_specific/fishing_hook"];
                 if condition["entity"] == "this"
+                    && let Some(vehicle) =
+                        predicate["minecraft:vehicle"]["minecraft:entity_type"].as_str()
+                {
+                    raw.name = self.text(vehicle);
+                    ConditionRecord::VEHICLE
+                } else if condition["entity"] == "this"
+                    && predicate["minecraft:flags"]["is_on_fire"] == true
+                {
+                    ConditionRecord::FIRE
+                } else if condition["entity"] == "this"
                     && predicate.as_object().is_some_and(|p| p.len() == 1)
                     && hook.as_object().is_some_and(|p| p.len() == 1)
                     && let Some(open) = hook["in_open_water"].as_bool()
@@ -856,6 +904,13 @@ impl Baker<'_> {
             ..FunctionRecord::zeroed()
         };
         raw.kind = match modifier["type"].as_str().unwrap() {
+            "minecraft:enchanted_count_increase"
+                if modifier["enchantment"] == "minecraft:looting" =>
+            {
+                raw.count = self.number(&modifier["count"]);
+                FunctionRecord::LOOTING
+            }
+            "minecraft:furnace_smelt" => FunctionRecord::SMELT,
             "minecraft:set_count" => {
                 raw.count = self.number(&modifier["count"]);
                 raw.flags = u8::from(modifier["add"].as_bool().unwrap_or(false));

@@ -885,3 +885,14 @@ so use the positions to compare pursuit and ascent over the whole run.
 The last plot exposes each type to the midday sky. The ruin uses seed 3 at
 chunk (3, 5) with 33 blocks of water above gravel. Its saved mobs go through
 the entity decoder and take a live tick in the replay.
+
+The group recording samples targeting in clear weather, rain and thunder,
+crossings of a three-block deep pool bank, equipment on Normal and Hard,
+player kills with and without a vehicle, and passenger positions at three
+headings. The replay compares hand and mount counts across independent
+samples of 4096 spawns per type and difficulty.
+
+```sh
+tools/mob-probe/run.sh "$ref/groups" variant-groups
+GLOWBERRY_VARIANT_GROUPS="$ref/groups/mobs.txt" cargo test -p glowberry-server --lib -- zombie_variants variant_spawns
+```

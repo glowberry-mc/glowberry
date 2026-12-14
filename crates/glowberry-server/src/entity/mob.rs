@@ -309,7 +309,7 @@ pub struct MobHooks {
     pub read_field: Option<fn(&mut Mob, &str, &Tag) -> bool>,
     pub write_fields: Option<fn(&Mob, &mut Compound)>,
     pub summoned: Option<fn(&mut Mob, &Compound, &mut Rng)>,
-    pub generated: Option<fn(&mut Mob, u16, &mut FeatureRandom)>,
+    pub generated: Option<fn(&mut Mob, u16, glowberry_anvil::Difficulty, &mut FeatureRandom)>,
     /// Runs after age advances. Any drop is applied after movement and damage.
     pub tick: Option<TickHook>,
     /// Runs before targeting and movement, even for a living mob with NoAI.
@@ -333,6 +333,7 @@ pub struct MobHooks {
     pub swimmer: Option<&'static Swimmer>,
     /// Uses water paths and only hunts submerged players by day.
     pub aquatic_hunter: bool,
+    pub seeks_shore: bool,
     /// Replacement type and level event after sustained immersion.
     pub water_conversion: Option<(&'static str, i32)>,
     pub lava_walker: bool,
@@ -340,8 +341,9 @@ pub struct MobHooks {
     pub attack: Option<AttackGoal>,
     /// What it drops when killed, in place of the hostile loot list.
     pub drops: Option<DropsFn>,
+    pub loot_table: Option<&'static str>,
     /// Experience for a kill by a player, in place of the hostile base value.
-    pub experience: Option<fn(&Mob) -> i32>,
+    pub experience: Option<fn(&Mob, &mut Rng) -> i32>,
     /// Damage type of a successful melee hit.
     pub melee_kind: DamageKind,
     /// An effect (registry name, ticks) a melee hit that lands adds to its
@@ -436,10 +438,12 @@ impl MobHooks {
         flight: None,
         swimmer: None,
         aquatic_hunter: false,
+        seeks_shore: false,
         water_conversion: None,
         lava_walker: false,
         attack: None,
         drops: None,
+        loot_table: None,
         experience: None,
         melee_kind: DamageKind::MobAttack,
         hit_effect: None,
@@ -887,7 +891,13 @@ impl Mob {
         snapshot
     }
 
-    pub fn set_generated(&mut self, biome: u16, group_index: u8, random: &mut FeatureRandom) {
+    pub fn set_generated(
+        &mut self,
+        biome: u16,
+        group_index: u8,
+        difficulty: glowberry_anvil::Difficulty,
+        random: &mut FeatureRandom,
+    ) {
         if let Some(appearance) = &self.ty.appearance
             && let Some(rule) = glowberry_data::spawns::variants(appearance.registry)
                 .iter()
@@ -907,7 +917,7 @@ impl Mob {
         }
         self.follow_bonus = random.next_gaussian() * 0.05;
         if let Some(initialise) = self.ty.hooks.generated {
-            initialise(self, biome, random);
+            initialise(self, biome, difficulty, random);
         }
         self.sync.angles = [self.yaw, self.pitch, self.head_yaw]
             .map(glowberry_protocol::packets::play::pack_angle);
@@ -1401,7 +1411,13 @@ impl Mob {
         }
         let mut moved = collide(terrain, &b, self.vel);
         let blocked = moved.collided[0] || moved.collided[2];
-        if blocked && on_ground && self.health > 0.0 && !self.no_ai {
+        let leaving_water = wet
+            && self.ty.hooks.seeks_shore
+            && step.is_some_and(|next| {
+                next.point[1] > self.pos[1]
+                    && !terrain.block(block_at(next.point)).data().fluid.is_water()
+            });
+        if blocked && (on_ground || leaving_water) && self.health > 0.0 && !self.no_ai {
             let height = self.ty.navigation.step_height();
             let stepped = if self.ty.hooks.lava_walker {
                 physics::step_up_with_support::<true, false>(terrain, &b, self.vel, height)

@@ -879,7 +879,12 @@ fn aquatic_packs_and_placements_match_vanilla() {
                 let mut rng = FeatureRandom::new(seed);
                 let mut mob = Mob::new(ty, 1, [0.; 3]);
                 mob.id = i32::from(index) + 1;
-                mob.set_generated(0, if species.jet { index } else { 0 }, &mut rng);
+                mob.set_generated(
+                    0,
+                    if species.jet { index } else { 0 },
+                    glowberry_anvil::Difficulty::Normal,
+                    &mut rng,
+                );
                 group.join(&mut mob, index, &mut rng);
                 let small = fields[4] == "true";
                 match id.name() {
@@ -946,6 +951,7 @@ fn variant_spawns_match_vanilla() {
     };
     let biomes = glowberry_data::SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
     let registry = crate::entity::mob::MobRegistry::vanilla();
+    let (mut game, _dir) = flat_game();
     let mut rows = 0;
     for line in std::fs::read_to_string(path).unwrap().lines() {
         let fields: Vec<_> = line.split_whitespace().collect();
@@ -957,26 +963,39 @@ fn variant_spawns_match_vanilla() {
             .unwrap();
         let kind = ty.natural_spawn().unwrap();
         let biome = biomes.id_of(&format!("minecraft:{region}")).unwrap() as u16;
-        let height = y.parse::<i32>().unwrap() - 63;
+        let height = y.parse::<i32>().unwrap();
+        let pos = BlockPos::new(8, height, 8);
+        game.world.add_test_chunk(ChunkPos::of_block(pos), biome);
+        for dy in -1..=1 {
+            let state = match (floor, dy) {
+                ("dry" | "pool", -1) => block::STONE,
+                ("dry", _) => block::AIR,
+                ("pool" | "deep", _) => block::WATER,
+                _ => panic!("{line}"),
+            };
+            game.world
+                .set_block(BlockPos::new(8, height + dy, 8), state);
+        }
+        let world = SpawnWorld {
+            terrain: &game.world,
+            entities: &mut game.entities,
+            next_id: &mut game.next_entity_id,
+            entity_chunks: &game.entity_chunks,
+        };
         let light = light.parse::<u8>().unwrap();
         let mut random = CarverRandom::new(1);
-        let rule = monster_light_rule(crate::world::Dimension::Overworld);
+        // The probe supplies sky visibility independently of the two light channels.
         let count = (0..1024)
             .filter(|_| {
-                monster_light(light, || light, 0, &mut random, rule)
-                    && match kind {
-                        NaturalSpawn::Submerged { .. } => {
-                            floor == "deep" && drowned_roll(biome, height, &mut random)
-                        }
-                        NaturalSpawn::Exposed { .. } => floor == "dry" && sky == "true",
-                        NaturalSpawn::Monster { .. } => floor == "dry",
-                        _ => panic!("unexpected placement for {name}"),
-                    }
+                world.placement_allows(pos, ty, kind, 0, &mut random, || {
+                    (light, light, sky == "true", 63)
+                })
             })
             .count();
         assert_eq!(count, expected.parse::<usize>().unwrap(), "{line}");
         rows += 1;
     }
+    game.world.shutdown();
     assert_eq!(rows, 384);
 }
 
@@ -1010,7 +1029,9 @@ fn variant_spawns_install_the_recorded_jockeys() {
             let slot = game
                 .summon(kind, [8.5, 50., 8.5], glowberry_nbt::Compound::new())
                 .unwrap();
-            game.entities.mob_mut(slot).set_generated(0, 0, &mut random);
+            game.entities
+                .mob_mut(slot)
+                .set_generated(0, 0, game.world.difficulty(), &mut random);
             SpawnWorld {
                 terrain: &game.world,
                 entities: &mut game.entities,
@@ -1047,5 +1068,102 @@ fn variant_spawns_install_the_recorded_jockeys() {
         }
         assert!(found, "missing {mount}");
     }
+    game.world.shutdown();
+}
+
+#[test]
+fn variant_spawns_equipment_and_mount_rates() {
+    let Some(path) = std::env::var_os("GLOWBERRY_VARIANT_GROUPS") else {
+        return;
+    };
+    let (mut game, _dir) = flat_game();
+    let mut random = FeatureRandom::new(42);
+    let mut split = [[0_i32; 3]; 2];
+    let mut rows = 0;
+    for line in std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .filter(|line| line.starts_with("equip "))
+    {
+        let mut fields = line.splitn(4, ' ');
+        let difficulty = match fields.nth(1).unwrap() {
+            "NORMAL" => Difficulty::Normal,
+            "HARD" => Difficulty::Hard,
+            _ => panic!("{line}"),
+        };
+        game.world.set_difficulty(difficulty);
+        let name = fields.next().unwrap();
+        let mut expected = std::collections::BTreeMap::new();
+        for pair in fields.next().unwrap().trim_matches(['{', '}']).split(", ") {
+            let (key, count) = pair.split_once('=').unwrap();
+            let key = key.trim_end_matches("+armour");
+            if !key.contains("+mounted")
+                || matches!(
+                    (name, key),
+                    ("minecraft:husk", "iron_spear+mounted")
+                        | ("minecraft:drowned", "trident+mounted")
+                )
+            {
+                *expected.entry(key).or_insert(0) += count.parse::<i32>().unwrap();
+            }
+        }
+        let mut observed = std::collections::BTreeMap::new();
+        let ty = crate::entity::mob::test_type(name);
+        for id in 1..=4096 {
+            let mut mob = Mob::new(ty, id, [8.5, 50., 8.5]);
+            mob.id = game.next_entity_id;
+            game.next_entity_id += 1;
+            mob.set_generated(0, 0, difficulty, &mut random);
+            let slot = game.entities.add_mob(mob, game.world.mob_registry());
+            SpawnWorld {
+                terrain: &game.world,
+                entities: &mut game.entities,
+                next_id: &mut game.next_entity_id,
+                entity_chunks: &game.entity_chunks,
+            }
+            .jockey(slot, 0, &mut random);
+            let mob = game.entities.mob(slot);
+            let hand = mob
+                .equipment("mainhand")
+                .item()
+                .name()
+                .trim_start_matches("minecraft:");
+            let key = if mob.vehicle != 0 {
+                format!("{hand}+mounted")
+            } else {
+                hand.to_owned()
+            };
+            *observed.entry(key).or_insert(0) += 1_i32;
+        }
+        for (i, hand) in ["iron_shovel", "iron_sword", "iron_spear"]
+            .into_iter()
+            .enumerate()
+        {
+            split[0][i] += expected.get(hand).copied().unwrap_or_default();
+            split[1][i] += observed.get(hand).copied().unwrap_or_default();
+        }
+        for (key, count) in expected {
+            if key == "air" {
+                continue;
+            }
+            let got = observed.get(key).copied().unwrap_or(0);
+            // Independent spawn samples. Compare each hand and mounted group separately.
+            assert!(
+                got > 0 && f64::from((count - got).abs()) < 4. * f64::from(count + got).sqrt(),
+                "{line} {key} got {got}"
+            );
+        }
+        rows += 1;
+    }
+    // Pool the rarer weapons across both difficulties and the two types
+    // sharing the roll. A change in the overall rate should not hide a bias.
+    let shares = split.map(|counts| {
+        let total = f64::from(counts.iter().sum::<i32>());
+        counts.map(|count| f64::from(count) / total)
+    });
+    for (reference, actual) in shares[0].into_iter().zip(shares[1]) {
+        assert!((reference - actual).abs() < 0.1, "{split:?}");
+    }
+    assert_eq!(rows, 6);
     game.world.shutdown();
 }

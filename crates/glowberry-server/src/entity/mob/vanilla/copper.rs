@@ -105,7 +105,7 @@ pub(super) static GOLEM: MobType = MobType {
                 1 + rng.below(3) as i32 + (rng.next_f32() * f32::from(looting)).round() as i32;
             smallvec::smallvec![farm_stack("copper_ingot", count)]
         }),
-        experience: Some(|_| 0),
+        experience: Some(|_, _| 0),
         ..MobHooks::DEFAULT
     },
 };

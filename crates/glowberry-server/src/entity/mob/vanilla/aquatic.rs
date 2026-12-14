@@ -369,7 +369,7 @@ pub const fn definition(
             read_field: Some(read),
             write_fields: Some(write),
             drops: Some(drops),
-            generated: Some(|mob, _, rng| {
+            generated: Some(|mob, _, _, rng| {
                 let seed = rng.below(i32::MAX);
                 initialise(mob, &mut Rng::seeded(seed as u64));
             }),

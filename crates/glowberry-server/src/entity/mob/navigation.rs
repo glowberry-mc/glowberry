@@ -705,6 +705,8 @@ impl Mob {
                     } else {
                         30
                     }
+                } else if self.ty.hooks.seeks_shore {
+                    20
                 } else if self.ty.hooks.flight.is_some() {
                     10
                 } else {
