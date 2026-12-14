@@ -65,6 +65,16 @@ pub enum Dispense {
     Shoot(ItemStack),
     Boat(boat::Kind, [f64; 3], ItemStack),
     Target(Target, usize, ItemStack, usize),
+    Finish(usize, Completion),
+}
+
+/// These block changes already succeeded. Apply their effects (bee exits
+/// or golem construction) before updating the slot and playing feedback.
+#[derive(Clone, Debug)]
+pub enum Completion {
+    Pumpkin,
+    Shears(ItemStack),
+    Bottle(i32, ItemStack),
 }
 
 mod registry;
@@ -76,11 +86,10 @@ pub enum Target {
     Equip,
     Shear,
     Spawn,
-    Golem,
 }
 
 /// A registered handler receives one item and returns its replacement.
-/// Returning None falls back to dropping the item.
+/// Returning None continues with the item's configured actions.
 pub type Handler = fn(&mut BlockWorld<'_>, BlockPos, Direction, &ItemStack) -> Option<ItemStack>;
 
 #[derive(Clone, Copy)]
@@ -133,12 +142,9 @@ fn fire(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
     let handlers = &level.rules.dispensers;
     if crate::enchantments::component(&stack, "minecraft:dispense_behavior").is_none()
         && let Ok(i) = handlers.binary_search_by_key(&stack.item().0, |(id, _)| id.0)
+        && let Some(result) = handlers[i].1(level, pos, facing, &stack.with_count(1))
     {
-        match handlers[i].1(level, pos, facing, &stack.with_count(1)) {
-            Some(result) => pulse.exchange(level, &stack, result, Feedback::Click),
-            None => pulse.drop(level, &stack),
-        }
-        return;
+        return pulse.exchange(level, stack.count(), result, Feedback::Click);
     }
     pulse.run(level, &stack, 0);
 }
@@ -157,7 +163,7 @@ impl Pulse {
         let rules = level.rules;
         let world = level.world_mut().unwrap();
         let Some(target) = Container::at(world, rules, front) else {
-            return world.block_entity(front).is_some();
+            return false;
         };
         target.unpack(world);
         if target.insert(world, self.facing.opposite(), one, None) == 1 {
@@ -185,14 +191,14 @@ impl Pulse {
     fn exchange(
         self,
         level: &mut BlockWorld<'_>,
-        stack: &ItemStack,
+        count: i32,
         result: ItemStack,
         feedback: Feedback,
     ) {
         let rules = level.rules;
         let world = level.world_mut().unwrap();
         let container = Container::at(world, rules, self.pos).expect("dispenser inventory");
-        if stack.count() == 1 {
+        if count == 1 {
             container.set(world, self.slot, result);
         } else {
             take(world, self.pos, self.slot);
@@ -280,6 +286,19 @@ impl Pulse {
         redstone::notify_comparators(level, pos);
     }
 
+    pub(crate) fn complete(self, level: &mut BlockWorld<'_>, pending: Completion) {
+        match pending {
+            Completion::Pumpkin => self.consume(level, Feedback::Click),
+            Completion::Shears(stack) => self.wear(level, &stack, Feedback::Click),
+            Completion::Bottle(count, result) => self.exchange(
+                level,
+                count,
+                result,
+                Feedback::Face("minecraft:item.bottle.fill", 1., 1.),
+            ),
+        }
+    }
+
     pub(crate) fn resume(
         self,
         level: &mut BlockWorld<'_>,
@@ -321,14 +340,12 @@ impl Pulse {
                 }
                 Action::Drop => return self.drop(level, stack),
                 Action::Shoot(config) => {
-                    if !matches!(
-                        one.item().name(),
-                        "minecraft:fire_charge"
-                            | "minecraft:firework_rocket"
-                            | "minecraft:arrow"
-                            | "minecraft:spectral_arrow"
-                            | "minecraft:tipped_arrow"
-                    ) && Thrown::from_item(one.item()).is_none()
+                    if !tags::item::ARROWS.contains(one.item().0)
+                        && !matches!(
+                            one.item().name(),
+                            "minecraft:fire_charge" | "minecraft:firework_rocket"
+                        )
+                        && Thrown::from_item(one.item()).is_none()
                     {
                         continue;
                     }
@@ -374,7 +391,7 @@ impl Pulse {
                         continue;
                     };
                     level.play_sound(None, front, sound, 1., 1.);
-                    return self.exchange(level, stack, result, Feedback::Click);
+                    return self.exchange(level, stack.count(), result, Feedback::Click);
                 }
                 Action::Pour => {
                     let Some(bucket) =
@@ -390,28 +407,28 @@ impl Pulse {
                     }
                     return self.exchange(
                         level,
-                        stack,
+                        stack.count(),
                         crate::loot::farm_stack("bucket", 1),
                         Feedback::Click,
                     );
                 }
                 Action::Bottle => {
-                    let result = if tags::block::BEEHIVES.contains(state.block().0)
+                    if tags::block::BEEHIVES.contains(state.block().0)
                         && let Some(row) = level.rules.cauldron_exchange(state, one.item())
                     {
                         let result = row.result.clone();
-                        level.set_block(front, row.next, flags::DEFAULT);
-                        result
-                    } else if level.is_water(front) {
-                        crate::potion::water_bottle()
-                    } else {
+                        hive::harvest(level, front, row.next, None, false);
+                        return self.release(
+                            level,
+                            Dispense::Finish(self.slot, Completion::Bottle(stack.count(), result)),
+                        );
+                    }
+                    if !level.is_water(front) {
                         continue;
-                    };
-                    return self.exchange(
+                    }
+                    return self.complete(
                         level,
-                        stack,
-                        result,
-                        Feedback::Face("minecraft:item.bottle.fill", 1., 1.),
+                        Completion::Bottle(stack.count(), crate::potion::water_bottle()),
                     );
                 }
                 Action::Mud => {
@@ -424,7 +441,7 @@ impl Pulse {
                     level.set_block(front, block::MUD, flags::DEFAULT);
                     return self.exchange(
                         level,
-                        stack,
+                        stack.count(),
                         crate::loot::farm_stack("glass_bottle", 1),
                         Feedback::Click,
                     );
@@ -436,8 +453,17 @@ impl Pulse {
                         return target(level, Target::Shear);
                     }
                     hive::shear_combs(level, front);
-                    level.set_block(front, state.with(HONEY_LEVEL, 0).unwrap(), flags::DEFAULT);
-                    return self.wear(level, stack, Feedback::Click);
+                    hive::harvest(
+                        level,
+                        front,
+                        state.with(HONEY_LEVEL, 0).unwrap(),
+                        None,
+                        true,
+                    );
+                    return self.release(
+                        level,
+                        Dispense::Finish(self.slot, Completion::Shears(stack.clone())),
+                    );
                 }
                 Action::Grow => {
                     level.dispensing_meal = true;
@@ -462,8 +488,10 @@ impl Pulse {
                     {
                         continue;
                     }
-                    level.set_block(front, block::CARVED_PUMPKIN, flags::DEFAULT);
-                    return target(level, Target::Golem);
+                    if !level.set_block(front, block::CARVED_PUMPKIN, flags::DEFAULT) {
+                        continue;
+                    }
+                    return self.release(level, Dispense::Finish(self.slot, Completion::Pumpkin));
                 }
                 Action::Place => {
                     let min = [front.x, front.y, front.z].map(f64::from);
@@ -505,7 +533,16 @@ impl Pulse {
                             crate::block_entity::BlockEntityData::Storage(storage),
                         );
                     }
-                    level.play_sound(None, front, "minecraft:block.stone.place", 1., 0.8);
+                    let group = level.block(front).block().data().sound_group();
+                    if let Some(sound) = group.place_sound {
+                        level.play_sound(
+                            None,
+                            front,
+                            sound.name(),
+                            (group.volume + 1.) * 0.5,
+                            group.pitch * 0.8,
+                        );
+                    }
                 }
                 Action::Ignite => {
                     if state.block() == block::TNT.block() {

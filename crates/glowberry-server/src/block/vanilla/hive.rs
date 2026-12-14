@@ -76,16 +76,25 @@ fn interact_item(
     } else {
         return false;
     };
-    let smoked = smoked(level, pos);
+    harvest(level, pos, next, Some((actor.entity_id, hand)), shear);
+    true
+}
+
+pub(super) fn harvest(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    next: BlockState,
+    actor: Option<(i32, Hand)>,
+    shear: bool,
+) {
+    let smoked = actor.is_some() && smoked(level, pos);
     level.set_block(pos, next, flags::DEFAULT);
     level.effects.push(Effect::HarvestHive {
         pos,
-        entity_id: actor.entity_id,
-        hand,
+        actor,
         shear,
         smoked,
     });
-    true
 }
 
 pub(super) fn shear_combs(level: &mut BlockWorld<'_>, pos: BlockPos) {

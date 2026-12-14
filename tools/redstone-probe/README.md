@@ -302,6 +302,12 @@ visible.
   constructing a copper golem.
 * `animals` checks sheep shearing, saddling a pig, equipping a zombie and
   the item dropped beside a cow. Wool quantity varies from one to three.
+* `shear` seeds each hive with two bees using `data x y z <nbt>`. It checks
+  both harvests, a mooshroom turning into a cow, a saddled pig and an
+  already shorn sheep. A packet test checks the entity sounds separately.
+* `leash` checks the snip, dropped lead and shears wear. `chest` checks
+  one wax sound before both chest events, a slab, a campfire and a dropper
+  facing a hive. `eject` faces droppers towards a sign and a bell.
 * `ammo`, `boats` and `eggs` check the entities after their first tick.
   Projectile spread and the animal's random voice variant can vary.
 * `overrides` selects a named and an inline behaviour, drops a lava

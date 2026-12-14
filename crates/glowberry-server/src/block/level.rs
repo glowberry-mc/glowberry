@@ -280,8 +280,7 @@ pub enum Effect {
     },
     HarvestHive {
         pos: BlockPos,
-        entity_id: i32,
-        hand: Hand,
+        actor: Option<(i32, Hand)>,
         shear: bool,
         smoked: bool,
     },

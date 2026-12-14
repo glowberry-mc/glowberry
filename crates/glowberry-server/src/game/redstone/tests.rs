@@ -65,6 +65,7 @@ enum Kind<'a> {
     Book([i32; 3], usize),
     Button([i32; 3], i32),
     Summon(&'a str, [f64; 3], &'a str),
+    Data([i32; 3], &'a str),
     Kill,
     Items([i32; 3], usize, &'a str, i32),
     /// The time of day.
@@ -172,6 +173,7 @@ fn parse(layouts: &str) -> Vec<Layout<'_>> {
                 fields[6],
                 number(7),
             ),
+            "data" => Kind::Data([number(2), number(3), number(4)], fields[5]),
             "kill" => Kind::Kill,
             "time" => Kind::Time(fields[2].parse().unwrap()),
             "weather" => Kind::Weather(fields[2]),
@@ -310,6 +312,13 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
             if !name.ends_with("hopper") {
                 crate::block::redstone::notify_comparators(&mut level, pos);
             }
+        }
+        Kind::Data([x, y, z], nbt) => {
+            let data = crate::game::commands::saved_compound(nbt).unwrap();
+            level.world_mut().unwrap().set_block_entity(
+                BlockPos::new(x, layout.y + y, z),
+                BlockEntityData::from_nbt(Box::new(data)),
+            );
         }
         Kind::Summon(kind, [x, y, z], nbt) => {
             game.summon_for_trace(kind, [x, f64::from(layout.y) + y, z], nbt);
@@ -703,8 +712,8 @@ fn run(layouts: &[Layout<'_>]) -> String {
 /// their place to the nearest thousandth of a block.
 fn entity_summary(case: &str, line: &str) -> String {
     let fields: Vec<&str> = line.split(' ').collect();
-    if fields[0] == "item" && case == "honey" {
-        // Shears always drop three combs. Only the scatter varies.
+    if fields[0] == "item" && matches!(case, "honey" | "dispense_shear" | "dispense_leash") {
+        // Keep exact counts for combs, mushrooms and leads. Only the scatter varies.
         return fields[4..].join(" ");
     }
     if fields[0] == "item" && case != "shulker_viewers" {
@@ -716,10 +725,12 @@ fn entity_summary(case: &str, line: &str) -> String {
             .map_or(fields[4], |(name, _)| name);
         return format!("item {name} {}", fields[5..].join(" "));
     }
-    if case == "aquatic_buckets" && fields[0] == "cod" {
-        // Compare the release block even if the fish starts swimming.
+    if (case == "aquatic_buckets" && fields[0] == "cod")
+        || (case == "dispense_shear" && fields[0] == "bee")
+    {
+        // Compare the release block despite random first-tick movement.
         let [x, y, z] = [1, 2, 3].map(|i| fields[i].parse::<f64>().unwrap().floor() as i32);
-        return format!("cod {x} {y} {z}");
+        return format!("{} {x} {y} {z}", fields[0]);
     }
     if fields[0] == "arrow" || matches!(case, "thrown_dispensers" | "dispense_ammo") {
         // A dispenser's aim is random.
@@ -1001,6 +1012,89 @@ fn two_dispensers_cannot_shear_the_same_sheep_in_one_tick() {
     ));
     assert!(trace.contains("dispense_pair 5 d 6,0,8 4=shearsx1/1"));
     assert!(trace.contains("dispense_pair 5 d 8,0,8 4=shearsx1/0"));
+}
+
+#[test]
+fn player_shearing_a_brown_mooshroom_keeps_its_health_and_drops_five_mushrooms() {
+    let (_dir, mut game, pos) = game_at_spawn();
+    let feet = game.players[0].position;
+    let slot = game
+        .summon(
+            "minecraft:mooshroom",
+            feet,
+            glowberry_nbt::Compound::new()
+                .with("Type", "brown")
+                .with("Health", 6.0_f32),
+        )
+        .unwrap();
+    let id = game.entities.mob(slot).id;
+    game.players[0].tracking.insert(id);
+    game.players[0]
+        .inventory
+        .set_slot(HOTBAR.start, crate::loot::farm_stack("shears", 1));
+    game.interact_mob(0, id, glowberry_protocol::packets::block::Hand::Main);
+    game.sweep_entities();
+    let cow = game.entities.mob(game.entities.mob_slots().next().unwrap());
+    assert_eq!((cow.type_id.name(), cow.health), ("minecraft:cow", 6.));
+    assert_eq!(
+        game.players[0]
+            .inventory
+            .main_hand()
+            .integer_component("minecraft:damage", Some(0)),
+        Some(1)
+    );
+    assert_eq!(
+        game.entities_for_trace(pos.y)
+            .iter()
+            .filter(|row| row.ends_with(" brown_mushroomx1"))
+            .count(),
+        5
+    );
+}
+
+#[test]
+fn dispenser_shear_sound_follows_the_entity_on_the_blocks_channel() {
+    use glowberry_protocol::{Clientbound, Reader, packets::block::EntitySound};
+    let dir = TestWorld(std::env::temp_dir().join(format!("glowberry-shear-{}", Uuid::new_v4())));
+    let mut game = open_game(&dir.0);
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    let mut packets = join_probe(&mut game, [8.5, 96., 8.5]);
+    let shears = crate::loot::farm_stack("shears", 1);
+    for (x, kind, silent) in [
+        (3, "sheep", false),
+        (6, "mooshroom", false),
+        (10, "sheep", true),
+    ] {
+        let slot = game
+            .summon(
+                &format!("minecraft:{kind}"),
+                [f64::from(x) + 0.5, 96., 8.5],
+                glowberry_nbt::Compound::new().with("Silent", silent),
+            )
+            .unwrap();
+        let id = game.entities.mob(slot).id;
+        assert!(game.dispenser_target(
+            BlockPos::new(x, 96, 8),
+            crate::block::dispenser::Target::Shear,
+            &shears
+        ));
+        let mut sounds = std::iter::from_fn(|| packets.try_recv().ok())
+            .filter(|bytes| Reader::new(bytes).varint().unwrap() == EntitySound::ID);
+        if !silent {
+            let bytes = sounds.next().unwrap();
+            let mut reader = Reader::new(&bytes);
+            assert_eq!(reader.varint().unwrap(), EntitySound::ID);
+            let sound =
+                glowberry_data::SoundEventId::from_name(&format!("minecraft:entity.{kind}.shear"))
+                    .unwrap();
+            assert_eq!(reader.varint().unwrap(), i32::from(sound.0) + 1);
+            assert_eq!(reader.varint().unwrap(), 4);
+            assert_eq!(reader.varint().unwrap(), id);
+            assert_eq!(reader.f32().unwrap(), 1.);
+            assert_eq!(reader.f32().unwrap(), 1.);
+        }
+        assert!(sounds.next().is_none());
+    }
 }
 
 #[test]

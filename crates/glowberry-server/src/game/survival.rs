@@ -866,23 +866,27 @@ impl Game {
                 }
                 block::Effect::HarvestHive {
                     pos,
-                    entity_id,
-                    hand,
+                    actor,
                     shear,
                     smoked,
                 } => {
-                    if let Some(index) = self.players.iter().position(|p| p.entity_id == entity_id)
-                    {
-                        if shear {
-                            self.damage_held_item(
-                                index,
-                                hand == glowberry_protocol::packets::block::Hand::Off,
-                                1,
-                            );
-                        }
-                        if !smoked {
-                            self.disturb_hive(pos, index);
-                        }
+                    // Send the shearing sound before the bees play their exit sounds.
+                    send_effects(&self.players, &mut self.rng, rest.drain(..));
+                    let player = actor.and_then(|(id, hand)| {
+                        self.players
+                            .iter()
+                            .position(|p| p.entity_id == id)
+                            .map(|i| (i, hand))
+                    });
+                    if shear && let Some((index, hand)) = player {
+                        self.damage_held_item(
+                            index,
+                            hand == glowberry_protocol::packets::block::Hand::Off,
+                            1,
+                        );
+                    }
+                    if !smoked {
+                        self.disturb_hive(pos, player.map(|(index, _)| index));
                     }
                 }
                 block::Effect::Dispense { pos, facing, item } => self.dispense(pos, facing, item),

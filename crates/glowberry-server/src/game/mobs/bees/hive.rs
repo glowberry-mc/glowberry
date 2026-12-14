@@ -40,7 +40,7 @@ pub(super) fn shelter(world: &World) -> bool {
 
 enum Exit {
     Normal,
-    Harvest(usize),
+    Harvest(Option<usize>),
     Smoked,
 }
 
@@ -245,24 +245,26 @@ impl Game {
             }
         }
         match exit {
-            Exit::Harvest(index) => self.anger_bee(slot, *index),
+            Exit::Harvest(Some(index)) => self.anger_bee(slot, *index),
             Exit::Smoked => {
                 let mob = self.entities.mob_mut(slot);
                 let mut flight = Flight::of(mob);
                 flight.excluded = 400;
                 flight.store(mob);
             }
-            Exit::Normal => {}
+            Exit::Normal | Exit::Harvest(None) => {}
         }
         self.hive_sound(pos, "minecraft:block.beehive.exit");
         true
     }
 
-    pub(in crate::game) fn disturb_hive(&mut self, pos: BlockPos, index: usize) {
+    pub(in crate::game) fn disturb_hive(&mut self, pos: BlockPos, index: Option<usize>) {
         if occupants(&self.world, pos).is_empty() {
             return;
         }
-        self.anger_bees(centre(pos), index, 8.0);
+        if let Some(index) = index {
+            self.anger_bees(centre(pos), index, 8.0);
+        }
         self.release_bees(pos, Exit::Harvest(index));
     }
 
@@ -311,7 +313,7 @@ impl Game {
             let exit = if crate::block::hive::smoked(&level, pos) {
                 Exit::Smoked
             } else {
-                Exit::Harvest(index)
+                Exit::Harvest(Some(index))
             };
             let flower = data.get("flower_pos").and_then(bee::position);
             for tag in bees {

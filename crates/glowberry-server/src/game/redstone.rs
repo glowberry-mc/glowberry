@@ -200,6 +200,13 @@ impl super::Game {
         let step = facing.step().map(f64::from);
         let mut position = dispense_slot(pos, facing);
         match item {
+            Dispense::Finish(slot, pending) => {
+                let pulse = crate::block::dispenser::Pulse { pos, facing, slot };
+                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                pulse.complete(&mut level, pending);
+                let effects = level.effects;
+                self.apply_effects(effects);
+            }
             Dispense::Target(target, slot, stack, next) => {
                 let pulse = crate::block::dispenser::Pulse { pos, facing, slot };
                 let success =
@@ -502,6 +509,10 @@ impl super::Game {
                 })
             })
             .collect();
+        for knot in self.entities.links.knots() {
+            let [x, y, z] = super::leads::knot_position(knot.pos);
+            lines.push(format!("n leash_knot {x} {} {z}", y - f64::from(base)));
+        }
         lines.sort();
         lines
     }

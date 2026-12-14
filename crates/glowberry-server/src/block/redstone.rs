@@ -201,7 +201,7 @@ impl BlockWorld<'_> {
             if matches!(
                 self.effects.last(),
                 Some(Effect::Dispense {
-                    item: super::Dispense::Target(..),
+                    item: super::Dispense::Target(..) | super::Dispense::Finish(..),
                     ..
                 })
             ) {

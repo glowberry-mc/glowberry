@@ -307,6 +307,11 @@ impl Game {
             std::sync::Arc::make_mut(replacement.extra.get_or_insert_with(Default::default))
                 .insert("CanPickUpLoot", true);
         }
+        if mob.type_id.name() == crate::entity::mob::vanilla::storm::MOOSHROOM {
+            replacement.no_ai = mob.no_ai;
+            replacement.health = mob.health;
+            replacement.age = mob.age;
+        }
         if matches!(mob.type_id.name(), "minecraft:pig" | "minecraft:villager") {
             replacement.no_ai = mob.no_ai;
             std::sync::Arc::make_mut(replacement.extra.get_or_insert_with(Default::default))

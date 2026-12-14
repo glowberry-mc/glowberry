@@ -227,7 +227,7 @@ fn breeding_and_stinging_use_the_animal_and_damage_ticks() {
     fill(&mut game, blocks::BEE_NEST, 5, false, &[24]);
     game.players[0].position = [8.5, 81., 5.5];
     game.players[0].spawn_protection = 0;
-    game.disturb_hive(HIVE, 0);
+    game.disturb_hive(HIVE, Some(0));
     let slot = game.entities.mob_slots().next().unwrap();
     assert!(neutral::anger(game.entities.mob(slot)).is_some());
     tick(&mut game);
