@@ -170,8 +170,8 @@ impl Chunks {
 
     /// Applies the save byte budget to unloads in an offline benchmark.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn limit_unloads(&mut self) {
-        self.saves.limit_unloads = true;
+    pub(super) fn limit_unloads(&mut self, enabled: bool) {
+        self.saves.limit_unloads = enabled;
     }
 
     /// Takes a chunk out of the world, saving it as it is now if it changed.

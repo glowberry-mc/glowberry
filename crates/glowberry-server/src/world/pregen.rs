@@ -524,7 +524,7 @@ impl Square {
         match schedule {
             Schedule::Live => {
                 world.io.send(io::Request::BenchmarkRows);
-                world.chunks.limit_unloads();
+                world.chunks.limit_unloads(true);
                 let mut next_z = min_z;
                 let mut done_z = min_z;
                 let mut unloaded_z = min_z;
@@ -547,6 +547,8 @@ impl Square {
                     // Arrival bursts must not age scheduled work.
                     world.tick_with(world.time, |io| first.take().or_else(|| io.next_loaded()));
                     Self::save_arrivals(world)?;
+                    // No player requests or view cancellations can interrupt a
+                    // benchmark, so a working IO thread must deliver a chunk.
                     if world.waiting_chunks() > 0 && world.arrived_chunks() == before {
                         return Err("chunk IO stopped during pregeneration".into());
                     }
@@ -583,6 +585,7 @@ impl Square {
             }
         }
         world.unload_unless(|_| false);
+        world.chunks.limit_unloads(false);
         timing::FLUSH
             .measure(|| world.flush_save().recv())
             .map_err(|_| "chunk IO stopped before flush".to_string())
