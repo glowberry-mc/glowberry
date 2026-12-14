@@ -16,9 +16,15 @@ use azalea::{
     world::WorldName,
 };
 
-pub(super) type FireballHits = Arc<Mutex<Option<MinecraftEntityId>>>;
+#[derive(Default)]
+pub(super) struct HitSources {
+    fireball: Option<MinecraftEntityId>,
+    melee: Option<MinecraftEntityId>,
+}
 
-pub(super) async fn handle(bot: Client, event: Event, hits: FireballHits) -> eyre::Result<()> {
+pub(super) type Hits = Arc<Mutex<HitSources>>;
+
+pub(super) async fn handle(bot: Client, event: Event, hits: Hits) -> eyre::Result<()> {
     match event {
         Event::Spawn => {
             if let Err(error) = check(&bot, &hits).await {
@@ -30,16 +36,21 @@ pub(super) async fn handle(bot: Client, event: Event, hits: FireballHits) -> eyr
         Event::Packet(packet) => {
             if let ClientboundGamePacket::DamageEvent(hit) = &*packet
                 && hit.entity_id == bot.minecraft_id()?
-                && hit.source_direct_id.0.is_some()
-                && let Some(shooter) = hit.source_cause_id.0
+                && let Some(direct) = hit.source_direct_id.0
+                && let Some(cause) = hit.source_cause_id.0
             {
                 let world = bot.world()?;
-                let damage_type = world.read().registries.identifier_to_protocol_id(
-                    "minecraft:damage_type",
-                    "minecraft:fireball".into(),
-                );
-                if Some(hit.source_type_id) == damage_type {
-                    *hits.lock().unwrap() = Some(shooter);
+                let is_damage = |name: &'static str| {
+                    world
+                        .read()
+                        .registries
+                        .identifier_to_protocol_id("minecraft:damage_type", name.into())
+                        == Some(hit.source_type_id)
+                };
+                if is_damage("minecraft:fireball") {
+                    hits.lock().unwrap().fireball = Some(cause);
+                } else if direct == cause && is_damage("minecraft:mob_attack") {
+                    hits.lock().unwrap().melee = Some(cause);
                 }
             }
         }
@@ -53,23 +64,25 @@ pub(super) async fn handle(bot: Client, event: Event, hits: FireballHits) -> eyr
     Ok(())
 }
 
-async fn check(bot: &Client, hits: &FireballHits) -> eyre::Result<()> {
+async fn check(bot: &Client, hits: &Hits) -> eyre::Result<()> {
     bot.write_command_packet("gamerule spawn_mobs false");
-    bot.write_command_packet("difficulty normal");
+    // Clear slimes that spawned before the game rule took effect.
+    bot.write_command_packet("difficulty peaceful");
     bot.write_command_packet("give @s diamond_sword 1");
     // Newly joined players have brief damage protection.
     bot.wait_ticks(65).await;
+    bot.write_command_packet("difficulty normal");
     let start = bot.position()?;
     blaze(bot, hits).await?;
     leave_blaze_arena(bot, start + Vec3::new(32.0, 0.0, 0.0)).await?;
     wither_skeleton(bot).await?;
-    magma_cube(bot).await?;
+    magma_cube(bot, hits).await?;
     spawner(bot).await?;
     nether_spawning(bot).await
 }
 
 /// A blaze charges, shoots small fireballs that hurt, and drops a rod or XP.
-async fn blaze(bot: &Client, hits: &FireballHits) -> eyre::Result<()> {
+async fn blaze(bot: &Client, hits: &Hits) -> eyre::Result<()> {
     let health = bot.health()?;
     let xp = bot.experience()?.total;
     // At ten blocks the spread can send every shot past a stationary player.
@@ -91,7 +104,7 @@ async fn blaze(bot: &Client, hits: &FireballHits) -> eyre::Result<()> {
         fireball |= bot
             .nearest_entity_by::<(), With<SmallFireball>>(|_| true)?
             .is_some();
-        hurt |= *hits.lock().unwrap() == Some(id) && bot.health()? < health;
+        hurt |= hits.lock().unwrap().fireball == Some(id) && bot.health()? < health;
         if charged && fireball && hurt {
             break;
         }
@@ -264,10 +277,13 @@ async fn wither_skeleton(bot: &Client) -> eyre::Result<()> {
 
 /// A size 2 magma cube hops about, bites when it touches the player, and
 /// bursts into 2 to 4 size 1 cubes when it dies.
-async fn magma_cube(bot: &Client) -> eyre::Result<()> {
+async fn magma_cube(bot: &Client, hits: &Hits) -> eyre::Result<()> {
     bot.write_command_packet("effect clear @s");
     bot.write_command_packet("effect give @s instant_health 1 3");
-    bot.write_command_packet("summon magma_cube ~ ~ ~5 {Size:1}");
+    // The first hop can take the cube away before it targets us. From five
+    // blocks away even vanilla can take over 400 ticks to bite. Start closer
+    // but still outside the size 2 cube's reach.
+    bot.write_command_packet("summon magma_cube ~ ~ ~2.5 {Size:1}");
     let mut cube = None;
     for _ in 0..60 {
         cube = bot.nearest_entity_by::<(), With<MagmaCube>>(|_| true)?;
@@ -284,23 +300,27 @@ async fn magma_cube(bot: &Client) -> eyre::Result<()> {
     let id = cube.minecraft_id()?;
     let health = bot.health()?;
     let (mut low, mut high) = (f64::MAX, f64::MIN);
-    let mut bitten = false;
-    // The instant health from above can land after the first reading, so a
-    // bite counts as any fall from the tick before, not from the start.
+    // Instant health can arrive after the first reading. Watch for a drop
+    // between ticks and the cube's damage packet, in either order.
+    let mut hurt = false;
     let mut last = health;
     for _ in 0..400 {
         let y = cube.position()?.y;
         (low, high) = (low.min(y), high.max(y));
         let now = bot.health()?;
-        if now < last {
-            bitten = true;
+        hurt |= now < last;
+        if hurt && hits.lock().unwrap().melee == Some(id) {
             break;
         }
         last = now;
         bot.wait_ticks(1).await;
     }
     eyre::ensure!(high - low > 0.5, "magma cube never jumped ({low}..{high})");
-    eyre::ensure!(bitten, "magma cube never bit the player");
+    eyre::ensure!(
+        hits.lock().unwrap().melee == Some(id),
+        "magma cube never bit the player"
+    );
+    eyre::ensure!(hurt, "the magma cube's bite did not lower health");
     println!(
         "[{}] magma cube hopped by {:.2} blocks and bit the player, health {health} -> {}",
         bot.username(),
@@ -333,7 +353,8 @@ async fn magma_cube(bot: &Client) -> eyre::Result<()> {
                 pieces += 1;
             }
         }
-        if pieces > 0 {
+        // The children can arrive in separate client updates.
+        if pieces >= 2 {
             break;
         }
         bot.wait_ticks(1).await;
