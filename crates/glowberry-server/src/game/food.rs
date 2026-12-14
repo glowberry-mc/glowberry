@@ -1,45 +1,32 @@
-//! Food use, including effect and remainder components.
+//! Item use can finish without feeding the player, as with milk and potions.
 
-use glowberry_data::{ItemId, StaticRegistry, food};
+use glowberry_data::{
+    ItemId, SoundEventId, StaticRegistry, TagKey,
+    food::{self, Action, Food},
+};
 use glowberry_protocol::{
     encode,
-    item::{Component, ComponentType, ComponentValue as V, ItemStack},
+    item::{Component, ComponentValue as V, ItemStack},
     packets::{
-        block::Hand,
-        play::{Sound, SoundSource},
+        block::{self, Hand},
+        play::{Cooldown, Sound, SoundSource},
     },
 };
 
 use super::{Game, effects::Living, play::GameMode};
-use crate::effects::{Effect, EffectId};
+use crate::{
+    effects::{Effect, EffectId},
+    enchantments::component,
+    entity::mob::block_at,
+};
 
 pub(super) struct Meal {
-    nutrition: i32,
-    saturation: f32,
-    pub always: bool,
+    pub food: Option<Food>,
     pub ticks: u16,
-}
-
-fn component<'a>(stack: &'a ItemStack, name: &str) -> Option<Option<&'a Component>> {
-    stack.patch()?.get(ComponentType::from_name(name)?)
 }
 
 pub(super) fn meal(stack: &ItemStack) -> Option<Meal> {
     let default = food::get(stack.item());
-    let (nutrition, saturation, always) = match component(stack, "minecraft:food") {
-        Some(Some(Component::Other(V::Record(values)))) => match values.as_ref() {
-            [V::VarInt(nutrition), V::Float(saturation), V::Bool(always)] => {
-                (*nutrition, f32::from_bits(*saturation), *always)
-            }
-            _ => return None,
-        },
-        None if default.is_none() => (0, 0.0, true),
-        None => {
-            let food = default?;
-            (food.nutrition, food.saturation, food.always)
-        }
-        _ => return None,
-    };
     let ticks = match component(stack, "minecraft:consumable") {
         Some(Some(Component::Other(V::Record(values)))) => match values.first() {
             Some(V::Float(seconds)) => (f32::from_bits(*seconds) * 20.0) as u16,
@@ -48,12 +35,20 @@ pub(super) fn meal(stack: &ItemStack) -> Option<Meal> {
         None => default?.ticks,
         _ => return None,
     };
-    Some(Meal {
-        nutrition,
-        saturation,
-        always,
-        ticks,
-    })
+    let food = match component(stack, "minecraft:food") {
+        Some(Some(Component::Other(V::Record(values)))) => match values.as_ref() {
+            [V::VarInt(nutrition), V::Float(saturation), V::Bool(always)] => Some(Food {
+                nutrition: *nutrition,
+                saturation: f32::from_bits(*saturation),
+                always: *always,
+            }),
+            _ => return None,
+        },
+        None => default.and_then(|item| item.food),
+        Some(None) => None,
+        _ => return None,
+    };
+    Some(Meal { food, ticks })
 }
 
 impl Game {
@@ -73,8 +68,11 @@ impl Game {
                 ..Default::default()
             },
         );
+        self.food_sound(index, stack, false);
         let player = &mut self.players[index];
-        player.vitals.eat(meal.nutrition, meal.saturation);
+        if let Some(food) = meal.food {
+            player.vitals.eat(food.nutrition, food.saturation);
+        }
         let position = player.position;
         let default = food::get(stack.item());
         if player.game_mode != GameMode::Creative {
@@ -96,44 +94,37 @@ impl Game {
             }
         }
         let target = Living::Player(index);
-        let consumable = component(stack, "minecraft:consumable");
-        match consumable {
+        if meal.food.is_some() {
+            self.food_sound(index, stack, true);
+            let pitch = 0.9 + self.rng.next_f32() * 0.1;
+            self.observer_sound(index, "minecraft:entity.player.burp", 0.5, pitch);
+        }
+        let omen = match component(stack, "minecraft:ominous_bottle_amplifier") {
+            Some(Some(Component::Other(V::VarInt(level)))) => u8::try_from(*level).ok(),
+            None => default.and_then(|item| item.omen),
+            _ => None,
+        };
+        if let Some(level) = omen {
+            let id = EffectId::named("minecraft:bad_omen").unwrap();
+            self.clear_effects(target, Some(id));
+            self.add_effect(target, Effect::new(id, 120_000, level, true));
+            self.entity_sound_from(
+                "minecraft:event.mob_effect.bad_omen",
+                position,
+                1.,
+                1.,
+                SoundSource::Players as i32,
+            );
+        }
+        match component(stack, "minecraft:consumable") {
             Some(Some(Component::Other(V::Record(values)))) => {
                 if let Some(V::List(effects)) = values.get(4) {
-                    let registry = StaticRegistry::get("minecraft:consume_effect_type")
-                        .expect("consume effects");
-                    for effect in effects {
-                        let V::Record(fields) = effect else { continue };
-                        let [V::VarInt(id), data] = fields.as_ref() else {
-                            continue;
-                        };
-                        match (registry.entries.get(*id as usize).copied(), data) {
-                            (Some("minecraft:apply_effects"), V::Record(group)) => {
-                                if let [V::List(effects), V::Float(probability)] = group.as_ref()
-                                    && self.rng.next_f32() < f32::from_bits(*probability)
-                                {
-                                    for effect in effects.iter().filter_map(Effect::from_component)
-                                    {
-                                        self.add_effect(target, effect);
-                                    }
-                                }
-                            }
-                            (Some("minecraft:clear_all_effects"), _) => {
-                                self.clear_effects(target, None);
-                            }
-                            _ => {}
-                        }
-                    }
+                    self.patched_actions(index, effects);
                 }
             }
             None => {
-                for &(chance, effects) in default.into_iter().flat_map(|food| food.effects) {
-                    if self.rng.next_f32() < chance {
-                        for &(name, duration, amplifier) in effects {
-                            let id = EffectId::named(name).expect("default food effect");
-                            self.add_effect(target, Effect::new(id, duration, amplifier, true));
-                        }
-                    }
+                if let Some(item) = default {
+                    self.default_actions(index, item.effects);
                 }
             }
             _ => {}
@@ -150,39 +141,228 @@ impl Game {
                 }
             }
         }
-        match consumable {
-            None => {
-                if let Some(sound) = default.and_then(|food| food.sound) {
-                    let pitch = 0.9 + self.rng.next_f32() * 0.2;
-                    self.entity_sound_from(
-                        sound,
-                        position,
-                        1.0,
-                        pitch,
-                        SoundSource::Players as i32,
-                    );
-                }
-            }
-            Some(Some(Component::Other(V::Record(values)))) => {
-                if let Some(V::Optional(Some(sound))) = values.get(2) {
-                    self.play_consume_sound(position, sound);
-                }
-            }
-            _ => {}
-        }
         for effect in crate::potion::scaled(stack) {
             self.apply_potion(target, effect, 1.0, Default::default());
+        }
+        let cooldown = match component(stack, "minecraft:use_cooldown") {
+            None => default.map_or(0, |item| item.cooldown),
+            Some(Some(Component::Other(V::Record(fields)))) => match fields.first() {
+                Some(V::Float(seconds)) => (f32::from_bits(*seconds) * 20.) as u16,
+                _ => 0,
+            },
+            _ => 0,
+        };
+        if let Some(ticks) = std::num::NonZeroU16::new(cooldown) {
+            let player = &mut self.players[index];
+            let item = stack.item();
+            player.combat.consume_cooldown = Some((item, ticks));
+            player.send(&Cooldown {
+                item,
+                ticks: cooldown.into(),
+            });
         }
         self.throw_from_inventory(index);
     }
 
-    fn play_consume_sound(&mut self, position: [f64; 3], sound: &V) {
-        let pitch = 0.9 + self.rng.next_f32() * 0.2;
+    fn patched_actions(&mut self, index: usize, effects: &[V]) {
+        let target = Living::Player(index);
+        let registry =
+            StaticRegistry::get("minecraft:consume_effect_type").expect("consume effects");
+        for effect in effects {
+            let V::Record(fields) = effect else { continue };
+            let [V::VarInt(id), data] = fields.as_ref() else {
+                continue;
+            };
+            match (registry.entries.get(*id as usize).copied(), data) {
+                (Some("minecraft:apply_effects"), V::Record(group)) => {
+                    if let [V::List(effects), V::Float(probability)] = group.as_ref()
+                        && self.rng.next_f32() < f32::from_bits(*probability)
+                    {
+                        for effect in effects.iter().filter_map(Effect::from_component) {
+                            self.add_effect(target, effect);
+                        }
+                    }
+                }
+                (Some("minecraft:clear_all_effects"), _) => {
+                    self.clear_effects(target, None);
+                }
+                (Some("minecraft:remove_effects"), V::RegistryList(ids)) => {
+                    for id in ids {
+                        if let V::VarInt(id) = id
+                            && let Ok(id) = u8::try_from(*id)
+                        {
+                            self.clear_effects(target, Some(EffectId(id)));
+                        }
+                    }
+                }
+                (Some("minecraft:remove_effects"), V::RegistryTag(name)) => {
+                    if let Some(tag) = TagKey::lookup("minecraft:mob_effect", name) {
+                        for &id in tag.ids() {
+                            self.clear_effects(target, Some(EffectId(id as u8)));
+                        }
+                    }
+                }
+                (Some("minecraft:play_sound"), sound) => {
+                    self.play_consume_sound(index, sound, None, 1., 1.);
+                }
+                (Some("minecraft:teleport_randomly"), V::Record(params)) => {
+                    if let [V::Float(diameter), V::Bool(trail)] = params.as_ref() {
+                        self.consume_teleport(index, f32::from_bits(*diameter), *trail);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn default_actions(&mut self, index: usize, actions: &[Action]) {
+        let target = Living::Player(index);
+        for action in actions {
+            match *action {
+                Action::Apply(chance, effects) => {
+                    if self.rng.next_f32() < chance {
+                        for &(name, duration, amplifier) in effects {
+                            let id = EffectId::named(name).expect("default food effect");
+                            self.add_effect(target, Effect::new(id, duration, amplifier, true));
+                        }
+                    }
+                }
+                Action::Clear => {
+                    self.clear_effects(target, None);
+                }
+                Action::Remove(name) => {
+                    if let Some(id) = EffectId::named(name) {
+                        self.clear_effects(target, Some(id));
+                    }
+                }
+                Action::Sound(sound) => self.entity_sound_from(
+                    sound,
+                    self.players[index].position,
+                    1.,
+                    1.,
+                    SoundSource::Players as i32,
+                ),
+                Action::Teleport(diameter, trail) => self.consume_teleport(index, diameter, trail),
+            }
+        }
+    }
+
+    fn consume_teleport(&mut self, index: usize, diameter: f32, trail: bool) {
+        if !diameter.is_finite() || diameter <= 0. {
+            return;
+        }
+        let origin = self.players[index].position;
+        if let Some(to) = self.random_landing(index, diameter, crate::rng::Rng::next_f64) {
+            let player = &mut self.players[index];
+            player.vitals.fall_distance = 0.;
+            let rotation = [player.yaw, player.pitch];
+            self.teleport_player(index, to, rotation, [false; 5]);
+            if trail {
+                self.teleport_trail(block_at(origin), block_at(to));
+            }
+            self.entity_sound_from(
+                "minecraft:item.chorus_fruit.teleport",
+                origin,
+                1.,
+                1.,
+                SoundSource::Players as i32,
+            );
+        }
+    }
+
+    fn random_landing(
+        &mut self,
+        index: usize,
+        diameter: f32,
+        mut draw: impl FnMut(&mut crate::rng::Rng) -> f64,
+    ) -> Option<[f64; 3]> {
+        let origin = self.players[index].position;
+        let bounds = self.players[index].hitbox();
+        let width = bounds.max[0] - bounds.min[0];
+        let height = bounds.max[1] - bounds.min[1];
+        for _ in 0..16 {
+            let mut point = origin.map(|v| v + (draw(&mut self.rng) - 0.5) * f64::from(diameter));
+            point[1] = point[1].clamp(self.world.min_y() as f64, self.world.max_y() as f64);
+            if point[0].abs() > 30_000_000. || point[2].abs() > 30_000_000. {
+                continue;
+            }
+            if let Some(to) = self.teleport_landing(point, width, height, None) {
+                return Some(to);
+            }
+        }
+        None
+    }
+
+    fn observer_sound(&mut self, index: usize, name: &str, volume: f32, pitch: f32) {
+        let position = self.players[index].position;
+        let Some(sound) = SoundEventId::from_name(name) else {
+            return;
+        };
+        self.broadcast_entity_sound(position, 16., Some(index), |seed| {
+            encode(&block::Sound {
+                sound,
+                source: SoundSource::Players as i32,
+                position,
+                volume,
+                pitch,
+                seed,
+            })
+        });
+    }
+
+    pub(super) fn food_sound(&mut self, index: usize, stack: &ItemStack, finish: bool) {
+        let default = food::get(stack.item());
+        let custom = match component(stack, "minecraft:consumable") {
+            Some(Some(Component::Other(V::Record(values)))) => Some(values),
+            _ => None,
+        };
+        let drink = custom.map_or_else(
+            || default.is_some_and(|item| item.drink),
+            |values| matches!(values.get(1), Some(V::VarInt(2))),
+        );
+        let (volume, pitch) = if finish {
+            (1., 1. + (self.rng.next_f32() - self.rng.next_f32()) * 0.4)
+        } else if drink {
+            (0.5, 0.9 + self.rng.next_f32() * 0.1)
+        } else {
+            (
+                0.5 + self.rng.below(2) as f32 * 0.5,
+                1. + (self.rng.next_f32() - self.rng.next_f32()) * 0.2,
+            )
+        };
+        if let Some(values) = custom {
+            if let Some(V::Optional(Some(sound))) = values.get(2) {
+                self.play_consume_sound(index, sound, Some(index), volume, pitch);
+            }
+        } else if let Some(name) = default.and_then(|item| item.sound) {
+            self.observer_sound(index, name, volume, pitch);
+        }
+    }
+
+    fn play_consume_sound(
+        &mut self,
+        index: usize,
+        sound: &V,
+        except: Option<usize>,
+        volume: f32,
+        pitch: f32,
+    ) {
+        let position = self.players[index].position;
         match sound {
             V::VarInt(id) => {
                 let sounds = StaticRegistry::get("minecraft:sound_event").expect("sound events");
                 if let Some(&name) = sounds.entries.get((*id - 1) as usize) {
-                    self.entity_sound_from(name, position, 1.0, pitch, SoundSource::Players as i32);
+                    if except.is_some() {
+                        self.observer_sound(index, name, volume, pitch);
+                    } else {
+                        self.entity_sound_from(
+                            name,
+                            position,
+                            volume,
+                            pitch,
+                            SoundSource::Players as i32,
+                        );
+                    }
                 }
             }
             V::Record(inline_sound) => {
@@ -199,14 +379,14 @@ impl Game {
                 self.broadcast_entity_sound(
                     position,
                     f64::from(fixed_range.unwrap_or(16.0)),
-                    None,
+                    except,
                     |seed| {
                         encode(&Sound {
                             id,
                             fixed_range,
                             source: SoundSource::Players,
                             position,
-                            volume: 1.0,
+                            volume,
                             pitch,
                             seed,
                         })
@@ -217,3 +397,6 @@ impl Game {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -243,7 +243,7 @@ jobs:
           - villager-breed end gravity craft advancements special-crafting maps timber slime fire storm
           - fortress skeleton end-eye villager village breed path throw projectiles fish aquatic brew combat damage glide
           - spawning piglin hopper storage copper zombie creeper mob bucket sleep bees
-          - enderman nether survival walk-seed-42 plants strider ride minecart boat recipe workstations signs interact
+          - enderman nether survival walk-seed-42 plants strider ride minecart boat recipe workstations signs interact consume
           - smelt spider redstone walk-flat ghast cauldron farm growth trees spread natural
     steps:
       - uses: actions/checkout@v4

@@ -14,6 +14,29 @@ tools/run-java.sh tools/velocity-probe/VelocityProbe.java "$(mktemp -d)"
 Keep the server files and probe output outside version control. The Rust
 tests store just the expected bytes for the chosen inputs.
 
+## Hunger and consumables
+
+Use a fresh directory for the offline player and an observer.
+
+```sh
+work="$(mktemp -d)"
+printf 'level-seed=42\ngenerate-structures=false\nonline-mode=false\n' > "$work/server.properties"
+tools/run-java.sh tools/velocity-probe/PlayerProbe.java "$work" hunger
+GLOWBERRY_HUNGER_TRACE="$work/players.txt" cargo test -p glowberry-server --lib game::food
+```
+
+The first rows measure exhaustion after walking, sprinting, both jumps,
+wading, swimming, taking and dealing damage and eating cake. Fresh players
+then start hungry or hurt on each difficulty, with natural regeneration on
+and off. Each tick records health, food, saturation and exhaustion.
+
+The use rows compare duration, interruption, full hunger, held remainders,
+effects, sound packets for both listeners and the cooldown packets.
+The last tick of stew and chorus fruit starts with the same random seed.
+Stew identifies the first draw after the shared eating effects. The next
+draw after teleporting marks the end of the attempts. Replay feeds those
+triples to the landing search on a dry and a flooded floor.
+
 ## Player movement and gliding
 
 `PlayerProbe.java` runs a stock 26.4 dedicated server offline. Two in-process

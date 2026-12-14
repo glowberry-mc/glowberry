@@ -558,13 +558,22 @@ impl Game {
         if self.players[index].draw.is_some() {
             self.using_item_criteria(index);
         }
-        if self.players[index].draw.as_ref().is_some_and(|draw| {
-            draw.eat_ticks
-                .is_some_and(|ticks| self.ticks.saturating_sub(draw.start) >= u64::from(ticks))
-        }) && let Some(draw) = self.players[index].draw.take()
+        if let Some(draw) = &self.players[index].draw
+            && let Some(ticks) = draw.eat_ticks
         {
-            self.finish_eating(index, draw.hand, draw.slot, &draw.stack);
-            self.sync_player_use(index);
+            let elapsed = self.ticks.saturating_sub(draw.start);
+            let left = u64::from(ticks).saturating_sub(elapsed);
+            if left == 0 {
+                let draw = self.players[index].draw.take().unwrap();
+                self.finish_eating(index, draw.hand, draw.slot, &draw.stack);
+                self.sync_player_use(index);
+            } else if left % 4 == 3 && elapsed > u64::from(ticks) / 4 {
+                self.food_sound(index, &draw.stack.clone(), false);
+            }
+        }
+        let player = &mut self.players[index];
+        if let Some(packet) = super::combat::tick_cooldown(&mut player.combat.consume_cooldown) {
+            player.send(&packet);
         }
         self.tick_crossbow(index);
         self.sync_hands(index);
@@ -583,10 +592,19 @@ impl Game {
             && player.game_mode != GameMode::Spectator
             && !player.vitals.is_dead()
             && player.awaiting_teleport.is_none()
-            && (meal.always
+            && !player
+                .combat
+                .consume_cooldown
+                .is_some_and(|(item, _)| item == stack.item())
+            && (meal.food.is_none_or(|food| food.always)
                 || player.vitals.food < crate::vitals::MAX_FOOD
                 || player.game_mode == GameMode::Creative)
         {
+            if meal.ticks == 0 {
+                let stack = stack.clone();
+                self.finish_eating(index, hand, slot, &stack);
+                return true;
+            }
             player.draw = Some(Draw {
                 hand,
                 slot,

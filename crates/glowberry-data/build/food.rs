@@ -9,36 +9,66 @@ pub(super) fn generate(out_dir: &Path, reports: &Path, registries: &Value) {
         .map(|(name, entry)| (name, entry["protocol_id"].as_u64().unwrap()))
         .collect();
     items.sort_unstable_by_key(|item| item.1);
-    let mut out = String::from("static FOOD: &[(u16, Food)] = &[\n");
+    let mut out = String::from("static CONSUMABLES: &[(u16, Consumable)] = &[\n");
     for (name, id) in items {
         let path = reports.join(format!("{}.json", name.strip_prefix("minecraft:").unwrap()));
         let report = super::read_json(&path);
         let components = &report["components"];
         let food = &components["minecraft:food"];
         let consumable = &components["minecraft:consumable"];
-        if consumable.is_null()
-            || (food.is_null() && components.get("minecraft:potion_contents").is_none())
-        {
+        if consumable.is_null() {
             continue;
         }
-        let nutrition = food["nutrition"].as_i64().unwrap_or_default();
-        let saturation = food["saturation"].as_f64().unwrap_or(0.0) as f32;
-        let always = food.is_null() || food["can_always_eat"].as_bool().unwrap_or(false);
+        let food = if food.is_null() {
+            "None".to_owned()
+        } else {
+            let nutrition = food["nutrition"].as_i64().unwrap();
+            let saturation = food["saturation"].as_f64().unwrap() as f32;
+            let always = food["can_always_eat"].as_bool().unwrap_or(false);
+            format!(
+                "Some(Food {{ nutrition: {nutrition}, saturation: {saturation:?}, always: {always} }})"
+            )
+        };
+        let cooldown = (components["minecraft:use_cooldown"]["seconds"]
+            .as_f64()
+            .unwrap_or_default()
+            * 20.0) as u16;
+        let omen = components["minecraft:ominous_bottle_amplifier"].as_u64();
         let seconds = consumable["consume_seconds"].as_f64().unwrap_or(1.6) as f32;
         let ticks = (seconds * 20.0) as u16;
+        let drink = consumable["animation"] == "drink";
         let sound = consumable["sound"].as_str();
         let remainder = components["minecraft:use_remainder"]["id"].as_str();
-        writeln!(&mut out, "    ({id}, Food {{ nutrition: {nutrition}, saturation: {saturation:?}, always: {always}, ticks: {ticks}, sound: {sound:?}, remainder: {remainder:?}, effects: &[").unwrap();
+        writeln!(&mut out, "    ({id}, Consumable {{ food: {food}, cooldown: {cooldown}, omen: {omen:?}, ticks: {ticks}, drink: {drink}, sound: {sound:?}, remainder: {remainder:?}, effects: &[").unwrap();
         for group in consumable["on_consume_effects"]
             .as_array()
             .into_iter()
             .flatten()
         {
-            if group["type"].as_str() != Some("minecraft:apply_effects") {
+            let action = match group["type"].as_str().unwrap() {
+                "minecraft:clear_all_effects" => Some("Action::Clear".to_owned()),
+                "minecraft:remove_effects" => Some(format!(
+                    "Action::Remove({:?})",
+                    group["effects"].as_str().unwrap()
+                )),
+                "minecraft:play_sound" => Some(format!(
+                    "Action::Sound({:?})",
+                    group["sound"].as_str().unwrap()
+                )),
+                "minecraft:teleport_randomly" => {
+                    let diameter = group["diameter"].as_f64().unwrap_or(16.0) as f32;
+                    let trail = group["directional_particles"].as_bool().unwrap_or(true);
+                    Some(format!("Action::Teleport({diameter:?}, {trail})"))
+                }
+                "minecraft:apply_effects" => None,
+                unknown => panic!("unsupported consume effect {unknown}"),
+            };
+            if let Some(action) = action {
+                writeln!(&mut out, "        {action},").unwrap();
                 continue;
             }
             let probability = group["probability"].as_f64().unwrap_or(1.0) as f32;
-            writeln!(&mut out, "        ({probability:?}, &[").unwrap();
+            writeln!(&mut out, "        Action::Apply({probability:?}, &[").unwrap();
             for effect in group["effects"].as_array().unwrap() {
                 let id = effect["id"].as_str().unwrap();
                 let duration = effect["duration"].as_i64().unwrap_or_default();

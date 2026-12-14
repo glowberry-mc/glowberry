@@ -8,6 +8,7 @@ import net.minecraft.SharedConstants;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.*;
 import net.minecraft.network.protocol.*;
@@ -29,10 +30,13 @@ import net.minecraft.server.players.UserNameToIdResolver;
 import net.minecraft.util.datafix.DataFixers;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.effect.*;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.item.*;
+import net.minecraft.world.item.alchemy.*;
+import net.minecraft.world.item.component.OminousBottleAmplifier;
 import net.minecraft.world.item.equipment.Equippable;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
@@ -61,7 +65,8 @@ public class PlayerProbe {
                      var out = new PrintWriter("players.txt")) {
                     server.open(storage);
                     server.overworld().getChunk(0, 0);
-                    record(server.overworld(), out);
+                    if (args.length > 0 && args[0].equals("hunger")) hunger(server.overworld(), out);
+                    else record(server.overworld(), out);
                     if (out.checkError()) throw new IllegalStateException("Writing players.txt");
                 }
             }
@@ -75,6 +80,8 @@ public class PlayerProbe {
     static class Client extends Connection implements ServerEntity.Synchronizer {
         ClientboundPlayerPositionPacket correction;
         int flags, pose;
+        int useTick;
+        final List<String> events = new ArrayList<>();
         boolean kicked;
         @Override public void disconnectNonBlocking(DisconnectionDetails reason) { kicked = true; }
         @Override public void disconnect(DisconnectionDetails reason) { kicked = true; }
@@ -101,6 +108,12 @@ public class PlayerProbe {
         @Override public void flushChannel() {}
         @Override public void send(Packet<?> packet, io.netty.channel.ChannelFutureListener listener, boolean flush) {
             if (packet instanceof net.minecraft.network.protocol.common.ClientboundDisconnectPacket) kicked = true;
+            if (packet instanceof ClientboundSoundPacket s) {
+                String id = s.getSound().value().location().getPath();
+                if (!id.equals("entity.player.hurt") && !id.equals("entity.player.splash"))
+                    events.add(useTick + ":" + id);
+            }
+            if (packet instanceof ClientboundCooldownPacket c) events.add(useTick + ":" + c.cooldownGroup() + ":" + c.duration());
             if (packet instanceof ClientboundPlayerPositionPacket p) correction = p;
             if (packet instanceof ClientboundSetEntityDataPacket data && data.id() != player.getId()) {
                 for (var field : data.packedItems()) {
@@ -208,6 +221,153 @@ public class PlayerProbe {
         }
         p.setShiftKeyDown(false);
         p.setItemSlot(EquipmentSlot.FEET, ItemStack.EMPTY);
+    }
+
+    static void hunger(ServerLevel world, PrintWriter out) {
+        var server = world.getServer();
+        var feet = new BlockPos(8, 100, 8);
+        for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++)
+            for (int y = 90; y < 100; y++) world.setBlock(new BlockPos(x, y, z), Blocks.STONE.defaultBlockState(), 2);
+        var pilot = new Client(world, "Eater");
+        var observer = new Client(world, "Viewer");
+        var p = pilot.player;
+        observer.reset(7, true);
+        server.setDifficulty(Difficulty.NORMAL, true);
+        world.getGameRules().set(GameRules.NATURAL_HEALTH_REGENERATION, false, server);
+        pilot.reset(8, true);
+        var food = p.getFoodData();
+        food.setFoodLevel(10);
+        food.setSaturation(0);
+        for (String action : List.of("walk", "sprint", "jump", "land", "sprint_jump", "land",
+                "wade", "swim", "damage", "attack", "cake")) {
+            boolean water = action.equals("wade") || action.equals("swim");
+            for (int y = 0; y < 2; y++) for (int z = 0; z <= 4; z++)
+                world.setBlock(feet.above(y).south(z), (water && (y == 0 || action.equals("swim"))
+                    ? Blocks.WATER : Blocks.AIR).defaultBlockState(), 2);
+            if (action.endsWith("jump")) {
+                for (int i = 0; i < 12; i++) pilot.step();
+                p.setOnGround(true);
+            }
+            p.setSprinting(action.startsWith("sprint") || action.equals("swim"));
+            pilot.step();
+            if (action.endsWith("jump")) p.setOnGround(true);
+            if (action.equals("wade")) p.setOnGround(false);
+            switch (action) {
+                case "damage" -> p.hurtServer(world, p.damageSources().playerAttack(observer.player), 2);
+                case "attack" -> p.attack(observer.player);
+                case "cake" -> {
+                    world.setBlock(feet, Blocks.CAKE.defaultBlockState(), 2);
+                    world.getBlockState(feet).useWithoutItem(world, p, new BlockHitResult(
+                        Vec3.atCenterOf(feet), net.minecraft.core.Direction.UP, feet, false));
+                    world.setBlock(feet, Blocks.AIR.defaultBlockState(), 2);
+                }
+                default -> {
+                    double y = action.endsWith("jump") ? 100.42 : action.equals("wade") ? 100.25 : water ? 100.5 : 100;
+                    pilot.move(y, p.getZ() + 0.287, y == 100);
+                    if (pilot.correction != null) throw new IllegalStateException(action);
+                }
+            }
+            vitals(out, action, p);
+        }
+        for (var difficulty : Difficulty.values()) {
+            server.setDifficulty(difficulty, true);
+            for (boolean regen : List.of(false, true)) {
+                world.getGameRules().set(GameRules.NATURAL_HEALTH_REGENERATION, regen, server);
+                for (int initial : List.of(0, 18, 20)) {
+                    var c = new Client(world, "Clock" + difficulty.getId() + regen + initial);
+                    var player = c.player;
+                    player.setPos(8, 100, 8);
+                    player.setHealth(initial == 0 && difficulty.getId() >= 2 ? 2 : 11);
+                    player.getFoodData().setFoodLevel(initial);
+                    player.getFoodData().setSaturation(initial == 20 ? 5 : 0);
+                    out.printf("clock %d %b %d %s%n", difficulty.getId(), regen, initial, player.getHealth());
+                    for (int t = 1; t <= 160 && player.isAlive(); t++) {
+                        world.tickNonPassenger(player);
+                        player.doTick();
+                        vitals(out, "tick", player);
+                    }
+                    server.getPlayerList().remove(player);
+                }
+            }
+        }
+        server.setDifficulty(Difficulty.NORMAL, true);
+        double firstOffset = 0;
+        for (String name : List.of("full", "interrupt", "milk_bucket", "honey_bottle", "potion",
+                "mushroom_stew", "ominous_bottle", "strong", "chorus_fruit", "blocked")) {
+            pilot.reset(8, true);
+            p.removeAllEffects();
+            if (name.equals("blocked")) {
+                for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++)
+                    world.setBlock(new BlockPos(x, 100, z), Blocks.WATER.defaultBlockState(), 2);
+            }
+            var held = new ItemStack(switch (name) {
+                case "full" -> Items.APPLE;
+                case "milk_bucket", "interrupt" -> Items.MILK_BUCKET;
+                case "honey_bottle" -> Items.HONEY_BOTTLE;
+                case "potion" -> Items.POTION;
+                case "mushroom_stew" -> Items.MUSHROOM_STEW;
+                case "strong", "ominous_bottle" -> Items.OMINOUS_BOTTLE;
+                default -> Items.CHORUS_FRUIT;
+            });
+            if (name.equals("strong")) held.set(DataComponents.OMINOUS_BOTTLE_AMPLIFIER, new OminousBottleAmplifier(4));
+            if (name.equals("potion")) held.set(DataComponents.POTION_CONTENTS, new PotionContents(Potions.SWIFTNESS));
+            if (name.equals("milk_bucket") || name.equals("interrupt") || name.equals("honey_bottle")) {
+                p.addEffect(new MobEffectInstance(MobEffects.POISON, 300));
+                p.addEffect(new MobEffectInstance(MobEffects.SPEED, 300));
+            }
+            p.setItemInHand(InteractionHand.MAIN_HAND, held);
+            food.setFoodLevel(name.equals("mushroom_stew") ? 10 : 20);
+            food.setSaturation(0);
+            pilot.events.clear();
+            observer.events.clear();
+            p.gameMode.useItem(p, world, held, InteractionHand.MAIN_HAND);
+            int ticks = 0;
+            while (p.isUsingItem() && ++ticks <= 45) {
+                pilot.useTick = observer.useTick = ticks;
+                if (ticks == 32) p.getRandom().setSeed(42);
+                if (name.equals("interrupt") && ticks == 12) p.releaseUsingItem();
+                pilot.step();
+            }
+            // Stew draws the same eating particles and sounds but no teleport offsets.
+            if (name.equals("mushroom_stew")) firstOffset = p.getRandom().nextDouble();
+            if (name.equals("blocked") || name.equals("chorus_fruit")) {
+                double after = p.getRandom().nextDouble();
+                var random = new Random(42);
+                double x = random.nextDouble();
+                for (int i = 0; x != firstOffset && i < 256; i++) x = random.nextDouble();
+                if (x != firstOffset) throw new IllegalStateException("Cannot align eating draws");
+                for (int i = 0; x != after; i++) {
+                    if (i > 64) throw new IllegalStateException("Cannot align teleport draws");
+                    out.printf("attempt %s %s %s%n", x, random.nextDouble(), random.nextDouble());
+                    x = random.nextDouble();
+                }
+            }
+            var destination = pilot.correction == null ? p.position() : pilot.correction.change().position();
+            var omen = p.getEffect(MobEffects.BAD_OMEN);
+            out.printf("use %s %d %s %d %s %b %b %d %d %s %s %s %s %s%n", name, ticks,
+                BuiltInRegistries.ITEM.getKey(p.getMainHandItem().getItem()).getPath(),
+                food.getFoodLevel(), food.getSaturationLevel(), p.hasEffect(MobEffects.POISON),
+                p.hasEffect(MobEffects.SPEED), omen == null ? -1 : omen.getAmplifier(),
+                omen == null ? 0 : omen.getDuration(), destination.x, destination.y, destination.z,
+                String.join(",", pilot.events), String.join(",", observer.events));
+            pilot.ack();
+            for (int i = 1; i <= 22; i++) {
+                pilot.useTick = i;
+                pilot.step();
+            }
+            if (name.equals("chorus_fruit")) out.println("expiry " + pilot.events.getLast());
+        }
+        server.getPlayerList().remove(p);
+        server.getPlayerList().remove(observer.player);
+    }
+
+    static void vitals(PrintWriter out, String action, ServerPlayer player) {
+        var output = net.minecraft.world.level.storage.TagValueOutput.createWithContext(
+            net.minecraft.util.ProblemReporter.DISCARDING, player.registryAccess());
+        var food = player.getFoodData();
+        food.addAdditionalSaveData(output);
+        out.printf("%s %s %d %s %s%n", action, player.getHealth(), food.getFoodLevel(),
+            food.getSaturationLevel(), output.buildResult().getFloatOr("foodExhaustionLevel", 0));
     }
 
     static void record(ServerLevel world, PrintWriter out) {

@@ -482,34 +482,39 @@ impl Game {
         self.enderman_teleport_to(slot, candidate)
     }
 
-    /// Drops down from `to` to the first block that stops movement and lands
-    /// on it, if the ground is safe and the space dry and clear.
-    fn enderman_teleport_to(&mut self, slot: Slot, [x, mut y, z]: [f64; 3]) -> bool {
+    /// Search downwards without snapping off the fractional part of the height.
+    /// Chorus fruit and endermen use different exclusions for the landing.
+    pub(in crate::game) fn teleport_landing(
+        &self,
+        [x, mut y, z]: [f64; 3],
+        width: f64,
+        height: f64,
+        avoid: Option<TagKey>,
+    ) -> Option<[f64; 3]> {
         let mut pos = block_at([x, y, z]);
-        if self.world.loaded(ChunkPos::of_block(pos)).is_none() {
-            return false;
-        }
-        while pos.y > self.world.min_y() {
+        self.world.loaded(ChunkPos::of_block(pos))?;
+        let excluded = |state| avoid.is_some_and(|tag| tagged(tag, state));
+        loop {
+            if pos.y <= self.world.min_y() {
+                return None;
+            }
             pos.y -= 1;
             let ground = self.world.block(pos);
             if tagged(CAN_TELEPORT_TO, ground) {
-                return !tagged(NO_TELEPORT, ground) && self.land_enderman(slot, [x, y, z]);
+                if excluded(ground) || (avoid.is_some() && ground.data().fluid.is_water()) {
+                    return None;
+                }
+                break;
             }
             y -= 1.0;
         }
-        false
-    }
-
-    fn land_enderman(&mut self, slot: Slot, to: [f64; 3]) -> bool {
-        let mob = self.entities.mob(slot);
-        let [width, height, _] = mob.dimensions();
         let half = width * 0.5;
         let bounds = Aabb {
-            min: [to[0] - half, to[1], to[2] - half],
-            max: [to[0] + half, to[1] + height, to[2] + half],
+            min: [x - half, y, z - half],
+            max: [x + half, y + height, z + half],
         };
         if physics::is_stuck(&self.world, &bounds) {
-            return false;
+            return None;
         }
         let low = block_at(bounds.min);
         let high = block_at(bounds.max);
@@ -517,21 +522,21 @@ impl Game {
             for by in low.y..=high.y {
                 for bz in low.z..=high.z {
                     let state = self.world.block(BlockPos::new(bx, by, bz));
-                    if !state.data().fluid.is_empty() || tagged(NO_TELEPORT, state) {
-                        return false;
+                    if !state.data().fluid.is_empty() || excluded(state) {
+                        return None;
                     }
                 }
             }
         }
-        let feet = block_at(to);
-        let below = self
-            .world
-            .block(BlockPos::new(feet.x, feet.y - 1, feet.z))
-            .data()
-            .fluid;
-        if below.is_water() {
+        Some([x, y, z])
+    }
+
+    fn enderman_teleport_to(&mut self, slot: Slot, candidate: [f64; 3]) -> bool {
+        let [width, height, _] = self.entities.mob(slot).dimensions();
+        let Some(to) = self.teleport_landing(candidate, width, height, Some(NO_TELEPORT)) else {
             return false;
-        }
+        };
+        let feet = block_at(to);
         let mob = self.entities.mob_mut(slot);
         let from = mob.pos;
         mob.pos = to;
@@ -548,15 +553,19 @@ impl Game {
         );
         if !silent {
             let origin = block_at(from);
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-            level.level_event(None, TELEPORT_TRAIL, origin, trail_data(origin, feet));
-            let effects = level.effects;
-            self.apply_effects(effects);
+            self.teleport_trail(origin, feet);
             for at in [from, to] {
                 self.entity_sound_from("minecraft:entity.enderman.teleport", at, 1.0, 1.0, 5);
             }
         }
         true
+    }
+
+    pub(in crate::game) fn teleport_trail(&mut self, origin: BlockPos, feet: BlockPos) {
+        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        level.level_event(None, TELEPORT_TRAIL, origin, trail_data(origin, feet));
+        let effects = level.effects;
+        self.apply_effects(effects);
     }
 
     /// A player's blow turns it on them, unless a stare already holds its
