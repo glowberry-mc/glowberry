@@ -727,8 +727,8 @@ from the centre along each axis. A golem level with the chest or one
 block below can also finish its path beside the chest or its support.
 Along a row this opens the lid at 1.504 blocks but leaves it shut at
 1.505. The path starts in the golem's block. When two sides are equally
-close in blocks, the path favours east, north, west, then south. For
-example, a golem one block north and one west approaches the north side.
+close in blocks and open, the path favours east, north, west, then south. For
+example, a golem one block north and one west approaches the north side. A walled near side can send the path round differently from vanilla, though the lid still opens within three ticks of vanilla.
 
 The range plots hold the golem still until it chooses a path. They check
 32 and 33 blocks horizontally, the diagonal corner and staircases eight
