@@ -471,7 +471,8 @@ The jigsaw pools and processors load from the structures image on first use.
 A template keeps its decoded connectors alongside the image section that
 backs their strings. The first reserved height lookup also allocates one
 four-byte atomic per pool element. Both caches are shared by all dimensions
-and live until the process exits. Generation keeps
+and live until the process exits. With every vanilla template used, the connectors
+take about 300 KiB (4,263 connectors across 1,291 templates). Generation keeps
 temporary space for the layout, nearby density adjustments and the trail
 ruins' archaeology shuffle.
 
