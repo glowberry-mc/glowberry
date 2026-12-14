@@ -9,6 +9,11 @@ import net.minecraft.SharedConstants;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
@@ -145,6 +150,50 @@ public final class AdvancementProbe {
         tick();
     }
 
+    private void crossbow(String test, Mob... targets) {
+        action = test + "-load";
+        player.getInventory().clearContent();
+        player.setPos(8.5, 140, 2.5);
+        player.setXRot(0);
+        player.setYRot(0);
+        player.setDeltaMovement(Vec3.ZERO);
+        var bow = new ItemStack(Items.CROSSBOW);
+        var registry = world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+        boolean multi = test.equals("multishot");
+        bow.enchant(registry.getOrThrow(multi ? Enchantments.MULTISHOT : Enchantments.PIERCING), multi ? 1 : 4);
+        player.setItemInHand(InteractionHand.MAIN_HAND, bow);
+        player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.ARROW));
+        player.gameMode.useItem(player, world, bow, InteractionHand.MAIN_HAND);
+        for (int i = 0; i < 25; i++) player.doTick();
+        player.releaseUsingItem();
+        tick();
+        action = test + "-fire";
+        player.gameMode.useItem(player, world, bow, InteractionHand.MAIN_HAND);
+        tick();
+        action = test + "-hits";
+        var arrows = world.getEntities(EntityTypes.ARROW, new AABB(0, 140, 0, 16, 144, 16), e -> true);
+        if (arrows.size() != (multi ? 3 : 1)) throw new IllegalStateException("Unexpected arrow count");
+        // Separate lanes for Multishot. Piercing sends one arrow down the whole row.
+        for (int i = 0; i < targets.length; i++) {
+            var mob = targets[i];
+            mob.setPos(8.5 + (multi ? 2 * i : 0), 141, 4.5 + (multi ? 0 : 2 * i));
+            mob.setHealth(1);
+            world.addFreshEntity(mob);
+        }
+        for (int i = 0; i < arrows.size(); i++) {
+            var arrow = arrows.get(i);
+            arrow.setPos(8.5 + 2 * i, 141.3, 2.5);
+            arrow.setDeltaMovement(0, 0, 3.15);
+            for (int t = 0; t < 4 && !arrow.isRemoved(); t++) world.tickNonPassenger(arrow);
+            arrow.discard();
+        }
+        for (var mob : targets) {
+            if (mob.isAlive()) throw new IllegalStateException("Missed " + mob);
+            mob.discard();
+        }
+        tick();
+    }
+
     private void run(boolean restart) throws Exception {
         world.setChunkForced(0, 0, true);
         var poll = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
@@ -185,6 +234,14 @@ public final class AdvancementProbe {
             zombie.hurtServer(world, player.damageSources().playerAttack(player), 100);
             tick();
             zombie.discard();
+            var spawn = EntitySpawnReason.COMMAND;
+            crossbow("multishot", EntityTypes.PHANTOM.create(world, spawn), EntityTypes.PHANTOM.create(world, spawn),
+                EntityTypes.PILLAGER.create(world, spawn));
+            crossbow("piercing", EntityTypes.PHANTOM.create(world, spawn), EntityTypes.PHANTOM.create(world, spawn));
+            crossbow("arbalistic", EntityTypes.COW.create(world, spawn), EntityTypes.PIG.create(world, spawn),
+                EntityTypes.SHEEP.create(world, spawn), EntityTypes.ZOMBIE.create(world, spawn), EntityTypes.SKELETON.create(world, spawn));
+            player.getInventory().clearContent();
+            player.setPos(4.5, 140, 4.5);
             action = "desert";
             biome("desert");
             action = "sleep";

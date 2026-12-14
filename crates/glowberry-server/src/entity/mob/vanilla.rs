@@ -154,7 +154,7 @@ static PIG: MobType = MobType {
     },
 };
 
-const COW: MobType = MobType {
+pub(crate) const COW: MobType = MobType {
     riding: &Riding {
         height: |_| 1.36875,
         ..Riding::ANIMAL

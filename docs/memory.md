@@ -86,7 +86,9 @@ Property reads and writes are mixed-radix arithmetic on the state's offset withi
 
 The suffocation predicate is a separate bitset in rodata. It takes 4,472 bytes for the vanilla states and adds no heap or bytes to each block state record.
 
-Content images hold data that Minecraft ships as files. `glowberry-bake` writes them at run time from the pinned jar or a generated directory. Views read aligned `Pod` records through bounds-checked spans. The server streams the checksum over each file at startup and checks the recorded input hashes for generated data. It reads an image's resident records on first use and verifies the copy it keeps. Images in use cost heap. The terrain and features images take about 0.6 MiB together before the generators parse their JSON. The data image keeps loot, crafting, cooking and the recipe book in four deferred sections. Each section is read once at its first lookup. For the pinned 26.4 jar, loot is 288 KiB, crafting is 144 KiB, cooking is 10 KiB and the recipe book is 353 KiB. Identical loot lists share a span. Breaking a block indexes loot by block id and walks checked spans. A crafting grid searches recipes with the same number of occupied slots in recipe id order. Furnaces keep a pointer to their current recipe record.
+Content images hold data that Minecraft ships as files. `glowberry-bake` writes them at run time from the pinned jar or a generated directory. Views read aligned `Pod` records through bounds-checked spans. The server streams the checksum over each file at startup and checks the recorded input hashes for generated data. It reads an image's resident records on first use and verifies the copy it keeps. Images in use cost heap. The terrain and features images take about 0.6 MiB together before the generators parse their JSON. The data image keeps loot, crafting, cooking and the recipe book in separate deferred sections. Each section is read once at its first lookup. For the pinned 26.4 jar, loot is 288 KiB, crafting is 144 KiB, cooking is 10 KiB and the recipe book is 353 KiB. Identical loot lists share a span. Breaking a block indexes loot by block id and walks checked spans. A crafting grid searches recipes with the same number of occupied slots in recipe id order. Furnaces keep a pointer to their current recipe record.
+
+Advancements have two deferred sections. The index takes 309,256 bytes and the displays and additional rewards take 32,064 bytes. The first join reads both to send the visible tree. They are shared across players. The index groups location checks by biome and kills by victim type. A single id needs no further check. The server decodes more complex predicates only for matching or generic listeners with outstanding criteria, then drops them.
 
 Enchantment definitions (7.8 KiB), villager trades (27.2 KiB) and biome climates and packs (8.4 KiB) have deferred sections, as do schedules, structure spawn overrides, mob variants, spawn light rules and overworld spawn targets (1.5 KiB combined). Matching lists share spans. An empty server can read the light rules without retaining the resident registry NBT or reading any recipe sections. The server decodes the sections it uses once and keeps indexed tables or slices for simulation. A villager following its schedule can leave the trade section on disk. Enchantability and repair items still come from the generator's item property reports. A flat world with villages enabled reads the structures image. Disabling structures leaves all worldgen images unread. The features image keeps the fossil and sulphur spring template names and dimensions alongside its JSON. Each template has its own blocks section, read when the feature first places it.
 
@@ -512,8 +514,20 @@ ruins' archaeology shuffle.
 
 - Chunk view is a centre and a radius, as in vanilla. The pending send list is a `VecDeque<ChunkPos>` bounded by the view area.
 - Each player keeps a set of the entity ids its client knows. The entity stores its last broadcast movement inline and the game thread encodes each broadcast once.
-- Advancement progress uses bitsets and a palette of completion dates. Each distinct second and UTC offset costs eight bytes. Each earned criterion uses one byte for the palette index, widening to two above 256 dates. Revoking the last criterion for a date frees its slot. On 64-bit Linux the stock tree costs 1,424 B per player with no progress and 3,223 B with all 1,791 recipes awarded in one second. Unknown pack progress is kept separately.
+- Advancement progress uses bitsets and a palette of completion dates. Each date holds a second and UTC offset. Revoking the last criterion for a date frees its slot. Unknown pack progress is kept separately.
 - The recipe book is two bitsets (about 180 B each). Statistics are a sparse map.
+
+On 64-bit Linux, a player with no advancement progress uses 1,424 B for the stock tree. With all 1,791 recipe unlocks and one earned criterion per recipe, a few hundred distinct seconds cost about 5 to 10 KB. At 257 dates every criterion index widens from one byte to two. The table includes the bitsets and allocation capacity, and excludes the recipe book, allocator overhead and unknown pack progress.
+
+| Distinct seconds | Progress per player |
+| ---: | ---: |
+| 1 | 3,223 B |
+| 100 | 4,015 B |
+| 256 | 5,263 B |
+| 257 | 7,062 B |
+| 400 | 8,206 B |
+| 575 | 9,606 B |
+| 1,791 (one per recipe) | 19,334 B |
 
 ### Chunk residency
 

@@ -506,7 +506,10 @@ impl Game {
         };
         self.trigger(index, "minecraft:player_hurt_entity", event());
         if killed {
-            self.trigger(index, "minecraft:player_killed_entity", event());
+            let kind = mob.map_or("minecraft:player", |slot| {
+                self.entities.mob(slot).type_id.name()
+            });
+            self.dispatch(index, tree::for_kill(kind), event());
             // The registered captain trigger is separate from the stock
             // advancement, which tests the banner on player_killed_entity.
             if let Some(slot) = mob

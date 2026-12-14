@@ -1,10 +1,10 @@
 //! Conditions are read from the shared image. Missing event data fails a
 //! condition, so a new predicate cannot silently award an advancement.
 
-use super::Game;
+use super::{Game, tree};
 use crate::{
     entity::Slot,
-    game::storage::lock::{matches as item, member, range},
+    game::storage::lock::{matches as item, member, qualified, range},
     world::Dimension,
 };
 use glowberry_data::{BlockState, SyncedRegistry, TagKey};
@@ -78,6 +78,13 @@ fn block(test: &Compound, state: BlockState) -> bool {
         })
 }
 
+fn biome_at(game: &Game, position: Point) -> &'static str {
+    let biome = game.world.biome(position.map(|n| n.floor() as i32));
+    SyncedRegistry::get("minecraft:worldgen/biome")
+        .unwrap()
+        .entries[biome as usize]
+}
+
 fn location(game: &Game, position: Point, test: &Tag, clicked: Option<BlockState>) -> bool {
     let [x, y, z] = position.map(|n| n.floor() as i32);
     let at = BlockPos::new(x, y, z);
@@ -89,13 +96,7 @@ fn location(game: &Game, position: Point, test: &Tag, clicked: Option<BlockState
             _ => false,
         }),
         "dimension" => v.as_str() == Some(game.dimension().id()),
-        "biomes" => {
-            let biome = game.world.biome([x, y, z]);
-            let id = SyncedRegistry::get("minecraft:worldgen/biome")
-                .unwrap()
-                .entries[biome as usize];
-            member("minecraft:worldgen/biome", v, id)
-        }
+        "biomes" => member("minecraft:worldgen/biome", v, biome_at(game, position)),
         "structures" => v
             .as_str()
             .is_some_and(|id| game.world.inside_structure(at, id)),
@@ -397,9 +398,21 @@ impl<'a> Check<'a> {
                 "blocked" => t.as_bool() == Some(e.blocked),
                 _ => false,
             }),
-            "effects" => v
-                .as_compound()
-                .is_some_and(|effects| effects.iter().all(|(id, _)| p.effects.level(id) > 0)),
+            "effects" => v.as_compound().is_some_and(|effects| {
+                effects.iter().all(|(id, test)| {
+                    let id = qualified(id);
+                    p.effects.iter().any(|effect| {
+                        effect.id.name() == id
+                            && fields(test, |field, value| match field {
+                                "amplifier" => range(value, effect.amplifier),
+                                "duration" => range(value, effect.duration),
+                                "ambient" => value.as_bool() == Some(effect.ambient()),
+                                "visible" => value.as_bool() == Some(effect.visible()),
+                                _ => false,
+                            })
+                    })
+                })
+            }),
             "recipes" => e.recipe.is_some_and(|id| member("minecraft:recipe", v, id)),
             "loot_tables" => e
                 .loot
@@ -544,6 +557,11 @@ impl Game {
         );
     }
 
+    pub(super) fn location_criteria(&mut self, index: usize) {
+        let biome = biome_at(self, self.players[index].position);
+        self.dispatch(index, tree::for_biome(biome), Event::default());
+    }
+
     pub(super) fn tick_locations(&mut self, index: usize) {
         let player = &mut self.players[index];
         player.progress.age = player.progress.age.wrapping_add(1);
@@ -559,7 +577,7 @@ impl Game {
         let hitbox = player.hitbox();
         let falling = !player.on_ground && !player.flying && player.known_movement[1] < 0.;
         if location {
-            self.trigger(index, "minecraft:location", Event::default());
+            self.location_criteria(index);
         }
         if let Some(start) = levitating {
             self.trigger(
@@ -573,7 +591,7 @@ impl Game {
         }
         let mut lava = false;
         let mut visited = SmallVec::<[BlockState; 12]>::new();
-        let generic = glowberry_data::advancements::listeners("minecraft:enter_block");
+        let generic = tree::listeners("minecraft:enter_block");
         let low = hitbox.min.map(|n| (n + 1e-5).floor() as i32);
         let high = hitbox.max.map(|n| (n - 1e-5).floor() as i32);
         for x in low[0]..=high[0] {
@@ -584,7 +602,7 @@ impl Game {
                     let name = state.block().name();
                     if !visited.contains(&state) {
                         visited.push(state);
-                        let listeners = glowberry_data::advancements::for_block(name);
+                        let listeners = tree::for_block(name);
                         if !listeners.is_empty() || !generic.is_empty() {
                             self.dispatch(
                                 index,

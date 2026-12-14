@@ -1,5 +1,8 @@
 use super::*;
-use crate::game::entity_chunks::tests::{join_probe, open_game};
+use crate::{
+    entity::mob::{MobRegistry, vanilla::COW},
+    game::entity_chunks::tests::{join_probe, open_game, open_game_with_mobs},
+};
 use serde_json::{Value, json};
 
 #[test]
@@ -346,6 +349,71 @@ fn checked_save(dir: &Path, visit: &str, p: &Progress) -> Saved {
     saved
 }
 
+fn replay_crossbows(game: &mut Game, packets: &mut crate::net::OutboundReceiver, trace: &str) {
+    use crate::{
+        game::bows::tests::{enchanted, release, use_item},
+        inventory::OFF_HAND,
+    };
+    use glowberry_protocol::packets::block::Hand;
+    let mut check = |game: &mut Game, step: &str| {
+        game.tick_advancements(0, false);
+        check_step(packets, trace, step);
+    };
+    let origin = game.players[0].position;
+    game.players[0].position = [8.5, 140., 2.5];
+    game.players[0].awaiting_teleport = None;
+    for (test, targets) in [
+        ("multishot", &["phantom", "phantom", "pillager"][..]),
+        ("piercing", &["phantom", "phantom"]),
+        ("arbalistic", &["cow", "pig", "sheep", "zombie", "skeleton"]),
+    ] {
+        let multi = test == "multishot";
+        let bow = if multi {
+            enchanted("crossbow", "multishot", 1)
+        } else {
+            enchanted("crossbow", "piercing", 4)
+        };
+        let inv = &mut game.players[0].inventory;
+        inv.set_slot(36, bow);
+        inv.set_slot(
+            OFF_HAND,
+            ItemStack::new(ItemId::from_name("arrow").unwrap(), 1, None),
+        );
+        use_item(game, Hand::Main, 0.);
+        release(game, 25);
+        check(game, &format!("{test}-load"));
+        use_item(game, Hand::Main, 0.);
+        check(game, &format!("{test}-fire"));
+        let arrows = game.entities.len();
+        assert_eq!(arrows, if multi { 3 } else { 1 });
+        for (i, name) in targets.iter().enumerate() {
+            let offset = 2. * i as f64;
+            let pos = if multi {
+                [8.5 + offset, 141., 4.5]
+            } else {
+                [8.5, 141., 4.5 + offset]
+            };
+            let slot = game
+                .summon(&format!("minecraft:{name}"), pos, Default::default())
+                .unwrap();
+            game.entities.mob_mut(slot).health = 1.;
+        }
+        for i in 0..arrows {
+            let slot = game.entities.at(i);
+            let arrow = game.entities.arrow_mut(slot);
+            arrow.pos = [8.5 + 2. * i as f64, 141.3, 2.5];
+            arrow.velocity = [0., 0., 3.15];
+            for _ in 0..4 {
+                game.tick_arrow(slot);
+            }
+        }
+        check(game, &format!("{test}-hits"));
+        game.entities.remove_where(|_, _| true);
+    }
+    game.players[0].position = origin;
+    game.players[0].inventory.set_slot(36, ItemStack::EMPTY);
+}
+
 #[test]
 fn vanilla_recording() {
     let Some(dir) = std::env::var_os("GLOWBERRY_ADVANCEMENT_PROBE") else {
@@ -353,7 +421,18 @@ fn vanilla_recording() {
     };
     let dir = Path::new(&dir);
     let world = tempfile::tempdir().unwrap();
-    let mut game = open_game(world.path());
+    let mut mobs = MobRegistry::vanilla();
+    // Only the type and a stationary hitbox matter here. Use the normal
+    // registry for targets that don't have a simulation of their own yet.
+    for name in ["minecraft:phantom", "minecraft:pillager"] {
+        if mobs
+            .get(glowberry_data::EntityTypeId::from_name(name).unwrap())
+            .is_none()
+        {
+            mobs.register(name, &COW);
+        }
+    }
+    let mut game = open_game_with_mobs(world.path(), mobs, true);
     let mut packets = join_probe(&mut game, [4.5, 140., 4.5]);
     let p = &game.players[0];
     game.shared
@@ -405,15 +484,15 @@ fn vanilla_recording() {
                         .unwrap();
                     game.world
                         .add_test_chunk(ChunkPos { x: 0, z: 0 }, id as u16);
-                    game.trigger(0, "minecraft:location", Event::default());
+                    game.location_criteria(0);
                 }
                 "log" => game.players[0].inventory.set_slot(36, stack("oak_log")),
                 "craft" => game.players[0]
                     .inventory
                     .set_slot(36, stack("crafting_table")),
-                "kill" => game.trigger(
+                "kill" => game.dispatch(
                     0,
-                    "minecraft:player_killed_entity",
+                    tree::for_kill("minecraft:zombie"),
                     Event {
                         entity: Some("minecraft:zombie"),
                         ..Default::default()
@@ -447,6 +526,9 @@ fn vanilla_recording() {
             }
             game.tick_advancements(0, false);
             check_step(&mut packets, &trace, step);
+            if step == "kill" && trace.contains("multishot-fire\t") {
+                replay_crossbows(&mut game, &mut packets, &trace);
+            }
             if tabs {
                 let story = Some("minecraft:story/root");
                 let adventure = Some("minecraft:adventure/root");
@@ -556,6 +638,32 @@ fn disconnect_queues_progress_before_the_next_login() {
     assert!(saved.done(tree::find("minecraft:story/mine_diamond").unwrap()));
     assert!(game.players[0].progress.done(challenge));
     assert_eq!(game.players[0].experience.total, 50);
+    game.shutdown();
+}
+
+#[test]
+fn effect_conditions_check_amplifier_remaining_ticks_and_particles() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    let _packets = join_probe(&mut game, [0.5, -60., 0.5]);
+    let player = &game.players[0];
+    game.shared
+        .admin
+        .write()
+        .unwrap()
+        .op(player.uuid, player.name.clone());
+    commands::execute(&mut game, 0, "effect give @s speed 1 0");
+    let matches = |test: Value| {
+        let conditions = commands::json_to_nbt(&json!({"effects": {"minecraft:speed": test}}));
+        Event::default().matches(&game, 0, conditions.as_compound())
+    };
+    assert!(matches(json!({
+        "amplifier": 0, "duration": {"min": 20, "max": 20}, "ambient": false, "visible": true
+    })));
+    assert!(!matches(json!({"amplifier": {"min": 5}})));
+    assert!(!matches(json!({"duration": {"max": 19}})));
+    assert!(!matches(json!({"ambient": true})));
+    assert!(!matches(json!({"visible": false})));
     game.shutdown();
 }
 
