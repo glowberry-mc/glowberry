@@ -36,13 +36,13 @@ cases compare amplifier, duration, particles, icon and sound with an existing
 stronger or weaker omen. A patched potion combines stew and potion effects
 with a final clear, a 36 tick use and a cooldown shared with a patched pearl.
 A wind charge cools independently.
-The last tick of stew and chorus fruit starts with the same random seed.
-Stew identifies the first draw after the shared eating effects. The next
-draw after teleporting marks the end of the attempts. Replay feeds those
-triples to the landing search on a dry floor, at the world border, on a
-flooded floor while riding and above a bedrock roof in the Nether. The replay
-checks the teleport sound against each landing and the bottle disposal sound
-against the centre of the player's block.
+Stew identifies how many draws the shared eating effects consume on the
+last tick. The dry riding case uses seed 1 so the first attempt lands
+from the seat. The other cases use seed 42. The next draw after teleporting
+marks the end of the attempts. Replay checks landings on foot, at the world
+border, on a pig over dry and flooded floors and above a Nether bedrock roof.
+It checks the teleport sound against each landing and the bottle disposal
+sound against the centre of the player's block.
 
 ## Player movement and gliding
 
