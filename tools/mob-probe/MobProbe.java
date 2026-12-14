@@ -153,7 +153,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "winter-data",
+            boolean live = List.of("copper", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -179,6 +179,7 @@ public final class MobProbe {
                     case "jockeys" -> jockeys(server.overworld());
                     case "combat" -> combat(server.overworld());
                     case "bee-spawns" -> nestSpawns(server.overworld());
+                    case "copper" -> copper(server.overworld());
                     case "bees" -> bees(server.overworld());
                     case "bee-farms" -> beeFarms(server.overworld());
                     case "flat" -> flat(server.overworld(), args);
@@ -801,7 +802,127 @@ public final class MobProbe {
 
     // Workers that leave a small forced area stop ticking mid-flight. Give
     // them continuous ground and keep every chunk of it ticking.
-    static void beeGround(ServerLevel world) throws Exception {
+    static void copper(ServerLevel world) throws Exception {
+        flatGround(world);
+        var server = world.getServer();
+        var src = server.createCommandSourceStack().withSuppressedOutput();
+        java.util.function.Consumer<String> run = command -> server.getCommands().performPrefixedCommand(src, command);
+        var player = anchor(world, 54, 8.5, 80, 12.5, false);
+        player.setGameMode(GameType.SURVIVAL);
+        var area = new net.minecraft.world.phys.AABB(4, 78, 4, 14, 85, 14);
+        var pos = new BlockPos(8, 80, 8);
+        var hand = InteractionHand.MAIN_HAND;
+        var hit = new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(pos), net.minecraft.core.Direction.UP, pos, false);
+
+        for (var base : List.of("copper_block", "waxed_weathered_copper", "oxidized_copper")) {
+            run.accept("setblock 8 80 8 " + base);
+            run.accept("setblock 8 81 8 carved_pumpkin[facing=east]");
+            var mob = world.getEntitiesOfClass(Mob.class, area).getFirst();
+            var tag = saveMob(world, mob);
+            dump.printf("built %s %s %s %s %d %.2f%n", base, world.getBlockState(pos), world.getBlockState(pos.above()),
+                tag.getStringOr("weather_state", ""), tag.getLongOr("next_weather_age", 0), mob.getY());
+            for (var item : List.of(Items.HONEYCOMB, Items.IRON_AXE, Items.IRON_AXE)) {
+                player.setItemInHand(hand, new ItemStack(item));
+                mob.interact(player, hand, Vec3.ZERO);
+                tag = saveMob(world, mob);
+                dump.printf("tool %s %s %d %d %d%n", item, tag.getStringOr("weather_state", ""),
+                    tag.getLongOr("next_weather_age", 0), player.getMainHandItem().getCount(), player.getMainHandItem().getDamageValue());
+            }
+            mob.discard();
+        }
+        run.accept("setblock 8 80 8 air");
+        for (int seed = 0; seed < 32; seed++) {
+            run.accept("summon copper_golem 8.5 80 8.5 {NoAI:1b,OnGround:1b}");
+            var mob = world.getEntitiesOfClass(Mob.class, area).getFirst();
+            world.getRandom().setSeed(seed);
+            mob.tick();
+            dump.printf("clock %d %d%n", seed, saveMob(world, mob).getLongOr("next_weather_age", 0) - world.getGameTime());
+            mob.discard();
+        }
+
+        for (var stage : List.of("unaffected", "exposed", "weathered", "oxidized")) {
+            for (int offset : new int[]{-10, 0, 1}) {
+                long due = stage.equals("oxidized") ? -2 : world.getGameTime() + offset;
+                run.accept("summon copper_golem 8.5 80 8.5 {NoAI:1b,OnGround:1b,weather_state:'" + stage + "',next_weather_age:" + due + "L}");
+                var mob = world.getEntitiesOfClass(Mob.class, area).getFirst();
+                world.getRandom().setSeed(43);
+                mob.tick();
+                var tag = saveMob(world, mob);
+                long next = tag.getLongOr("next_weather_age", -1);
+                dump.printf("age %s %d %s %d%n", stage, offset, tag.getStringOr("weather_state", ""), next > 0 ? next - world.getGameTime() : next);
+                mob.discard();
+            }
+        }
+
+        run.accept("summon copper_golem 8.5 80 8.5 {NoAI:1b,OnGround:1b,CustomName:'Pat',Rotation:[90f,0f],"
+            + "weather_state:'oxidized',next_weather_age:0L,equipment:{mainhand:{id:'minecraft:stone',count:12}},drop_chances:{mainhand:2f}}");
+        var statue = world.getEntitiesOfClass(Mob.class, area).getFirst();
+        statue.getRandom().setSeed(42);
+        world.getRandom().setSeed(43);
+        int ticks = 0;
+        while (!statue.isRemoved() && ticks < 500) {
+            statue.tick();
+            ticks++;
+        }
+        var drop = world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, area).getFirst().getItem();
+        dump.printf("statue %d %s %d %s%n", ticks, world.getBlockState(pos), drop.getCount(), drop.getItem());
+        for (var item : List.of(Items.AIR, Items.AIR, Items.AIR, Items.AIR, Items.HONEYCOMB,
+                Items.IRON_AXE, Items.IRON_AXE, Items.IRON_AXE, Items.IRON_AXE, Items.IRON_AXE)) {
+            player.setItemInHand(hand, new ItemStack(item));
+            player.gameMode.useItemOn(player, world, player.getMainHandItem(), hand, hit);
+            var state = world.getBlockState(pos);
+            dump.printf("pose %s %s %d %d%n", item, state, player.getMainHandItem().getDamageValue(),
+                state.getAnalogOutputSignal(world, pos, net.minecraft.core.Direction.NORTH));
+        }
+        var back = world.getEntitiesOfClass(Mob.class, area).getFirst();
+        dump.printf("back %s %s%n", back.getName().getString(), saveMob(world, back).getStringOr("weather_state", ""));
+        back.discard();
+
+        // Movement speed zero keeps both chests within reach. Align the clocks on
+        // the first open because the initial search has a random delay.
+        for (var plot : List.of("chest", "trapped_chest", "barrel", "shulker_box", "hopper", "wrong",
+                "merge", "remove", "interrupt", "blocked", "locked", "empty")) {
+            run.accept("fill 6 80 6 12 81 10 air");
+            String lock = plot.equals("locked") ? "lock:{items:'stick'}," : "";
+            run.accept("setblock 8 80 8 copper_chest" + (plot.equals("empty") ? "" :
+                "{" + lock + "Items:[{Slot:4b,id:'stone',count:45}]}"));
+            if (plot.equals("blocked")) run.accept("setblock 8 81 8 stone");
+            String target = switch (plot) {
+                case "wrong" -> "chest{Items:[{Slot:3b,id:'diamond',count:12}]}";
+                case "merge" -> "chest{Items:[{Slot:3b,id:'stone',count:62}]}";
+                case "remove", "interrupt", "blocked", "locked", "empty" -> "chest";
+                default -> plot;
+            };
+            run.accept("setblock 10 80 8 " + target);
+            run.accept("summon copper_golem 9.5 80 8.5 {attributes:[{id:'minecraft:movement_speed',base:0.0d}]}");
+            var mob = world.getEntitiesOfClass(Mob.class, area).getFirst();
+            mob.getRandom().setSeed(42);
+            int start = -1;
+            for (int i = 1; i <= 400; i++) {
+                if (start > 0 && i - start == 75) {
+                    if (plot.equals("remove")) run.accept("setblock 10 80 8 air");
+                    if (plot.equals("interrupt")) {
+                        player.setItemInHand(hand, ItemStack.EMPTY);
+                        mob.interact(player, hand, Vec3.ZERO);
+                    }
+                }
+                world.tick(() -> true);
+                var data = mob.getEntityData().getNonDefaultValues();
+                String action = "IDLE";
+                if (data != null) for (var v : data) if (v.id() == 17) action = v.value().toString();
+                if (start < 0 && (!action.equals("IDLE") || i == 280)) start = i;
+                if (start < 0) continue;
+                var from = (net.minecraft.world.Container)world.getBlockEntity(pos);
+                var dest = (net.minecraft.world.Container)world.getBlockEntity(pos.east(2));
+                dump.printf("sort %s %d %s %d %d %d%n", plot, i - start, action, mob.getMainHandItem().getCount(),
+                    from.getItem(4).getCount(), dest == null ? -1 : dest.getItem(0).getCount());
+                if (i - start == 120) break;
+            }
+            mob.discard();
+        }
+    }
+
+    static void flatGround(ServerLevel world) throws Exception {
         var server = world.getServer();
         var rules = world.getGameRules();
         rules.set(GameRules.SPAWN_MOBS, false, server);
@@ -819,7 +940,7 @@ public final class MobProbe {
     // Record the actual blocks once so that even the tree canopy is identical
     // on replay. Each worker starts five ticks behind the next.
     static void beeFarms(ServerLevel world) throws Exception {
-        beeGround(world);
+        flatGround(world);
         var server = world.getServer();
         var source = server.createCommandSourceStack().withSuppressedOutput();
         java.util.function.Consumer<String> run = command -> server.getCommands().performPrefixedCommand(source, command);
@@ -910,7 +1031,7 @@ public final class MobProbe {
     }
 
     static void bees(ServerLevel world) throws Exception {
-        beeGround(world);
+        flatGround(world);
         var server = world.getServer();
         var source = server.createCommandSourceStack().withSuppressedOutput();
         var area = new net.minecraft.world.phys.AABB(-48, -64, -48, 64, 320, 64);

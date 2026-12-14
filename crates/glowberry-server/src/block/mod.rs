@@ -15,7 +15,7 @@ mod shape;
 #[cfg(test)]
 mod tests;
 mod vanilla;
-pub(crate) use vanilla::{bee_growth, composter, gravity, hive, interactions, lectern};
+pub(crate) use vanilla::{bee_growth, composter, copper, gravity, hive, interactions, lectern};
 
 pub use behaviour::{
     Behaviour, InsideAction, InsideEffect, Interact, ItemPlacement, NeighbourChange, Precipitation,

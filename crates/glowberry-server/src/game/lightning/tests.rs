@@ -251,6 +251,20 @@ fn replay(input: &str) {
                     "{line}"
                 );
             }
+            "clean" => {
+                game.world.tick();
+                game.world.trace = Some(Vec::new());
+                game.world.block_random = Legacy::new(i64::from(number(1)));
+                let at = if number(1) == 3 {
+                    relative(P, Direction::Down)
+                } else {
+                    P
+                };
+                game.strike(foot(at), number(1) == 42, None);
+                game.bolts[0].random = Legacy::new(123);
+                game.tick_lightning();
+                drain(&mut game, 0, &mut actual);
+            }
             "strike" => strike(&mut game, f[1] == "true", &mut actual),
             "run" => {
                 for t in 1..=i64::from(number(1)) {

@@ -8,6 +8,7 @@ pub(super) mod hostile;
 pub(super) use hostile::mob_damage;
 pub(super) mod bees;
 mod blaze;
+mod copper;
 mod cube;
 mod enderman;
 mod frostbite;
@@ -16,13 +17,15 @@ mod ranged;
 mod spider;
 
 use bytes::Bytes;
-use glowberry_data::{Aabb, EntityTypeId, SoundEventId, StaticRegistry, SyncedRegistry, tags};
+use glowberry_data::{
+    Aabb, BlockState, EntityTypeId, SoundEventId, StaticRegistry, SyncedRegistry, tags,
+};
 use glowberry_nbt::Compound;
 use glowberry_protocol::{
     Text, encode,
     item::{Component, ComponentType, ComponentValue, ItemStack},
     packets::{
-        block::{Hand, Sound},
+        block::{BlockPos, Hand, Sound},
         play::{self, EntityData, GameMode, pack_angle},
     },
 };
@@ -36,7 +39,7 @@ use crate::{
         item::BLOCK_DROP_DELAY,
         mob::{
             AttackGoal, FlightGoal, Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Target,
-            vanilla::{cube as cubes, storm, strider},
+            vanilla::{copper::Golem, cube as cubes, storm, strider},
         },
         physics, projectile,
         riding::Vehicle,
@@ -257,6 +260,10 @@ impl Game {
         if self.tick_zombification(slot) {
             return;
         }
+        let golem = self.entities.mob(slot).data::<Golem>().is_some();
+        if golem && self.weather_golem(slot) {
+            return;
+        }
         self.tick_villager(slot);
         let mob = self.entities.mob(slot);
         if let Some(hostile) = &mob.ty.hostile {
@@ -348,7 +355,9 @@ impl Game {
             target
         };
         // Villagers go where their day takes them instead.
-        let target = if self.entities.mob(slot).villager().is_some() {
+        let target = if golem {
+            self.golem_goal(slot)
+        } else if self.entities.mob(slot).villager().is_some() {
             self.villager_goal(slot)
         } else {
             target
@@ -792,6 +801,7 @@ impl Game {
         };
         if self.lead_interaction(index, slot, hand)
             || self.riding_interaction(index, slot, hand)
+            || self.take_from_golem(index, slot, hand)
             || self.offer_piglin_ingot(slot, index, hand)
             || self.use_villager(index, slot, hand == Hand::Main)
         {
@@ -816,6 +826,18 @@ impl Game {
         };
         let (pos, silent) = (mob.pos, mob.flags.silent());
         let source = if mob.ty.hostile.is_some() { 5 } else { 6 };
+        if mob.data::<Golem>().is_some() {
+            let event = match interaction.sound {
+                "minecraft:item.honeycomb.wax_on" => 3003,
+                "minecraft:item.axe.wax_off" => 3004,
+                _ => 3005,
+            };
+            let mut level =
+                crate::block::BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            level.level_event(None, event, crate::entity::mob::block_at(pos), 0);
+            let effects = level.effects;
+            self.apply_effects(effects);
+        }
         if let Some((stack, rolls)) = interaction.drops {
             for _ in 0..rolls {
                 self.mob_drop(pos, stack.clone());
@@ -1061,6 +1083,7 @@ pub(super) fn custom_name(mob: &Mob) -> Option<Text> {
 fn metadata(mob: &Mob, full: bool) -> Bytes {
     let name = if full { custom_name(mob) } else { None };
     let particles = mob.effects.particles();
+    let ageable = mob.ty.hostile.is_none() && mob.data::<Golem>().is_none();
     let mut values = Metadata::new();
     if (full || mob.sync.boost_changed())
         && let Some(duration) = super::riding::boost_duration(mob)
@@ -1108,7 +1131,7 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
                 EntityData::Bool(mob.flags.no_gravity()),
             ),
         ]);
-        if mob.ty.hostile.is_none() {
+        if ageable {
             values.push((
                 play::MOB_AGE_LOCKED,
                 EntityData::Bool(mob.flags.age_locked()),
@@ -1139,7 +1162,7 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
         ),
         (play::LIVING_HEALTH, EntityData::Float(mob.health)),
     ]);
-    if mob.ty.hostile.is_none() {
+    if ageable {
         values.push((play::MOB_BABY, EntityData::Bool(mob.age < 0)));
     }
     if mob
@@ -1166,6 +1189,36 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
         entity_id: mob.id,
         values: &values,
     })
+}
+
+/// Search loaded section palettes so flowers, hives and chests need no index.
+fn nearest<K: PartialOrd>(
+    world: &crate::world::World,
+    origin: BlockPos,
+    range: i32,
+    matches: fn(BlockState) -> bool,
+    mut rank: impl FnMut(BlockPos) -> Option<K>,
+) -> Option<BlockPos> {
+    let mut best = None;
+    for x in (origin.x - range) >> 4..=(origin.x + range) >> 4 {
+        for z in (origin.z - range) >> 4..=(origin.z + range) >> 4 {
+            let Some(chunk) = world.loaded(ChunkPos { x, z }) else {
+                continue;
+            };
+            chunk.find_blocks(origin.y - range..=origin.y + range, matches, |dx, y, dz| {
+                let pos = BlockPos::new(x * 16 + dx as i32, y, z * 16 + dz as i32);
+                if (pos.x - origin.x).abs() > range || (pos.z - origin.z).abs() > range {
+                    return;
+                }
+                if let Some(key) = rank(pos)
+                    && best.as_ref().is_none_or(|(other, _)| key < *other)
+                {
+                    best = Some((key, pos));
+                }
+            });
+        }
+    }
+    best.map(|(_, pos)| pos)
 }
 
 fn find_target(mob: &Mob, players: &[Player]) -> Option<Target> {

@@ -815,3 +815,55 @@ fn matches_vanilla_farm_trace() {
     );
     assert!(outdoor_growth, "no outdoor growth in farm trace");
 }
+
+#[test]
+fn matches_vanilla_copper_trace() {
+    let Some(path) = std::env::var_os("GLOWBERRY_COPPER_TRACE") else {
+        return;
+    };
+    let (_dir, mut game) = farm();
+    game.world.set_block(BlockPos::new(8, 79, 8), block::STONE);
+    let input = std::fs::read_to_string(path).unwrap();
+    let mut count = 0;
+    for line in input.lines() {
+        if line == "end" {
+            break;
+        }
+        let fields = line
+            .split_whitespace()
+            .skip(1)
+            .map(|v| v.parse::<i32>().unwrap())
+            .collect::<Vec<_>>();
+        let [target, near, d, samples, changes, after] = fields[..] else {
+            panic!("{line}")
+        };
+        let state = BlockState(target as u16);
+        let at = BlockPos::new(9, 81, 8 + d - 2);
+        game.world.set_block(at, BlockState(near as u16));
+        let upper = if state == block::COPPER_DOOR {
+            state.with_str("half", "upper").unwrap()
+        } else {
+            block::AIR
+        };
+        game.world.set_block(P, state);
+        game.world.set_block(TOP, upper);
+        let mut actual = 0;
+        for seed in 0..samples {
+            game.world.block_random =
+                glowberry_terrain::random::Legacy::new(42 + i64::from(seed) * 100003);
+            tick_plot(&mut game, P);
+            let changed = game.world.block(P);
+            if changed == state {
+                continue;
+            }
+            assert_eq!(i32::from(changed.id()), after, "{line}");
+            actual += 1;
+            game.world.set_block(P, state);
+            game.world.set_block(TOP, upper);
+        }
+        assert_eq!(actual, changes, "{line}");
+        game.world.set_block(at, block::AIR);
+        count += 1;
+    }
+    assert!(count >= 20 && input.ends_with("end\n"));
+}

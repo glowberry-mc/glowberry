@@ -81,3 +81,8 @@ servers. Compare counts within five standard deviations of the difference
 between independent samples. Each speed gets 2,048 chunk ticks with fresh
 ground. The thunder plot runs 120 million chunk trials on Hard and counts
 both strikes and trap horses. The other comparisons use exact results.
+
+The storm recording also includes four copper strikes. The plots put bare
+blocks, waxed blocks, cut copper and chests beside the contact point and
+compare the sequence of changes on the first flash. Three strikes hit an
+oxidised rod, including one cosmetic bolt.

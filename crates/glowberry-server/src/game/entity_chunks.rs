@@ -146,6 +146,7 @@ impl Game {
         let world = &self.world;
         let selected = |entities: &Entities, pos| selected(world, &self.players, entities, pos);
         let mut chunks = HashMap::<_, Vec<_>>::new();
+        let mut lids = Vec::new();
         let mut claims = Vec::new();
         let mut add = |id, [x, _, z]: [f64; 3], entry| {
             chunks
@@ -159,6 +160,16 @@ impl Game {
                 || !selected(entities, ChunkPos::containing(pos[0], pos[2]))
             {
                 return false;
+            }
+            if unload
+                && slot.is_mob()
+                && let Some(golem) = entities
+                    .mob(slot)
+                    .data::<crate::entity::mob::vanilla::copper::Golem>()
+                && let crate::entity::mob::vanilla::copper::Job::Open { first, second, .. } =
+                    golem.job
+            {
+                lids.push((first, second));
             }
             if let Some(entry) = entities.snapshot(slot) {
                 add(id, pos, entry);
@@ -218,6 +229,9 @@ impl Game {
                 state.saved_live || state.failed || !state.raw.is_empty() || state.extra.is_some()
             }
         });
+        for (first, second) in lids {
+            self.close_golem_chest(first, second);
+        }
         self.world.snapshot_claims(unload, claims);
         self.untrack_entities(&gone);
     }

@@ -2657,6 +2657,7 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
             | Effect::OpenMenu { .. }
             | Effect::PutBook { .. }
             | Effect::UseSign { .. }
+            | Effect::CopperGolem { .. }
             | Effect::UseRespawnBlock { .. }
             | Effect::EatCake { .. }
             | Effect::ChangeHeldItem { .. } => {

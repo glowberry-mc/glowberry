@@ -167,7 +167,7 @@ impl Behaviour {
         strong_power: |_, _, _, _| 0,
         comparator_output: super::vanilla::redstone::read_analog,
         block_event: |_, _, _, _, _| false,
-        random_tick: |_, _, _, _| {},
+        random_tick: super::vanilla::copper::tick,
         precipitation: None,
         landed: None,
         stood_on: None,

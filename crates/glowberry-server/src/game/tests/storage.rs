@@ -433,6 +433,37 @@ fn storage_matches_vanilla() {
     for line in std::fs::read_to_string(path).unwrap().lines() {
         let fields: Vec<_> = line.split('\t').collect();
         match fields[..] {
+            ["pair", first, other, id, second] => {
+                game.world
+                    .set_block(relative(pos, Direction::Up), block::AIR);
+                let next = relative(pos, Direction::East);
+                game.world.set_block(next, block::AIR);
+                game.world
+                    .set_block(pos, BlockId::from_name(first).unwrap().default_state());
+                let floor = relative(next, Direction::Down);
+                game.world.set_block(floor, block::STONE);
+                game.players[0]
+                    .inventory
+                    .set_slot(HOTBAR.start, stack(other, 1));
+                game.use_item_on(
+                    0,
+                    UseItemOn {
+                        hand: Hand::Main,
+                        sequence: 1,
+                        hit: glowberry_protocol::packets::block::BlockHit {
+                            pos: floor,
+                            face: Direction::Up,
+                            cursor: [0.5, 1., 0.5],
+                            inside: false,
+                            world_border: false,
+                        },
+                    },
+                );
+                assert_eq!(game.world.block(next).id(), second.parse::<u16>().unwrap());
+                assert_eq!(game.world.block(pos).id(), id.parse::<u16>().unwrap());
+                while packets.try_recv().is_ok() {}
+                game.open_menu(0, pos);
+            }
             ["key", predicate, held, expected] => {
                 let predicate = glowberry_nbt::Tag::compound(commands::probe_tag(predicate));
                 let held = ItemStack::from_nbt(&commands::probe_tag(held)).unwrap();

@@ -267,6 +267,10 @@ pub enum Effect {
         pos: BlockPos,
         hand: Hand,
     },
+    /// Check the pumpkin or statue again before replacing it with a mob.
+    CopperGolem {
+        pos: BlockPos,
+    },
     /// A player used a bed or charged anchor. The game owns their spawn point.
     UseRespawnBlock {
         entity_id: i32,

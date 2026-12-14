@@ -234,3 +234,16 @@ position. The dry plants and fans start wet and lose their water to
 a bucket. Zero delays mean no tick was queued. The replay samples the
 delay range with the game clock and keeps fluid ticks paused. The
 separate fluid trace follows water after supports are removed.
+
+## Copper
+
+Each plot samples 65,536 seeds with the same starting state. The replay
+compares both the number of changes and the resulting state id. The plots
+include mixed families, wax, a two-block door and neighbours four and five
+steps away along the axes.
+
+```sh
+work="$(mktemp -d)"
+tools/farm-probe/run.sh "$work" copper
+GLOWBERRY_COPPER_TRACE="$work/copper.txt" cargo test -p glowberry-server --lib matches_vanilla_copper_trace
+```

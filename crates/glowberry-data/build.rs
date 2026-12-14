@@ -297,6 +297,44 @@ fn gen_blocks(out: &mut String, blocks: &Value) {
         .unwrap();
     }
     out.push_str("];\n\n");
+    // All eight finishes of a copper block share the same state layout.
+    // Check it here so changing finish can preserve the state offset.
+    let mut finishes = vec![u8::MAX; infos.len()];
+    let mut families = Vec::new();
+    for (name, ..) in &infos {
+        let Some(base) = name.strip_prefix("minecraft:oxidized_") else {
+            continue;
+        };
+        let mut family = [0u16; 8];
+        for (i, member) in family.iter_mut().enumerate() {
+            let wax = if i >= 4 { "waxed_" } else { "" };
+            let age = ["", "exposed_", "weathered_", "oxidized_"][i % 4];
+            let root = if age.is_empty() && base == "copper" {
+                "copper_block"
+            } else {
+                base
+            };
+            let id = format!("minecraft:{wax}{age}{root}");
+            let index = infos
+                .iter()
+                .position(|b| b.0 == id)
+                .unwrap_or_else(|| panic!("missing {id}"));
+            let properties = |key: &str| {
+                blocks[key]["states"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|s| &s["properties"])
+            };
+            assert!(properties(name).eq(properties(&id)), "state layout of {id}");
+            finishes[index] = u8::try_from(families.len() * 8 + i).unwrap();
+            *member = index as u16;
+        }
+        families.push(family);
+    }
+    assert!(families.len() < 32, "reserve 255 for non-copper blocks");
+    writeln!(out, "static COPPER_FINISH: &[u8] = &{finishes:?};").unwrap();
+    writeln!(out, "static COPPER_BLOCKS: &[[u16; 8]] = &{families:?};").unwrap();
 }
 
 /// What a data pack may hold, and a table of the files vanilla's own pack

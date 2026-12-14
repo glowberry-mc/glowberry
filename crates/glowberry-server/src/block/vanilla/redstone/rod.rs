@@ -35,6 +35,12 @@ pub static ROD: Behaviour = Behaviour {
             && state.get(POWERED) == Some(true)
             && !level.has_tick(pos, state.block())
         {
+            if glowberry_data::tags::block::LIGHTNING_RODS.contains(old.block().0)
+                && old.get(POWERED) == Some(true)
+            {
+                level.schedule_tick(pos, 8);
+                return;
+            }
             level.set_block(
                 pos,
                 set(state, POWERED, false),

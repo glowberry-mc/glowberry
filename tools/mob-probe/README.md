@@ -688,3 +688,26 @@ both orders for a pig and a player, two animals together, a spider, a bee
 and a zombie. A player boarding after a pig takes the front seat. A boat
 already driven by a player does not pick up the pig. Both chest variants
 have one seat.
+
+## Copper golems
+
+```sh
+work="$(mktemp -d)"
+tools/mob-probe/run.sh "$work" copper
+GLOWBERRY_COPPER_GOLEM_TRACE="$work/mobs.txt" cargo test -p glowberry-server --lib matches_vanilla_copper_golem_trace
+```
+
+Place a pumpkin on fresh, waxed weathered and oxidised copper. Record the
+chest and golem separately, then apply honeycomb and axes. The clock plots
+compare the first deadline over 32 seeds and the next stage just before,
+on and after its deadline. An oxidised golem can turn into
+a statue without waiting for the earlier stages. The replay checks the
+conversion tick and dropped stack, then starts from the recorded random
+pose to compare each click, comparator output and the name on reactivation.
+
+The sorting plots hold the golem between two containers. Each tick records
+its action, hand and the two slot counts. Tick zero is the first lid opening
+after the random search delay, or tick 280 if the source stays locked or
+blocked. The plots include mismatched items, a partial stack, a removed
+destination and a player interrupting the delivery. The survival bot checks
+the walk between inventories.

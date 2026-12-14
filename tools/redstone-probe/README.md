@@ -251,3 +251,10 @@ tools/redstone-probe/run.sh "$work" "$work/layouts.txt"
 GLOWBERRY_REDSTONE_LAYOUTS="$work/layouts.txt" GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
   cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
 ```
+
+## Copper
+
+The `copper` layout in the main recording pulses bare and waxed bulbs twice,
+reads them through comparators and runs items through a pair of copper
+chests between two hoppers. The replay checks block changes and sounds in
+order, including the rising edge that toggles each bulb.

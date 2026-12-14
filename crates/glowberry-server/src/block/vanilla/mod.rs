@@ -12,6 +12,7 @@ pub(crate) mod hive;
 pub use cauldron::{CAULDRON, CauldronExchange};
 pub(crate) mod composter;
 mod connecting;
+pub(crate) mod copper;
 mod coral;
 mod dripstone;
 mod end_portal;
@@ -155,7 +156,8 @@ pub(super) fn use_tool(
     if item.item().name() == "minecraft:bone_meal" {
         return plants::underwater(level, hit, state);
     }
-    interactions::tool(level, actor, item, hit, state)
+    copper::tool(level, actor, item, hit.pos, state)
+        .or_else(|| interactions::tool(level, actor, item, hit, state))
         .or_else(|| portal::ignite(level, actor, item, hit))
 }
 
@@ -170,9 +172,12 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
     let state = block.default_state();
     let ends = |suffix: &str| name.ends_with(suffix);
     Some(match name {
+        _ if ends("copper_bulb") => &copper::BULB,
+        _ if ends("copper_golem_statue") => &copper::STATUE,
         "beehive" | "bee_nest" => &hive::HIVE,
         "end_portal_frame" => &end_portal::FRAME,
-        "jack_o_lantern" | "sea_lantern" | "moving_piston" => {
+        "jack_o_lantern" | "carved_pumpkin" => &copper::PUMPKIN,
+        "sea_lantern" | "moving_piston" => {
             return None;
         }
         "nether_portal" => &NETHER_PORTAL,

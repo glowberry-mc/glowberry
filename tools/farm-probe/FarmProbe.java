@@ -111,7 +111,10 @@ public final class FarmProbe {
             world.getRandom().setSeed(43);
             var player = farmer(world);
             player.setPos(6.5, 80, 8.5);
-            if (mode.equals("natural")) {
+            if (mode.equals("copper")) {
+                copper(world, trace);
+                trace.println("end");
+            } else if (mode.equals("natural")) {
                 natural(world, trace, player);
                 trace.println("end");
             } else if (mode.equals("spread")) {
@@ -158,6 +161,45 @@ public final class FarmProbe {
 
     static BlockHitResult hit(BlockPos pos) {
         return new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
+    }
+
+    // Reuse the plot between draws, including the second half of a door.
+    static void copper(ServerLevel world, PrintWriter out) throws Exception {
+        reset(world, P.below(), Blocks.STONE.defaultBlockState());
+        for (var name : java.util.List.of("copper_block", "exposed_copper", "weathered_copper",
+                "oxidized_copper", "waxed_copper_block", "copper_door", "copper_golem_statue",
+                "lightning_rod", "copper_chest", "copper_bulb", "exposed_cut_copper_stairs")) {
+            var target = state(name);
+            boolean door = name.equals("copper_door");
+            for (var neighbour : java.util.List.of("air", "copper_block", "exposed_copper_bars",
+                    "weathered_copper", "oxidized_cut_copper_slab", "waxed_copper_block")) {
+                if (!neighbour.equals("air") && !name.equals("exposed_copper")) continue;
+                for (int distance : neighbour.equals("air") ? new int[]{0} : new int[]{4, 5}) {
+                    var near = P.offset(1, 1, distance - 2);
+                    reset(world, near, state(neighbour));
+                    var random = net.minecraft.util.RandomSource.create(42);
+                    int changes = 0;
+                    int samples = 65536;
+                    reset(world, P, target);
+                    if (door) reset(world, P.above(), state("copper_door[half=upper]"));
+                    int after = -1;
+                    for (int i = 0; i < samples; i++) {
+                        random.setSeed(i * 100003L + 42);
+                        if (target.isRandomlyTicking()) target.randomTick(world, P, random);
+                        var result = world.getBlockState(P);
+                        if (result == target) continue;
+                        changes++;
+                        after = Block.getId(result);
+                        reset(world, P, target);
+                        if (door) reset(world, P.above(), state("copper_door[half=upper]"));
+                    }
+                    out.printf("copper %d %d %d %d %d %d%n", Block.getId(target), Block.getId(state(neighbour)),
+                        distance, samples, changes, after);
+                    reset(world, near, Blocks.AIR.defaultBlockState());
+                    reset(world, P.above(), Blocks.AIR.defaultBlockState());
+                }
+            }
+        }
     }
 
     static void soil(ServerLevel world, PrintWriter out, ServerPlayer player) throws Exception {

@@ -410,7 +410,17 @@ pub static CHEST: Behaviour = Behaviour {
         } else if lone(facing.counter_clockwise()) == Some(facing) {
             kind = ChestHalf::Right;
         }
-        let chest = set(set(chest, FACING, facing), CHEST_TYPE, kind);
+        let mut chest = set(set(chest, FACING, facing), CHEST_TYPE, kind);
+        // Placing a pair takes the younger stage and keeps wax only
+        // when both halves were waxed.
+        if let Some(side) = other_half(chest)
+            && let Some(a) = chest.copper_finish()
+            && let Some(b) = context.block(relative(pos, side)).copper_finish()
+        {
+            chest = chest
+                .with_copper_finish((a % 4).min(b % 4) + (a & b & 4))
+                .unwrap();
+        }
         Some(waterlog(context, chest))
     },
     reshape: |_, change| {
@@ -424,10 +434,19 @@ pub static CHEST: Behaviour = Behaviour {
                 Some(ChestHalf::Left) => ChestHalf::Right,
                 _ => ChestHalf::Left,
             };
-            if lone && reaching && state.get(FACING) == neighbour.get(FACING) {
-                return set(state, CHEST_TYPE, kind);
+            let joined = if lone && reaching && state.get(FACING) == neighbour.get(FACING) {
+                set(state, CHEST_TYPE, kind)
+            } else {
+                state
+            };
+            // Both halves share a finish. The half receiving the update
+            // keeps its own facing, water and inventory.
+            if other_half(joined) == Some(change.direction)
+                && let Some(finish) = neighbour.copper_finish()
+            {
+                return joined.with_copper_finish(finish).unwrap();
             }
-            state
+            joined
         } else if other_half(state) == Some(change.direction) {
             set(state, CHEST_TYPE, ChestHalf::Single)
         } else {

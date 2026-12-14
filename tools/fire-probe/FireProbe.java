@@ -673,6 +673,31 @@ public final class FireProbe {
         player.setPos(Vec3.atBottomCenterOf(P.west(40)));
     }
 
+    static void copper() {
+        for (int seed : new int[]{3, 42, 175, 544}) {
+            plot("copper", Difficulty.PEACEFUL, false, "plains", -1);
+            for (int x = -3; x <= 3; x++) for (int z = -3; z <= 3; z++) {
+                var b = switch (x) {
+                    case 1 -> "waxed_oxidized_copper";
+                    case -1 -> "weathered_copper_chest";
+                    case 2 -> "exposed_cut_copper";
+                    default -> "oxidized_copper";
+                };
+                put(P.offset(x, -2, z), named(b));
+            }
+            if (seed != 3) put(P.below(), named("oxidized_lightning_rod"));
+            var bolt = new LightningBolt(EntityTypes.LIGHTNING_BOLT, world);
+            bolt.setVisualOnly(seed == 42);
+            bolt.setPos(Vec3.atBottomCenterOf(seed == 3 ? P.below() : P));
+            bolt.getRandom().setSeed(123);
+            world.getRandom().setSeed(seed);
+            out.println("clean " + seed);
+            recording = true;
+            bolt.tick();
+            recording = false;
+        }
+    }
+
     static void storms(GameTestServer server) throws Exception {
         ready(server.overworld());
         for (int limit : new int[]{0, 1, 4, 8}) surface("snowy_plains", true, limit);
@@ -680,6 +705,7 @@ public final class FireProbe {
         surface("plains", true, 4);
         surface("taiga", true, 4);
         targets();
+        copper();
         bolt(false, Difficulty.NORMAL);
         bolt(true, Difficulty.NORMAL);
         bolt(false, Difficulty.PEACEFUL);

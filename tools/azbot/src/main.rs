@@ -23,6 +23,7 @@
 //! With `--gravity` it checks falling sand, torch drops and leaf decay.
 //! With `--suffocate` it checks in-wall damage inside stone and safety inside glass.
 //! With `--bucket` it places and collects water, then makes obsidian with lava.
+//! With `--copper` it waxes copper and follows a sorter from pumpkin to statue.
 //! With `--cauldron` it fills and drains cauldrons, uses bottles and washes dye.
 //! With `--mob` it kills a pig with a sword, collects its drops and kills another with `/kill`.
 //! With `--breed` it breeds two cows and checks the calf and experience.
@@ -73,6 +74,7 @@ mod brew;
 mod buckets;
 mod cauldrons;
 mod combat;
+mod copper;
 mod creeper;
 mod enchant;
 mod end;
@@ -145,6 +147,7 @@ async fn main() -> AppExit {
             "--storage-restart" => state.storage = Some(storage::Visit::Restart),
             "--hopper" => state.hopper = true,
             "--bucket" => state.bucket = true,
+            "--copper" => state.copper = true,
             "--cauldron" => state.cauldron = true,
             "--plants" => state.plants = true,
             "--bees" => state.farm = Some(farm::Mode::Bees),
@@ -236,6 +239,7 @@ pub struct State {
     hopper: bool,
     storage: Option<storage::Visit>,
     bucket: bool,
+    copper: bool,
     cauldron: bool,
     plants: bool,
     farm: Option<farm::Mode>,
@@ -433,6 +437,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.plants {
         return plants::handle(bot, event).await;
+    }
+    if state.copper {
+        return copper::handle(bot, event).await;
     }
     if state.cauldron {
         return cauldrons::handle(bot, event).await;
