@@ -887,8 +887,8 @@ async fn interact(bot: &Client) -> eyre::Result<()> {
         "setblock 40 -60 38 flower_pot",
         "setblock 39 -60 38 pumpkin",
         "fill 40 -60 43 42 -59 43 stone",
-        "fill 40 -60 42 40 -59 42 stone",
-        "fill 42 -60 42 42 -59 42 stone",
+        "fill 40 -60 41 40 -59 42 stone",
+        "fill 42 -60 41 42 -59 42 stone",
         "setblock 41 -60 42 campfire",
         "setblock 38 -60 40 redstone_ore",
         "setblock 38 -61 42 water",
@@ -967,8 +967,10 @@ async fn interact(bot: &Client) -> eyre::Result<()> {
         Ok(count_item(bot, "minecraft:beef")? == 0)
     })
     .await?;
-    // A recipe takes 600 server ticks. Stand by the fire for pickup.
+    // Close the alcove behind us so the beef cannot fly past during the pickup delay.
     bot.write_command_packet("tp @s 41.5 -60 41.68");
+    bot.write_command_packet("fill 41 -60 40 41 -59 40 stone");
+    // The recipe takes 600 server ticks.
     for _ in 0..90 {
         if count_item(bot, "minecraft:cooked_beef")? == 1 {
             break;
