@@ -419,6 +419,9 @@ impl Game {
             self.entities.fireball(slot).owner
         };
         if let Some(index) = self.players.iter().position(|p| p.uuid.as_u128() == owner) {
+            self.players[index]
+                .statistics
+                .custom(glowberry_data::custom_stat::TARGET_HIT);
             self.trigger(
                 index,
                 "minecraft:target_hit",
@@ -509,6 +512,9 @@ impl Game {
             let kind = mob.map_or("minecraft:player", |slot| {
                 self.entities.mob(slot).type_id.name()
             });
+            self.players[index]
+                .statistics
+                .kill(glowberry_data::EntityTypeId::from_name(kind).unwrap());
             self.dispatch(index, tree::for_kill(kind), event());
             // The registered captain trigger is separate from the stock
             // advancement, which tests the banner on player_killed_entity.

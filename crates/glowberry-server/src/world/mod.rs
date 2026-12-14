@@ -1379,12 +1379,12 @@ impl World {
         &self,
         uuid: u128,
         data: PlayerData,
-        rest: crate::player_data::Rest,
+        statistics: crate::player_data::Statistics,
         advancements: Box<crate::advancements::Saved>,
     ) {
         self.send_file_request(Request::SavePlayer {
             uuid,
-            rest,
+            statistics,
             advancements,
             data: Box::new(data),
         });

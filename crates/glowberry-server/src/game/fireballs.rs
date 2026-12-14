@@ -102,6 +102,7 @@ impl Game {
         let mut drift = || (self.rng.next_f64() - self.rng.next_f64()) * 0.002297;
         ball.velocity = [drift(), 0.05, drift()];
         self.entities.add_fireball(ball);
+        player.statistics.used(stack.item());
         player.inventory.consume(hand == Hand::Off, 1);
     }
 
@@ -159,6 +160,7 @@ impl Game {
             ammunition: ammunition.clone(),
             weapon: ammunition,
         };
+        player.statistics.used(shot.ammunition.item());
         let origin = player.position;
         if player.game_mode != GameMode::Creative {
             player.inventory.consume(

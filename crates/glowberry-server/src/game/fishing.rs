@@ -69,6 +69,9 @@ impl Game {
             return;
         }
 
+        player
+            .statistics
+            .used(player.inventory.slot(hand_slot).item());
         let rod = player.inventory.slot(hand_slot);
         let mut hook = Bobber::cast(
             self.next_entity_id,
@@ -139,6 +142,11 @@ impl Game {
                         ..Default::default()
                     },
                 );
+                if glowberry_data::tags::item::FISHES.contains(stack.item().0) {
+                    self.players[index]
+                        .statistics
+                        .custom(glowberry_data::custom_stat::FISH_CAUGHT);
+                }
                 self.spawn_item(pos, pull, stack, 0, None);
                 let xp = self.entities.bobber_mut(slot).random.between(1, 6);
                 self.add_experience_orb([x, y + 0.5, z + 0.5], xp);

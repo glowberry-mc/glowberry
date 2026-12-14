@@ -126,6 +126,8 @@ impl Game {
             let result = block::place_on_water(&mut level, &actor, item, hit, &obstacles);
             let effects = level.effects;
             if matches!(result, UseResult::Placed(_)) {
+                let used = item.item();
+                self.players[index].statistics.used(used);
                 self.players[index].inventory.consume(hand == Hand::Off, 1);
             }
             self.apply_effects(effects);
@@ -185,6 +187,13 @@ impl Game {
                 },
             );
         }
+        let player = &mut self.players[index];
+        player.statistics.used(
+            player
+                .inventory
+                .slot(super::bows::hand_slot(player, hand))
+                .item(),
+        );
         exchange(&mut self.players[index].inventory, hand, result);
         self.finish_item_exchange(index, hand);
     }

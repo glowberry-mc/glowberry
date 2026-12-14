@@ -37,7 +37,23 @@ impl Experience {
     }
 
     pub fn spend_levels(&mut self, amount: i32) {
-        self.level -= amount;
+        self.add_levels(-amount);
+    }
+
+    pub fn points(self) -> i32 {
+        (self.progress * self.next_level_cost()).floor() as i32
+    }
+
+    pub fn set_points(&mut self, amount: i32) -> bool {
+        if amount as f32 >= self.next_level_cost() {
+            return false;
+        }
+        self.progress = amount as f32 / self.next_level_cost();
+        true
+    }
+
+    pub fn add_levels(&mut self, amount: i32) {
+        self.level = self.level.saturating_add(amount);
         if self.level < 0 {
             self.level = 0;
             self.progress = 0.0;
@@ -54,8 +70,17 @@ impl Experience {
     }
 
     pub fn add(&mut self, points: i32) {
-        self.total = self.total.saturating_add(points);
+        self.total = self.total.saturating_add(points).max(0);
         self.progress += points as f32 / self.next_level_cost();
+        while self.progress < 0.0 {
+            if self.level == 0 {
+                *self = Self::default();
+                return;
+            }
+            let deficit = self.progress * self.next_level_cost();
+            self.level -= 1;
+            self.progress = 1.0 + deficit / self.next_level_cost();
+        }
         while self.progress >= 1.0 {
             let remaining = (self.progress - 1.0) * self.next_level_cost();
             self.level = self.level.saturating_add(1);

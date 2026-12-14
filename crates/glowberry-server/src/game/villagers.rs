@@ -92,6 +92,9 @@ impl Game {
             }
             return true;
         }
+        self.players[index]
+            .statistics
+            .custom(glowberry_data::custom_stat::TALKED_TO_VILLAGER);
         villager.price_for(uuid, hero);
         villager.customer = Some(entity_id);
         let progress = Progress {
@@ -296,6 +299,9 @@ impl Game {
     /// One trade with offer `offer`: the villager counts the use, gains its
     /// experience, may level up, and drops experience for the player.
     fn settle_trade(&mut self, index: usize, slot: Slot, offer: usize) {
+        self.players[index]
+            .statistics
+            .custom(glowberry_data::custom_stat::TRADED_WITH_VILLAGER);
         self.trigger(
             index,
             "minecraft:villager_trade",
@@ -359,6 +365,9 @@ impl Game {
             .mob_mut(slot)
             .villager_mut()
             .expect("villager data");
+        self.players[index]
+            .statistics
+            .custom(glowberry_data::custom_stat::TALKED_TO_VILLAGER);
         villager.price_for(uuid, hero);
         let offers = villager.offers.clone().unwrap_or_default();
         let progress = Progress {

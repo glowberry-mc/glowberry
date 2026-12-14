@@ -284,6 +284,8 @@ impl Game {
                 let BlockEntityData::Sign(sign) = &mut entity.data else {
                     return;
                 };
+                let used = held.item();
+                self.players[index].statistics.used(used);
                 let sound = treatment.apply(sign, side);
                 self.world.sign_editors.remove(&pos);
                 self.players[index].inventory.consume(hand == Hand::Off, 1);

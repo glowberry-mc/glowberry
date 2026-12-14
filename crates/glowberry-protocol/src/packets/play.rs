@@ -614,23 +614,23 @@ impl Clientbound for GameEvent {
     }
 }
 
-/// The custom statistics requested by the statistics screen.
-pub struct CustomStats<'a>(pub &'a [(&'a str, i32)]);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Statistic {
+    pub family: u8,
+    pub id: u16,
+    pub value: i32,
+}
 
-impl Clientbound for CustomStats<'_> {
+pub struct AwardStats<'a>(pub &'a [Statistic]);
+
+impl Clientbound for AwardStats<'_> {
     const ID: i32 = clientbound::AWARD_STATS;
     fn write(&self, out: &mut BytesMut) {
-        use glowberry_data::StaticRegistry;
-        let category = StaticRegistry::get("minecraft:stat_type")
-            .unwrap()
-            .id_of("minecraft:custom")
-            .unwrap();
-        let stats = StaticRegistry::get("minecraft:custom_stat").unwrap();
         out.put_varint(self.0.len() as i32);
-        for &(name, value) in self.0 {
-            out.put_varint(category as i32);
-            out.put_varint(stats.id_of(name).expect("registered custom statistic") as i32);
-            out.put_varint(value);
+        for stat in self.0 {
+            out.put_varint(stat.family.into());
+            out.put_varint(stat.id.into());
+            out.put_varint(stat.value);
         }
     }
 }

@@ -108,6 +108,7 @@ mod slime;
 mod spawning;
 mod special_crafting;
 mod spider;
+mod stats;
 mod storage;
 mod storm;
 mod strider;
@@ -175,6 +176,7 @@ async fn main() -> AppExit {
             "--fire" => state.farm = Some(farm::Mode::Fire),
             "--natural" => state.farm = Some(farm::Mode::Natural),
             "--gravity" => state.gravity = true,
+            "--stats" => state.stats = true,
             "--suffocate" => state.suffocate = true,
             "--damage" => state.damage = true,
             "--signs" => state.signs = Some(Default::default()),
@@ -271,6 +273,7 @@ pub struct State {
     farm: Option<farm::Mode>,
     consume: bool,
     gravity: bool,
+    stats: bool,
     suffocate: bool,
     damage: bool,
     suffocate_hits: suffocate::Hits,
@@ -444,6 +447,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.damage {
         return damage::handle(bot, event).await;
+    }
+    if state.stats {
+        return stats::handle(bot, event).await;
     }
     if state.suffocate {
         return suffocate::handle(bot, event, state.suffocate_hits).await;

@@ -515,7 +515,12 @@ ruins' archaeology shuffle.
 - Chunk view is a centre and a radius, as in vanilla. The pending send list is a `VecDeque<ChunkPos>` bounded by the view area.
 - Each player keeps a set of the entity ids its client knows. The entity stores its last broadcast movement inline and the game thread encodes each broadcast once.
 - Advancement progress uses bitsets and a palette of completion dates. Each date holds a second and UTC offset. Revoking the last criterion for a date frees its slot. Unknown pack progress is kept separately.
-- The recipe book is two bitsets (about 180 B each). Statistics are a sparse map.
+- The recipe book is two bitsets (about 180 B each). A menu click accumulates one output item and quantity until the game records the craft.
+- Statistics use a sorted vector. Each eight byte entry holds a family, a changed flag, an id and a signed count. The first request sends all loaded entries. Later requests send only changed values, including resets. Autosaves leave those flags alone. The IO thread merges the snapshot with unknown entries in `players/stats/<uuid>.json`.
+
+On 64-bit Linux these changes add 24 bytes per player. The statistics store replaces 16 bytes of rest counters with 32 bytes inline and the pending craft adds eight. An empty store has no heap allocation. The [player probe](../tools/velocity-probe/README.md#player-statistics-and-experience) finishes with 11 statistics in 16 slots, or 128 bytes of heap. That session adds 152 bytes per player including the inline change, excluding allocator overhead and temporary packet and save buffers. A player with 25 counters uses 32 slots, or 256 bytes of heap.
+
+`Counter::change` in `player_data/statistics.rs` is the single point for statistic criteria when the scoreboard arrives in #90. It sees the old and new values for awards and resets. Loading counters and sending packets bypass it.
 
 On 64-bit Linux, a player with no advancement progress uses 1,424 B for the stock tree. With all 1,791 recipe unlocks and one earned criterion per recipe, a few hundred distinct seconds cost about 5 to 10 KB. At 257 dates every criterion index widens from one byte to two. The table includes the bitsets and allocation capacity, and excludes the recipe book, allocator overhead and unknown pack progress.
 

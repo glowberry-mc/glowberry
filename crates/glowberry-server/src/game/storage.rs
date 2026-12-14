@@ -129,6 +129,7 @@ impl Game {
     pub(super) fn open_storage(&mut self, index: usize, pos: BlockPos, state: BlockState) {
         if let Some(kind) = FurnaceKind::from_id(state.block().name()) {
             if self.unlocked(index, pos, kind.title()) {
+                self.players[index].statistics.menu(state.block().name());
                 self.open_furnace(index, pos, kind);
             }
             return;
@@ -226,6 +227,7 @@ impl Game {
         let second = secondary.map(|pos| self.world.open_inventories.open(pos));
         let player = &mut self.players[index];
         player.next_container_id = player.next_container_id % 100 + 1;
+        player.statistics.opened(kind);
         player.open_container = Some(OpenContainer::open_storage(
             player.next_container_id,
             kind,

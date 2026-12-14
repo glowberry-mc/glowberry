@@ -111,6 +111,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     feedback::register(commands);
     advancement::register(commands);
     recipe::register(commands);
+    experience::register(commands);
     commands.register(
         literal("gamemode").requires(2).then(
             argument("gamemode", CommandArgument::GameMode)

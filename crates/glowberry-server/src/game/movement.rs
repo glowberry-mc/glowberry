@@ -360,9 +360,10 @@ impl Player {
     pub(super) fn move_contacts(
         &mut self,
         world: &World,
-        dy: f64,
+        delta: [f64; 3],
         allow_flight: bool,
     ) -> (bool, bool) {
+        let dy = delta[1];
         let terrain = Nearby::new(world, self);
         if dy >= -0.03125
             && !self.may_fly()
@@ -382,6 +383,9 @@ impl Player {
                 || terrain.block(feet) == blocks::POWDER_SNOW
                 || physics::touches_block(&terrain, self.hitbox(), blocks::COBWEB)
                 || (!self.on_ground && terrain.sliding(self.position)));
+        let submerged = wet && physics::in_water(&terrain, self.actor().eye_position());
+        let climbing = dy > 0. && terrain.climbing(feet);
+        self.travel(delta, wet, submerged, climbing);
         (wet, cushioned)
     }
 

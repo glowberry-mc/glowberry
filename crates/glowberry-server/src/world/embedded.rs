@@ -2,7 +2,7 @@
 //! working copy. The host can export a checkpoint or take the final save.
 
 use super::*;
-use crate::player_data::Rest;
+use crate::player_data::Statistics;
 use glowberry_anvil::region::MemoryRegion;
 use glowberry_nbt::{Compound, Limits, Tag};
 use std::sync::{Mutex, MutexGuard};
@@ -198,11 +198,11 @@ impl Files {
             .map(|data| PlayerData { data }))
     }
 
-    pub(super) fn rest(&self, uuid: u128) -> Rest {
-        Rest::decode(Ok(self
+    pub(super) fn statistics(&self, uuid: u128) -> Statistics {
+        Statistics::decode(Ok(self
             .store()
             .files
-            .get(&Rest::path(uuid))
+            .get(&Statistics::path(uuid))
             .map(Vec::as_slice)))
     }
 
@@ -218,7 +218,7 @@ impl Files {
         &self,
         uuid: u128,
         player: PlayerData,
-        rest: Rest,
+        statistics: Statistics,
         advancements: crate::advancements::Saved,
     ) {
         self.write(player_path(uuid), player.data);
@@ -228,8 +228,8 @@ impl Files {
                 .files
                 .insert(crate::advancements::Saved::path(uuid), bytes);
         }
-        let path = Rest::path(uuid);
-        match rest.merge(store.files.get(&path).map(Vec::as_slice)) {
+        let path = Statistics::path(uuid);
+        match statistics.merge(store.files.get(&path).map(Vec::as_slice)) {
             Ok(Some(bytes)) => {
                 store.files.insert(path, bytes);
             }

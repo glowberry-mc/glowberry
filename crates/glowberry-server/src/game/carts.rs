@@ -76,6 +76,8 @@ impl Game {
             return false;
         };
         let consume = player.game_mode != GameMode::Creative;
+        let used = held.item();
+        self.players[index].statistics.used(used);
         self.spawn_cart(cart);
         if consume {
             self.players[index].inventory.consume(hand == Hand::Off, 1);

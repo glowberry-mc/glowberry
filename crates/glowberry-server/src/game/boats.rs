@@ -47,6 +47,7 @@ impl Game {
         if player.game_mode != GameMode::Creative {
             self.players[index].inventory.consume(hand == Hand::Off, 1);
         }
+        self.players[index].statistics.used(item.item());
         self.launch_boat(boat, &item);
     }
 

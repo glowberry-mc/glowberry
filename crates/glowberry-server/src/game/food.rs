@@ -70,6 +70,7 @@ impl Game {
         );
         self.food_sound(index, stack, false);
         let player = &mut self.players[index];
+        player.statistics.used(stack.item());
         if let Some(food) = meal.food {
             player.vitals.eat(food.nutrition, food.saturation);
         }

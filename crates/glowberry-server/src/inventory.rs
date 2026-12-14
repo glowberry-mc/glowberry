@@ -278,7 +278,7 @@ pub trait MenuSlots {
 
     /// Called after a crafting result stack is taken from the result slot.
     /// Consumes ingredients from the grid and updates the result slot.
-    fn on_take_result(&mut self) {}
+    fn on_take_result(&mut self, _item: glowberry_data::ItemId, _count: i32) {}
 
     /// Finalise a preview once the result has somewhere to go. A failed
     /// map allocation must leave the paper and original map untouched.
@@ -414,7 +414,7 @@ fn pickup<M: MenuSlots + ?Sized>(
         };
         *carried = with_count(&target, carried.count() + target.count());
         menu.set(slot, ItemStack::EMPTY);
-        menu.on_take_result();
+        menu.on_take_result(target.item(), target.count());
         return;
     }
 
@@ -484,7 +484,7 @@ fn quick_move<M: MenuSlots + ?Sized>(menu: &mut M, slot: usize) {
                 menu.throw(moving);
             }
             menu.set(slot, ItemStack::EMPTY);
-            menu.on_take_result();
+            menu.on_take_result(initial.item(), before);
         }
         return;
     }
@@ -510,9 +510,11 @@ fn swap<M: MenuSlots + ?Sized>(menu: &mut M, slot: Option<usize>, button: i8) {
             let Some(target) = menu.finish_result(target, TakeMode::Single) else {
                 return;
             };
+            let item = target.item();
+            let count = target.count();
             menu.set_swap(button, target);
             menu.set(slot, ItemStack::EMPTY);
-            menu.on_take_result();
+            menu.on_take_result(item, count);
         }
         return;
     }
@@ -577,7 +579,7 @@ fn throw<M: MenuSlots + ?Sized>(
             return;
         };
         menu.set(slot, ItemStack::EMPTY);
-        menu.on_take_result();
+        menu.on_take_result(target.item(), target.count());
         menu.throw(target);
         return;
     }
@@ -948,7 +950,8 @@ impl MenuSlots for PlayerSlots {
         }
     }
 
-    fn on_take_result(&mut self) {
+    fn on_take_result(&mut self, item: glowberry_data::ItemId, count: i32) {
+        self.book.record_output(item, count);
         let mut remainders = Vec::new();
         crate::crafting::consume_grid(&mut self.slots[CRAFTING], &mut self.book, &mut |rem| {
             remainders.push(rem)

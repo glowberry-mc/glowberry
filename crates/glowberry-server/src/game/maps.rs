@@ -119,6 +119,7 @@ impl Game {
                     ComponentType::from_name("minecraft:map_id").unwrap(),
                     Some(Component::Other(V::VarInt(id))),
                 );
+            player.statistics.used(player.inventory.slot(slot).item());
             player.exchange_one(slot, map);
             let pos = player.position;
             self.entity_sound("minecraft:ui.cartography_table.take_result", pos, 1., 1.);
@@ -141,6 +142,7 @@ impl Game {
             &stack.with_count(1),
             Some((self.world.dimension().id(), pos)),
         );
+        player.statistics.used(stack.item());
         player.exchange_one(slot, bound);
         let at = player.position;
         self.entity_sound("minecraft:item.lodestone_compass.lock", at, 1., 1.);

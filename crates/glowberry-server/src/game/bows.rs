@@ -360,6 +360,7 @@ impl Game {
                 let Some((ammo, free)) = take_ammo(player, &draw.stack) else {
                     return;
                 };
+                player.statistics.used(draw.stack.item());
                 let mut shot = player.shot(ammo, draw.stack, power * 3.0, power == 1.0, 0.0);
                 if free {
                     shot.pickup = Pickup::Creative;
@@ -421,6 +422,7 @@ impl Game {
             3.15
         };
         let pos = player.position;
+        player.statistics.used(loaded.item());
         player.inventory.set_slot(slot, weapon);
         let high = self.rng.below(2) == 0;
         for (i, ammo) in shots.iter().enumerate() {
@@ -520,6 +522,7 @@ impl Game {
         if !self.can_use_trident(index, &draw.stack) {
             return;
         }
+        self.players[index].statistics.used(draw.stack.item());
         self.damage_held_item(index, draw.hand == Hand::Off, 1);
         let player = &mut self.players[index];
         let stack = player.inventory.slot(draw.slot).clone();

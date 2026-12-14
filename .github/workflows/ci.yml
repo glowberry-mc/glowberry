@@ -240,7 +240,7 @@ jobs:
         # well under one, so the modes run in turn across five shards balanced
         # on their measured times (about 85 seconds each).
         shard:
-          - villager-breed end gravity craft advancements special-crafting maps timber slime fire storm
+          - villager-breed end gravity craft stats advancements special-crafting maps timber slime fire storm
           - fortress skeleton end-eye villager village breed path throw projectiles fish aquatic brew combat damage glide
           - spawning piglin hopper storage copper zombie zombie-variants creeper mob bucket sleep bees effects
           - enderman nether survival walk-seed-42 plants strider ride minecart boat recipe workstations signs interact consume

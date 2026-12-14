@@ -286,13 +286,14 @@ impl Game {
         player.vitals.fall_distance = 0.0;
         player.sleep.bed = Some(head);
         player.sleep.ticks = 0;
-        player.rest.since_rest = 0;
-        let count = if straw {
-            &mut player.rest.straw_beds
+        player
+            .statistics
+            .reset(glowberry_data::custom_stat::TIME_SINCE_REST);
+        player.statistics.custom(if straw {
+            glowberry_data::custom_stat::SLEEP_IN_STRAW_BED
         } else {
-            &mut player.rest.beds
-        };
-        *count = count.saturating_add(1);
+            glowberry_data::custom_stat::SLEEP_IN_BED
+        });
         self.trigger(index, "minecraft:slept_in_bed", Default::default());
         self.send_sleep(index);
         self.sleep_progress(false);
@@ -406,7 +407,9 @@ impl Game {
                 self.wake_player(index);
             }
         } else if !player.vitals.is_dead() {
-            player.rest.since_rest = player.rest.since_rest.saturating_add(1);
+            player
+                .statistics
+                .custom(glowberry_data::custom_stat::TIME_SINCE_REST);
         }
     }
 
