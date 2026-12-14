@@ -17,7 +17,7 @@ jobs:
   # change that only touches those skips the Rust and bot jobs. Anything
   # else, or a file list that can't be read, runs everything.
   changes:
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
     permissions:
       contents: read
       pull-requests: read
@@ -44,7 +44,8 @@ jobs:
           printf 'Changed files:\n%s\ncode=%s\n' "$files" "$code"
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
-  # Set the repository's CI_RUNNER variable to ubuntu-latest to use GitHub-hosted runners.
+  # The repository's CI_RUNNER variable picks the runner for every job.
+  # Set it to ubuntu-latest for GitHub-hosted runners; unset, jobs use Blacksmith.
   check:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -290,7 +291,7 @@ jobs:
     name: Drop test binaries
     needs: e2e
     if: ${{ success() }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
     permissions:
       actions: write
     steps:
@@ -339,7 +340,7 @@ jobs:
   docs:
     name: Build documentation
     if: github.event_name == 'pull_request'
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
     defaults:
       run:
         working-directory: site
