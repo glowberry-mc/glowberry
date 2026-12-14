@@ -1,0 +1,737 @@
+use std::{fs, path::PathBuf};
+
+use glowberry_data::{ItemId, SoundEventId, block, packets::play::clientbound as ids};
+use glowberry_nbt::Compound;
+use glowberry_protocol::{Reader, item::StackCodec, packets::block::BlockPos};
+use uuid::Uuid;
+
+use super::*;
+use crate::{
+    entity::{Slot, arrow::Kind, saved::StoredEntity},
+    game::entity_chunks::tests::{TestWorld, join_probe, load, open_game},
+    world::chunk::ChunkPos,
+};
+
+const START: [f64; 3] = [8.5, 100.0, 4.5];
+
+fn fixture() -> (TestWorld, Game) {
+    let dir =
+        TestWorld(std::env::temp_dir().join(format!("glowberry-projectiles-{}", Uuid::new_v4())));
+    let mut game = open_game(&dir.0);
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    join_probe(&mut game, START);
+    game.players[0].last_tick_position = START;
+    game.players[0].awaiting_teleport = None;
+    game.players[0].game_mode = GameMode::Survival;
+    game.rng = crate::rng::Rng::seeded(68);
+    (dir, game)
+}
+
+fn item(name: &str) -> ItemStack {
+    ItemStack::new(
+        ItemId::from_name(&format!("minecraft:{name}")).unwrap(),
+        1,
+        None,
+    )
+}
+
+fn enchanted(item: &str, id: &str, level: i32) -> ItemStack {
+    ItemStack::from_nbt(
+        &Compound::new()
+            .with("id", format!("minecraft:{item}"))
+            .with(
+                "components",
+                Compound::new().with(
+                    "minecraft:enchantments",
+                    Compound::new().with(format!("minecraft:{id}"), level),
+                ),
+            ),
+    )
+    .unwrap()
+}
+
+fn use_item(game: &mut Game, hand: Hand, pitch: f32) {
+    game.use_equipped_item(
+        0,
+        UseItem {
+            hand,
+            sequence: 1,
+            yaw: 0.,
+            pitch,
+        },
+    );
+}
+
+fn release(game: &mut Game, ticks: u64) {
+    game.ticks += ticks;
+    game.release_bow(0);
+}
+
+fn launch(game: &mut Game, weapon: ItemStack, ammo: ItemStack) -> Slot {
+    let crossbow = weapon.item().name() == CROSSBOW;
+    let slot = game.entities.len();
+    game.players[0].inventory.set_slot(36, weapon);
+    game.players[0].inventory.set_slot(OFF_HAND, ammo);
+    use_item(game, Hand::Main, 0.);
+    release(game, if crossbow { 25 } else { 10 });
+    if crossbow {
+        use_item(game, Hand::Main, 0.);
+    }
+    game.entities.at(slot)
+}
+
+fn wear(stack: &ItemStack) -> i32 {
+    stack
+        .integer_component("minecraft:damage", Some(0))
+        .unwrap()
+}
+
+fn trace(name: &str) -> Option<String> {
+    let root = PathBuf::from(std::env::var_os("GLOWBERRY_PROJECTILE_TRACE")?);
+    Some(fs::read_to_string(root.join(name)).unwrap())
+}
+
+fn close(got: f64, expected: &str) {
+    assert!(
+        (got - expected.parse::<f64>().unwrap()).abs() < 1e-5,
+        "{got} vs {expected}"
+    );
+}
+
+#[test]
+fn cancelled_draw_and_saved_multishot_preserve_the_ammunition() {
+    let (_dir, mut game) = fixture();
+    let bow = enchanted("crossbow", "multishot", 1);
+    game.players[0].inventory.set_slot(36, bow);
+    game.players[0]
+        .inventory
+        .set_slot(OFF_HAND, item("spectral_arrow"));
+    game.players[0].inventory.set_slot(37, item("arrow"));
+    use_item(&mut game, Hand::Main, 0.);
+    game.ticks += 25;
+    game.cancel_bow(0);
+    assert_eq!(game.players[0].inventory.off_hand().count(), 1);
+    use_item(&mut game, Hand::Main, 0.);
+    release(&mut game, 25);
+    let inv = &mut game.players[0].inventory;
+    assert!(inv.off_hand().is_empty());
+    assert_eq!(inv.slot(37).count(), 1);
+    let saved = inv
+        .main_hand()
+        .to_nbt(|_| panic!("lost loaded stack"))
+        .unwrap();
+    let loaded = ItemStack::from_nbt(&saved).unwrap();
+    assert_eq!(charged(&loaded).len(), 3);
+    inv.set_slot(36, ItemStack::EMPTY);
+    inv.set_slot(OFF_HAND, loaded);
+    use_item(&mut game, Hand::Off, 0.);
+    assert_eq!(game.entities.len(), 3);
+    assert_eq!(wear(game.players[0].inventory.off_hand()), 3);
+    for i in 0..3 {
+        let slot = game.entities.at(i);
+        let arrow = game.entities.arrow_mut(slot);
+        assert_eq!(arrow.kind.name(), "minecraft:spectral_arrow");
+        assert_eq!(
+            arrow.pickup,
+            if i == 0 {
+                Pickup::Allowed
+            } else {
+                Pickup::Creative
+            }
+        );
+        arrow.in_ground = true;
+    }
+    game.pick_up_arrows(0);
+    assert_eq!(
+        game.players[0].inventory.slot(36).item().name(),
+        "minecraft:spectral_arrow"
+    );
+    assert!(!game.entities.removed(game.entities.at(1)));
+    game.shutdown();
+}
+
+#[test]
+fn offhand_bow_prefers_main_hand_and_infinity_only_spares_plain_arrows() {
+    let (_dir, mut game) = fixture();
+    game.players[0]
+        .inventory
+        .set_slot(OFF_HAND, enchanted("bow", "infinity", 1));
+    game.players[0].inventory.set_slot(37, item("arrow"));
+    for (i, name) in ["tipped_arrow", "spectral_arrow", "arrow"]
+        .into_iter()
+        .enumerate()
+    {
+        game.players[0].inventory.set_slot(36, item(name));
+        use_item(&mut game, Hand::Off, 0.);
+        release(&mut game, 20);
+        let arrow = game.entities.arrow(game.entities.at(i));
+        assert_eq!(arrow.stack.item(), item(name).item());
+        assert_eq!(arrow.pickup == Pickup::Creative, i == 2);
+        assert_eq!(game.players[0].inventory.main_hand().is_empty(), i != 2);
+    }
+    game.players[0].game_mode = GameMode::Creative;
+    let slot = launch(&mut game, item("bow"), item("spectral_arrow"));
+    assert_eq!(game.entities.arrow(slot).pickup, Pickup::Creative);
+    assert_eq!(game.players[0].inventory.off_hand().count(), 1);
+    game.shutdown();
+}
+
+#[test]
+fn only_the_owner_can_recover_the_saved_trident() {
+    let (_dir, mut game) = fixture();
+    let stack = enchanted("trident", "impaling", 3);
+    game.players[0].inventory.set_slot(36, stack.clone());
+    use_item(&mut game, Hand::Main, 0.);
+    release(&mut game, 9);
+    assert_eq!(game.entities.len(), 0);
+    let slot = launch(&mut game, stack, ItemStack::EMPTY);
+    assert!(game.players[0].inventory.main_hand().is_empty());
+    let arrow = game.entities.arrow_mut(slot);
+    arrow.in_ground = true;
+    let pos = arrow.pos;
+    let nbt = StoredEntity::Arrow(arrow.clone()).into_nbt().unwrap();
+    assert_eq!(nbt.str("id"), Some(TRIDENT));
+    assert!(!nbt.contains("weapon"));
+    game.entities.remove_where(|_, _| true);
+    let slot = game.summon(TRIDENT, pos, nbt).unwrap();
+    join_probe(&mut game, START);
+    game.pick_up_arrows(1);
+    assert!(!game.entities.removed(slot));
+    game.pick_up_arrows(0);
+    assert!(game.entities.removed(slot));
+    let recovered = game.players[0].inventory.main_hand();
+    assert_eq!(wear(recovered), 1);
+    assert_eq!(
+        crate::loot::enchantment_level(recovered, "minecraft:impaling"),
+        3
+    );
+    game.shutdown();
+}
+
+#[test]
+fn riptide_needs_water_at_release_and_a_usable_trident() {
+    let (_dir, mut game) = fixture();
+    let feet = block_at(START);
+    let trident = enchanted("trident", "riptide", 1);
+    game.players[0].inventory.set_slot(36, trident.clone());
+    game.world.set_block(feet, block::WATER);
+    use_item(&mut game, Hand::Main, 0.);
+    assert!(game.players[0].draw.is_some());
+    game.world.set_block(feet, block::AIR);
+    release(&mut game, 10);
+    assert!(game.players[0].combat.spin.is_none());
+    assert_eq!(wear(game.players[0].inventory.main_hand()), 0);
+    assert_eq!(game.entities.len(), 0);
+
+    let last_use = i32::from(trident.item().max_damage().unwrap()) - 1;
+    let worn = trident.with_component(
+        ComponentType::from_name("minecraft:damage").unwrap(),
+        Some(Component::Integer(last_use)),
+    );
+    game.world.set_block(feet, block::WATER);
+    game.players[0].inventory.set_slot(36, worn);
+    use_item(&mut game, Hand::Main, 0.);
+    assert!(game.players[0].draw.is_none());
+    game.shutdown();
+}
+
+#[test]
+fn charge_release_and_spread_match_vanilla() {
+    let Some(rows) = trace("vanilla.tsv") else {
+        return;
+    };
+    let (_dir, mut game) = fixture();
+    let mut sums = [[0.; 2]; 3];
+    let mut samples = 0;
+    for row in rows.lines() {
+        let f: Vec<_> = row.split_whitespace().collect();
+        match f[0] {
+            "charge" | "release" => {
+                let level = f[1].parse().unwrap();
+                let stack = if level == 0 {
+                    item("crossbow")
+                } else {
+                    enchanted("crossbow", "quick_charge", level)
+                };
+                game.players[0].inventory.set_slot(36, stack);
+                game.players[0]
+                    .inventory
+                    .set_slot(OFF_HAND, item("arrow").with_count(2));
+                use_item(&mut game, Hand::Main, 0.);
+                let ticks = f[2].parse().unwrap();
+                if f[0] == "charge" {
+                    for _ in 1..ticks {
+                        game.ticks += 1;
+                        game.tick_player_use(0);
+                        assert!(charged(game.players[0].inventory.main_hand()).is_empty());
+                    }
+                    game.ticks += 1;
+                    game.tick_player_use(0);
+                    assert_eq!(
+                        game.players[0].inventory.off_hand().count(),
+                        f[3].parse::<i32>().unwrap()
+                    );
+                    assert_eq!(
+                        wear(game.players[0].inventory.main_hand()),
+                        f[4].parse::<i32>().unwrap()
+                    );
+                } else {
+                    release(&mut game, ticks);
+                    assert_eq!(
+                        !charged(game.players[0].inventory.main_hand()).is_empty(),
+                        f[3] == "true",
+                        "{row}"
+                    );
+                }
+            }
+            "wear" => {
+                let count: usize = f[2].parse().unwrap();
+                sums = [[0.; 2]; 3];
+                let weapon = if count == 3 {
+                    enchanted("crossbow", "multishot", 1)
+                } else {
+                    item("crossbow")
+                };
+                for _ in 0..256 {
+                    game.entities.remove_where(|_, _| true);
+                    launch(&mut game, weapon.clone(), item(f[1]).with_count(4));
+                    assert_eq!(game.entities.len(), count);
+                    for (i, sum) in sums.iter_mut().take(count).enumerate() {
+                        let slot = game.entities.at(i);
+                        let v = if slot.pool() == crate::entity::ARROWS {
+                            game.entities.arrow(slot).velocity
+                        } else {
+                            game.entities.fireball(slot).velocity
+                        };
+                        sum[0] += v[0].atan2(v[2]).to_degrees();
+                        sum[1] += projectile::length_squared(v).sqrt();
+                    }
+                }
+                assert_eq!(
+                    wear(game.players[0].inventory.main_hand()),
+                    f[3].parse::<i32>().unwrap()
+                );
+                assert_eq!(
+                    game.players[0].inventory.off_hand().count(),
+                    f[4].parse::<i32>().unwrap()
+                );
+            }
+            "spread" => {
+                let [angle, speed] = sums[f[3].parse::<usize>().unwrap()];
+                assert!(
+                    (angle / 256. - f[4].parse::<f64>().unwrap()).abs() < 0.2,
+                    "{row}"
+                );
+                assert!(
+                    (speed / 256. - f[5].parse::<f64>().unwrap()).abs() < 0.01,
+                    "{row}"
+                );
+                samples += 1;
+            }
+            _ => panic!("{row}"),
+        }
+    }
+    assert_eq!(samples, 12);
+    game.shutdown();
+}
+
+#[test]
+fn flights_and_returns_match_vanilla() {
+    let Some(rows) = trace("flight.txt") else {
+        return;
+    };
+    let (_dir, mut game) = fixture();
+    game.world
+        .set_block(BlockPos::new(8, 101, 13), block::STONE);
+    let mut mobs = Vec::new();
+    let mut picked_up = 0;
+    let mut launches = 0;
+    for row in rows
+        .lines()
+        .filter(|line| line.starts_with("flight ") || line.starts_with("launch "))
+    {
+        let f: Vec<_> = row.split_whitespace().collect();
+        if f[0] == "launch" {
+            game.entities.remove_where(|_, _| true);
+            mobs.clear();
+            let (weapon, ammo) = match f[1] {
+                "piercing" => (enchanted("crossbow", "piercing", 2), item("arrow")),
+                "rocket" => (item("crossbow"), item("firework_rocket")),
+                "spectral" => (item("crossbow"), item("spectral_arrow")),
+                "trident" | "submerged" => (item("trident"), ItemStack::EMPTY),
+                "loyalty1" => (enchanted("trident", "loyalty", 1), ItemStack::EMPTY),
+                "loyalty3" => (enchanted("trident", "loyalty", 3), ItemStack::EMPTY),
+                _ => panic!("{row}"),
+            };
+            for z in 4..13 {
+                game.world.set_block(
+                    BlockPos::new(8, 101, z),
+                    if f[1] == "submerged" {
+                        block::WATER
+                    } else {
+                        block::AIR
+                    },
+                );
+            }
+            game.players[0].known_movement = [0.5, 0., 0.];
+            let slot = launch(&mut game, weapon, ammo);
+            let velocity = [0., 0., 2.5];
+            // The sideways launch distinguishes inherited motion despite random spread.
+            let dx = if f[1] == "rocket" {
+                game.entities.fireball(slot).velocity[0]
+            } else {
+                game.entities.arrow(slot).velocity[0]
+            };
+            assert!((dx - f[3].parse::<f64>().unwrap()).abs() < 0.15, "{row}");
+            if f[1] == "rocket" {
+                game.entities.fireball_mut(slot).velocity = velocity;
+            } else {
+                game.entities.arrow_mut(slot).velocity = velocity;
+            }
+            if f[1] == "piercing" {
+                for z in [6., 7., 9., 11.] {
+                    mobs.push(
+                        game.summon("minecraft:cow", [8.5, 100.5, z], Compound::new())
+                            .unwrap(),
+                    );
+                }
+            }
+            launches += 1;
+            continue;
+        }
+        let slot = game.entities.at(0);
+        let (pos, v, ground) = if f[1] == "rocket" {
+            game.tick_fireball(slot);
+            let rocket = game.entities.fireball(slot);
+            (rocket.pos, rocket.velocity, false)
+        } else {
+            game.tick_arrow(slot);
+            let arrow = game.entities.arrow(slot);
+            (arrow.pos, arrow.velocity, arrow.in_ground)
+        };
+        for (got, expected) in [pos[1], pos[2], v[1], v[2]].into_iter().zip(&f[3..7]) {
+            close(got, expected);
+        }
+        assert_eq!(ground, f[7] == "true", "{row}");
+        assert_eq!(game.entities.removed(slot), f[8] == "true", "{row}");
+        assert_eq!(
+            mobs.iter()
+                .filter(|&&s| game.entities.mob(s).health < 10.)
+                .count(),
+            f[9].parse::<usize>().unwrap(),
+            "{row}"
+        );
+        if f[1].starts_with("loyalty") {
+            game.pick_up_arrows(0);
+            if game.entities.removed(slot) {
+                assert_eq!(wear(game.players[0].inventory.main_hand()), 1);
+                picked_up += 1;
+            }
+        }
+    }
+    assert_eq!((launches, picked_up), (7, 2));
+    game.shutdown();
+}
+
+#[test]
+fn riptide_launch_and_spin_window_match_vanilla() {
+    let Some(rows) = trace("flight.txt") else {
+        return;
+    };
+    let (_dir, mut game) = fixture();
+    let mut ticks = 0;
+    for row in rows.lines().filter(|line| line.starts_with("spin ")) {
+        let f: Vec<_> = row.split_whitespace().collect();
+        if f[2] == "0" {
+            game.world.set_block(
+                BlockPos::new(8, 100, 4),
+                if f[1] == "dry" {
+                    block::AIR
+                } else {
+                    block::WATER
+                },
+            );
+            let player = &mut game.players[0];
+            player.position = START;
+            player.on_ground = true;
+            player.known_movement = [0.; 3];
+            player.inventory.set_slot(
+                36,
+                enchanted("trident", "riptide", if f[1] == "riptide3" { 3 } else { 1 }),
+            );
+            use_item(&mut game, Hand::Main, -30.);
+            release(&mut game, 10);
+            close(game.players[0].position[1], f[3]);
+            close(game.players[0].known_movement[1], f[4]);
+            close(game.players[0].known_movement[2], f[5]);
+        } else {
+            game.tick_combat(0);
+        }
+        assert_eq!(
+            game.players[0].combat.spin.is_some(),
+            f[6] == "true",
+            "{row}"
+        );
+        assert_eq!(
+            wear(game.players[0].inventory.main_hand()),
+            f[7].parse::<i32>().unwrap()
+        );
+        ticks += 1;
+    }
+    assert_eq!(ticks, 66);
+    game.shutdown();
+}
+
+#[test]
+fn loaded_stack_bytes_and_charging_sounds_match_vanilla() {
+    let Some(rows) = trace("mobs.txt") else {
+        return;
+    };
+    let (_dir, mut game) = fixture();
+    let (out, mut packets) = crate::net::play_channel();
+    game.players[0].out = out;
+    let mut sounds = Vec::new();
+    for level in 0..=3 {
+        let stack = if level == 0 {
+            enchanted("crossbow", "multishot", 1)
+        } else {
+            enchanted("crossbow", "quick_charge", level)
+        };
+        game.players[0].inventory.set_slot(36, stack);
+        game.players[0].inventory.set_slot(OFF_HAND, item("arrow"));
+        use_item(&mut game, Hand::Main, 0.);
+        for t in 1..=26 {
+            game.ticks += 1;
+            game.tick_player_use(0);
+            while let Ok(body) = packets.try_recv() {
+                let mut reader = Reader::new(&body);
+                if reader.varint().unwrap() == ids::SOUND {
+                    let id = SoundEventId((reader.varint().unwrap() - 1) as u16);
+                    sounds.push(format!(
+                        "sound {level} {t} {}",
+                        id.name().trim_start_matches("minecraft:")
+                    ));
+                }
+            }
+        }
+        if level == 0 {
+            let mut bytes = Vec::new();
+            game.players[0]
+                .inventory
+                .main_hand()
+                .encode_optional(&mut bytes, StackCodec::Trusted);
+            let hex = rows
+                .lines()
+                .find_map(|line| line.strip_prefix("wire "))
+                .unwrap();
+            let expected: Vec<_> = (0..hex.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                .collect();
+            assert_eq!(bytes, expected);
+        }
+    }
+    assert_eq!(
+        sounds,
+        rows.lines()
+            .filter(|line| line.starts_with("sound "))
+            .collect::<Vec<_>>()
+    );
+    game.shutdown();
+}
+
+#[test]
+fn damage_effects_and_channeling_match_vanilla() {
+    let Some(rows) = trace("mobs.txt") else {
+        return;
+    };
+    let (_dir, mut game) = fixture();
+    let mut hits = 0;
+    for row in rows.lines().filter(|line| line.starts_with("hit ")) {
+        let f: Vec<_> = row.split_whitespace().collect();
+        let test = f[1];
+        hits += 1;
+        game.entities.remove_where(|_, _| true);
+        game.bolts.clear();
+        let spin = test.starts_with("spin");
+        let storm = matches!(test, "thunder" | "roof");
+        let rain = storm || matches!(test, "rain" | "spinRain");
+        game.world.set_weather(0, 6000, rain, storm);
+        for _ in 0..100 {
+            game.world.step_time_and_weather();
+        }
+        if test == "roof" {
+            for x in 6..=10 {
+                for z in 4..=8 {
+                    game.world.set_block(BlockPos::new(x, 106, z), block::STONE);
+                }
+            }
+            game.world.tick();
+        }
+        game.world.set_block(
+            BlockPos::new(8, 100, 4),
+            if spin && test != "spinRain" {
+                block::WATER
+            } else {
+                block::AIR
+            },
+        );
+        let pos = if spin {
+            [8.5, 100., 4.8]
+        } else {
+            [8.5, 101., 6.5]
+        };
+        let target = game.summon("minecraft:cow", pos, Compound::new()).unwrap();
+        game.entities.mob_mut(target).health = 100.;
+        if spin {
+            let player = &mut game.players[0];
+            player.on_ground = false;
+            player
+                .inventory
+                .set_slot(36, enchanted("trident", "riptide", 2));
+            player.attack_item = ItemStack::EMPTY.item();
+            use_item(&mut game, Hand::Main, 0.);
+            game.ticks += 1;
+            game.players[0].update_attack_item(game.ticks);
+            release(&mut game, if test == "spinFull" { 29 } else { 9 });
+            game.tick_combat(0);
+            assert!(game.players[0].combat.spin.is_none());
+            assert_eq!(
+                wear(game.players[0].inventory.main_hand()),
+                f[5].parse::<i32>().unwrap()
+            );
+        } else {
+            let (weapon, ammo) = match test {
+                "spectral" => (item("bow"), item("spectral_arrow")),
+                "plain" => (item("trident"), ItemStack::EMPTY),
+                "impaling" | "aquatic" => (enchanted("trident", "impaling", 3), ItemStack::EMPTY),
+                _ => (enchanted("trident", "channeling", 1), ItemStack::EMPTY),
+            };
+            let slot = launch(&mut game, weapon, ammo);
+            game.entities.arrow_mut(slot).velocity = [0., 0., 2.5];
+            if test == "aquatic" {
+                // Exercise the aquatic tag even when squid cannot spawn in this world.
+                let context = EnchantContext {
+                    target: Some("minecraft:squid"),
+                    direct: Some(TRIDENT),
+                    damage: Some(TRIDENT),
+                    ..Default::default()
+                };
+                close(
+                    f64::from(game.entities.arrow(slot).damage(context, &mut game.rng)),
+                    f[2],
+                );
+                continue;
+            }
+            game.tick_arrow(slot);
+            let arrow = game.entities.arrow(slot);
+            if matches!(arrow.kind, Kind::Trident { .. }) {
+                for (got, expected) in arrow.velocity.into_iter().zip(f[6].split(',')) {
+                    close(got, expected);
+                }
+            }
+        }
+        let mob = game.entities.mob(target);
+        close(f64::from(100. - mob.health), f[2]);
+        let glow = mob
+            .effects
+            .iter()
+            .find(|e| e.id.name() == "minecraft:glowing")
+            .map_or(0, |e| e.duration);
+        assert_eq!(glow, f[3].parse::<i32>().unwrap(), "{row}");
+        assert_eq!(game.bolts.len(), f[4].parse::<usize>().unwrap(), "{row}");
+    }
+    assert_eq!(hits, 10);
+    game.shutdown();
+}
+
+fn rocket_item(stars: usize) -> Compound {
+    let star = glowberry_nbt::Tag::compound(
+        Compound::new()
+            .with("shape", "star")
+            .with("colors", vec![glowberry_nbt::Tag::Int(0xff0000)]),
+    );
+    Compound::new()
+        .with("id", "minecraft:firework_rocket")
+        .with("count", 1_i32)
+        .with(
+            "components",
+            Compound::new().with(
+                "minecraft:fireworks",
+                Compound::new()
+                    .with("flight_duration", 1_i8)
+                    .with("explosions", vec![star; stars]),
+            ),
+        )
+}
+
+#[test]
+fn firework_damage_at_distance_matches_vanilla() {
+    let Some(rows) = trace("mobs.txt") else {
+        return;
+    };
+    let (_dir, mut game) = fixture();
+    let mut cases = 0;
+    for row in rows.lines().filter(|line| line.starts_with("burst ")) {
+        let f: Vec<_> = row.split_whitespace().collect();
+        let stars = f[1].parse::<usize>().unwrap();
+        let distance = f[2].parse::<f64>().unwrap();
+        game.entities.remove_where(|_, _| true);
+        let data = Compound::new()
+            .with("ShotAtAngle", true)
+            .with("LifeTime", 0_i32)
+            .with("FireworksItem", rocket_item(stars));
+        let rocket = game
+            .summon("minecraft:firework_rocket", [8.5, 101., 9.5], data)
+            .unwrap();
+        let target = game
+            .summon(
+                "minecraft:cow",
+                [8.5 + distance, 101., 9.5],
+                Compound::new(),
+            )
+            .unwrap();
+        game.entities.mob_mut(target).health = 100.;
+        game.tick_fireball(rocket);
+        assert!(game.entities.removed(rocket));
+        close(f64::from(100. - game.entities.mob(target).health), f[3]);
+        cases += 1;
+    }
+    assert_eq!(cases, 16);
+    game.shutdown();
+}
+
+#[test]
+fn star_rocket_contact_matches_vanilla() {
+    let Some(rows) = trace("flight.txt") else {
+        return;
+    };
+    let (_dir, mut game) = fixture();
+    game.world
+        .set_block(BlockPos::new(8, 101, 13), block::STONE);
+    let mut bursts = 0;
+    for row in rows.lines().filter(|line| line.starts_with("contact ")) {
+        let f: Vec<_> = row.split_whitespace().collect();
+        if f[2] == "1" {
+            game.entities.remove_where(|_, _| true);
+            let ammo = ItemStack::from_nbt(&rocket_item(1)).unwrap();
+            let slot = launch(&mut game, item("crossbow"), ammo);
+            let rocket = game.entities.fireball_mut(slot);
+            rocket.velocity = [0., 0., 2.5];
+            rocket.pos[1] = 101.;
+            let saved = StoredEntity::Fireball(rocket.clone()).into_nbt().unwrap();
+            assert_eq!(saved.compound("FireworksItem"), Some(&rocket_item(1)));
+            if f[1] == "cow" {
+                game.summon("minecraft:cow", [8.5, 100.5, 10.5], Compound::new())
+                    .unwrap();
+            }
+        }
+        let slot = game.entities.at(0);
+        game.tick_fireball(slot);
+        close(game.entities.fireball(slot).pos[2], f[3]);
+        assert_eq!(game.entities.removed(slot), f[4] == "true", "{row}");
+        bursts += usize::from(game.entities.removed(slot));
+    }
+    assert_eq!(bursts, 2);
+    game.shutdown();
+}

@@ -35,6 +35,8 @@ pub enum DamageKind {
     SourcedExplosion,
     BadRespawn,
     Arrow,
+    Trident,
+    Fireworks,
     Thrown,
     EnderPearl,
     WindCharge,
@@ -79,6 +81,8 @@ impl DamageKind {
             DamageKind::Explosion => "minecraft:explosion",
             DamageKind::SourcedExplosion => "minecraft:player_explosion",
             DamageKind::Arrow => "minecraft:arrow",
+            DamageKind::Trident => "minecraft:trident",
+            DamageKind::Fireworks => "minecraft:fireworks",
             DamageKind::Thrown => "minecraft:thrown",
             DamageKind::EnderPearl => "minecraft:ender_pearl",
             DamageKind::WindCharge => "minecraft:wind_charge",
@@ -108,7 +112,7 @@ impl DamageKind {
     pub fn is_explosion(self) -> bool {
         matches!(
             self,
-            Self::Explosion | Self::SourcedExplosion | Self::BadRespawn
+            Self::Explosion | Self::SourcedExplosion | Self::BadRespawn | Self::Fireworks
         )
     }
 
@@ -375,6 +379,8 @@ pub fn death_message_key(kind: DamageKind, fall_distance: f64) -> &'static str {
         DamageKind::Explosion => "death.attack.explosion",
         DamageKind::SourcedExplosion => "death.attack.explosion.player",
         DamageKind::Arrow => "death.attack.arrow",
+        DamageKind::Trident => "death.attack.trident",
+        DamageKind::Fireworks => "death.attack.fireworks",
         DamageKind::Thrown => "death.attack.thrown",
         DamageKind::EnderPearl => "death.attack.fall",
         DamageKind::WindCharge => "death.attack.mob",

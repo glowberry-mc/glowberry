@@ -177,7 +177,7 @@ fn mining_wear(tool: &ItemStack, state: BlockState) -> u16 {
         .map_or(0, |data| data.damage_per_block)
 }
 
-fn tool_damage(tool: &ItemStack) -> Option<(i32, i32)> {
+pub(super) fn tool_damage(tool: &ItemStack) -> Option<(i32, i32)> {
     if tool.has_unit_component("minecraft:unbreakable") {
         return None;
     }
@@ -1213,12 +1213,12 @@ impl Game {
             return false;
         }
         let facing = attacker.map(Player::forward);
-        let weapon = if kind == DamageKind::Arrow {
+        let weapon = if matches!(kind, DamageKind::Arrow | DamageKind::Trident) {
             attack
                 .direct
                 .and_then(|id| self.entities.by_id(id))
                 .filter(|s| s.pool() == crate::entity::ARROWS)
-                .map(|s| self.entities.arrow(s).weapon.clone())
+                .map(|s| self.entities.arrow(s).weapon_stack().clone())
         } else if attack.direct == attack.cause.map(|c| c.0) {
             attacker.map(|p| p.inventory.main_hand().clone())
         } else {
@@ -1240,8 +1240,8 @@ impl Game {
         let context = EnchantContext {
             target: Some("minecraft:player"),
             attacker: facing.map(|_| "minecraft:player"),
-            direct: if kind == DamageKind::Arrow {
-                Some("minecraft:arrow")
+            direct: if matches!(kind, DamageKind::Arrow | DamageKind::Trident) {
+                Some(kind.registry_name())
             } else {
                 facing.map(|_| "minecraft:player")
             },
@@ -1399,9 +1399,12 @@ impl Game {
         }
         if self.players[index].vitals.is_dead() {
             // An arrow kill names what the shooter holds now, not the bow.
-            let named = (kind != DamageKind::Arrow)
-                .then_some(weapon.as_ref())
-                .flatten();
+            let named = (!matches!(
+                kind,
+                DamageKind::Arrow | DamageKind::Trident | DamageKind::Fireworks
+            ))
+            .then_some(weapon.as_ref())
+            .flatten();
             self.die(index, attack.cause.map(|(id, _)| id), named);
         }
         if motion != [0.0; 3] {

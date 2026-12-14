@@ -58,6 +58,8 @@ public final class EnchantmentProbe {
             try (var out = new PrintWriter("vanilla.tsv")) {
                 if (args.length > 0 && args[0].equals("frost-walker")) {
                     frostWalker(out, world, player);
+                } else if (args.length > 0 && args[0].equals("projectiles")) {
+                    projectiles(out, world, player);
                 } else {
                     offers(out, world, player);
                     anvil(out, player, world);
@@ -71,6 +73,87 @@ public final class EnchantmentProbe {
             System.exit(1);
         }
         System.exit(0);
+    }
+
+    private static void projectiles(PrintWriter out, ServerLevel world, ServerPlayer player) throws Exception {
+        var hand = net.minecraft.world.InteractionHand.MAIN_HAND;
+        var off = net.minecraft.world.InteractionHand.OFF_HAND;
+        world.setChunkForced(0, 0, true);
+        var tasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
+        tasks.setAccessible(true);
+        var clock = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
+        clock.setAccessible(true);
+        var poll = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
+        poll.setAccessible(true);
+        long deadline = System.nanoTime() + 90_000_000_000L;
+        while (!world.areEntitiesActuallyLoadedAndTicking(new net.minecraft.world.level.ChunkPos(0, 0))) {
+            tasks.invoke(world.getServer());
+            clock.setInt(world.getServer(), clock.getInt(world.getServer()) + 1);
+            for (int i = 0; i < 256 && (boolean)poll.invoke(world.getServer()); i++) {}
+            for (int i = 0; i < 64 && world.getChunkSource().pollTask(); i++) {}
+            world.tick(() -> true);
+            if (System.nanoTime() >= deadline) throw new IllegalStateException("Chunk never started ticking");
+        }
+        world.addNewPlayer(player);
+        player.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
+        player.setPos(8.5, 100, 4.5);
+        player.setNoGravity(true);
+        player.setYRot(0);
+        player.setXRot(0);
+        for (int level = 0; level <= 3; level++) {
+            var bow = level == 0 ? new ItemStack(Items.CROSSBOW)
+                : enchanted(world, Items.CROSSBOW, Enchantments.QUICK_CHARGE, level);
+            player.setItemInHand(hand, bow);
+            player.setItemInHand(off, new ItemStack(Items.ARROW, 2));
+            player.gameMode.useItem(player, world, bow, hand);
+            for (int ticks = 1; ticks <= 40; ticks++) {
+                player.doTick();
+                if (!bow.get(DataComponents.CHARGED_PROJECTILES).isEmpty()) {
+                    out.printf("charge %d %d %d %d%n", level, ticks, player.getItemInHand(off).getCount(), bow.getDamageValue());
+                    break;
+                }
+            }
+            player.releaseUsingItem();
+            for (int ticks = 24 - level * 5; ticks <= 25 - level * 5; ticks++) {
+                var trial = level == 0 ? new ItemStack(Items.CROSSBOW)
+                    : enchanted(world, Items.CROSSBOW, Enchantments.QUICK_CHARGE, level);
+                player.setItemInHand(hand, trial);
+                player.setItemInHand(off, new ItemStack(Items.ARROW, 2));
+                player.gameMode.useItem(player, world, trial, hand);
+                for (int t = 0; t < ticks; t++) player.doTick();
+                player.releaseUsingItem();
+                out.printf("release %d %d %s%n", level, ticks, !trial.get(DataComponents.CHARGED_PROJECTILES).isEmpty());
+            }
+        }
+        for (var ammo : java.util.List.of(Items.ARROW, Items.SPECTRAL_ARROW, Items.FIREWORK_ROCKET)) {
+            for (boolean multi : new boolean[]{false, true}) {
+                int n = multi ? 3 : 1;
+                double[] angles = new double[n], speeds = new double[n];
+                int samples = 256;
+                for (int roll = 0; roll < samples; roll++) {
+                    var bow = multi ? enchanted(world, Items.CROSSBOW, Enchantments.MULTISHOT, 1) : new ItemStack(Items.CROSSBOW);
+                    player.setItemInHand(hand, bow);
+                    player.setItemInHand(off, new ItemStack(ammo, 4));
+                    player.gameMode.useItem(player, world, bow, hand);
+                    for (int t = 0; t < 26; t++) player.doTick();
+                    player.releaseUsingItem();
+                    player.gameMode.useItem(player, world, bow, hand);
+                    var shots = world.getEntities(player, player.getBoundingBox().inflate(2));
+                    if (shots.size() != n) throw new IllegalStateException("Found " + shots.size() + " shots for " + bow);
+                    if (roll == 0) out.printf("wear %s %d %d %d%n", BuiltInRegistries.ITEM.getKey(ammo).getPath(),
+                        n, bow.getDamageValue(), player.getItemInHand(off).getCount());
+                    for (int i = 0; i < n; i++) {
+                        var shot = shots.get(i);
+                        var v = shot.getDeltaMovement();
+                        angles[i] += Math.toDegrees(Math.atan2(v.x, v.z));
+                        speeds[i] += v.length();
+                        shot.discard();
+                    }
+                }
+                for (int i = 0; i < n; i++) out.printf("spread %s %d %d %s %s%n",
+                    BuiltInRegistries.ITEM.getKey(ammo).getPath(), n, i, angles[i] / samples, speeds[i] / samples);
+            }
+        }
     }
 
     private static void frostWalker(PrintWriter out, ServerLevel world, ServerPlayer player) {

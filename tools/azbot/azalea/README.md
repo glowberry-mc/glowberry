@@ -39,3 +39,5 @@ again.
   vehicle position and rotation so the ride bot can report a landing.
 - `0100-map-destinations.patch` decodes the destination icons on exploration
   maps, including the plains village in the restart test.
+- `0160-read-charged-projectiles.patch` decodes the item templates in
+  a charged crossbow and the empty NBT marker on Multishot copies.

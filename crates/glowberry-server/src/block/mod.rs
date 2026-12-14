@@ -141,11 +141,11 @@ fn table_trig(radians: f64, offset: f64) -> f32 {
     (step as f64 / STEPS_PER_RADIAN).sin() as f32
 }
 
-fn table_sin(radians: f64) -> f32 {
+pub(crate) fn table_sin(radians: f64) -> f32 {
     table_trig(radians, 0.0)
 }
 
-fn table_cos(radians: f64) -> f32 {
+pub(crate) fn table_cos(radians: f64) -> f32 {
     table_trig(radians, 16384.0)
 }
 

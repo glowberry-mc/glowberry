@@ -181,6 +181,10 @@ pub fn modify(
     value
 }
 
+pub fn projectile_value(stack: &ItemStack, kind: ValueKind, base: f32) -> f32 {
+    modify(stack, ANY, kind, base, Context::default(), None)
+}
+
 pub fn durability(stack: &ItemStack, amount: u16, rng: &mut Rng) -> i32 {
     modify(
         stack,

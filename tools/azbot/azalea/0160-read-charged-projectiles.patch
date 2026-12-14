@@ -1,0 +1,14 @@
+diff --git a/azalea-registry/src/item/components/mod.rs b/azalea-registry/src/item/components/mod.rs
+index 7f83f6f..771f9e2 100644
+--- a/azalea-registry/src/item/components/mod.rs
++++ b/azalea-registry/src/item/components/mod.rs
+@@ -486,3 +486,3 @@ pub struct EnchantmentGlintOverride {
+ #[derive(AzBuf, Clone, Debug, PartialEq, Codec)]
+-pub struct IntangibleProjectile;
++pub struct IntangibleProjectile(pub NbtCompound);
+
+@@ -584,3 +584,3 @@ pub enum MapPostProcessing {
+ pub struct ChargedProjectiles {
+-    pub items: Vec<ItemStack>,
++    pub items: Vec<ItemStackTemplate>,
+ }

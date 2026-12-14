@@ -183,7 +183,13 @@ impl StoredEntity {
                 .iter()
                 .any(|ty| ty.name == name && ty.pool == super::ARROWS) =>
             {
-                Some(Self::Arrow(read_arrow(nbt, base)))
+                Some(Self::Arrow(read_arrow(nbt, base, name)))
+            }
+            // Only free rockets fired from crossbows follow this flight path.
+            name if name == projectile::ROCKET.name
+                && !nbt.bool("ShotAtAngle").unwrap_or(false) =>
+            {
+                None
             }
             name if projectile::TYPES.iter().any(|ty| ty.name == name) => {
                 Some(Self::Fireball(read_fireball(nbt, base, name)))
@@ -489,7 +495,16 @@ fn write_orb(orb: Orb) -> Compound {
     .with("Count", orb.count)
 }
 
-fn read_arrow(nbt: &Compound, base: Base) -> Arrow {
+// Vanilla resets the sound to the ordinary arrow hit after embedding.
+fn saved_hit_sound(arrow: &Arrow) -> &'static str {
+    if arrow.in_ground {
+        "minecraft:entity.arrow.hit"
+    } else {
+        arrow.hit_sound()
+    }
+}
+
+fn read_arrow(nbt: &Compound, base: Base, name: &str) -> Arrow {
     let mut arrow = Arrow::new(base.uuid, base.pos, base.velocity);
     arrow.rotation = base.rotation;
     arrow.on_ground = base.on_ground;
@@ -514,6 +529,22 @@ fn read_arrow(nbt: &Compound, base: Base) -> Arrow {
         && !stack.is_empty()
     {
         arrow.set_stack(stack);
+    }
+    if name != arrow::NAME {
+        if !nbt.contains("item") {
+            arrow.set_stack(ItemStack::new(
+                glowberry_data::ItemId::from_name(name).unwrap(),
+                1,
+                None,
+            ));
+        }
+        arrow.kind = if name == projectile::SPECTRAL.name {
+            arrow::Kind::Spectral {
+                duration: nbt.int("Duration").unwrap_or(200),
+            }
+        } else {
+            arrow::Kind::trident(&arrow.stack, nbt.bool("DealtDamage").unwrap_or(false))
+        };
     }
     arrow.weapon = nbt
         .compound("weapon")
@@ -548,7 +579,16 @@ fn read_arrow(nbt: &Compound, base: Base) -> Arrow {
         if arrow.last_block.is_some() {
             extra.remove("inBlockState");
         }
-        if extra.str("SoundEvent") == Some("minecraft:entity.arrow.hit") {
+        match arrow.kind {
+            arrow::Kind::Spectral { .. } => {
+                extra.remove("Duration");
+            }
+            arrow::Kind::Trident { .. } => {
+                extra.remove("DealtDamage");
+            }
+            arrow::Kind::Arrow => {}
+        }
+        if extra.str("SoundEvent") == Some(saved_hit_sound(&arrow)) {
             extra.remove("SoundEvent");
         }
     }
@@ -557,6 +597,7 @@ fn read_arrow(nbt: &Compound, base: Base) -> Arrow {
 }
 
 fn write_arrow(arrow: Arrow) -> Compound {
+    let sound = saved_hit_sound(&arrow);
     let mut nbt = Base {
         uuid: arrow.uuid,
         pos: arrow.pos,
@@ -565,7 +606,7 @@ fn write_arrow(arrow: Arrow) -> Compound {
         on_ground: arrow.on_ground,
     }
     .write(
-        arrow::NAME,
+        arrow.kind.name(),
         SavedFields {
             no_gravity: arrow.no_gravity,
             extra: arrow.extra,
@@ -583,7 +624,16 @@ fn write_arrow(arrow: Arrow) -> Compound {
     nbt.insert("PierceLevel", arrow.pierce as i8);
     nbt.insert("Fire", arrow.fire);
     if !nbt.contains("SoundEvent") {
-        nbt.insert("SoundEvent", "minecraft:entity.arrow.hit");
+        nbt.insert("SoundEvent", sound);
+    }
+    match arrow.kind {
+        arrow::Kind::Spectral { duration } => {
+            nbt.insert("Duration", duration);
+        }
+        arrow::Kind::Trident { dealt, .. } => {
+            nbt.insert("DealtDamage", dealt);
+        }
+        arrow::Kind::Arrow => {}
     }
     if arrow.owner != 0 {
         nbt.insert("Owner", uuid_words(arrow.owner));
@@ -983,6 +1033,12 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
     {
         entity.thrown = Some(egg);
     }
+    if name == projectile::ROCKET.name {
+        entity.thrown = Some(projectile::Thrown::Rocket {
+            age: nbt.int("Life").unwrap_or_default().clamp(0, 65534) as u16,
+            lifetime: nbt.int("LifeTime").unwrap_or_default().clamp(0, 65534) as u16,
+        });
+    }
     entity.explosion_power =
         (name == fireball::LARGE_NAME).then(|| nbt.byte("ExplosionPower").unwrap_or(1));
     let saved = SavedFields::read(
@@ -1039,6 +1095,20 @@ pub(crate) fn write_fireball(entity: Fireball) -> Compound {
     }
     if entity.left_owner {
         nbt.insert("LeftOwner", true);
+    }
+    if let Some(projectile::Thrown::Rocket { age, lifetime }) = entity.thrown {
+        nbt.insert("Life", i32::from(age));
+        nbt.insert("LifeTime", i32::from(lifetime));
+        nbt.insert("ShotAtAngle", true);
+        if !nbt.contains("FireworksItem") {
+            nbt.insert(
+                "FireworksItem",
+                Compound::new()
+                    .with("id", projectile::ROCKET.name)
+                    .with("count", 1_i32),
+            );
+        }
+        return nbt;
     }
     // A ball saves the stack it is drawn as.
     if entity.thrown != Some(projectile::Thrown::Wind) && !nbt.contains("Item") {

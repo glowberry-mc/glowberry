@@ -180,6 +180,7 @@ public final class MobProbe {
                     case "aquatic-reload" -> aquaticReload(server.overworld());
                     case "riding" -> riding(server.overworld());
                     case "jockeys" -> jockeys(server.overworld());
+                    case "projectiles" -> projectiles(server.overworld());
                     case "combat" -> combat(server.overworld());
                     case "bee-spawns" -> nestSpawns(server.overworld());
                     case "copper" -> copper(server.overworld());
@@ -356,6 +357,124 @@ public final class MobProbe {
         } finally {
             buffer.release();
         }
+    }
+
+    static void projectiles(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        var client = new CombatClient();
+        var plains = world.registryAccess().lookupOrThrow(Registries.BIOME)
+            .getOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS);
+        world.getChunk(0, 0).fillBiomes((x, y, z) -> plains);
+        var player = client.join(world, "Shooter");
+        player.setNoGravity(true);
+        var enchantments = world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+        var area = new net.minecraft.world.phys.AABB(0, 90, 0, 16, 110, 16);
+        var hand = InteractionHand.MAIN_HAND;
+        player.setPos(8.5, 100, 4.5);
+        for (int level = 0; level <= 3; level++) {
+            var bow = new ItemStack(Items.CROSSBOW);
+            bow.enchant(enchantments.getOrThrow(Enchantments.MULTISHOT), 1);
+            if (level > 0) bow.enchant(enchantments.getOrThrow(Enchantments.QUICK_CHARGE), level);
+            player.setItemInHand(hand, bow);
+            player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.ARROW));
+            player.gameMode.useItem(player, world, bow, hand);
+            client.drain();
+            for (int tick = 1; tick <= 26; tick++) {
+                player.doTick();
+                for (var event : client.events) if (event.startsWith("item.crossbow")) {
+                    dump.printf("sound %d %d %s%n", level, tick, event);
+                }
+                client.drain();
+            }
+            player.releaseUsingItem();
+            var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+            player.saveWithoutId(output);
+            if (level == 0) {
+                dump.println("loaded " + output.buildResult().getList("Inventory"));
+                dump.println("wire " + stackBytes(world, bow));
+            }
+        }
+        for (String test : List.of("spectral", "plain", "impaling", "aquatic", "spin", "spinFull", "spinRain", "rain", "thunder", "roof")) {
+            boolean spin = test.startsWith("spin");
+            boolean storm = test.equals("thunder") || test.equals("roof");
+            boolean spectral = test.equals("spectral");
+            player.getInventory().clearContent();
+            player.setPos(8.5, 100, 4.5);
+            player.setXRot(0);
+            player.setYRot(0);
+            player.setDeltaMovement(Vec3.ZERO);
+            world.setRainLevel(storm || test.equals("rain") || test.equals("spinRain") ? 1 : 0);
+            world.setThunderLevel(storm ? 1 : 0);
+            world.setBlockAndUpdate(player.blockPosition(), (spin && !test.equals("spinRain") ? Blocks.WATER : Blocks.AIR).defaultBlockState());
+            if (test.equals("spinRain") && !world.isRainingAt(player.blockPosition()))
+                throw new IllegalStateException("No rain over the player");
+            if (test.equals("roof")) {
+                for (int x = 6; x <= 10; x++) for (int z = 4; z <= 8; z++)
+                    world.setBlockAndUpdate(new BlockPos(x, 106, z), Blocks.STONE.defaultBlockState());
+                var light = world.getChunkSource().getLightEngine();
+                var ready = light.waitForPendingTasks(0, 0);
+                for (int i = 0; i < 5000 && !ready.isDone(); i++) {
+                    light.tryScheduleUpdate();
+                    world.getChunkSource().pollTask();
+                    Thread.sleep(1);
+                }
+                if (!ready.isDone()) throw new IllegalStateException("Roof light did not settle");
+            }
+            player.doTick();
+            player.setDeltaMovement(Vec3.ZERO);
+            var weapon = new ItemStack(spectral ? Items.BOW : Items.TRIDENT);
+            if (spectral) player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.SPECTRAL_ARROW));
+            if (spin) weapon.enchant(enchantments.getOrThrow(Enchantments.RIPTIDE), 2);
+            if (storm || test.equals("rain")) weapon.enchant(enchantments.getOrThrow(Enchantments.CHANNELING), 1);
+            if (test.equals("impaling") || test.equals("aquatic")) weapon.enchant(enchantments.getOrThrow(Enchantments.IMPALING), 3);
+            player.setItemInHand(hand, weapon);
+            player.gameMode.useItem(player, world, weapon, hand);
+            for (int t = 0; t < (test.equals("spinFull") ? 30 : 10); t++) player.doTick();
+            player.setOnGround(false);
+            client.drain();
+            player.releaseUsingItem();
+            var shot = world.getEntities(player, area).stream().findFirst().orElse(null);
+            Mob mob = test.equals("aquatic") ? EntityTypes.SQUID.create(world, EntitySpawnReason.COMMAND)
+                : EntityTypes.COW.create(world, EntitySpawnReason.COMMAND);
+            mob.getAttribute(Attributes.MAX_HEALTH).setBaseValue(100);
+            mob.setHealth(100);
+            placeMob(world, mob, 8.5, spin ? 100 : 101, spin ? 4.8 : 6.5);
+            if (spin) {
+                player.doTick();
+            } else {
+                shot.setDeltaMovement(0, 0, 2.5);
+                world.tickNonPassenger(shot);
+            }
+            var effect = mob.getEffect(MobEffects.GLOWING);
+            var bolts = world.getEntities(player, area).stream().filter(e -> e.getType() == EntityTypes.LIGHTNING_BOLT).count();
+            dump.printf("hit %s %s %d %d %d %s %s%n", test, 100 - mob.getHealth(),
+                effect == null ? 0 : effect.getDuration(), bolts, weapon.getDamageValue(),
+                vector(shot == null ? player.getDeltaMovement() : shot.getDeltaMovement()), client.drain());
+            world.getEntities(player, area).forEach(Entity::discard);
+        }
+        var server = world.getServer();
+        for (int stars : new int[] {0, 1, 3, 7}) {
+            var effects = java.util.Collections.nCopies(stars, "{shape:'star',colors:[16711680]}");
+            var data = "{ShotAtAngle:1b,LifeTime:0,FireworksItem:{id:'minecraft:firework_rocket',count:1,"
+                + "components:{'minecraft:fireworks':{flight_duration:1b,explosions:" + effects + "}}}}";
+            server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), "summon firework_rocket 8.5 101 9.5 " + data);
+            var rocket = world.getEntities(player, area).getFirst();
+            var cows = new ArrayList<Mob>();
+            for (double distance : new double[] {0, 1, 3, 5}) {
+                var cow = placeMob(world, EntityTypes.COW.create(world, EntitySpawnReason.COMMAND), 8.5 + distance, 101, 9.5);
+                cow.getAttribute(Attributes.MAX_HEALTH).setBaseValue(100);
+                cow.setHealth(100);
+                cows.add(cow);
+            }
+            rocket.setDeltaMovement(Vec3.ZERO);
+            world.tickNonPassenger(rocket);
+            for (var cow : cows) {
+                dump.printf("burst %d %s %s%n", stars, cow.getX() - 8.5, 100 - cow.getHealth());
+                cow.discard();
+            }
+            rocket.discard();
+        }
+        world.getServer().getPlayerList().remove(player);
     }
 
     static void combat(ServerLevel world) throws Exception {

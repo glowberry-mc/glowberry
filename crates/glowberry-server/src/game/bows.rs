@@ -1,8 +1,9 @@
-//! Player item use and firing a bow.
+//! Player item use, bows, crossbows and tridents.
 
+use glowberry_data::enchantments::ValueKind;
 use glowberry_protocol::{
     encode,
-    item::ItemStack,
+    item::{Component, ComponentType, ComponentValue, ItemStack},
     packets::{
         block::{Hand, UseItem},
         play::{self, EntityData, GameMode},
@@ -53,17 +54,116 @@ pub(super) fn hand_slot(player: &Player, hand: Hand) -> usize {
     }
 }
 
-fn ammo_slot(player: &Player) -> Option<usize> {
+const CHARGED: &str = "minecraft:charged_projectiles";
+const INTANGIBLE: &str = "minecraft:intangible_projectile";
+const CROSSBOW: &str = "minecraft:crossbow";
+const TRIDENT: &str = "minecraft:trident";
+
+fn charged(stack: &ItemStack) -> &[ComponentValue] {
+    match enchanting::component(stack, CHARGED) {
+        Some(Some(Component::Other(ComponentValue::List(shots)))) => shots,
+        _ => &[],
+    }
+}
+
+fn charge_ticks(stack: &ItemStack) -> u64 {
+    (enchanting::projectile_value(stack, ValueKind::ChargeTime, 1.25) * 20.0) as u64
+}
+
+fn ammo_slot(player: &Player, crossbow: bool) -> Option<usize> {
     let main = hand_slot(player, Hand::Main);
     [OFF_HAND, main]
         .into_iter()
         .chain((36..45).chain(9..36).filter(|&slot| slot != main))
         .find(|&slot| {
-            matches!(
-                player.inventory.slot(slot).item().name(),
-                "minecraft:arrow" | "minecraft:tipped_arrow"
-            )
+            let item = player.inventory.slot(slot).item();
+            glowberry_data::tags::item::ARROWS.contains(item.0)
+                || crossbow
+                    && (slot == main || slot == OFF_HAND)
+                    && item.name() == projectile::ROCKET.name
         })
+}
+
+fn take_ammo(player: &mut Player, weapon: &ItemStack) -> Option<(ItemStack, bool)> {
+    let creative = player.game_mode == GameMode::Creative;
+    let Some(slot) = ammo_slot(player, weapon.item().name() == CROSSBOW) else {
+        return creative.then(|| (plain_arrow(), true));
+    };
+    let stack = player.inventory.slot(slot);
+    let ammo = stack.with_count(1);
+    let used = enchanting::modify(
+        weapon,
+        enchanting::MAIN,
+        ValueKind::AmmoUse,
+        1.0,
+        EnchantContext {
+            item: Some(ammo.item()),
+            ..Default::default()
+        },
+        None,
+    ) as i32;
+    if !creative && used > 0 {
+        player
+            .inventory
+            .set_slot(slot, stack.with_count(stack.count() - used));
+    }
+    Some((ammo, creative || used <= 0))
+}
+
+fn copy_ammo(ammo: &ItemStack) -> ItemStack {
+    ammo.with_component(
+        ComponentType::from_name(INTANGIBLE).unwrap(),
+        Some(Component::Other(ComponentValue::Nbt(
+            glowberry_nbt::Tag::compound(glowberry_nbt::Compound::new()),
+        ))),
+    )
+}
+
+impl Player {
+    fn shot(
+        &self,
+        ammunition: ItemStack,
+        weapon: ItemStack,
+        speed: f32,
+        critical: bool,
+        angle: f32,
+    ) -> Shot {
+        let (sy, cy) = self.yaw.to_radians().sin_cos();
+        let (sp, cp) = self.pitch.to_radians().sin_cos();
+        let (side, forward) = angle.to_radians().sin_cos();
+        let mut position = self.actor().eye_position();
+        let rocket = ammunition.item().name() == projectile::ROCKET.name;
+        position[1] -= if rocket { 0.15 } else { f64::from(0.1_f32) };
+        let inherited = match (weapon.item().name(), self.known_movement) {
+            (CROSSBOW, _) => [0.0; 3],
+            (_, [x, _, z]) if self.on_ground => [x, 0.0, z],
+            (_, motion) => motion,
+        };
+        Shot {
+            owner: (self.entity_id, self.uuid.as_u128()),
+            position,
+            direction: [
+                side * cy - forward * sy * cp,
+                -forward * sp,
+                side * sy + forward * cy * cp,
+            ]
+            .map(f64::from),
+            inherited,
+            speed,
+            spread: 1.0,
+            base_damage: 2.0,
+            critical,
+            pickup: if self.game_mode == GameMode::Creative
+                || ammunition.has_unit_component(INTANGIBLE)
+            {
+                Pickup::Creative
+            } else {
+                Pickup::Allowed
+            },
+            ammunition,
+            weapon,
+        }
+    }
 }
 
 fn bow_power(ticks: u64) -> f32 {
@@ -89,17 +189,28 @@ impl Player {
             | self.effects.shared_flags()
     }
 
-    pub(super) fn hands_metadata(&self) -> [(u8, EntityData<'static>); 4] {
+    pub(super) fn hands_metadata(&self) -> [(u8, EntityData<'static>); 5] {
         let hands = self
             .draw
             .as_ref()
-            .map_or(0, |draw| 1 | (u8::from(draw.hand == Hand::Off) << 1));
+            .map_or(0, |draw| 1 | (u8::from(draw.hand == Hand::Off) << 1))
+            | (u8::from(self.combat.spin.is_some()) << 2);
+        let pose = if self.combat.spin.is_some() {
+            play::EntityPose::SpinAttack
+        } else if self.sleep.bed.is_some() {
+            play::EntityPose::Sleeping
+        } else if self.crouching() {
+            play::EntityPose::Crouching
+        } else {
+            play::EntityPose::Standing
+        };
         [
             (
                 play::ENTITY_TICKS_FROZEN,
                 EntityData::VarInt(i32::from(self.frozen_ticks)),
             ),
             (play::LIVING_HAND_STATES, EntityData::Byte(hands)),
+            (play::ENTITY_POSE, EntityData::Pose(pose)),
             (
                 play::ENTITY_SHARED_FLAGS,
                 EntityData::Byte(self.shared_flags()),
@@ -148,7 +259,11 @@ impl Game {
         }
         let shield = super::combat::can_block(bow);
         let spear = bow.item().spear();
-        if !shield && spear.is_none() && bow.item().name() != "minecraft:bow" {
+        let item = bow.item().name();
+        let loaded = item == CROSSBOW && !charged(bow).is_empty();
+        let trident = item == TRIDENT;
+        let usable = !trident || self.can_use_trident(index, bow);
+        if !shield && spear.is_none() && !matches!(item, "minecraft:bow" | CROSSBOW | TRIDENT) {
             if self.start_eating(index, packet.hand, slot) {
                 self.acknowledge(index, packet.sequence);
             } else {
@@ -157,9 +272,6 @@ impl Game {
             return;
         }
         self.acknowledge(index, packet.sequence);
-        if packet.sequence < 0 {
-            return;
-        }
         let player = &mut self.players[index];
         if player.draw.is_some()
             || player.game_mode == GameMode::Spectator
@@ -173,15 +285,22 @@ impl Game {
                     .disabled
                     .is_some_and(|(item, _)| item == player.inventory.slot(slot).item())
             || spear.is_some() && packet.hand != Hand::Main
+            || !usable
             || !shield
+                && !trident
+                && !loaded
                 && spear.is_none()
                 && player.game_mode != GameMode::Creative
-                && ammo_slot(player).is_none()
+                && ammo_slot(player, item == CROSSBOW).is_none()
         {
             return;
         }
         player.yaw = packet.yaw % 360.0;
         player.pitch = packet.pitch.clamp(-90.0, 90.0);
+        if loaded {
+            self.fire_crossbow(index, packet.hand, slot);
+            return;
+        }
         player.draw = Some(Draw {
             hand: packet.hand,
             slot,
@@ -208,90 +327,193 @@ impl Game {
             return;
         };
         self.sync_player_use(index);
+        let ticks = self.ticks.saturating_sub(draw.start);
         let player = &mut self.players[index];
-        if draw.stack.item().name() != "minecraft:bow"
-            || draw.eat_ticks.is_some()
+        if draw.eat_ticks.is_some()
             || !draw.still_held(player)
             || player.awaiting_teleport.is_some()
         {
             return;
         }
-        let power = bow_power(self.ticks.saturating_sub(draw.start));
-        if power < 0.1 {
-            return;
+        match draw.stack.item().name() {
+            CROSSBOW if ticks >= charge_ticks(&draw.stack) => self.load_crossbow(index, draw),
+            TRIDENT if ticks >= 10 => self.release_trident(index, draw),
+            "minecraft:bow" => {
+                let power = bow_power(ticks);
+                if power < 0.1 {
+                    return;
+                }
+                let Some((ammo, free)) = take_ammo(player, &draw.stack) else {
+                    return;
+                };
+                let mut shot = player.shot(ammo, draw.stack, power * 3.0, power == 1.0, 0.0);
+                if free {
+                    shot.pickup = Pickup::Creative;
+                }
+                let pos = player.position;
+                self.launch_projectile(&projectile::ARROW, shot);
+                self.damage_held_item(index, draw.hand == Hand::Off, 1);
+                let pitch = 1.0 / (self.rng.next_f32() * 0.4 + 1.2) + power * 0.5;
+                self.entity_sound_from("minecraft:entity.arrow.shoot", pos, 1.0, pitch, 7);
+            }
+            _ => {}
         }
-        let creative = player.game_mode == GameMode::Creative;
-        let ammo = ammo_slot(player);
-        if ammo.is_none() && !creative {
+    }
+
+    fn load_crossbow(&mut self, index: usize, draw: Draw) {
+        let player = &mut self.players[index];
+        let Some((ammo, free)) = take_ammo(player, &draw.stack) else {
             return;
-        }
-        let ammunition = ammo.map_or_else(plain_arrow, |slot| {
-            player.inventory.slot(slot).with_count(1)
-        });
-        let ammunition_used = enchanting::modify(
-            &draw.stack,
-            enchanting::MAIN,
-            glowberry_data::enchantments::ValueKind::AmmoUse,
-            1.0,
-            EnchantContext {
-                item: Some(ammunition.item()),
-                ..EnchantContext::default()
-            },
-            None,
-        )
-        .max(0.0) as i32;
-        let infinity = ammunition_used == 0;
-        let intangible = ammunition.has_unit_component("minecraft:intangible_projectile");
-        let pickup = if creative || infinity || intangible {
-            Pickup::Creative
-        } else {
-            Pickup::Allowed
         };
-        if let Some(slot) = ammo.filter(|_| !creative && !infinity) {
-            let stack = player.inventory.slot(slot);
+        let count = enchanting::projectile_value(&draw.stack, ValueKind::ProjectileCount, 1.0)
+            .clamp(1.0, 1024.0) as usize;
+        let copy = (count > 1 || free).then(|| copy_ammo(&ammo));
+        let shots = (0..count)
+            .map(|i| {
+                ComponentValue::Stack(if i == 0 && !free {
+                    ammo.clone()
+                } else {
+                    copy.as_ref().unwrap().clone()
+                })
+            })
+            .collect();
+        let loaded = draw.stack.with_component(
+            ComponentType::from_name(CHARGED).unwrap(),
+            Some(Component::Other(ComponentValue::List(shots))),
+        );
+        player.inventory.set_slot(draw.slot, loaded);
+        let pos = player.position;
+        let pitch = 1.0 / (self.rng.next_f32() * 0.5 + 1.0) + 0.2;
+        self.entity_sound_from("minecraft:item.crossbow.loading_end", pos, 1.0, pitch, 7);
+    }
+
+    fn fire_crossbow(&mut self, index: usize, hand: Hand, slot: usize) {
+        let player = &mut self.players[index];
+        let loaded = player.inventory.slot(slot).clone();
+        let shots = charged(&loaded);
+        let weapon = loaded.with_component(ComponentType::from_name(CHARGED).unwrap(), None);
+        let spread = enchanting::projectile_value(&weapon, ValueKind::ProjectileSpread, 0.0);
+        let step = 2.0 * spread / (shots.len().saturating_sub(1).max(1) as f32);
+        let offset = if shots.len().is_multiple_of(2) {
+            0.5
+        } else {
+            0.0
+        };
+        let speed = if shots.iter().any(
+            |v| matches!(v, ComponentValue::Stack(s) if s.item().name() == projectile::ROCKET.name),
+        ) {
+            1.6
+        } else {
+            3.15
+        };
+        let pos = player.position;
+        player.inventory.set_slot(slot, weapon);
+        let high = self.rng.below(2) == 0;
+        for (i, ammo) in shots.iter().enumerate() {
+            let ComponentValue::Stack(ammo) = ammo else {
+                continue;
+            };
+            let player = &self.players[index];
+            let weapon = player.inventory.slot(slot);
+            if weapon.is_empty() {
+                break;
+            }
+            // Work outwards from the centre, alternating left and right.
+            let side = if i.is_multiple_of(2) {
+                (i / 2) as f32
+            } else {
+                -(i.div_ceil(2) as f32)
+            };
+            let angle = (offset + side) * step;
+            let rocket = ammo.item().name() == projectile::ROCKET.name;
+            let shot = player.shot(ammo.clone(), weapon.clone(), speed, true, angle);
+            self.launch_projectile(
+                if rocket {
+                    &projectile::ROCKET
+                } else {
+                    &projectile::ARROW
+                },
+                shot,
+            );
+            self.damage_held_item(index, hand == Hand::Off, if rocket { 3 } else { 1 });
+            let pitch = if i == 0 {
+                1.0
+            } else {
+                1.0 / (self.rng.next_f32() * 0.5 + 1.8)
+                    + if high == (i % 2 == 1) { 0.63 } else { 0.43 }
+            };
+            self.entity_sound_from("minecraft:item.crossbow.shoot", pos, 1.0, pitch, 7);
+        }
+        self.sync_hands(index);
+    }
+
+    fn tick_crossbow(&mut self, index: usize) {
+        let player = &self.players[index];
+        let Some(draw) = player
+            .draw
+            .as_ref()
+            .filter(|draw| draw.stack.item().name() == CROSSBOW)
+        else {
+            return;
+        };
+        let elapsed = self.ticks.saturating_sub(draw.start);
+        let duration = charge_ticks(&draw.stack);
+        if elapsed > duration {
+            self.release_bow(index);
+            return;
+        }
+        let quick = crate::loot::enchantment_level(&draw.stack, "minecraft:quick_charge");
+        let sound = if elapsed == duration.div_ceil(5) + 1 {
+            match quick {
+                0 => "minecraft:item.crossbow.loading_start",
+                1 => "minecraft:item.crossbow.quick_charge_1",
+                2 => "minecraft:item.crossbow.quick_charge_2",
+                _ => "minecraft:item.crossbow.quick_charge_3",
+            }
+        } else if quick == 0 && elapsed == (duration / 2) + 2 {
+            "minecraft:item.crossbow.loading_middle"
+        } else {
+            return;
+        };
+        self.entity_sound_from(sound, player.position, 0.5, 1.0, 7);
+    }
+
+    fn can_use_trident(&self, index: usize, stack: &ItemStack) -> bool {
+        if super::survival::tool_damage(stack).is_some_and(|(damage, max)| damage >= max - 1) {
+            return false;
+        }
+        let player = &self.players[index];
+        let in_rain = |pos| {
+            self.world.rains_at(pos)
+                && self.world.precipitation_at(pos) == Some(crate::block::Precipitation::Rain)
+        };
+        enchanting::projectile_value(stack, ValueKind::SpinStrength, 0.0) <= 0.0
+            || projectile::touches_water(&self.world, player.hitbox())
+            || in_rain(block_at(player.position))
+            || in_rain(block_at(player.actor().eye_position()))
+    }
+
+    fn release_trident(&mut self, index: usize, draw: Draw) {
+        if !self.can_use_trident(index, &draw.stack) {
+            return;
+        }
+        self.damage_held_item(index, draw.hand == Hand::Off, 1);
+        let player = &mut self.players[index];
+        let stack = player.inventory.slot(draw.slot).clone();
+        let strength = enchanting::projectile_value(&stack, ValueKind::SpinStrength, 0.0);
+        if strength > 0.0 {
+            self.start_spin(index, stack, strength);
+            return;
+        }
+        let shot = player.shot(stack.with_count(1), ItemStack::EMPTY, 2.5, false, 0.0);
+        if player.game_mode != GameMode::Creative {
             player
                 .inventory
-                .set_slot(slot, stack.with_count(stack.count() - ammunition_used));
+                .set_slot(draw.slot, stack.with_count(stack.count() - 1));
         }
-        let (sin_yaw, cos_yaw) = player.yaw.to_radians().sin_cos();
-        let (sin_pitch, cos_pitch) = player.pitch.to_radians().sin_cos();
-        let mut position = player.actor().eye_position();
-        position[1] -= f64::from(0.1_f32);
-        let sound_position = player.position;
-        let mut inherited = player.known_movement;
-        if player.on_ground {
-            inherited[1] = 0.0;
-        }
-        let owner = (player.entity_id, player.uuid.as_u128());
-        self.launch_projectile(
-            &projectile::ARROW,
-            Shot {
-                owner,
-                position,
-                direction: [
-                    f64::from(-sin_yaw * cos_pitch),
-                    f64::from(-sin_pitch),
-                    f64::from(cos_yaw * cos_pitch),
-                ],
-                inherited,
-                speed: power * 3.0,
-                spread: 1.0,
-                base_damage: 2.0,
-                critical: power == 1.0,
-                pickup,
-                ammunition,
-                weapon: draw.stack,
-            },
-        );
-        self.damage_held_item(index, draw.hand == Hand::Off, 1);
-        let pitch = 1.0 / (self.rng.next_f32() * 0.4 + 1.2) + power * 0.5;
-        self.entity_sound_from(
-            "minecraft:entity.arrow.shoot",
-            sound_position,
-            1.0,
-            pitch,
-            7,
-        );
+        let pos = player.position;
+        self.launch_projectile(&projectile::TRIDENT, shot);
+        self.entity_sound_from("minecraft:item.trident.throw", pos, 1.0, 1.0, 7);
     }
 
     pub(super) fn tick_player_use(&mut self, index: usize) {
@@ -313,6 +535,7 @@ impl Game {
             self.finish_eating(index, draw.hand, draw.slot, &draw.stack);
             self.sync_player_use(index);
         }
+        self.tick_crossbow(index);
         self.sync_hands(index);
         self.players[index].sync_enchantment_attributes();
     }
@@ -453,3 +676,6 @@ impl Game {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

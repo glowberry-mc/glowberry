@@ -43,6 +43,7 @@ use crate::{
 pub(super) struct Combat {
     pub last_player: i32,
     pub credit: u8,
+    pub spin: Option<(u8, ItemStack)>,
     pub disabled: Option<(ItemId, NonZeroU16)>,
 }
 
@@ -92,14 +93,14 @@ impl Player {
 }
 
 impl Living {
-    fn position(self, game: &Game) -> [f64; 3] {
+    pub(super) fn position(self, game: &Game) -> [f64; 3] {
         match self {
             Self::Mob(slot) => game.entities.mob(slot).pos,
             Self::Player(index) => game.players[index].position,
         }
     }
 
-    fn bounds(self, game: &Game) -> Aabb {
+    pub(super) fn bounds(self, game: &Game) -> Aabb {
         match self {
             Self::Mob(slot) => game.entities.mob(slot).bbox(),
             Self::Player(index) => game.players[index].hitbox(),
@@ -138,7 +139,78 @@ impl Game {
         false
     }
 
+    pub(super) fn start_spin(&mut self, index: usize, weapon: ItemStack, strength: f32) {
+        let player = &mut self.players[index];
+        let yaw = f64::from(player.yaw.to_radians());
+        let pitch = f64::from(-player.pitch.to_radians());
+        let flat = crate::block::table_cos(pitch);
+        let aim = [
+            -crate::block::table_sin(yaw) * flat,
+            crate::block::table_sin(pitch),
+            crate::block::table_cos(yaw) * flat,
+        ];
+        let length = aim.iter().map(|x| x * x).sum::<f32>().sqrt();
+        // The client applies the launch itself. Sending another impulse doubles it.
+        for (v, direction) in player.known_movement.iter_mut().zip(aim) {
+            *v += f64::from(direction / length * strength);
+        }
+        if player.on_ground {
+            let lift = physics::collide(
+                &self.world,
+                &player.hitbox(),
+                [0.0, 1.199_999_928_474_426_3, 0.0],
+            );
+            player.position[1] += lift.delta[1];
+            player.on_ground = false;
+            player.moved = true;
+        }
+        let sound = match loot::enchantment_level(&weapon, "minecraft:riptide") {
+            1 => "minecraft:item.trident.riptide_1",
+            2 => "minecraft:item.trident.riptide_2",
+            _ => "minecraft:item.trident.riptide_3",
+        };
+        player.combat.spin = Some((20, weapon));
+        self.combat_sound_except(index, sound);
+        self.sync_player_use(index);
+    }
+
+    fn tick_spin(&mut self, index: usize) {
+        let player = &self.players[index];
+        let Some((ticks, _)) = player.combat.spin else {
+            return;
+        };
+        let mut area = player.hitbox();
+        for i in 0..3 {
+            let delta = player.last_tick_position[i] - player.position[i];
+            area.min[i] += delta.min(0.0);
+            area.max[i] += delta.max(0.0);
+        }
+        let active = player.can_attack();
+        let target = if active {
+            self.nearby(index, area)
+                .into_iter()
+                .find(|target| match *target {
+                    Living::Player(i) => self.pvp_allowed(player, &self.players[i]),
+                    Living::Mob(_) => true,
+                })
+        } else {
+            None
+        };
+        if active && ticks > 1 && target.is_none() {
+            self.players[index].combat.spin.as_mut().unwrap().0 -= 1;
+            return;
+        }
+        let (_, weapon) = self.players[index].combat.spin.take().unwrap();
+        if let Some(target) = target {
+            self.attack_living(index, target, Some(weapon));
+            let player = &mut self.players[index];
+            player.known_movement = player.known_movement.map(|v| v * -0.2);
+        }
+        self.sync_player_use(index);
+    }
+
     pub(super) fn tick_combat(&mut self, index: usize) {
+        self.tick_spin(index);
         let player = &mut self.players[index];
         let state = &mut player.combat;
         state.credit = state.credit.saturating_sub(1);
@@ -245,11 +317,16 @@ impl Game {
             return;
         }
 
+        self.attack_living(index, target, None);
+    }
+
+    fn attack_living(&mut self, index: usize, target: Living, spin: Option<ItemStack>) {
         let player = &mut self.players[index];
         player.update_attack_item(self.ticks);
         let charge = player.charge(self.ticks);
         player.last_attack = Some(self.ticks);
-        let weapon = player.inventory.main_hand().clone();
+        let spinning = spin.is_some();
+        let weapon = spin.unwrap_or_else(|| player.inventory.main_hand().clone());
         let full = charge > 0.9;
         let sprint = full && player.sprinting;
         let fall = player.vitals.fall_distance as f32;
@@ -271,7 +348,11 @@ impl Game {
         let pos = player.position;
         let facing = player.forward();
         let context = Context::melee(target.entity_type(self).name());
-        let base = attack_damage(&self.players[index], &weapon);
+        let base = if spinning {
+            8.0
+        } else {
+            attack_damage(&self.players[index], &weapon)
+        };
         let bonus =
             enchantments::modify(&weapon, MAIN, ValueKind::Damage, base, context, None) - base;
         let mut damage = scaled_damage(base, charge, false);
@@ -356,6 +437,7 @@ impl Game {
                 0,
             );
         }
+        let id = target.id(self);
         for (show, action) in [
             (critical, play::EntityAnimation::CriticalHit),
             (bonus > 0.0, play::EntityAnimation::MagicCriticalHit),

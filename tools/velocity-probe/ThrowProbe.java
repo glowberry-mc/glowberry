@@ -2,6 +2,10 @@ import com.mojang.authlib.GameProfile;
 import java.io.PrintWriter;
 import java.nio.file.Path;
 import java.util.List;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.item.enchantment.Enchantments;
 import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.SharedConstants;
@@ -45,7 +49,7 @@ public class ThrowProbe {
             initialise.setAccessible(true);
             initialise.invoke(server);
             try (var out = new PrintWriter("flight.txt")) {
-                record(server.overworld(), out);
+                record(server.overworld(), out, args.length > 0 && args[0].equals("projectiles"));
             }
             server.close();
         } catch (Exception failure) {
@@ -59,7 +63,7 @@ public class ThrowProbe {
         return BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath();
     }
 
-    static void record(ServerLevel world, PrintWriter out) throws Exception {
+    static void record(ServerLevel world, PrintWriter out, boolean projectiles) throws Exception {
         world.setChunkForced(0, 0, true);
         var tasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
         tasks.setAccessible(true);
@@ -88,6 +92,10 @@ public class ThrowProbe {
         world.addNewPlayer(player);
         player.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
         var area = new AABB(0, 90, 0, 16, 110, 16);
+        if (projectiles) {
+            projectiles(world, player, area, out);
+            return;
+        }
         var server = world.getServer();
         server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), "summon wind_charge 8 102 8");
         var charge = world.getEntities(player, area).getFirst();
@@ -154,6 +162,103 @@ public class ThrowProbe {
                 e.discard();
             }
             out.printf("spread %s %s %s %s%n", key, y / samples, z / samples, Math.sqrt(square / samples));
+        }
+    }
+
+    static void projectiles(ServerLevel world, ServerPlayer player, AABB area, PrintWriter out) {
+        var registry = world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+        player.setGameMode(GameType.SURVIVAL);
+        player.setNoGravity(true);
+        var wall = new BlockPos(8, 101, 13);
+        world.setBlockAndUpdate(wall, Blocks.STONE.defaultBlockState());
+        for (String test : List.of("piercing", "spectral", "rocket", "trident", "submerged", "loyalty1", "loyalty3",
+                "dry", "riptide1", "riptide3")) {
+            boolean bow = List.of("piercing", "spectral", "rocket").contains(test);
+            boolean spin = test.startsWith("riptide") || test.equals("dry");
+            player.getInventory().clearContent();
+            player.setPos(8.5, 100, 4.5);
+            player.setYRot(0);
+            player.setXRot(spin ? -30 : 0);
+            player.setDeltaMovement(Vec3.ZERO);
+            world.setBlockAndUpdate(player.blockPosition(),
+                (test.startsWith("riptide") ? Blocks.WATER : Blocks.AIR).defaultBlockState());
+            player.doTick();
+            var weapon = new ItemStack(bow ? Items.CROSSBOW : Items.TRIDENT);
+            if (test.equals("piercing")) weapon.enchant(registry.getOrThrow(Enchantments.PIERCING), 2);
+            if (test.startsWith("loyalty")) weapon.enchant(registry.getOrThrow(Enchantments.LOYALTY), test.endsWith("3") ? 3 : 1);
+            if (spin) weapon.enchant(registry.getOrThrow(Enchantments.RIPTIDE), test.endsWith("3") ? 3 : 1);
+            player.setItemInHand(InteractionHand.MAIN_HAND, weapon);
+            if (bow) player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(switch (test) {
+                case "spectral" -> Items.SPECTRAL_ARROW;
+                case "rocket" -> Items.FIREWORK_ROCKET;
+                default -> Items.ARROW;
+            }));
+            player.gameMode.useItem(player, world, weapon, InteractionHand.MAIN_HAND);
+            for (int t = 0; t < (bow ? 25 : 10); t++) player.doTick();
+            player.setOnGround(spin);
+            if (!spin) player.setDeltaMovement(0.5, 0, 0);
+            player.releaseUsingItem();
+            if (bow) player.gameMode.useItem(player, world, weapon, InteractionHand.MAIN_HAND);
+            if (spin) {
+                for (int t = 0; t <= 21; t++) {
+                    var v = player.getDeltaMovement();
+                    out.printf("spin %s %d %s %s %s %s %d%n", test, t, player.getY(), v.y, v.z,
+                        player.isAutoSpinAttack(), weapon.getDamageValue());
+                    player.doTick();
+                }
+                continue;
+            }
+            var e = world.getEntities(player, area).getFirst();
+            var data = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+            e.saveWithoutId(data);
+            out.printf("launch %s %s %s %s%n", test, name(e), e.getDeltaMovement().x, data.buildResult());
+            var targets = new java.util.ArrayList<net.minecraft.world.entity.Mob>();
+            if (test.equals("piercing")) {
+                for (int z : new int[]{6, 7, 9, 11}) {
+                    var target = EntityTypes.COW.create(world, EntitySpawnReason.COMMAND);
+                    target.setPos(8.5, 100.5, z);
+                    world.addFreshEntity(target);
+                    targets.add(target);
+                }
+            }
+            for (int z = 4; z < 13; z++) {
+                world.setBlockAndUpdate(new BlockPos(8, 101, z),
+                    (test.equals("submerged") ? Blocks.WATER : Blocks.AIR).defaultBlockState());
+            }
+            e.setDeltaMovement(0, 0, 2.5);
+            for (int t = 1; t <= 30 && !e.isRemoved(); t++) {
+                world.tickNonPassenger(e);
+                var v = e.getDeltaMovement();
+                var saved = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+                e.saveWithoutId(saved);
+                var nbt = saved.buildResult();
+                long hits = targets.stream().filter(m -> m.getHealth() < m.getMaxHealth()).count();
+                out.printf("flight %s %d %s %s %s %s %s %s %d%n", test, t, e.getY(), e.getZ(), v.y, v.z,
+                    nbt.getBoolean("inGround").orElse(false), e.isRemoved(), hits);
+                if (t == 5) out.printf("saved %s %s%n", test, nbt);
+                if (t >= 5 && !test.startsWith("loyalty")) break;
+                if (player.getBoundingBox().inflate(1, 0.5, 1).intersects(e.getBoundingBox())) e.playerTouch(player);
+            }
+            e.discard();
+            targets.forEach(Entity::discard);
+        }
+        var server = world.getServer();
+        String data = "{ShotAtAngle:1b,LifeTime:20,FireworksItem:{id:'minecraft:firework_rocket',count:1,"
+            + "components:{'minecraft:fireworks':{flight_duration:1b,explosions:[{shape:'star',colors:[16711680]}]}}}}";
+        for (String contact : List.of("wall", "cow")) {
+            server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), "summon firework_rocket 8.5 101 4.5 " + data);
+            var rocket = world.getEntities(player, area).getFirst();
+            rocket.setDeltaMovement(0, 0, 2.5);
+            if (contact.equals("cow")) {
+                var cow = EntityTypes.COW.create(world, EntitySpawnReason.COMMAND);
+                cow.setPos(8.5, 100.5, 10.5);
+                world.addFreshEntity(cow);
+            }
+            for (int tick = 1; tick <= 5 && !rocket.isRemoved(); tick++) {
+                world.tickNonPassenger(rocket);
+                out.printf("contact %s %d %s %s%n", contact, tick, rocket.getZ(), rocket.isRemoved());
+            }
+            world.getEntities(player, area).forEach(Entity::discard);
         }
     }
 }

@@ -1374,6 +1374,7 @@ pub const CLOUD_RADIUS: u8 = 8;
 pub const CLOUD_WAITING: u8 = 9;
 pub const CLOUD_PARTICLE: u8 = 10;
 pub const THROWN_ITEM: u8 = 8;
+pub const FIREWORK_SHOT_AT_ANGLE: u8 = 10;
 /// Zero for a free hook, otherwise the hooked entity's network id plus one.
 pub const BOBBER_TARGET: u8 = 8;
 pub const BOBBER_BITING: u8 = 9;
@@ -1390,6 +1391,8 @@ pub const ARROW_FLAGS: u8 = 8;
 pub const ARROW_PIERCE_LEVEL: u8 = 9;
 pub const ARROW_IN_GROUND: u8 = 10;
 pub const ARROW_EFFECT_COLOUR: u8 = 11;
+pub const TRIDENT_LOYALTY: u8 = 11;
+pub const TRIDENT_FOIL: u8 = 12;
 
 pub const LIVING_HAND_STATES: u8 = 8;
 pub const LIVING_HEALTH: u8 = 9;

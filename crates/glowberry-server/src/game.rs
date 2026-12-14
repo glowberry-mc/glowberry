@@ -449,7 +449,13 @@ impl Player {
                 max: [x + 0.1, y + 0.2, z + 0.1],
             };
         }
-        let height = if self.crouching() { 1.5 } else { 1.8 };
+        let height = if self.combat.spin.is_some() {
+            0.6
+        } else if self.crouching() {
+            1.5
+        } else {
+            1.8
+        };
         block::bounding_box(self.position, height)
     }
 

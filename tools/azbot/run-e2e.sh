@@ -21,7 +21,7 @@ level=flat
 structures=true
 args=("--$mode")
 case "$mode" in
-    sleep|throw|fish|combat|ride|minecart|boat) ;;
+    sleep|throw|projectiles|fish|combat|ride|minecart|boat) ;;
     storm) structures=false ;;
     walk-flat) args=() ;;
     walk-seed-42) level=normal; args=() ;;

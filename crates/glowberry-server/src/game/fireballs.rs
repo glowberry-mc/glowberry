@@ -51,6 +51,24 @@ pub(super) enum Impact {
     Air,
 }
 
+pub(super) fn rocket(
+    stack: &glowberry_protocol::item::ItemStack,
+    rng: &mut crate::rng::Rng,
+) -> Thrown {
+    use glowberry_protocol::item::{Component, ComponentValue};
+    let duration = match crate::enchantments::component(stack, "minecraft:fireworks") {
+        Some(Some(Component::Other(ComponentValue::Record(fields)))) => match fields.first() {
+            Some(ComponentValue::VarInt(n)) => (*n).clamp(0, 255) as u16,
+            _ => 0,
+        },
+        _ => 1,
+    };
+    Thrown::Rocket {
+        age: 0,
+        lifetime: 10 * (duration + 1) + rng.below(6) as u16 + rng.below(7) as u16,
+    }
+}
+
 impl Game {
     pub(super) fn use_throwable(
         &mut self,
@@ -135,6 +153,7 @@ impl Game {
             Thrown::Splash => "minecraft:entity.splash_potion.throw",
             Thrown::Lingering => "minecraft:entity.lingering_potion.throw",
             Thrown::Wind => "minecraft:entity.wind_charge.throw",
+            Thrown::Rocket { .. } => unreachable!("crossbows fire rockets"),
         };
         self.entity_sound_from(sound, origin, 0.5, pitch, 7);
         self.launch_projectile(kind.projectile(), shot);
@@ -241,6 +260,16 @@ impl Game {
         {
             self.entities.fireball_mut(slot).owner_id = id;
         }
+        let ball = self.entities.fireball(slot);
+        if let Some(Thrown::Rocket { age: 0, .. }) = ball.thrown {
+            self.entity_sound_from(
+                "minecraft:entity.firework_rocket.launch",
+                before,
+                3.0,
+                1.0,
+                8,
+            );
+        }
         let wet = projectile::touches_water(&self.world, self.entities.fireball(slot).hitbox());
         let fireball = self.entities.fireball_mut(slot);
         fireball.accelerate(wet);
@@ -314,7 +343,20 @@ impl Game {
 
         let fireball = self.entities.fireball_mut(slot);
         fireball.has_been_shot = true;
-        if let Some((victim, time, _)) = hit {
+        if let Some(Thrown::Rocket { mut age, lifetime }) = thrown {
+            let movement = crate::entity::physics::collide(&self.world, &bounds, fireball.velocity);
+            fireball.pos = std::array::from_fn(|i| before[i] + movement.delta[i]);
+            age = age.saturating_add(1);
+            fireball.thrown = Some(Thrown::Rocket { age, lifetime });
+            let burst =
+                hit.is_some() || age > lifetime || (block.is_some() && fireball.stars() != 0);
+            if let Some((pos, _, _)) = block {
+                self.hit_target_block(pos, stop, 8, false);
+            }
+            if burst {
+                self.burst_rocket(slot);
+            }
+        } else if let Some((victim, time, _)) = hit {
             fireball.pos = path.point(time);
             if let Some(kind) = thrown {
                 if !matches!(kind, Thrown::Bottle | Thrown::Splash | Thrown::Lingering) {
@@ -356,6 +398,78 @@ impl Game {
             self.update_left_owner(slot);
         }
         self.entities.refile(slot, before);
+    }
+
+    fn burst_rocket(&mut self, slot: Slot) {
+        let rocket = self.entities.fireball_mut(slot);
+        rocket.removed = true;
+        let (id, pos, owner) = (rocket.id, rocket.pos, rocket.owner);
+        let stars = rocket.stars();
+        self.broadcast_entity(
+            id,
+            encode(&play::EntityEvent {
+                entity_id: id,
+                event: 17,
+            }),
+        );
+        if stars == 0 {
+            return;
+        }
+
+        // Stars damage living entities only. Either the feet or the middle of
+        // the target must be visible from the burst.
+        let area = Aabb {
+            min: pos.map(|v| v - 5.0),
+            max: pos.map(|v| v + 5.0),
+        };
+        let mut targets = smallvec::SmallVec::<[Living; 8]>::new();
+        for (i, player) in self.players.iter().enumerate() {
+            if !player.vitals.is_dead()
+                && player.game_mode != GameMode::Spectator
+                && intersects(&area, &player.hitbox())
+            {
+                targets.push(Living::Player(i));
+            }
+        }
+        self.entities.visit_sections(&area, |other| {
+            if other.is_mob() && self.entities.mob(other).health > 0.0 {
+                targets.push(Living::Mob(other));
+            }
+        });
+        let cause = self.fireball_shooter(owner).or(Some((id, pos)));
+        for target in targets {
+            let point = target.position(self);
+            let distance = super::mobs::distance_squared(pos, point).sqrt();
+            if distance >= 5.0 {
+                continue;
+            }
+            let middle = [
+                point[0],
+                (point[1] + target.bounds(self).max[1]) * 0.5,
+                point[2],
+            ];
+            if [point, middle]
+                .into_iter()
+                .all(|end| Ray::between(pos, end).hits_collision(&self.world))
+            {
+                continue;
+            }
+            let damage = (5.0 + 2.0 * stars as f32) * (1.0 - distance / 5.0).sqrt() as f32;
+            let source = HitSource {
+                direct: Some(id),
+                cause,
+                direction: Some([point[0] - pos[0], point[2] - pos[2]]),
+                ..HitSource::default()
+            };
+            match target {
+                Living::Player(i) => {
+                    self.hurt_with_source(i, DamageKind::Fireworks, damage, source);
+                }
+                Living::Mob(slot) => {
+                    self.damage_mob_from(slot, damage, "minecraft:fireworks", source, 0, false);
+                }
+            }
+        }
     }
 
     fn thrown_hit(&mut self, slot: Slot, victim: Living, kind: Thrown) {
@@ -409,6 +523,7 @@ impl Game {
         ball.removed = true;
         let (id, pos, owner) = (ball.id, ball.pos, ball.owner);
         match kind {
+            Thrown::Rocket { .. } => unreachable!("rockets burst on their own timer"),
             Thrown::Splash | Thrown::Lingering => return self.shatter_potion(slot, kind, impact),
             Thrown::Ice | Thrown::Snow => {}
             Thrown::Egg(item) => {
@@ -702,10 +817,17 @@ pub(super) fn pairing(fireball: &Fireball) -> [Bytes; 2] {
     } else {
         (play::ENTITY_SHARED_FLAGS, EntityData::Byte(1))
     };
-    let values = [value, (play::ENTITY_NO_GRAVITY, EntityData::Bool(true))];
+    let mut values = smallvec::SmallVec::<[_; 3]>::new();
+    values.push(value);
+    if matches!(fireball.thrown, Some(Thrown::Rocket { .. })) {
+        values.push((play::FIREWORK_SHOT_AT_ANGLE, EntityData::Bool(true)));
+    }
+    if fireball.no_gravity {
+        values.push((play::ENTITY_NO_GRAVITY, EntityData::Bool(true)));
+    }
     let metadata = encode(&play::SetEntityData {
         entity_id: fireball.id,
-        values: &values[..1 + usize::from(fireball.no_gravity)],
+        values: &values,
     });
     [add, metadata]
 }

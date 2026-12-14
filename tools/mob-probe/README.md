@@ -827,3 +827,13 @@ GLOWBERRY_AQUATIC_TRACE="$work/pool/mobs.txt" \
 See the [spawn recording](../spawn-probe/README.md#aquatic-mobs) for
 packs and depth limits and the [fluid recording](../fluid-probe/README.md#aquatic-buckets)
 for water placement.
+
+## Projectile impacts
+
+`tools/mob-probe/run.sh "$ref" projectiles` records loading sounds and the
+loaded Multishot stack on the wire. It measures Glowing, Impaling on a
+cow and a squid, Riptide in water and rain at two attack strengths and Channeling in
+rain, in a thunderstorm and under cover. The burst rows compare damage
+at four distances for rockets carrying zero, one, three or seven stars.
+Use the [combined recording](../velocity-probe/README.md#crossbows-and-tridents)
+to replay the results.

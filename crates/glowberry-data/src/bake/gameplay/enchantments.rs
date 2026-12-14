@@ -338,7 +338,7 @@ const OPERATIONS: [(&str, Operation, &str); 4] = [
         "chance",
     ),
 ];
-const VALUE_KINDS: [(&str, ValueKind); 12] = [
+const VALUE_KINDS: [(&str, ValueKind); 18] = [
     ("minecraft:damage", ValueKind::Damage),
     (
         "minecraft:smash_damage_per_fallen_block",
@@ -353,6 +353,15 @@ const VALUE_KINDS: [(&str, ValueKind); 12] = [
     ("minecraft:item_damage", ValueKind::ItemDamage),
     ("minecraft:repair_with_xp", ValueKind::RepairWithXp),
     ("minecraft:ammo_use", ValueKind::AmmoUse),
+    ("minecraft:crossbow_charge_time", ValueKind::ChargeTime),
+    ("minecraft:projectile_count", ValueKind::ProjectileCount),
+    ("minecraft:projectile_spread", ValueKind::ProjectileSpread),
+    ("minecraft:projectile_piercing", ValueKind::Piercing),
+    ("minecraft:trident_return_acceleration", ValueKind::Loyalty),
+    (
+        "minecraft:trident_spin_attack_strength",
+        ValueKind::SpinStrength,
+    ),
     ("minecraft:block_experience", ValueKind::BlockExperience),
     ("minecraft:equipment_drops", ValueKind::EquipmentDrops),
     (
@@ -627,6 +636,12 @@ impl Baker<'_> {
     ) -> Result<(), Error> {
         let mut raw = EffectRecord::zeroed();
         raw.kind = match component {
+            "minecraft:crossbow_charge_time" | "minecraft:trident_spin_attack_strength" => {
+                if let Some(effect) = self.effect(component, value)? {
+                    out.push(effect);
+                }
+                return Ok(());
+            }
             "minecraft:prevent_armor_change" => EffectRecord::BINDING,
             "minecraft:prevent_equipment_drop" => EffectRecord::VANISHING,
             _ => {
@@ -643,7 +658,7 @@ impl Baker<'_> {
     }
 
     fn effect(&mut self, component: &str, entry: &Value) -> Result<Option<EffectRecord>, Error> {
-        let effect = &entry["effect"];
+        let effect = entry.get("effect").unwrap_or(entry);
         let kind = effect["type"].as_str().unwrap_or_default();
         let value_kind = VALUE_KINDS.iter().position(|(name, _)| *name == component);
         let mut raw = EffectRecord::zeroed();
