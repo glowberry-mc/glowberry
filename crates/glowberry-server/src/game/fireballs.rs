@@ -122,21 +122,9 @@ impl Game {
         {
             return;
         }
-        let cooldown = match kind {
-            Thrown::Pearl => Some((&mut player.pearl_ready, 20)),
-            Thrown::Wind => Some((&mut player.wind_ready, 10)),
-            _ => None,
-        };
-        if let Some((ready, ticks)) = cooldown {
-            if *ready > self.ticks {
-                return;
-            }
-            *ready = self.ticks + ticks;
-            player.send(&play::Cooldown {
-                item: kind.item(),
-                ticks: ticks as i32,
-            });
-        }
+        let stack = player.inventory.slot(slot).clone();
+        let (group, ticks) = super::cooldowns::settings(&stack);
+        player.start_cooldown(group, ticks);
         player.yaw = packet.yaw % 360.0;
         player.pitch = packet.pitch.clamp(-90.0, 90.0);
         let (sy, cy) = player.yaw.to_radians().sin_cos();

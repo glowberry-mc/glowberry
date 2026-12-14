@@ -23,7 +23,6 @@ pub struct Consumable {
     pub drink: bool,
     pub sound: Option<&'static str>,
     pub remainder: Option<&'static str>,
-    pub cooldown: u16,
     pub omen: Option<u8>,
     pub effects: &'static [Action],
 }
@@ -33,6 +32,13 @@ pub fn get(item: ItemId) -> Option<&'static Consumable> {
         .binary_search_by_key(&item.0, |entry| entry.0)
         .ok()?;
     Some(&CONSUMABLES[index].1)
+}
+
+pub fn cooldown(item: ItemId) -> (u16, Option<&'static str>) {
+    COOLDOWNS
+        .iter()
+        .find(|entry| entry.0 == item.0)
+        .map_or((0, None), |&(_, ticks, group)| (ticks, group))
 }
 
 include!(concat!(env!("OUT_DIR"), "/food.rs"));

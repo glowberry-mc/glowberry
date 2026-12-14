@@ -771,15 +771,15 @@ impl Clientbound for PlayerPosition {
 }
 
 /// Applies the cooldown group shared by both hands.
-pub struct Cooldown {
-    pub item: glowberry_data::ItemId,
+pub struct Cooldown<'a> {
+    pub group: &'a str,
     pub ticks: i32,
 }
 
-impl Clientbound for Cooldown {
+impl Clientbound for Cooldown<'_> {
     const ID: i32 = clientbound::COOLDOWN;
     fn write(&self, out: &mut BytesMut) {
-        out.put_string(self.item.name());
+        out.put_string(self.group);
         out.put_varint(self.ticks);
     }
 }

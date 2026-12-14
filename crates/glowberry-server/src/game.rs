@@ -65,6 +65,7 @@ mod cauldrons;
 mod combat;
 #[path = "commands/mod.rs"]
 mod commands;
+mod cooldowns;
 mod crystals;
 mod death_protection;
 mod dimensions;
@@ -358,9 +359,7 @@ struct Player {
     last_tick_position: [f64; 3],
     known_movement: [f64; 3],
     projectile_fire: i16,
-    /// Absolute deadlines shared between hands.
-    pearl_ready: u64,
-    wind_ready: u64,
+    cooldowns: cooldowns::Cooldowns,
     wind_origin: Option<survival::WindOrigin>,
     wind_grace: u8,
     arrows_stuck: u8,
@@ -972,8 +971,7 @@ impl Game {
             last_tick_position: position,
             known_movement: [0.0; 3],
             projectile_fire,
-            pearl_ready: 0,
-            wind_ready: 0,
+            cooldowns: Default::default(),
             wind_origin: None,
             wind_grace: 0,
             arrows_stuck: 0,

@@ -226,6 +226,10 @@ impl Game {
         let player = &self.players[index];
         let slot = hand_slot(player, packet.hand);
         let bow = player.inventory.slot(slot);
+        if player.cooldowns.blocks(bow) {
+            self.acknowledge(index, packet.sequence);
+            return;
+        }
         if matches!(
             bow.item().name(),
             "minecraft:carrot_on_a_stick" | "minecraft:warped_fungus_on_a_stick"
@@ -293,11 +297,6 @@ impl Game {
             || player.awaiting_teleport.is_some()
             || !packet.yaw.is_finite()
             || !packet.pitch.is_finite()
-            || shield
-                && player
-                    .combat
-                    .disabled
-                    .is_some_and(|(item, _)| item == player.inventory.slot(slot).item())
             || spear.is_some() && packet.hand != Hand::Main
             || !usable
             || !shield
@@ -567,14 +566,11 @@ impl Game {
                 let draw = self.players[index].draw.take().unwrap();
                 self.finish_eating(index, draw.hand, draw.slot, &draw.stack);
                 self.sync_player_use(index);
-            } else if left % 4 == 3 && elapsed > u64::from(ticks) / 4 {
+            } else if left % 4 == 3 && elapsed > 1 + u64::from(ticks) * 7 / 32 {
                 self.food_sound(index, &draw.stack.clone(), false);
             }
         }
-        let player = &mut self.players[index];
-        if let Some(packet) = super::combat::tick_cooldown(&mut player.combat.consume_cooldown) {
-            player.send(&packet);
-        }
+        self.players[index].tick_cooldowns();
         self.tick_crossbow(index);
         self.sync_hands(index);
         self.players[index].sync_enchantment_attributes();
@@ -592,10 +588,7 @@ impl Game {
             && player.game_mode != GameMode::Spectator
             && !player.vitals.is_dead()
             && player.awaiting_teleport.is_none()
-            && !player
-                .combat
-                .consume_cooldown
-                .is_some_and(|(item, _)| item == stack.item())
+            && !player.cooldowns.blocks(stack)
             && (meal.food.is_none_or(|food| food.always)
                 || player.vitals.food < crate::vitals::MAX_FOOD
                 || player.game_mode == GameMode::Creative)

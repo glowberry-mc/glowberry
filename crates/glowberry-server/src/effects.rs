@@ -56,6 +56,18 @@ impl Effect {
         }
     }
 
+    pub fn bad_omen(level: u8) -> Self {
+        Self {
+            flags: ICON,
+            ..Self::new(
+                EffectId::named("minecraft:bad_omen").unwrap(),
+                120_000,
+                level,
+                false,
+            )
+        }
+    }
+
     pub fn ambient(&self) -> bool {
         self.flags & AMBIENT != 0
     }

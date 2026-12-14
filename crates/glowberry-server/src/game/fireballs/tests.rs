@@ -50,6 +50,13 @@ fn item(name: &str) -> ItemStack {
     )
 }
 
+fn advance(game: &mut Game, ticks: u64) {
+    for _ in 0..ticks {
+        game.ticks += 1;
+        game.players[0].tick_cooldowns();
+    }
+}
+
 fn launch(game: &mut Game, name: &str, hand: Hand) -> Slot {
     let slot = if hand == Hand::Main {
         HOTBAR.start
@@ -128,7 +135,7 @@ fn launch_and_flight_match_vanilla() {
                 assert_eq!(held.count().to_string(), f[5]);
                 let delay: u64 = f[6].parse().unwrap();
                 assert_eq!(
-                    p.pearl_ready.max(p.wind_ready).saturating_sub(game.ticks),
+                    u64::from(p.cooldowns.remaining(item(name).item().name())),
                     delay
                 );
                 assert_eq!(ball.owner == p.uuid.as_u128(), f[7] == "true");
@@ -141,7 +148,7 @@ fn launch_and_flight_match_vanilla() {
                 }
                 game.entities.fireball_mut(slot).velocity = [0.0, 0.0, 1.5];
                 if delay != 0 {
-                    game.ticks += delay - 1;
+                    advance(&mut game, delay - 1);
                     game.use_equipped_item(
                         0,
                         UseItem {
@@ -152,7 +159,7 @@ fn launch_and_flight_match_vanilla() {
                         },
                     );
                     assert_eq!(game.entities.len(), 1);
-                    game.ticks += 1;
+                    advance(&mut game, 1);
                 }
                 samples += 1;
             }
@@ -257,7 +264,7 @@ fn impacts_match_vanilla() {
         let (out, mut packets) = crate::net::play_channel();
         game.players[0].out = out;
         game.entities.remove_where(|_, _| true);
-        game.ticks += 20;
+        advance(&mut game, 20);
         let p = &mut game.players[0];
         p.game_mode = GameMode::Creative;
         p.awaiting_teleport = None;
@@ -340,7 +347,7 @@ fn special_spawns_match_vanilla() {
         let (mut singles, mut fours, mut min, mut max) = (0_i32, 0_i32, 100, 0);
         for _ in 0..trials {
             game.entities.remove_where(|_, _| true);
-            game.ticks += 20;
+            advance(&mut game, 20);
             game.players[0].position = START;
             game.players[0].awaiting_teleport = None;
             let slot = launch(&mut game, f[1], Hand::Main);
@@ -416,7 +423,7 @@ fn wind_motion_and_landings_match_vanilla() {
         match f[0] {
             "wind" => {
                 game.entities.remove_where(|_, _| true);
-                game.ticks += 10;
+                advance(&mut game, 10);
                 let (out, mut packets) = crate::net::play_channel();
                 let p = &mut game.players[0];
                 p.out = out;
@@ -632,7 +639,7 @@ fn pearl_lifecycle_matches_vanilla() {
     game.players[0].out = out;
     let slot = launch(&mut game, "ender_pearl", Hand::Main);
     let packet = play::Cooldown {
-        item: item("ender_pearl").item(),
+        group: "minecraft:ender_pearl",
         ticks: 20,
     };
     while packets.try_recv().expect("missing cooldown") != encode(&packet) {}
@@ -649,7 +656,7 @@ fn pearl_lifecycle_matches_vanilla() {
         find_rule("minecraft:fall_damage").unwrap(),
         RuleValue::Bool(false),
     );
-    game.ticks += 20;
+    advance(&mut game, 20);
     let slot = launch(&mut game, "ender_pearl", Hand::Off);
     land(&mut game, slot, row("no_fall "));
     game.sweep_entities();
@@ -660,7 +667,7 @@ fn pearl_lifecycle_matches_vanilla() {
 
     for vanish in [true, false] {
         game.players[0].awaiting_teleport = None;
-        game.ticks += 20;
+        advance(&mut game, 20);
         game.world.set_game_rule(
             find_rule("minecraft:ender_pearls_vanish_on_death").unwrap(),
             RuleValue::Bool(vanish),
@@ -678,7 +685,7 @@ fn pearl_lifecycle_matches_vanilla() {
         }
         game.sweep_entities();
     }
-    game.ticks += 20;
+    advance(&mut game, 20);
     game.players[0].awaiting_teleport = None;
     game.players[0].vitals = Default::default();
     let slot = launch(&mut game, "ender_pearl", Hand::Main);
@@ -831,7 +838,7 @@ fn death_releases_pending_pearl_loads_in_both_dimensions() {
         if game.dimension() != dimension {
             game.change_dimension(0, dimension, START, [0.; 2], false);
             game.players[0].awaiting_teleport = None;
-            game.ticks += 20;
+            advance(&mut game, 20);
         }
         let slot = launch(&mut game, "ender_pearl", Hand::Main);
         let ball = game.entities.fireball_mut(slot);
@@ -859,7 +866,7 @@ fn distant_pearls_keep_flying_until_the_owner_logs_out() {
     let (_dir, mut game) = fixture();
     for i in 1..=17 {
         game.players[0].position = [8.5 + 64. * f64::from(i), 170., 8.5];
-        game.ticks += 20;
+        advance(&mut game, 20);
         let slot = launch(&mut game, "ender_pearl", Hand::Main);
         let ball = game.entities.fireball_mut(slot);
         ball.no_gravity = true;

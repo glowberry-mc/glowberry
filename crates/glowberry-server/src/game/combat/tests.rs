@@ -69,13 +69,13 @@ fn axe_disables_both_hands_until_the_cooldown_expires() {
     game.ticks += 5;
     game.attack(0, game.players[1].entity_id);
     assert_eq!(game.players[1].vitals.health, 20.);
-    assert_eq!(game.players[1].combat.disabled.unwrap().1.get(), 100);
+    assert_eq!(game.players[1].cooldowns.remaining("minecraft:shield"), 100);
     for _ in 0..99 {
-        game.tick_combat(1);
+        game.players[1].tick_cooldowns();
     }
     use_hand(&mut game, 1, Hand::Main);
     assert!(game.players[1].draw.is_none());
-    game.tick_combat(1);
+    game.players[1].tick_cooldowns();
     use_hand(&mut game, 1, Hand::Main);
     assert!(game.players[1].draw.is_some());
 }
@@ -555,7 +555,7 @@ fn replay_vanilla_combat() {
             }
             for (value, expected) in [
                 (b.draw.is_some(), using),
-                (b.combat.disabled.is_some(), disabled),
+                (b.cooldowns.remaining("minecraft:shield") != 0, disabled),
                 (a.sprinting, sprinting),
                 (game.entities.links.vehicle(attacker).is_some(), mounted),
                 (game.entities.links.vehicle(defender).is_some(), ridden),
