@@ -460,12 +460,9 @@ impl Game {
             .hit_effect
             .and_then(|effect| effect(difficulty));
         let hurt = match victim {
-            Living::Player(index) => self.hurt_from(
-                index,
-                mob.ty.hooks.melee_kind,
-                mob_damage(damage, difficulty),
-                Some(source),
-            ),
+            Living::Player(index) => {
+                self.hurt_from(index, mob.ty.hooks.melee_kind, damage, Some(source))
+            }
             Living::Mob(slot) => self.damage_mob(
                 slot,
                 damage,

@@ -104,6 +104,17 @@ fn main() {
     );
     let synced: Vec<String> = serde_json::from_value(read_json(&synced_path)).unwrap();
     ids.extend(gen_synced_registries(&mut out, &data_root, &synced));
+    out.push_str("#[allow(non_upper_case_globals)] impl DamageKind {\n");
+    for (name, id) in &ids["minecraft:damage_type"] {
+        let mut symbol = String::new();
+        for part in name.trim_start_matches("minecraft:").split('_') {
+            let mut letters = part.chars();
+            symbol.extend(letters.next().unwrap().to_uppercase());
+            symbol.push_str(letters.as_str());
+        }
+        writeln!(out, "pub const {symbol}: Self = Self::from_index({id});").unwrap();
+    }
+    out.push_str("}\n");
     gen_dimension_types(&mut out, &data_root);
     spawns::generate(
         &mut out,

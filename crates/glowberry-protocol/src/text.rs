@@ -10,7 +10,7 @@ use crate::nbt::{Compound, Tag};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Text {
     pub text: Cow<'static, str>,
-    translation: Option<(&'static str, Vec<TranslationArg>)>,
+    translation: Option<(Cow<'static, str>, Vec<TranslationArg>)>,
     /// A named colour such as `"yellow"`, or `"#rrggbb"`.
     pub color: Option<Cow<'static, str>>,
     pub extra: Vec<Text>,
@@ -108,9 +108,12 @@ impl Text {
         }
     }
 
-    pub fn translate(key: &'static str, args: impl Into<Vec<TranslationArg>>) -> Self {
+    pub fn translate(
+        key: impl Into<Cow<'static, str>>,
+        args: impl Into<Vec<TranslationArg>>,
+    ) -> Self {
         Self {
-            translation: Some((key, args.into())),
+            translation: Some((key.into(), args.into())),
             ..Self::default()
         }
     }
@@ -163,7 +166,7 @@ impl Text {
     pub fn to_nbt(&self) -> Tag {
         let mut fields = Compound::new();
         if let Some((key, args)) = &self.translation {
-            fields.insert("translate", *key);
+            fields.insert("translate", key.as_ref());
             if !args.is_empty() {
                 let with: Vec<Tag> = args
                     .iter()

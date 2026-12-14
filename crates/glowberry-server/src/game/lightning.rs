@@ -321,7 +321,7 @@ impl Game {
                 if fire <= 0 && self.players[i].projectile_fire > 0 {
                     self.sync_player_use(i);
                 }
-                self.hurt(i, DamageKind::Lightning, 5.0);
+                self.hurt(i, DamageKind::LightningBolt, 5.0);
             }
         }
     }
@@ -365,7 +365,7 @@ impl Game {
         self.damage_mob(
             slot,
             5.0,
-            DamageKind::Lightning.registry_name(),
+            DamageKind::LightningBolt.registry_name(),
             None,
             0,
             false,

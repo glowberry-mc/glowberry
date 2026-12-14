@@ -560,11 +560,6 @@ impl Game {
         let burning = arrow.fire > 0;
         let landed = match target {
             Target::Player(index) => {
-                let damage = if owner.is_some_and(|(_, _, _, is_player)| !is_player) {
-                    super::mobs::mob_damage(damage, self.world.difficulty())
-                } else {
-                    damage
-                };
                 let landed = self.hurt_with_source(index, kind, damage, source);
                 if landed && !trident {
                     self.arrow_stuck_in_player(index, !piercing, burning);

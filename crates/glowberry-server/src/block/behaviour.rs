@@ -89,8 +89,21 @@ pub struct InsideEffect {
     pub action: InsideAction,
 }
 
+impl InsideEffect {
+    pub fn damage(kind: glowberry_data::DamageKind, amount: f32) -> Self {
+        Self {
+            shape: Aabb {
+                min: [0.; 3],
+                max: [1.; 3],
+            },
+            action: InsideAction::Damage(kind, amount),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum InsideAction {
+    Damage(glowberry_data::DamageKind, f32),
     BerryBush { prickly: bool },
     Extinguish(fn(&mut BlockWorld<'_>, BlockPos)),
     Lava,

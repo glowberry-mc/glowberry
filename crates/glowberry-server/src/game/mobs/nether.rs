@@ -12,9 +12,7 @@ use smallvec::SmallVec;
 use uuid::Uuid;
 
 use super::{
-    Game, Mob, Player, Pursuit, Slot, Target, distance_squared,
-    hostile::{attackable, mob_damage},
-    ranged,
+    Game, Mob, Player, Pursuit, Slot, Target, distance_squared, hostile::attackable, ranged,
 };
 use crate::{
     effects::{Effect, EffectId},
@@ -371,7 +369,6 @@ impl Game {
         } else {
             base
         };
-        let attack = mob_damage(damage, self.world.difficulty());
         let source = (mob.id, mob.pos);
         let knockback = mob.attribute("minecraft:attack_knockback", 1.0);
         let sound = if mob.type_id.name() == HOGLIN {
@@ -393,7 +390,7 @@ impl Game {
         if adult {
             hit.push = self.hoglin_toss(index, source.1, knockback);
         }
-        self.hurt_with_source(index, DamageKind::MobAttack, attack, hit);
+        self.hurt_with_source(index, DamageKind::MobAttack, damage, hit);
     }
 
     fn hoglin_toss(&mut self, index: usize, origin: [f64; 3], knockback: f64) -> [f64; 3] {

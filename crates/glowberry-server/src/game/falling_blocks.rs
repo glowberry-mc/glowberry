@@ -119,9 +119,9 @@ impl Game {
             .min(entity.max_damage as f32);
         if entity.hurt_entities && damage > 0.0 {
             let kind = if entity.anvil() {
-                DamageKind::Anvil
+                DamageKind::FallingAnvil
             } else if glowberry_data::tags::block::SPELEOTHEMS.contains(entity.state.block().0) {
-                DamageKind::Stalactite
+                DamageKind::FallingStalactite
             } else {
                 DamageKind::FallingBlock
             };

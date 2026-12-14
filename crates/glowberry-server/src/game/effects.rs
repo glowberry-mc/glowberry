@@ -362,7 +362,7 @@ impl Game {
         }
     }
 
-    fn effect_damage(&mut self, target: Living, kind: DamageKind, amount: f32) {
+    pub(super) fn effect_damage(&mut self, target: Living, kind: DamageKind, amount: f32) {
         match target {
             Living::Player(index) => self.hurt(index, kind, amount),
             Living::Mob(slot) => {

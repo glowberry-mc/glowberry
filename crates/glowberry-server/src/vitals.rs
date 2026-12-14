@@ -19,122 +19,7 @@ enum FoodEffect {
     Starve,
 }
 
-/// Damage types the game knows so far, with what vanilla's registry says of them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DamageKind {
-    Fall,
-    /// Below the world.
-    OutOfWorld,
-    Starve,
-    MobAttack,
-    PlayerAttack,
-    Spear,
-    MaceSmash,
-    Sting,
-    Explosion,
-    SourcedExplosion,
-    BadRespawn,
-    Arrow,
-    Trident,
-    Fireworks,
-    Thrown,
-    EnderPearl,
-    WindCharge,
-    Freeze,
-    Anvil,
-    Stalactite,
-    Stalagmite,
-    FallingBlock,
-    // The sleep probe exercises Frost Walker before hot floor contact is simulated.
-    #[cfg(test)]
-    HotFloor,
-    OnFire,
-    Lava,
-    BerryBush,
-    Lightning,
-    Fireball,
-    /// A fireball whose shooter is gone.
-    UnattributedFireball,
-    Drown,
-    FlyIntoWall,
-    InWall,
-    Magic,
-    IndirectMagic,
-    Wither,
-    Thorns,
-    /// `/kill`.
-    GenericKill,
-}
-
-impl DamageKind {
-    /// The id in the `minecraft:damage_type` registry.
-    pub fn registry_name(self) -> &'static str {
-        match self {
-            DamageKind::Fall => "minecraft:fall",
-            DamageKind::OutOfWorld => "minecraft:out_of_world",
-            DamageKind::Starve => "minecraft:starve",
-            DamageKind::MobAttack => "minecraft:mob_attack",
-            Self::PlayerAttack => "minecraft:player_attack",
-            Self::Spear => "minecraft:spear",
-            Self::MaceSmash => "minecraft:mace_smash",
-            DamageKind::Sting => "minecraft:sting",
-            DamageKind::BadRespawn => "minecraft:bad_respawn_point",
-            DamageKind::Explosion => "minecraft:explosion",
-            DamageKind::SourcedExplosion => "minecraft:player_explosion",
-            DamageKind::Arrow => "minecraft:arrow",
-            DamageKind::Trident => "minecraft:trident",
-            DamageKind::Fireworks => "minecraft:fireworks",
-            DamageKind::Thrown => "minecraft:thrown",
-            DamageKind::EnderPearl => "minecraft:ender_pearl",
-            DamageKind::WindCharge => "minecraft:wind_charge",
-            DamageKind::Freeze => "minecraft:freeze",
-            DamageKind::Anvil => "minecraft:falling_anvil",
-            DamageKind::Stalactite => "minecraft:falling_stalactite",
-            DamageKind::Stalagmite => "minecraft:stalagmite",
-            DamageKind::FallingBlock => "minecraft:falling_block",
-            #[cfg(test)]
-            DamageKind::HotFloor => "minecraft:hot_floor",
-            DamageKind::OnFire => "minecraft:on_fire",
-            DamageKind::Lava => "minecraft:lava",
-            DamageKind::Lightning => "minecraft:lightning_bolt",
-            DamageKind::BerryBush => "minecraft:sweet_berry_bush",
-            DamageKind::Fireball => "minecraft:fireball",
-            DamageKind::UnattributedFireball => "minecraft:unattributed_fireball",
-            DamageKind::Drown => "minecraft:drown",
-            DamageKind::FlyIntoWall => "minecraft:fly_into_wall",
-            DamageKind::InWall => "minecraft:in_wall",
-            DamageKind::Magic => "minecraft:magic",
-            DamageKind::IndirectMagic => "minecraft:indirect_magic",
-            DamageKind::Wither => "minecraft:wither",
-            DamageKind::Thorns => "minecraft:thorns",
-            DamageKind::GenericKill => "minecraft:generic_kill",
-        }
-    }
-
-    pub fn is_explosion(self) -> bool {
-        matches!(
-            self,
-            Self::Explosion | Self::SourcedExplosion | Self::BadRespawn | Self::Fireworks
-        )
-    }
-
-    /// Whether ordinary armour reduces this damage.
-    pub fn uses_armour(self) -> bool {
-        !crate::enchantments::damage_tag(
-            self.registry_name(),
-            glowberry_data::tags::damage_type::BYPASSES_ARMOR,
-        )
-    }
-
-    pub fn damages_helmet(self) -> bool {
-        matches!(self, Self::Anvil | Self::Stalactite | Self::FallingBlock)
-    }
-
-    /// Hurts even creative and spectator players.
-    pub fn bypasses_invulnerability(self) -> bool {
-        matches!(self, DamageKind::OutOfWorld | DamageKind::GenericKill)
-    }
-}
+pub use glowberry_data::DamageKind;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Vitals {
@@ -289,7 +174,9 @@ impl Vitals {
         if self.is_dead() || amount < 0.0 || (amount == 0.0 && kind != DamageKind::Thrown) {
             return None;
         }
-        let dealt = if self.invulnerable_ticks > 10 {
+        let dealt = if self.invulnerable_ticks > 10
+            && !kind.has(glowberry_data::tags::damage_type::BYPASSES_COOLDOWN)
+        {
             if amount <= self.last_hurt {
                 return None;
             }
@@ -361,52 +248,6 @@ impl Landing {
 fn fall_damage(distance: f64, multiplier: f32) -> f32 {
     let power = distance + 1.0e-6 - SAFE_FALL_DISTANCE;
     (power * f64::from(multiplier)).floor().max(0.0) as f32
-}
-
-/// The translation key of the message when this damage kills, given the
-/// length of the fall that hurt them last.
-pub fn death_message_key(kind: DamageKind, fall_distance: f64) -> &'static str {
-    match kind {
-        // Vanilla names the fall only when it was a long one.
-        DamageKind::Fall if fall_distance > 5.0 => "death.fell.accident.generic",
-        DamageKind::Fall => "death.attack.fall",
-        DamageKind::OutOfWorld => "death.attack.outOfWorld",
-        DamageKind::Starve => "death.attack.starve",
-        DamageKind::MobAttack => "death.attack.mob",
-        DamageKind::PlayerAttack => "death.attack.player",
-        DamageKind::Spear => "death.attack.spear",
-        DamageKind::MaceSmash => "death.attack.mace_smash",
-        DamageKind::Sting => "death.attack.sting",
-        DamageKind::BadRespawn => "death.attack.badRespawnPoint.message",
-        DamageKind::Explosion => "death.attack.explosion",
-        DamageKind::SourcedExplosion => "death.attack.explosion.player",
-        DamageKind::Arrow => "death.attack.arrow",
-        DamageKind::Trident => "death.attack.trident",
-        DamageKind::Fireworks => "death.attack.fireworks",
-        DamageKind::Thrown => "death.attack.thrown",
-        DamageKind::EnderPearl => "death.attack.fall",
-        DamageKind::WindCharge => "death.attack.mob",
-        DamageKind::Freeze => "death.attack.freeze",
-        DamageKind::Anvil => "death.attack.anvil",
-        DamageKind::Stalactite => "death.attack.fallingStalactite",
-        DamageKind::Stalagmite => "death.attack.stalagmite",
-        DamageKind::FallingBlock => "death.attack.fallingBlock",
-        #[cfg(test)]
-        DamageKind::HotFloor => "death.attack.hotFloor",
-        DamageKind::OnFire | DamageKind::UnattributedFireball => "death.attack.onFire",
-        DamageKind::Fireball => "death.attack.fireball",
-        DamageKind::Lava => "death.attack.lava",
-        DamageKind::Lightning => "death.attack.lightningBolt",
-        DamageKind::BerryBush => "death.attack.sweetBerryBush",
-        DamageKind::GenericKill => "death.attack.genericKill",
-        DamageKind::Drown => "death.attack.drown",
-        DamageKind::FlyIntoWall => "death.attack.flyIntoWall",
-        DamageKind::InWall => "death.attack.inWall",
-        DamageKind::Magic => "death.attack.magic",
-        DamageKind::IndirectMagic => "death.attack.indirectMagic",
-        DamageKind::Wither => "death.attack.wither",
-        DamageKind::Thorns => "death.attack.thorns",
-    }
 }
 
 #[cfg(test)]

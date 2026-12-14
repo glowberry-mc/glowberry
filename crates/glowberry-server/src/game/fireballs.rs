@@ -16,7 +16,6 @@ use super::{
     effects::Living,
     explosion::{Explosion, Interaction, Source},
     items::position_sync,
-    mobs::mob_damage,
     pearls::Ticket,
     projectiles::{HitSource, Shot},
     ray::Ray,
@@ -587,7 +586,6 @@ impl Game {
             (Thrown::Wind, _) => (DamageKind::WindCharge, 1.0),
             _ => (DamageKind::Thrown, 0.0),
         };
-        let from_mob = self.entities.find_mob_by_uuid(ball.owner).is_some();
         let source = HitSource {
             // A dispenser shot knocks back along its flight even without a shooter.
             cause: self
@@ -599,11 +597,6 @@ impl Game {
         };
         match victim {
             Living::Player(index) => {
-                let damage = if from_mob {
-                    mob_damage(damage, self.world.difficulty())
-                } else {
-                    damage
-                };
                 self.hurt_with_source(index, source_kind, damage, source);
             }
             Living::Mob(target) => {
@@ -786,13 +779,7 @@ impl Game {
                 if !large {
                     self.set_player_alight(index, fireball::BURN_TICKS);
                 }
-                // Only a mob's shots scale with difficulty.
-                let damage = if self.entities.find_mob_by_uuid(owner).is_some() {
-                    mob_damage(direct_damage, self.world.difficulty())
-                } else {
-                    direct_damage
-                };
-                if self.hurt_with_source(index, kind, damage, source) {
+                if self.hurt_with_source(index, kind, direct_damage, source) {
                     self.sync_player_use(index);
                 } else {
                     self.players[index].projectile_fire = previous;

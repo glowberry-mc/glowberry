@@ -127,6 +127,63 @@ impl SyncedRegistry {
     }
 }
 
+/// Index in the same registry clients use for damage events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DamageKind(std::num::NonZeroU16);
+
+impl DamageKind {
+    // Leave zero for an absent last hit so Vitals still fits in 48 bytes.
+    const fn from_index(index: u16) -> Self {
+        Self(std::num::NonZeroU16::new(index + 1).unwrap())
+    }
+
+    fn index(self) -> u16 {
+        self.0.get() - 1
+    }
+
+    fn registry() -> &'static SyncedRegistry {
+        SyncedRegistry::get("minecraft:damage_type").unwrap()
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        Some(Self::from_index(
+            Self::registry().id_of(name)?.try_into().ok()?,
+        ))
+    }
+
+    pub fn registry_name(self) -> &'static str {
+        Self::registry().entries[usize::from(self.index())]
+    }
+
+    pub fn id(self) -> i32 {
+        i32::from(self.index())
+    }
+
+    pub fn has(self, tag: TagKey) -> bool {
+        tag.contains(self.index())
+    }
+
+    pub fn exhaustion(self) -> f32 {
+        let data = bake::content();
+        data.slice(data.damage)[usize::from(self.index())].exhaustion
+    }
+
+    pub fn death_message(self) -> (&'static str, &'static str) {
+        let data = bake::content();
+        let record = data.slice(data.damage)[usize::from(self.index())];
+        (data.str(record.message), data.str(record.variant))
+    }
+
+    pub fn scales(self, mob: bool) -> bool {
+        let data = bake::content();
+        match data.str(data.slice(data.damage)[usize::from(self.index())].scaling) {
+            "always" => true,
+            "when_caused_by_living_non_player" => mob,
+            _ => false,
+        }
+    }
+}
+
 /// Every tag of one registry, flattened to entry ids and sorted by name.
 struct RegistryTags {
     registry: &'static str,

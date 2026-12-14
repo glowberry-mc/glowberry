@@ -1,7 +1,7 @@
 use std::fmt::Write;
 
 use glowberry_data::{
-    block,
+    SyncedRegistry, block,
     packets::play::clientbound,
     property::{SLAB_TYPE, SlabLayer},
 };

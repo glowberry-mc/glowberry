@@ -582,3 +582,322 @@ fn replay_vanilla_combat() {
     }
     assert!(cases > 0);
 }
+
+#[test]
+fn replay_vanilla_damage() {
+    let Some(path) = std::env::var_os("GLOWBERRY_DAMAGE_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game, [mut left, mut right]) = arena();
+    let attacker = Some((game.players[0].entity_id, game.players[0].position));
+    let mut seen = std::collections::BTreeSet::new();
+    let mut fatal = 0;
+    for line in trace.lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        if let ["rules", name, accepted] = fields[..] {
+            let kind = DamageKind::named(name).unwrap();
+            game.players[1].vitals = Default::default();
+            let rules = ["fire_damage", "fall_damage", "drowning_damage"];
+            for rule in rules {
+                game.world
+                    .set_game_rule(find_rule(rule).unwrap(), RuleValue::Bool(false));
+            }
+            assert_eq!(
+                game.hurt_from(1, kind, 1., attacker),
+                accepted == "true",
+                "{line}"
+            );
+            for rule in rules {
+                game.world
+                    .set_game_rule(find_rule(rule).unwrap(), RuleValue::Bool(true));
+            }
+            while right.try_recv().is_ok() {}
+            continue;
+        }
+        if fields[0] == "fatal" {
+            replay_fatal(&fields);
+            fatal += 1;
+            continue;
+        }
+        let [
+            "hit",
+            name,
+            target,
+            hp,
+            chest,
+            helmet,
+            exhaustion,
+            velocity,
+            initial,
+        ] = fields[..]
+        else {
+            panic!("{line}")
+        };
+        let kind = DamageKind::named(name).unwrap();
+        assert!(seen.insert((name, target)));
+        let plate = stack(initial);
+        let head = item("iron_helmet");
+        let expected = vector(velocity);
+        let (health, body, hat) = if target == "player" {
+            let p = &mut game.players[1];
+            p.vitals = Default::default();
+            p.inventory.set_slot(5, head);
+            p.inventory.set_slot(6, plate);
+            p.sent_equipment[4] = p.inventory.slot(6).clone();
+            p.sent_equipment[5] = p.inventory.slot(5).clone();
+            let id = p.entity_id;
+            game.hurt_from(1, kind, 8., attacker);
+            let p = &game.players[1];
+            assert_eq!(p.vitals.last_damage, Some(kind), "{line}");
+            assert_eq!(
+                p.vitals.exhaustion,
+                exhaustion.parse::<f32>().unwrap(),
+                "{line}"
+            );
+            let mut motion = None;
+            while let Ok(body) = right.try_recv() {
+                let mut r = Reader::new(&body);
+                if r.varint().unwrap() == ids::SET_ENTITY_MOTION {
+                    motion = Some(body);
+                }
+            }
+            assert_eq!(
+                motion,
+                (expected != [0.; 3]).then(|| encode(&play::SetEntityMotion {
+                    entity_id: id,
+                    velocity: expected
+                })),
+                "{line}"
+            );
+            (
+                p.vitals.health,
+                damage(p.inventory.slot(6)),
+                damage(p.inventory.slot(5)),
+            )
+        } else {
+            assert_eq!(target, "pig");
+            let equipment = Compound::new()
+                .with("head", head.to_nbt(|_| {}).unwrap())
+                .with("chest", plate.to_nbt(|_| {}).unwrap());
+            let slot = game
+                .summon(
+                    "minecraft:pig",
+                    [8., 100., 6.],
+                    Compound::new().with("equipment", equipment),
+                )
+                .unwrap();
+            game.entities.mob_mut(slot).on_ground = true;
+            game.damage_mob(slot, 8., kind.registry_name(), attacker, 0, false);
+            let mob = game.entities.mob(slot);
+            assert_eq!(mob.player_damage_ticks, 100, "{line}");
+            for (actual, want) in mob.vel.into_iter().zip(expected) {
+                assert!((actual - want).abs() < 0.00001, "{line} {:?}", mob.vel);
+            }
+            (
+                mob.health,
+                damage(&mob.equipment("chest")),
+                damage(&mob.equipment("head")),
+            )
+        };
+        assert!(
+            (health - hp.parse::<f32>().unwrap()).abs() < 0.0001,
+            "{line} got {health}"
+        );
+        assert_eq!(
+            (body, hat),
+            (chest.parse().unwrap(), helmet.parse().unwrap()),
+            "{line}"
+        );
+        while left.try_recv().is_ok() {}
+        while right.try_recv().is_ok() {}
+    }
+    assert_eq!(
+        seen.len(),
+        2 * SyncedRegistry::get("minecraft:damage_type")
+            .unwrap()
+            .entries
+            .len()
+    );
+    assert_eq!(fatal, 7);
+}
+
+fn replay_fatal(fields: &[&str]) {
+    let ["fatal", case, hp, key, packets, boots, ref rest @ ..] = *fields else {
+        panic!("{fields:?}")
+    };
+    let (_dir, mut game, [mut left, mut right]) = arena();
+    let kind = match case {
+        "assist" | "fall" => DamageKind::Fall,
+        "hidden" | "keep" => DamageKind::Cactus,
+        _ => DamageKind::named(&format!("minecraft:{case}")).unwrap(),
+    };
+    for (rule, value) in [
+        ("keep_inventory", case == "keep"),
+        ("show_death_messages", case != "hidden"),
+    ] {
+        game.world
+            .set_game_rule(find_rule(rule).unwrap(), RuleValue::Bool(value));
+    }
+    let attacker = Some((game.players[0].entity_id, game.players[0].position));
+    if case == "assist" {
+        game.hurt_from(1, DamageKind::PlayerAttack, 1., attacker);
+        game.players[1].vitals.last_fall_distance = 30.;
+    } else if !matches!(case, "keep" | "hidden") {
+        game.players[1].inventory.set_slot(
+            if case == "fall" { 36 } else { 45 },
+            item("totem_of_undying"),
+        );
+    }
+    let p = &mut game.players[1];
+    p.inventory.set_slot(6, item("iron_chestplate"));
+    p.inventory.set_slot(8, stack(boots));
+    p.experience.level = 5;
+    while left.try_recv().is_ok() {}
+    while right.try_recv().is_ok() {}
+    game.hurt(1, kind, 100.);
+    let p = &game.players[1];
+    assert_eq!(p.vitals.health, hp.parse::<f32>().unwrap(), "{case}");
+    assert_eq!(p.vitals.last_damage, Some(kind));
+    let mut screen = None;
+    let mut pops = 0;
+    while let Ok(body) = right.try_recv() {
+        let mut r = Reader::new(&body);
+        match r.varint().unwrap() {
+            ids::PLAYER_COMBAT_KILL => {
+                assert_eq!(r.varint().unwrap(), p.entity_id);
+                let tag = glowberry_nbt::read_network(
+                    r.bytes(r.remaining()).unwrap(),
+                    glowberry_nbt::Limits::network(),
+                )
+                .unwrap();
+                assert_eq!(
+                    tag.as_compound()
+                        .and_then(|c| c.str("translate"))
+                        .unwrap_or("empty"),
+                    key,
+                    "{case}"
+                );
+                screen = Some(tag);
+            }
+            ids::ENTITY_EVENT => {
+                r.bytes(4).unwrap();
+                if r.u8().unwrap() == 35 {
+                    pops += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(pops, usize::from(packets.contains("event:35")), "{case}");
+    assert_eq!(screen.is_some(), key != "-");
+    let mut announced = false;
+    while let Ok(body) = left.try_recv() {
+        let mut r = Reader::new(&body);
+        if r.varint().unwrap() == ids::SYSTEM_CHAT {
+            let text = glowberry_nbt::read_network(
+                r.bytes(r.remaining() - 1).unwrap(),
+                glowberry_nbt::Limits::network(),
+            )
+            .unwrap();
+            if text
+                .as_compound()
+                .and_then(|c| c.str("translate"))
+                .is_some_and(|k| k.starts_with("chat.type.advancement."))
+            {
+                continue;
+            }
+            assert_eq!(Some(text), screen);
+            announced = true;
+        }
+    }
+    assert_eq!(announced, screen.is_some() && case != "hidden");
+    assert_eq!(
+        p.experience.level,
+        if case == "keep" || pops > 0 { 5 } else { 0 }
+    );
+    if pops > 0 {
+        assert!(p.inventory.main_hand().is_empty() && p.inventory.off_hand().is_empty());
+        assert!(p.death_location().is_none());
+    }
+    if case == "keep" {
+        assert!(!p.inventory.slot(8).is_empty());
+    }
+    let mut actual: Vec<_> = p
+        .effects
+        .iter()
+        .map(|e| format!("{}:{}:{}", e.id.name(), e.amplifier, e.duration))
+        .collect();
+    actual.extend(
+        game.entities
+            .slots()
+            .filter(|s| s.pool() == crate::entity::ITEMS)
+            .map(|s| game.entities.item(s).stack.item().name().to_owned()),
+    );
+    let xp: i32 = game
+        .entities
+        .orb_slots()
+        .map(|s| {
+            let o = game.entities.orb(s);
+            o.points * o.count
+        })
+        .sum();
+    actual.push(format!("xp={xp}"));
+    actual.sort();
+    let mut expected = rest.to_vec();
+    expected.sort();
+    assert_eq!(actual, expected, "{case}");
+}
+
+#[test]
+fn both_hands_protect_in_order_and_consumption_survives_the_next_hit() {
+    let (_dir, mut game, _clients) = arena();
+    let totem = item("totem_of_undying");
+    game.players[1].inventory.set_slot(36, totem.clone());
+    game.players[1].inventory.set_slot(45, totem.clone());
+    game.hurt(1, DamageKind::Fall, 100.);
+    assert_eq!(game.players[1].vitals.health, 1.);
+    assert!(game.players[1].inventory.main_hand().is_empty());
+    assert_eq!(game.players[1].inventory.off_hand().item(), totem.item());
+    game.players[1].vitals.invulnerable_ticks = 0;
+    game.hurt(1, DamageKind::Campfire, 100.);
+    assert_eq!(game.players[1].inventory.off_hand().item(), totem.item());
+    game.hurt(1, DamageKind::Cactus, 100.);
+    assert!(game.players[1].inventory.off_hand().is_empty());
+    assert_eq!(game.players[1].vitals.health, 1.);
+    game.kill(1);
+    assert!(game.players[1].vitals.is_dead());
+
+    let equipment = Compound::new().with("offhand", totem.to_nbt(|_| {}).unwrap());
+    let slot = game
+        .summon(
+            "minecraft:pig",
+            [8., 100., 8.],
+            Compound::new().with("equipment", equipment),
+        )
+        .unwrap();
+    game.damage_mob(slot, 100., "minecraft:cactus", None, 0, false);
+    let pig = game.entities.mob(slot);
+    assert_eq!(pig.health, 1.);
+    assert!(pig.equipment("offhand").is_empty());
+    assert_eq!(pig.effects.level("minecraft:regeneration"), 2);
+    assert_eq!(pig.effects.absorption(), 8.);
+}
+
+#[test]
+fn cramming_counts_other_entities_and_zero_disables_it() {
+    let (_dir, mut game, _clients) = arena();
+    let rule = find_rule("max_entity_cramming").unwrap();
+    let pos = game.players[1].position;
+    game.summon("minecraft:pig", pos, Compound::new()).unwrap();
+    for limit in [0, 2, 1] {
+        game.world.set_game_rule(rule, RuleValue::Int(limit));
+        for _ in 0..128 {
+            game.tick_player_contact(1);
+        }
+        assert_eq!(
+            game.players[1].vitals.last_damage,
+            (limit == 1).then_some(DamageKind::Cramming)
+        );
+    }
+}
