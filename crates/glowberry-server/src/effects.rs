@@ -1,6 +1,6 @@
 //! Active effects, including the weaker instances that continue counting down underneath.
 
-use glowberry_data::StaticRegistry;
+use glowberry_data::{StaticRegistry, attribute};
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{item::ComponentValue, packets::play::UpdateMobEffect};
 use smallvec::SmallVec;
@@ -512,10 +512,10 @@ impl Effects {
         1.0 - f32::from(self.level("minecraft:resistance").min(5)) * 0.2
     }
 
-    pub fn modifiers(
+    pub fn modifiers<'a>(
         &self,
         attribute: u16,
-    ) -> impl Iterator<Item = glowberry_protocol::packets::play::AttributeModifier> + '_ {
+    ) -> impl Iterator<Item = glowberry_protocol::packets::play::AttributeModifier<'a>> + '_ {
         self.iter().flat_map(move |effect| {
             glowberry_data::EFFECT_MODIFIERS
                 .iter()
@@ -532,16 +532,12 @@ impl Effects {
 
     /// Effect modifiers are transient. Rebuild them from the active layer
     /// so a hidden dose never stacks with its replacement or survives milk.
-    pub fn attribute(&self, name: &str, base: f64) -> f64 {
+    fn attribute(&self, id: u16, base: f64) -> f64 {
         if self.0.is_none() {
             return base;
         }
-        let id = StaticRegistry::get("minecraft:attribute")
-            .unwrap()
-            .id_of(name)
-            .unwrap();
         let (mut sum, mut relative, mut multiplier) = (base, 0., 1.);
-        for modifier in self.modifiers(id as u16) {
+        for modifier in self.modifiers(id) {
             match modifier.operation {
                 0 => sum += modifier.amount,
                 1 => relative += modifier.amount,
@@ -551,26 +547,26 @@ impl Effects {
         sum * (1. + relative) * multiplier
     }
 
-    pub fn max_health(&self, base: f64) -> f32 {
-        self.attribute("minecraft:max_health", base)
-            .clamp(1., 1024.) as f32
+    pub fn health_with_boost(&self, base: f64) -> f64 {
+        self.attribute(attribute::MAX_HEALTH, base)
     }
 
     pub fn player_max_health(&self) -> f32 {
-        self.max_health(f64::from(crate::vitals::MAX_HEALTH))
+        self.health_with_boost(f64::from(crate::vitals::MAX_HEALTH))
+            .clamp(1., 1024.) as f32
     }
 
     fn absorption_cap(&self) -> f32 {
-        self.attribute("minecraft:max_absorption", 0.)
+        self.attribute(attribute::MAX_ABSORPTION, 0.)
             .clamp(0., 2048.) as f32
     }
 
     pub fn attack_modifier(&self) -> f32 {
-        self.attribute("minecraft:attack_damage", 0.) as f32
+        self.attribute(attribute::ATTACK_DAMAGE, 0.) as f32
     }
 
     pub fn luck(&self) -> f32 {
-        self.attribute("minecraft:luck", 0.).clamp(-1024., 1024.) as f32
+        self.attribute(attribute::LUCK, 0.).clamp(-1024., 1024.) as f32
     }
 
     pub fn breathes_underwater(&self) -> bool {
@@ -578,7 +574,7 @@ impl Effects {
     }
 
     pub fn attack_speed_multiplier(&self) -> f32 {
-        self.attribute("minecraft:attack_speed", 1.).max(0.) as f32
+        self.attribute(attribute::ATTACK_SPEED, 1.).max(0.) as f32
     }
 
     pub fn web_motion(&self, [x, y, z]: [f64; 3]) -> [f64; 3] {
@@ -590,7 +586,7 @@ impl Effects {
     }
 
     pub fn move_multiplier(&self) -> f64 {
-        self.attribute("minecraft:movement_speed", 1.).max(0.)
+        self.attribute(attribute::MOVEMENT_SPEED, 1.).max(0.)
     }
 }
 

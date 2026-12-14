@@ -392,11 +392,11 @@ impl Clientbound for RemoveMobEffect {
 
 pub struct UpdateAttributes<'a> {
     pub entity_id: i32,
-    pub attributes: &'a [(i32, f64, &'a [AttributeModifier])],
+    pub attributes: &'a [(i32, f64, &'a [AttributeModifier<'a>])],
 }
 
-pub struct AttributeModifier {
-    pub id: &'static str,
+pub struct AttributeModifier<'a> {
+    pub id: &'a str,
     pub amount: f64,
     pub operation: i32,
 }

@@ -72,6 +72,19 @@ pub fn generate(out: &mut String, ids: &IdMaps) {
 fn modifiers(out: &mut String, ids: &IdMaps) {
     let effects = &ids["minecraft:mob_effect"];
     let attributes = &ids["minecraft:attribute"];
+    writeln!(out, "pub mod attribute {{").unwrap();
+    for name in [
+        "max_health",
+        "max_absorption",
+        "attack_damage",
+        "luck",
+        "attack_speed",
+        "movement_speed",
+    ] {
+        let id = attributes[&format!("minecraft:{name}")];
+        writeln!(out, "pub const {}: u16 = {id};", name.to_ascii_uppercase()).unwrap();
+    }
+    writeln!(out, "}}").unwrap();
     writeln!(out, "pub static EFFECT_MODIFIERS: &[EffectModifier] = &[").unwrap();
     for (effect, attribute, suffix, amount, operation) in [
         ("speed", "movement_speed", "speed", 0.2_f32, 2),

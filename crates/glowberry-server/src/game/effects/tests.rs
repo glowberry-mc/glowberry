@@ -492,3 +492,168 @@ fn charged_removal_does_not_hurt_bystanders() {
         game.sweep_entities();
     }
 }
+
+#[test]
+fn removal_and_launch_match_vanilla() {
+    use glowberry_anvil::gamerules::{RuleValue, find_rule};
+    let Ok(path) = std::env::var("GLOWBERRY_REACTION_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game, _rx) = fixture();
+    let cramming = find_rule("max_entity_cramming").unwrap();
+    for line in trace.lines() {
+        let row: Vec<_> = line.split_whitespace().collect();
+        let count = || row.last().unwrap().parse::<usize>().unwrap();
+        if row[0] == "shortplayer" {
+            let (_dir, mut player_game, _rx) = fixture();
+            player_game.add_effect(PLAYER, dose("minecraft:oozing", row[1].parse().unwrap(), 0));
+            player_game.kill(0);
+            for _ in 0..20 {
+                player_game.tick_player_effects(0);
+            }
+            assert_eq!(player_game.entities.mob_slots().count(), count(), "{line}");
+            assert_eq!(
+                player_game.players[0].effects.iter().count(),
+                row[2].parse::<usize>().unwrap()
+            );
+            continue;
+        }
+        game.entities.remove_where(|_, _| true);
+        let ledge = row[0] == "ledge";
+        let pit = row[0] == "pit";
+        let mut sites = Vec::new();
+        for x in 7..=9 {
+            for z in 7..=9 {
+                let raised = if x == 8 && z == 8 { ledge } else { pit };
+                game.world.set_block(BlockPos::new(x, 99, z), block::STONE);
+                game.world.set_block(
+                    BlockPos::new(x, 100, z),
+                    if raised { block::STONE } else { block::AIR },
+                );
+                game.world.set_block(BlockPos::new(x, 101, z), block::AIR);
+                sites.push(BlockPos::new(x, 100 + i32::from(raised), z));
+            }
+        }
+        let mut pos = POS;
+        if ledge {
+            pos[1] += 1.;
+        }
+        let pig = game.summon("minecraft:pig", pos, Compound::new()).unwrap();
+        match row[0] {
+            "silverfish" => {
+                let velocity: Vec<f64> = row[5..8]
+                    .iter()
+                    .map(|v| v.trim_matches(['(', ',', ')']).parse().unwrap())
+                    .collect();
+                game.add_effect(Living::Mob(pig), dose("minecraft:infested", 100, 0));
+                for _ in 0..200 {
+                    game.infested_hit(Living::Mob(pig));
+                    if game.entities.mob_slots().count() > 1 {
+                        break;
+                    }
+                }
+                let slot = game.entities.mob_slots().find(|&s| s != pig).unwrap();
+                let [x, y, z] = game.entities.mob(slot).vel;
+                assert_eq!(y, velocity[1]);
+                assert!((x.hypot(z) - velocity[0].hypot(velocity[2])).abs() < 1e-6);
+            }
+            "cram" => {
+                game.world.set_game_rule(cramming, RuleValue::Int(2));
+                if row[1] != "none" {
+                    pos[0] += row[2].parse::<f64>().unwrap();
+                    let kind = if row[1] == "slime" {
+                        "minecraft:slime"
+                    } else {
+                        "minecraft:magma_cube"
+                    };
+                    let neighbour = game.summon(kind, pos, Compound::new()).unwrap();
+                    crate::entity::mob::vanilla::cube::set_size(
+                        game.entities.mob_mut(neighbour),
+                        1,
+                    );
+                }
+                game.add_effect(Living::Mob(pig), dose("minecraft:oozing", 100, 0));
+                let before = game.entities.mob_slots().count();
+                game.release_effects(Living::Mob(pig));
+                assert_eq!(
+                    game.entities.mob_slots().count() - before,
+                    row[3].parse::<usize>().unwrap(),
+                    "{line}"
+                );
+            }
+            "shortmob" => {
+                game.add_effect(
+                    Living::Mob(pig),
+                    dose("minecraft:oozing", row[1].parse().unwrap(), 0),
+                );
+                game.damage_mob(pig, 50., "minecraft:generic", None, 0, false);
+                for _ in 0..20 {
+                    game.tick_entities();
+                }
+                game.sweep_entities();
+                assert_eq!(game.entities.mob_slots().count(), count(), "{line}");
+            }
+            "ledge" | "pit" => {
+                game.weave(crate::entity::mob::block_at(pos));
+                let webs = sites
+                    .iter()
+                    .filter(|&&p| game.world.block(p) == block::COBWEB)
+                    .count();
+                assert!((2..=3).contains(&webs), "{line}");
+                for xyz in &row[2..] {
+                    assert!(
+                        sites
+                            .iter()
+                            .any(|p| format!("{},{},{}", p.x, p.y, p.z) == *xyz)
+                    );
+                }
+            }
+            _ => panic!("{line}"),
+        }
+    }
+}
+
+#[test]
+fn saved_health_multiplier_applies_to_boost_and_reaches_client() {
+    use glowberry_nbt::Tag;
+    let (_dir, mut game, _rx) = fixture();
+    let bonus = Compound::new()
+        .with("id", "minecraft:leader_zombie_bonus")
+        .with("operation", "add_multiplied_base")
+        .with("amount", 0.5_f64);
+    let health = Compound::new()
+        .with("id", "minecraft:max_health")
+        .with("base", 20_f64)
+        .with("modifiers", vec![Tag::compound(bonus)]);
+    let slot = game
+        .summon(
+            "minecraft:zombie",
+            POS,
+            Compound::new().with("attributes", vec![Tag::compound(health)]),
+        )
+        .unwrap();
+    game.add_effect(Living::Mob(slot), dose("minecraft:health_boost", 100, 0));
+    let mob = game.entities.mob(slot);
+    assert_eq!(mob.max_health(), 36.);
+    let mut packets = Vec::new();
+    mob.effect_attributes(AttributeUpdate::Join, |packet| packets.push(packet));
+    let mut reader = Reader::new(&packets[0]);
+    assert_eq!(reader.varint().unwrap(), ids::UPDATE_ATTRIBUTES);
+    assert_eq!(reader.varint().unwrap(), mob.id);
+    assert_eq!(reader.varint().unwrap(), 1);
+    assert_eq!(
+        reader.varint().unwrap(),
+        i32::from(glowberry_data::attribute::MAX_HEALTH)
+    );
+    assert_eq!(reader.f64().unwrap(), 20.);
+    assert_eq!(reader.varint().unwrap(), 2);
+    for (name, amount, operation) in [
+        ("minecraft:effect.health_boost", 4., 0),
+        ("minecraft:leader_zombie_bonus", 0.5, 1),
+    ] {
+        assert_eq!(reader.string(128).unwrap(), name);
+        assert_eq!(reader.f64().unwrap(), amount);
+        assert_eq!(reader.varint().unwrap(), operation);
+    }
+}

@@ -339,7 +339,7 @@ impl Player {
             return false;
         }
         let mut travel = delta;
-        if terrain.block(block_at(self.position)) == blocks::COBWEB {
+        if physics::touches_block(terrain, bounds, blocks::COBWEB) {
             travel = self.effects.web_motion(delta);
         }
         let mut actual = physics::sweep(terrain, &bounds, travel);
@@ -379,7 +379,8 @@ impl Player {
         let wet = physics::in_water(&terrain, [x, y + 0.1, z]);
         let cushioned = (dy < 0. || self.vitals.fall_distance > 0.)
             && (terrain.climbing(feet)
-                || matches!(terrain.block(feet), blocks::COBWEB | blocks::POWDER_SNOW)
+                || terrain.block(feet) == blocks::POWDER_SNOW
+                || physics::touches_block(&terrain, self.hitbox(), blocks::COBWEB)
                 || (!self.on_ground && terrain.sliding(self.position)));
         (wet, cushioned)
     }

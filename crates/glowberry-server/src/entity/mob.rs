@@ -357,6 +357,7 @@ pub struct MobHooks {
     pub split: Option<Split>,
     /// Climbs whatever it walks into, as a spider does.
     pub climbs_walls: bool,
+    pub ignores_webs: bool,
     /// Only looks for a target in the dark, sometimes gives one up in bright
     /// light and turns on a player who hurts it, as spiders do.
     pub shy_in_light: bool,
@@ -451,6 +452,7 @@ impl MobHooks {
         spawn_scale: 1.0,
         split: None,
         climbs_walls: false,
+        ignores_webs: false,
         shy_in_light: false,
         leap: None,
         persistent: None,
@@ -982,8 +984,8 @@ impl Mob {
     }
 
     pub fn max_health(&self) -> f32 {
-        self.effects
-            .max_health(self.attribute("minecraft:max_health", f64::from(self.ty.max_health)))
+        self.attribute("minecraft:max_health", f64::from(self.ty.max_health))
+            .clamp(1., 1024.) as f32
     }
 
     pub fn speed(&self) -> f64 {
@@ -1416,7 +1418,8 @@ impl Mob {
             self.vel[1] *= 0.75;
             self.vel[2] *= f64::from(0.8_f32);
         }
-        let web = !self.ty.hooks.climbs_walls && terrain.block(block_at(self.pos)) == block::COBWEB;
+        let web = !self.ty.hooks.ignores_webs
+            && physics::touches_block(terrain, self.bbox(), block::COBWEB);
         if web {
             self.vel = self.effects.web_motion(self.vel);
             self.fall = 0.;
