@@ -924,3 +924,332 @@ fn cramming_counts_other_entities_and_zero_disables_it() {
         );
     }
 }
+
+#[test]
+fn registered_enchantment_effects_match_vanilla() {
+    use glowberry_data::enchantments::Sound as Cue;
+    use glowberry_protocol::item::Enchantment;
+    let Some(path) = std::env::var_os("GLOWBERRY_ENCHANTMENT_EFFECTS") else {
+        return;
+    };
+    let dump = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game, [mut rx, _other]) = arena();
+    let gear = |base: &str, names: &[&str], level: u8| {
+        let entries: Vec<_> = names
+            .iter()
+            .map(|name| Enchantment {
+                id: SyncedRegistry::get("minecraft:enchantment")
+                    .unwrap()
+                    .id_of(&format!("minecraft:{name}"))
+                    .unwrap() as i32,
+                level,
+            })
+            .collect();
+        enchantments::with_list(&item(base), false, &entries)
+    };
+    game.players[1].position[2] = 14.;
+    let mut counts = [0; 9];
+    for line in dump.lines() {
+        let fields: Vec<_> = line.split('\t').collect();
+        let number = |i: usize| fields[i].parse::<f32>().unwrap();
+        let level = || fields[1].parse::<u8>().unwrap();
+        match fields[0] {
+            "gear" => {
+                counts[0] += 1;
+                let rod = gear("fishing_rod", &["lure", "luck_of_the_sea"], level());
+                let bow = gear("crossbow", &["quick_charge", "piercing"], level());
+                let spin = gear("trident", &["riptide"], level());
+                let loyalty = gear("trident", &["loyalty"], level());
+                for (stack, kind, i) in [
+                    (&rod, ValueKind::FishingTimeReduction, 2),
+                    (&rod, ValueKind::FishingLuckBonus, 3),
+                    (&loyalty, ValueKind::Loyalty, 4),
+                    (&spin, ValueKind::SpinStrength, 5),
+                    (&bow, ValueKind::Piercing, 10),
+                ] {
+                    assert_eq!(
+                        enchantments::projectile_value(stack, kind, 0.),
+                        number(i),
+                        "{line}"
+                    );
+                }
+                for (stack, kind, i) in [
+                    (&spin, Cue::Spin, 6),
+                    (&bow, Cue::ChargeStart, 7),
+                    (&bow, Cue::ChargeEnd, 9),
+                ] {
+                    assert_eq!(enchantments::sound(stack, kind, ""), Some(fields[i]));
+                }
+                assert_eq!(
+                    enchantments::sound(&bow, Cue::ChargeMiddle, "default").is_some(),
+                    fields[8] == "true"
+                );
+            }
+            "melee" => {
+                counts[1] += 1;
+                let sword = gear("iron_sword", &["sweeping_edge"], level());
+                let slot = if fields[2] == "mainhand" {
+                    MAIN
+                } else {
+                    enchantments::OFF
+                };
+                assert_eq!(
+                    enchantments::attribute_value(
+                        &sword,
+                        slot,
+                        "minecraft:sweeping_damage_ratio",
+                        0.
+                    ) as f32,
+                    number(3)
+                );
+                for (name, kind, base, i) in [
+                    ("breach", ValueKind::ArmourEffectiveness, 0.8, 4),
+                    ("density", ValueKind::SmashDamage, 0., 5),
+                ] {
+                    assert!(
+                        (enchantments::modify(
+                            &gear("mace", &[name], level()),
+                            MAIN,
+                            kind,
+                            base,
+                            Context::melee("minecraft:pig"),
+                            None
+                        ) - number(i))
+                        .abs()
+                            < 1e-6,
+                        "{line}"
+                    );
+                }
+            }
+            "lunge" => {
+                counts[2] += 1;
+                let spear = gear("iron_spear", &["lunge"], level());
+                let player = &mut game.players[0];
+                player.pitch = 30.;
+                player.vitals.food = number(2) as i32;
+                player.vitals.exhaustion = 0.;
+                player.inventory.set_slot(36, spear);
+                player.update_attack_item(0);
+                player.last_attack = None;
+                while rx.try_recv().is_ok() {}
+                game.jab(0);
+                let player = &game.players[0];
+                assert_eq!(
+                    damage(player.inventory.main_hand()),
+                    number(3) as i32,
+                    "{line}"
+                );
+                assert_eq!(player.vitals.exhaustion, number(4));
+                let expected = encode(&play::AddEntityMotion {
+                    entity_id: player.entity_id,
+                    impulse: [0., 0., fields[5].parse().unwrap()],
+                });
+                let mut sent = false;
+                while let Ok(body) = rx.try_recv() {
+                    if Reader::new(&body).varint().unwrap() == ids::ADD_ENTITY_MOTION {
+                        assert_eq!(body, expected, "{line}");
+                        sent = true;
+                    }
+                }
+                assert_eq!(sent, number(5) != 0.);
+            }
+            "step" => {
+                counts[3] += 1;
+                game.players[0]
+                    .inventory
+                    .set_slot(8, gear("iron_boots", &["soul_speed"], 3));
+                game.players[0].on_ground = fields[1] != "minecraft:air";
+                game.world.set_block(
+                    glowberry_protocol::packets::block::BlockPos::new(8, 99, 4),
+                    glowberry_data::BlockId::from_name(fields[1])
+                        .unwrap()
+                        .default_state(),
+                );
+                game.tick_boots(0, true);
+                let p = &game.players[0];
+                for (name, base, i) in [
+                    ("minecraft:movement_speed", p.walk_speed, 2),
+                    ("minecraft:movement_efficiency", 0., 3),
+                ] {
+                    let value = base
+                        + p.location_modifiers(name)
+                            .map(|m| m.amount as f32)
+                            .sum::<f32>();
+                    assert!((value - number(i)).abs() < 1e-6, "{line}");
+                }
+            }
+            "items" => {
+                counts[4] += 1;
+                let boots = gear("iron_boots", &["binding_curse", "vanishing_curse"], 1);
+                for (i, action) in [(1, Action::Binding), (2, Action::Vanishing)] {
+                    assert_eq!(
+                        enchantments::enabled(&boots, enchantments::FEET, action),
+                        fields[i] == "true"
+                    );
+                }
+                for (i, ammo) in [(3, "arrow"), (4, "spectral_arrow")] {
+                    let context = Context {
+                        item: Some(item(ammo).item()),
+                        ..Default::default()
+                    };
+                    assert_eq!(
+                        enchantments::modify(
+                            &gear("bow", &["infinity"], 1),
+                            MAIN,
+                            ValueKind::AmmoUse,
+                            1.,
+                            context,
+                            None
+                        ),
+                        number(i)
+                    );
+                }
+                for (i, name, kind) in [
+                    (5, "silk_touch", ValueKind::BlockExperience),
+                    (6, "mending", ValueKind::RepairWithXp),
+                ] {
+                    assert_eq!(
+                        enchantments::modify(
+                            &gear("iron_pickaxe", &[name], 1),
+                            MAIN,
+                            kind,
+                            9.,
+                            Context::default(),
+                            None
+                        ),
+                        number(i)
+                    );
+                }
+            }
+            "attribute" => {
+                counts[5] += 1;
+                let mask = match fields[2] {
+                    "mainhand" => MAIN,
+                    "head" => enchantments::HEAD,
+                    "chest" => 16,
+                    "legs" => 8,
+                    "feet" => enchantments::FEET,
+                    _ => panic!("unexpected slot {line}"),
+                };
+                let stack = gear(
+                    "iron_boots",
+                    &[fields[1].trim_start_matches("minecraft:")],
+                    2,
+                );
+                let values = enchantments::attributes(&stack, mask, fields[3]);
+                assert_eq!(
+                    values.as_slice(),
+                    &[(
+                        fields[4],
+                        fields[6].parse().unwrap(),
+                        fields[5].parse().unwrap()
+                    )],
+                    "{line}"
+                );
+            }
+            "wear" => {
+                counts[6] += 1;
+                let tool = gear(
+                    fields[1].trim_start_matches("minecraft:"),
+                    &["unbreaking"],
+                    3,
+                );
+                let worn = enchantments::durability(&tool, 60000, &mut game.rng);
+                // Independent binomial draws, with a bound over eight standard deviations.
+                assert!((worn - number(2) as i32).abs() < 1500, "{line}");
+            }
+            "hit" => {
+                counts[7] += 1;
+                let sword = gear("iron_sword", &["fire_aspect"], 2);
+                let context = Context::melee("minecraft:pig");
+                assert_eq!(enchantments::burn_seconds(&sword, context) * 20., number(1));
+                assert_eq!(
+                    enchantments::projectile_fire_ticks(&gear("bow", &["flame"], 1)) as f32,
+                    number(2)
+                );
+                let bane = gear("iron_sword", &["bane_of_arthropods"], 2);
+                let inflicted = enchantments::inflicted(
+                    &bane,
+                    Context::melee("minecraft:spider"),
+                    &mut game.rng,
+                );
+                assert_eq!(inflicted[0].amplifier, number(3) as u8);
+                assert!(enchantments::inflicted(&bane, context, &mut game.rng).is_empty());
+                for (name, rank, kind, i) in [
+                    ("looting", 3, ValueKind::EquipmentDrops, 4),
+                    ("knockback", 2, ValueKind::Knockback, 5),
+                ] {
+                    assert_eq!(
+                        enchantments::modify(
+                            &gear("iron_sword", &[name], rank),
+                            MAIN,
+                            kind,
+                            0.,
+                            context,
+                            None
+                        ),
+                        number(i)
+                    );
+                }
+            }
+            "thorns" => {
+                counts[8] += 1;
+                let chest = gear("iron_chestplate", &["thorns"], 10);
+                assert_eq!(
+                    enchantments::retaliation(&chest, 16, &mut game.rng)[0].1,
+                    number(1) as u16
+                );
+            }
+            _ => panic!("unknown enchantment recording {line}"),
+        }
+    }
+    assert_eq!(counts, [3, 6, 6, 5, 1, 13, 2, 1, 1]);
+}
+
+#[test]
+fn soul_speed_follows_the_wearer_and_stops_on_unequip() {
+    use crate::game::bows::tests::enchanted;
+    use glowberry_data::block;
+    use glowberry_protocol::packets::block::BlockPos;
+
+    let (_dir, mut game, [mut rx, _]) = arena();
+    let boots = enchanted("iron_boots", "soul_speed", 3);
+    game.world
+        .set_block(BlockPos::new(8, 99, 4), block::SOUL_SOIL);
+    let pos = game.players[0].position;
+    let pig = game.summon("minecraft:pig", pos, Compound::new()).unwrap();
+    let mob = game.entities.mob_mut(pig);
+    mob.on_ground = true;
+    let speed = mob.speed();
+    mob.equip_loot("feet", &boots);
+    game.mob_boots(pig, pos);
+    assert!((game.entities.mob(pig).speed() - speed - 0.0615).abs() < 1e-6);
+    game.entities.mob_mut(pig).vehicle = 1;
+    game.mob_boots(pig, pos);
+    assert_eq!(game.entities.mob(pig).speed(), speed);
+
+    game.players[0].inventory.set_slot(8, boots);
+    let soul = StaticRegistry::get("minecraft:particle_type")
+        .unwrap()
+        .id_of("minecraft:soul")
+        .unwrap() as i32;
+    while rx.try_recv().is_ok() {}
+    for (tick, dx, expected) in [(4, 0.2, false), (5, 0.2, true), (10, 0., false)] {
+        game.ticks = tick;
+        game.players[0].known_movement = [dx, 0., 0.];
+        game.tick_boots(0, false);
+        let mut emitted = false;
+        while let Ok(packet) = rx.try_recv() {
+            let mut reader = Reader::new(&packet);
+            if reader.varint().unwrap() == ids::LEVEL_PARTICLES && reader.varint().unwrap() == soul
+            {
+                emitted = true;
+            }
+        }
+        assert_eq!(emitted, expected);
+    }
+    game.players[0].on_ground = false;
+    game.players[0].inventory.set_slot(8, ItemStack::EMPTY);
+    game.tick_boots(0, false);
+    assert_eq!(game.players[0].location_level, 0);
+}

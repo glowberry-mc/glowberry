@@ -1149,6 +1149,7 @@ impl Game {
         }
         let player = &self.players[index];
         if player.on_ground
+            && player.controls.vehicle == 0
             && crate::entity::mob::block_at(from) != crate::entity::mob::block_at(to)
         {
             let boots = player.inventory.slot(8).clone();

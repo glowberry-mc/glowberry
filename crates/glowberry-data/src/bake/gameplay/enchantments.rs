@@ -7,8 +7,8 @@ use super::{Decoded, File, OrderedTags, Tag};
 use crate::{
     SyncedRegistry, TagKey,
     enchantments::{
-        Action, Amount, Condition, Effect, Enchantment, MobEquipment, Operation, Set, Target,
-        ValueKind,
+        Action, Amount, Condition, Effect, Enchantment, Flag, MobEquipment, Operation, Set, Sound,
+        Target, ValueKind,
     },
 };
 
@@ -93,7 +93,12 @@ struct Predicate {
 
 impl Predicate {
     const ALWAYS: u8 = 0;
-    const NEVER: u8 = 1;
+    const ANY: u8 = 1;
+    const FLAG: u8 = 9;
+    const SURFACE: u8 = 10;
+    const SPEED: u8 = 11;
+    const PERIOD: u8 = 12;
+    const FOOD: u8 = 13;
     const ENTITY: u8 = 2;
     const DIRECT: u8 = 3;
     const DAMAGE_TAGS: u8 = 4;
@@ -107,6 +112,7 @@ impl Predicate {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct EffectRecord {
     predicate: Predicate,
+    sounds: Span<Str>,
     amounts: Span<AmountRecord>,
     name: Str,
     id: Str,
@@ -128,6 +134,13 @@ impl EffectRecord {
     const BINDING: u8 = 8;
     const VANISHING: u8 = 9;
     const WIND_BURST: u8 = 10;
+    const SOUNDS: u8 = 11;
+    const LOCATION_ATTRIBUTE: u8 = 12;
+    const WEAR: u8 = 13;
+    const PARTICLE: u8 = 14;
+    const SOUND: u8 = 15;
+    const LIGHTNING: u8 = 16;
+    const LUNGE: u8 = 17;
 }
 
 pub(crate) struct Definitions {
@@ -245,7 +258,13 @@ impl Decoder<'_> {
     fn predicate(&mut self, raw: &Predicate) -> Condition {
         match raw.kind {
             Predicate::ALWAYS => Condition::Always,
-            Predicate::NEVER => Condition::Never,
+            Predicate::FLAG => {
+                Condition::Flag(FLAGS[usize::from(raw.arg)].1, raw.amount.values[0] != 0.)
+            }
+            Predicate::SURFACE => Condition::Surface(self.set(raw.set)),
+            Predicate::SPEED => Condition::MinSpeed(raw.amount.values[0]),
+            Predicate::PERIOD => Condition::Period(raw.amount.values[0] as u32),
+            Predicate::FOOD => Condition::Food(raw.amount.values[0] as i32),
             Predicate::ENTITY => {
                 Condition::Entity(TARGETS[usize::from(raw.arg)].1, self.set(raw.set))
             }
@@ -256,7 +275,7 @@ impl Decoder<'_> {
                 |tag| (tag.tag.key(), tag.expected != 0),
             )),
             Predicate::TOOL => Condition::Tool(self.set(raw.set)),
-            Predicate::ALL | Predicate::NOT => {
+            Predicate::ALL | Predicate::ANY | Predicate::NOT => {
                 let key = raw.terms.raw();
                 let terms = if let Some(&terms) = self.terms.get(&key) {
                     terms
@@ -273,6 +292,8 @@ impl Decoder<'_> {
                 };
                 if raw.kind == Predicate::ALL {
                     Condition::All(terms)
+                } else if raw.kind == Predicate::ANY {
+                    Condition::Any(terms)
                 } else {
                     Condition::Not(&terms[0])
                 }
@@ -284,13 +305,47 @@ impl Decoder<'_> {
 
     fn effect(&mut self, raw: &EffectRecord) -> Effect {
         let amounts = self.amounts(raw.amounts);
+        let sounds = self
+            .names
+            .get(raw.sounds, self.data.slice(raw.sounds), |name| {
+                self.values.str(*name)
+            });
         let action = match raw.kind {
+            EffectRecord::SOUNDS => Action::Sounds(SOUNDS[usize::from(raw.arg)].1, sounds),
+            EffectRecord::WEAR => Action::LocationWear(amounts[0]),
+            EffectRecord::LOCATION_ATTRIBUTE => Action::LocationAttribute(
+                self.values.str(raw.name),
+                self.values.str(raw.id),
+                raw.op,
+                amounts[0],
+            ),
+            EffectRecord::PARTICLE => Action::TickParticle(
+                self.values.str(raw.name),
+                amounts.try_into().expect("four particle parameters"),
+            ),
+            EffectRecord::SOUND => Action::TickSound(
+                self.values.str(raw.name),
+                amounts[0].value(1),
+                amounts[1].value(1),
+                amounts[2].value(1),
+            ),
+            EffectRecord::LIGHTNING => Action::Lightning {
+                block: raw.arg != 0,
+                sound: self.values.str(raw.name),
+                volume: amounts[0].value(1),
+                pitch: amounts[1].value(1),
+            },
+            EffectRecord::LUNGE => Action::Lunge {
+                amounts: amounts.try_into().expect("five jab parameters"),
+                sounds,
+            },
             EffectRecord::VALUE => Action::Value(
                 VALUE_KINDS[usize::from(raw.arg)].1,
                 OPERATIONS[usize::from(raw.op)].1,
                 amounts[0],
             ),
             EffectRecord::ATTRIBUTE => Action::Attribute(
+                raw.arg,
                 self.values.str(raw.name),
                 self.values.str(raw.id),
                 raw.op,
@@ -323,6 +378,24 @@ impl Decoder<'_> {
     }
 }
 
+const FLAGS: [(&str, Flag); 10] = [
+    ("active", Flag::Active),
+    ("is_on_ground", Flag::Ground),
+    ("is_flying", Flag::Flying),
+    ("is_fall_flying", Flag::Gliding),
+    ("is_in_water", Flag::Wet),
+    ("vehicle", Flag::Riding),
+    ("player", Flag::Player),
+    ("creative", Flag::Creative),
+    ("thundering", Flag::Storm),
+    ("can_see_sky", Flag::Sky),
+];
+const SOUNDS: [(&str, Sound); 4] = [
+    ("spin", Sound::Spin),
+    ("start", Sound::ChargeStart),
+    ("mid", Sound::ChargeMiddle),
+    ("end", Sound::ChargeEnd),
+];
 const TARGETS: [(&str, Target); 3] = [
     ("this", Target::Victim),
     ("attacker", Target::Attacker),
@@ -462,9 +535,37 @@ impl Baker<'_> {
         };
         let exclusive = self.set(&json["exclusive_set"], ENCHANTMENT)?;
         let mut effects = Vec::new();
-        if let Some(components) = json["effects"].as_object() {
+        if let Some(value) = json.get("effects") {
+            let components = value
+                .as_object()
+                .ok_or_else(|| file.invalid("expected an effects object"))?;
             for (component, value) in components {
-                self.effects(&mut effects, component, value)?;
+                let before = effects.len();
+                if component == "minecraft:attributes" {
+                    // Vanilla keys equipment modifiers by slot. Bake the full ids once.
+                    for entry in file.array(value, component)? {
+                        let mut effect = self.effect(component, entry)?;
+                        let id = file.text(&entry["id"], "attribute modifier id")?;
+                        for (i, slot) in [
+                            "mainhand", "offhand", "feet", "legs", "chest", "head", "body",
+                            "saddle",
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            if slots & (1 << i) != 0 {
+                                effect.arg = 1 << i;
+                                effect.id = self.values.str_shared(&format!("{id}/{slot}"));
+                                effects.push(effect);
+                            }
+                        }
+                    }
+                } else {
+                    self.effects(&mut effects, component, value)?;
+                }
+                if effects.len() == before {
+                    return Err(file.invalid(format!("empty effect {component}")));
+                }
             }
         }
         Ok(Definition {
@@ -552,31 +653,136 @@ impl Baker<'_> {
         Ok(raw)
     }
 
+    fn flag(&self, name: &str, value: &Value) -> Result<Predicate, Error> {
+        let mut raw = Predicate::zeroed();
+        raw.kind = Predicate::FLAG;
+        raw.arg = FLAGS
+            .iter()
+            .position(|(key, _)| *key == name)
+            .ok_or_else(|| self.file.invalid(format!("unknown flag {name}")))?
+            as u8;
+        raw.amount.values[0] = u8::from(
+            value
+                .as_bool()
+                .ok_or_else(|| self.file.invalid(format!("expected boolean {name}")))?,
+        ) as f32;
+        Ok(raw)
+    }
+
+    fn location(&mut self, json: &Value) -> Result<Predicate, Error> {
+        let mut terms = Vec::new();
+        for (key, value) in json
+            .as_object()
+            .ok_or_else(|| self.file.invalid("missing location"))?
+        {
+            match key.as_str() {
+                "can_see_sky" => terms.push(self.flag(key, value)?),
+                "block" => {
+                    let mut raw = Predicate::zeroed();
+                    raw.kind = Predicate::SURFACE;
+                    raw.set = self.set(&value["blocks"], "minecraft:block")?;
+                    terms.push(raw);
+                }
+                _ => return Err(self.file.invalid(format!("unsupported location {key}"))),
+            }
+        }
+        Ok(Predicate {
+            kind: Predicate::ALL,
+            terms: self.out.slice_shared(&terms),
+            ..Predicate::zeroed()
+        })
+    }
+
     fn predicate(&mut self, json: &Value) -> Result<Predicate, Error> {
         let file = self.file;
         let mut raw = Predicate::zeroed();
         raw.kind = match json["type"].as_str() {
-            None => Predicate::ALWAYS,
+            None if json.is_null() => Predicate::ALWAYS,
+            None => return Err(file.invalid("missing enchantment condition type")),
+            Some("minecraft:enchantment_active_check") => {
+                return self.flag("active", &json["active"]);
+            }
+            Some("minecraft:weather_check")
+                if json.as_object().is_some_and(|obj| obj.len() == 2) =>
+            {
+                return self.flag("thundering", &json["thundering"]);
+            }
+            Some("minecraft:location_check") => return self.location(&json["predicate"]),
             Some("minecraft:entity_properties") => {
                 let target = TARGETS
                     .iter()
-                    .position(|(name, _)| json["entity"].as_str() == Some(*name));
-                let entity = &json["predicate"]["minecraft:entity_type"];
-                if let Some(target) = target
-                    && !entity.is_null()
-                    && json["predicate"]
-                        .as_object()
-                        .is_some_and(|keys| keys.len() == 1)
+                    .position(|(name, _)| json["entity"].as_str() == Some(*name))
+                    .ok_or_else(|| file.invalid("unsupported entity target"))?;
+                let mut terms = Vec::new();
+                for (key, value) in json["predicate"]
+                    .as_object()
+                    .ok_or_else(|| file.invalid("missing entity predicate"))?
                 {
-                    raw.arg = target as u8;
-                    raw.set = self.set(entity, "minecraft:entity_type")?;
-                    Predicate::ENTITY
-                } else {
-                    Predicate::NEVER
+                    let mut term = Predicate::zeroed();
+                    match key.as_str() {
+                        "minecraft:entity_type" => {
+                            term.arg = target as u8;
+                            term.kind = Predicate::ENTITY;
+                            term.set = self.set(value, "minecraft:entity_type")?;
+                        }
+                        _ if target != 0 => {
+                            return Err(file.invalid(format!("unsupported {key} target")));
+                        }
+                        "minecraft:flags" => {
+                            for (flag, expected) in value
+                                .as_object()
+                                .ok_or_else(|| file.invalid("expected flags"))?
+                            {
+                                terms.push(self.flag(flag, expected)?);
+                            }
+                            continue;
+                        }
+                        "minecraft:vehicle" if value == &serde_json::json!({}) => {
+                            term = self.flag("vehicle", &Value::Bool(true))?
+                        }
+                        "minecraft:location" | "minecraft:movement_affected_by" => {
+                            term = self.location(value)?
+                        }
+                        "minecraft:movement" => {
+                            term.kind = Predicate::SPEED;
+                            term.amount.values[0] =
+                                file.float(&value["horizontal_speed"]["min"], "minimum speed")?;
+                        }
+                        "minecraft:periodic_tick" => {
+                            term.kind = Predicate::PERIOD;
+                            let period: u32 = file.integer(value, "period")?;
+                            if period == 0 {
+                                return Err(file.invalid("zero period"));
+                            }
+                            term.amount.values[0] = period as f32;
+                        }
+                        "minecraft:type_specific/player" => {
+                            terms.push(self.flag("player", &Value::Bool(true))?);
+                            if value == &serde_json::json!({}) {
+                                continue;
+                            }
+                            if value == &serde_json::json!({"gamemode":["creative"]}) {
+                                term = self.flag("creative", &Value::Bool(true))?;
+                            } else {
+                                term.kind = Predicate::FOOD;
+                                term.amount.values[0] =
+                                    file.float(&value["food"]["level"]["min"], "minimum food")?;
+                            }
+                        }
+                        _ => {
+                            return Err(file.invalid(format!("unsupported entity predicate {key}")));
+                        }
+                    }
+                    terms.push(term);
                 }
+                raw.terms = self.out.slice_shared(&terms);
+                Predicate::ALL
             }
             Some("minecraft:damage_source_properties") => {
                 let predicate = &json["predicate"];
+                if !predicate.as_object().is_some_and(|obj| obj.len() == 1) {
+                    return Err(file.invalid("unsupported compound damage predicate"));
+                }
                 if let Some(tags) = predicate["tags"].as_array() {
                     let tags = tags
                         .iter()
@@ -597,21 +803,32 @@ impl Baker<'_> {
                     raw.arg = u8::from(direct);
                     Predicate::DIRECT
                 } else {
-                    Predicate::NEVER
+                    return Err(file.invalid("unsupported damage predicate"));
                 }
             }
             Some("minecraft:match_tool") => {
+                if !json["predicate"]
+                    .as_object()
+                    .is_some_and(|obj| obj.len() == 1)
+                    || json["predicate"]["items"].is_null()
+                {
+                    return Err(file.invalid("unsupported tool predicate"));
+                }
                 raw.set = self.set(&json["predicate"]["items"], ITEM)?;
                 Predicate::TOOL
             }
-            Some("minecraft:all_of") => {
+            Some("minecraft:all_of" | "minecraft:any_of") => {
                 let terms = file
                     .array(&json["terms"], "terms")?
                     .iter()
                     .map(|term| self.predicate(term))
                     .collect::<Result<Vec<_>, _>>()?;
                 raw.terms = self.out.slice_shared(&terms);
-                Predicate::ALL
+                if json["type"] == "minecraft:any_of" {
+                    Predicate::ANY
+                } else {
+                    Predicate::ALL
+                }
             }
             Some("minecraft:inverted") => {
                 let term = self.predicate(&json["term"])?;
@@ -620,10 +837,14 @@ impl Baker<'_> {
             }
             Some("minecraft:random_chance") => {
                 let chance = &json["chance"];
-                raw.amount = self.amount(chance.get("amount").unwrap_or(chance))?;
+                raw.amount = if chance["type"] == "minecraft:enchantment_level" {
+                    self.amount(&chance["amount"])?
+                } else {
+                    self.amount(chance)?
+                };
                 Predicate::CHANCE
             }
-            Some(_) => Predicate::NEVER,
+            Some(other) => return Err(file.invalid(format!("unsupported condition {other}"))),
         };
         Ok(raw)
     }
@@ -635,37 +856,90 @@ impl Baker<'_> {
         value: &Value,
     ) -> Result<(), Error> {
         let mut raw = EffectRecord::zeroed();
-        raw.kind = match component {
+        match component {
             "minecraft:crossbow_charge_time" | "minecraft:trident_spin_attack_strength" => {
-                if let Some(effect) = self.effect(component, value)? {
-                    out.push(effect);
-                }
-                return Ok(());
+                out.push(self.effect(component, value)?)
             }
-            "minecraft:prevent_armor_change" => EffectRecord::BINDING,
-            "minecraft:prevent_equipment_drop" => EffectRecord::VANISHING,
+            "minecraft:prevent_armor_change" | "minecraft:prevent_equipment_drop" => {
+                raw.kind = if component == "minecraft:prevent_armor_change" {
+                    EffectRecord::BINDING
+                } else {
+                    EffectRecord::VANISHING
+                };
+                out.push(raw);
+            }
+            "minecraft:trident_sound" | "minecraft:crossbow_charging_sounds" => {
+                let rows = self.file.array(value, "sound levels")?;
+                for (index, &(key, _)) in SOUNDS.iter().enumerate() {
+                    if (index == 0) != (component == "minecraft:trident_sound") {
+                        continue;
+                    }
+                    let names = rows
+                        .iter()
+                        .map(|row| if index == 0 { row } else { &row[key] });
+                    raw.kind = EffectRecord::SOUNDS;
+                    raw.arg = index as u8;
+                    raw.sounds = self.sounds(names)?;
+                    out.push(raw);
+                }
+            }
             _ => {
-                for entry in value.as_array().into_iter().flatten() {
-                    if let Some(effect) = self.effect(component, entry)? {
-                        out.push(effect);
+                let entries = self.file.array(value, component)?;
+                for entry in entries {
+                    if component == "minecraft:location_changed"
+                        && entry["effect"]["type"] == "minecraft:all_of"
+                    {
+                        let predicate = self.predicate(&entry["requirements"])?;
+                        for attribute in self
+                            .file
+                            .array(&entry["effect"]["effects"], "location effects")?
+                        {
+                            if attribute["type"] != "minecraft:attribute" {
+                                return Err(self.file.invalid("unsupported location action"));
+                            }
+                            let mut effect = self.effect("minecraft:attributes", attribute)?;
+                            effect.kind = EffectRecord::LOCATION_ATTRIBUTE;
+                            effect.predicate = predicate;
+                            out.push(effect);
+                        }
+                    } else {
+                        out.push(self.effect(component, entry)?);
                     }
                 }
-                return Ok(());
             }
-        };
-        out.push(raw);
+        }
         Ok(())
     }
 
-    fn effect(&mut self, component: &str, entry: &Value) -> Result<Option<EffectRecord>, Error> {
+    fn sounds<'a>(&mut self, names: impl Iterator<Item = &'a Value>) -> Result<Span<Str>, Error> {
+        let mut ids = Vec::new();
+        for name in names {
+            let sound = if name.is_null() {
+                ""
+            } else {
+                self.file.text(name, "sound")?
+            };
+            ids.push(self.values.str_shared(sound));
+        }
+        if ids.is_empty() {
+            return Err(self.file.invalid("missing sound levels"));
+        }
+        Ok(self.out.slice_shared(&ids))
+    }
+
+    fn effect(&mut self, component: &str, entry: &Value) -> Result<EffectRecord, Error> {
         let effect = entry.get("effect").unwrap_or(entry);
         let kind = effect["type"].as_str().unwrap_or_default();
+        let unsupported = || {
+            self.file
+                .invalid(format!("unsupported enchantment action {component} {kind}"))
+        };
         let value_kind = VALUE_KINDS.iter().position(|(name, _)| *name == component);
         let mut raw = EffectRecord::zeroed();
         let amounts;
         if let Some(value_kind) = value_kind {
             let Some(op) = OPERATIONS.iter().position(|(name, _, _)| *name == kind) else {
-                return Ok(None);
+                return Err(unsupported());
             };
             raw.arg = value_kind as u8;
             raw.op = op as u8;
@@ -675,6 +949,89 @@ impl Baker<'_> {
             let hits_victim = entry["enchanted"] == "attacker" && entry["affected"] == "victim";
             let hits_attacker = entry["enchanted"] == "victim" && entry["affected"] == "attacker";
             (raw.kind, amounts) = match (component, kind) {
+                ("minecraft:location_changed", "minecraft:change_item_damage") => {
+                    (EffectRecord::WEAR, vec![&effect["amount"]])
+                }
+                ("minecraft:tick", "minecraft:spawn_particles")
+                    if effect["horizontal_position"]["type"] == "in_bounding_box"
+                        && effect["vertical_position"]["type"] == "entity_position" =>
+                {
+                    raw.name = self
+                        .values
+                        .str_shared(file.text(&effect["particle"]["type"], "particle")?);
+                    (
+                        EffectRecord::PARTICLE,
+                        vec![
+                            &effect["vertical_position"]["offset"],
+                            &effect["horizontal_velocity"]["movement_scale"],
+                            &effect["vertical_velocity"]["base"],
+                            &effect["speed"],
+                        ],
+                    )
+                }
+                ("minecraft:tick", "minecraft:play_sound")
+                    if effect["pitch"]["type"] == "minecraft:uniform" =>
+                {
+                    raw.name = self
+                        .values
+                        .str_shared(file.text(&effect["sound"], "sound")?);
+                    (
+                        EffectRecord::SOUND,
+                        vec![
+                            &effect["volume"],
+                            &effect["pitch"]["min_inclusive"],
+                            &effect["pitch"]["max_exclusive"],
+                        ],
+                    )
+                }
+                ("minecraft:hit_block" | "minecraft:post_attack", "minecraft:all_of")
+                    if hits_victim || component == "minecraft:hit_block" =>
+                {
+                    let [summon, sound] = file.array(&effect["effects"], "lightning actions")?
+                    else {
+                        return Err(unsupported());
+                    };
+                    if summon["type"] != "minecraft:summon_entity"
+                        || summon["entity"] != "minecraft:lightning_bolt"
+                        || sound["type"] != "minecraft:play_sound"
+                    {
+                        return Err(unsupported());
+                    }
+                    raw.arg = u8::from(component == "minecraft:hit_block");
+                    raw.name = self.values.str_shared(file.text(&sound["sound"], "sound")?);
+                    (
+                        EffectRecord::LIGHTNING,
+                        vec![&sound["volume"], &sound["pitch"]],
+                    )
+                }
+                ("minecraft:post_piercing_attack", "minecraft:all_of") => {
+                    let [wear, food, push, sound] =
+                        file.array(&effect["effects"], "piercing actions")?
+                    else {
+                        return Err(unsupported());
+                    };
+                    if wear["type"] != "minecraft:change_item_damage"
+                        || food["type"] != "minecraft:apply_exhaustion"
+                        || push["type"] != "minecraft:apply_impulse"
+                        || push["coordinate_scale"] != serde_json::json!([1.0, 0.0, 1.0])
+                        || push["direction"] != serde_json::json!([0.0, 0.0, 1.0])
+                        || sound["type"] != "minecraft:play_sound"
+                    {
+                        return Err(unsupported());
+                    }
+                    raw.sounds =
+                        self.sounds(file.array(&sound["sound"], "lunge sounds")?.iter())?;
+                    (
+                        EffectRecord::LUNGE,
+                        vec![
+                            &wear["amount"],
+                            &food["amount"],
+                            &push["magnitude"],
+                            &sound["volume"],
+                            &sound["pitch"],
+                        ],
+                    )
+                }
                 ("minecraft:attributes", _) => {
                     raw.name = self
                         .values
@@ -707,10 +1064,13 @@ impl Baker<'_> {
                     let min = &predicate["minecraft:movement"]["fall_distance"]["min"];
                     if requirement["type"] != "minecraft:entity_properties"
                         || requirement["entity"] != "direct_attacker"
-                        || predicate["minecraft:flags"]["is_flying"] != false
+                        || !predicate.as_object().is_some_and(|obj| obj.len() == 2)
+                        || predicate["minecraft:flags"] != serde_json::json!({"is_flying":false})
+                        || predicate["minecraft:movement"]
+                            != serde_json::json!({"fall_distance":{"min": min}})
                         || !min.is_number()
                     {
-                        return Ok(None);
+                        return Err(unsupported());
                     }
                     (
                         EffectRecord::WIND_BURST,
@@ -725,7 +1085,7 @@ impl Baker<'_> {
                 }
                 ("minecraft:post_attack", "minecraft:apply_mob_effect") if hits_victim => {
                     let Some(name) = effect["to_apply"].as_str() else {
-                        return Ok(None);
+                        return Err(unsupported());
                     };
                     raw.name = self.values.str_shared(name);
                     (
@@ -746,10 +1106,10 @@ impl Baker<'_> {
                         .iter()
                         .find(|e| e["type"] == "minecraft:change_item_damage");
                     let (Some(damage), Some(wear)) = (damage, wear) else {
-                        return Ok(None);
+                        return Err(unsupported());
                     };
-                    if damage["damage_type"] != "minecraft:thorns" {
-                        return Ok(None);
+                    if effects.len() != 2 || damage["damage_type"] != "minecraft:thorns" {
+                        return Err(unsupported());
                     }
                     (
                         EffectRecord::RETALIATE,
@@ -760,13 +1120,15 @@ impl Baker<'_> {
                         ],
                     )
                 }
-                ("minecraft:damage_immunity", _) => (EffectRecord::DAMAGE_IMMUNITY, Vec::new()),
+                ("minecraft:damage_immunity", _) if effect == &serde_json::json!({}) => {
+                    (EffectRecord::DAMAGE_IMMUNITY, Vec::new())
+                }
                 ("minecraft:location_changed", "minecraft:replace_disk")
                     if effect["block_state"]["id"] == "minecraft:frosted_ice" =>
                 {
                     (EffectRecord::FROST, vec![&effect["radius"]])
                 }
-                _ => return Ok(None),
+                _ => return Err(unsupported()),
             };
         }
         let amounts = amounts
@@ -774,9 +1136,38 @@ impl Baker<'_> {
             .map(|amount| self.amount(amount))
             .collect::<Result<Vec<_>, _>>()?;
         raw.amounts = self.out.slice_shared(&amounts);
-        if !matches!(raw.kind, EffectRecord::FROST | EffectRecord::WIND_BURST) {
+        if raw.kind != EffectRecord::WIND_BURST {
             raw.predicate = self.predicate(&entry["requirements"])?;
         }
-        Ok(Some(raw))
+        Ok(raw)
+    }
+}
+
+#[test]
+fn unsupported_conditions_and_nested_actions_identify_the_resource() {
+    let file = File::resource("enchantment", "test:invalid");
+    let mut baker = Baker {
+        out: &mut Writer::new(),
+        values: &mut Writer::new(),
+        file: &file,
+    };
+    for (component, entries) in [
+        (
+            "minecraft:damage",
+            serde_json::json!([{"effect":{"type":"minecraft:add","value":1},"requirements":{"type":"minecraft:inverted","term":{"type":"test:unknown"}}}]),
+        ),
+        (
+            "minecraft:location_changed",
+            serde_json::json!([{"effect":{"type":"minecraft:all_of","effects":[{"type":"test:unknown"}]}}]),
+        ),
+        ("test:unknown", serde_json::json!([{}])),
+    ] {
+        let error = baker
+            .effects(&mut Vec::new(), component, &entries)
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("test/enchantment/invalid.json"),
+            "{error}"
+        );
     }
 }

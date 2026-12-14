@@ -26,3 +26,41 @@ it records ammunition use, wear and mean speed and angle for each shot
 over 256 launches with and without Multishot. The
 [combined recording](../velocity-probe/README.md#crossbows-and-tridents)
 runs this alongside the flight and impact probes.
+
+## Gameplay effects
+
+Use a fresh directory outside the checkout. Each recording starts its own
+world. The environment variables enable the corresponding Rust replays.
+
+```sh
+ref=$(mktemp -d)
+tools/run-java.sh tools/enchantment-probe/EnchantmentProbe.java "$ref/effects" effects
+tools/mob-probe/run.sh "$ref/combat" combat
+tools/velocity-probe/record-projectiles.sh "$ref/projectiles"
+GLOWBERRY_ENCHANTMENT_EFFECTS="$ref/effects/vanilla.tsv" \
+GLOWBERRY_COMBAT_TRACE="$ref/combat/mobs.txt" \
+GLOWBERRY_PROJECTILE_TRACE="$ref/projectiles" \
+cargo test -p glowberry-server --lib -- game::combat game::bows game::enchantment_effects
+cargo test -p glowberry-data every_vanilla_enchantment_bakes
+```
+
+The effects recording follows Soul Speed III from stone to soul sand,
+through the air, back to stone and onto soul soil. It compares both movement
+attributes. Lunge uses a 30 degree pitch at six and seven food points for
+each level. The replay checks the motion packet, exhaustion and wear.
+The item cases cover fishing time and luck together, Loyalty, Riptide,
+Piercing, charging and spin sounds, equipment slots and modifier ids,
+both curses, ammunition, Silk Touch, Mending, ignition, Slowness, knockback,
+equipment drops and Thorns. Unbreaking compares the number of points lost
+out of 60,000 for armour and a sword, allowing for independent random draws.
+
+The combat trace measures collateral damage with and without sprinting,
+Breach with and without armour, Density on either side of the smash
+threshold and Wind Burst at and below its minimum fall. The projectile
+trace checks loading, flight, return, spin and Channeling on entities and
+rods. Fortune uses the loot tables. The data test loads all 43 registered
+definitions through the same baker used by the server.
+
+For the client check run
+`tools/azbot/run-e2e.sh enchant-effects <server> <bot>`. It uses a fresh
+flat survival world and an operator.

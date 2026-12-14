@@ -84,6 +84,7 @@ mod creeper;
 mod damage;
 mod effects;
 mod enchant;
+mod enchant_effects;
 mod end;
 mod enderman;
 mod farm;
@@ -200,6 +201,7 @@ async fn main() -> AppExit {
             "--skeleton" => state.skeleton = true,
             "--workstations" => state.workstations = Some(Default::default()),
             "--enchant" => state.enchant = true,
+            "--enchant-effects" => state.enchant_effects = true,
             "--sleep" => state.sleep = true,
             "--fish" => state.fish = Some(fish::Role::Angler),
             "--fish-watch" => state.fish = Some(fish::Role::Observer),
@@ -297,6 +299,7 @@ pub struct State {
     skeleton: bool,
     workstations: Option<workstations::Stairs>,
     enchant: bool,
+    enchant_effects: bool,
     enchant_wire: enchant::Wire,
     sleep: bool,
     fish: Option<fish::Role>,
@@ -537,6 +540,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if let Some(stairs) = state.workstations {
         return workstations::handle(bot, event, stairs).await;
+    }
+    if state.enchant_effects {
+        return enchant_effects::handle(bot, event).await;
     }
     if state.enchant {
         return enchant::handle(bot, event, state.enchant_wire).await;

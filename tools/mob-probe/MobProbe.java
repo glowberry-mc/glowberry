@@ -915,7 +915,7 @@ public final class MobProbe {
         var enchantments = world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
         var team = world.getScoreboard().addPlayerTeam("test");
         for (String name : List.of(
-                "sword", "moving", "sword9", "sword10", "sword11", "sword12", "weak", "repeat",
+                "sword", "moving", "sweep", "sprintSweep", "breach", "unarmouredBreach", "density", "densityShort", "sword9", "sword10", "sword11", "sword12", "weak", "repeat",
                 "sprint", "sprintWeak", "crit", "mob", "near", "far", "arrow", "arrowBlock", "arrowPvp",
                 "pvp", "friends", "team", "early", "front", "back", "side", "main", "broken", "axe",
                 "axeWeak", "fist", "armour", "armourSwap", "swap", "shieldAgain",
@@ -940,7 +940,7 @@ public final class MobProbe {
             boolean spear = name.equals("spearMob") || name.startsWith("jab") || name.equals("stabBlock");
             boolean kinetic = name.startsWith("charge") || List.of("slow", "ride", "towards", "away",
                 "glance", "fast", "rider", "barely", "lateral").contains(name);
-            boolean mace = wind || name.startsWith("mace") || name.startsWith("smash") ||
+            boolean mace = wind || name.startsWith("density") || name.endsWith("Breach") || name.equals("breach") || name.startsWith("mace") || name.startsWith("smash") ||
                 List.of("short", "heavy", "long", "air").contains(name);
             boolean block = name.startsWith("custom") || tnt || zombie || name.endsWith("Block") || List.of("early", "front", "back", "side", "main",
                 "broken", "axe", "fist", "swap", "axeWeak", "shieldAgain").contains(name);
@@ -970,6 +970,9 @@ public final class MobProbe {
             var item = spear || kinetic ? Items.IRON_SPEAR : mace ? Items.MACE :
                 axe ? Items.IRON_AXE : name.equals("fist") ? Items.AIR : Items.IRON_SWORD;
             var weapon = new ItemStack(item);
+            if (name.equals("sweep") || name.equals("sprintSweep")) weapon.enchant(enchantments.getOrThrow(Enchantments.SWEEPING_EDGE), 3);
+            if (name.equals("breach") || name.equals("unarmouredBreach")) weapon.enchant(enchantments.getOrThrow(Enchantments.BREACH), 4);
+            if (name.startsWith("density")) weapon.enchant(enchantments.getOrThrow(Enchantments.DENSITY), 3);
             if (wind) weapon.enchant(enchantments.getOrThrow(Enchantments.WIND_BURST),
                 name.equals("wind2") ? 2 : name.equals("wind3") ? 3 : 1);
             if (name.startsWith("named")) weapon.set(DataComponents.CUSTOM_NAME, Component.literal("Excalibur"));
@@ -992,7 +995,7 @@ public final class MobProbe {
             if (name.equals("broken")) shield.setDamageValue(335);
             boolean main = name.equals("main");
             if (block) b.setItemSlot(main ? EquipmentSlot.MAINHAND : EquipmentSlot.OFFHAND, shield);
-            if (name.equals("armour")) b.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+            if (name.equals("armour") || name.equals("breach")) b.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
             b.setHealth(name.equals("kill") || name.equals("named") ? 1 : mace || kinetic || tnt ? 100 : 20);
             a.setHealth(20);
             a.setOnGround(true);
@@ -1042,7 +1045,7 @@ public final class MobProbe {
                 case "mace5" -> 5;
                 case "mace6" -> 6;
                 case "windLow" -> 1.49;
-                case "short", "windShort" -> 1.5;
+                case "short", "windShort", "densityShort" -> 1.5;
                 case "crit" -> 1;
                 case "heavy" -> 8;
                 case "long" -> 13;
@@ -1070,7 +1073,7 @@ public final class MobProbe {
                 name, stackBytes(world, weapon), b.getZ(), b.getYRot(), b.getHealth(),
                 vector(mob.position()), a.fallDistance, vector(a.getKnownMovement()), a.isSprinting(),
                 b.onGround(), b.isUsingItem() ? b.getTicksUsingItem() : -1, main, stackBytes(world, shield),
-                name.equals("armour"), name.equals("armourSwap"), name.equals("swap"),
+                name.equals("armour") || name.equals("breach"), name.equals("armourSwap"), name.equals("swap"),
                 world.getGameRules().get(GameRules.PVP), allies, team.isAllowFriendlyFire(), recharge, a.isPassenger(), b.isPassenger());
             if (kinetic) a.startUsingItem(InteractionHand.MAIN_HAND);
             boolean repeat = name.equals("repeat") || name.equals("shieldAgain");

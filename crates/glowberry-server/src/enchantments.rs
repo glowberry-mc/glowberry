@@ -2,7 +2,7 @@
 
 use glowberry_data::{
     ItemId, StaticRegistry, SyncedRegistry, TagKey,
-    enchantments::{Action, Condition, Operation, Target, ValueKind, definition},
+    enchantments::{Action, Condition, Flag, Operation, Sound, Target, ValueKind, definition},
 };
 use glowberry_protocol::item::{Component, ComponentType, ComponentValue, Enchantment, ItemStack};
 use smallvec::SmallVec;
@@ -90,6 +90,38 @@ pub struct Context {
     pub item: Option<ItemId>,
 }
 
+/// Transient inputs for location, tick, impact and jab conditions.
+#[derive(Default)]
+pub struct Event {
+    pub surface: Option<glowberry_data::BlockState>,
+    pub active: bool,
+    pub ground: bool,
+    pub flying: bool,
+    pub gliding: bool,
+    pub wet: bool,
+    pub riding: bool,
+    pub creative: bool,
+    pub food: i32,
+    pub storm: bool,
+    pub sky: bool,
+    pub speed: f64,
+    pub tick: u64,
+}
+
+pub fn level_sound(names: &'static [&'static str], level: u8) -> &'static str {
+    names[usize::from(level).min(names.len()) - 1]
+}
+
+pub fn sound(stack: &ItemStack, kind: Sound, fallback: &'static str) -> Option<&'static str> {
+    let name = effects(stack, ANY)
+        .find_map(|(level, effect)| match effect.action {
+            Action::Sounds(event, names) if event == kind => Some(level_sound(names, level)),
+            _ => None,
+        })
+        .unwrap_or(fallback);
+    (!name.is_empty()).then_some(name)
+}
+
 impl Context {
     pub fn melee(target: &'static str) -> Self {
         Self {
@@ -112,9 +144,40 @@ impl Context {
     }
 
     fn matches(self, condition: Condition, level: u8, rng: &mut Option<&mut Rng>) -> bool {
+        self.test(condition, level, &Event::default(), rng)
+    }
+
+    pub fn test(
+        self,
+        condition: Condition,
+        level: u8,
+        event: &Event,
+        rng: &mut Option<&mut Rng>,
+    ) -> bool {
         match condition {
             Condition::Always => true,
-            Condition::Never => false,
+            Condition::Flag(flag, expected) => {
+                let actual = match flag {
+                    Flag::Active => event.active,
+                    Flag::Ground => event.ground,
+                    Flag::Flying => event.flying,
+                    Flag::Gliding => event.gliding,
+                    Flag::Wet => event.wet,
+                    Flag::Riding => event.riding,
+                    Flag::Player => self.target == Some("minecraft:player"),
+                    Flag::Creative => event.creative,
+                    Flag::Storm => event.storm,
+                    Flag::Sky => event.sky,
+                };
+                actual == expected
+            }
+            Condition::Surface(set) => event
+                .surface
+                .is_some_and(|state| set.contains(state.block().0.into(), state.block().name())),
+            Condition::MinSpeed(min) => event.speed >= f64::from(min),
+            Condition::Period(period) => event.tick.is_multiple_of(u64::from(period)),
+            Condition::Food(min) => event.food >= min,
+            Condition::Any(terms) => terms.iter().any(|&term| self.test(term, level, event, rng)),
             Condition::Entity(target, set) => {
                 let name = match target {
                     Target::Victim => self.target,
@@ -140,8 +203,8 @@ impl Context {
             Condition::Tool(set) => self.item.is_some_and(|item| set.contains_item(item)),
             Condition::All(conditions) => conditions
                 .iter()
-                .all(|&condition| self.matches(condition, level, rng)),
-            Condition::Not(condition) => !self.matches(*condition, level, rng),
+                .all(|&condition| self.test(condition, level, event, rng)),
+            Condition::Not(condition) => !self.test(*condition, level, event, rng),
             Condition::Chance(chance) => rng
                 .as_mut()
                 .is_some_and(|rng| rng.next_f32() < chance.value(level)),
@@ -228,10 +291,11 @@ pub fn attributes(
 ) -> SmallVec<[(&'static str, u8, f64); 2]> {
     effects(stack, slot)
         .filter_map(|(level, effect)| {
-            let Action::Attribute(name, id, operation, amount) = effect.action else {
+            let Action::Attribute(mask, name, id, operation, amount) = effect.action else {
                 return None;
             };
-            (name == attribute).then(|| (id, operation, f64::from(amount.value(level))))
+            (mask == slot && name == attribute)
+                .then(|| (id, operation, f64::from(amount.value(level))))
         })
         .collect()
 }
@@ -325,7 +389,19 @@ pub fn retaliation(stack: &ItemStack, slot: u8, rng: &mut Rng) -> SmallVec<[(f32
 pub fn frost_radius(stack: &ItemStack) -> f32 {
     effects(stack, FEET)
         .filter_map(|(level, effect)| match effect.action {
-            Action::Frost(radius) => Some(radius.value(level)),
+            Action::Frost(radius)
+                if Context::default().test(
+                    effect.condition,
+                    level,
+                    &Event {
+                        ground: true,
+                        ..Default::default()
+                    },
+                    &mut None,
+                ) =>
+            {
+                Some(radius.value(level))
+            }
             _ => None,
         })
         .fold(0.0, f32::max)

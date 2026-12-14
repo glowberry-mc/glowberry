@@ -172,13 +172,15 @@ impl Game {
             player.on_ground = false;
             player.moved = true;
         }
-        let sound = match loot::enchantment_level(&weapon, "minecraft:riptide") {
-            1 => "minecraft:item.trident.riptide_1",
-            2 => "minecraft:item.trident.riptide_2",
-            _ => "minecraft:item.trident.riptide_3",
-        };
+        let sound = enchantments::sound(
+            &weapon,
+            glowberry_data::enchantments::Sound::Spin,
+            "minecraft:item.trident.throw",
+        );
         player.combat.spin = Some((SPIN_TICKS, weapon));
-        self.combat_sound_except(index, sound);
+        if let Some(sound) = sound {
+            self.combat_sound_except(index, sound);
+        }
         self.sync_player_use(index);
     }
 
