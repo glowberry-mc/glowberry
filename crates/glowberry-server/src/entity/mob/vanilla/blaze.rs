@@ -1,5 +1,4 @@
 use super::*;
-use crate::loot::farm_stack;
 use hostile::{Despawn, Hostile, Melee, PlayerTargeting};
 
 /// What the blaze keeps in its five state bytes: the height above its
@@ -44,7 +43,6 @@ pub(super) static BLAZE: MobType = MobType {
         baby: None,
         armour: 0.0,
         experience: 10,
-        loot: None,
     }),
     natural_spawn: Some(NaturalSpawn::AnyLightMonster),
     food: None,
@@ -58,7 +56,6 @@ pub(super) static BLAZE: MobType = MobType {
         let [a, b, c, d] = FIRST_OFFSET.to_ne_bytes();
         [a, b, c, d, 0]
     },
-    loot: None,
     sounds: &MobSounds {
         ambient: "minecraft:entity.blaze.ambient",
         hurt: "minecraft:entity.blaze.hurt",
@@ -73,7 +70,7 @@ pub(super) static BLAZE: MobType = MobType {
         attack: Some(AttackGoal::Fireballs),
         fire_immune: true,
         water_sensitive: true,
-        drops: Some(drops),
+
         ..MobHooks::DEFAULT
     },
 };
@@ -84,17 +81,6 @@ fn glide(mob: &mut Mob) -> Option<MobAction> {
         mob.vel[1] *= 0.6;
     }
     None
-}
-
-/// A rod, only for a player's kill, and only sometimes: 0 or 1, plus up to
-/// one more per level of looting.
-fn drops(mob: &Mob, looting: u8, rng: &mut Rng) -> SmallVec<[ItemStack; 4]> {
-    let mut stacks = SmallVec::new();
-    if mob.player_damage_ticks > 0 {
-        let count = rng.below(2) as i32 + (rng.next_f32() * f32::from(looting)).round() as i32;
-        stacks.push(farm_stack("blaze_rod", count));
-    }
-    stacks
 }
 
 pub fn is_charged(mob: &Mob) -> bool {

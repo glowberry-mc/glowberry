@@ -66,7 +66,6 @@ pub(super) static GOLEM: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: [0; 5],
-    loot: None,
     sounds: &MobSounds {
         ambient: "",
         hurt: "minecraft:entity.copper_golem.hurt",
@@ -99,11 +98,6 @@ pub(super) static GOLEM: MobType = MobType {
             (3, MobSound::Hurt) => "minecraft:entity.copper_golem_oxidized.hurt",
             (3, MobSound::Death) => "minecraft:entity.copper_golem_oxidized.death",
             _ => mob.ty.sounds.get(sound),
-        }),
-        drops: Some(|_, looting, rng| {
-            let count =
-                1 + rng.below(3) as i32 + (rng.next_f32() * f32::from(looting)).round() as i32;
-            smallvec::smallvec![farm_stack("copper_ingot", count)]
         }),
         experience: Some(|_, _| 0),
         ..MobHooks::DEFAULT
@@ -185,7 +179,11 @@ fn write(mob: &Mob, nbt: &mut Compound) {
     }
 }
 
-fn interact(mob: &mut Mob, item: ItemId, _: &mut Rng) -> Option<MobInteraction> {
+fn interact(
+    mob: &mut Mob,
+    item: ItemId,
+    _: &mut dyn crate::loot::InteractionRandom,
+) -> Option<MobInteraction> {
     let waxed = mob.golem().next == WAXED;
     let wax = item.name() == "minecraft:honeycomb";
     let sound = if wax && !waxed {

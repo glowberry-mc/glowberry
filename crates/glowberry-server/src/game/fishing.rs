@@ -124,12 +124,13 @@ impl Game {
             cost
         } else if hook.biting() {
             let at = block_at(pos);
-            let stacks = loot::fishing(
+            let biome = self.world.biome([at.x, at.y, at.z]);
+            let stacks = loot::catch(
+                &mut self.world,
                 player.inventory.slot(hand_slot),
                 hook.luck + player.effects.luck(),
                 hook.open,
-                self.world.biome([at.x, at.y, at.z]),
-                self.rng.next_u64() as i64,
+                biome,
             );
             let distance = length_squared([x - pos[0], y - pos[1], z - pos[2]]).sqrt();
             pull[1] += 0.08 * distance.sqrt();

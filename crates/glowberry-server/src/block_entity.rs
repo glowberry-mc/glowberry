@@ -317,7 +317,7 @@ impl StorageBlockEntity {
     pub fn roll_loot(
         &self,
         context: &crate::loot::Breaking<'_>,
-        rng: &mut crate::rng::Rng,
+        rng: &mut impl crate::loot::LootRandom,
         maps: &mut crate::loot::ChestMaps,
     ) -> Option<[ItemStack; STORAGE_SLOTS]> {
         let extra = self.extra.as_deref()?;
@@ -1104,6 +1104,7 @@ mod tests {
             state: glowberry_data::block::CHEST,
             pos,
             tool: &ItemStack::EMPTY,
+            metadata: None,
             breaker: true,
             luck: 0.0,
             explosion_radius: None,

@@ -223,7 +223,7 @@ fn give(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
 }
 
 /// Vanilla's `[Item Name]` display text used in `/give` feedback.
-fn item_display_name(stack: &ItemStack) -> Text {
+pub(super) fn item_display_name(stack: &ItemStack) -> Text {
     let name = Text::translate(stack.item().translation_key(), []);
     Text::translate("chat.square_brackets", [name.into()])
 }

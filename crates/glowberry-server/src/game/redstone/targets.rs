@@ -75,11 +75,8 @@ impl Game {
                     );
                     return true;
                 }
-                let Some(result) = mob
-                    .ty
-                    .hooks
-                    .interact
-                    .and_then(|interact| interact(mob, stack.item(), &mut self.rng))
+                let Some(result) =
+                    crate::loot::interact(&mut self.world, mob, stack.item(), &mut self.rng)
                 else {
                     continue;
                 };

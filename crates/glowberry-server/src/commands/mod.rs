@@ -8,6 +8,7 @@ mod data;
 mod effects;
 mod experience;
 mod feedback;
+mod loot;
 mod names;
 mod recipe;
 mod summon;
@@ -191,6 +192,7 @@ impl Commands {
     pub(super) fn load() -> Self {
         let mut dispatcher = Dispatcher::new();
         vanilla::register(&mut dispatcher);
+        loot::register(&mut dispatcher);
         #[cfg(feature = "plugins")]
         if !crate::host::embedded() {
             dispatcher.register(Builder::literal("glowberry").requires(4).then(

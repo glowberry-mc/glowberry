@@ -1,5 +1,4 @@
 use super::*;
-use crate::loot::{carried_block_drops, farm_stack};
 use hostile::{Despawn, Hostile, Melee, PlayerTargeting};
 
 pub const NAME: &str = "minecraft:enderman";
@@ -48,7 +47,6 @@ pub(super) static ENDERMAN: MobType = MobType {
         baby: None,
         armour: 0.0,
         experience: 5,
-        loot: None,
     }),
     natural_spawn: Some(NaturalSpawn::MONSTER),
     food: None,
@@ -59,7 +57,6 @@ pub(super) static ENDERMAN: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: Mind::NEW.packed(),
-    loot: None,
     sounds: &MobSounds {
         ambient: "minecraft:entity.enderman.ambient",
         hurt: "minecraft:entity.enderman.hurt",
@@ -111,22 +108,10 @@ pub(super) static ENDERMAN: MobType = MobType {
         water_sensitive: true,
         attack: Some(AttackGoal::Gaze),
         persistent: Some(|mob| carried(mob).is_some()),
-        drops: Some(drops),
+
         ..MobHooks::DEFAULT
     },
 };
-
-/// An ender pearl as often as not, and the block it carried, picked up
-/// as if with silk touch.
-fn drops(mob: &Mob, looting: u8, rng: &mut Rng) -> SmallVec<[ItemStack; 4]> {
-    let pearls = rng.between(0, 1) as i32 + (rng.next_f32() * f32::from(looting)).round() as i32;
-    let mut stacks = SmallVec::new();
-    stacks.push(farm_stack("ender_pearl", pearls));
-    if let Some(state) = carried(mob) {
-        stacks.extend(carried_block_drops(state, block_at(mob.pos), rng));
-    }
-    stacks
-}
 
 pub fn creepy(mob: &Mob) -> bool {
     mob.variant & CREEPY != 0

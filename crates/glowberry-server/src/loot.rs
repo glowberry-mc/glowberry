@@ -1,16 +1,8 @@
-//! Evaluates the block, interaction, chest and fishing loot tables `glowberry-data` compiles in.
-//!
-//! Covered: item, alternatives and dynamic entries (dynamic drops nothing
-//! until block entities exist); conditions `survives_explosion`, `any_of`,
-//! `all_of`, `inverted`, `random_chance`, `table_bonus`, `match_block`,
-//! `location_check` on a block or biome, `entity_properties` for a breaker
-//! or open water, and `match_tool` on items, item tags and enchantments.
-//! Functions include `set_count`, `limit_count`, `apply_bonus`, `copy_state`,
-//! `explosion_decay`, `set_damage`, `set_potion` and `enchant_with_levels`.
-//! `copy_components` is still ignored. Chest tables also support empty and
-//! nested entries and random enchantments. Unsupported entries and conditions
-//! report a build warning, as do modifiers the evaluator skips.
+//! Roll the baked table tree with a single random stream, including nested entries.
 
+use crate::world::World;
+use glowberry_nbt::Tag;
+use glowberry_terrain::random::Xoroshiro;
 use std::sync::Arc;
 
 use glowberry_bake::View;
@@ -19,7 +11,7 @@ use glowberry_data::{
     loot::{
         BlockMatch, BonusFormula, ConditionRecord, EntryRecord, FunctionRecord, ItemSet,
         LootCondition, LootEntry, LootFunctionKind, LootList, LootNumber, LootPool, LootRecord,
-        LootTable, ToolMatch, named_table, piglin_bartering,
+        LootTable, ToolMatch, named_table,
     },
 };
 use glowberry_features::random::CarverRandom;
@@ -37,7 +29,7 @@ use crate::{
     rng::Rng,
 };
 
-trait LootRandom: EnchantRandom {
+pub(crate) trait LootRandom: EnchantRandom {
     fn between(&mut self, min: i64, max: i64) -> i64 {
         if max <= min {
             return min;
@@ -51,6 +43,21 @@ trait LootRandom: EnchantRandom {
 }
 
 impl LootRandom for Rng {}
+impl LootRandom for Xoroshiro {}
+
+pub(crate) fn sequence<T>(
+    world: &mut World,
+    id: &str,
+    roll: impl FnOnce(&World, &mut Xoroshiro) -> T,
+) -> T {
+    let mut rng = world.sequence(id);
+    let before = rng.state();
+    let result = roll(world, &mut rng);
+    if rng.state() != before {
+        world.store_sequence(id, rng);
+    }
+    result
+}
 
 impl EnchantRandom for CarverRandom {
     fn below(&mut self, bound: u32) -> u32 {
@@ -72,6 +79,7 @@ pub struct Breaking<'a> {
     pub tool: &'a ItemStack,
     /// Whether something broke the block, as a player does.
     pub breaker: bool,
+    pub metadata: Option<&'a Compound>,
     pub luck: f32,
     /// Set only for explosions whose game rule decays drops.
     pub explosion_radius: Option<f32>,
@@ -81,7 +89,7 @@ pub struct Breaking<'a> {
 
 /// What breaking the block drops, split into stacks no bigger than the item
 /// allows, as vanilla splits them.
-pub fn block_drops(context: &Breaking<'_>, rng: &mut Rng) -> Vec<ItemStack> {
+pub fn block_drops(context: &Breaking<'_>, rng: &mut impl LootRandom) -> Vec<ItemStack> {
     let mut drops = Vec::new();
     for_block_drop(context, rng, |stack| drops.push(stack));
     drops
@@ -112,6 +120,7 @@ pub fn carried_block_drops(state: BlockState, pos: BlockPos, rng: &mut Rng) -> V
             state,
             pos,
             tool: &tool,
+            metadata: None,
             breaker: false,
             luck: 0.0,
             explosion_radius: None,
@@ -121,7 +130,11 @@ pub fn carried_block_drops(state: BlockState, pos: BlockPos, rng: &mut Rng) -> V
     )
 }
 
-pub fn for_block_drop(context: &Breaking<'_>, rng: &mut Rng, mut drop: impl FnMut(ItemStack)) {
+pub fn for_block_drop(
+    context: &Breaking<'_>,
+    rng: &mut impl LootRandom,
+    mut drop: impl FnMut(ItemStack),
+) {
     if let Some(table) = context.state.block().loot_table() {
         roll_table(table, &Context::block(context), rng, &mut |stack| {
             split(stack, &mut drop)
@@ -132,7 +145,7 @@ pub fn for_block_drop(context: &Breaking<'_>, rng: &mut Rng, mut drop: impl FnMu
 pub fn interaction_drops(
     table: &str,
     context: &Breaking<'_>,
-    rng: &mut Rng,
+    rng: &mut impl LootRandom,
 ) -> SmallVec<[ItemStack; 2]> {
     let mut drops = SmallVec::new();
     if let Some(table) = named_table(table) {
@@ -157,7 +170,7 @@ pub fn fill_container(
     table: &str,
     seed: i64,
     context: &Breaking<'_>,
-    fallback: &mut Rng,
+    fallback: &mut impl LootRandom,
     items: &mut [ItemStack],
     maps: &mut ChestMaps,
 ) {
@@ -165,11 +178,20 @@ pub fn fill_container(
         return;
     };
     if seed == 0 {
-        // Use gameplay randomness until we store vanilla's named random sequences.
         fill(table, context, fallback, items, maps);
     } else {
         fill(table, context, &mut CarverRandom::new(seed), items, maps);
     }
+}
+
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Killer {
+    pub skeleton: bool,
+    pub frog: Option<&'static str>,
+    pub fireball: bool,
+    pub lightning: bool,
+    pub player: bool,
+    pub luck: f32,
 }
 
 enum Origin<'a> {
@@ -181,8 +203,8 @@ enum Origin<'a> {
         victim: &'a Mob,
         vehicle: Option<&'static str>,
         looting: u8,
+        killer: Killer,
     },
-    Barter,
     Reward,
 }
 
@@ -211,6 +233,7 @@ impl<'a> Context<'a> {
     }
 }
 
+#[cfg(test)]
 pub fn fishing(
     rod: &ItemStack,
     luck: f32,
@@ -235,34 +258,61 @@ pub fn fishing(
     stacks
 }
 
-pub fn advancement(id: &str, luck: f32, rng: &mut Rng) -> Vec<ItemStack> {
-    let mut stacks = Vec::new();
-    if let Some(table) = named_table(id) {
-        let context = Context {
-            tool: &ItemStack::EMPTY,
+pub(crate) fn catch(
+    world: &mut World,
+    rod: &ItemStack,
+    luck: f32,
+    open: bool,
+    biome: u16,
+) -> Vec<ItemStack> {
+    let biome = SyncedRegistry::get("minecraft:worldgen/biome")
+        .unwrap()
+        .entries[usize::from(biome)];
+    named_roll(
+        world,
+        "minecraft:gameplay/fishing",
+        &Context {
+            tool: rod,
             luck,
-            origin: Origin::Reward,
-            biome: None,
-        };
-        roll_table(table, &context, rng, &mut |drop| {
-            split(drop, &mut |stack| stacks.push(stack))
-        });
-    }
-    stacks
+            biome: Some(biome),
+            origin: Origin::Fishing { open },
+        },
+    )
 }
 
-pub fn piglin_barter(rng: &mut Rng) -> SmallVec<[ItemStack; 1]> {
-    let context = Context {
-        tool: &ItemStack::EMPTY,
-        luck: 0.0,
-        origin: Origin::Barter,
-        biome: None,
+pub(crate) fn mine(
+    world: &mut World,
+    pos: BlockPos,
+    tool: &ItemStack,
+    luck: f32,
+) -> Vec<ItemStack> {
+    let state = world.block(pos);
+    let Some(id) = state.block().loot_id() else {
+        return Vec::new();
     };
-    let mut stacks = SmallVec::new();
-    roll_table(piglin_bartering(), &context, rng, &mut |drop| {
-        split(drop, &mut |stack| stacks.push(stack))
-    });
-    stacks
+    sequence(world, id, |world, rng| {
+        let entity = world.block_entity(pos);
+        let context = Breaking {
+            pos,
+            state,
+            metadata: entity.and_then(|e| e.metadata()),
+            tool,
+            breaker: true,
+            luck,
+            explosion_radius: None,
+            block_at: &|at| world.block(at),
+        };
+        let mut stacks = block_drops(&context, rng);
+        if let Some(storage) = entity
+            .and_then(|e| e.as_storage())
+            .filter(|s| s.kind == crate::block_entity::StorageKind::ShulkerBox)
+        {
+            for stack in &mut stacks {
+                *stack = storage.pack_shulker(stack.clone());
+            }
+        }
+        stacks
+    })
 }
 
 fn shuffle<T>(values: &mut [T], rng: &mut impl LootRandom) {
@@ -355,6 +405,24 @@ struct Drop {
     map: Option<glowberry_data::villagers::MapTarget>,
     name: Option<&'static str>,
     discard_unlocated: bool,
+    components: Compound,
+}
+
+impl Drop {
+    fn new(item: ItemId) -> Self {
+        Self {
+            item,
+            count: 1,
+            block_state: None,
+            enchantments: None,
+            damage: None,
+            potion: None,
+            map: None,
+            name: None,
+            discard_unlocated: false,
+            components: Compound::new(),
+        }
+    }
 }
 
 fn split(drop: Drop, out: &mut impl FnMut(ItemStack)) {
@@ -401,6 +469,22 @@ fn split(drop: Drop, out: &mut impl FnMut(ItemStack)) {
     )
     .ok()
     .flatten();
+    let patch = if drop.components.is_empty() {
+        patch
+    } else {
+        let stack = ItemStack::new(drop.item, 1, patch);
+        let mut nbt = stack.to_nbt(|_| {}).unwrap_or_default();
+        let mut components = drop.components;
+        if let Some(old) = nbt.compound("components") {
+            for (key, value) in old.iter() {
+                components.insert(key, value.clone());
+            }
+        }
+        nbt.insert("components", components);
+        ItemStack::from_nbt(&nbt)
+            .ok()
+            .and_then(|stack| stack.patch().cloned())
+    };
     let max = i64::from(drop.item.max_stack_size().max(1));
     let mut left = drop.count;
     while left > 0 {
@@ -472,27 +556,18 @@ fn roll_pool<R: LootRandom>(
             LootEntry::Item {
                 item, modifiers, ..
             } => {
-                let mut drop = Drop {
-                    item,
-                    count: 1,
-                    block_state: None,
-                    enchantments: None,
-                    damage: None,
-                    potion: None,
-                    map: None,
-                    name: None,
-                    discard_unlocated: false,
-                };
+                let mut drop = Drop::new(item);
                 modify(&mut drop, modifiers, context, rng);
                 modify(&mut drop, pool.modifiers, context, rng);
                 out(drop, rng);
             }
             LootEntry::Table {
-                table: Some(name),
+                table: name,
+                inline,
                 modifiers,
                 ..
             } => {
-                if let Some(table) = named_table(name) {
+                if let Some(table) = inline.or_else(|| name.and_then(named_table)) {
                     for nested_pool in table.pools.iter() {
                         roll_pool(nested_pool, context, rng, &mut |mut drop, rng| {
                             modify(&mut drop, table.modifiers, context, rng);
@@ -500,6 +575,30 @@ fn roll_pool<R: LootRandom>(
                             modify(&mut drop, pool.modifiers, context, rng);
                             out(drop, rng);
                         });
+                    }
+                }
+            }
+            LootEntry::Dynamic { .. } => {
+                if let Origin::Block(block) = context.origin {
+                    let sherds = block.metadata.and_then(|m| m.compound("sherds"));
+                    for face in ["back", "left", "right", "front"] {
+                        let template = sherds.and_then(|s| s.compound(face));
+                        // An undecorated pot has four bricks. An explicitly absent
+                        // face in a saved decoration has no item to drop.
+                        if sherds.is_some() && template.is_none() {
+                            continue;
+                        }
+                        let id = template
+                            .and_then(|t| t.str("id"))
+                            .unwrap_or("minecraft:brick");
+                        if let Some(item) = ItemId::from_name(id) {
+                            let mut drop = Drop::new(item);
+                            if let Some(patch) = template.and_then(|t| t.compound("components")) {
+                                drop.components = patch.clone();
+                            }
+                            modify(&mut drop, pool.modifiers, context, rng);
+                            out(drop, rng);
+                        }
                     }
                 }
             }
@@ -543,7 +642,6 @@ fn expand<R: LootRandom>(
                     .entries()
                     .any(|child| expand(child, context, rng, candidates))
         }
-        LootEntry::Unsupported => false,
     }
 }
 
@@ -558,11 +656,56 @@ fn all<R: LootRandom>(
 fn test<R: LootRandom>(condition: LootCondition, context: &Context<'_>, rng: &mut R) -> bool {
     match condition {
         LootCondition::KilledByPlayer => {
-            matches!(context.origin, Origin::Mob { victim, .. } if victim.player_damage_ticks > 0)
+            matches!(context.origin, Origin::Mob { victim, killer, .. }
+                if killer.player || victim.player_damage_ticks > 0)
         }
-        LootCondition::Vehicle(name) => {
-            matches!(context.origin, Origin::Mob { vehicle: Some(id), .. } if id == name)
+        LootCondition::Vehicle(name, baby) => {
+            matches!(context.origin, Origin::Mob { vehicle: Some(id), victim, .. }
+                if id == name && (!baby || victim.age < 0))
         }
+        LootCondition::Subject(id) => {
+            matches!(context.origin, Origin::Mob { victim, .. } if victim.type_id.name() == id)
+        }
+        LootCondition::Sheep(colour) => {
+            matches!(context.origin, Origin::Mob { victim, .. }
+                if victim.type_id.name() == "minecraft:sheep"
+                    && !crate::entity::mob::vanilla::sheared(victim)
+                    && wool_colour(victim.state[0]) == colour)
+        }
+        LootCondition::Chicken(id) => {
+            matches!(context.origin, Origin::Mob { victim, .. }
+                if victim.type_id.name() == "minecraft:chicken"
+                    && victim.ty.variant_name(victim.variant, false) == Some(id))
+        }
+        LootCondition::Mooshroom(id) => {
+            matches!(context.origin, Origin::Mob { victim, .. }
+                if victim.type_id.name() == "minecraft:mooshroom" && (victim.variant == 0) == (id == "red"))
+        }
+        LootCondition::SmallCube(small) => {
+            matches!(context.origin, Origin::Mob { victim, .. }
+                if matches!(victim.type_id.name(), "minecraft:slime" | "minecraft:magma_cube")
+                    && (crate::entity::mob::vanilla::cube::size(victim) == 1) == small)
+        }
+        LootCondition::Captain => {
+            matches!(context.origin, Origin::Mob { victim, .. }
+                if victim.extra.as_ref().and_then(|nbt| nbt.bool("PatrolLeader")) == Some(true))
+        }
+        LootCondition::SkeletonKiller => {
+            matches!(context.origin, Origin::Mob { killer, .. } if killer.skeleton)
+        }
+        LootCondition::Frog(id) => {
+            matches!(context.origin, Origin::Mob { killer, .. }
+                if killer.frog.is_some_and(|variant| id.is_empty() || id == variant))
+        }
+        LootCondition::Fireball => {
+            matches!(context.origin, Origin::Mob { killer, .. } if killer.fireball)
+        }
+        LootCondition::Lightning => {
+            matches!(context.origin, Origin::Mob { killer, .. } if killer.lightning)
+        }
+        LootCondition::Smelts => crate::enchantments::list(context.tool, false)
+            .iter()
+            .any(|e| glowberry_data::tags::enchantment::SMELTS_LOOT.contains(e.id as u16)),
         LootCondition::OnFire => {
             matches!(context.origin, Origin::Mob { victim, .. } if victim.fire > 0)
         }
@@ -614,10 +757,8 @@ fn test<R: LootRandom>(condition: LootCondition, context: &Context<'_>, rng: &mu
         LootCondition::EntityPresent => match context.origin {
             Origin::Block(b) => b.breaker,
             Origin::Mob { .. } | Origin::Fishing { .. } | Origin::Reward => true,
-            Origin::Barter => false,
         },
         LootCondition::MatchTool(matcher) => matches_tool(&matcher, context.tool),
-        LootCondition::Unsupported => false,
     }
 }
 
@@ -673,11 +814,13 @@ fn modify<R: LootRandom>(
             continue;
         }
         match function.kind {
-            LootFunctionKind::LootingIncrease(count) => {
+            LootFunctionKind::LootingIncrease(count, limit) => {
                 if let Origin::Mob { looting, .. } = context.origin
                     && looting > 0
                 {
-                    drop.count += (float(count, rng) * f32::from(looting)).round() as i64;
+                    drop.count = (drop.count
+                        + (float(count, rng) * f32::from(looting)).round() as i64)
+                        .min(limit);
                 }
             }
             LootFunctionKind::Smelt => {
@@ -748,7 +891,8 @@ fn modify<R: LootRandom>(
             LootFunctionKind::SetPotion(name) => drop.potion = Some(name),
             LootFunctionKind::SetCount { count, add } => {
                 let value = int(count, rng);
-                drop.count = if add { drop.count + value } else { value };
+                // An empty stack contributes zero to a later Looting increase.
+                drop.count = (if add { drop.count + value } else { value }).max(0);
             }
             LootFunctionKind::LimitCount { min, max } => {
                 if let Some(min) = min {
@@ -769,13 +913,19 @@ fn modify<R: LootRandom>(
                 if let Origin::Block(context) = context.origin
                     && context.state.block() == block
                 {
-                    let copied = properties.iter().filter_map(|name| {
-                        Some(BlockStateProperty {
-                            name: name.into(),
-                            value: context.state.get_str(name)?.into(),
-                        })
-                    });
-                    drop.block_state.get_or_insert_with(Vec::new).extend(copied);
+                    for name in properties.iter() {
+                        let value = context.state.get_str(name);
+                        if value != block.default_state().get_str(name)
+                            && let Some(value) = value
+                        {
+                            drop.block_state.get_or_insert_with(Vec::new).push(
+                                BlockStateProperty {
+                                    name: name.into(),
+                                    value: value.into(),
+                                },
+                            );
+                        }
+                    }
                 }
             }
             LootFunctionKind::ExplosionDecay => {
@@ -785,7 +935,82 @@ fn modify<R: LootRandom>(
                         (0..drop.count).filter(|_| rng.fraction() <= chance).count() as i64;
                 }
             }
-            LootFunctionKind::CopyBlockEntityComponents | LootFunctionKind::Unsupported => {}
+            LootFunctionKind::Trim(pattern) => {
+                drop.components.insert(
+                    "minecraft:trim",
+                    Compound::new()
+                        .with("material", "minecraft:copper")
+                        .with("pattern", pattern),
+                );
+            }
+            LootFunctionKind::Amplifier(value) => {
+                let level = int(value, rng) as i32;
+                if level != 0 {
+                    drop.components
+                        .insert("minecraft:ominous_bottle_amplifier", level);
+                }
+            }
+            LootFunctionKind::Instrument(options) => {
+                let mut options = options.iter();
+                if let Some(id) = options.nth(rng.below(options.len() as u32) as usize)
+                    && id != "minecraft:ponder_goat_horn"
+                {
+                    drop.components.insert("minecraft:instrument", id);
+                }
+            }
+            LootFunctionKind::Stew(effects) => {
+                let mut effects = effects.iter();
+                if let Some((id, duration)) = effects.nth(rng.below(effects.len() as u32) as usize)
+                {
+                    let duration = int(duration, rng) as i32
+                        * if id == "minecraft:saturation" { 1 } else { 20 };
+                    let mut effect = Compound::new().with("id", id);
+                    // The saved codec omits the default eight seconds.
+                    if duration != 160 {
+                        effect.insert("duration", duration);
+                    }
+                    drop.components.insert(
+                        "minecraft:suspicious_stew_effects",
+                        Tag::list([Tag::compound(effect)]),
+                    );
+                }
+            }
+            LootFunctionKind::Enchantments(values) => {
+                if drop.item.name() == "minecraft:book" {
+                    drop.item = ItemId::from_name("minecraft:enchanted_book").unwrap();
+                }
+                let registry = SyncedRegistry::get("minecraft:enchantment").unwrap();
+                drop.enchantments = Some(
+                    values
+                        .iter()
+                        .map(|(name, level)| Enchantment {
+                            id: registry.id_of(name).unwrap() as i32,
+                            level: int(level, rng) as u8,
+                        })
+                        .collect(),
+                );
+            }
+            LootFunctionKind::CopyBlockEntityComponents(fields) => {
+                if let Origin::Block(b) = context.origin
+                    && let Some(nbt) = b.metadata
+                {
+                    for key in fields.iter() {
+                        let field = match key {
+                            "minecraft:custom_name" => "CustomName",
+                            "minecraft:banner_patterns" => "patterns",
+                            "minecraft:pot_decorations" => "sherds",
+                            _ => key.strip_prefix("minecraft:").unwrap_or(key),
+                        };
+                        if let Some(value) = nbt
+                            .compound("components")
+                            .and_then(|c| c.get(key))
+                            .or_else(|| nbt.get(field))
+                        {
+                            drop.components.insert(key, value.clone());
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -810,7 +1035,6 @@ fn bonus<R: LootRandom>(formula: BonusFormula, count: i64, level: i64, rng: &mut
     }
 }
 
-/// A number as a whole count, as vanilla's int providers give it.
 fn float<R: LootRandom>(number: LootNumber, rng: &mut R) -> f32 {
     match number {
         LootNumber::Constant(value) => value,
@@ -827,115 +1051,158 @@ fn int<R: LootRandom>(number: LootNumber, rng: &mut R) -> i64 {
     }
 }
 
-/// The farm animal loot table's independent pools, with one roll each.
-pub struct MobLoot {
-    pub raw: &'static str,
-    pub cooked: &'static str,
-    pub meat_count: (i64, i64),
-    pub byproduct: Option<(&'static str, u32)>,
-    pub extra: Option<fn(&Mob) -> Option<ItemStack>>,
-}
-
 #[cfg(test)]
 pub fn mob_drops(mob: &Mob, looting: u8, rng: &mut Rng) -> impl Iterator<Item = ItemStack> + use<> {
     death_drops(mob, None, looting, rng)
 }
 
+#[cfg(test)]
 pub fn death_drops(
     mob: &Mob,
     vehicle: Option<&'static str>,
     looting: u8,
     rng: &mut Rng,
 ) -> impl Iterator<Item = ItemStack> + use<> {
-    let mut drops = SmallVec::<[ItemStack; 4]>::new();
-    if let Some(name) = mob.ty.hooks.loot_table {
-        if let Some(table) = named_table(name) {
-            let context = Context {
-                tool: &ItemStack::EMPTY,
-                luck: 0.0,
-                biome: None,
-                origin: Origin::Mob {
-                    victim: mob,
-                    vehicle,
-                    looting,
-                },
-            };
-            roll_table(table, &context, rng, &mut |drop| {
-                split(drop, &mut |stack| drops.push(stack))
-            });
-        }
-        return drops.into_iter();
+    let id = mob_table(mob);
+    let context = mob_context(mob, vehicle, looting, Killer::default(), &ItemStack::EMPTY);
+    let mut drops = Vec::new();
+    if !(mob.age < 0 && mob.ty.hostile.is_none())
+        && let Some(table) = named_table(&id)
+    {
+        roll_table(table, &context, rng, &mut |d| {
+            split(d, &mut |stack| drops.push(stack))
+        });
     }
-    drops.extend(intrinsic_drops(mob, looting, rng));
     drops.into_iter()
 }
 
-fn intrinsic_drops(
-    mob: &Mob,
+pub(crate) fn mob_table(mob: &Mob) -> String {
+    if let Some(name) = mob.ty.hooks.loot_table {
+        return name.into();
+    }
+    let (namespace, path) = mob.type_id.name().split_once(':').unwrap();
+    format!("{namespace}:entities/{path}")
+}
+
+fn mob_context<'a>(
+    mob: &'a Mob,
+    vehicle: Option<&'static str>,
     looting: u8,
-    rng: &mut Rng,
-) -> impl Iterator<Item = ItemStack> + use<> {
-    let stacks = if let Some(drops) = mob.ty.hooks.drops {
-        let mut stacks = drops(mob, looting, rng).into_iter();
-        [stacks.next(), stacks.next(), stacks.next(), stacks.next()]
-    } else if let Some(loot) = mob
-        .ty
-        .hostile
-        .as_ref()
-        .and_then(|hostile| hostile.loot.as_ref())
-        .filter(|_| mob.ty.hooks.loot_condition.is_none_or(|test| test(mob)))
-    {
-        let (min, max) = loot.count;
-        let count = |rng: &mut Rng| {
-            min + rng.below((max - min + 1) as u32) as i32
-                + (rng.next_f32() * f32::from(looting)).round() as i32
-        };
-        let common = count(rng);
-        let rare = (mob.player_damage_ticks > 0
-            && !loot.rare.is_empty()
-            && rng.next_f32() < 0.025 + f32::from(looting) * 0.01)
-            .then(|| {
-                let mut name = loot.rare[rng.below(loot.rare.len() as u32) as usize];
-                if mob.fire > 0
-                    && let Some((raw, cooked)) = loot.cooked
-                    && name == raw
-                {
-                    name = cooked;
+    killer: Killer,
+    tool: &'a ItemStack,
+) -> Context<'a> {
+    Context {
+        tool,
+        luck: killer.luck,
+        biome: None,
+        origin: Origin::Mob {
+            victim: mob,
+            vehicle,
+            looting,
+            killer,
+        },
+    }
+}
+
+fn named_roll(world: &mut World, id: &str, context: &Context<'_>) -> Vec<ItemStack> {
+    let mut drops = Vec::new();
+    if let Some(table) = named_table(id) {
+        sequence(world, id, |_, rng| {
+            roll_table(table, context, rng, &mut |d| {
+                if !d.discard_unlocated {
+                    split(d, &mut |stack| drops.push(stack));
                 }
-                farm_stack(name, 1)
-            });
-        let secondary = loot.secondary.map(|item| farm_stack(item, count(rng)));
-        let player_bonus = loot
-            .player_bonus
-            .filter(|_| mob.player_damage_ticks > 0)
-            .map(|drop| drop(looting, rng));
-        [
-            Some(farm_stack(loot.common, common)),
-            secondary,
-            rare,
-            player_bonus,
-        ]
-    } else {
-        mob.ty
-            .loot
-            .filter(|_| mob.age >= 0)
-            .map_or([None, None, None, None], |loot| {
-                let bonus = |rng: &mut Rng| (rng.next_f32() * f32::from(looting)).round() as i32;
-                let other = loot.byproduct.map(|(item, max)| {
-                    let count = rng.below(max + 1) as i32 + bonus(rng);
-                    farm_stack(item, count)
-                });
-                let (min, max) = loot.meat_count;
-                let count = rng.between(min, max) as i32 + bonus(rng);
-                let meat = farm_stack(if mob.fire > 0 { loot.cooked } else { loot.raw }, count);
-                let extra = loot.extra.and_then(|extra| extra(mob));
-                [other, Some(meat), extra, None]
             })
-    };
-    stacks
-        .into_iter()
-        .flatten()
-        .filter(|stack| !stack.is_empty())
+        });
+    }
+    drops
+}
+
+pub(crate) fn kill(
+    world: &mut World,
+    mob: &Mob,
+    vehicle: Option<&'static str>,
+    looting: u8,
+    killer: Killer,
+    tool: &ItemStack,
+) -> Vec<ItemStack> {
+    if mob.age < 0 && mob.ty.hostile.is_none() {
+        return Vec::new();
+    }
+    named_roll(
+        world,
+        &mob_table(mob),
+        &mob_context(mob, vehicle, looting, killer, tool),
+    )
+}
+
+pub(crate) trait InteractionRandom: EnchantRandom {
+    fn shear(&mut self, mob: &Mob) -> SmallVec<[ItemStack; 5]>;
+}
+
+impl<R: LootRandom> InteractionRandom for R {
+    fn shear(&mut self, mob: &Mob) -> SmallVec<[ItemStack; 5]> {
+        let id = shearing_id(mob).expect("a shearable mob has a table");
+        let table = named_table(id).expect("registered shearing table");
+        let context = mob_context(mob, None, 0, Killer::default(), &ItemStack::EMPTY);
+        let mut stacks = SmallVec::new();
+        roll_table(table, &context, self, &mut |d| {
+            split(d, &mut |stack| stacks.push(stack))
+        });
+        stacks
+    }
+}
+
+fn shearing_id(mob: &Mob) -> Option<&'static str> {
+    Some(match mob.type_id.name() {
+        "minecraft:sheep" => "minecraft:shearing/sheep",
+        "minecraft:mooshroom" => "minecraft:shearing/mooshroom",
+        "minecraft:bogged" => "minecraft:shearing/bogged",
+        _ => return None,
+    })
+}
+
+pub(crate) fn interact(
+    world: &mut World,
+    mob: &mut Mob,
+    item: ItemId,
+    rng: &mut Rng,
+) -> Option<crate::entity::mob::MobInteraction> {
+    let interact = mob.ty.hooks.interact?;
+    if item.name() == "minecraft:shears"
+        && let Some(id) = shearing_id(mob)
+    {
+        sequence(world, id, |_, rng| interact(mob, item, rng))
+    } else {
+        interact(mob, item, rng)
+    }
+}
+
+pub(crate) fn entity_roll(world: &mut World, id: &str, mob: &Mob) -> Vec<ItemStack> {
+    named_roll(
+        world,
+        id,
+        &mob_context(mob, None, 0, Killer::default(), &ItemStack::EMPTY),
+    )
+}
+
+pub(crate) fn command_roll(
+    world: &mut World,
+    id: &str,
+    tool: &ItemStack,
+    biome: Option<&'static str>,
+    luck: f32,
+) -> Vec<ItemStack> {
+    named_roll(
+        world,
+        id,
+        &Context {
+            tool,
+            luck,
+            biome,
+            origin: Origin::Reward,
+        },
+    )
 }
 
 pub fn mob_experience(mob: &Mob, rng: &mut Rng) -> i32 {
@@ -1018,26 +1285,26 @@ pub fn farm_stack(path: &str, count: i32) -> ItemStack {
     ItemStack::new(id, count, None)
 }
 
-pub fn sheep_wool(colour: u8, count: i32) -> ItemStack {
+fn wool_colour(colour: u8) -> &'static str {
     let colours = [
-        "white_wool",
-        "orange_wool",
-        "magenta_wool",
-        "light_blue_wool",
-        "yellow_wool",
-        "lime_wool",
-        "pink_wool",
-        "gray_wool",
-        "light_gray_wool",
-        "cyan_wool",
-        "purple_wool",
-        "blue_wool",
-        "brown_wool",
-        "green_wool",
-        "red_wool",
-        "black_wool",
+        "white",
+        "orange",
+        "magenta",
+        "light_blue",
+        "yellow",
+        "lime",
+        "pink",
+        "gray",
+        "light_gray",
+        "cyan",
+        "purple",
+        "blue",
+        "brown",
+        "green",
+        "red",
+        "black",
     ];
-    farm_stack(colours[usize::from(colour & 15)], count)
+    colours[usize::from(colour & 15)]
 }
 
 #[cfg(test)]
@@ -1099,7 +1366,7 @@ mod tests {
         ItemId::from_name(name).unwrap()
     }
 
-    fn enchanted(name: &str, enchantment: &str, level: u8) -> ItemStack {
+    pub(super) fn enchanted(name: &str, enchantment: &str, level: u8) -> ItemStack {
         let id = SyncedRegistry::get("minecraft:enchantment")
             .and_then(|r| r.id_of(enchantment))
             .unwrap() as i32;
@@ -1119,6 +1386,7 @@ mod tests {
             state,
             pos: BlockPos::new(0, 64, 0),
             tool,
+            metadata: None,
             breaker: true,
             luck: 0.0,
             explosion_radius: None,
@@ -1275,4 +1543,143 @@ mod farm_tests {
         sheep.age = -1;
         assert_eq!(mob_drops(&sheep, 0, &mut rng).count(), 0);
     }
+}
+
+#[test]
+fn replay_vanilla_loot() {
+    use crate::entity::mob::test_type;
+    let Some(path) = std::env::var_os("GLOWBERRY_LOOT_TRACE") else {
+        return;
+    };
+    let trace =
+        std::fs::read_to_string(std::path::PathBuf::from(path).join("vanilla.tsv")).unwrap();
+    let sheep = Mob::new(test_type("sheep"), 1, [0.; 3]);
+    let zombie = Mob::new(test_type("zombie"), 2, [0.; 3]);
+    let tools = [
+        ItemStack::EMPTY,
+        farm_stack("shears", 1),
+        tests::enchanted("minecraft:diamond_pickaxe", "minecraft:fortune", 3),
+        tests::enchanted("minecraft:diamond_pickaxe", "minecraft:silk_touch", 1),
+    ];
+    // Map iteration order differs between Java and Rust.
+    fn canonical(stack: ItemStack) -> ItemStack {
+        let Some(patch) = stack.patch() else {
+            return stack;
+        };
+        let mut changes = patch
+            .added()
+            .iter()
+            .cloned()
+            .map(|(k, mut value)| {
+                if let Component::Enchantments(entries) = &mut value {
+                    entries.sort_by_key(|entry| entry.id);
+                }
+                (k, Some(value))
+            })
+            .chain(patch.removed().iter().map(|k| (*k, None)))
+            .collect::<Vec<_>>();
+        changes.sort_by_key(|(key, _)| *key);
+        ItemStack::new(
+            stack.item(),
+            stack.count(),
+            ComponentPatch::from_changes(changes).unwrap(),
+        )
+    }
+
+    fn decode(field: &str) -> ItemStack {
+        let (_, hex) = field.rsplit_once(':').unwrap();
+        let bytes = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect::<Vec<_>>();
+        let mut reader = glowberry_protocol::Reader::new(&bytes);
+        let stack =
+            ItemStack::decode_optional(&mut reader, glowberry_protocol::item::StackCodec::Trusted)
+                .unwrap();
+        assert_eq!(reader.remaining(), 0);
+        canonical(stack)
+    }
+
+    let chest = Compound::new().with("CustomName", "Loot");
+    let mut errors = Vec::new();
+    let mut ids = std::collections::BTreeSet::new();
+    for row in trace.lines() {
+        let mut fields = row.split('\t');
+        let id = fields.next().unwrap();
+        ids.insert(id);
+        let trial = fields.next().unwrap().parse::<i64>().unwrap();
+        let state = BlockState(fields.next().unwrap().parse().unwrap());
+        let tool = &tools[trial as usize];
+        let player = matches!(trial, 1 | 2);
+        let block = Breaking {
+            pos: BlockPos::new(0, 140, 0),
+            state,
+            metadata: (id == "minecraft:blocks/chest").then_some(&chest),
+            tool,
+            breaker: true,
+            luck: if player { 2. } else { 0. },
+            explosion_radius: (trial == 1).then_some(3.),
+            block_at: &|_| glowberry_data::block::AIR,
+        };
+        let victim = if id.contains(":charged_creeper/") {
+            &zombie
+        } else {
+            &sheep
+        };
+        let context = if id.contains(":blocks/") {
+            Context::block(&block)
+        } else {
+            mob_context(
+                victim,
+                None,
+                if trial == 2 { 3 } else { 0 },
+                Killer {
+                    player,
+                    luck: block.luck,
+                    ..Default::default()
+                },
+                tool,
+            )
+        };
+
+        let mut actual = Vec::new();
+        let mut collect = |drop: Drop| {
+            if !drop.discard_unlocated {
+                split(drop, &mut |stack| actual.push(canonical(stack)));
+            }
+        };
+        let table = named_table(id).unwrap();
+        if trial == 3 {
+            roll_table(
+                table,
+                &context,
+                &mut Xoroshiro::named(42, Some(id)),
+                &mut collect,
+            );
+        } else {
+            roll_table(
+                table,
+                &context,
+                &mut CarverRandom::new(42 + trial),
+                &mut collect,
+            );
+        }
+        let expected = fields.map(decode).collect::<Vec<_>>();
+        if expected.len() != actual.len()
+            || expected
+                .iter()
+                .zip(&actual)
+                .any(|(a, b)| !crate::inventory::same_stack(a, b))
+        {
+            errors.push(format!("{row} got {actual:?}"));
+        }
+    }
+    assert_eq!(ids.len(), 1473);
+    assert_eq!(trace.lines().count(), 1473 * 4);
+    assert!(
+        errors.is_empty(),
+        "{} differences\n{}",
+        errors.len(),
+        errors.join("\n")
+    );
 }

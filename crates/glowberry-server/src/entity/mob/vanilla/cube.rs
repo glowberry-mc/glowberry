@@ -1,5 +1,5 @@
 use super::*;
-use hostile::{Despawn, Hostile, Loot, PlayerTargeting};
+use hostile::{Despawn, Hostile, PlayerTargeting};
 
 /// The five state bytes: the size, grounded goal updates to wait, ticks until
 /// it picks a new heading to wander along, and that heading in whole
@@ -9,15 +9,6 @@ const WAS_ON_GROUND: u16 = 0x8000;
 const MAX_SIZE: i32 = 127;
 /// Each piece takes the next corner, a quarter of the parent's width out.
 const SPLIT_CORNERS: [[f32; 2]; 4] = [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]];
-
-const SLIME_LOOT: Loot = Loot {
-    common: "slime_ball",
-    count: (0, 2),
-    secondary: None,
-    player_bonus: None,
-    rare: &[],
-    cooked: None,
-};
 
 const STATS: [ScaledAttribute; 3] = [
     ("minecraft:attack_damage", |mob| f64::from(size(mob))),
@@ -87,7 +78,6 @@ pub(super) const SLIME: MobType = MobType {
         baby: None,
         armour: 0.0,
         experience: 1,
-        loot: Some(SLIME_LOOT),
     }),
     natural_spawn: Some(NaturalSpawn::Slime),
     food: None,
@@ -98,7 +88,6 @@ pub(super) const SLIME: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: [1, 0, 0, 0, 0],
-    loot: None,
     sounds: &sounds!("slime"),
     hooks: MobHooks {
         scaled_attributes: &STATS,
@@ -126,7 +115,6 @@ pub(super) const SLIME: MobType = MobType {
             _ => "",
         }),
         attack: Some(AttackGoal::Hop(&SLIME_HOP)),
-        loot_condition: Some(|mob| size(mob) == 1),
         experience: Some(|mob, _| size(mob)),
         scale: Some(|mob| size(mob) as f32),
         // A cube is checked for room as if it were a size 4.
@@ -150,11 +138,6 @@ pub(super) const MAGMA_CUBE: MobType = MobType {
     translation: "entity.minecraft.magma_cube",
     hostile: Some(Hostile {
         armour: 3.0,
-        loot: Some(Loot {
-            common: "magma_cream",
-            count: (-2, 1),
-            ..SLIME_LOOT
-        }),
         ..SLIME.hostile.unwrap()
     }),
     natural_spawn: Some(NaturalSpawn::AnyLightMonster),
@@ -173,7 +156,6 @@ pub(super) const MAGMA_CUBE: MobType = MobType {
             _ => "",
         }),
         attack: Some(AttackGoal::Hop(&MAGMA_HOP)),
-        loot_condition: Some(|mob| size(mob) > 1),
         fire_immune: true,
         ..SLIME.hooks
     },

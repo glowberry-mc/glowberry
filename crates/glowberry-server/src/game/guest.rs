@@ -942,20 +942,23 @@ unsafe extern "C" fn cb_get_block_drops(
             })
             .unwrap_or_default();
         let pos = BlockPos::new(x, y, z);
-        let world = &game.world;
-        let block_at = |p: BlockPos| world.block(p);
-        let drops = loot::block_drops(
-            &Breaking {
-                state,
-                pos,
-                tool: &tool,
-                breaker: conn_id >= 0,
-                luck: 0.0,
-                explosion_radius: None,
-                block_at: &block_at,
-            },
-            &mut game.rng,
-        );
+        let drops = state.block().loot_id().map_or_else(Vec::new, |id| {
+            loot::sequence(&mut game.world, id, |world, rng| {
+                loot::block_drops(
+                    &Breaking {
+                        state,
+                        pos,
+                        tool: &tool,
+                        metadata: world.block_entity(pos).and_then(|e| e.metadata()),
+                        breaker: conn_id >= 0,
+                        luck: 0.,
+                        explosion_radius: None,
+                        block_at: &|at| world.block(at),
+                    },
+                    rng,
+                )
+            })
+        });
 
         let mut count = 0usize;
         for stack in drops {

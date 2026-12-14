@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::entity::riding::{Exit, Jockey, Riding, Saddle, Steering};
-use crate::loot::{farm_stack, sheep_wool};
+#[cfg(test)]
+use crate::loot::farm_stack;
 use glowberry_data::{TagKey, tags};
 
 pub(super) fn register(registry: &mut MobRegistry) {
@@ -142,13 +143,6 @@ static PIG: MobType = MobType {
         default: "minecraft:classic",
     }),
     initial_state: [0; 5],
-    loot: Some(&MobLoot {
-        raw: "porkchop",
-        cooked: "cooked_porkchop",
-        meat_count: (1, 3),
-        byproduct: None,
-        extra: None,
-    }),
     sounds: &sounds!("pig"),
     hooks: MobHooks {
         initial_metadata: Some(|mob, values| {
@@ -203,13 +197,6 @@ pub(crate) const COW: MobType = MobType {
         default: "minecraft:classic",
     }),
     initial_state: [0; 5],
-    loot: Some(&MobLoot {
-        raw: "beef",
-        cooked: "cooked_beef",
-        meat_count: (1, 3),
-        byproduct: Some(("leather", 2)),
-        extra: None,
-    }),
     sounds: &sounds!("cow"),
     hooks: MobHooks {
         initial_metadata: Some(|mob, values| {
@@ -259,13 +246,6 @@ static SHEEP: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: [0; 5],
-    loot: Some(&MobLoot {
-        raw: "mutton",
-        cooked: "cooked_mutton",
-        meat_count: (1, 2),
-        byproduct: None,
-        extra: Some(|mob| (!sheared(mob)).then(|| sheep_wool(mob.state[0], 1))),
-    }),
     sounds: &sounds!("sheep"),
     hooks: MobHooks {
         metadata: Some(|mob, values| {
@@ -327,13 +307,6 @@ static CHICKEN: MobType = MobType {
         let [a, b, c, d] = 6000_i32.to_ne_bytes();
         [a, b, c, d, 0]
     },
-    loot: Some(&MobLoot {
-        raw: "chicken",
-        cooked: "cooked_chicken",
-        meat_count: (1, 1),
-        byproduct: Some(("feather", 2)),
-        extra: None,
-    }),
     sounds: &sounds!("chicken"),
     hooks: MobHooks {
         initial_metadata: Some(|mob, values| {
@@ -449,7 +422,7 @@ fn inherit_wool(child: &mut Mob, first: &Mob, second: &Mob, rng: &mut Rng) {
     child.state[0] = mixed.map_or_else(|| colours[rng.below(2) as usize], |colour| colour as u8);
 }
 
-fn sheared(mob: &Mob) -> bool {
+pub(crate) fn sheared(mob: &Mob) -> bool {
     mob.state[0] & SHEARED != 0
 }
 
@@ -498,17 +471,20 @@ fn generated_sheep(
     };
 }
 
-fn shear(mob: &mut Mob, item: ItemId, rng: &mut Rng) -> Option<MobInteraction> {
+fn shear(
+    mob: &mut Mob,
+    item: ItemId,
+    rng: &mut dyn crate::loot::InteractionRandom,
+) -> Option<MobInteraction> {
     if item.name() != "minecraft:shears" || mob.age < 0 || sheared(mob) {
         return None;
     }
+    let drops = rng.shear(mob);
     mob.state[0] |= SHEARED;
     mob.sync.dirty = true;
     Some(MobInteraction {
         convert_to: None,
-        drops: (0..=rng.below(3))
-            .map(|_| sheep_wool(mob.state[0], 1))
-            .collect(),
+        drops,
         sound: "minecraft:entity.sheep.shear",
         pitch: 1.0,
         tool_damage: 1,
@@ -558,19 +534,10 @@ fn lay_egg(mob: &mut Mob, rng: &mut Rng) -> Option<PendingDrop> {
         return None;
     }
     set_egg_timer(mob, 6000 + rng.below(6000) as i32);
-    Some(chicken_egg)
-}
-
-fn chicken_egg(mob: &Mob) -> MobDrop {
-    let item = match mob.ty.variant_name(mob.variant, false) {
-        Some("minecraft:cold") => "blue_egg",
-        Some("minecraft:warm") => "brown_egg",
-        _ => "egg",
-    };
-    MobDrop {
-        stack: farm_stack(item, 1),
+    Some(&MobDrop {
+        table: "minecraft:gameplay/chicken_lay",
         sound: "minecraft:entity.chicken.egg",
-    }
+    })
 }
 
 #[cfg(test)]

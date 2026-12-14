@@ -1,12 +1,12 @@
-//! Views over block drops, interaction, chest, fishing and bartering loot in the data image.
+//! Views over the deferred loot section of the data image.
 
 use std::{fmt, sync::OnceLock};
 
 use glowberry_bake::{Image, Pod, Span, Str, View};
 
 pub use crate::bake::loot::{
-    ConditionRecord, EnchantmentRecord, EntryRecord, FunctionRecord, LevelRecord, PoolRecord,
-    PropertyRecord,
+    ConditionRecord, EnchantmentRecord, EntryRecord, FunctionRecord, LevelRecord, NamedNumber,
+    PoolRecord, PropertyRecord,
 };
 use crate::{
     BlockId, ItemId, TagKey,
@@ -22,16 +22,24 @@ pub(crate) fn loot() -> View<LootRoot> {
 }
 
 impl BlockId {
-    /// What the block drops when broken, if it drops anything at all.
+    fn loot_record(self) -> Option<&'static crate::bake::loot::NamedTable> {
+        let root = loot();
+        let index = *root.slice(root.by_block).get(usize::from(self.0))?;
+        root.slice(root.named)
+            .get(usize::from(index.checked_sub(1)?))
+    }
+
+    /// Wall forms share the standing block's table and random sequence.
+    pub fn loot_id(self) -> Option<&'static str> {
+        Some(loot().str(self.loot_record()?.name))
+    }
+
     pub fn loot_table(self) -> Option<LootTable> {
-        let loot = loot();
-        let index = *loot.slice(loot.by_block).get(usize::from(self.0))?;
-        let table = &loot.slice(loot.blocks)[usize::from(index.checked_sub(1)?)];
-        Some(table.decode(loot.image()))
+        Some(self.loot_record()?.table.decode(loot().image()))
     }
 }
 
-/// Named chest, interaction and fishing loot tables, including nested entries.
+/// Resolve a full id or a path in the default namespace.
 pub fn named_table(id: &str) -> Option<LootTable> {
     let loot = loot();
     let named = loot.slice(loot.named);
@@ -47,11 +55,6 @@ pub fn named_table(id: &str) -> Option<LootTable> {
         })
         .ok()?;
     Some(named[index].table.decode(loot.image()))
-}
-
-pub fn piglin_bartering() -> LootTable {
-    let loot = loot();
-    loot.piglin.decode(loot.image())
 }
 
 /// A list of loot records. Decode each child only when evaluation visits it.
@@ -125,6 +128,7 @@ pub enum LootEntry {
     /// An empty result or another named table, picked like an item entry.
     Table {
         table: Option<&'static str>,
+        inline: Option<LootTable>,
         weight: u32,
         quality: i32,
         conditions: LootList<ConditionRecord>,
@@ -138,7 +142,6 @@ pub enum LootEntry {
     Dynamic {
         conditions: LootList<ConditionRecord>,
     },
-    Unsupported,
 }
 
 /// A number drawn per use.
@@ -154,7 +157,18 @@ pub enum LootNumber {
 #[derive(Debug)]
 pub enum LootCondition {
     KilledByPlayer,
-    Vehicle(&'static str),
+    Vehicle(&'static str, bool),
+    Subject(&'static str),
+    Sheep(&'static str),
+    Chicken(&'static str),
+    Mooshroom(&'static str),
+    SmallCube(bool),
+    Captain,
+    SkeletonKiller,
+    Smelts,
+    Frog(&'static str),
+    Lightning,
+    Fireball,
     OnFire,
     LootingChance {
         unenchanted: f32,
@@ -179,7 +193,6 @@ pub enum LootCondition {
     Biome(&'static str),
     EntityPresent,
     MatchTool(ToolMatch),
-    Unsupported,
 }
 
 pub struct InvertedCondition(pub(crate) LootList<ConditionRecord>);
@@ -222,7 +235,12 @@ pub struct LootFunction {
 
 #[derive(Debug)]
 pub enum LootFunctionKind {
-    LootingIncrease(LootNumber),
+    LootingIncrease(LootNumber, i64),
+    Trim(&'static str),
+    Instrument(LootList<Str>),
+    Amplifier(LootNumber),
+    Enchantments(LootList<NamedNumber>),
+    Stew(LootList<NamedNumber>),
     Smelt,
     ExplorationMap(crate::villagers::MapTarget),
     MapName(&'static str),
@@ -259,8 +277,7 @@ pub enum LootFunctionKind {
         block: BlockId,
         properties: LootList<Str>,
     },
-    CopyBlockEntityComponents,
-    Unsupported,
+    CopyBlockEntityComponents(LootList<Str>),
 }
 
 #[derive(Debug)]
@@ -286,5 +303,14 @@ impl<T: LootRecord<Value: fmt::Debug>> fmt::Debug for LootList<T> {
 impl fmt::Debug for InvertedCondition {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.term().fmt(f)
+    }
+}
+
+#[test]
+fn all_loot_tables() {
+    let loot = loot();
+    assert_eq!(loot.named.len(), 1473);
+    for entry in loot.slice(loot.named) {
+        assert!(named_table(loot.str(entry.name)).is_some());
     }
 }

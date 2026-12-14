@@ -50,7 +50,7 @@ pub(super) async fn handle(bot: Client, event: Event, visit: Visit) -> Result<()
     }
 }
 
-async fn open(bot: &Client, pos: BlockPos) -> Result<ContainerHandle> {
+pub(super) async fn open(bot: &Client, pos: BlockPos) -> Result<ContainerHandle> {
     bot.look_at(pos.center());
     let handle = bot
         .open_container_at(pos)

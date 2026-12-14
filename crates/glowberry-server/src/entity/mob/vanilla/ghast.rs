@@ -41,7 +41,6 @@ pub(super) static GHAST: MobType = MobType {
         baby: None,
         armour: 0.0,
         experience: 5,
-        loot: None,
     }),
     natural_spawn: Some(NaturalSpawn::Ghast),
     food: None,
@@ -52,7 +51,6 @@ pub(super) static GHAST: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: [1, 0, 0, 0, 0],
-    loot: None,
     sounds: &MobSounds {
         ambient: "minecraft:entity.ghast.ambient",
         hurt: "minecraft:entity.ghast.hurt",
@@ -78,7 +76,7 @@ pub(super) static GHAST: MobType = MobType {
         flight: Some(FlightGoal::Drift),
         fire_immune: true,
         attack: Some(AttackGoal::LargeFireball),
-        drops: Some(drops),
+
         ..MobHooks::DEFAULT
     },
 };
@@ -94,15 +92,4 @@ pub fn charge(mob: &Mob) -> i8 {
 pub fn set_charge(mob: &mut Mob, ticks: i8) {
     mob.sync.dirty |= (charge(mob) > 10) != (ticks > 10);
     mob.state[1] = ticks as u8;
-}
-
-fn drops(_: &Mob, looting: u8, rng: &mut Rng) -> SmallVec<[ItemStack; 4]> {
-    [("ghast_tear", 2), ("gunpowder", 3)]
-        .into_iter()
-        .map(|(name, bound)| {
-            let count =
-                rng.below(bound) as i32 + (rng.next_f32() * f32::from(looting)).round() as i32;
-            farm_stack(name, count)
-        })
-        .collect()
 }

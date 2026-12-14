@@ -51,7 +51,6 @@ pub(super) static STRIDER: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: [0; 5],
-    loot: None,
     sounds: &sounds!("strider"),
     hooks: MobHooks {
         lava_walker: true,
@@ -71,11 +70,6 @@ pub(super) static STRIDER: MobType = MobType {
             } else {
                 mob.ty.sounds.get(action)
             }
-        }),
-        drops: Some(|_, looting, rng| {
-            let count =
-                2 + rng.below(4) as i32 + (rng.next_f32() * f32::from(looting)).round() as i32;
-            smallvec::smallvec![farm_stack("string", count)]
         }),
         ..MobHooks::DEFAULT
     },

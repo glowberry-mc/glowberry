@@ -276,6 +276,9 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
                 V::Bool(data.byte("tracked").unwrap_or(1) != 0),
             ])))
         }
+        "instrument" => Component::Other(ComponentValue::VarInt(
+            registry_id("minecraft:instrument", tag.as_str()?)? + 1,
+        )),
         "ominous_bottle_amplifier" => {
             let level = tag.as_int()?;
             if !(0..=4).contains(&level) {

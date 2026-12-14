@@ -735,7 +735,11 @@ impl Game {
                 hand: Hand::Off,
             }),
         );
-        for reward in loot::piglin_barter(&mut self.rng) {
+        for reward in loot::entity_roll(
+            &mut self.world,
+            "minecraft:gameplay/piglin_bartering",
+            self.entities.mob(slot),
+        ) {
             self.spawn_item(
                 pos,
                 velocity,

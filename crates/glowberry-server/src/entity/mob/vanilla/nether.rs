@@ -3,7 +3,7 @@ use std::sync::{Arc, OnceLock};
 
 use super::*;
 use crate::entity::saved::{read_uuid, uuid_words};
-use hostile::{Baby, Despawn, Hostile, Loot, Melee, PlayerTargeting};
+use hostile::{Baby, Despawn, Hostile, Melee, PlayerTargeting};
 
 pub const ZOMBIFIED: &str = "minecraft:zombified_piglin";
 
@@ -47,14 +47,6 @@ pub(super) static ZOMBIFIED_PIGLIN: MobType = MobType {
         }),
         armour: 2.0,
         experience: 5,
-        loot: Some(Loot {
-            common: "rotten_flesh",
-            count: (0, 1),
-            secondary: Some("gold_nugget"),
-            player_bonus: None,
-            rare: &["gold_ingot"],
-            cooked: None,
-        }),
     }),
     natural_spawn: Some(NaturalSpawn::NetherMonster {
         baby_group_chance: 0.05,
@@ -67,7 +59,6 @@ pub(super) static ZOMBIFIED_PIGLIN: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: [0; 5],
-    loot: None,
     sounds: &sounds!("zombified_piglin"),
     hooks: MobHooks {
         metadata: Some(|mob, values| values.push((16, EntityData::Bool(mob.age < 0)))),
@@ -212,7 +203,6 @@ const TUSKED_HOSTILE: Hostile = Hostile {
     baby: Some(TUSKED_BABY),
     armour: 0.0,
     experience: 5,
-    loot: None,
 };
 
 pub(super) const HOGLIN_TYPE: MobType = MobType {
@@ -259,13 +249,6 @@ pub(super) const HOGLIN_TYPE: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: [0; 5],
-    loot: Some(&MobLoot {
-        raw: "porkchop",
-        cooked: "cooked_porkchop",
-        meat_count: (2, 4),
-        byproduct: Some(("leather", 1)),
-        extra: None,
-    }),
     sounds: &sounds!("hoglin"),
     hooks: MobHooks {
         metadata: Some(|mob, values| {
@@ -297,20 +280,9 @@ pub(super) const HOGLIN_TYPE: MobType = MobType {
 pub(super) static ZOGLIN_TYPE: MobType = MobType {
     translation: "entity.minecraft.zoglin",
     breeding: None,
-    hostile: Some(Hostile {
-        loot: Some(Loot {
-            common: "rotten_flesh",
-            count: (1, 3),
-            secondary: None,
-            player_bonus: None,
-            rare: &[],
-            cooked: None,
-        }),
-        ..TUSKED_HOSTILE
-    }),
+    hostile: Some(TUSKED_HOSTILE),
     natural_spawn: None,
     food: None,
-    loot: None,
     sounds: &sounds!("zoglin"),
     hooks: MobHooks {
         metadata: Some(|mob, values| values.push((16, EntityData::Bool(mob.age < 0)))),
@@ -415,7 +387,6 @@ const PIGLIN_HOSTILE: Hostile = Hostile {
     }),
     armour: 0.0,
     experience: 5,
-    loot: None,
 };
 
 pub(super) const PIGLIN_TYPE: MobType = MobType {
@@ -446,7 +417,6 @@ pub(super) const PIGLIN_TYPE: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: [0; 5],
-    loot: None,
     sounds: &sounds!("piglin"),
     hooks: MobHooks {
         metadata: Some(|mob, values| {

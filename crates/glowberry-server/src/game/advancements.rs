@@ -199,7 +199,13 @@ impl Game {
         let entry = tree::get(i);
         for table in entry.loot() {
             let luck = self.players[index].effects.luck();
-            for stack in crate::loot::advancement(table, luck, &mut self.rng) {
+            for stack in crate::loot::command_roll(
+                &mut self.world,
+                table,
+                &glowberry_protocol::item::ItemStack::EMPTY,
+                None,
+                luck,
+            ) {
                 let remainder = self.players[index].inventory.add(stack);
                 self.drop_given_item(index, remainder);
             }

@@ -214,6 +214,14 @@ impl Game {
         } else {
             DamageKind::Explosion
         };
+        let mut head = cause
+            .and_then(|id| self.entities.by_id(id))
+            .filter(|s| s.is_mob())
+            .is_some_and(|s| crate::entity::mob::vanilla::creeper::charged(self.entities.mob(s)))
+            && self
+                .world
+                .game_rules()
+                .get_bool("minecraft:mob_drops", true);
         let attacker = cause.map(|id| (id, blast.centre));
         let reach = f64::from(blast.power * 2.0) + 1.0;
         let area = Aabb {
@@ -316,6 +324,7 @@ impl Game {
                         mob.bbox(),
                         resistance,
                     );
+                    let alive = mob.health > 0.;
                     if !wind {
                         self.damage_mob(
                             slot,
@@ -325,6 +334,18 @@ impl Game {
                             0,
                             false,
                         );
+                    }
+                    let victim = self.entities.mob(slot);
+                    if head && alive && victim.health <= 0. {
+                        let stacks = loot::entity_roll(
+                            &mut self.world,
+                            "minecraft:charged_creeper/root",
+                            victim,
+                        );
+                        head = stacks.is_empty();
+                        for stack in stacks {
+                            self.mob_drop(pos, stack);
+                        }
                     }
                     let mob = self.entities.mob_mut(slot);
                     push(&mut mob.vel, impact.impulse);
@@ -414,15 +435,6 @@ impl Game {
         let entity = self.world.remove_block_entity(pos);
         if drops_enabled {
             let empty = &ItemStack::EMPTY;
-            let context = Breaking {
-                state,
-                pos,
-                tool: empty,
-                breaker: has_source,
-                luck: 0.0,
-                explosion_radius: radius,
-                block_at: &|at| self.world.block(at),
-            };
             let shulker = match &entity {
                 Some(BlockEntityData::Storage(storage))
                     if storage.kind == StorageKind::ShulkerBox =>
@@ -431,13 +443,30 @@ impl Game {
                 }
                 _ => None,
             };
-            loot::for_block_drop(&context, &mut self.rng, |stack| {
-                let stack = match shulker {
-                    Some(storage) => storage.pack_shulker(stack),
-                    None => stack,
-                };
-                combine_drop(drops, pos, stack)
-            });
+            if let Some(id) = state.block().loot_id() {
+                loot::sequence(&mut self.world, id, |world, rng| {
+                    let context = Breaking {
+                        state,
+                        pos,
+                        tool: empty,
+                        metadata: match &entity {
+                            Some(BlockEntityData::Unmodelled(nbt)) => Some(nbt),
+                            _ => None,
+                        },
+                        breaker: has_source,
+                        luck: 0.0,
+                        explosion_radius: radius,
+                        block_at: &|at| world.block(at),
+                    };
+                    loot::for_block_drop(&context, rng, |stack| {
+                        let stack = match shulker {
+                            Some(storage) => storage.pack_shulker(stack),
+                            None => stack,
+                        };
+                        combine_drop(drops, pos, stack)
+                    });
+                });
+            }
             match entity {
                 Some(BlockEntityData::Storage(storage))
                     if storage.kind != StorageKind::ShulkerBox =>

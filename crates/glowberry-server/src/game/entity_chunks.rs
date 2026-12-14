@@ -343,7 +343,6 @@ pub(super) mod tests {
             appearance: None,
             voice: None,
             initial_state: [0; 5],
-            loot: None,
             sounds: &MobSounds {
                 ambient: "minecraft:entity.goat.ambient",
                 hurt: "minecraft:entity.goat.hurt",

@@ -26,7 +26,7 @@ use super::{
     physics::{self, BubbleContact, BubbleSurfaces, Terrain},
     saved,
 };
-use crate::{loot::MobLoot, rng::Rng, vitals::DamageKind, world::chunk::MIN_Y};
+use crate::{rng::Rng, vitals::DamageKind, world::chunk::MIN_Y};
 
 pub const BABY_AGE: i32 = -24_000;
 pub const BREEDING_COOLDOWN: i32 = 6000;
@@ -186,7 +186,7 @@ pub struct MobType {
     pub appearance: Option<Variant>,
     pub voice: Option<Variant>,
     pub initial_state: [u8; 5],
-    pub loot: Option<&'static MobLoot>,
+
     pub sounds: &'static MobSounds,
     pub hooks: MobHooks,
 }
@@ -278,23 +278,20 @@ impl MobSounds {
 
 pub type Metadata<'a> = SmallVec<[(u8, EntityData<'a>); 16]>;
 type MetadataHook = fn(&Mob, &mut Metadata<'_>);
-type InteractHook = fn(&mut Mob, ItemId, &mut Rng) -> Option<MobInteraction>;
-type PendingDrop = fn(&Mob) -> MobDrop;
+type InteractHook =
+    fn(&mut Mob, ItemId, &mut dyn crate::loot::InteractionRandom) -> Option<MobInteraction>;
+type PendingDrop = &'static MobDrop;
 type HostilePursuitHook = fn(&mut Mob, bool, Option<f64>, &dyn Fn(&Mob) -> bool) -> bool;
 type TickHook = fn(&mut Mob, &mut Rng) -> Option<PendingDrop>;
 /// An effect's registry name and ticks.
 type HitEffect = fn(&Mob, glowberry_anvil::Difficulty, f32) -> Option<(&'static str, i32)>;
-
-/// Rolls a mob's drops from its looting level.
-type DropsFn = fn(&Mob, u8, &mut Rng) -> SmallVec<[ItemStack; 4]>;
 
 type ScaledAttribute = (&'static str, fn(&Mob) -> f64);
 
 pub struct MobHooks {
     /// Attribute bases derived from inline state unless explicitly overridden.
     pub scaled_attributes: &'static [ScaledAttribute],
-    /// A condition on the whole hostile loot table.
-    pub loot_condition: Option<fn(&Mob) -> bool>,
+
     /// State the type keeps beyond the shared fields, made with each mob.
     pub data: Option<fn() -> Box<dyn MobData>>,
     /// Width, height and eye height of a baby, when it isn't half the adult.
@@ -339,8 +336,7 @@ pub struct MobHooks {
     pub lava_walker: bool,
     /// Replaces the ordinary melee or ranged goal.
     pub attack: Option<AttackGoal>,
-    /// What it drops when killed, in place of the hostile loot list.
-    pub drops: Option<DropsFn>,
+
     pub loot_table: Option<&'static str>,
     /// Experience for a kill by a player, in place of the hostile base value.
     pub experience: Option<fn(&Mob, &mut Rng) -> i32>,
@@ -413,7 +409,7 @@ pub struct Hop {
 impl MobHooks {
     pub const DEFAULT: Self = Self {
         scaled_attributes: &[],
-        loot_condition: None,
+
         data: None,
         baby_dimensions: None,
         stroll_speed: None,
@@ -443,7 +439,7 @@ impl MobHooks {
         water_conversion: None,
         lava_walker: false,
         attack: None,
-        drops: None,
+
         loot_table: None,
         experience: None,
         melee_kind: DamageKind::MobAttack,
@@ -489,7 +485,7 @@ impl MobType {
 }
 
 pub struct MobDrop {
-    pub stack: ItemStack,
+    pub table: &'static str,
     pub sound: &'static str,
 }
 
