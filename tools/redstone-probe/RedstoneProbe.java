@@ -588,6 +588,10 @@ public final class RedstoneProbe {
             } else if (List.of("book", "button", "open", "close", "touch").contains(fields[1])) {
                 var pos = position(fields, 2, layout.y());
                 layout.actions().add(new Action(tick, period, fields[1], pos, pos, null, fields[5]));
+            } else if (fields[1].equals("data")) {
+                var pos = position(fields, 2, layout.y());
+                String command = "data merge block " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + " " + fields[5];
+                layout.actions().add(new Action(tick, period, "cmd", null, null, null, command));
             } else if (fields[1].equals("items")) {
                 var pos = position(fields, 2, layout.y());
                 String command = "item replace block " + pos.getX() + " " + pos.getY() + " " + pos.getZ()

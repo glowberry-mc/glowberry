@@ -1745,3 +1745,67 @@ case dispense_return 96 5 -1 3 5312 0 5327 15
 0 items 5314 0 2 7 bucket 2
 0 items 5314 0 2 8 bucket 2
 2 5313 0 2 redstone_block
+
+case dispense_shear 96 5 -1 3 5600 0 5615 15
+0 5600 -1 0 5615 -1 15 stone
+0 5602 0 2 dispenser[facing=east]
+0 items 5602 0 2 4 shears 1
+0 5603 0 2 beehive[facing=east,honey_level=5]
+0 data 5603 0 2 {id:"minecraft:beehive",bees:[{entity_data:{id:"minecraft:bee"},ticks_in_hive:0,min_ticks_in_hive:600},{entity_data:{id:"minecraft:bee"},ticks_in_hive:0,min_ticks_in_hive:600}]}
+0 5602 0 5 dispenser[facing=east]
+0 items 5602 0 5 4 glass_bottle 2
+0 5603 0 5 beehive[facing=east,honey_level=5]
+0 data 5603 0 5 {id:"minecraft:beehive",bees:[{entity_data:{id:"minecraft:bee"},ticks_in_hive:0,min_ticks_in_hive:600},{entity_data:{id:"minecraft:bee"},ticks_in_hive:0,min_ticks_in_hive:600}]}
+0 5602 0 8 dispenser[facing=east]
+0 items 5602 0 8 4 shears 1
+1 summon mooshroom 5603.5 0 8.5 {NoAI:1b}
+0 5602 0 11 dispenser[facing=east]
+0 items 5602 0 11 4 shears 1
+1 summon pig 5603.5 0 11.5 {NoAI:1b,equipment:{saddle:{id:"minecraft:saddle",count:1}}}
+0 5607 0 5 dispenser[facing=east]
+0 items 5607 0 5 4 shears 1
+1 summon sheep 5608.5 0 5.5 {NoAI:1b,Color:0b,Sheared:1b}
+2 5601 0 2 redstone_block
+2 5601 0 5 redstone_block
+2 5601 0 8 redstone_block
+2 5601 0 11 redstone_block
+2 5606 0 5 redstone_block
+
+case dispense_chest 96 10 -1 3 5632 0 5647 15
+0 5632 -1 0 5647 -1 15 stone
+0 5639 0 2 dispenser[facing=east]
+0 items 5639 0 2 4 water_bucket 1
+0 5640 0 2 oak_slab
+0 5639 0 5 dispenser[facing=east]
+0 items 5639 0 5 4 flint_and_steel 1
+0 5640 0 5 campfire[lit=false]
+0 5639 0 8 dispenser[facing=east]
+0 items 5639 0 8 4 honeycomb 1
+0 5640 0 8 copper_chest[facing=north,type=left]
+0 5641 0 8 copper_chest[facing=north,type=right]
+0 5639 0 11 dropper[facing=east]
+0 items 5639 0 11 4 stone 1
+0 5640 0 11 beehive[facing=east]
+2 5638 0 2 redstone_block
+2 5638 0 5 redstone_block
+2 5638 0 8 redstone_block
+2 5638 0 11 redstone_block
+
+case dispense_leash 96 10 -1 3 5664 0 5679 15
+0 5664 -1 0 5679 -1 15 stone
+0 5667 0 2 dispenser[facing=east]
+0 items 5667 0 2 4 shears 1
+0 5670 0 2 oak_fence
+1 summon pig 5668.5 0 2.5 {NoAI:1b,leash:[I;5670,96,2]}
+2 5666 0 2 redstone_block
+
+case dispense_eject 96 10 -1 3 5696 0 5711 15
+0 5696 -1 0 5711 -1 15 stone
+0 5698 0 2 dropper[facing=east]
+0 items 5698 0 2 4 stone 1
+0 5699 0 2 oak_sign
+0 5698 0 5 dropper[facing=east]
+0 items 5698 0 5 4 stone 1
+0 5699 0 5 bell[attachment=floor,facing=north]
+2 5697 0 2 redstone_block
+2 5697 0 5 redstone_block

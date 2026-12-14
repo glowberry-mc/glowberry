@@ -103,10 +103,10 @@ pub(super) fn tool(
     }
     let (right, left) = resolve_chest_pair(pos, |at| level.block(at));
     let partner = left.map(|left| if pos == right { left } else { right });
+    if actor.is_none() {
+        level.play_sound(None, pos, "minecraft:item.honeycomb.wax_on", 1.0, 1.0);
+    }
     for at in std::iter::once(pos).chain(partner) {
-        if actor.is_none() {
-            level.play_sound(None, pos, "minecraft:item.honeycomb.wax_on", 1.0, 1.0);
-        }
         level.level_event(None, event, at, 0);
         if axe_sound.is_none() && actor.is_some() {
             // Both wax sounds originate at the clicked half.

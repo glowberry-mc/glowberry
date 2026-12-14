@@ -204,6 +204,7 @@ fn interact(mob: &mut Mob, item: ItemId, _: &mut Rng) -> Option<MobInteraction> 
         return None;
     };
     Some(MobInteraction {
+        convert_to: None,
         drops: None,
         sound,
         pitch: 1.0,

@@ -308,6 +308,7 @@ pub struct MobHooks {
     pub hostile_pursuit: Option<HostilePursuitHook>,
     pub landed: Option<fn(&mut Mob, f64)>,
     pub interact: Option<InteractHook>,
+    pub voice_volume: f32,
     pub sound: Option<fn(&Mob, MobSound) -> &'static str>,
     pub speed_bonus: Option<fn(&Mob) -> f64>,
     pub picks_up_loot: bool,
@@ -410,6 +411,7 @@ impl MobHooks {
         hostile_pursuit: None,
         landed: None,
         interact: None,
+        voice_volume: 1.0,
         sound: None,
         speed_bonus: None,
         picks_up_loot: false,
@@ -468,6 +470,7 @@ pub struct MobDrop {
 }
 
 pub struct MobInteraction {
+    pub convert_to: Option<&'static str>,
     pub drops: Option<(ItemStack, u8)>,
     pub sound: &'static str,
     pub pitch: f32,

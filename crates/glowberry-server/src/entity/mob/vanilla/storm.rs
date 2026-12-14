@@ -13,6 +13,25 @@ pub(super) static MUSHROOM_COW: MobType = MobType {
     voice: None,
     natural_spawn: None,
     hooks: MobHooks {
+        voice_volume: COW.hooks.voice_volume,
+        interact: Some(|mob, item, _| {
+            if item.name() != "minecraft:shears" || mob.age < 0 {
+                return None;
+            }
+            let mushroom = if mob.variant == 0 {
+                "red_mushroom"
+            } else {
+                "brown_mushroom"
+            };
+            Some(MobInteraction {
+                convert_to: Some("minecraft:cow"),
+                drops: Some((crate::loot::farm_stack(mushroom, 1), 5)),
+                sound: "minecraft:entity.mooshroom.shear",
+                pitch: 1.,
+                tool_damage: 1,
+                consume: false,
+            })
+        }),
         metadata: Some(|mob, values| values.push((18, EntityData::VarInt(i32::from(mob.variant))))),
         read_field: Some(|mob, key, value| {
             if key != "Type" {

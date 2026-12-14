@@ -211,6 +211,7 @@ pub(crate) const COW: MobType = MobType {
             ]);
         }),
         sound: Some(cow_sound),
+        voice_volume: 0.4,
         ..MobHooks::DEFAULT
     },
 };
@@ -491,6 +492,7 @@ fn shear(mob: &mut Mob, item: ItemId, rng: &mut Rng) -> Option<MobInteraction> {
     mob.state[0] |= SHEARED;
     mob.sync.dirty = true;
     Some(MobInteraction {
+        convert_to: None,
         drops: Some((sheep_wool(mob.state[0], 1), 1 + rng.below(3) as u8)),
         sound: "minecraft:entity.sheep.shear",
         pitch: 1.0,

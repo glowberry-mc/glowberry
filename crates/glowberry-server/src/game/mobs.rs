@@ -932,6 +932,9 @@ impl Game {
             let effects = level.effects;
             self.apply_effects(effects);
         }
+        if let Some(kind) = interaction.convert_to {
+            self.convert_mob(slot, kind, false);
+        }
         if let Some((stack, rolls)) = interaction.drops {
             for _ in 0..rolls {
                 self.mob_drop(pos, stack.clone());
@@ -968,23 +971,37 @@ impl Game {
             return;
         }
         let pos = mob.pos;
+        if let Some((sound, volume, pitch, source)) = self.mob_voice(slot, action, volume) {
+            self.entity_sound_from(sound, pos, volume, pitch, source);
+        }
+    }
+
+    pub(super) fn mob_voice(
+        &mut self,
+        slot: Slot,
+        action: MobSound,
+        volume: f32,
+    ) -> Option<(&'static str, f32, f32, i32)> {
+        let mob = self.entities.mob(slot);
         let sound = mob
             .ty
             .hooks
             .sound
             .map_or_else(|| mob.ty.sounds.get(action), |select| select(mob, action));
-        if sound.is_empty() {
-            return;
+        if sound.is_empty() || mob.flags.silent() {
+            return None;
         }
         let volume = if matches!(mob.ty.hooks.attack, Some(AttackGoal::Hop(_))) {
             0.4 * cubes::size(mob) as f32
+        } else if !matches!(action, MobSound::Step) {
+            volume * mob.ty.hooks.voice_volume
         } else {
             volume
         };
         let pitch =
             (self.rng.next_f32() - self.rng.next_f32()) * 0.2 + if mob.age < 0 { 1.5 } else { 1.0 };
         let source = if mob.ty.hostile.is_some() { 5 } else { 6 };
-        self.entity_sound_from(sound, pos, volume, pitch, source);
+        Some((sound, volume, pitch, source))
     }
 
     pub(super) fn entity_sound(&mut self, name: &str, pos: [f64; 3], volume: f32, pitch: f32) {

@@ -78,16 +78,7 @@ struct Registry {
 static ACTIONS: LazyLock<Registry> = LazyLock::new(|| {
     let names = SyncedRegistry::get(KEY).unwrap();
     let lists = (0..names.entries.len())
-        .map(|id| {
-            let tag = read_network(names.entry_nbt(id), Limits::network()).unwrap();
-            debug_assert!(
-                tag.as_list()
-                    .unwrap()
-                    .iter()
-                    .all(|entry| Action::parse(entry).is_some())
-            );
-            tag
-        })
+        .map(|id| read_network(names.entry_nbt(id), Limits::network()).unwrap())
         .collect();
     let by_item = std::array::from_fn(|i| {
         let behaviour = ItemId(i as u16).default_component(KEY);
@@ -104,6 +95,18 @@ static ACTIONS: LazyLock<Registry> = LazyLock::new(|| {
     }
 });
 
+#[test]
+fn every_vanilla_action_parses() {
+    for list in &ACTIONS.lists {
+        for entry in list.as_list().unwrap() {
+            assert!(
+                Action::parse(entry).is_some(),
+                "unknown dispenser action {entry:?}"
+            );
+        }
+    }
+}
+
 pub(super) fn actions(stack: &ItemStack) -> impl Iterator<Item = Action<'_>> {
     let list = match crate::enchantments::component(stack, KEY) {
         Some(Some(Component::Other(ComponentValue::Nbt(tag)))) => match tag.as_str() {
@@ -118,7 +121,7 @@ pub(super) fn actions(stack: &ItemStack) -> impl Iterator<Item = Action<'_>> {
     };
     // A failed target leaves the world unchanged. Trying it again cannot
     // help, and inline lists must not nest an unbounded number of callbacks.
-    let mut tried = [false; 4];
+    let mut tried = [false; 3];
     list.and_then(Tag::as_list)
         .unwrap_or_default()
         .iter()
@@ -128,7 +131,6 @@ pub(super) fn actions(stack: &ItemStack) -> impl Iterator<Item = Action<'_>> {
                 Action::Equip => 0,
                 Action::Spawn => 1,
                 Action::Shear => 2,
-                Action::Pumpkin => 3,
                 _ => return true,
             };
             !std::mem::replace(&mut tried[index], true)

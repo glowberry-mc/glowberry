@@ -337,6 +337,28 @@ impl LevelEvent {
     pub const ENDER_EYE_SHATTER: i32 = 2003;
 }
 
+/// A registry sound attached to a moving entity.
+pub struct EntitySound {
+    pub sound: SoundEventId,
+    pub source: i32,
+    pub entity_id: i32,
+    pub volume: f32,
+    pub pitch: f32,
+    pub seed: i64,
+}
+
+impl Clientbound for EntitySound {
+    const ID: i32 = clientbound::SOUND_ENTITY;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(i32::from(self.sound.0) + 1);
+        out.put_varint(self.source);
+        out.put_varint(self.entity_id);
+        out.put_f32(self.volume);
+        out.put_f32(self.pitch);
+        out.put_i64(self.seed);
+    }
+}
+
 /// `sound`: a sound from the `minecraft:sound_event` registry at a point.
 #[derive(Clone, Copy, Debug)]
 pub struct Sound {

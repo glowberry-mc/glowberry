@@ -16,7 +16,7 @@ fn centre(pos: BlockPos) -> [f64; 3] {
     [pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5)
 }
 
-fn knot_position(pos: BlockPos) -> [f64; 3] {
+pub(super) fn knot_position(pos: BlockPos) -> [f64; 3] {
     let [x, y, z] = centre(pos);
     [x, y - 0.125, z]
 }

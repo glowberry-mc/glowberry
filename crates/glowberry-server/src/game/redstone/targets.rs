@@ -15,7 +15,10 @@ use glowberry_nbt::Compound;
 use glowberry_protocol::{
     encode,
     item::{Component, ItemStack},
-    packets::{block::BlockPos, play::SetEquipment},
+    packets::{
+        block::{BlockPos, EntitySound, Sound},
+        play::SetEquipment,
+    },
 };
 
 impl Game {
@@ -30,10 +33,6 @@ impl Game {
             min,
             max: min.map(|v| v + 1.),
         };
-        if matches!(target, Target::Golem) {
-            // Placing the pumpkin already queued the construction.
-            return self.world.block(at).data().is_air();
-        }
         if matches!(target, Target::Spawn) {
             return self.dispense_egg([min[0] + 0.5, min[1], min[2] + 0.5], stack);
         }
@@ -49,7 +48,7 @@ impl Game {
         {
             player.inventory.set_slot(slot, stack.with_count(1));
             let pos = player.position;
-            self.dispenser_sound(pos, equip_sound(stack), 1., 7);
+            self.dispenser_sound(pos, equip_sound(stack), 1., 1., 7);
             return true;
         }
         let mut candidates = smallvec::SmallVec::<[Slot; 4]>::new();
@@ -65,6 +64,21 @@ impl Game {
             let mob = self.entities.mob_mut(slot);
             let (pos, id, silent) = (mob.pos, mob.id, mob.flags.silent() || mob.ticks == 0);
             if matches!(target, Target::Shear) {
+                if mob.flags.leashed() {
+                    self.release_leads(id);
+                    let mut level =
+                        BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                    level.play_sound(
+                        None,
+                        crate::entity::mob::block_at(pos),
+                        "minecraft:item.shears.snip",
+                        1.,
+                        1.,
+                    );
+                    let effects = level.effects;
+                    self.apply_effects(effects);
+                    return true;
+                }
                 let Some(result) = mob
                     .ty
                     .hooks
@@ -73,9 +87,31 @@ impl Game {
                 else {
                     continue;
                 };
+                let height = if result.convert_to.is_some() {
+                    mob.ty.height
+                } else {
+                    1.
+                };
+                if !mob.flags.silent()
+                    && let Some(sound) = SoundEventId::from_name(result.sound)
+                {
+                    self.broadcast_entity_sound(pos, 16., None, |seed| {
+                        encode(&EntitySound {
+                            sound,
+                            source: Sound::BLOCKS,
+                            entity_id: id,
+                            volume: 1.,
+                            pitch: result.pitch,
+                            seed,
+                        })
+                    });
+                }
+                if let Some(kind) = result.convert_to {
+                    self.convert_mob(slot, kind, false);
+                }
                 if let Some((drop, n)) = result.drops {
                     for _ in 0..n {
-                        self.mob_drop([pos[0], pos[1] + 1., pos[2]], drop.clone());
+                        self.mob_drop([pos[0], pos[1] + height, pos[2]], drop.clone());
                     }
                 }
                 return true;
@@ -124,7 +160,7 @@ impl Game {
                 }),
             );
             if !silent {
-                self.dispenser_sound(pos, sound, 1., 6);
+                self.dispenser_sound(pos, sound, 1., 1., 6);
             }
             return true;
         }
@@ -161,19 +197,8 @@ impl Game {
         let Ok(slot) = self.summon(kind.name(), pos, data) else {
             return false;
         };
-        let mob = self.entities.mob(slot);
-        if !mob.flags.silent() {
-            let name = mob.ty.hooks.sound.map_or_else(
-                || mob.ty.sounds.get(MobSound::Ambient),
-                |sound| sound(mob, MobSound::Ambient),
-            );
-            let volume = if kind.name() == "minecraft:cow" {
-                0.4
-            } else {
-                1.
-            };
-            let source = if mob.ty.hostile.is_some() { 5 } else { 6 };
-            self.dispenser_sound(pos, SoundEventId::from_name(name), volume, source);
+        if let Some((name, volume, pitch, source)) = self.mob_voice(slot, MobSound::Ambient, 1.) {
+            self.dispenser_sound(pos, SoundEventId::from_name(name), volume, pitch, source);
         }
         true
     }
@@ -183,11 +208,12 @@ impl Game {
         pos: [f64; 3],
         sound: Option<SoundEventId>,
         volume: f32,
+        pitch: f32,
         source: i32,
     ) {
         let Some(sound) = sound else { return };
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-        level.play_sound_at(None, pos, sound, source, volume, 1.);
+        level.play_sound_at(None, pos, sound, source, volume, pitch);
         let effects = level.effects;
         self.apply_effects(effects);
     }
