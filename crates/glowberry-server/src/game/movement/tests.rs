@@ -12,6 +12,7 @@ use glowberry_data::{
     ItemId,
     property::{SLAB_TYPE, SlabLayer},
 };
+use glowberry_nbt::Compound;
 use glowberry_protocol::{
     item::ItemStack,
     packets::{
@@ -107,6 +108,72 @@ fn correction_holds_the_last_accepted_position_until_acknowledged() {
     game.handle_packet(0, play::Serverbound::AcceptTeleportation(id));
     report(&mut game, 100., 8., true);
     assert_eq!(game.players[0].position[2], 8.);
+    game.shutdown();
+}
+
+#[test]
+fn disabling_speed_checks_still_bounds_the_sweep() {
+    let (_dir, mut game) = fixture();
+    game.world.set_game_rule(
+        find_rule("minecraft:player_movement_check").unwrap(),
+        RuleValue::Bool(false),
+    );
+    report(&mut game, 228., 8.5, false);
+    assert_eq!(game.players[0].position[1], 228.);
+    game.world.set_block(HEAD, blocks::BEDROCK);
+    report(&mut game, 98., 8.5, false);
+    assert!(game.players[0].awaiting_teleport.is_some());
+    assert_eq!(game.players[0].position[1], 228.);
+    game.shutdown();
+}
+
+#[test]
+fn glide_requests_send_one_pose_per_tick_even_when_refused() {
+    let (_dir, mut game) = fixture();
+    let mut observer = join_probe(&mut game, START);
+    for grounded in [true, false] {
+        game.players[0].on_ground = grounded;
+        while observer.try_recv().is_ok() {}
+        for _ in 0..10 {
+            game.start_gliding(0);
+        }
+        let p = &game.players[0];
+        assert_eq!(p.gliding(), !grounded);
+        let expected = glowberry_protocol::encode(&play::SetEntityData {
+            entity_id: p.entity_id,
+            values: &p.hands_metadata(),
+        });
+        assert_eq!(observer.try_recv().unwrap(), expected);
+        assert!(observer.try_recv().is_err());
+        game.tick_movement(0);
+    }
+    game.shutdown();
+}
+
+fn wings(slot: &str) -> ItemStack {
+    ItemStack::from_nbt(&Compound::new().with("id", "minecraft:elytra").with(
+        "components",
+        Compound::new().with("minecraft:equippable", Compound::new().with("slot", slot)),
+    ))
+    .unwrap()
+}
+
+#[test]
+fn only_one_of_the_usable_gliders_wears_each_second() {
+    let (_dir, mut game) = fixture();
+    game.rng = crate::rng::Rng::seeded(76);
+    game.players[0].inventory.set_slot(5, wings("head"));
+    game.start_gliding(0);
+    for second in 1..=10 {
+        for _ in 0..20 {
+            game.tick_movement(0);
+        }
+        let wear = [5, 6].map(|slot| tool_damage(game.players[0].inventory.slot(slot)).unwrap().0);
+        assert_eq!(wear.iter().sum::<i32>(), second);
+        if second == 10 {
+            assert!(wear.into_iter().all(|n| n > 0));
+        }
+    }
     game.shutdown();
 }
 
@@ -343,7 +410,129 @@ fn player_packets_and_flight_match_vanilla() {
                     "{line}"
                 );
             }
+            "scaffold" => {
+                let base = if f[1] == "walk" { WALL } else { FEET };
+                game.world.set_block(FLOOR, blocks::STONE);
+                let column = (100..104).map(|y| BlockPos::new(base.x, y, base.z));
+                for pos in column.clone() {
+                    game.world.set_block(pos, blocks::SCAFFOLDING);
+                }
+                game.players[0].on_ground = true;
+                match f[1] {
+                    "walk" => {
+                        report(&mut game, 100., 8.75, true);
+                        assert_eq!(game.players[0].awaiting_teleport.is_some(), yes(2));
+                        close(game.players[0].position[2], f[3]);
+                    }
+                    "inside" => {
+                        for _ in 0..3 {
+                            game.tick_movement(0);
+                        }
+                        let p = &game.players[0];
+                        assert_eq!(p.pose() as i32, n(2) as i32);
+                        close(p.hitbox().max[1] - p.position[1], f[3]);
+                    }
+                    "climb" => {
+                        let mut corrections = 0;
+                        for _ in 0..12 {
+                            let y = game.players[0].position[1] + 0.15;
+                            report(&mut game, y, 8.5, false);
+                            if let Some(id) = game.players[0].awaiting_teleport {
+                                corrections += 1;
+                                game.handle_packet(0, play::Serverbound::AcceptTeleportation(id));
+                            }
+                            game.tick_movement(0);
+                        }
+                        assert_eq!(corrections, n(2) as i32);
+                        close(game.players[0].position[1], f[3]);
+                    }
+                    "descend" => {
+                        game.players[0].position[1] = 104.;
+                        game.set_sneaking(0, true);
+                        game.tick_movement(0);
+                        report(&mut game, 103.85, 8.5, false);
+                        assert_eq!(game.players[0].awaiting_teleport.is_some(), yes(2));
+                        close(game.players[0].position[1], f[3]);
+                    }
+                    _ => panic!("{line}"),
+                }
+                for pos in column {
+                    game.world.set_block(pos, blocks::AIR);
+                }
+            }
+            "support" => {
+                let state = match f[1] {
+                    "base" | "supported" => blocks::SCAFFOLDING
+                        .with(BOTTOM, true)
+                        .unwrap()
+                        .with(DISTANCE, u8::from(f[1] == "base"))
+                        .unwrap(),
+                    "powder" | "boots" => blocks::POWDER_SNOW,
+                    _ => panic!("{line}"),
+                };
+                game.world.set_block(FEET, state);
+                let p = &mut game.players[0];
+                p.sneaking = yes(2);
+                p.position[1] = n(3);
+                p.vitals.fall_distance = n(4);
+                if f[1] == "boots" {
+                    p.inventory.set_slot(8, stack("minecraft:leather_boots"));
+                }
+                let boxes = Nearby::new(&game.world, p).collision_boxes(FEET);
+                close(boxes.iter().map(|b| b.max[1]).fold(0., f64::max), f[5]);
+                p.inventory.set_slot(8, ItemStack::EMPTY);
+            }
+            "impulse" => {
+                for (initial, additions) in [(11., &[][..]), (0., &[11.][..]), (3., &[4., 4.][..])]
+                {
+                    reset(&mut game);
+                    let p = &mut game.players[0];
+                    p.set_motion([0., 0., initial]);
+                    for &added in additions {
+                        p.add_motion([0., 0., added]);
+                    }
+                    assert_eq!(p.motion.velocity[2], 11.);
+                    report(&mut game, 100., 19.5, false);
+                    assert_eq!(game.players[0].awaiting_teleport.is_some(), yes(1));
+                    close(game.players[0].position[2], f[2]);
+                }
+            }
+            "slot" => {
+                let slot = match f[1] {
+                    "mainhand" => 36,
+                    "offhand" => 45,
+                    "feet" => 8,
+                    "legs" => 7,
+                    "chest" => 6,
+                    "head" => 5,
+                    _ => panic!("{line}"),
+                };
+                let other = if slot == 6 { "head" } else { "chest" };
+                let inventory = &mut game.players[0].inventory;
+                inventory.set_slot(6, ItemStack::EMPTY);
+                inventory.set_slot(slot, wings(if yes(2) { f[1] } else { other }));
+                game.start_gliding(0);
+                for _ in 0..20 {
+                    game.tick_movement(0);
+                }
+                let p = &mut game.players[0];
+                assert_eq!(p.gliding(), yes(3), "{line}");
+                assert_eq!(tool_damage(p.inventory.slot(slot)).unwrap().0, n(4) as i32);
+                p.inventory.set_slot(slot, ItemStack::EMPTY);
+            }
             "start" => {
+                let cover = match f[1] {
+                    "water" | "into-water" => blocks::WATER,
+                    "lava" | "into-lava" => blocks::LAVA,
+                    "vine" | "into-vine" => blocks::VINE,
+                    "ladder" | "into-ladder" => blocks::LADDER,
+                    "scaffold" | "into-scaffold" => blocks::SCAFFOLDING,
+                    _ => blocks::AIR,
+                };
+                let ongoing = f[1].starts_with("into-");
+                if !ongoing {
+                    game.world.set_block(FEET, cover);
+                }
                 let p = &mut game.players[0];
                 match f[1] {
                     "empty" => p.inventory.set_slot(6, ItemStack::EMPTY),
@@ -361,17 +550,23 @@ fn player_packets_and_flight_match_vanilla() {
                             ),
                         );
                     }
-                    "water" => {
-                        game.world.set_block(FEET, blocks::WATER);
-                    }
                     "ground" => p.on_ground = true,
                     "flying" => p.flying = true,
-                    "air" => (),
+                    "air" | "into-air" => (),
+                    _ if cover != blocks::AIR => (),
                     _ => panic!("{line}"),
                 }
                 game.start_gliding(0);
                 assert_eq!(game.players[0].gliding(), yes(2), "{line}");
-                game.tick_movement(0);
+                if ongoing {
+                    game.world.set_block(FEET, cover);
+                    for _ in 0..3 {
+                        game.players[0].motion.velocity = [0., -0.2, 0.3];
+                        game.tick_movement(0);
+                    }
+                } else {
+                    game.tick_movement(0);
+                }
                 assert_eq!(game.players[0].gliding(), yes(3), "{line}");
             }
             "fall" => {

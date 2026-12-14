@@ -7,6 +7,7 @@ import java.util.function.Predicate;
 import net.minecraft.SharedConstants;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.*;
 import net.minecraft.network.protocol.*;
@@ -32,6 +33,7 @@ import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.item.*;
+import net.minecraft.world.item.equipment.Equippable;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
@@ -44,6 +46,7 @@ import net.minecraft.world.level.storage.LevelDataAndDimensions;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.PrimaryLevelData;
 import net.minecraft.world.phys.*;
+import net.minecraft.world.phys.shapes.CollisionContext;
 
 /** Two offline connections to a stock dedicated server. No client prediction. */
 public class PlayerProbe {
@@ -143,6 +146,68 @@ public class PlayerProbe {
             player.connection.handleMovePlayer(new ServerboundMovePlayerPacket.Pos(8.5, y, z, ground, false));
             player.connection.handleClientTickEnd(ServerboundClientTickEndPacket.INSTANCE);
         }
+    }
+
+    static void scaffolding(ServerLevel world, Client pilot, Client observer, ServerEntity tracker,
+                            PrintWriter out, BlockPos feet) {
+        var p = pilot.player;
+        world.setBlock(feet.below(), Blocks.STONE.defaultBlockState(), 2);
+        for (int i = 0; i < 4; i++) world.setBlock(feet.south().above(i), Blocks.SCAFFOLDING.defaultBlockState(), 2);
+        pilot.reset(8.5, true);
+        pilot.move(100, 8.75, true);
+        out.printf("scaffold walk %s %s%n", pilot.correction != null, p.getZ());
+        for (int i = 0; i < 4; i++) {
+            world.setBlock(feet.south().above(i), Blocks.AIR.defaultBlockState(), 2);
+            world.setBlock(feet.above(i), Blocks.SCAFFOLDING.defaultBlockState(), 2);
+        }
+        pilot.reset(8.5, true);
+        for (int i = 0; i < 3; i++) pilot.step();
+        tracker.sendChanges();
+        out.printf("scaffold inside %d %s%n", observer.pose, p.getBbHeight());
+        int corrections = 0;
+        for (int i = 0; i < 12; i++) {
+            pilot.move(p.getY() + 0.15, 8.5, false);
+            if (pilot.correction != null) {
+                corrections++;
+                pilot.ack();
+            }
+            pilot.step();
+        }
+        out.printf("scaffold climb %d %s%n", corrections, p.getY());
+        pilot.reset(8.5, true);
+        p.setPos(8.5, 104, 8.5);
+        p.setOldPosAndRot();
+        pilot.shift(true);
+        pilot.step();
+        pilot.move(103.85, 8.5, false);
+        out.printf("scaffold descend %s %s%n", pilot.correction != null, p.getY());
+        pilot.shift(false);
+        for (int i = -1; i < 4; i++) world.setBlock(feet.above(i), Blocks.AIR.defaultBlockState(), 2);
+
+        // Sample the two blocks whose collision boxes depend on the player.
+        var base = Blocks.SCAFFOLDING.defaultBlockState().setValue(ScaffoldingBlock.BOTTOM, true);
+        for (String name : List.of("base", "supported", "powder", "boots")) {
+            var state = switch (name) {
+                case "base" -> base.setValue(ScaffoldingBlock.DISTANCE, 1);
+                case "supported" -> base.setValue(ScaffoldingBlock.DISTANCE, 0);
+                default -> Blocks.POWDER_SNOW.defaultBlockState();
+            };
+            p.setItemSlot(EquipmentSlot.FEET, name.equals("boots") ? new ItemStack(Items.LEATHER_BOOTS) : ItemStack.EMPTY);
+            for (boolean sneak : List.of(false, true)) {
+                p.setShiftKeyDown(sneak);
+                for (double y : List.of(99.9, 100., 100.125, 100.5, 101.)) {
+                    p.setPos(8.5, y, 8.5);
+                    for (double fall : List.of(0., 2.5, 2.51)) {
+                        p.fallDistance = fall;
+                        var shape = state.getCollisionShape(world, feet, CollisionContext.of(p));
+                        out.printf("support %s %s %s %s %s%n", name, sneak, y, fall,
+                            shape.isEmpty() ? 0. : shape.bounds().maxY);
+                    }
+                }
+            }
+        }
+        p.setShiftKeyDown(false);
+        p.setItemSlot(EquipmentSlot.FEET, ItemStack.EMPTY);
     }
 
     static void record(ServerLevel world, PrintWriter out) {
@@ -304,19 +369,6 @@ public class PlayerProbe {
                 out.printf("limit %s %s %s%n", check, distance, pilot.correction != null);
             }
         }
-        for (String test : List.of("ground", "air", "broken", "empty", "water", "flying")) {
-            world.setBlock(feet, (test.equals("water") ? Blocks.WATER : Blocks.AIR).defaultBlockState(), 2);
-            var wings = new ItemStack(Items.ELYTRA);
-            if (test.equals("broken")) wings.setDamageValue(wings.getMaxDamage() - 1);
-            p.setItemSlot(EquipmentSlot.CHEST, test.equals("empty") ? ItemStack.EMPTY : wings);
-            pilot.reset(8.5, test.equals("ground"));
-            p.getAbilities().flying = test.equals("flying");
-            pilot.glide();
-            boolean immediate = p.isFallFlying();
-            pilot.step();
-            out.printf("start %s %s %s%n", test, immediate, p.isFallFlying());
-        }
-        p.getAbilities().flying = false;
         for (String name : List.of("stone", "sneak", "slime", "honey", "web", "ladder", "berry", "powder")) {
             var soil = switch (name) {
                 case "slime", "sneak" -> Blocks.SLIME_BLOCK;
@@ -359,6 +411,62 @@ public class PlayerProbe {
         pilot.step();
         out.printf("slide %s %s%n", p.fallDistance, p.getDeltaMovement().y);
         world.setBlock(side, Blocks.AIR.defaultBlockState(), 2);
+        scaffolding(world, pilot, observer, tracker, out, feet);
+        pilot.reset(8.5, false);
+        p.setDeltaMovement(0, 0, 11);
+        pilot.move(100, 19.5, false);
+        out.printf("impulse %s %s%n", pilot.correction != null, p.getZ());
+        // Disarm hovering before the stationary equipment trials.
+        pilot.reset(8.5, false);
+        pilot.move(99.9, 8.5, false);
+        p.setItemSlot(EquipmentSlot.CHEST, ItemStack.EMPTY);
+        for (var slot : List.of(EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND, EquipmentSlot.FEET,
+                EquipmentSlot.LEGS, EquipmentSlot.CHEST, EquipmentSlot.HEAD)) {
+            for (boolean match : List.of(false, true)) {
+                var wings = new ItemStack(Items.ELYTRA);
+                var other = slot == EquipmentSlot.CHEST ? EquipmentSlot.HEAD : EquipmentSlot.CHEST;
+                wings.set(DataComponents.EQUIPPABLE, Equippable.builder(match ? slot : other).build());
+                p.setItemSlot(slot, wings);
+                pilot.reset(8.5, false);
+                pilot.glide();
+                for (int i = 0; i < 20; i++) pilot.step();
+                out.printf("slot %s %s %s %d%n", slot.getName(), match, p.isFallFlying(), wings.getDamageValue());
+                p.setItemSlot(slot, ItemStack.EMPTY);
+            }
+        }
+        for (String test : List.of("ground", "air", "broken", "empty", "water", "lava", "vine", "flying",
+                "ladder", "scaffold", "into-air", "into-water", "into-vine", "into-lava",
+                "into-ladder", "into-scaffold")) {
+            var cover = switch (test) {
+                case "water", "into-water" -> Blocks.WATER;
+                case "lava", "into-lava" -> Blocks.LAVA;
+                case "vine", "into-vine" -> Blocks.VINE;
+                case "ladder", "into-ladder" -> Blocks.LADDER;
+                case "scaffold", "into-scaffold" -> Blocks.SCAFFOLDING;
+                default -> Blocks.AIR;
+            };
+            boolean ongoing = test.startsWith("into-");
+            world.setBlock(feet, (ongoing ? Blocks.AIR : cover).defaultBlockState(), 2);
+            var wings = new ItemStack(Items.ELYTRA);
+            if (test.equals("broken")) wings.setDamageValue(wings.getMaxDamage() - 1);
+            p.setItemSlot(EquipmentSlot.CHEST, test.equals("empty") ? ItemStack.EMPTY : wings);
+            p.getAbilities().flying = test.equals("flying");
+            pilot.reset(8.5, test.equals("ground"));
+            pilot.glide();
+            boolean immediate = p.isFallFlying();
+            if (ongoing) world.setBlock(feet, cover.defaultBlockState(), 2);
+            for (int i = 0; i < (ongoing ? 3 : 1); i++) {
+                if (ongoing) {
+                    p.setPos(8.5, 100, 8.5);
+                    p.setDeltaMovement(0, -0.2, 0.3);
+                }
+                pilot.step();
+            }
+            out.printf("start %s %s %s%n", test, immediate, p.isFallFlying());
+        }
+        p.getAbilities().flying = false;
+        world.setBlock(feet, Blocks.AIR.defaultBlockState(), 2);
+        p.clearFire();
         for (GameType mode : GameType.values()) {
             p.setGameMode(mode);
             var requested = new Abilities();

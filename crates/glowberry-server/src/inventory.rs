@@ -732,6 +732,7 @@ pub(crate) fn equipment_slot(stack: &ItemStack) -> Option<EquipmentSlot> {
         Some(None) => None,
         // The record starts with the slot's network id.
         Some(Some(Component::Other(ComponentValue::Record(fields)))) => match fields.first() {
+            Some(ComponentValue::VarInt(0)) => Some(EquipmentSlot::Mainhand),
             Some(ComponentValue::VarInt(1)) => Some(EquipmentSlot::Feet),
             Some(ComponentValue::VarInt(2)) => Some(EquipmentSlot::Legs),
             Some(ComponentValue::VarInt(3)) => Some(EquipmentSlot::Chest),

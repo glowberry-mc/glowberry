@@ -1482,10 +1482,7 @@ impl Game {
             self.die(index, attack.cause.map(|(id, _)| id), named);
         }
         if motion != [0.0; 3] {
-            self.players[index].send(&play::SetEntityMotion {
-                entity_id: self.players[index].entity_id,
-                velocity: motion,
-            });
+            self.players[index].set_motion(motion);
         }
         if helmet_hit {
             self.wear_equipment(index, helmet_slot, ((amount / 4.0) as u16).max(1), 49);

@@ -31,10 +31,20 @@ done
 ```
 
 The trace covers corrections with both movement rules, stepping, jumping,
-climbing, sneaking at a ledge, slow blocks, falls and sliding. It records
-eye and hitbox dimensions with each pose. A crawl has the swimming pose
-without the swimming flag. A low ceiling can force the crouching pose
-without setting the sneaking flag.
+climbing, sneaking at a ledge, slow blocks, falls, sliding and a launch
+of 11 blocks per tick. The scaffolding trials cover walking in, standing
+inside, climbing and sneaking down. The probe samples support heights for
+scaffolding and powder snow with different footwear, fall distances and
+sneaking states.
+It records eye and hitbox dimensions with each pose. A crawl has the
+swimming pose without the swimming flag. A low ceiling can force the
+crouching pose without setting the sneaking flag.
+
+The start trials distinguish entering water, lava or vines during a glide
+from trying to take off inside them. Ladders and scaffolding accept the
+request and switch to climbing on the next tick. Each equipment slot gets
+a glider with a matching slot and one with a mismatched slot. The replay
+checks flight and wear after one second.
 
 The two 41 tick flights hold the reported position still to isolate the
 server’s velocity. One changes pitch and the other uses a rocket. The replay

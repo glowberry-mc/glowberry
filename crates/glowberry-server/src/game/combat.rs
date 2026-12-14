@@ -617,10 +617,7 @@ impl Game {
         player.vitals.fall_distance = 0.0;
         player.wind_origin = Some(super::survival::WindOrigin::Smash(player.position[1]));
         player.wind_grace = 40;
-        player.send(&play::SetEntityMotion {
-            entity_id: player.entity_id,
-            velocity: [0., 0.01, 0.],
-        });
+        player.set_motion([0., 0.01, 0.]);
         let centre = target.position(self);
         self.entity_sound_from(sound, centre, 1.0, 1.0, 7);
         for other in self.nearby(index, inflate(target.bounds(self), [3.5; 3])) {
@@ -645,13 +642,7 @@ impl Game {
                 (pos[2] - centre[2]) * force / distance,
             ];
             match other {
-                Living::Player(i) => {
-                    let p = &self.players[i];
-                    p.send(&play::SetEntityMotion {
-                        entity_id: p.entity_id,
-                        velocity: impulse,
-                    });
-                }
+                Living::Player(i) => self.players[i].set_motion(impulse),
                 Living::Mob(slot) => {
                     let mob = self.entities.mob_mut(slot);
                     for (v, dv) in mob.vel.iter_mut().zip(impulse) {

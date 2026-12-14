@@ -62,6 +62,8 @@ On first start, Glowberry writes `server.properties` in its working directory wi
 
 Setting `allow-flight=true` disables the floating kick. Only creative and spectator players have the flight ability.
 
+Glowberry corrects a single player move of more than 128 blocks along any axis, even with `player_movement_check` or `elytra_movement_check` off. This is deliberately stricter than vanilla. It bounds the collision scan without letting a long move skip a wall. Spectators and teleports are exempt.
+
 Online mode checks players with Mojang's session server. Set `online-mode=false` for offline UUIDs and no account checks. With the whitelist enabled, add allowed players to `whitelist.json` or set `white-list=false` to allow players without an entry. Operators can join either way. Changes from `/difficulty` and `/whitelist on` or `off` are saved to the file. If a write fails, the server logs a warning and uses the settings for the current session. Environment overrides apply on each start and are kept out of the file.
 
 Choose `minecraft:normal` or `minecraft:flat` for new worlds. The seed can be a number or text, which is hashed. Existing worlds keep their generation settings. Players who have already joined keep their game mode; use `/gamemode` to change it.

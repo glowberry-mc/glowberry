@@ -147,6 +147,11 @@ pub trait Terrain {
     }
     fn block(&self, pos: BlockPos) -> BlockState;
 
+    /// Local collision boxes for the moving entity.
+    fn collision_boxes(&self, pos: BlockPos) -> &'static [Aabb] {
+        self.block(pos).data().collision.boxes()
+    }
+
     fn shulker_lids(&self) -> &[(BlockPos, u8)] {
         &[]
     }
@@ -452,9 +457,9 @@ pub(crate) fn block_collisions<'a>(
         // Fences and walls stick up past their block.
         .flat_map(move |(x, z)| (lo[1] - 1..=hi[1]).map(move |y| [x, y, z]))
         .flat_map(move |[x, y, z]| {
-            let state = terrain.block(BlockPos::new(x, y, z));
+            let boxes = terrain.collision_boxes(BlockPos::new(x, y, z));
             let origin = [x, y, z].map(f64::from);
-            state.data().collision.boxes().iter().map(move |b| Aabb {
+            boxes.iter().map(move |b| Aabb {
                 min: std::array::from_fn(|i| b.min[i] + origin[i]),
                 max: std::array::from_fn(|i| b.max[i] + origin[i]),
             })
