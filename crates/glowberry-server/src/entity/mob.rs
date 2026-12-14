@@ -25,7 +25,7 @@ use super::{
     physics::{self, BubbleContact, BubbleSurfaces, Terrain},
     saved,
 };
-use crate::{loot::MobLoot, rng::Rng, world::chunk::MIN_Y};
+use crate::{loot::MobLoot, rng::Rng, vitals::DamageKind, world::chunk::MIN_Y};
 
 pub const BABY_AGE: i32 = -24_000;
 pub const BREEDING_COOLDOWN: i32 = 6000;
@@ -289,7 +289,7 @@ pub struct MobHooks {
     /// Hurt by 1 each tick spent in water or rain.
     pub water_sensitive: bool,
     /// Flies without gravity, with the same drag along all three axes.
-    pub flying: bool,
+    pub flight: Option<FlightGoal>,
     pub lava_walker: bool,
     /// Replaces the ordinary melee or ranged goal.
     pub attack: Option<AttackGoal>,
@@ -297,6 +297,8 @@ pub struct MobHooks {
     pub drops: Option<DropsFn>,
     /// Experience for a kill by a player, in place of the hostile base value.
     pub experience: Option<fn(&Mob) -> i32>,
+    /// Damage type of a successful melee hit.
+    pub melee_kind: DamageKind,
     /// An effect (registry name, ticks) a melee hit that lands adds to its
     /// victim on a difficulty, if any.
     pub hit_effect: Option<HitEffect>,
@@ -324,6 +326,13 @@ pub struct MobHooks {
 pub struct Split {
     pub count: fn(&Mob, &mut Rng) -> u8,
     pub child: fn(&Mob, &mut Mob, u8, &mut Rng),
+}
+
+/// Flight goals supply their own steering before the shared movement tick.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FlightGoal {
+    Drift,
+    Pollinate,
 }
 
 /// Attack goals that need the game thread: they fire projectiles or jump.
@@ -376,11 +385,12 @@ impl MobHooks {
         picks_up_loot: false,
         fire_immune: false,
         water_sensitive: false,
-        flying: false,
+        flight: None,
         lava_walker: false,
         attack: None,
         drops: None,
         experience: None,
+        melee_kind: DamageKind::MobAttack,
         hit_effect: None,
         scale: None,
         spawn_scale: 1.0,
@@ -1237,7 +1247,7 @@ impl Mob {
         });
         // Bees clear horizontal drift before steering so the smallest
         // corrections towards a flower survive until the move.
-        if fluid.is_none() && (!self.ty.hooks.flying || self.type_id.name() != vanilla::bee::NAME) {
+        if fluid.is_none() && self.ty.hooks.flight != Some(FlightGoal::Pollinate) {
             // This also clears the small vertical pull of a nearly level lead.
             for speed in &mut self.vel {
                 if speed.abs() < 0.003 {
@@ -1257,7 +1267,7 @@ impl Mob {
                 ground_friction.map_or(speed * 0.1, |f| speed * (0.216_000_02 / (f * f * f)));
             self.vel[0] += f64::from(scale) * (sideways * cos - forward * sin);
             self.vel[2] += f64::from(scale) * (sideways * sin + forward * cos);
-        } else if !self.ty.hooks.flying && !self.no_ai && self.health > 0.0 {
+        } else if self.ty.hooks.flight.is_none() && !self.no_ai && self.health > 0.0 {
             self.steer(target, step, eye_height, wet, ground_friction, rng);
         }
         let levitation = self.effects.level("minecraft:levitation");
@@ -1369,7 +1379,7 @@ impl Mob {
             };
             if levitation > 0 {
                 self.vel[1] += (0.05 * f64::from(levitation) - self.vel[1]) * 0.2;
-            } else if !self.flags.no_gravity() && !self.ty.hooks.flying {
+            } else if !self.flags.no_gravity() && self.ty.hooks.flight.is_none() {
                 self.vel[1] -= if wet {
                     0.02
                 } else if slow_falling {
@@ -1378,7 +1388,7 @@ impl Mob {
                     0.08
                 };
             }
-            self.vel[1] *= if self.ty.hooks.flying || wet {
+            self.vel[1] *= if self.ty.hooks.flight.is_some() || wet {
                 friction
             } else {
                 0.98
@@ -1410,7 +1420,7 @@ impl Mob {
         result
     }
 
-    /// Clear residual drift before adding this tick's steering.
+    /// Clear horizontal drift before adding this tick's steering.
     pub fn clear_drift(&mut self) {
         for axis in [0, 2] {
             if self.vel[axis].abs() < 0.003 {

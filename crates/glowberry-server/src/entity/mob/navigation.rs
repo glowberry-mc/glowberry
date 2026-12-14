@@ -206,7 +206,7 @@ impl SearchScratch {
         let Some(target) = evaluator.project(&mut view, place) else {
             return false;
         };
-        let range = if mob.ty.hooks.flying {
+        let range = if mob.ty.hooks.flight.is_some() {
             mob.follow_range().max(16.0) as f32
         } else {
             48.0
@@ -252,7 +252,7 @@ impl SearchScratch {
             goal,
             Intent::Parent | Intent::Tempt | Intent::Breed | Intent::Melee | Intent::Ranged
         );
-        let reach = if mob.ty.hooks.flying {
+        let reach = if mob.ty.hooks.flight.is_some() {
             match target {
                 // A wander flight can end one block short. Partial routes
                 // help on long flights, but a local visit needs a full path.
@@ -676,7 +676,12 @@ impl Mob {
         } else if !self.ty.navigation.can_plan(terrain, self) {
             false
         } else {
-            goal != Intent::Stroll || rng.below(if self.ty.hooks.flying { 10 } else { 60 }) == 0
+            goal != Intent::Stroll
+                || rng.below(if self.ty.hooks.flight.is_some() {
+                    10
+                } else {
+                    60
+                }) == 0
         };
         if should_search {
             self.nav_delay = match goal {
@@ -849,13 +854,17 @@ impl Path {
         } else {
             0.75 - width / 2.0
         };
-        let vertical = if mob.ty.hooks.flying { 1.0 } else { 0.5 };
+        let vertical = if mob.ty.hooks.flight.is_some() {
+            1.0
+        } else {
+            0.5
+        };
         let reached = (mob.pos[0] - point[0]).abs() < tolerance
             && (mob.pos[2] - point[2]).abs() < tolerance
             && (mob.pos[1] - point[1]).abs() < vertical;
         // A wandering bee can aim ahead along a leg. A turn back or across an
         // opening needs the current waypoint first.
-        let ahead = mob.ty.hooks.flying
+        let ahead = mob.ty.hooks.flight.is_some()
             && self.goal == Intent::Stroll
             && distance_squared(mob.pos, point) < 4.0
             && self

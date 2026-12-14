@@ -35,7 +35,7 @@ use crate::{
         LARGE_FIREBALLS, ORBS, Slot, TNT, WIND_CHARGES, falling_block,
         item::BLOCK_DROP_DELAY,
         mob::{
-            AttackGoal, Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Target,
+            AttackGoal, FlightGoal, Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Target,
             vanilla::{cube as cubes, storm, strider},
         },
         physics, projectile,
@@ -346,13 +346,11 @@ impl Game {
         } else {
             target
         };
-        if self.entities.mob(slot).type_id.name() == crate::entity::mob::vanilla::ghast::NAME {
-            self.fly_ghast(slot);
-        }
-        if self.entities.mob(slot).type_id.name() == crate::entity::mob::vanilla::bee::NAME
-            && self.fly_bee(slot, target)
-        {
-            return;
+        let flight = self.entities.mob(slot).ty.hooks.flight;
+        match flight {
+            Some(FlightGoal::Drift) => self.fly_ghast(slot),
+            Some(FlightGoal::Pollinate) if self.fly_bee(slot, target) => return,
+            _ => {}
         }
         // Anything that moved the mob before this, such as a teleport, has
         // already refiled it.
@@ -367,7 +365,7 @@ impl Game {
             .or(target);
         let drive = self.drive(slot);
         let mob = self.entities.mob_mut(slot);
-        let step = if mob.ty.hooks.flying || mob.vehicle != 0 || drive.is_some() {
+        let step = if flight.is_some() || mob.vehicle != 0 || drive.is_some() {
             None
         } else {
             mob.navigate(
@@ -667,7 +665,7 @@ impl Game {
         if player_attack || reflected_ghast_shot || (potion && attacker.is_some()) {
             mob.player_damage_ticks = 100;
         }
-        if mob.ty.hostile.is_none() && !mob.ty.hooks.flying {
+        if mob.ty.hostile.is_none() && mob.ty.hooks.flight.is_none() {
             mob.flee();
         }
         // A blast pushes with its own impulse, so only direct hits knock back here.

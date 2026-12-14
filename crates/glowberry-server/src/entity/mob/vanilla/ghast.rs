@@ -75,7 +75,7 @@ pub(super) static GHAST: MobType = MobType {
         write_fields: Some(|mob, nbt| {
             nbt.insert("ExplosionPower", blast_power(mob));
         }),
-        flying: true,
+        flight: Some(FlightGoal::Drift),
         fire_immune: true,
         attack: Some(AttackGoal::LargeFireball),
         drops: Some(drops),
