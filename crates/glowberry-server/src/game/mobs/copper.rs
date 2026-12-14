@@ -181,10 +181,26 @@ impl Game {
         };
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
         if source(replace) {
-            level.set_block(top, block::AIR, flags::DEFAULT);
+            for at in [top, pos] {
+                let state = level.block(at);
+                level.set_block(at, block::AIR, flags::DEFAULT);
+                level.level_event(
+                    None,
+                    glowberry_protocol::packets::block::LevelEvent::DESTROY_BLOCK,
+                    at,
+                    i32::from(state.id()),
+                );
+            }
         }
         level.set_block(pos, replace, flags::DEFAULT);
-        level.play_sound(None, pos, "minecraft:entity.copper_golem.spawn", 1., 1.);
+        level.play_sound_at(
+            None,
+            [x, y, z],
+            glowberry_data::SoundEventId::from_name("minecraft:entity.copper_golem.spawn").unwrap(),
+            6,
+            1.,
+            1.,
+        );
         let effects = level.effects;
         self.apply_effects(effects);
         if source(replace) {

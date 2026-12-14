@@ -14,6 +14,11 @@ use glowberry_protocol::packets::block::BlockPos;
 use super::{BlockWorld, DirectionExt, Effect, relative};
 use crate::world::{World, scheduled::BlockEvent};
 
+pub enum TickPause {
+    Thaw(BlockPos, BlockState),
+    Interaction,
+}
+
 /// The order vanilla asks a block's neighbours for power in.
 pub const POWER_ORDER: [Direction; 6] = [
     Direction::Down,
@@ -181,18 +186,27 @@ impl BlockWorld<'_> {
     }
 
     /// Runs this game tick's scheduled block ticks, in order, after
-    /// [`World::begin_block_ticks`]. It stops at frosted ice, which the game
-    /// thaws itself, and hands that tick back; call it again to carry on.
-    pub fn run_block_ticks(&mut self) -> Option<(BlockPos, BlockState)> {
+    /// [`World::begin_block_ticks`]. Pause for the game to thaw ice or finish
+    /// an entity interaction before the next scheduled tick sees its result.
+    pub fn run_block_ticks(&mut self) -> Option<TickPause> {
         while let Some((pos, id)) = self.world_mut().and_then(World::next_block_tick) {
             let state = self.block(pos);
             if state.block().0 != id {
                 continue;
             }
             if state.block() == block::FROSTED_ICE.block() {
-                return Some((pos, state));
+                return Some(TickPause::Thaw(pos, state));
             }
             (self.behaviour(state).scheduled_tick)(self, pos, state);
+            if matches!(
+                self.effects.last(),
+                Some(Effect::Dispense {
+                    item: super::Dispense::Target(..),
+                    ..
+                })
+            ) {
+                return Some(TickPause::Interaction);
+            }
         }
         None
     }

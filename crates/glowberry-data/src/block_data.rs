@@ -147,6 +147,8 @@ impl BlockId {
 }
 
 impl ItemId {
+    pub const COUNT: usize = ITEM_DATA.len();
+
     /// The default `item_name` component. Some placeable items have their own name.
     pub fn translation_key(self) -> &'static str {
         let index = usize::from(self.0);

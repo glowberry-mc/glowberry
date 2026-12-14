@@ -299,7 +299,7 @@ fn fertilise_one(
 }
 
 fn meal_used(level: &mut BlockWorld<'_>, pos: BlockPos) -> UseResult {
-    level.level_event(None, 1505, pos, 0);
+    level.level_event(None, 1505, pos, if level.dispensing_meal { 15 } else { 0 });
     UseResult::Consumed
 }
 

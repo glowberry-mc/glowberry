@@ -2,26 +2,27 @@
 //! included, throws one item out four ticks later.
 
 use glowberry_data::{
-    BlockState, SoundEventId,
-    property::{Direction, FACING, HONEY_LEVEL},
+    BlockState, SoundEventId, block,
+    property::{Direction, FACING, HONEY_LEVEL, LIT},
     tags,
 };
 use glowberry_protocol::{
     item::{Component, ComponentType, ItemStack},
-    packets::block::{BlockPos, Sound},
+    packets::block::{BlockHit, BlockPos, Sound},
 };
 
 use super::{
     super::{
-        LOOKING_AWAY,
-        interactions::{Bucket, pour_at},
+        LOOKING_AWAY, copper, hive,
+        interactions::{Bucket, lightable, pick_up, pour_at},
+        plants, usable,
     },
     simple::prime,
 };
 use crate::{
     block::{Behaviour, BlockWorld, DirectionExt, Effect, flags, redstone, relative},
     block_entity::transfer::Container,
-    entity::{cart::Kind, projectile::Thrown},
+    entity::{boat, cart::Kind, projectile::Thrown},
     world::World,
 };
 
@@ -62,12 +63,58 @@ pub enum Dispense {
     Release(BlockPos, ItemStack),
     /// Shot as the projectile the item is.
     Shoot(ItemStack),
+    Boat(boat::Kind, [f64; 3], ItemStack),
+    Target(Target, usize, ItemStack, usize),
+}
+
+mod registry;
+use registry::Action;
+pub(crate) use registry::launch;
+
+#[derive(Clone, Copy, Debug)]
+pub enum Target {
+    Equip,
+    Shear,
+    Spawn,
+    Golem,
+}
+
+/// A registered handler receives one item and returns its replacement.
+/// Returning None falls back to dropping the item.
+pub type Handler = fn(&mut BlockWorld<'_>, BlockPos, Direction, &ItemStack) -> Option<ItemStack>;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Pulse {
+    pub pos: BlockPos,
+    pub facing: Direction,
+    pub slot: usize,
+}
+
+enum Feedback {
+    Click,
+    Full,
+    Face(&'static str, f32, f32),
+    Ignite,
+}
+
+/// Powder snow is placed as a block. It never enters the fluid tick queue.
+pub(in crate::block::vanilla) fn powder_snow(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    facing: Direction,
+    _: &ItemStack,
+) -> Option<ItemStack> {
+    let at = relative(pos, facing);
+    if !level.block(at).data().is_replaceable()
+        || !level.set_block(at, block::POWDER_SNOW, flags::DEFAULT)
+    {
+        return None;
+    }
+    level.play_sound(None, at, "minecraft:item.bucket.empty_powder_snow", 1., 1.);
+    Some(crate::loot::farm_stack("bucket", 1))
 }
 
 fn fire(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
-    let facing = state.get(FACING).unwrap_or(Direction::North);
-    let dropper = state.block().name() == "minecraft:dropper";
-    let rules = level.rules;
     let Some(world) = level.world_mut() else {
         return;
     };
@@ -75,238 +122,429 @@ fn fire(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
         level.level_event(None, CLICK_EMPTY, pos, 0);
         return;
     };
-    let one = stack.with_count(1);
-    let front = relative(pos, facing);
-    if dropper {
-        if let Some(target) = Container::at(world, rules, front) {
-            target.unpack(world);
-            if target.insert(world, facing.opposite(), &one, None) == 1 {
-                take(world, pos, slot);
-                let (first, second) = target.positions();
-                redstone::notify_comparators(level, first);
-                if let Some(second) = second {
-                    redstone::notify_comparators(level, second);
-                }
-                redstone::notify_comparators(level, pos);
-            }
-            return;
+    let facing = state.get(FACING).unwrap_or(Direction::North);
+    let pulse = Pulse { pos, facing, slot };
+    if state.block() == block::DROPPER.block() {
+        if !pulse.insert(level, &stack.with_count(1)) {
+            pulse.drop(level, &stack);
         }
-        // Keep the item when facing a block entity with unsupported storage.
-        if world.block_entity(front).is_some() {
-            return;
-        }
-    }
-    let name = one.item().name();
-    if !dropper
-        && matches!(name, "minecraft:shears" | "minecraft:glass_bottle")
-        && harvest(level, pos, facing, slot, &stack)
-    {
         return;
     }
-    let Some(world) = level.world_mut() else {
-        return;
-    };
-    take(world, pos, slot);
-    let kind = Thrown::from_item(one.item());
-    let shoot = !dropper
-        && (matches!(
-            name,
-            "minecraft:arrow"
-                | "minecraft:spectral_arrow"
-                | "minecraft:tipped_arrow"
-                | "minecraft:fire_charge"
-                | "minecraft:firework_rocket"
-        ) || kind.is_some_and(|t| t != Thrown::Pearl));
-    let launch = if !dropper
-        && let Some(bucket @ (Bucket::Water | Bucket::Animal(_))) =
-            Bucket::from_item(one.item(), world.mob_registry())
-        && pour_at(level, front, bucket, None).is_some()
+    let handlers = &level.rules.dispensers;
+    if crate::enchantments::component(&stack, "minecraft:dispense_behavior").is_none()
+        && let Ok(i) = handlers.binary_search_by_key(&stack.item().0, |(id, _)| id.0)
     {
-        let empty = crate::loot::farm_stack("bucket", 1);
-        let world = level.world_mut().unwrap();
-        let container = Container::at(world, rules, pos).expect("dispenser inventory");
-        if stack.count() == 1 {
-            container.set(world, slot, empty);
-        } else if container.insert(world, facing, &empty, None) == 0 {
-            level.effects.push(Effect::Dispense {
-                pos,
-                facing,
-                item: Dispense::Drop(empty),
-            });
+        match handlers[i].1(level, pos, facing, &stack.with_count(1)) {
+            Some(result) => pulse.exchange(level, &stack, result, Feedback::Click),
+            None => pulse.drop(level, &stack),
         }
-        if matches!(bucket, Bucket::Animal(_)) {
-            level.effects.push(Effect::Dispense {
-                pos,
-                facing,
-                item: Dispense::Release(front, one),
-            });
-        }
-        None
-    } else if shoot {
-        let (sound, volume, pitch) = if name == "minecraft:fire_charge" {
-            ("minecraft:item.firecharge.use", 1.0, 1.0)
-        } else if name == "minecraft:firework_rocket" {
-            ("minecraft:entity.firework_rocket.shoot", 1.0, 1.2)
-        } else if kind == Some(Thrown::Wind) {
-            (
-                "minecraft:entity.wind_charge.throw",
-                0.5,
-                0.4 / (level.world_mut().unwrap().rng.next_f32() * 0.4 + 0.8),
-            )
-        } else {
-            ("minecraft:block.dispenser.launch", 1.0, 1.2)
-        };
-        level.effects.push(Effect::Dispense {
-            pos,
-            facing,
-            item: Dispense::Shoot(one),
-        });
-        // The sound comes from the centre of the front face.
-        let step = facing.step();
-        Some(Sound {
-            sound: SoundEventId::from_name(sound).unwrap(),
-            source: Sound::BLOCKS,
-            position: std::array::from_fn(|i| {
-                f64::from([pos.x, pos.y, pos.z][i]) + 0.5 + 0.5 * f64::from(step[i])
-            }),
-            volume,
-            pitch,
-            seed: 0,
-        })
-    } else {
-        let rail = (!dropper && Kind::parse(name).is_some())
-            .then(|| {
-                if level.block(front).data().is_air() {
-                    relative(front, Direction::Down)
-                } else {
-                    front
-                }
-            })
-            .filter(|&at| crate::block::rails::is_rail(level.block(at)));
-        if let Some(at) = rail {
-            level.effects.push(Effect::Dispense {
-                pos,
-                facing,
-                item: Dispense::Cart(at, one),
-            });
-        } else if dropper || name != "minecraft:tnt" || !prime(level, front) {
-            level.effects.push(Effect::Dispense {
-                pos,
-                facing,
-                item: Dispense::Drop(one),
-            });
-        }
-        None
-    };
-    let direction = redstone::POWER_ORDER.iter().position(|&d| d == facing);
-    level.level_event(None, SMOKE, pos, direction.unwrap_or(0) as i32);
-    if let Some(sound) = launch {
-        level.emit(Effect::Sound {
-            except: None,
-            sound,
-        });
-    } else {
-        level.level_event(None, CLICK, pos, 0);
+        return;
     }
-    redstone::notify_comparators(level, pos);
+    pulse.run(level, &stack, 0);
 }
 
-/// Returns false for an ordinary bottle drop. Shears stay in their slot
-/// even when there is nothing to shear.
-fn harvest(
-    level: &mut BlockWorld<'_>,
-    pos: BlockPos,
-    facing: Direction,
-    slot: usize,
-    stack: &ItemStack,
-) -> bool {
-    let front = relative(pos, facing);
-    let state = level.block(front);
-    let direction = redstone::POWER_ORDER
-        .iter()
-        .position(|&d| d == facing)
-        .unwrap() as i32;
-    let shear = stack.item().name() == "minecraft:shears";
-    let sound = if shear {
-        if !tags::block::BEEHIVES.contains(state.block().0) || state.get(HONEY_LEVEL) != Some(5) {
-            level.level_event(None, CLICK_EMPTY, pos, 0);
-            level.level_event(None, SMOKE, pos, direction);
-            return true;
-        }
-        super::super::hive::shear_combs(level, front);
+impl Pulse {
+    fn release(self, level: &mut BlockWorld<'_>, item: Dispense) {
+        level.effects.push(Effect::Dispense {
+            pos: self.pos,
+            facing: self.facing,
+            item,
+        });
+    }
+
+    fn insert(self, level: &mut BlockWorld<'_>, one: &ItemStack) -> bool {
+        let front = relative(self.pos, self.facing);
+        let rules = level.rules;
         let world = level.world_mut().unwrap();
-        let wear = crate::enchantments::durability(stack, 1, &mut world.rng);
-        if wear > 0
-            && !stack.has_unit_component("minecraft:unbreakable")
-            && let Some(maximum) = stack.integer_component(
+        let Some(target) = Container::at(world, rules, front) else {
+            return world.block_entity(front).is_some();
+        };
+        target.unpack(world);
+        if target.insert(world, self.facing.opposite(), one, None) == 1 {
+            take(world, self.pos, self.slot);
+            let (first, second) = target.positions();
+            redstone::notify_comparators(level, first);
+            if let Some(second) = second {
+                redstone::notify_comparators(level, second);
+            }
+            redstone::notify_comparators(level, self.pos);
+        }
+        true
+    }
+
+    fn drop(self, level: &mut BlockWorld<'_>, stack: &ItemStack) {
+        self.release(level, Dispense::Drop(stack.with_count(1)));
+        self.consume(level, Feedback::Click);
+    }
+
+    fn consume(self, level: &mut BlockWorld<'_>, feedback: Feedback) {
+        take(level.world_mut().unwrap(), self.pos, self.slot);
+        self.finish(level, feedback);
+    }
+
+    fn exchange(
+        self,
+        level: &mut BlockWorld<'_>,
+        stack: &ItemStack,
+        result: ItemStack,
+        feedback: Feedback,
+    ) {
+        let rules = level.rules;
+        let world = level.world_mut().unwrap();
+        let container = Container::at(world, rules, self.pos).expect("dispenser inventory");
+        if stack.count() == 1 {
+            container.set(world, self.slot, result);
+        } else {
+            take(world, self.pos, self.slot);
+            if !result.is_empty() && container.insert(world, self.facing, &result, None) == 0 {
+                self.release(level, Dispense::Drop(result));
+                level.level_event(None, CLICK, self.pos, 0);
+                self.smoke(level);
+            }
+        }
+        self.finish(level, feedback);
+    }
+
+    fn wear(self, level: &mut BlockWorld<'_>, stack: &ItemStack, feedback: Feedback) {
+        let world = level.world_mut().unwrap();
+        if !stack.has_unit_component("minecraft:unbreakable")
+            && let Some(max) = stack.integer_component(
                 "minecraft:max_damage",
                 stack.item().max_damage().map(i32::from),
             )
-            && let Some(storage) = world
-                .block_entity_mut(pos)
-                .and_then(|be| be.as_storage_mut())
         {
-            let damage = stack
-                .integer_component("minecraft:damage", Some(0))
-                .unwrap_or_default()
-                .saturating_add(wear);
-            storage.items[slot] = if damage >= maximum {
-                ItemStack::EMPTY
-            } else {
-                stack.with_component(
-                    ComponentType::from_name("minecraft:damage").unwrap(),
-                    Some(Component::Integer(damage)),
+            let cost = crate::enchantments::durability(stack, 1, &mut world.rng);
+            if cost > 0 {
+                let damage = stack
+                    .integer_component("minecraft:damage", Some(0))
+                    .unwrap_or_default()
+                    .saturating_add(cost);
+                let result = if damage >= max {
+                    stack.with_count(stack.count() - 1)
+                } else {
+                    stack.with_component(
+                        ComponentType::from_name("minecraft:damage").unwrap(),
+                        Some(Component::Integer(damage)),
+                    )
+                };
+                world
+                    .block_entity_mut(self.pos)
+                    .unwrap()
+                    .as_storage_mut()
+                    .unwrap()
+                    .items[self.slot] = result;
+            }
+        }
+        self.finish(level, feedback);
+    }
+
+    fn smoke(self, level: &mut BlockWorld<'_>) {
+        let face = redstone::POWER_ORDER
+            .iter()
+            .position(|&d| d == self.facing)
+            .unwrap();
+        level.level_event(None, SMOKE, self.pos, face as i32);
+    }
+
+    fn finish(self, level: &mut BlockWorld<'_>, feedback: Feedback) {
+        let pos = self.pos;
+        self.smoke(level);
+        match feedback {
+            Feedback::Click => level.level_event(None, CLICK, pos, 0),
+            Feedback::Full => level.level_event(None, CLICK_EMPTY, pos, 0),
+            Feedback::Ignite => {
+                let pitch = 0.8 + 0.4 * level.world_mut().unwrap().rng.next_f32();
+                level.play_sound(
+                    None,
+                    relative(pos, self.facing),
+                    "minecraft:item.flintandsteel.use",
+                    1.,
+                    pitch,
+                );
+            }
+            Feedback::Face(name, volume, pitch) => {
+                let step = self.facing.step();
+                let point = std::array::from_fn(|i| {
+                    f64::from([pos.x, pos.y, pos.z][i]) + 0.5 + 0.5 * f64::from(step[i])
+                });
+                level.play_sound_at(
+                    None,
+                    point,
+                    SoundEventId::from_name(name).unwrap(),
+                    Sound::BLOCKS,
+                    volume,
+                    pitch,
+                );
+            }
+        }
+        redstone::notify_comparators(level, pos);
+    }
+
+    pub(crate) fn resume(
+        self,
+        level: &mut BlockWorld<'_>,
+        stack: &ItemStack,
+        target: Target,
+        next: usize,
+        success: bool,
+    ) {
+        if !success {
+            self.run(level, stack, next);
+        } else if matches!(target, Target::Shear) {
+            self.wear(level, stack, Feedback::Click);
+        } else {
+            self.consume(level, Feedback::Click);
+        }
+    }
+
+    fn run(self, level: &mut BlockWorld<'_>, stack: &ItemStack, start: usize) {
+        let Self { pos, facing, .. } = self;
+        let front = relative(pos, facing);
+        let state = level.block(front);
+        let one = stack.with_count(1);
+        let below = relative(front, Direction::Down);
+        for (i, action) in registry::actions(stack).enumerate().skip(start) {
+            let target = |level: &mut BlockWorld<'_>, kind| {
+                self.release(
+                    level,
+                    Dispense::Target(kind, self.slot, stack.clone(), i + 1),
                 )
             };
+            match action {
+                Action::Unavailable => continue,
+                Action::Insert => {
+                    if self.insert(level, &one) {
+                        return;
+                    } else {
+                        continue;
+                    }
+                }
+                Action::Drop => return self.drop(level, stack),
+                Action::Shoot(config) => {
+                    if !matches!(
+                        one.item().name(),
+                        "minecraft:fire_charge"
+                            | "minecraft:firework_rocket"
+                            | "minecraft:arrow"
+                            | "minecraft:spectral_arrow"
+                            | "minecraft:tipped_arrow"
+                    ) && Thrown::from_item(one.item()).is_none()
+                    {
+                        continue;
+                    }
+                    let feedback = registry::sound(config, &mut level.world_mut().unwrap().rng);
+                    self.release(level, Dispense::Shoot(one));
+                    return self.consume(level, feedback);
+                }
+                Action::Cart => {
+                    let rail = if state.data().is_air() { below } else { front };
+                    if Kind::parse(one.item().name()).is_none()
+                        || !crate::block::rails::is_rail(level.block(rail))
+                    {
+                        continue;
+                    }
+                    self.release(level, Dispense::Cart(rail, one));
+                }
+                Action::Boat => {
+                    let Some(kind) = boat::Kind::parse(one.item().name()) else {
+                        continue;
+                    };
+                    let rise = if level.is_water(front) {
+                        1.
+                    } else if state.data().is_air() && level.is_water(below) {
+                        0.
+                    } else {
+                        continue;
+                    };
+                    let step = facing.step();
+                    let mut at = std::array::from_fn(|i| {
+                        f64::from([pos.x, pos.y, pos.z][i]) + 0.5 + 1.25 * f64::from(step[i])
+                    });
+                    at[1] += rise;
+                    self.release(level, Dispense::Boat(kind, at, one));
+                }
+                Action::Spawn => return target(level, Target::Spawn),
+                Action::Tnt => {
+                    if !prime(level, front) {
+                        continue;
+                    }
+                }
+                Action::Scoop => {
+                    let Some((result, sound)) = pick_up(level, front) else {
+                        continue;
+                    };
+                    level.play_sound(None, front, sound, 1., 1.);
+                    return self.exchange(level, stack, result, Feedback::Click);
+                }
+                Action::Pour => {
+                    let Some(bucket) =
+                        Bucket::from_item(one.item(), level.world().unwrap().mob_registry())
+                    else {
+                        continue;
+                    };
+                    if pour_at(level, front, bucket, None).is_none() {
+                        continue;
+                    }
+                    if matches!(bucket, Bucket::Animal(_)) {
+                        self.release(level, Dispense::Release(front, one));
+                    }
+                    return self.exchange(
+                        level,
+                        stack,
+                        crate::loot::farm_stack("bucket", 1),
+                        Feedback::Click,
+                    );
+                }
+                Action::Bottle => {
+                    let result = if tags::block::BEEHIVES.contains(state.block().0)
+                        && let Some(row) = level.rules.cauldron_exchange(state, one.item())
+                    {
+                        let result = row.result.clone();
+                        level.set_block(front, row.next, flags::DEFAULT);
+                        result
+                    } else if level.is_water(front) {
+                        crate::potion::water_bottle()
+                    } else {
+                        continue;
+                    };
+                    return self.exchange(
+                        level,
+                        stack,
+                        result,
+                        Feedback::Face("minecraft:item.bottle.fill", 1., 1.),
+                    );
+                }
+                Action::Mud => {
+                    if !tags::block::CONVERTIBLE_TO_MUD.contains(state.block().0)
+                        || !crate::potion::is_water(stack)
+                    {
+                        continue;
+                    }
+                    level.play_sound(None, pos, "minecraft:item.bottle.empty", 1., 1.);
+                    level.set_block(front, block::MUD, flags::DEFAULT);
+                    return self.exchange(
+                        level,
+                        stack,
+                        crate::loot::farm_stack("glass_bottle", 1),
+                        Feedback::Click,
+                    );
+                }
+                Action::Shear => {
+                    if !tags::block::BEEHIVES.contains(state.block().0)
+                        || state.get(HONEY_LEVEL) != Some(5)
+                    {
+                        return target(level, Target::Shear);
+                    }
+                    hive::shear_combs(level, front);
+                    level.set_block(front, state.with(HONEY_LEVEL, 0).unwrap(), flags::DEFAULT);
+                    return self.wear(level, stack, Feedback::Click);
+                }
+                Action::Grow => {
+                    level.dispensing_meal = true;
+                    let hit = BlockHit {
+                        pos,
+                        face: facing,
+                        cursor: [0.5; 3],
+                        inside: false,
+                        world_border: false,
+                    };
+                    let result = (level.behaviour(state).use_item)(level, front, state, &one)
+                        .or_else(|| plants::underwater(level, hit, level.block(pos)));
+                    level.dispensing_meal = false;
+                    if !matches!(result, Some(crate::block::UseResult::Consumed)) {
+                        continue;
+                    }
+                }
+                Action::Equip => return target(level, Target::Equip),
+                Action::Pumpkin => {
+                    if !state.data().is_air()
+                        || !tags::block::COPPER.contains(level.block(below).block().0)
+                    {
+                        continue;
+                    }
+                    level.set_block(front, block::CARVED_PUMPKIN, flags::DEFAULT);
+                    return target(level, Target::Golem);
+                }
+                Action::Place => {
+                    let min = [front.x, front.y, front.z].map(f64::from);
+                    let area = glowberry_data::Aabb {
+                        min,
+                        max: min.map(|v| v + 1.),
+                    };
+                    if !state.data().is_replaceable() || level.entities_in(&area, true) > 0 {
+                        continue;
+                    }
+                    let crate::block::ItemPlacement::Block(id) = level.rules.item(one.item())
+                    else {
+                        continue;
+                    };
+                    let face = if level.block(below).data().is_air() {
+                        facing
+                    } else {
+                        Direction::Up
+                    };
+                    let placed = id
+                        .default_state()
+                        .with(FACING, face)
+                        .unwrap_or(id.default_state());
+                    let result = crate::block::interact::place_chosen(
+                        level,
+                        &one,
+                        level.rules.item(one.item()),
+                        front,
+                        placed,
+                    );
+                    if !matches!(result, crate::block::UseResult::Placed(_)) {
+                        continue;
+                    }
+                    if let Some(kind) = crate::block_entity::StorageKind::for_block(id) {
+                        let mut storage = crate::block_entity::StorageBlockEntity::new(kind);
+                        storage.unpack_item(&one);
+                        level.world_mut().unwrap().set_block_entity(
+                            front,
+                            crate::block_entity::BlockEntityData::Storage(storage),
+                        );
+                    }
+                    level.play_sound(None, front, "minecraft:block.stone.place", 1., 0.8);
+                }
+                Action::Ignite => {
+                    if state.block() == block::TNT.block() {
+                        if !prime(level, front) {
+                            continue;
+                        }
+                        level.set_block(front, block::AIR, flags::DEFAULT);
+                    } else if lightable(state) {
+                        level.set_block(front, state.with(LIT, true).unwrap(), flags::DEFAULT);
+                    } else if state.data().is_air()
+                        && let Some(fire) = super::super::portal::ignition_state(level, front)
+                    {
+                        level.set_block(front, fire, flags::DEFAULT);
+                    } else {
+                        continue;
+                    }
+                    return self.wear(level, stack, Feedback::Ignite);
+                }
+                Action::Wax => {
+                    if copper::tool(level, None, &one, front, state).is_none() {
+                        continue;
+                    }
+                }
+                Action::Charge => {
+                    if state.block() != block::RESPAWN_ANCHOR.block() {
+                        continue;
+                    }
+                    if !usable::charge(level, front, state) {
+                        return self.finish(level, Feedback::Full);
+                    }
+                }
+            }
+            return self.consume(level, Feedback::Click);
         }
-        None
-    } else {
-        let Some(row) = level
-            .rules
-            .cauldron_exchange(state, stack.item())
-            .filter(|_| tags::block::BEEHIVES.contains(state.block().0))
-        else {
-            return false;
-        };
-        let honey = row.result.clone();
-        let sound = row.sound;
-        let rules = level.rules;
-        let world = level.world_mut().unwrap();
-        let dispenser = Container::at(world, rules, pos).expect("dispenser inventory");
-        take(world, pos, slot);
-        if stack.count() == 1 {
-            dispenser.set(world, slot, honey);
-        } else if dispenser.insert(world, facing, &honey, None) == 0 {
-            level.effects.push(Effect::Dispense {
-                pos,
-                facing,
-                item: Dispense::Drop(honey),
-            });
-        }
-        Some(sound)
-    };
-    level.set_block(front, state.with(HONEY_LEVEL, 0).unwrap(), flags::DEFAULT);
-    level.level_event(None, SMOKE, pos, direction);
-    if let Some(name) = sound {
-        let step = facing.step();
-        level.emit(Effect::Sound {
-            except: None,
-            sound: Sound {
-                sound: SoundEventId::from_name(name).unwrap(),
-                source: Sound::BLOCKS,
-                position: std::array::from_fn(|i| {
-                    f64::from([pos.x, pos.y, pos.z][i]) + 0.5 + 0.5 * f64::from(step[i])
-                }),
-                volume: 1.0,
-                pitch: 1.0,
-                seed: 0,
-            },
-        });
-    } else {
-        level.level_event(None, CLICK, pos, 0);
+        level.level_event(None, CLICK_EMPTY, pos, 0);
+        self.smoke(level);
+        // Even an unchanged stack is written back after the last failed action.
+        redstone::notify_comparators(level, pos);
     }
-    redstone::notify_comparators(level, pos);
-    true
 }
 
 /// One of the filled slots, each as likely as the next.

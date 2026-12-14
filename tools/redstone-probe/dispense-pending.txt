@@ -1,0 +1,34 @@
+# Reference only until these entities join the simulation.
+case dispense_patterns 96 5 -3 3 5216 0 5231 15
+0 5216 -3 0 5231 -3 15 stone
+0 5218 0 2 dispenser[facing=east]
+0 items 5218 0 2 4 armor_stand 1
+0 5219 -1 2 stone
+0 5218 0 5 dispenser[facing=east]
+0 items 5218 0 5 4 carved_pumpkin 1
+0 5219 -2 5 5219 -1 5 snow_block
+0 5218 0 8 dispenser[facing=east]
+0 items 5218 0 8 4 carved_pumpkin 1
+0 5219 -2 8 iron_block
+0 5219 -1 7 5219 -1 9 iron_block
+0 5218 0 12 dispenser[facing=east]
+0 items 5218 0 12 4 wither_skeleton_skull 1
+0 5219 -2 12 soul_sand
+0 5219 -1 11 5219 -1 13 soul_sand
+0 5219 0 11 wither_skeleton_skull
+0 5219 0 13 wither_skeleton_skull
+2 5217 0 2 redstone_block
+2 5217 0 5 redstone_block
+2 5217 0 8 redstone_block
+2 5217 0 12 redstone_block
+
+case dispense_carriers 96 5 -1 3 5248 0 5263 15
+0 5248 -1 0 5263 -1 15 stone
+0 5250 0 2 dispenser[facing=east]
+0 items 5250 0 2 4 brush 1
+0 summon armadillo 5251.5 0 2.5 {NoAI:1b}
+0 5250 0 6 dispenser[facing=east]
+0 items 5250 0 6 4 chest 1
+0 summon donkey 5251.5 0 6.5 {Tame:1b,NoAI:1b}
+2 5249 0 2 redstone_block
+2 5249 0 6 redstone_block

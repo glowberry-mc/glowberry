@@ -21,7 +21,7 @@ use uuid::Uuid;
 impl Game {
     pub(super) fn place_boat(&mut self, index: usize, hand: Hand, kind: Kind, at: [f64; 3]) {
         let player = &self.players[index];
-        let mut boat = Boat::new(kind, crate::host::uuid().as_u128(), at, [player.yaw, 0.]);
+        let boat = Boat::new(kind, crate::host::uuid().as_u128(), at, [player.yaw, 0.]);
         let bounds = boat.bounds();
         if !self
             .world
@@ -43,13 +43,22 @@ impl Game {
             return;
         }
         let item = player.inventory.slot(super::bows::hand_slot(player, hand));
+        let item = item.clone();
+        if player.game_mode != GameMode::Creative {
+            self.players[index].inventory.consume(hand == Hand::Off, 1);
+        }
+        self.launch_boat(boat, &item);
+    }
+
+    pub(super) fn launch_boat(
+        &mut self,
+        mut boat: Boat,
+        item: &glowberry_protocol::item::ItemStack,
+    ) {
         if let Some(Some(Component::Text(name))) =
             crate::enchantments::component(item, "minecraft:custom_name")
         {
             boat.cargo.data_mut().insert("CustomName", name.clone());
-        }
-        if player.game_mode != GameMode::Creative {
-            self.players[index].inventory.consume(hand == Hand::Off, 1);
         }
         boat.id = self.next_entity_id;
         self.next_entity_id += 1;

@@ -273,3 +273,49 @@ stops the third from emptying an axolotl bucket. The replay checks
 water placement and flow, comparator output, the order of sounds and
 level events, and the tick the cod or dropped bucket appears. The cod's
 random swimming direction is ignored.
+
+## Dispenser actions
+
+Run the original pulse and dropper circuit together with the item layouts.
+
+```sh
+work="$(mktemp -d)"
+awk '/^case / {keep = $2 ~ /dispenser|^dispense_|^honey$|^aquatic_buckets$/} keep' tools/redstone-probe/layouts.txt > "$work/layouts.txt"
+tools/redstone-probe/run.sh "$work" "$work/layouts.txt"
+GLOWBERRY_REDSTONE_LAYOUTS="$work/layouts.txt" GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
+  cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
+```
+
+The `dispense_` layouts record a `d` row after each tick for each loaded
+dispenser or dropper. Each occupied slot gives its index, item, count and
+damage. The replay keeps writes, level events and sounds in order. The
+comparators beside the dispensers show when a changed inventory becomes
+visible.
+
+* `fluids` pours and collects lava and powder snow, fills a bottle and
+  drains a slab. Stacked empties return the filled item to a different slot.
+* `blocked` and `fallback` distinguish dropping an item from keeping it.
+  A full anchor plays its failure click after the smoke. An unsuccessful
+  tool plays it before the smoke.
+* `blocks`, `tools` and `copper` cover waxing, charging, ignition, breaking
+  a worn tool, growing berries, making mud, both shulker orientations and
+  constructing a copper golem.
+* `animals` checks sheep shearing, saddling a pig, equipping a zombie and
+  the item dropped beside a cow. Wool quantity varies from one to three.
+* `ammo`, `boats` and `eggs` check the entities after their first tick.
+  Projectile spread and the animal's random voice variant can vary.
+* `overrides` selects a named and an inline behaviour, drops a lava
+  bucket from a dropper and launches a boat above water.
+
+The original `dispensers` circuit emits event 2000 with data 5 at tick 5,
+then event 1000. The next empty pulse emits only event 1001.
+
+The `equipment` layout lets mobs tick before equipping them. Unlike newly
+summoned mobs they make an equip sound. Two zombies differ only in their
+loot pickup flag. In `return` any of nine identical stacks can be chosen.
+The replay compares all nine remaining counts and the ejected bucket.
+
+Use `dispense-pending.txt` in place of `layouts.txt` for a vanilla-only
+record of armour stands, snow and iron golems, the Wither, brushing an
+armadillo and fitting a donkey chest. These need the corresponding mobs
+before the server can replay them.

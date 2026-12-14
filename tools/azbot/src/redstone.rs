@@ -4,14 +4,14 @@ use azalea::{
     BlockPos,
     core::direction::Direction,
     ecs::query::With,
-    entity::metadata::Tnt,
+    entity::metadata::{OakBoat, Sheep, SheepSheared, Tnt},
     prelude::*,
     protocol::packets::game::{
         ClientboundGamePacket,
         s_interact::InteractionHand,
         s_use_item_on::{BlockHit, ServerboundUseItemOn},
     },
-    registry::builtin::BlockKind,
+    registry::builtin::{BlockKind, ItemKind},
 };
 
 use super::buckets::wait_for;
@@ -170,11 +170,11 @@ async fn check(bot: &Client) -> eyre::Result<()> {
             && property(piston, "extended") == Some("false"))
     })
     .await?;
+    wait_for(bot, "Expected a block event for each piston stroke", || {
+        Ok(PISTON_EVENTS.load(Ordering::Relaxed) >= 2)
+    })
+    .await?;
     let events = PISTON_EVENTS.load(Ordering::Relaxed);
-    eyre::ensure!(
-        events >= 2,
-        "Expected a block event for each stroke, saw {events}"
-    );
     println!(
         "[{}] sticky piston pushed and pulled a block, with {events} block events",
         bot.username()
@@ -218,5 +218,90 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         "[{}] button primed the TNT, which exploded and left a crater",
         bot.username()
     );
-    Ok(())
+    dispensers(bot).await
+}
+
+async fn dispensers(bot: &Client) -> eyre::Result<()> {
+    let world = bot.world()?;
+    let block = |z| {
+        world
+            .read()
+            .get_block_state(BlockPos::new(96, -60, z))
+            .map(BlockKind::from)
+    };
+    let set =
+        |x, z, block: &str| bot.write_command_packet(&format!("setblock {x} -60 {z} {block}"));
+    let load = |z, item: &str, count| {
+        set(
+            95,
+            z,
+            &format!(
+                r#"dispenser[facing=east]{{Items:[{{Slot:0b,id:"minecraft:{item}",count:{count}}}]}}"#
+            ),
+        );
+    };
+    let pulse = |z| set(94, z, "redstone_block");
+    wait_for(bot, "Dispenser plot did not load", || {
+        Ok(block(24).is_some() && bot.position()?.z < 31.)
+    })
+    .await?;
+    load(24, "lava_bucket", 1);
+    pulse(24);
+    wait_for(bot, "Lava bucket did not pour", || {
+        Ok(block(24) == Some(BlockKind::Lava))
+    })
+    .await?;
+    set(94, 24, "air");
+    pulse(24);
+    wait_for(bot, "Returned bucket did not collect lava", || {
+        Ok(block(24) == Some(BlockKind::Air))
+    })
+    .await?;
+
+    load(27, "shears", 1);
+    bot.write_command_packet("summon sheep 96.5 -60 27.5 {NoAI:1b}");
+    pulse(27);
+    wait_for(bot, "Sheep was not sheared", || {
+        Ok(bot
+            .nearest_entity_by::<&SheepSheared, With<Sheep>>(|flag: &SheepSheared| flag.0)?
+            .is_some())
+    })
+    .await?;
+
+    load(30, "diamond_helmet", 1);
+    pulse(30);
+    wait_for(bot, "Dispenser did not equip the helmet", || {
+        Ok(bot.menu()?.slots()[5].kind() == ItemKind::DiamondHelmet)
+    })
+    .await?;
+
+    load(33, "oak_boat", 1);
+    for (x, z) in [(96, 32), (96, 34), (97, 33)] {
+        set(x, z, "stone");
+    }
+    set(96, 33, "water");
+    pulse(33);
+    wait_for(bot, "No boat appeared on the water", || {
+        Ok(bot
+            .nearest_entity_by::<(), With<OakBoat>>(|_| true)?
+            .is_some())
+    })
+    .await?;
+
+    bot.write_command_packet("gamerule random_tick_speed 0");
+    load(36, "bone_meal", 64);
+    set(96, 36, "oak_sapling");
+    for _ in 0..48 {
+        pulse(36);
+        bot.wait_ticks(6).await;
+        set(94, 36, "air");
+        if block(36) == Some(BlockKind::OakLog) {
+            println!(
+                "[{}] dispensers poured and collected lava, sheared a sheep, equipped a helmet, placed a boat and grew an oak",
+                bot.username()
+            );
+            return Ok(());
+        }
+    }
+    eyre::bail!("Dispenser did not grow the oak sapling")
 }

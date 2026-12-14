@@ -26,13 +26,20 @@ fn use_respawn_block(
     true
 }
 
+pub(super) fn charge(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
+    let Some(charges @ 0..=3) = state.get(CHARGES) else {
+        return false;
+    };
+    level.set_block(pos, set(state, CHARGES, charges + 1), flags::DEFAULT);
+    level.play_sound(None, pos, "minecraft:block.respawn_anchor.charge", 1.0, 1.0);
+    true
+}
+
 pub(super) static ANCHOR: Behaviour = Behaviour {
     interact_item: |level, hit, state, actor, hand, item| {
         let pos = hit.pos;
         let charges = state.get(CHARGES).unwrap();
-        if item.item().name() == "minecraft:glowstone" && charges < 4 {
-            level.set_block(pos, set(state, CHARGES, charges + 1), flags::DEFAULT);
-            level.play_sound(None, pos, "minecraft:block.respawn_anchor.charge", 1.0, 1.0);
+        if item.item().name() == "minecraft:glowstone" && charge(level, pos, state) {
             if !actor.creative {
                 level.effects.push(Effect::ChangeHeldItem {
                     entity_id: actor.entity_id,

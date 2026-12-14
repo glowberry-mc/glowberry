@@ -196,21 +196,7 @@ impl Game {
             && (self.rng.next_f32() - 0.1).max(0.0) < mob.equipment_drop_chance(name);
         let at = mob.pos;
         let mob = self.entities.mob_mut(slot);
-        let extra = std::sync::Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
-        for name in ["equipment", "drop_chances"] {
-            if extra.compound(name).is_none() {
-                extra.insert(name, glowberry_nbt::Compound::new());
-            }
-        }
-        extra
-            .compound_mut("equipment")
-            .unwrap()
-            .insert(name, stack.to_nbt(|_| {}).unwrap());
-        extra
-            .compound_mut("drop_chances")
-            .unwrap()
-            .insert(name, 2.0_f32);
-        extra.insert("PersistenceRequired", true);
+        mob.equip_loot(name, &stack);
         let id = mob.id;
         let item = self.entities.item_mut(item);
         let remaining = item.stack.count() - stack.count();
