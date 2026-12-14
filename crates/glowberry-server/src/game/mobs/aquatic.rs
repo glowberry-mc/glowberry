@@ -9,7 +9,7 @@ use crate::{
     entity::{intersects, mob::heading},
     game::{effects::Living, ray::Ray},
 };
-use Species::*;
+use vanilla::aquatic::Appearance;
 
 fn expanded(bounds: Aabb, distance: f64) -> Aabb {
     Aabb {
@@ -30,14 +30,14 @@ impl Game {
     pub(super) fn swimmer_goal(
         &mut self,
         slot: Slot,
-        kind: Species,
+        kind: &Swimmer,
         target: Option<Target>,
     ) -> Option<Target> {
         let mob = self.entities.mob(slot);
         if mob.health <= 0.0 {
             return None;
         }
-        if kind == Glow && mob.state[1] > 0 {
+        if kind.appearance == Appearance::Darkening && mob.state[1] > 0 {
             let mob = self.entities.mob_mut(slot);
             mob.state[1] -= 1;
             mob.sync.dirty = true;
@@ -45,33 +45,45 @@ impl Game {
         if self.entities.mob(slot).no_ai {
             return None;
         }
-        match kind {
-            Puffer => self.inflate(slot),
-            Axolotl => return self.axolotl_goal(slot, target),
-            _ => {}
+        if kind.appearance == Appearance::Inflation {
+            self.inflate(slot);
         }
-        if let Some(size) = kind.school()
-            && let Some(leader) = self.school_leader(slot, size)
-        {
-            return Some(leader);
+        if kind.amphibious {
+            return self.axolotl_goal(slot, target);
         }
-        let mob = self.entities.mob(slot);
-        if (kind.fish() || kind == Tadpole)
-            && let Some((_, near)) = self
+        if kind.flop.is_some() {
+            let mob = self.entities.mob_mut(slot);
+            let nearest = self
                 .players
                 .iter()
                 .filter(|p| hostile::attackable(p))
                 .map(|p| (distance_squared(mob.pos, p.position), p.position))
-                .filter(|(distance, _)| *distance < 64.)
-                .min_by(|a, b| a.0.total_cmp(&b.0))
-        {
-            let [x, y, z] = mob.pos;
-            return Some(swim_to(
-                [2. * x - near[0], y, 2. * z - near[2]],
-                Pursuit::Direct,
-            ));
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some(near) = vanilla::aquatic::avoid_player(mob, nearest, &mut self.rng) {
+                let [x, y, z] = mob.pos;
+                let mut aim = [2. * x - near[0], y, 2. * z - near[2]];
+                // Turn along the bank rather than running aground. Only a
+                // blocked line to open water needs a path search.
+                let dx = x - near[0];
+                let dz = z - near[2];
+                let length = dx.hypot(dz).max(0.01);
+                if !physics::in_water(&self.world, [x + dx / length, y, z]) {
+                    aim[0] = x;
+                }
+                if !physics::in_water(&self.world, [x, y, z + dz / length]) {
+                    aim[2] = z;
+                }
+                let pursuit = if physics::in_water(&self.world, aim)
+                    && Ray::between(mob.pos, aim).hits_collision(&self.world)
+                {
+                    Pursuit::Walk { speed: 1. }
+                } else {
+                    Pursuit::Direct
+                };
+                return Some(swim_to(aim, pursuit));
+            }
         }
-        None
+        self.school_leader(slot, kind.school?)
     }
 
     fn school_leader(&mut self, slot: Slot, size: u8) -> Option<Target> {
@@ -85,7 +97,8 @@ impl Game {
                 let leader = self.entities.mob(other);
                 let distance = distance_squared(leader.pos, mob.pos);
                 if leader.health > 0.0 && leader.goal_target == 0 && distance <= 121.0 {
-                    let pursuit = if distance < 9.0 {
+                    let spacing = 2.4 + (leader.dimensions()[0] - 0.5).max(0.) * 0.75;
+                    let pursuit = if distance < spacing * spacing {
                         Pursuit::Hold
                     } else if Ray::between(mob.pos, leader.pos).hits_collision(&self.world) {
                         Pursuit::Walk { speed: 1.0 }
@@ -127,7 +140,7 @@ impl Game {
             }
         });
         let id = mob.id;
-        let vacant = usize::from(size - 1).saturating_sub(followers);
+        let vacant = usize::from(size.saturating_sub(1)).saturating_sub(followers);
         for fish in loose.into_iter().flatten().take(vacant) {
             self.entities.mob_mut(fish).goal_target = id;
         }
@@ -206,8 +219,10 @@ impl Game {
             }
         });
         for (i, player) in self.players.iter().enumerate() {
-            if hostile::attackable(player) && hostile::melee_reach(player.hitbox(), mob.bbox(), 1.0)
-            {
+            let mut touch = expanded(player.hitbox(), 1.);
+            touch.min[1] += 0.5;
+            touch.max[1] -= 0.5;
+            if hostile::attackable(player) && intersects(&touch, &mob.bbox()) {
                 victims.push(Living::Player(i));
             }
         }
@@ -216,39 +231,95 @@ impl Game {
                 let poison = EffectId::named("minecraft:poison").unwrap();
                 self.add_effect(target, Effect::new(poison, i32::from(stage) * 60, 0, true));
                 if !silent {
-                    self.entity_sound("minecraft:entity.puffer_fish.sting", pos, 1.0, 1.0);
+                    match target {
+                        Living::Player(i) => self.players[i].send(&play::GameEvent {
+                            kind: play::GameEventKind::PufferfishSting,
+                            param: 0.,
+                        }),
+                        Living::Mob(_) => {
+                            self.entity_sound("minecraft:entity.puffer_fish.sting", pos, 1.0, 1.0)
+                        }
+                    }
                 }
             }
         }
     }
 
+    fn reward_helper(&mut self, slot: Slot) {
+        let hunter = self.entities.mob(slot);
+        let Some(prey) = self
+            .entities
+            .by_id(hunter.goal_target)
+            .filter(|s| s.is_mob())
+        else {
+            return;
+        };
+        let prey = self.entities.mob(prey);
+        if prey.health > 0.
+            || !(tags::entity_type::AXOLOTL_HUNT_TARGETS.contains(prey.type_id.0)
+                || tags::entity_type::AXOLOTL_ALWAYS_HOSTILES.contains(prey.type_id.0))
+        {
+            return;
+        }
+        let Some(index) = self.players.iter().position(|p| {
+            p.entity_id == prey.goal_target && distance_squared(p.position, hunter.pos) <= 400.
+        }) else {
+            return;
+        };
+        let regen = EffectId::named("minecraft:regeneration").unwrap();
+        let existing = self.players[index]
+            .effects
+            .iter()
+            .find(|e| e.id == regen)
+            .map_or(0, |e| e.duration);
+        let player = Living::Player(index);
+        if (0..2400).contains(&existing) {
+            self.add_effect(
+                player,
+                Effect::new(regen, (existing + 100).min(2400), 0, true),
+            );
+        }
+        let fatigue = EffectId::named("minecraft:mining_fatigue").unwrap();
+        self.clear_effects(player, Some(fatigue));
+        let hunter = self.entities.mob_mut(slot);
+        hunter.goal_target = 0;
+        hunter.state[4] = u8::MAX;
+    }
+
     fn axolotl_goal(&mut self, slot: Slot, target: Option<Target>) -> Option<Target> {
+        if self.entities.mob(slot).goal_target != 0 {
+            self.reward_helper(slot);
+        }
         let mob = self.entities.mob_mut(slot);
         // A kill starts the hunting memory on the following turn. While
         // playing dead the attack timer instead counts down to regeneration.
         const JUST_KILLED: u8 = u8::MAX;
         if mob.state[4] == JUST_KILLED {
-            water::set_hunting_delay(mob, water::HUNTING_DELAY);
+            vanilla::aquatic::set_hunting_delay(mob, vanilla::aquatic::HUNTING_DELAY);
             mob.state[4] = 20;
         } else {
-            let remaining = water::hunting_delay(mob).saturating_sub(1);
-            water::set_hunting_delay(mob, remaining);
+            let remaining = vanilla::aquatic::hunting_delay(mob).saturating_sub(1);
+            vanilla::aquatic::set_hunting_delay(mob, remaining);
             mob.state[4] = mob.state[4].saturating_sub(1);
         }
-        let cooldown = water::hunting_delay(mob);
+        let cooldown = vanilla::aquatic::hunting_delay(mob);
         if mob.state[1] > 0 {
             mob.state[1] -= 1;
-            mob.sync.dirty |= matches!(mob.state[1], 199 | 0);
+            mob.sync.dirty |= matches!(mob.state[1], 200 | 1) || mob.ticks == 0;
             if mob.state[4] == 1 {
                 let regen = EffectId::named("minecraft:regeneration").unwrap();
                 self.add_effect(Living::Mob(slot), Effect::new(regen, 200, 0, true));
             }
-            if water::playing_dead(self.entities.mob(slot)) {
+            if vanilla::aquatic::playing_dead(self.entities.mob(slot)) {
                 return None;
             }
         }
         let mob = self.entities.mob(slot);
-        if mob.age < 0 || mob.goals.in_love() != 0 || target.is_some_and(|t| t.pursuit.is_some()) {
+        if mob.age < 0 || mob.goals.in_love() != 0 {
+            return target;
+        }
+        if target.is_some_and(|t| t.pursuit.is_some()) {
+            self.entities.mob_mut(slot).goal_target = 0;
             return target;
         }
         let mut best = 64.0;
@@ -275,7 +346,9 @@ impl Game {
                     best = distance;
                 }
             });
+        self.entities.mob_mut(slot).goal_target = prey.map_or(0, |s| self.entities.mob(s).id);
         let other = prey?;
+        let mob = self.entities.mob(slot);
         let other_mob = self.entities.mob(other);
         let feet = other_mob.pos;
         if hostile::melee_reach(mob.bbox(), other_mob.bbox(), 0.8) && mob.state[4] == 0 {
@@ -299,14 +372,14 @@ impl Game {
         let Some(kind) = mob.ty.hooks.swimmer else {
             return;
         };
-        if kind == Glow {
+        if kind.appearance == Appearance::Darkening {
             mob.state[1] = 100;
             mob.sync.dirty = true;
         }
         let Some(source) = source else {
             return;
         };
-        if kind == Axolotl
+        if kind.amphibious
             && !mob.no_ai
             && mob.health > 0.0
             && mob.state[1] == 0
@@ -315,18 +388,21 @@ impl Game {
             && (mob.health + damage < mob.ty.max_health / 2.0
                 || (self.rng.below(3) as f32) < damage)
         {
-            mob.state[1] = 200;
+            mob.goal_target = 0;
+            mob.state[1] = 201;
             // The first recovery update has a random phase within the next second.
             mob.state[4] = 3 + self.rng.below(20) as u8;
             mob.reset_navigation();
         }
-        if !kind.squid() {
+        if !kind.jet {
             return;
         }
-        let glow = kind == Glow;
+        let glow = kind.appearance == Appearance::Darkening;
         let [x, y, z] = mob.pos;
         mob.yaw = heading(x - source[0], z - source[2]);
-        mob.pitch = 0.0;
+        let horizontal = (x - source[0]).hypot(z - source[2]);
+        mob.pitch = -(y - source[1]).atan2(horizontal).to_degrees() as f32;
+        mob.state[4] = (horizontal.hypot(y - source[1]) * 15.).min(100.).round() as u8;
         let silent = mob.flags.silent();
         let sound = if glow {
             "minecraft:entity.glow_squid.squirt"
@@ -368,13 +444,8 @@ impl Game {
         if mob.flags.silent() {
             return;
         }
-        let sound = match mob.ty.hooks.swimmer {
-            Some(Cod) => "minecraft:entity.cod.flop",
-            Some(Salmon) => "minecraft:entity.salmon.flop",
-            Some(Puffer) => "minecraft:entity.puffer_fish.flop",
-            Some(Tropical) => "minecraft:entity.tropical_fish.flop",
-            Some(Tadpole) => "minecraft:entity.tadpole.flop",
-            _ => return,
+        let Some(sound) = mob.ty.hooks.swimmer.and_then(|s| s.flop) else {
+            return;
         };
         self.entity_sound(sound, mob.pos, 1.0, 1.0);
     }

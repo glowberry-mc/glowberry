@@ -33,7 +33,7 @@ impl Game {
             &Despawn {
                 in_peaceful: false,
                 near: 32.0,
-                far: kind.range(),
+                far: kind.range,
             }
         } else if mob
             .ty

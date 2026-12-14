@@ -39,9 +39,9 @@ use crate::{
         LARGE_FIREBALLS, ORBS, Slot, TNT, WIND_CHARGES, falling_block,
         item::BLOCK_DROP_DELAY,
         mob::{
-            AttackGoal, FlightGoal, Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Species,
+            AttackGoal, FlightGoal, Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Swimmer,
             Target,
-            vanilla::{aquatic as water, copper::Golem, cube as cubes, storm, strider},
+            vanilla::{self, copper::Golem, cube as cubes, storm, strider},
         },
         physics, projectile,
         riding::Vehicle,
@@ -344,11 +344,7 @@ impl Game {
             }
         } else if !mob.no_ai
             && mob.health > 0.0
-            && mob
-                .ty
-                .hooks
-                .swimmer
-                .is_none_or(|kind| kind == Species::Axolotl)
+            && mob.ty.hooks.swimmer.is_none_or(|kind| kind.amphibious)
         {
             find_target(mob, &self.players)
         } else {
@@ -356,7 +352,9 @@ impl Game {
         };
         let mob = self.entities.mob(slot);
         let target = if mob.ty.breeding.is_some()
-            && (mob.age < 0 || mob.goals.in_love() > 0 || mob.goal_target != 0)
+            && (mob.age < 0
+                || mob.goals.in_love() > 0
+                || (mob.goal_target != 0 && mob.ty.hooks.swimmer.is_none()))
             && (mob.ty.hostile.is_none() || (target.is_none() && !nether::hoglin_pacified(mob)))
         {
             self.animal_goal(slot, target).or(target)
@@ -399,7 +397,7 @@ impl Game {
         let step = if flight.is_some()
             || mob.vehicle != 0
             || drive.is_some()
-            || water::playing_dead(mob)
+            || vanilla::aquatic::playing_dead(mob)
         {
             None
         } else {
@@ -452,7 +450,7 @@ impl Game {
         if result.flop {
             self.flop(slot);
         }
-        if swimmer == Some(Species::Puffer) {
+        if swimmer.is_some_and(|s| s.appearance == vanilla::aquatic::Appearance::Inflation) {
             self.sting_contacts(slot);
         }
         self.tick_mob_contact(slot, before);
@@ -761,6 +759,12 @@ impl Game {
         }
         if hurt.killed {
             let mob = self.entities.mob_mut(slot);
+            // During the death animation a hunter can still identify the helper.
+            if tags::entity_type::AXOLOTL_HUNT_TARGETS.contains(mob.type_id.0)
+                || tags::entity_type::AXOLOTL_ALWAYS_HOSTILES.contains(mob.type_id.0)
+            {
+                mob.goal_target = attack.cause.map_or(0, |(id, _)| id);
+            }
             if mob
                 .ty
                 .hostile
@@ -842,11 +846,15 @@ impl Game {
             Hand::Off => player.inventory.off_hand(),
         };
         if tool.item().name() == "minecraft:water_bucket"
-            && let Some(stack) = water::catch(self.entities.mob(slot))
+            && let Some(stack) = vanilla::aquatic::catch(self.entities.mob(slot))
         {
             let mob = self.entities.mob(slot);
-            let kind = mob.ty.hooks.swimmer.unwrap();
-            self.entity_sound(kind.fill_sound(), mob.pos, 1.0, 1.0);
+            let bucket = mob.ty.hooks.swimmer.unwrap().bucket.unwrap();
+            let (id, leashed) = (mob.id, mob.flags.leashed());
+            self.entity_sound(bucket.fill, mob.pos, 1.0, 1.0);
+            if leashed {
+                self.release_leads(id);
+            }
             let gone = self.entities.remove_where(|_, other| other == slot);
             self.untrack_entities(&gone);
             self.finish_bucket(index, hand, stack);
@@ -1175,7 +1183,13 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
                 EntityData::Bool(mob.flags.no_gravity()),
             ),
         ]);
-        if ageable && !mob.ty.hooks.swimmer.is_some_and(Species::fish) {
+        if ageable
+            && !mob
+                .ty
+                .hooks
+                .swimmer
+                .is_some_and(|s| s.growth == vanilla::aquatic::Growth::Fixed)
+        {
             values.push((
                 play::MOB_AGE_LOCKED,
                 EntityData::Bool(mob.flags.age_locked()),
@@ -1208,13 +1222,7 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
         ),
         (play::LIVING_HEALTH, EntityData::Float(mob.health)),
     ]);
-    if ageable
-        && !mob
-            .ty
-            .hooks
-            .swimmer
-            .is_some_and(|s| s.fish() || s == Species::Tadpole)
-    {
+    if ageable && !mob.ty.hooks.swimmer.is_some_and(|s| s.flop.is_some()) {
         values.push((play::MOB_BABY, EntityData::Bool(mob.age < 0)));
     }
     if mob

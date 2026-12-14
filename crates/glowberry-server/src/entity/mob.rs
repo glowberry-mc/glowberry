@@ -4,7 +4,7 @@ pub mod hostile;
 pub mod navigation;
 pub(crate) mod vanilla;
 pub mod villager;
-pub use vanilla::aquatic::Species;
+pub use vanilla::aquatic::Swimmer;
 pub(crate) use vanilla::nether;
 
 use std::{any::Any, sync::Arc};
@@ -117,6 +117,13 @@ impl MobRegistry {
         Some(self.types[usize::from(index)])
     }
 
+    pub fn bucket(&self, item: ItemId) -> Option<(RegisteredMob, vanilla::aquatic::Bucket)> {
+        self.types.iter().find_map(|ty| {
+            let bucket = ty.definition.hooks.swimmer?.bucket?;
+            (bucket.item == item.name()).then_some((*ty, bucket))
+        })
+    }
+
     pub fn len(&self) -> usize {
         self.types.len()
     }
@@ -181,7 +188,7 @@ pub enum NaturalSpawn {
     Ghast,
     /// A creature that starts inside an open lava column.
     LavaCreature,
-    Water(Species),
+    Water(&'static Swimmer),
     /// Piglins and hoglins ignore light and avoid spawning on nether wart blocks.
     NetherMonster {
         baby_group_chance: f32,
@@ -295,7 +302,7 @@ pub struct MobHooks {
     /// Flies without gravity, with the same drag along all three axes.
     pub flight: Option<FlightGoal>,
     /// Aquatic breathing, movement and interaction rules for this type.
-    pub swimmer: Option<Species>,
+    pub swimmer: Option<&'static Swimmer>,
     pub lava_walker: bool,
     /// Replaces the ordinary melee or ranged goal.
     pub attack: Option<AttackGoal>,
@@ -785,7 +792,7 @@ impl Mob {
             spawn_protection: 0,
             hurt_ticks: 0,
             death_ticks: 0,
-            air: ty.definition.hooks.swimmer.map_or(300, Species::air),
+            air: ty.definition.hooks.swimmer.map_or(300, |s| s.air),
             on_ground: false,
             no_ai: false,
             vehicle: 0,
@@ -1085,10 +1092,29 @@ impl Mob {
     /// Use the same surface for the hop goal and the movement it requests.
     pub(crate) fn travel_fluid(&self, terrain: &dyn Terrain) -> Option<TravelFluid> {
         let [x, y, z] = self.pos;
+        // A stranded amphibian gets wet as soon as its leading edge reaches water.
+        if self.ty.hooks.swimmer.is_some_and(|s| s.amphibious) {
+            let half = self.dimensions()[0] / 2. - 0.001;
+            for dx in [-half, half] {
+                for dz in [-half, half] {
+                    if physics::in_water(terrain, [x + dx, y + 0.001, z + dz]) {
+                        return Some(TravelFluid::Water);
+                    }
+                }
+            }
+        }
         let mut feet = block_at([x, y + 0.05, z]);
         let (surface, water) = physics::fluid_at(terrain, feet)?;
         if water {
-            return (y + 0.05 < surface).then_some(TravelFluid::Water);
+            // A swimmer crossing a boundary between stacked water blocks
+            // stays submerged in the top ninth of the lower block.
+            if y + 0.05 < surface {
+                return Some(TravelFluid::Water);
+            }
+            feet.y += 1;
+            return (self.ty.hooks.swimmer.is_some()
+                && terrain.block(feet).data().fluid.is_water())
+            .then_some(TravelFluid::Water);
         }
         // Only hopping mobs swim in lava here. Striders have their own support rules.
         if !matches!(self.ty.hooks.attack, Some(AttackGoal::Hop(_))) {
@@ -1221,13 +1247,13 @@ impl Mob {
         let eye = [x, y + eye_height, z];
         let swimmer = self.ty.hooks.swimmer;
         if let Some(kind) = swimmer {
-            if wet || (kind == Species::Axolotl && terrain.rains_at(block_at(self.pos))) {
-                self.air = kind.air();
-            } else if self.health > 0.0 && !(kind == Species::Axolotl && self.no_ai) {
+            if wet || (kind.amphibious && terrain.rains_at(block_at(self.pos))) {
+                self.air = kind.air;
+            } else if self.health > 0.0 && !(kind.amphibious && self.no_ai) {
                 self.air = self.air.saturating_sub(1);
                 if self.air <= -20 {
                     self.air = 0;
-                    let hazard = if kind == Species::Axolotl {
+                    let hazard = if kind.amphibious {
                         Hazard::DryOut
                     } else {
                         Hazard::Drown
@@ -1296,7 +1322,9 @@ impl Mob {
             self.vel[0] += f64::from(scale) * (sideways * cos - forward * sin);
             self.vel[2] += f64::from(scale) * (sideways * sin + forward * cos);
         } else if self.ty.hooks.flight.is_none() && !self.no_ai && self.health > 0.0 {
-            if let Some(kind) = swimmer {
+            if swimmer.is_some_and(|s| s.amphibious) && !wet {
+                self.steer(target, step, eye_height, false, ground_friction, rng);
+            } else if let Some(kind) = swimmer {
                 result.flop = kind.steer(self, step, wet, rng);
             } else {
                 self.steer(target, step, eye_height, wet, ground_friction, rng);
@@ -1395,7 +1423,7 @@ impl Mob {
             && !self.no_ai
             && let Some(kind) = swimmer
         {
-            kind.drift(self, rng);
+            kind.drift(terrain, self, rng);
             1.0
         } else if let Some(TravelFluid::Lava { shallow }) = fluid {
             // Lava slows the kick before gravity. Near the surface larger
@@ -1504,7 +1532,11 @@ impl Mob {
     pub fn advance_life(&mut self, rng: &mut Rng, result: &mut MobTick) {
         if self.health > 0.0 {
             if (self.ty.hostile.is_none() || self.ty.breeding.is_some())
-                && self.ty.hooks.swimmer != Some(Species::Tadpole)
+                && !self
+                    .ty
+                    .hooks
+                    .swimmer
+                    .is_some_and(|s| s.growth == vanilla::aquatic::Growth::Larva)
                 && (self.can_grow() || self.age > 0)
             {
                 self.set_age(self.age - self.age.signum());

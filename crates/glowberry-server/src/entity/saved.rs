@@ -17,7 +17,7 @@ use super::{
     falling_block::{self, FallingBlock},
     fireball::{self, Fireball},
     item::{DroppedItem, SyncState},
-    mob::{Mob, MobRegistry, RegisteredMob, Species, vanilla::aquatic},
+    mob::{Mob, MobRegistry, RegisteredMob, vanilla::aquatic},
     orb::Orb,
     projectile,
     tnt::{self, PrimedTnt},
@@ -1119,7 +1119,11 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
     );
     mob.flags.load(nbt);
     if (mob.ty.hostile.is_none() || mob.ty.breeding.is_some())
-        && !mob.ty.hooks.swimmer.is_some_and(Species::fish)
+        && !mob
+            .ty
+            .hooks
+            .swimmer
+            .is_some_and(|s| s.growth == super::mob::vanilla::aquatic::Growth::Fixed)
     {
         mob.age = nbt.int("Age").unwrap_or(0);
     }
@@ -1230,7 +1234,11 @@ fn write_mob(mob: Mob) -> Compound {
     nbt.insert("HurtTime", i16::from(mob.hurt_ticks));
     nbt.insert("DeathTime", i16::from(mob.death_ticks));
     if (mob.ty.hostile.is_none() || mob.ty.breeding.is_some())
-        && !mob.ty.hooks.swimmer.is_some_and(Species::fish)
+        && !mob
+            .ty
+            .hooks
+            .swimmer
+            .is_some_and(|s| s.growth == super::mob::vanilla::aquatic::Growth::Fixed)
     {
         nbt.insert("Age", mob.age);
         nbt.insert("AgeLocked", mob.flags.age_locked());
@@ -1269,8 +1277,8 @@ fn write_mob(mob: Mob) -> Compound {
             nbt.insert(key, value.clone());
         }
     }
-    if mob.ty.hooks.swimmer == Some(Species::Axolotl) {
-        aquatic::write_hunting_delay(&mob, &mut nbt);
+    if mob.ty.hooks.swimmer.is_some_and(|s| s.amphibious) {
+        aquatic::write_memories(&mob, &mut nbt);
     }
     // Derive ordinary size-based attributes only when saving. Preserve custom bases and modifiers.
     let scaled = mob.ty.hooks.scaled_attributes;

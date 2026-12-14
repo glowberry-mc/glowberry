@@ -260,8 +260,8 @@ mobs remain outside this cycle.
 - Unsupported creatures include armadillo, camel, donkey, fox, frog, goat,
   horse, llama, mooshroom, ocelot, panda, parrot, polar bear, rabbit, turtle
   and wolf.
-- Bats and aquatic mobs have no registered natural spawner. Their
-  categories have caps and do not run placement passes.
+- Bats have no registered natural spawner. The four water categories have
+  a [separate recording](../spawn-probe/README.md#aquatic-mobs).
 
 ## Peaceful recovery
 
@@ -753,15 +753,32 @@ the saved components and puts the animal through an entity save and reload.
 `swim` starts with the same impulse for every species. Compare the initial
 glide before the first steering decision. `dry` starts with one tick of air
 left. Compare air, health and the vertical motion of a flop on each tick.
-For the three schooling species the probe follows five fish for 100 ticks
-on each of 16 seeds. The replay compares mean distance to the leader.
 
-The damage trials record puff size, contact damage, poison, the two kinds
-of ink, dark ticks, the playing dead pose and regeneration. The probe
-holds the player still without ticking their damage cooldown. It also
-holds a cod within reach of an axolotl to measure attack spacing and the
-cooldown saved in a bucket. Compare playing dead over 512 hits at each
-health and damage combination, and loot over 512 kills per species.
+The longer trials use 64 seeds and 100 ticks per seed. `roam` measures
+displacement after 40 and 100 ticks and total distance travelled. `escape`
+hits a squid from below and behind, then clears knockback to isolate
+swimming. For cod, salmon and tropical fish the probe follows a group of
+five. `school` starts with a player near the pool corner, `idle` puts the
+player out of range and `approach` moves them beside the school on tick 11.
+Compare leader displacement and follower spacing in all three cases and
+retreat from the approaching player in the last. The replay caps the
+difference in average spacing at 0.28 blocks. Movement is approximate.
+Fish swim away from the player in a straight line in open water, so a
+school can finish farther from a stationary player than in vanilla.
+
+On land, 32 trials measure how far an axolotl walks towards water or a
+bucket of tropical fish and when it reaches the water.
+
+The damage trials record puff size, contact at several heights, the
+victim's game event, poison, both kinds of ink, dark ticks and regeneration.
+The probe holds a cod within reach of an axolotl to measure attack spacing
+and the cooldown saved in a bucket. Compare playing dead over 512 hits
+per health and damage combination. Loot trials use 2,048 kills per case,
+including burning cod and salmon and both squid with Looting III.
+
+The script saves the world mid-recovery and starts a second server in the
+same directory. Keep `playing-dead.nbt` beside `mobs.txt`. The replay loads
+that axolotl and checks the pose and saved memory until both clear.
 
 ```sh
 work="$(mktemp -d)"

@@ -846,8 +846,8 @@ fn aquatic_packs_and_placements_match_vanilla() {
                 let cat = category(fields[2]);
                 assert_eq!(spawns::category(id), Some(cat));
                 assert_eq!(cat.cap(), fields[3].parse::<u32>().unwrap());
-                assert_eq!(species.range(), fields[4].parse::<f64>().unwrap());
-                assert_eq!(species.cluster(), fields[5].parse::<u8>().unwrap());
+                assert_eq!(species.range, fields[4].parse::<f64>().unwrap());
+                assert_eq!(species.cluster, fields[5].parse::<u8>().unwrap());
                 types += 1;
             }
             "rule" => {
@@ -879,11 +879,11 @@ fn aquatic_packs_and_placements_match_vanilla() {
                 let mut rng = FeatureRandom::new(seed);
                 let mut mob = Mob::new(ty, 1, [0.; 3]);
                 mob.id = i32::from(index) + 1;
-                mob.set_generated(0, if species.squid() { index } else { 0 }, &mut rng);
+                mob.set_generated(0, if species.jet { index } else { 0 }, &mut rng);
                 group.join(&mut mob, index, &mut rng);
                 let small = fields[4] == "true";
-                match species {
-                    Species::Salmon => {
+                match id.name() {
+                    "minecraft:salmon" => {
                         sizes[0][match fields[5] {
                             "0.35" => 0,
                             "0.7" => 1,
@@ -892,15 +892,17 @@ fn aquatic_packs_and_placements_match_vanilla() {
                         }] += 1;
                         sizes[1][usize::from(mob.state[1])] += 1;
                     }
-                    Species::Axolotl => {
+                    "minecraft:axolotl" => {
                         assert_eq!(mob.age < 0, small);
                         assert!(mob.variant < 4);
                     }
-                    Species::Squid | Species::Glow => {
-                        baby[0][usize::from(species == Species::Glow)] += i32::from(small);
-                        baby[1][usize::from(species == Species::Glow)] += i32::from(mob.age < 0);
+                    "minecraft:squid" | "minecraft:glow_squid" => {
+                        baby[0][usize::from(id.name() == "minecraft:glow_squid")] +=
+                            i32::from(small);
+                        baby[1][usize::from(id.name() == "minecraft:glow_squid")] +=
+                            i32::from(mob.age < 0);
                     }
-                    Species::Tropical => {
+                    "minecraft:tropical_fish" => {
                         if index == 0 {
                             last = (fields[6].to_owned(), aquatic::pattern(&mob));
                         } else {

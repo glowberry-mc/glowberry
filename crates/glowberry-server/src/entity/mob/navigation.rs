@@ -697,8 +697,14 @@ impl Mob {
             false
         } else {
             goal != Intent::Stroll
-                || rng.below(if self.ty.hooks.swimmer.is_some() {
-                    4
+                || rng.below(if let Some(swimmer) = self.ty.hooks.swimmer {
+                    if swimmer.amphibious {
+                        4
+                    } else if swimmer.growth == super::vanilla::aquatic::Growth::Larva {
+                        12
+                    } else {
+                        22
+                    }
                 } else if self.ty.hooks.flight.is_some() {
                     10
                 } else {
@@ -741,6 +747,14 @@ impl Mob {
             }
         }
 
+        // Path timeouts must use walking speed on shore as well.
+        let speed = if self.ty.hooks.swimmer.is_some_and(|s| s.amphibious)
+            && self.travel_fluid(terrain).is_none()
+        {
+            speed * 0.075
+        } else {
+            speed
+        };
         let step = self.follow_path(terrain, speed);
         match target {
             Some(target)

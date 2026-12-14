@@ -580,6 +580,7 @@ pub enum GameEventKind {
     ArrowHitSound = 6,
     RainLevelChange = 7,
     ThunderLevelChange = 8,
+    PufferfishSting = 9,
     /// Whether the death screen is skipped: 1 skips it.
     ImmediateRespawn = 11,
     LimitedCrafting = 12,

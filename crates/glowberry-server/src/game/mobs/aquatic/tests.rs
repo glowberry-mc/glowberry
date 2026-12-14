@@ -100,7 +100,7 @@ fn buckets_match_vanilla_wire_items_and_round_trip_through_disk() {
         let slot = game
             .summon(&format!("minecraft:{name}"), CENTRE, nbt)
             .unwrap();
-        let caught = water::catch(game.entities.mob(slot));
+        let caught = vanilla::aquatic::catch(game.entities.mob(slot));
         if vanilla.item().name() == "minecraft:water_bucket" {
             assert!(caught.is_none(), "{name}");
             continue;
@@ -108,7 +108,7 @@ fn buckets_match_vanilla_wire_items_and_round_trip_through_disk() {
         assert_eq!(saved(&caught.unwrap()), saved(&vanilla), "{name}");
         let item = ItemStack::from_nbt(&saved(&vanilla)).unwrap();
         assert!(item.patch().unwrap().kept().is_empty());
-        let mob = water::release(
+        let mob = vanilla::aquatic::release(
             &item,
             BlockPos::new(10, 78, 10),
             game.world.mob_registry(),
@@ -117,9 +117,9 @@ fn buckets_match_vanilla_wire_items_and_round_trip_through_disk() {
         .unwrap();
         let mob = reload(&game, mob);
         assert_eq!(mob.pos, [10.5, 78., 10.5]);
-        assert!(water::from_bucket(&mob));
+        assert!(vanilla::aquatic::from_bucket(&mob));
         assert_eq!(
-            saved(&water::catch(&mob).unwrap()),
+            saved(&vanilla::aquatic::catch(&mob).unwrap()),
             saved(&vanilla),
             "{name}"
         );
@@ -150,9 +150,9 @@ fn swimming_drag_air_and_flops_match_vanilla() {
                 let mob = game.entities.mob_mut(slot.unwrap());
                 let species = mob.ty.hooks.swimmer.unwrap();
                 // Follow the initial glide up to the first random turn.
-                let ticks = if species.squid() {
+                let ticks = if species.jet {
                     8
-                } else if matches!(species, Cod | Tropical) {
+                } else if matches!(*name, "cod" | "tropical_fish") {
                     16
                 } else {
                     2
@@ -189,7 +189,7 @@ fn swimming_drag_air_and_flops_match_vanilla() {
                 assert_eq!(mob.air, air.parse::<i16>().unwrap(), "{line}");
                 assert_eq!(mob.health, hp.parse::<f32>().unwrap(), "{line}");
                 let kind = mob.ty.hooks.swimmer.unwrap();
-                if (kind.fish() || kind == Tadpole) && mob.health > 0. {
+                if kind.flop.is_some() && mob.health > 0. {
                     assert!(
                         (mob.pos[1] - xyz(pos)[1]).abs() < 0.00001,
                         "{line} got {:?}",
@@ -208,54 +208,294 @@ fn swimming_drag_air_and_flops_match_vanilla() {
     assert_eq!(count, 8);
 }
 
+#[derive(Default)]
+struct Sample {
+    n: usize,
+    actual: f64,
+    reference: f64,
+    squares: f64,
+}
+
+impl Sample {
+    fn record(&mut self, actual: f64, reference: f64) {
+        self.n += 1;
+        self.actual += actual;
+        self.reference += reference;
+        self.squares += reference * reference;
+    }
+
+    // Independent random streams need room for sampling noise. Limit the
+    // allowance in blocks (or ticks) so a noisy trace cannot mask a regression.
+    fn compare(&self, label: &str, min: f64, max: f64) {
+        let n = self.n as f64;
+        let (actual, reference) = (self.actual / n, self.reference / n);
+        let error = ((self.squares / n - reference * reference).max(0.) / (n - 1.)).sqrt();
+        let tolerance = (5. * error).clamp(min, max);
+        assert!(
+            (actual - reference).abs() <= tolerance,
+            "{label}: {actual}, vanilla {reference}, tolerance {tolerance}"
+        );
+    }
+}
+
+#[test]
+fn a_follower_swims_away_even_when_its_leader_is_behind_the_player() {
+    let (_dir, mut game) = pool();
+    let _packets = player(&mut game);
+    game.players[0].position = [6.5, 80., 8.5];
+    let follower = summon(&mut game, "cod");
+    let leader = game
+        .summon("minecraft:cod", [4.5, 80., 8.5], Compound::new())
+        .unwrap();
+    game.entities.mob_mut(follower).goal_target = game.entities.mob(leader).id;
+    for _ in 0..6 {
+        game.tick_mob(follower, 0);
+    }
+    assert!(game.entities.mob(follower).pos[0] > CENTRE[0]);
+}
+
 #[test]
 fn schools_keep_vanilla_spacing_across_seeds() {
     let Some(reference) = trace() else { return };
     let (_dir, mut game) = pool();
-    for name in ["cod", "salmon", "tropical_fish"] {
-        let prefix = format!("school entity.minecraft.{name} ");
-        let mut school = Vec::new();
-        let mut count = 0;
-        let (mut actual, mut vanilla) = (0., 0.);
-        for line in reference.lines().filter_map(|l| l.strip_prefix(&prefix)) {
-            let mut fields = line.split_whitespace();
-            let seed = fields.next().unwrap().parse::<i64>().unwrap();
-            if fields.next() == Some("1") {
-                game.entities.remove_where(|_, _| true);
-                school.clear();
-                let mut group = water::Group::default();
-                let mut random = FeatureRandom::new(seed);
-                game.rng = Rng::seeded(seed as u64 + 1);
-                for i in 0..5 {
-                    let slot = game
-                        .summon(
-                            &format!("minecraft:{name}"),
-                            [5.5 + f64::from(i), 80., 8.5],
-                            Compound::new(),
-                        )
-                        .unwrap();
-                    group.join(game.entities.mob_mut(slot), i, &mut random);
-                    school.push(slot);
+    let _packets = player(&mut game);
+    for scenario in ["school", "idle", "approach"] {
+        for name in ["cod", "salmon", "tropical_fish"] {
+            let prefix = format!("{scenario} entity.minecraft.{name} ");
+            let mut school = Vec::new();
+            let mut spacing = Sample::default();
+            let mut displacement = Sample::default();
+            let mut retreat = Sample::default();
+            let mut distance = [0.; 2];
+            let start = [5.5, 80., 8.5];
+            for line in reference.lines().filter_map(|l| l.strip_prefix(&prefix)) {
+                let mut fields = line.split_whitespace();
+                let seed = fields.next().unwrap().parse::<i64>().unwrap();
+                let tick = fields.next().unwrap().parse::<usize>().unwrap();
+                if tick == 1 {
+                    game.players[0].position = if scenario == "school" {
+                        [2.5, 80., 2.5]
+                    } else {
+                        [8.5, 100., 8.5]
+                    };
+                    game.entities.remove_where(|_, _| true);
+                    school.clear();
+                    let mut group = vanilla::aquatic::Group::default();
+                    let mut random = FeatureRandom::new(seed);
+                    game.rng = Rng::seeded(seed as u64 + 1);
+                    distance = [0.; 2];
+                    for i in 0..5 {
+                        let slot = game
+                            .summon(
+                                &format!("minecraft:{name}"),
+                                [start[0] + f64::from(i), start[1], start[2]],
+                                Compound::new(),
+                            )
+                            .unwrap();
+                        group.join(game.entities.mob_mut(slot), i, &mut random);
+                        school.push(slot);
+                    }
+                }
+                if scenario == "approach" && tick == 11 {
+                    game.players[0].position = [7.5, 80., 7.5];
+                }
+                for &fish in &school {
+                    game.tick_mob(fish, 0);
+                }
+                let leader = game.entities.mob(school[0]);
+                let mean_distance = |pos| {
+                    school[1..]
+                        .iter()
+                        .map(|&s| distance_squared(pos, game.entities.mob(s).pos).sqrt())
+                        .sum::<f64>()
+                        / 4.
+                };
+                distance[0] += mean_distance(leader.pos);
+                distance[1] += fields.next().unwrap().parse::<f64>().unwrap();
+                if tick == 100 {
+                    spacing.record(distance[0] / 100., distance[1] / 100.);
+                    displacement.record(
+                        distance_squared(start, leader.pos).sqrt(),
+                        distance_squared(start, xyz(fields.next().unwrap())).sqrt(),
+                    );
+                    retreat.record(
+                        mean_distance(game.players[0].position),
+                        fields.next().unwrap().parse().unwrap(),
+                    );
                 }
             }
-            for &fish in &school {
-                game.tick_mob(fish, 0);
+            assert_eq!(spacing.n, 64);
+            let label = format!("{scenario} {name}");
+            spacing.compare(&format!("{label} spacing"), 0.19, 0.28);
+            displacement.compare(&format!("{label} displacement"), 0.8, 1.05);
+            if scenario == "approach" {
+                retreat.compare(&format!("{label} retreat"), 0.6, 0.7);
             }
-            let leader = game.entities.mob(school[0]);
-            actual += school[1..]
-                .iter()
-                .map(|&fish| distance_squared(leader.pos, game.entities.mob(fish).pos).sqrt())
-                .sum::<f64>()
-                / 4.;
-            vanilla += fields.next().unwrap().parse::<f64>().unwrap();
-            count += 1;
         }
-        assert_eq!(count, 1600);
-        let (mean, reference) = (actual / f64::from(count), vanilla / f64::from(count));
-        assert!(
-            (mean - reference).abs() < 0.6,
-            "{name}: {mean}, vanilla {reference}"
-        );
+    }
+}
+
+#[test]
+fn swimming_beyond_the_initial_impulse_matches_vanilla() {
+    let Some(reference) = trace() else { return };
+    let (_dir, mut game) = pool();
+    let _packets = player(&mut game);
+    for (x, z) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+        load(&mut game, ChunkPos { x, z });
+    }
+    for edge in [-1, 16] {
+        for i in 0..16 {
+            for y in 78..=85 {
+                for pos in [BlockPos::new(edge, y, i), BlockPos::new(i, y, edge)] {
+                    game.world.set_block(pos, block::STONE);
+                }
+            }
+        }
+    }
+    for name in [
+        "cod",
+        "salmon",
+        "tropical_fish",
+        "pufferfish",
+        "squid",
+        "glow_squid",
+        "axolotl",
+        "tadpole",
+    ] {
+        for hit in [false, true] {
+            if hit && !name.ends_with("squid") {
+                continue;
+            }
+            let mode = if hit { "escape" } else { "roam" };
+            let prefix = format!("{mode} {name} ");
+            game.players[0].position = [6.5, if hit { 79. } else { 100. }, 8.5];
+            let mut progress = [Sample::default(), Sample::default()];
+            let mut path = Sample::default();
+            let mut ascent = Sample::default();
+            let mut lengths = [0.; 2];
+            let mut before = [CENTRE; 2];
+            let mut slot = None;
+            for line in reference.lines().filter_map(|l| l.strip_prefix(&prefix)) {
+                let mut fields = line.split_whitespace();
+                let seed = fields.next().unwrap().parse::<u64>().unwrap();
+                let tick = fields.next().unwrap().parse::<usize>().unwrap();
+                if tick == 1 {
+                    let fish = summon(&mut game, name);
+                    slot = Some(fish);
+                    game.rng = Rng::seeded(seed + 1);
+                    before = [CENTRE; 2];
+                    lengths = [0.; 2];
+                    if hit {
+                        game.tick_mob(fish, 0);
+                        let player = &game.players[0];
+                        let source = (player.entity_id, player.position);
+                        game.damage_mob(
+                            fish,
+                            1.,
+                            "minecraft:player_attack",
+                            Some(source),
+                            0,
+                            false,
+                        );
+                        game.entities.mob_mut(fish).vel = [0.; 3];
+                    } else {
+                        game.entities.mob_mut(fish).vel = [0.15, 0.01, -0.1];
+                    }
+                }
+                let fish = slot.unwrap();
+                game.tick_mob(fish, 0);
+                let after = [game.entities.mob(fish).pos, xyz(fields.next().unwrap())];
+                for i in 0..2 {
+                    lengths[i] += distance_squared(before[i], after[i]).sqrt();
+                }
+                before = after;
+                if tick == 40 || tick == 100 {
+                    let [actual, vanilla] = after.map(|pos| distance_squared(CENTRE, pos).sqrt());
+                    progress[usize::from(tick == 100)].record(actual, vanilla);
+                    if hit && tick == 40 {
+                        assert!(after[0][0] > CENTRE[0]);
+                        ascent.record(after[0][1] - CENTRE[1], after[1][1] - CENTRE[1]);
+                    }
+                }
+                if tick == 100 {
+                    path.record(lengths[0], lengths[1]);
+                }
+            }
+            assert_eq!(path.n, 64);
+            progress[0].compare(&format!("{prefix}40"), 0.4, 1.1);
+            progress[1].compare(&format!("{prefix}100"), 0.4, 1.3);
+            path.compare(&format!("{prefix}path"), 0.95, 1.25);
+            if hit {
+                ascent.compare("rise after hit", 0.25, 0.35);
+            }
+        }
+    }
+}
+
+#[test]
+fn stranded_axolotls_walk_to_water_or_food() {
+    let Some(reference) = trace() else { return };
+    let (_dir, mut game) = pool();
+    let _packets = player(&mut game);
+    game.players[0].position = [1.5, 89., 8.5];
+    for tempt in [false, true] {
+        if tempt {
+            game.players[0]
+                .inventory
+                .set_slot(HOTBAR.start, loot::farm_stack("tropical_fish_bucket", 1));
+        }
+        for x in 11..=14 {
+            for z in 5..=11 {
+                game.world.set_block(
+                    BlockPos::new(x, 89, z),
+                    if tempt { block::AIR } else { block::WATER },
+                );
+            }
+        }
+        let prefix = format!("land {tempt} ");
+        let mut movement = Sample::default();
+        let mut arrival = Sample::default();
+        let mut first = [None; 2];
+        let mut slot = None;
+        for line in reference.lines().filter_map(|l| l.strip_prefix(&prefix)) {
+            let mut fields = line.split_whitespace();
+            let seed = fields.next().unwrap().parse::<u64>().unwrap();
+            let tick = fields.next().unwrap().parse::<usize>().unwrap();
+            if tick == 1 {
+                game.rng = Rng::seeded(seed + 1);
+                let animal = summon(&mut game, "axolotl");
+                let mob = game.entities.mob_mut(animal);
+                mob.pos = [7.5, 89., 8.5];
+                mob.on_ground = true;
+                slot = Some(animal);
+                first = [None; 2];
+            }
+            let animal = slot.unwrap();
+            game.tick_mob(animal, 0);
+            let mob = game.entities.mob(animal);
+            let pos = xyz(fields.next().unwrap());
+            if mob.air == 6000 {
+                first[0].get_or_insert(tick);
+            }
+            if fields.next() == Some("true") {
+                first[1].get_or_insert(tick);
+            }
+            if tick == 120 {
+                movement.record(mob.pos[0], pos[0]);
+            }
+            if tick == 340 && !tempt {
+                arrival.record(
+                    first[0].expect("stranded axolotl") as f64,
+                    first[1].expect("stranded in vanilla") as f64,
+                );
+            }
+        }
+        assert_eq!(movement.n, 32);
+        movement.compare(&prefix, 0.15, 0.2);
+        if !tempt {
+            assert_eq!(arrival.n, 32);
+            arrival.compare("ticks to water", 8., 10.);
+        }
     }
 }
 
@@ -393,7 +633,11 @@ fn play_dead_frequency_duration_and_recovery_match_vanilla() {
         game.entities.mob_mut(slot).pos = CENTRE;
         game.tick_mob(slot, 0);
         let mob = game.entities.mob(slot);
-        assert_eq!(water::playing_dead(mob), line.contains("19=true"), "{line}");
+        assert_eq!(
+            vanilla::aquatic::playing_dead(mob),
+            line.contains("19=true"),
+            "{line}"
+        );
         if mob.effects.level("minecraft:regeneration") > 0 {
             first.get_or_insert(tick);
         }
@@ -441,8 +685,8 @@ fn hunting_delay_survives_bucketing_and_feeding_leaves_water() {
     assert_eq!(hits.len(), 2);
     assert_eq!(hits[1] - hits[0], 21);
     game.tick_mob(hunter, 0);
-    let item = water::catch(game.entities.mob(hunter)).unwrap();
-    let released = water::release(
+    let item = vanilla::aquatic::catch(game.entities.mob(hunter)).unwrap();
+    let released = vanilla::aquatic::release(
         &item,
         BlockPos::new(8, 80, 8),
         game.world.mob_registry(),
@@ -450,16 +694,16 @@ fn hunting_delay_survives_bucketing_and_feeding_leaves_water() {
     )
     .unwrap();
     let mut released = reload(&game, released);
-    assert_eq!(water::hunting_delay(&released), 2400);
+    assert_eq!(vanilla::aquatic::hunting_delay(&released), 2400);
     let memories = Compound::new().with("example:memory", Compound::new().with("value", true));
     released.extra = Some(
         Compound::new()
             .with("Brain", Compound::new().with("memories", memories))
             .into(),
     );
-    water::set_hunting_delay(&mut released, 100);
+    vanilla::aquatic::set_hunting_delay(&mut released, 100);
     let loaded = reload(&game, released);
-    assert_eq!(water::hunting_delay(&loaded), 100);
+    assert_eq!(vanilla::aquatic::hunting_delay(&loaded), 100);
     assert!(
         loaded
             .extra
@@ -515,8 +759,8 @@ fn dispenser_only_empties_the_bucket_when_water_fits() {
     let dispenser = block::DISPENSER.with(FACING, Direction::East).unwrap();
     game.world.set_block(pos, dispenser);
     let fish = summon(&mut game, "tropical_fish");
-    water::set_pattern(game.entities.mob_mut(fish), 0x04090300);
-    let item = water::catch(game.entities.mob(fish)).unwrap();
+    vanilla::aquatic::set_pattern(game.entities.mob_mut(fish), 0x04090300);
+    let item = vanilla::aquatic::catch(game.entities.mob(fish)).unwrap();
     game.entities.remove_where(|_, _| true);
     for blocked in [true, false] {
         let mut storage = StorageBlockEntity::new(StorageKind::Dispenser);
@@ -546,7 +790,7 @@ fn dispenser_only_empties_the_bucket_when_water_fits() {
             let slot = game.entities.mob_slots().next().unwrap();
             let released = game.entities.mob(slot);
             assert_eq!(released.pos, [9.5, 86., 8.5]);
-            assert_eq!(water::pattern(released), 0x04090300);
+            assert_eq!(vanilla::aquatic::pattern(released), 0x04090300);
             assert!(game.entities.excluded_from_spawn_caps(slot));
         }
     }
@@ -566,38 +810,72 @@ fn aquatic_loot_matches_vanilla() {
         let slot = summon(&mut game, name);
         let mob = game.entities.mob(slot);
         assert_eq!(mob.ty.tracking_range, 16. * range.parse::<f64>().unwrap());
-        let mut expected = BTreeMap::new();
-        let mut actual = BTreeMap::new();
-        let mut trials = 0;
-        let prefix = format!("drops {name} ");
-        for row in reference.lines().filter_map(|l| l.strip_prefix(&prefix)) {
-            let mut fields = row.split_whitespace().skip(1);
-            while let Some(id) = fields.next() {
-                let count = fields.next().unwrap().parse::<i32>().unwrap();
-                *expected.entry((id, count)).or_insert(0_i32) += 1;
-            }
-            for item in loot::mob_drops(mob, 0, &mut game.rng) {
-                *actual
-                    .entry((item.item().name(), item.count()))
-                    .or_insert(0_i32) += 1;
-            }
-            trials += 1;
-        }
-        assert_eq!(trials, 512);
-        assert!(
-            expected.keys().eq(actual.keys()),
-            "{name}: {expected:?} {actual:?}"
+        let named = reference
+            .lines()
+            .find_map(|l| l.strip_prefix(&format!("named {name} ")))
+            .unwrap();
+        let named_slot = game
+            .summon(
+                &format!("minecraft:{name}"),
+                CENTRE,
+                Compound::new().with("CustomName", "Bubbles"),
+            )
+            .unwrap();
+        assert_eq!(
+            game.entities.excluded_from_spawn_caps(named_slot),
+            named == "true",
+            "{name}"
         );
-        for (key, hits) in expected {
-            let tolerance = match key.0 {
-                "minecraft:bone_meal" => 22,
-                "minecraft:ink_sac" | "minecraft:glow_ink_sac" => 55,
-                _ => 0,
-            };
+        for (trial, looting) in [("drops", 0), ("burning", 0), ("looting", 3)] {
+            if trial == "burning" && !matches!(name, "cod" | "salmon")
+                || looting > 0 && !name.ends_with("squid")
+            {
+                continue;
+            }
+            let mob = game.entities.mob_mut(slot);
+            mob.fire = if trial == "burning" { 100 } else { 0 };
+            let mut expected = BTreeMap::new();
+            let mut actual = BTreeMap::new();
+            let mut trials = 0;
+            let prefix = format!("{trial} {name} ");
+            for row in reference.lines().filter_map(|l| l.strip_prefix(&prefix)) {
+                let mut fields = row.split_whitespace().skip(1);
+                while let Some(id) = fields.next() {
+                    let count = fields.next().unwrap().parse::<i32>().unwrap();
+                    *expected.entry((id, count)).or_insert(0_i32) += 1;
+                }
+                for item in loot::mob_drops(mob, looting, &mut game.rng) {
+                    *actual
+                        .entry((item.item().name(), item.count()))
+                        .or_insert(0_i32) += 1;
+                }
+                trials += 1;
+            }
+            assert_eq!(trials, 2048);
             assert!(
-                (actual[&key] - hits).abs() <= tolerance,
-                "{name} {key:?} {hits} {actual:?}"
+                expected.keys().eq(actual.keys()),
+                "{prefix}{expected:?} {actual:?}"
             );
+            for (key, hits) in expected {
+                // Four binomial standard deviations around the loot table rate.
+                // At 2,048 kills the lower bound for bone meal is 63, versus 20 at 1%.
+                let p = match key.0 {
+                    "minecraft:bone_meal" => 0.05,
+                    "minecraft:ink_sac" | "minecraft:glow_ink_sac" if looting == 3 => {
+                        [1., 3., 5., 5., 3., 1.][key.1 as usize - 1] / 18.
+                    }
+                    "minecraft:ink_sac" | "minecraft:glow_ink_sac" => 1. / 3.,
+                    _ => 1.,
+                };
+                let mean = f64::from(trials) * p;
+                let tolerance = 4. * (mean * (1. - p)).sqrt();
+                for count in [hits, actual[&key]] {
+                    assert!(
+                        (f64::from(count) - mean).abs() <= tolerance,
+                        "{prefix}{key:?} {hits} {actual:?}"
+                    );
+                }
+            }
         }
         types += 1;
     }
@@ -627,7 +905,7 @@ fn axolotl_recovers_its_remaining_hunting_delay_from_a_vanilla_bucket() {
         .find_map(|l| l.strip_prefix("hunting_bucket "))
         .unwrap();
     let item = stack(hex);
-    let mob = water::release(
+    let mob = vanilla::aquatic::release(
         &item,
         BlockPos::new(8, 80, 8),
         game.world.mob_registry(),
@@ -635,6 +913,202 @@ fn axolotl_recovers_its_remaining_hunting_delay_from_a_vanilla_bucket() {
     )
     .unwrap();
     let mob = reload(&game, mob);
-    assert_eq!(water::hunting_delay(&mob), 2400 - (100 - hits[1] - 1));
-    assert_eq!(saved(&water::catch(&mob).unwrap()), saved(&item));
+    assert_eq!(
+        vanilla::aquatic::hunting_delay(&mob),
+        2400 - (100 - hits[1] - 1)
+    );
+    assert_eq!(saved(&vanilla::aquatic::catch(&mob).unwrap()), saved(&item));
+}
+
+#[test]
+fn a_player_touch_sends_only_the_victim_the_sting_event() {
+    let Some(reference) = trace() else { return };
+    let mut cases = 0;
+    for line in reference.lines().filter(|l| l.starts_with("contact ")) {
+        let (_dir, mut game) = pool();
+        let mut victim = player(&mut game);
+        let mut observer = join_probe(&mut game, [4.5, 80., 8.5]);
+        let fields = line.split_whitespace().collect::<Vec<_>>();
+        let fish = summon(&mut game, "pufferfish");
+        let mob = game.entities.mob_mut(fish);
+        mob.state[1] = 2;
+        mob.pos[1] += fields[1].parse::<f64>().unwrap();
+        while victim.try_recv().is_ok() {}
+        while observer.try_recv().is_ok() {}
+        game.sting_contacts(fish);
+        assert_eq!(
+            game.players[0].vitals.health,
+            fields[2].parse::<f32>().unwrap(),
+            "{line}"
+        );
+        let sting = SoundEventId::from_name("minecraft:entity.puffer_fish.sting").unwrap();
+        for (viewer, packets) in [victim, observer].iter_mut().enumerate() {
+            let mut events = Vec::new();
+            while let Ok(body) = packets.try_recv() {
+                let mut reader = Reader::new(&body);
+                match reader.varint().unwrap() {
+                    ids::GAME_EVENT => events.push(
+                        body[1..]
+                            .iter()
+                            .map(|v| format!("{v:02x}"))
+                            .collect::<String>(),
+                    ),
+                    ids::SOUND => assert_ne!(reader.varint().unwrap(), i32::from(sting.0) + 1),
+                    _ => {}
+                }
+            }
+            let expected = fields[3]
+                .split('/')
+                .filter_map(|part| part.strip_prefix("game:"))
+                .filter(|_| viewer == 0)
+                .collect::<Vec<_>>();
+            assert_eq!(events, expected, "{line}, viewer {viewer}");
+        }
+        cases += 1;
+    }
+    assert_eq!(cases, 5);
+}
+
+#[test]
+fn playing_dead_resumes_from_a_vanilla_save_and_expires() {
+    let Some(reference) = trace() else { return };
+    let (_dir, mut game) = pool();
+    let path = std::path::PathBuf::from(std::env::var_os("GLOWBERRY_AQUATIC_TRACE").unwrap());
+    let mut nbt = glowberry_nbt::read_disk_compound(
+        std::fs::File::open(path.with_file_name("playing-dead.nbt")).unwrap(),
+        glowberry_nbt::Limits::unlimited(),
+    )
+    .unwrap();
+    let key = vanilla::aquatic::PLAY_DEAD_MEMORY;
+    let memories = nbt
+        .compound_mut("Brain")
+        .unwrap()
+        .compound_mut("memories")
+        .unwrap();
+    assert_eq!(memories.compound(key).unwrap().int("value"), Some(160));
+    memories.insert("example:memory", Compound::new().with("value", true));
+    let StoredEntity::Mob(mut mob) =
+        StoredEntity::read_counting(nbt, game.world.mob_registry(), &mut Default::default())
+            .unwrap()
+    else {
+        panic!("missing axolotl")
+    };
+    mob.id = game.next_entity_id;
+    game.next_entity_id += 1;
+    let slot = game.entities.add_mob(mob, game.world.mob_registry());
+    let mut ticks = 0;
+    for line in reference.lines().filter(|l| l.starts_with("reload ")) {
+        if ticks != 0 {
+            game.tick_mob(slot, 0);
+        }
+        let mob = game.entities.mob(slot);
+        assert_eq!(
+            mob.ticks != 0 && vanilla::aquatic::playing_dead(mob),
+            line.contains("19=true"),
+            "{line}"
+        );
+        let tag = game.entities.snapshot(slot).unwrap().into_nbt().unwrap();
+        let memories = tag.compound("Brain").unwrap().compound("memories").unwrap();
+        assert!(memories.contains("example:memory"));
+        let expected = line
+            .split_once("value:")
+            .map(|(_, value)| value.split('}').next().unwrap().parse::<i32>().unwrap());
+        assert_eq!(
+            memories.compound(key).and_then(|m| m.int("value")),
+            expected,
+            "{line}"
+        );
+        ticks += 1;
+    }
+    assert_eq!(ticks, 206);
+}
+
+#[test]
+fn helpers_recover_on_the_hunters_next_turn() {
+    let Some(reference) = trace() else { return };
+    let (_dir, mut game) = pool();
+    let _packets = player(&mut game);
+    let regen = EffectId::named("minecraft:regeneration").unwrap();
+    let fatigue = EffectId::named("minecraft:mining_fatigue").unwrap();
+    let mut cases = 0;
+    for line in reference.lines().filter(|l| l.starts_with("assist ")) {
+        let fields = line.split_whitespace().collect::<Vec<_>>();
+        let remaining = fields[1].parse::<i32>().unwrap();
+        game.clear_effects(Living::Player(0), None);
+        game.add_effect(Living::Player(0), Effect::new(fatigue, 600, 0, true));
+        if remaining > 0 {
+            game.add_effect(Living::Player(0), Effect::new(regen, remaining, 0, true));
+        }
+        let hunter = summon(&mut game, "axolotl");
+        let prey = game
+            .summon(
+                "minecraft:cod",
+                [8.7, 80., 8.5],
+                Compound::new().with("NoAI", true),
+            )
+            .unwrap();
+        game.tick_mob(hunter, 0);
+        assert_eq!(game.entities.mob(prey).health, 1.);
+        let player = &mut game.players[0];
+        player.position[0] = CENTRE[0] + fields[2].parse::<f64>().unwrap();
+        let source = (player.entity_id, player.position);
+        assert!(game.damage_mob(prey, 10., "minecraft:player_attack", Some(source), 0, false));
+        assert_eq!(game.players[0].effects.level("minecraft:mining_fatigue"), 1);
+        game.tick_mob(hunter, 0);
+        let effects = game.players[0]
+            .effects
+            .iter()
+            .map(|e| {
+                format!(
+                    "{}:{}:{}",
+                    e.id.name().trim_start_matches("minecraft:"),
+                    e.duration,
+                    e.amplifier
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(effects.join(","), fields[3], "{line}");
+        cases += 1;
+    }
+    assert_eq!(cases, 7);
+}
+
+#[test]
+fn catching_a_leashed_axolotl_returns_the_lead() {
+    let Some(reference) = trace() else { return };
+    let (_dir, mut game) = pool();
+    let _packets = player(&mut game);
+    let _other = join_probe(&mut game, CENTRE);
+    game.players[1].game_mode = GameMode::Survival;
+    let mut cases = 0;
+    for line in reference.lines().filter(|l| l.starts_with("leashed ")) {
+        let fields = line.split_whitespace().collect::<Vec<_>>();
+        let animal = summon(&mut game, "axolotl");
+        let id = game.entities.mob(animal).id;
+        let holder = usize::from(fields[1] == "false");
+        game.players[holder]
+            .inventory
+            .set_slot(HOTBAR.start, loot::farm_stack("lead", 1));
+        assert!(game.lead_interaction(holder, animal, Hand::Main));
+        game.players[0].tracking.insert(id);
+        game.players[0]
+            .inventory
+            .set_slot(HOTBAR.start, loot::farm_stack("water_bucket", 1));
+        game.interact_mob(0, id, Hand::Main);
+        assert_eq!(
+            game.players[0].inventory.main_hand().item().name(),
+            fields[2],
+            "{line}"
+        );
+        let leads = game
+            .entities
+            .all_slots()
+            .filter(|&s| {
+                s.pool() == ITEMS && game.entities.item(s).stack.item().name() == "minecraft:lead"
+            })
+            .count();
+        assert_eq!(leads, fields[3].parse::<usize>().unwrap(), "{line}");
+        cases += 1;
+    }
+    assert_eq!(cases, 2);
 }

@@ -687,6 +687,11 @@ fn entity_summary(case: &str, line: &str) -> String {
             .map_or(fields[4], |(name, _)| name);
         return format!("item {name} {}", fields[5..].join(" "));
     }
+    if case == "aquatic_buckets" && fields[0] == "cod" {
+        // Compare the release block even if the fish starts swimming.
+        let [x, y, z] = [1, 2, 3].map(|i| fields[i].parse::<f64>().unwrap().floor() as i32);
+        return format!("cod {x} {y} {z}");
+    }
     if fields[0] == "arrow" || case == "thrown_dispensers" {
         // A dispenser's aim is random.
         return fields[0].to_owned();
@@ -743,7 +748,10 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
                 || case.starts_with("cart_")
                 || case.starts_with("brew_")
                 || case.starts_with("interact_")
-                || matches!(case, "trapped_viewers" | "crafter_slots" | "honey"))
+                || matches!(
+                    case,
+                    "trapped_viewers" | "crafter_slots" | "honey" | "aquatic_buckets"
+                ))
                 && matches!(kind, "s" | "l" | "e" | "p"))
         {
             rest = format!("{kind} {rest}");
