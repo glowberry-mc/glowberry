@@ -319,9 +319,38 @@ pub fn armour_fraction(damage: f32, points: f32, toughness: f32) -> f32 {
     absorbed / 25.0
 }
 
-/// Damage from landing after falling `distance` onto a block that scales
-/// falls by `multiplier` (hay, beds and the like soften them).
-pub fn fall_damage(distance: f64, multiplier: f32) -> f32 {
+/// The mount and all its passengers land on the same block. Each has
+/// its own safe fall distance from Jump Boost.
+#[derive(Clone, Copy)]
+pub struct Landing {
+    pub distance: f64,
+    pub floor: glowberry_data::BlockState,
+}
+
+impl Landing {
+    pub fn damage(self, jump_boost: u16, crouching: bool) -> (DamageKind, f32) {
+        let bonus = f64::from(jump_boost);
+        if crate::block::upwards_icicle_tip(self.floor) {
+            return (
+                DamageKind::Stalagmite,
+                fall_damage(self.distance + 2.5 - bonus, 2.0),
+            );
+        }
+        // A bed halves the distance before the safe allowance. Hay and
+        // honey reduce the damage after that allowance.
+        let (distance, multiplier) = match self.floor.block().name() {
+            "minecraft:hay_block" | "minecraft:honey_block" => (self.distance, 0.2),
+            "minecraft:slime_block" if !crouching => (self.distance, 0.0),
+            _ if glowberry_data::tags::block::BEDS.contains(self.floor.block().0) => {
+                (self.distance * 0.5, 1.0)
+            }
+            _ => (self.distance, 1.0),
+        };
+        (DamageKind::Fall, fall_damage(distance - bonus, multiplier))
+    }
+}
+
+fn fall_damage(distance: f64, multiplier: f32) -> f32 {
     let power = distance + 1.0e-6 - SAFE_FALL_DISTANCE;
     (power * f64::from(multiplier)).floor().max(0.0) as f32
 }

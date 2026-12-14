@@ -203,18 +203,6 @@ fn direction_index(direction: Direction) -> i32 {
     }
 }
 
-/// How much a fall onto `state` hurts, as a share of a normal one.
-fn fall_multiplier(state: BlockState, crouching: bool) -> f32 {
-    let name = state.block().name();
-    match name {
-        "minecraft:hay_block" | "minecraft:honey_block" => 0.2,
-        // Slime bounces players back up unless they crouch.
-        "minecraft:slime_block" if !crouching => 0.0,
-        _ if name.ends_with("_bed") => 0.5,
-        _ => 1.0,
-    }
-}
-
 impl Player {
     pub(super) fn may_fly(&self) -> bool {
         matches!(self.game_mode, GameMode::Creative | GameMode::Spectator)
@@ -1021,7 +1009,11 @@ impl Game {
             self.land_on_block(bounds, distance, true);
         }
         if let Some(distance) = landed {
-            self.hurt_from_landing(index, distance, to);
+            let [x, y, z] = to;
+            let floor = self
+                .world
+                .block(crate::entity::mob::block_at([x, y - 0.2, z]));
+            self.hurt_from_landing(index, vitals::Landing { distance, floor });
         }
         let player = &self.players[index];
         if player.on_ground
@@ -1032,28 +1024,15 @@ impl Game {
         }
     }
 
-    pub(super) fn hurt_from_landing(&mut self, index: usize, distance: f64, at: [f64; 3]) {
+    pub(super) fn hurt_from_landing(&mut self, index: usize, landing: vitals::Landing) {
         let player = &self.players[index];
         if !player.may_fly() {
-            let [x, y, z] = at;
-            let floor = self
-                .world
-                .block(crate::entity::mob::block_at([x, y - 0.2, z]));
-            let multiplier = fall_multiplier(floor, player.crouching());
-            let safe_bonus = f64::from(player.effects.level("minecraft:jump_boost"));
-            let (kind, damage) = if crate::block::upwards_icicle_tip(floor) {
-                (
-                    DamageKind::Stalagmite,
-                    vitals::fall_damage(distance + 2.5 - safe_bonus, 2.0),
-                )
-            } else {
-                (
-                    DamageKind::Fall,
-                    vitals::fall_damage(distance - safe_bonus, multiplier),
-                )
-            };
+            let (kind, damage) = landing.damage(
+                player.effects.level("minecraft:jump_boost"),
+                player.crouching(),
+            );
             if damage > 0.0 {
-                self.players[index].vitals.last_fall_distance = distance;
+                self.players[index].vitals.last_fall_distance = landing.distance;
                 self.hurt(index, kind, damage);
             }
         }
@@ -1730,11 +1709,19 @@ mod tests {
 
     #[test]
     fn soft_blocks_cushion_falls() {
-        assert_eq!(fall_multiplier(block::HAY_BLOCK, false), 0.2);
-        assert_eq!(fall_multiplier(block::SLIME_BLOCK, false), 0.0);
-        assert_eq!(fall_multiplier(block::SLIME_BLOCK, true), 1.0);
-        assert_eq!(fall_multiplier(block::RED_BED, false), 0.5);
-        assert_eq!(fall_multiplier(block::STONE, false), 1.0);
+        let damage = |floor, crouching| {
+            vitals::Landing {
+                distance: 10.,
+                floor,
+            }
+            .damage(0, crouching)
+            .1
+        };
+        assert_eq!(damage(block::HAY_BLOCK, false), 1.);
+        assert_eq!(damage(block::SLIME_BLOCK, false), 0.);
+        assert_eq!(damage(block::SLIME_BLOCK, true), 7.);
+        assert_eq!(damage(block::RED_BED, false), 2.);
+        assert_eq!(damage(block::STONE, false), 7.);
     }
 
     #[test]

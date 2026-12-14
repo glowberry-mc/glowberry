@@ -23,7 +23,26 @@ use crate::{
 };
 
 impl Game {
-    pub(super) fn hostile_despawn(&mut self, slot: Slot, rules: &Despawn, shade: u8) -> bool {
+    pub(in crate::game) fn check_despawn(&mut self, slot: Slot, shade: u8) -> bool {
+        let mob = self.entities.mob(slot);
+        if mob.health <= 0.0 {
+            return false;
+        }
+        let rules = if let Some(hostile) = &mob.ty.hostile {
+            &hostile.despawn
+        } else if mob
+            .ty
+            .riding
+            .despawn_when_far
+            .is_some_and(|active| active(mob))
+        {
+            &Despawn {
+                in_peaceful: false,
+                ..Despawn::MONSTER
+            }
+        } else {
+            return false;
+        };
         let persistent = self.entities.excluded_from_spawn_caps(slot);
         let mob = self.entities.mob_mut(slot);
         let peaceful = rules.in_peaceful && self.world.difficulty() == Difficulty::Peaceful;
@@ -54,9 +73,11 @@ impl Game {
             mob.death_ticks = 20;
         } else {
             // Above the brightness threshold, monsters idle two extra counts per tick.
-            let [x, y, z] = mob.pos;
-            let eye = block_at([x, y + mob.dimensions()[2], z]);
-            let bright = self.world.local_brightness(eye, shade) >= 12;
+            let bright = mob.ty.hostile.is_some() && {
+                let [x, y, z] = mob.pos;
+                let eye = block_at([x, y + mob.dimensions()[2], z]);
+                self.world.local_brightness(eye, shade) >= 12
+            };
             let elapsed = u16::from(!mob.no_ai) + 2 * u16::from(bright);
             state.idle_ticks = state.idle_ticks.saturating_add(elapsed);
             mob.goals.set_hostile(state);

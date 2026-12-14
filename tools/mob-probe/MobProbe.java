@@ -849,32 +849,57 @@ public final class MobProbe {
         NaturalSpawner.ChunkGetter loaded = (pos, consume) -> {
             if (pos == chunk.getPos().pack()) consume.accept(chunk);
         };
-        player.setPos(400, 100, 8.5);
-        for (var kind : List.of("chicken", "plain", "spider", "strider", "zoglin")) {
-            Mob root = switch (kind) {
-                case "spider" -> EntityTypes.SPIDER.create(world, EntitySpawnReason.NATURAL);
-                case "strider" -> EntityTypes.STRIDER.create(world, EntitySpawnReason.NATURAL);
-                case "zoglin" -> EntityTypes.ZOGLIN.create(world, EntitySpawnReason.NATURAL);
-                default -> EntityTypes.CHICKEN.create(world, EntitySpawnReason.NATURAL);
-            };
-            Mob rider = switch (kind) {
-                case "chicken" -> EntityTypes.ZOMBIE.create(world, EntitySpawnReason.NATURAL);
-                case "spider" -> EntityTypes.SKELETON.create(world, EntitySpawnReason.NATURAL);
-                case "strider" -> EntityTypes.ZOMBIFIED_PIGLIN.create(world, EntitySpawnReason.NATURAL);
-                default -> null;
-            };
-            if (kind.equals("chicken")) {
-                ((net.minecraft.world.entity.animal.chicken.Chicken) root).setChickenJockey(true);
-                rider.setBaby(true);
+        for (int distance : new int[]{400, 64}) {
+            player.setPos(8.5 + distance, 100, 8.5);
+            for (var kind : List.of("chicken", "plain", "spider", "strider", "zoglin"))
+                despawnPair(world, player, loaded, kind, distance);
+        }
+    }
+
+    static void despawnPair(ServerLevel world, ServerPlayer player, NaturalSpawner.ChunkGetter loaded,
+                            String kind, int distance) {
+        Mob root = switch (kind) {
+            case "spider" -> EntityTypes.SPIDER.create(world, EntitySpawnReason.NATURAL);
+            case "strider" -> EntityTypes.STRIDER.create(world, EntitySpawnReason.NATURAL);
+            case "zoglin" -> EntityTypes.ZOGLIN.create(world, EntitySpawnReason.NATURAL);
+            default -> EntityTypes.CHICKEN.create(world, EntitySpawnReason.NATURAL);
+        };
+        Mob rider = switch (kind) {
+            case "chicken" -> EntityTypes.ZOMBIE.create(world, EntitySpawnReason.NATURAL);
+            case "spider" -> EntityTypes.SKELETON.create(world, EntitySpawnReason.NATURAL);
+            case "strider" -> EntityTypes.ZOMBIFIED_PIGLIN.create(world, EntitySpawnReason.NATURAL);
+            default -> null;
+        };
+        if (kind.equals("chicken")) {
+            ((net.minecraft.world.entity.animal.chicken.Chicken) root).setChickenJockey(true);
+            rider.setBaby(true);
+        }
+        if (kind.equals("zoglin")) root.setLeashedTo(player, false);
+        root.setPos(8.5, 100, 8.5);
+        world.addFreshEntity(root);
+        if (rider != null) {
+            rider.setPos(8.5, 101, 8.5);
+            world.addFreshEntity(rider);
+            if (!rider.startRiding(root, true, false)) throw new IllegalStateException(kind);
+        }
+        if (distance == 64) {
+            root.getRandom().setSeed(42);
+            if (rider != null) rider.getRandom().setSeed(73);
+            for (int i = 0; i < 16384 && !root.isRemoved(); i++) {
+                if (rider != null) {
+                    rider.setNoActionTime(700);
+                    rider.checkDespawn();
+                }
+                root.setNoActionTime(700);
+                root.checkDespawn();
             }
-            if (kind.equals("zoglin")) root.setLeashedTo(player, false);
-            root.setPos(8.5, 100, 8.5);
-            world.addFreshEntity(root);
-            if (rider != null) {
-                rider.setPos(8.5, 101, 8.5);
-                world.addFreshEntity(rider);
-                if (!rider.startRiding(root, true, false)) throw new IllegalStateException(kind);
+            boolean seatedGone = rider != null && rider.isRemoved();
+            if (rider != null) for (int i = 0; i < 16384 && !rider.isRemoved(); i++) {
+                rider.setNoActionTime(700);
+                rider.checkDespawn();
             }
+            dump.printf("random %s %s %s %s%n", kind, root.isRemoved(), seatedGone, rider == null ? "-" : rider.isRemoved());
+        } else {
             var counts = NaturalSpawner.createState(289, world, loaded,
                 new LocalMobCapCalculator(world.getChunkSource().chunkMap)).getMobCategoryCounts();
             if (rider != null) rider.checkDespawn();
@@ -888,9 +913,9 @@ public final class MobProbe {
             }
             dump.printf("despawn %s %d %d %s %s%n", kind, counts.getInt(MobCategory.CREATURE),
                 counts.getInt(MobCategory.MONSTER), root.isRemoved(), rider == null ? "-" : rider.isRemoved());
-            root.discard();
-            if (rider != null) rider.discard();
         }
+        root.discard();
+        if (rider != null) rider.discard();
     }
 
     static int droppedLeads(ServerLevel world) {
@@ -989,15 +1014,17 @@ public final class MobProbe {
     // Obstruct the actual exit chosen on the last attempt, in each direction.
     static void exits(ServerLevel world, Mob mob, ServerPlayer player, String name, int yaw) {
         var blocked = new ArrayList<BlockPos>();
+        // A horse can step onto a two block wall. Obstruct that exit too.
+        int wall = name.equals("skeleton_horse") ? 3 : 2;
         for (int i = 0; i < 9; ++i) {
             var at = mob.getDismountLocationForPassenger(player);
             dump.println("exit " + name + " " + yaw + " " + i + " " + vector(at));
             var pos = BlockPos.containing(at);
             if (pos.getY() != 100 || pos.equals(mob.blockPosition()) || blocked.contains(pos)) break;
             blocked.add(pos);
-            for (int h = 0; h < 2; ++h) world.setBlockAndUpdate(pos.above(h), Blocks.STONE.defaultBlockState());
+            for (int h = 0; h < wall; ++h) world.setBlockAndUpdate(pos.above(h), Blocks.STONE.defaultBlockState());
         }
-        for (var pos : blocked) for (int h = 0; h < 2; ++h)
+        for (var pos : blocked) for (int h = 0; h < wall; ++h)
             world.setBlockAndUpdate(pos.above(h), Blocks.AIR.defaultBlockState());
         if (yaw == 0) for (int h : new int[]{0, 1}) {
             var pos = new BlockPos(7, 100 + h, 8);
@@ -1033,11 +1060,127 @@ public final class MobProbe {
         player.setPos(8.5, 100, 8.5);
     }
 
+    static void prime(ServerLevel world) {
+        var tnt = new PrimedTnt(world, 12.5, 100, 8.5, null);
+        tnt.setFuse(1);
+        world.addFreshEntity(tnt);
+    }
+
+    // An item born during the entity pass should still be at rest at age zero.
+    static void leadOrder(ServerLevel world, ServerPlayer player) {
+        player.setPos(1.5, 100, 8.5);
+        for (var when : List.of("snap", "between", "tnt-before", "tnt-after")) {
+            if (when.equals("tnt-before")) prime(world);
+            double x = when.equals("snap") ? 14.6 : 11.5;
+            var cow = placeMob(world, EntityTypes.COW.create(world, EntitySpawnReason.COMMAND), x, 100, 8.5);
+            cow.setNoAi(true);
+            cow.setHealth(1);
+            cow.setLeashedTo(player, true);
+            if (when.equals("tnt-after")) prime(world);
+            if (when.equals("between")) cow.hurtServer(world, world.damageSources().generic(), 5);
+            for (int tick = 0; tick < 3; tick++) {
+                world.tick(() -> true);
+                var leads = world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                    new net.minecraft.world.phys.AABB(0, 90, 0, 16, 110, 16), e -> e.getItem().is(Items.LEAD));
+                if (leads.size() > 1) throw new IllegalStateException("Duplicate lead");
+                var lead = leads.isEmpty() ? null : leads.getFirst();
+                dump.printf("drop %s %d %s %s %d %s%n", when, tick, cow.isAlive(), cow.isLeashed(),
+                    lead == null ? -1 : lead.tickCount, lead == null ? "-" : lead.getY());
+            }
+            cow.discard();
+            droppedLeads(world);
+        }
+    }
+
+    static net.minecraft.world.entity.ExperienceOrb seatOrb(ServerLevel world) {
+        var orb = new net.minecraft.world.entity.ExperienceOrb(world, 9.5, 108, 8.5, 1);
+        orb.setNoGravity(true);
+        orb.setDeltaMovement(Vec3.ZERO);
+        world.addFreshEntity(orb);
+        return orb;
+    }
+
+    static Mob fallingPig(ServerLevel world, LivingEntity rider, double y) {
+        var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8.5, y, 8.5);
+        pig.setNoGravity(false);
+        pig.getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(0);
+        rider.setPos(pig.position());
+        if (!rider.startRiding(pig, true, false)) throw new IllegalStateException("Missing seat");
+        return pig;
+    }
+
+    // The orb accelerates towards the seat it sees on its own turn.
+    static void seatOrder(ServerLevel world, ServerPlayer player) {
+        for (boolean first : List.of(true, false)) {
+            var orb = first ? seatOrb(world) : null;
+            var pig = fallingPig(world, player, 112);
+            if (!first) orb = seatOrb(world);
+            for (int tick = 0; tick < 5; tick++) {
+                world.tick(() -> true);
+                player.doTick();
+                dump.printf("orb %s %d %s %s %s%n", first ? "before" : "after", tick,
+                    vector(pig.position()), vector(player.position()), vector(orb.getDeltaMovement()));
+            }
+            player.stopRiding();
+            pig.discard();
+            orb.discard();
+        }
+        var pig = fallingPig(world, player, 100);
+        pig.hurtServer(world, world.damageSources().generic(), 20);
+        for (int tick = 0; tick < 20; tick++) {
+            world.tick(() -> true);
+            player.doTick();
+            dump.printf("corpse %d %s %s %s%n", tick, pig.isRemoved(), player.isPassenger(), vector(player.position()));
+        }
+    }
+
+    // Read both health values on contact, before a player can heal. Run at
+    // night so that the zombie cannot take sunlight damage during the fall.
+    static void landings(ServerLevel world, ServerPlayer player) {
+        var floor = new BlockPos(8, 99, 8);
+        var bed = BuiltInRegistries.BLOCK.getValue(Identifier.parse("minecraft:white_bed"));
+        for (var block : List.of(Blocks.STONE, Blocks.HAY_BLOCK, Blocks.SLIME_BLOCK, bed)) {
+            world.setBlockAndUpdate(floor, block.defaultBlockState());
+            for (int height : new int[]{7, 8, 10, 13}) {
+                for (boolean mounted : List.of(true, false)) {
+                    LivingEntity rider = mounted ? player
+                        : placeMob(world, EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND), 8.5, 110, 8.5);
+                    if (rider instanceof Mob mob) mob.setNoAi(true);
+                    rider.setHealth(20);
+                    var pig = fallingPig(world, rider, 100 + height);
+                    for (int tick = 0; tick < 40 && !pig.onGround(); tick++) {
+                        world.tick(() -> true);
+                        if (mounted) player.doTick();
+                    }
+                    if (!pig.onGround()) throw new IllegalStateException("Missed the landing");
+                    dump.printf("landing %s %s %d %s %s %s%n", BuiltInRegistries.BLOCK.getKey(block).getPath(),
+                        mounted ? "player" : "zombie", height, pig.getHealth(), rider.getHealth(), pig.getY());
+                    rider.stopRiding();
+                    pig.discard();
+                    if (!mounted) rider.discard();
+                }
+            }
+        }
+    }
+
+    static void ridingTicks(ServerLevel world) {
+        var server = world.getServer();
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), "time set 18000");
+        for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++)
+            world.setBlockAndUpdate(new BlockPos(x, 99, z), Blocks.BEDROCK.defaultBlockState());
+        var player = new CombatClient().join(world, "Seat");
+        leadOrder(world, player);
+        seatOrder(world, player);
+        landings(world, player);
+        server.getPlayerList().remove(player);
+    }
+
     static void riding(ServerLevel world) throws Exception {
         world.getGameRules().set(GameRules.SPAWN_MOBS, false, world.getServer());
         loadArena(world);
         var group = new CompoundTag();
         mountedPlayer(world, group);
+        ridingTicks(world);
         var player = anchor(world, 700, 8.5, 100, 8.5, false);
         player.setGameMode(GameType.SURVIVAL);
         var hand = InteractionHand.MAIN_HAND;
@@ -1074,7 +1217,7 @@ public final class MobProbe {
             if (!mounted) player.startRiding(mob, true, false);
             mob.positionRider(player);
             dump.println("seat " + name + " " + mounted + " " + vector(player.position().subtract(mob.position())));
-            if (mounted) for (int yaw : new int[]{0, 90, 180, -90, 45}) {
+            if (mounted) for (int yaw : new int[]{0, 90, 180, -90, 45, 22, -22}) {
                 mob.setYRot(yaw);
                 player.setYRot(yaw);
                 exits(world, mob, player, name, yaw);

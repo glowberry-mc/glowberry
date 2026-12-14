@@ -9,6 +9,7 @@ use crate::entity::{
     riding::{Drive, Exit, Steering, Vehicle, put_on_saddle},
     saved::{EntityTree, read_uuid, uuid_words},
 };
+use crate::vitals::Landing;
 use glowberry_nbt::Compound;
 use glowberry_protocol::{
     item::{Component, ComponentType, ItemStack},
@@ -147,7 +148,6 @@ impl Game {
             }
             self.board_player(index, id);
             self.send_seats(id);
-            self.position_players();
             let player = &mut self.players[index];
             player.last_tick_position = player.position;
             player.known_movement = [0.; 3];
@@ -172,6 +172,8 @@ impl Game {
         self.entities.links.board(id, player.entity_id);
         player.controls.vehicle = id;
         player.controls.reported = false;
+        let vehicle = self.vehicle(index).expect("supported mount");
+        self.position_player(index, vehicle);
     }
 
     fn vehicle(&self, index: usize) -> Option<Vehicle> {
@@ -212,14 +214,11 @@ impl Game {
     }
 
     pub(super) fn restore_vehicle(&mut self, index: usize) {
-        let Some(saved) = self.players[index]
-            .data
-            .as_ref()
-            .and_then(|d| d.data.compound("RootVehicle"))
-        else {
+        let player = &mut self.players[index];
+        let Some(data) = player.data.as_mut() else {
             return;
         };
-        let Some(attach) = read_uuid(saved, "Attach") else {
+        let Some(saved) = data.data.compound("RootVehicle") else {
             return;
         };
         let Some(tree) = saved
@@ -228,7 +227,16 @@ impl Game {
         else {
             return;
         };
-        if !tree.contains_uuid(attach) || !self.tree_uuids_available(&tree) {
+        // Only an undecodable tree needs to survive another save. Retrying
+        // a UUID clash later could duplicate a mount after its chunk unloads.
+        let attach = read_uuid(saved, "Attach");
+        data.data.remove("RootVehicle");
+        let Some(attach) = attach.filter(|&id| tree.contains_uuid(id)) else {
+            tracing::warn!(player = %player.uuid, "Dropping RootVehicle with a missing seat");
+            return;
+        };
+        if !self.tree_uuids_available(&tree) {
+            tracing::warn!(player = %self.players[index].uuid, "Dropping RootVehicle with a duplicate UUID");
             return;
         }
         let id = self.next_entity_id;
@@ -242,14 +250,7 @@ impl Game {
                 (uuid == attach).then_some(id)
             })
             .expect("checked attachment");
-        self.players[index]
-            .data
-            .as_mut()
-            .unwrap()
-            .data
-            .remove("RootVehicle");
         self.board_player(index, seat);
-        self.position_players();
     }
 
     pub(super) fn boost(&mut self, index: usize, hand: Hand, slot: usize) {
@@ -431,8 +432,10 @@ impl Game {
         mob.on_ground = ground;
         let result = mob.reported_fall(&self.world, delta[1]);
         self.entities.refile(slot, before);
-        self.position_players();
-        self.mob_landing(slot, result.landed_from);
+        self.position_player(index, vehicle);
+        if let Some(landing) = result.landing {
+            self.mob_landing(slot, landing);
+        }
         if let Some((kind, amount)) = result.damage {
             let source = if matches!(kind, Hazard::Stalagmite) {
                 "minecraft:stalagmite"
@@ -443,53 +446,44 @@ impl Game {
         }
     }
 
-    pub(super) fn mob_landing(&mut self, slot: Slot, distance: f64) {
+    pub(super) fn mob_landing(&mut self, slot: Slot, landing: Landing) {
         let mob = self.entities.mob(slot);
-        if distance <= 0.5 || mob.health <= 0. {
+        if landing.distance <= 0.5 || mob.health <= 0. {
             return;
         }
-        let (id, pos) = (mob.id, mob.pos);
-        self.land_on_block(mob.bbox(), distance, false);
-        self.passenger_fall(id, distance, pos);
+        let id = mob.id;
+        self.land_on_block(mob.bbox(), landing.distance, false);
+        self.passenger_fall(id, landing);
     }
 
-    fn passenger_fall(&mut self, vehicle: i32, distance: f64, at: [f64; 3]) {
-        // Apply the landing before lethal damage can eject the passengers.
+    fn passenger_fall(&mut self, vehicle: i32, landing: Landing) {
         let riders: SmallVec<[_; 2]> = self.entities.links.riders(vehicle).collect();
         for id in riders {
             if let Some(i) = self.players.iter().position(|p| p.entity_id == id) {
-                self.hurt_from_landing(i, distance, at);
+                self.hurt_from_landing(i, landing);
             } else if let Some(Vehicle::Mob(slot)) = self.entities.by_id(id).and_then(Vehicle::of) {
-                self.passenger_fall(id, distance, at);
+                self.passenger_fall(id, landing);
                 let rider = self.entities.mob(slot);
-                let bonus = f64::from(rider.effects.level("minecraft:jump_boost"));
-                let damage = crate::vitals::fall_damage(distance - bonus, 1.);
+                let (kind, damage) =
+                    landing.damage(rider.effects.level("minecraft:jump_boost"), false);
                 if rider.ty.fall_damage && damage > 0. {
-                    self.damage_mob(slot, damage, "minecraft:fall", None, 0, false);
+                    self.damage_mob(slot, damage, kind.registry_name(), None, 0, false);
                 }
             }
         }
     }
 
-    pub(super) fn position_players(&mut self) {
-        for i in 0..self.players.len() {
-            let Some(vehicle) = self.vehicle(i) else {
-                if self.players[i].controls.vehicle != 0 {
-                    self.players[i].controls = Controls::default();
-                }
-                continue;
-            };
-            if !vehicle.alive(&self.entities) || self.players[i].game_mode == GameMode::Spectator {
-                self.dismount(i);
-                continue;
-            }
-            let player = &mut self.players[i];
-            let pos = vehicle.seat(&self.entities, None);
-            player.moved |= player.position != pos;
-            player.position = pos;
-            player.on_ground = false;
-            self.update_view_centre(i);
+    pub(super) fn position_player(&mut self, index: usize, vehicle: Vehicle) {
+        let player = &mut self.players[index];
+        if player.game_mode == GameMode::Spectator {
+            self.dismount(index);
+            return;
         }
+        let pos = vehicle.seat(&self.entities, None);
+        player.moved |= player.position != pos;
+        player.position = pos;
+        player.on_ground = false;
+        self.update_view_centre(index);
     }
 
     fn send_seats(&self, vehicle: i32) {
@@ -513,19 +507,6 @@ impl Game {
             p.controls = Controls::default();
         }
         self.send_seats(parent);
-    }
-
-    pub(super) fn eject_riders(&mut self, vehicle: i32) {
-        while let Some(id) = {
-            let mut riders = self.entities.links.riders(vehicle);
-            riders.next()
-        } {
-            if let Some(i) = self.players.iter().position(|p| p.entity_id == id) {
-                self.dismount(i);
-            } else {
-                self.unseat(id);
-            }
-        }
     }
 
     pub(super) fn dismount(&mut self, index: usize) {
@@ -571,7 +552,7 @@ fn dismount_position(world: &dyn physics::Terrain, mob: &Mob, yaw: f32) -> [f64;
                 }
             }
         }
-        return fallback;
+        return mob.pos;
     }
     if exit == Exit::Ahead {
         for turn in [0., -22.5, 22.5, -45., 45.] {
