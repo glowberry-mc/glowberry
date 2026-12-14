@@ -555,7 +555,7 @@ fn replay_vanilla_combat() {
             }
             for (value, expected) in [
                 (b.draw.is_some(), using),
-                (b.cooldowns.remaining("minecraft:shield") != 0, disabled),
+                (b.cooldowns.blocks(b.inventory.slot(slot)), disabled),
                 (a.sprinting, sprinting),
                 (game.entities.links.vehicle(attacker).is_some(), mounted),
                 (game.entities.links.vehicle(defender).is_some(), ridden),

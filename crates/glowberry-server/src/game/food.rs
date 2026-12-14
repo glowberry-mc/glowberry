@@ -242,10 +242,9 @@ impl Game {
         if !diameter.is_finite() || diameter <= 0. {
             return;
         }
-        self.dismount(index);
-        let origin = self.players[index].position;
         if let Some(to) = self.random_landing(index, diameter, crate::rng::Rng::next_f64) {
             let player = &mut self.players[index];
+            let origin = player.position;
             player.vitals.fall_distance = 0.;
             let rotation = [player.yaw, player.pitch];
             self.teleport_player(index, to, rotation, [false; 5]);
@@ -268,14 +267,18 @@ impl Game {
         diameter: f32,
         mut draw: impl FnMut(&mut crate::rng::Rng) -> f64,
     ) -> Option<[f64; 3]> {
-        let origin = self.players[index].position;
         let bounds = self.players[index].hitbox();
         let width = bounds.max[0] - bounds.min[0];
         let height = bounds.max[1] - bounds.min[1];
         let bottom = self.world.min_y();
         let top = bottom + self.dimension().logical_height() - 1;
-        for _ in 0..16 {
+        for attempt in 0..16 {
+            let origin = self.players[index].position;
             let mut point = origin.map(|v| v + (draw(&mut self.rng) - 0.5) * f64::from(diameter));
+            // Only the first candidate is relative to the seat.
+            if attempt == 0 {
+                self.dismount(index);
+            }
             point[1] = point[1].clamp(bottom as f64, top as f64);
             for axis in [0, 2] {
                 point[axis] = point[axis].clamp(-super::WORLD_BORDER, super::WORLD_BORDER);

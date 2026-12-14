@@ -294,7 +294,7 @@ public class PlayerProbe {
         server.setDifficulty(Difficulty.NORMAL, true);
         double firstOffset = 0;
         for (String name : List.of("full", "interrupt", "milk_bucket", "honey_bottle", "potion",
-                "mushroom_stew", "ominous_bottle", "strong", "weaker", "stronger", "combined", "chorus_fruit", "border", "blocked", "roof")) {
+                "mushroom_stew", "ominous_bottle", "strong", "weaker", "stronger", "combined", "chorus_fruit", "border", "ridden", "blocked", "roof")) {
             pilot.reset(8, true);
             p.removeAllEffects();
             if (name.equals("blocked")) {
@@ -330,11 +330,13 @@ public class PlayerProbe {
                 p.setPos(edge + 1.5, 100, 8);
                 observer.player.setPos(edge + 1.5, 100, 7);
             }
-            if (name.equals("blocked")) {
+            if (name.equals("blocked") || name.equals("ridden")) {
                 observer.reset(7, true);
                 var pig = EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND);
                 pig.setPos(8.5, 100, 8);
+                pig.setYRot(90);
                 if (!p.startRiding(pig, true, false)) throw new IllegalStateException("Missing seat");
+                pig.positionRider(p);
             }
             if (name.equals("roof")) {
                 world = server.getLevel(net.minecraft.world.level.Level.NETHER);
@@ -360,18 +362,24 @@ public class PlayerProbe {
             int ticks = 0;
             while (p.isUsingItem() && ++ticks <= 45) {
                 pilot.useTick = observer.useTick = ticks;
-                if (ticks == 32) p.getRandom().setSeed(42);
+                if (ticks == 32) p.getRandom().setSeed(name.equals("ridden") ? 1 : 42);
                 if (name.equals("interrupt") && ticks == 12) p.releaseUsingItem();
                 pilot.step();
             }
             // Stew draws the same eating particles and sounds but no teleport offsets.
             if (name.equals("mushroom_stew")) firstOffset = p.getRandom().nextDouble();
-            if (List.of("blocked", "border", "roof", "chorus_fruit").contains(name)) {
+            if (List.of("ridden", "blocked", "border", "roof", "chorus_fruit").contains(name)) {
                 double after = p.getRandom().nextDouble();
                 var random = new Random(42);
                 double x = random.nextDouble();
-                for (int i = 0; x != firstOffset && i < 256; i++) x = random.nextDouble();
+                int skipped = 0;
+                while (x != firstOffset && skipped++ < 256) x = random.nextDouble();
                 if (x != firstOffset) throw new IllegalStateException("Cannot align eating draws");
+                // Seed 1 lands on the first attempt, before the dismount changes the origin.
+                if (name.equals("ridden")) {
+                    random.setSeed(1);
+                    for (int i = 0; i <= skipped; i++) x = random.nextDouble();
+                }
                 for (int i = 0; x != after; i++) {
                     if (i > 64) throw new IllegalStateException("Cannot align teleport draws");
                     out.printf("attempt %s %s %s%n", x, random.nextDouble(), random.nextDouble());
@@ -400,7 +408,7 @@ public class PlayerProbe {
                 pilot.useTick = i;
                 pilot.step();
             }
-            if (List.of("chorus_fruit", "border", "blocked").contains(name)) out.println("expiry " + pilot.events.getLast());
+            if (List.of("chorus_fruit", "border", "ridden", "blocked").contains(name)) out.println("expiry " + pilot.events.getLast());
         }
         server.getPlayerList().remove(p);
         server.getPlayerList().remove(observer.player);

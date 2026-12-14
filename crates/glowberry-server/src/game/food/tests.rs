@@ -199,17 +199,10 @@ fn consume(game: &mut Game, rx: &mut [OutboundReceiver; 2], row: &[&str], draws:
             game.players[1].position[0] = start[0];
             "chorus_fruit"
         }
-        "blocked" => {
+        "ridden" | "blocked" => {
             game.players[1].position[0] = START[0];
-            let pig = game
-                .summon("minecraft:pig", START, Compound::new())
-                .unwrap();
-            game.board_player(0, game.entities.identity(pig).0);
-            for x in 0..16 {
-                for z in 0..16 {
-                    game.world
-                        .set_block(BlockPos::new(x, 100, z), blocks::WATER);
-                }
+            if name == "blocked" {
+                floor(game, 0, 100..101, blocks::WATER);
             }
             "chorus_fruit"
         }
@@ -243,13 +236,30 @@ fn consume(game: &mut Game, rx: &mut [OutboundReceiver; 2], row: &[&str], draws:
     p.vitals.saturation = 0.;
     p.inventory.set_slot(36, stack(item, patch));
     if item == "chorus_fruit" {
+        let mount = matches!(name, "ridden" | "blocked").then(|| {
+            let pig = game
+                .summon("minecraft:pig", START, Compound::new())
+                .unwrap();
+            game.entities.mob_mut(pig).yaw = 90.;
+            let id = game.entities.identity(pig).0;
+            game.board_player(0, id);
+            id
+        });
         let mut offsets = draws.drain(..);
         let to = game.random_landing(0, 16., |_| offsets.next().unwrap());
         assert_eq!(offsets.len(), 0);
-        if name == "blocked" {
-            assert!(to.is_none());
+        if name == "ridden" {
+            let [x, y, z] = to.unwrap();
+            assert_eq!([x, z], [expected[0], expected[2]]);
+            // The pig's seat height differs by less than one float rounding step.
+            assert!((y - expected[1]).abs() < 1e-7, "{y} != {}", expected[1]);
         } else {
-            assert_eq!(to.unwrap_or(start), expected, "{name}");
+            assert_eq!(to.unwrap_or(game.players[0].position), expected, "{name}");
+        }
+        if let Some(id) = mount {
+            // Repeat the use through the live tick path from the same seat.
+            game.board_player(0, id);
+            game.players[0].awaiting_teleport = None;
         }
     }
     for queue in &mut *rx {
@@ -310,7 +320,7 @@ fn consume(game: &mut Game, rx: &mut [OutboundReceiver; 2], row: &[&str], draws:
         game.entities.links.vehicle(p.entity_id).is_some(),
         row[17] == "true"
     );
-    if name == "roof" {
+    if matches!(name, "roof" | "blocked") {
         assert_eq!(p.position, expected);
     }
     for i in 0..2 {
