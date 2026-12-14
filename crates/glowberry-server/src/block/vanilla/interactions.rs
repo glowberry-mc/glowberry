@@ -144,11 +144,17 @@ pub(super) fn cook(
         return false;
     };
     let pos = hit.pos;
-    let Some(BlockEntityData::Campfire(fire)) = world.block_entity(pos).map(|be| &be.data) else {
-        return false;
+    let free = match world.block_entity(pos).map(|be| &be.data) {
+        Some(BlockEntityData::Campfire(fire)) => fire.items.iter().position(ItemStack::is_empty),
+        // Older saves can lack the block entity. Register its ticker on first use.
+        None => {
+            world.set_block_entity(pos, BlockEntityData::Campfire(Box::default()));
+            Some(0)
+        }
+        Some(_) => return false,
     };
     // A full fire still takes a food click, so the player doesn't eat it.
-    if let Some(slot) = fire.items.iter().position(ItemStack::is_empty) {
+    if let Some(slot) = free {
         let BlockEntityData::Campfire(fire) = &mut world.block_entity_mut(pos).unwrap().data else {
             unreachable!()
         };
@@ -190,17 +196,11 @@ pub(super) static POT: Behaviour = Behaviour {
             && let Some(name) = state.block().name().strip_prefix("minecraft:potted_")
             && let Some(plant) = ItemId::from_name(plant_name(name))
         {
-            let stack = ItemStack::new(plant, 1, None);
-            let change = if item.is_empty() {
-                HeldItemChange::Replace(stack)
-            } else {
-                HeldItemChange::Give(stack)
-            };
             level.set_block(hit.pos, block::FLOWER_POT, flags::DEFAULT);
             level.effects.push(Effect::ChangeHeldItem {
                 entity_id: actor.entity_id,
                 hand,
-                change,
+                change: HeldItemChange::Give(ItemStack::new(plant, 1, None)),
             });
         }
         true

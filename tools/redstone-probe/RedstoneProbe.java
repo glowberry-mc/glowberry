@@ -333,6 +333,13 @@ public final class RedstoneProbe {
             case "water" -> ((net.minecraft.world.level.block.LiquidBlockContainer) state.getBlock())
                 .placeLiquid(world, pos, state, net.minecraft.world.level.material.Fluids.WATER.defaultFluidState());
             case "step", "sneak" -> state.getBlock().stepOn(world, pos, state, player);
+            case "mobstep" -> {
+                var zombie = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
+                zombie.setPos(pos.getX() + .5, pos.getY() + 1, pos.getZ() + .5);
+                world.getGameRules().set(GameRules.MOB_GRIEFING, false, world.getServer());
+                state.getBlock().stepOn(world, pos, state, zombie);
+                world.getGameRules().set(GameRules.MOB_GRIEFING, true, world.getServer());
+            }
             case "stand" -> {
                 player.setPos(pos.getX() + .5, pos.getY() + .9375, pos.getZ() + .5);
                 player.setOnGround(true);
@@ -341,6 +348,9 @@ public final class RedstoneProbe {
             case "random" -> state.randomTick(world, pos, world.getRandom());
             default -> {
                 var hand = InteractionHand.MAIN_HAND;
+                var inventory = player.getInventory();
+                inventory.clearContent();
+                inventory.setSelectedSlot(action.endsWith(":slot4") ? 4 : 0);
                 var item = BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.withDefaultNamespace(args[0]));
                 var held = item == Items.AIR ? ItemStack.EMPTY : new ItemStack(item);
                 player.setItemInHand(hand, held);
@@ -358,7 +368,8 @@ public final class RedstoneProbe {
                 var after = player.getItemInHand(hand);
                 Recorder.line("u " + result.consumesAction() + " " + food.getFoodLevel() + " "
                     + food.getSaturationLevel() + " " + BuiltInRegistries.ITEM.getKey(after.getItem()).getPath()
-                    + " " + after.getDamageValue());
+                    + " " + after.getDamageValue()
+                    + " " + BuiltInRegistries.ITEM.getKey(inventory.getItem(0).getItem()).getPath());
             }
         }
     }
@@ -450,8 +461,9 @@ public final class RedstoneProbe {
 
     static void moving(ServerLevel world, Layout layout) {
         var found = new ArrayList<PistonMovingBlockEntity>();
-        for (int x = -RADIUS; x <= RADIUS; x++) {
-            for (int z = -RADIUS; z <= RADIUS; z++) {
+        int[] bounds = layout.bounds();
+        for (int x = bounds[0] >> 4; x <= (bounds[2] >> 4); x++) {
+            for (int z = bounds[1] >> 4; z <= (bounds[3] >> 4); z++) {
                 for (var entity : world.getChunk(x, z).getBlockEntities().values()) {
                     if (entity instanceof PistonMovingBlockEntity piston && Recorder.inside(piston.getBlockPos())) {
                         found.add(piston);

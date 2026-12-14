@@ -200,6 +200,7 @@ impl Changes {
 pub enum HeldItemChange {
     /// Edit the held stack in place in all game modes.
     Replace(ItemStack),
+    /// Add to the inventory without consuming the held item. Drop any excess.
     Give(ItemStack),
     /// Consume one held item and give back the result. Creative keeps its held stack.
     Exchange {
@@ -1047,6 +1048,7 @@ impl<'a> BlockWorld<'a> {
             .push(Effect::ScheduleFluid { pos, fluid, delay });
     }
 
+    /// Queue a client update when only the block entity's contents have changed.
     pub fn sync_block_entity(&mut self, pos: BlockPos) {
         self.changes.record(pos, true);
     }
