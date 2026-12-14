@@ -256,6 +256,15 @@ fn interact(game: &mut Game, action: &str) {
         "unpot" => (block::POTTED_POPPY, ItemStack::EMPTY, 100),
         "campfire" => (block::CAMPFIRE, stack("beef", 2), 100),
         "cauldron_fill" => (block::CAULDRON, stack("water_bucket", 1), 100),
+        "anchor" => (block::RESPAWN_ANCHOR, stack("glowstone", 2), 100),
+        "composter" => (block::COMPOSTER, stack("pumpkin_pie", 2), 100),
+        "hive_shears" => (
+            block::BEEHIVE
+                .with(glowberry_data::property::HONEY_LEVEL, 5)
+                .unwrap(),
+            stack("shears", 1),
+            100,
+        ),
         "tune" => (block::NOTE_BLOCK, ItemStack::EMPTY, 100),
         "till" => (block::DIRT, stack("iron_hoe", 1), 99),
         _ => panic!("{action}"),
@@ -389,10 +398,16 @@ fn items_and_blocks(game: &mut Game, check: &mut impl FnMut(&Game, &str)) {
         "survival_unpot",
         "survival_campfire",
         "survival_cauldron_fill",
+        "survival_anchor",
+        "survival_composter",
+        "survival_hive_shears",
         "creative_pot_flower",
         "creative_unpot",
         "creative_campfire",
         "creative_cauldron_fill",
+        "creative_anchor",
+        "creative_composter",
+        "creative_hive_shears",
         "tune",
         "till",
     ] {
