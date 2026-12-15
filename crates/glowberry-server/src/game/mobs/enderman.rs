@@ -106,6 +106,58 @@ impl Game {
             self.enderman_targets(slot);
         }
         let target = self.enderman_moves(slot, hostile, update);
+        let mob = self.entities.mob(slot);
+        if target.is_none()
+            && let Some(melee) = hostile.melee.as_ref()
+            && let Some(ty) = glowberry_data::EntityTypeId::from_name("minecraft:endermite")
+                .and_then(|id| self.world.mob_registry().get(id))
+        {
+            if let Some(other) = self.entities.by_id(mob.goal_target).filter(|s| s.is_mob()) {
+                let mite = self.entities.mob(other);
+                if mite.type_id.name() == "minecraft:endermite"
+                    && mite.health > 0.
+                    && mite.death_ticks == 0
+                    && distance_squared(mite.pos, mob.pos) < mob.follow_range().powi(2)
+                {
+                    return Some(self.melee_goal(
+                        slot,
+                        Living::Mob(other),
+                        melee,
+                        mob.goals.hostile(),
+                        None,
+                    ));
+                }
+                enderman::set_target(self.entities.mob_mut(slot), 0);
+            }
+            let mob = self.entities.mob(slot);
+            if mob.goal_target == 0 && self.rng.below(10) == 0 {
+                let mut nearest = None;
+                let mut best = mob.follow_range().powi(2);
+                for (other, mite) in self.entities.of_type(ty) {
+                    let distance = distance_squared(mob.pos, mite.pos);
+                    if distance < best
+                        && mite.health > 0.
+                        && mite.death_ticks == 0
+                        && sees(&self.world, mob_eye(mob), mob_eye(mite))
+                    {
+                        nearest = Some(other);
+                        best = distance;
+                    }
+                }
+                if let Some(mite) = nearest {
+                    let state = mob.goals.hostile();
+                    let id = self.entities.mob(mite).id;
+                    enderman::set_target(self.entities.mob_mut(slot), id);
+                    return Some(self.melee_goal(
+                        slot,
+                        Living::Mob(mite),
+                        melee,
+                        state,
+                        Some(true),
+                    ));
+                }
+            }
+        }
         if update {
             self.enderman_blocks(slot);
         }
@@ -176,7 +228,12 @@ impl Game {
             })
         } else if mind.looking {
             current.is_some_and(|index| attackable(&self.players[index]))
-        } else if mob.goal_target != 0 {
+        } else if mob.goal_target != 0
+            && !self
+                .entities
+                .by_id(mob.goal_target)
+                .is_some_and(|s| s.is_mob())
+        {
             // The blow's target goal, which needs to see its target now and
             // then.
             let mut state = mob.goals.hostile();

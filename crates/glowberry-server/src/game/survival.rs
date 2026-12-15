@@ -616,6 +616,11 @@ impl Game {
         let mut shulker = None;
         let mut hive_drop = None;
         match (broke, block_entity) {
+            (Some((state, true)), data)
+                if state.block() == glowberry_data::block::CREAKING_HEART.block() =>
+            {
+                self.break_heart(Some(index), pos, state, data.as_ref(), None);
+            }
             (Some((state, true)), data) if tags::block::BEEHIVES.contains(state.block().0) => {
                 let payload = match data {
                     Some(BlockEntityData::Hive(hive)) => hive.data,
@@ -660,6 +665,12 @@ impl Game {
         }
         self.damage_held_item(index, false, mining_wear(&tool, state));
         if removed && correct {
+            if !enchanting::list(&tool, false)
+                .iter()
+                .any(|e| tags::enchantment::PREVENTS_INFESTED_SPAWNS.contains(e.id as u32))
+            {
+                self.release_silverfish(pos, state);
+            }
             self.players[index].statistics.add(
                 glowberry_data::stat_type::MINED,
                 state.block().0,
@@ -870,9 +881,11 @@ impl Game {
                 } => {
                     self.spawn_falling_block(pos, state, damage_per_block, block_entity);
                 }
-                block::Effect::PrimeTnt { pos, angle } => {
-                    self.prime_tnt(pos, crate::entity::tnt::FUSE, angle)
-                }
+                block::Effect::PrimeTnt {
+                    pos,
+                    angle,
+                    cause_id,
+                } => self.prime_tnt(pos, crate::entity::tnt::FUSE, angle, cause_id),
                 block::Effect::HarvestHive {
                     pos,
                     actor,

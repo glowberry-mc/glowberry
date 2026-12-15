@@ -11,13 +11,18 @@ pub(super) use hostile::mob_damage;
 pub(super) mod bees;
 mod blaze;
 mod copper;
+mod creaking;
 mod cube;
 mod enderman;
 mod farm;
 mod frostbite;
 mod ghast;
 pub(super) mod illager;
+mod phantom;
 mod ranged;
+mod silverfish;
+#[cfg(test)]
+mod special_tests;
 mod spider;
 #[cfg(test)]
 mod variants;
@@ -250,12 +255,23 @@ impl Game {
         }
     }
 
+    fn encounter_block(&mut self, pos: BlockPos, state: BlockState) {
+        let mut level =
+            crate::block::BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        level.set_block(pos, state, crate::block::flags::DEFAULT);
+        let effects = level.effects;
+        self.apply_effects(effects);
+    }
+
     fn tick_mob(&mut self, slot: Slot, shade: u8) {
         let mob = self.entities.mob(slot);
         let [x, _, z] = mob.pos;
         // A passenger can leave its seat and enter a hive on its mount's
         // turn, before the outer loop reaches its own slot.
         if mob.death_ticks >= 20 || !self.world.has_entity_chunk(ChunkPos::containing(x, z)) {
+            return;
+        }
+        if mob.type_id.name() == vanilla::creaking::NAME && self.unlink_creaking(slot) {
             return;
         }
         if self.check_despawn(slot, shade) {
@@ -317,6 +333,14 @@ impl Game {
             self.tick_hostile_fire(slot, hostile);
         }
         self.tick_water_sensitivity(slot);
+        let mob = self.entities.mob(slot);
+        if mob.type_id.name() == "minecraft:silverfish"
+            && !mob.no_ai
+            && mob.health > 0.
+            && self.tick_silverfish(slot)
+        {
+            return;
+        }
         let mob = self.entities.mob(slot);
         // Mobs count down their damage cooldown later, in their movement tick.
         let [width, _, eyes] = mob.dimensions();
@@ -396,6 +420,7 @@ impl Game {
         let flight = self.entities.mob(slot).ty.hooks.flight;
         match flight {
             Some(FlightGoal::Drift) => self.fly_ghast(slot),
+            Some(FlightGoal::Swoop) => self.fly_phantom(slot),
             Some(FlightGoal::Perch) if self.fly_parrot(slot, target) => return,
             Some(FlightGoal::Pollinate) if self.fly_bee(slot, target) => return,
             _ => {}
@@ -593,6 +618,12 @@ impl Game {
         // Credit a player for their projectiles independently of which item hit.
         let player_attack = melee || ((arrow || thrown) && attacker.is_some());
         let victim = self.entities.mob(slot).type_id.name();
+        if victim == vanilla::creaking::NAME
+            && !kind.has(tags::damage_type::BYPASSES_INVULNERABILITY)
+            && let Some(pos) = vanilla::creaking::home(self.entities.mob(slot))
+        {
+            return self.hurt_creaking(slot, pos, attack.cause.is_some());
+        }
         let amount = if victim == storm::WITCH {
             if attack
                 .cause
@@ -771,6 +802,12 @@ impl Game {
         ) else {
             return false;
         };
+        if victim == "minecraft:silverfish"
+            && mob.state[0] == 0
+            && (attack.cause.is_some() || kind.has(tags::damage_type::ALWAYS_TRIGGERS_SILVERFISH))
+        {
+            mob.state[0] = 10;
+        }
         let mut thorns = SmallVec::<[_; 4]>::new();
         if player_attack {
             for (index, name, stack) in mob.equipped() {
@@ -1203,6 +1240,14 @@ impl Game {
         );
         let angles = [yaw, pitch, head_yaw].map(pack_angle);
         let mut updates = SmallVec::<[Bytes; 4]>::new();
+        // Hearts spawn after entity sync. The first pairing must precede the event.
+        if mob.type_id.name() == vanilla::creaking::NAME && mob.state[4] != 0 {
+            mob.state[4] = 0;
+            updates.push(encode(&play::EntityEvent {
+                entity_id: id,
+                event: 60,
+            }));
+        }
         let dirty = mob.sync.dirty;
         if dirty && has_viewers {
             updates.push(metadata(mob, false));

@@ -42,7 +42,7 @@ pub(super) fn change(
     scheduled: bool,
     rng: &mut Rng,
 ) {
-    let open = (12_600..23_401).contains(&time.rem_euclid(24_000));
+    let open = crate::block::night_active(time);
     let potted = matches!(
         state,
         block::POTTED_OPEN_EYEBLOSSOM | block::POTTED_CLOSED_EYEBLOSSOM

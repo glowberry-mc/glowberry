@@ -423,6 +423,17 @@ impl Entities {
             .filter(|slot| slot.pool() == ORBS)
     }
 
+    /// Iterate a single species directly. Rare prey like endermites usually
+    /// have an empty pool even where there are many nearby mobs.
+    pub fn of_type(&self, ty: mob::RegisteredMob) -> impl Iterator<Item = (Slot, &Mob)> {
+        let pool = usize::from(ty.pool);
+        self.mobs[pool - FIRST_MOB]
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, entry)| Some((Slot::new(pool, index), entry.as_ref()?)))
+    }
+
     pub fn mob_slots(&self) -> impl Iterator<Item = Slot> + '_ {
         self.order
             .iter()

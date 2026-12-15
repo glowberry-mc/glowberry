@@ -142,6 +142,12 @@ impl Game {
     }
 
     pub(super) fn hostile_goal(&mut self, slot: Slot, hostile: &Hostile) -> Option<Target> {
+        if self.entities.mob(slot).type_id.name() == crate::entity::mob::vanilla::creaking::NAME {
+            return self.creaking_goal(slot, hostile);
+        }
+        if self.entities.mob(slot).ty.hooks.flight == Some(crate::entity::mob::FlightGoal::Swoop) {
+            return None;
+        }
         if hostile.targeting.search_interval == 0 {
             self.entities.mob_mut(slot).goal_target = 0;
             return None;

@@ -13,6 +13,13 @@ const UNIT_BOX: Aabb = Aabb {
 const LOW_FACES: [Direction; 3] = [Direction::West, Direction::Down, Direction::North];
 const HIGH_FACES: [Direction; 3] = [Direction::East, Direction::Up, Direction::South];
 
+#[derive(PartialEq)]
+enum Shape {
+    Collision,
+    Selection,
+    Visual,
+}
+
 enum Fluids {
     Ignore,
     Sources,
@@ -45,7 +52,12 @@ impl Ray {
     }
 
     pub(super) fn hits_collision(&self, world: &dyn block::Blocks) -> bool {
-        self.trace(world, Fluids::Ignore, false).is_some()
+        self.trace(world, Fluids::Ignore, Shape::Collision)
+            .is_some()
+    }
+
+    pub(super) fn obscured(&self, world: &dyn block::Blocks) -> bool {
+        self.trace(world, Fluids::Ignore, Shape::Visual).is_some()
     }
 
     pub(super) fn target(
@@ -60,18 +72,18 @@ impl Ray {
             } else {
                 Fluids::Ignore
             },
-            true,
+            Shape::Selection,
         )
         .map(|(pos, face, _)| (pos, face))
     }
 
     pub(super) fn boat_target(&self, world: &dyn block::Blocks) -> Option<(BlockPos, [f64; 3])> {
-        let (pos, _, distance) = self.trace(world, Fluids::All, true)?;
+        let (pos, _, distance) = self.trace(world, Fluids::All, Shape::Selection)?;
         Some((pos, self.point(distance)))
     }
 
     pub(super) fn collision(&self, world: &dyn block::Blocks) -> Option<(BlockPos, f64)> {
-        self.trace(world, Fluids::Ignore, false)
+        self.trace(world, Fluids::Ignore, Shape::Collision)
             .map(|(pos, _, time)| (pos, time))
     }
 
@@ -80,7 +92,7 @@ impl Ray {
         &self,
         world: &dyn block::Blocks,
     ) -> Option<(BlockPos, Direction, f64)> {
-        self.trace(world, Fluids::Ignore, false)
+        self.trace(world, Fluids::Ignore, Shape::Collision)
     }
 
     pub(super) fn point(&self, time: f64) -> [f64; 3] {
@@ -100,7 +112,7 @@ impl Ray {
         &self,
         world: &dyn block::Blocks,
         fluids: Fluids,
-        selectable: bool,
+        shape: Shape,
     ) -> Option<(BlockPos, Direction, f64)> {
         let mut cell = self.origin.map(|value| value.floor() as i32);
         let mut crossings = [f64::INFINITY; 3];
@@ -119,7 +131,25 @@ impl Ray {
             let fluid = state.data().fluid;
             // The block data currently supplies collision boxes. Powder snow
             // has no ordinary collision but is fully selectable.
-            let boxes = if selectable && state == blocks::POWDER_SNOW {
+            let mut snow = UNIT_BOX;
+            let boxes = if shape == Shape::Visual {
+                let name = state.block().name();
+                if name.ends_with("glass")
+                    || name.ends_with("glass_pane")
+                    || name.ends_with("_bars")
+                    || name.ends_with("copper_grate")
+                {
+                    &[][..]
+                } else if matches!(state, blocks::MUD | blocks::SOUL_SAND) {
+                    std::slice::from_ref(&UNIT_BOX)
+                } else if state.block() == blocks::SNOW.block() {
+                    snow.max[1] =
+                        f64::from(state.get(glowberry_data::property::LAYERS).unwrap()) / 8.;
+                    std::slice::from_ref(&snow)
+                } else {
+                    state.data().collision.boxes()
+                }
+            } else if shape == Shape::Selection && state == blocks::POWDER_SNOW {
                 std::slice::from_ref(&UNIT_BOX)
             } else {
                 state.data().collision.boxes()
@@ -127,7 +157,15 @@ impl Ray {
             let origin = cell.map(f64::from);
             let mut best = boxes
                 .iter()
-                .filter_map(|shape| self.clip(origin, shape))
+                .filter_map(|bounds| {
+                    let mut bounds = *bounds;
+                    if shape == Shape::Visual
+                        && glowberry_data::tags::block::FENCES.contains(state.block().0)
+                    {
+                        bounds.max[1] = 1.;
+                    }
+                    self.clip(origin, &bounds)
+                })
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             if match fluids {
                 Fluids::Ignore => false,

@@ -302,6 +302,7 @@ pub enum Effect {
     },
     /// The TNT block that stood at `pos` was set off and becomes an entity.
     PrimeTnt {
+        cause_id: Option<i32>,
         pos: BlockPos,
         angle: f64,
     },

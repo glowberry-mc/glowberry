@@ -56,6 +56,7 @@ impl Anchor {
 
 pub(super) struct Cycle {
     patrol_delay: u16,
+    phantom_wait: u16,
     categories: u8,
     anchors: Vec<Anchor>,
     centres: Vec<ChunkPos>,
@@ -69,6 +70,7 @@ impl Cycle {
         Self {
             categories,
             patrol_delay: 0,
+            phantom_wait: 0,
             anchors: Vec::new(),
             centres: Vec::new(),
             cap_chunks: HashSet::default(),
@@ -275,6 +277,8 @@ impl Game {
         {
             return;
         }
+        // Vanilla's custom spawners run phantoms before patrols and cats.
+        self.try_phantoms();
         self.try_cat();
         self.try_patrol();
         // The buffers survive every pass, including ticks with no attempts.
@@ -906,6 +910,84 @@ fn walk_step(random: &mut CarverRandom) -> [i32; 2] {
 
 fn distance_squared(a: [f64; 3], b: [f64; 3]) -> f64 {
     (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
+}
+
+fn phantom_pack(
+    random: &mut CarverRandom,
+    rest: i32,
+    local: f32,
+    difficulty: Difficulty,
+    origin: BlockPos,
+) -> Option<(BlockPos, i32)> {
+    if random.next_f32() * 3. >= local || random.below(rest.max(1)) < 72000 {
+        return None;
+    }
+    let y = origin.y + random.between(20, 34);
+    let pos = BlockPos::new(
+        origin.x + random.between(-10, 10),
+        y,
+        origin.z + random.between(-10, 10),
+    );
+    Some((pos, random.between(1, 1 + difficulty as i32)))
+}
+
+impl Game {
+    fn try_phantoms(&mut self) {
+        let rules = self.world.game_rules();
+        let difficulty = self.world.difficulty();
+        if self.world.dimension() != crate::world::Dimension::Overworld
+            || difficulty == Difficulty::Peaceful
+            || !rules.get_bool("minecraft:spawn_monsters", true)
+            || !rules.get_bool("minecraft:spawn_phantoms", true)
+        {
+            return;
+        }
+        self.spawning.phantom_wait = self.spawning.phantom_wait.saturating_sub(1);
+        if self.spawning.phantom_wait != 0 {
+            return;
+        }
+        self.spawning.phantom_wait = self.spawning.random.between(60, 119) as u16 * 20;
+        if self.world.sky_darken() < 5 {
+            return;
+        }
+        for index in 0..self.players.len() {
+            let player = &self.players[index];
+            let at = crate::entity::mob::block_at(player.position);
+            if player.game_mode == GameMode::Spectator
+                || player.credits_pending
+                || at.y < self.world.sea_level()
+                || !self.world.sees_sky(at)
+            {
+                continue;
+            }
+            let rest = player.statistics.get(
+                glowberry_data::stat_type::CUSTOM,
+                glowberry_data::custom_stat::TIME_SINCE_REST,
+            );
+            let Some((pos, count)) = phantom_pack(
+                &mut self.spawning.random,
+                rest,
+                self.world.regional_difficulty(ChunkPos::of_block(at)),
+                difficulty,
+                at,
+            ) else {
+                continue;
+            };
+            if pos.y >= self.world.max_y()
+                || !self.world.has_entity_chunk(ChunkPos::of_block(pos))
+                || !self.world.block(pos).data().is_air()
+            {
+                continue;
+            }
+            for _ in 0..count {
+                let _ = self.summon(
+                    crate::entity::mob::vanilla::phantom::NAME,
+                    [pos.x as f64 + 0.5, pos.y as f64, pos.z as f64 + 0.5],
+                    glowberry_nbt::Compound::new(),
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)]

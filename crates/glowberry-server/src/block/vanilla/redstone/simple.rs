@@ -60,13 +60,13 @@ pub static TNT: Behaviour = Behaviour {
 };
 
 pub fn ignite(level: &mut BlockWorld<'_>, pos: BlockPos) {
-    if prime(level, pos) {
+    if prime(level, pos, None) {
         level.set_block(pos, glowberry_data::block::AIR, flags::DEFAULT);
     }
 }
 
 /// Starts primed TNT in the block space at `pos`, unless the rules forbid it.
-pub fn prime(level: &mut BlockWorld<'_>, pos: BlockPos) -> bool {
+pub fn prime(level: &mut BlockWorld<'_>, pos: BlockPos, cause_id: Option<i32>) -> bool {
     let explodes = level
         .world()
         .is_none_or(|world| world.game_rules().get_bool("minecraft:tnt_explodes", true));
@@ -79,7 +79,11 @@ pub fn prime(level: &mut BlockWorld<'_>, pos: BlockPos) -> bool {
     let angle = level
         .block_random()
         .map_or(0.0, |random| random.next_double() * std::f64::consts::TAU);
-    level.effects.push(Effect::PrimeTnt { pos, angle });
+    level.effects.push(Effect::PrimeTnt {
+        pos,
+        angle,
+        cause_id,
+    });
     // The hiss comes from the entity, which starts at the block's floor.
     if let Some(sound) = SoundEventId::from_name("minecraft:entity.tnt.primed") {
         level.emit(Effect::Sound {

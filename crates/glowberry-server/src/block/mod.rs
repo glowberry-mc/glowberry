@@ -182,3 +182,8 @@ pub fn nearest_directions(yaw: f32, pitch: f32) -> [Direction; 6] {
     };
     [a, b, c, c.opposite(), b.opposite(), a.opposite()]
 }
+
+/// The day timeline switches both eyeblossoms and creaking hearts together.
+pub(crate) fn night_active(time: i64) -> bool {
+    (12_600..23_401).contains(&time.rem_euclid(24_000))
+}

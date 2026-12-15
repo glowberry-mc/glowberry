@@ -122,7 +122,7 @@ fn consume(level: &mut BlockWorld<'_>, pos: BlockPos, age: u8, humid: bool) {
             level.set_block(at, block::AIR, flags::DEFAULT);
         }
         if fuel.block() == block::TNT.block() {
-            prime(level, at);
+            prime(level, at, None);
         }
     }
 }

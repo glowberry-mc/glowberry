@@ -271,3 +271,11 @@ when the target is at its feet, but keeps the same destination for 600
 ticks when the target is at y 0 and the captain is at y -60.
 The [mob probe](../mob-probe/README.md#illagers-and-witches)
 covers combat and saves.
+
+## Phantom packs
+
+Run `tools/spawn-probe/run.sh phantoms > phantoms.txt` outside the tracked
+tree. The fixture tries a fresh spawner for each of 64 seeds at three rest
+times, at midnight on Hard with an open sky. Each line gives the rest counter,
+seed, pack size and one block position per member. Set `GLOWBERRY_PHANTOM_TRACE`
+to the recording for `cargo test -p glowberry-server --lib phantom_spawns_match_vanilla`.

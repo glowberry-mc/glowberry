@@ -1035,3 +1035,25 @@ colour, captain equipment and enchantments.
 Crossbow release times
 vary, so the replay checks the interval range for both runs. Use the
 [patrol probe](../spawn-probe/README.md#outposts-and-patrols) for captains.
+
+## Special encounters
+
+Run `tools/mob-probe/run.sh <fresh-directory> special`. The probe records
+dimensions and health, the endermite's last tick, the delay from a hit to a
+silverfish call, and a live heart's creaking. It puts a wall between the
+watcher and the creaking, hits the creaking, counts resin and removes the
+heart. It then advances a second encounter to daylight and checks for removal.
+Set `GLOWBERRY_SPECIAL_TRACE` to the resulting `mobs.txt` for
+`cargo test -p glowberry-server --lib special_mobs_match_vanilla`.
+
+The [spawn probe](../spawn-probe/README.md#phantom-packs) records phantom
+packs. The [block probe](../block-probe/README.md#special-encounters) records
+mining and heart states. Run `cargo test -p glowberry-server --lib portal_room_spawns_silverfish -- --ignored`
+to generate a stronghold with seed 42 and tick its portal room spawner.
+
+Run `tools/mob-probe/run.sh <fresh-directory> hearts` and set
+`GLOWBERRY_HEART_TRACE` to its `mobs.txt` for `heart_encounters_match_vanilla`.
+This checks sight angles and walls, the day timeline, root blocks, accepted
+hits and resin bursts, comparator strength at two heights, leash removal and phantom target
+acquisition at fixed distances. Holding the bird in place stops it circling
+into range. Resin positions and counts vary with the shuffle.

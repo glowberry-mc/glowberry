@@ -335,6 +335,16 @@ impl OpenInventories {
     }
 }
 
+/// Loaded heart clocks and the most recent comparator reading.
+#[derive(Default)]
+pub(crate) struct Heart {
+    pub pos: BlockPos,
+    pub wait: u8,
+    pub missing: u8,
+    pub signal: u8,
+    pub pulse: u8,
+}
+
 /// One dimension of a world: its chunks, light, pending ticks and IO.
 pub struct World {
     dimension: Dimension,
@@ -401,6 +411,7 @@ pub struct World {
     pub(crate) bounds: Option<embedded::Bounds>,
     /// Loaded daylight detectors, which look at the sky once a second.
     daylight_detectors: Vec<BlockPos>,
+    pub(crate) hearts: Vec<Heart>,
     portals: portals::Portals,
     pub(crate) lodestones: lodestones::Lodestones,
     pub(crate) claims: claims::Claims,
@@ -750,6 +761,7 @@ impl World {
             #[cfg(feature = "block-updates")]
             bounds: None,
             daylight_detectors: Vec::new(),
+            hearts: Vec::new(),
             portals,
             claims: Default::default(),
             lodestones: Default::default(),
@@ -1094,13 +1106,19 @@ impl World {
                         }
                         chunk.saved_block_clocks_at =
                             running_clock.then(|| self.time.saturating_sub(1));
-                        let [has_hopper, has_daylight, has_portal, has_lodestone] = chunk
-                            .has_any_blocks([
-                                block::HOPPER.block(),
-                                block::DAYLIGHT_DETECTOR.block(),
-                                block::NETHER_PORTAL.block(),
-                                block::LODESTONE.block(),
-                            ]);
+                        let [
+                            has_hopper,
+                            has_daylight,
+                            has_portal,
+                            has_lodestone,
+                            has_heart,
+                        ] = chunk.has_any_blocks([
+                            block::HOPPER.block(),
+                            block::DAYLIGHT_DETECTOR.block(),
+                            block::NETHER_PORTAL.block(),
+                            block::LODESTONE.block(),
+                            block::CREAKING_HEART.block(),
+                        ]);
                         // Older Glowberry worlds could save a hopper block
                         // placed by command without its inventory.
                         if has_hopper {
@@ -1128,6 +1146,14 @@ impl World {
                                 .filter(|entry| is_spawner_entity(&entry.data))
                                 .map(|entry| entry.pos.world_pos(pos)),
                         );
+                        if has_heart {
+                            chunk.block_positions(pos, block::CREAKING_HEART.block(), |pos| {
+                                self.hearts.push(Heart {
+                                    pos,
+                                    ..Default::default()
+                                });
+                            });
+                        }
                         if has_daylight {
                             chunk.block_positions(pos, block::DAYLIGHT_DETECTOR.block(), |at| {
                                 self.daylight_detectors.push(at);
@@ -1697,6 +1723,14 @@ impl World {
             }
         }
         if old.block() != state.block() {
+            if state.block() == block::CREAKING_HEART.block() {
+                self.hearts.push(Heart {
+                    pos,
+                    ..Default::default()
+                });
+            } else if old.block() == block::CREAKING_HEART.block() {
+                self.hearts.retain(|h| h.pos != pos);
+            }
             let keeps_data = |tag: glowberry_data::TagKey| {
                 tag.contains(old.block().0) && tag.contains(state.block().0)
             };
@@ -2079,6 +2113,8 @@ impl World {
         }
         self.inventory_tickers
             .retain(|&pos| self.chunks.contains_key(&ChunkPos::of_block(pos)));
+        self.hearts
+            .retain(|h| self.chunks.contains_key(&ChunkPos::of_block(h.pos)));
         self.daylight_detectors
             .retain(|&pos| self.chunks.contains_key(&ChunkPos::of_block(pos)));
         self.moving_blocks
@@ -2371,6 +2407,53 @@ fn saved_terrain(dir: &Path, settings: &WorldGenSettings) -> Result<(Terrain, i6
         }
         _ => Err(unsupported()),
     }
+}
+
+/// Generate the portal room containing the spawner, without loading the
+/// entire stronghold and its generation halo into a running test world.
+#[cfg(test)]
+pub(crate) fn portal_room(seed: i64) -> (ChunkPos, Box<Chunk>, BlockPos) {
+    let generator = Overworld::new(seed, true);
+    let origin = ChunkPos::of_block(
+        generator
+            .nearest_stronghold(BlockPos::new(0, 0, 0))
+            .unwrap(),
+    );
+    let mut start = Chunk::empty();
+    generator.begin_structures(origin, &mut start);
+    let id = "minecraft:stronghold";
+    let structure =
+        glowberry_structures::Start::from_nbt(id, storage::structure_start(&start, id).unwrap())
+            .unwrap();
+    let (_, _, _, (x, z)) = structure
+        .pending_flags()
+        .find(|(_, key, _, _)| *key == "Mob")
+        .unwrap();
+    let centre = ChunkPos { x, z };
+    let mut scratch = glowberry_terrain::Scratch::default();
+    let mut region = std::array::from_fn(|i| {
+        Some(Box::new(generator.terrain(
+            &mut scratch,
+            ChunkPos {
+                x: x + i as i32 % 3 - 1,
+                z: z + i as i32 / 3 - 1,
+            },
+        )))
+    });
+    generator.decorate(centre, &mut region, &|_, _| false);
+    let chunk = region[4].take().unwrap();
+    let spawner = chunk
+        .block_entities
+        .iter()
+        .find(|be| {
+            be.metadata()
+                .and_then(|n| n.compound("SpawnData")?.compound("entity")?.str("id"))
+                == Some("minecraft:silverfish")
+        })
+        .unwrap()
+        .pos
+        .world_pos(centre);
+    (centre, chunk, spawner)
 }
 
 fn is_spawner_entity(data: &BlockEntityData) -> bool {
