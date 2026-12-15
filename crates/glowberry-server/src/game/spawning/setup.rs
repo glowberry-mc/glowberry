@@ -17,11 +17,6 @@ pub(super) struct Group {
     pub(super) solitary: bool,
 }
 
-pub(super) fn shared_traits(mob: &mut Mob, rng: &mut CarverRandom) {
-    mob.follow_bonus = (rng.next_f64() - rng.next_f64()) * 0.11485;
-    mob.flags.set_left_handed(rng.next_f32() < 0.05);
-}
-
 fn pickup(mob: &mut Mob, rng: &mut CarverRandom, factor: f32) {
     let enabled = rng.next_f32() < 0.55 * factor;
     if mob.ty.hooks.preferred_weapons.is_some() {
@@ -202,7 +197,7 @@ impl Group {
             if matches!(kind, Some(Jockey::ZombieHorse)) {
                 self.animal(mob, index, rng);
             }
-            shared_traits(mob, rng);
+            mob.roll_spawn_traits(rng);
         }
         if let Some(Jockey::Group(group)) = kind
             && group
@@ -339,6 +334,7 @@ impl Group {
                 }
                 self.animal(mob, index, rng);
             }
+            vanilla::rabbit::NAME => vanilla::rabbit::litter(mob, biome, &mut self.coat, rng),
             "minecraft:parrot" => mob.variant = rng.below(5) as u8,
             "minecraft:wolf" => {
                 if index == 0 {
@@ -381,7 +377,7 @@ impl Group {
             _ if !undead && name != "minecraft:tropical_fish" => initialise(mob),
             _ => {}
         }
-        shared_traits(mob, rng);
+        mob.roll_spawn_traits(rng);
         if undead {
             let factor = factor();
             pickup(mob, rng, factor);

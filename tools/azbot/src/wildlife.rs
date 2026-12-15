@@ -1,10 +1,11 @@
 use crate::buckets::{wait_for, wait_for_spawn};
 use azalea::{
-    BlockPos,
+    BlockPos, Vec3,
     ecs::query::With,
-    entity::metadata::{Bat, Resting},
+    entity::metadata::{AbstractAgeableBaby, Bat, Rabbit, RabbitKind, Resting},
     prelude::*,
-    registry::builtin::BlockKind,
+    protocol::packets::game::s_interact::{InteractionHand, ServerboundInteract},
+    registry::builtin::{BlockKind, ItemKind},
 };
 
 pub async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
@@ -59,5 +60,42 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     })
     .await?;
     println!("Bat roosted and took flight when the ceiling was removed");
+    bot.write_command_packet("give @s carrot 2");
+    for x in [39, 41] {
+        bot.write_command_packet(&format!("summon rabbit {x}.5 -60 2.5 {{RabbitType:5}}"));
+    }
+    let carrots = || -> eyre::Result<i32> {
+        Ok(bot
+            .menu()?
+            .slots()
+            .iter()
+            .filter(|s| s.kind() == ItemKind::Carrot)
+            .map(|s| s.count())
+            .sum())
+    };
+    let adults =
+        || bot.nearest_entities_by::<&RabbitKind, With<Rabbit>>(|kind: &RabbitKind| kind.0 == 5);
+    wait_for(bot, "missing carrots or salt and pepper rabbits", || {
+        Ok(carrots()? == 2 && adults()?.len() == 2)
+    })
+    .await?;
+    for rabbit in adults()?.iter() {
+        bot.write_packet(ServerboundInteract {
+            entity_id: rabbit.minecraft_id()?,
+            hand: InteractionHand::MainHand,
+            location: Vec3::new(0., 0.25, 0.).into(),
+            using_secondary_action: false,
+        });
+    }
+    wait_for(bot, "rabbits did not breed", || {
+        Ok(carrots()? == 0
+            && bot
+                .nearest_entity_by::<&AbstractAgeableBaby, With<Rabbit>>(
+                    |baby: &AbstractAgeableBaby| baby.0,
+                )?
+                .is_some())
+    })
+    .await?;
+    println!("Fed two salt and pepper rabbits and tracked their baby");
     Ok(())
 }

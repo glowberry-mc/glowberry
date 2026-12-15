@@ -2528,3 +2528,100 @@ fn ambient_pass_places_bats_below_the_surface_on_peaceful() {
     assert_eq!(bats, placed as usize);
     game.world.shutdown();
 }
+
+#[test]
+fn rabbit_spawns_match_vanilla() {
+    use crate::entity::mob::{test_type, vanilla::rabbit};
+    use glowberry_data::{BlockId, SyncedRegistry};
+
+    let Some(path) = std::env::var_os("GLOWBERRY_RABBIT_SPAWNS") else {
+        return;
+    };
+    let (mut game, _dir) = flat_game();
+    let pos = BlockPos::new(8, 80, 8);
+    load(&mut game, ChunkPos::of_block(pos));
+    let ty = test_type(rabbit::NAME);
+    let biomes = SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
+    let mut seen = HashSet::new();
+    let mut rng = CarverRandom::default();
+    let mut group = setup::Group::default();
+    let mut biome = 0;
+    let mut expected_members = 0;
+    let mut floors = 0;
+    let trace = std::fs::read_to_string(path).unwrap();
+    let mut lines = trace.lines().peekable();
+    while let Some(line) = lines.next() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        match fields[..] {
+            ["floor", name, light, expected] => {
+                floors += 1;
+                let state = BlockId::from_name(name).unwrap().default_state();
+                game.world.set_block(BlockPos::new(8, 79, 8), state);
+                let (_, world) = replay_world(&mut game);
+                let light = light.parse().unwrap();
+                for (sky, block) in [(light, 0), (0, light)] {
+                    let actual = world.placement_allows(
+                        pos,
+                        ty,
+                        ty.natural_spawn().unwrap(),
+                        11,
+                        &mut rng,
+                        || (sky, block, true, 63),
+                    );
+                    assert_eq!(actual, expected == "true", "{line}");
+                }
+            }
+            ["biome", name] => {
+                assert_eq!(expected_members, 0);
+                biome = biomes.id_of(name).unwrap() as u16;
+                assert!(seen.insert(biome));
+                let pack = lines.next_if(|l| l.starts_with("pack ")).map(|row| {
+                    let mut fields = row.split_whitespace().skip(1);
+                    let values: [u8; 3] =
+                        std::array::from_fn(|_| fields.next().unwrap().parse().unwrap());
+                    expected_members = 32 * usize::from(values[2]);
+                    values
+                });
+                for entries in [
+                    spawns::natural(biome, Category::Creature).entries,
+                    spawns::creatures(biome).entries,
+                ] {
+                    let actual = entries
+                        .iter()
+                        .find(|e| e.entity.name() == rabbit::NAME)
+                        .map(|e| [e.weight, e.min, e.max]);
+                    assert_eq!(actual, pack, "{name}");
+                }
+            }
+            ["member", seed, index, age, coat, left, range, draw] => {
+                expected_members -= 1;
+                let index = index.parse().unwrap();
+                if index == 0 {
+                    rng.reseed(seed.parse().unwrap());
+                    group = setup::Group::default();
+                }
+                let mut mob = Mob::new(ty, 1, [8.5, 80., 8.5]);
+                group.prepare(
+                    &game.world,
+                    &mut mob,
+                    biome,
+                    index,
+                    &mut rng,
+                    &mut FeatureRandom::new(42),
+                );
+                assert_eq!(mob.age, age.parse::<i32>().unwrap(), "{line}");
+                assert_eq!(mob.variant, coat.parse::<u8>().unwrap(), "{line}");
+                assert_eq!(mob.flags.left_handed(), left == "true", "{line}");
+                assert!(
+                    (mob.follow_range() - range.parse::<f64>().unwrap()).abs() < 1e-10,
+                    "{line}"
+                );
+                assert_eq!(rng.next_i32(), draw.parse::<i32>().unwrap(), "{line}");
+            }
+            _ => panic!("{line}"),
+        }
+    }
+    assert_eq!(expected_members, 0);
+    assert_eq!(seen.len(), biomes.entries.len());
+    assert_eq!(floors, 16);
+}

@@ -21,6 +21,7 @@ mod ghast;
 pub(super) mod illager;
 mod mounts;
 mod phantom;
+mod rabbit;
 mod ranged;
 mod silverfish;
 #[cfg(test)]
@@ -160,6 +161,10 @@ impl Game {
         match &mut entry {
             StoredEntity::Mob(mob) => {
                 self.prepare_summon(mob, &nbt);
+                if roll && mob.ty.hooks.rabbit {
+                    let biome = self.world.biome(pos.map(|v| v.floor() as i32));
+                    mob.variant = vanilla::rabbit::coat(biome, self.rng.below(100) as i32);
+                }
                 if roll && mob.ty.hooks.mount.is_some() {
                     let mut random =
                         glowberry_features::random::FeatureRandom::new(self.rng.next_u64() as i64);
@@ -494,6 +499,12 @@ impl Game {
         } else {
             target
         };
+        let rabbit = self.entities.mob(slot).ty.hooks.rabbit;
+        let target = if rabbit {
+            self.rabbit_goal(slot, target)
+        } else {
+            target
+        };
         let target = self.companion_goal(slot, target);
         let target = self.mount_goal(slot, target);
         let swimmer = self.entities.mob(slot).ty.hooks.swimmer;
@@ -544,6 +555,12 @@ impl Game {
                 &mut self.rng,
             )
         };
+        let step = if rabbit {
+            self.rabbit_jump(slot, step)
+        } else {
+            step
+        };
+        let mob = self.entities.mob_mut(slot);
         let mut result = mob.tick_motion(&self.world, target.as_ref(), step, drive, &mut self.rng);
         if flight == Some(FlightGoal::Roost) {
             bat::finish_motion(mob);

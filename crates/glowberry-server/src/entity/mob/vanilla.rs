@@ -34,6 +34,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(crate::entity::mob::villager::NAME, &villager::VILLAGER);
     registry.register("minecraft:blaze", &blaze::BLAZE);
     registry.register(bat::NAME, &bat::BAT);
+    registry.register(rabbit::NAME, &rabbit::RABBIT);
     registry.register(ghast::NAME, &ghast::GHAST);
     registry.register(phantom::NAME, &phantom::PHANTOM);
     registry.register(creaking::NAME, &creaking::CREAKING);
@@ -86,6 +87,7 @@ pub(crate) mod illager;
 pub(crate) mod mounts;
 pub(crate) mod nether;
 pub(crate) mod phantom;
+pub(crate) mod rabbit;
 mod skeleton;
 pub(crate) mod spider;
 pub(crate) mod storm;

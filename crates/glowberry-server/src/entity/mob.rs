@@ -335,6 +335,7 @@ pub struct MobHooks {
     pub landed: Option<fn(&mut Mob, f64)>,
     pub interact: Option<InteractHook>,
     pub grazes: bool,
+    pub rabbit: bool,
     pub voice_volume: f32,
     pub sound: Option<fn(&Mob, MobSound) -> &'static str>,
     pub knockback_resistance: f64,
@@ -466,6 +467,7 @@ impl MobHooks {
         landed: None,
         interact: None,
         grazes: false,
+        rabbit: false,
         voice_volume: 1.0,
         sound: None,
         knockback_resistance: 0.,
@@ -1094,6 +1096,14 @@ impl Mob {
         }
         self.sync.angles = [self.yaw, self.pitch, self.head_yaw]
             .map(glowberry_protocol::packets::play::pack_angle);
+    }
+
+    pub(crate) fn roll_spawn_traits<B: glowberry_features::random::Bits>(
+        &mut self,
+        rng: &mut glowberry_features::random::Random<B>,
+    ) {
+        self.follow_bonus = (rng.next_f64() - rng.next_f64()) * 0.11485;
+        self.flags.set_left_handed(rng.next_f32() < 0.05);
     }
 
     /// The type's own state, if it keeps a `T`.
