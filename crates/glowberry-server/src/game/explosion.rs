@@ -15,7 +15,7 @@ use glowberry_protocol::{
 
 use super::{Game, projectiles::HitSource, ray::Ray};
 use crate::{
-    block::{BlockWorld, Blocks, Effect, flags},
+    block::{BlockView, BlockWorld, Effect, flags},
     block_entity::{BlockEntityData, StorageKind},
     entity::{
         ITEMS, ORBS, Slot, TNT,
@@ -66,7 +66,7 @@ impl Explosion {
     }
 
     pub(super) fn respawn_block(
-        level: &dyn Blocks<crate::world::World>,
+        level: &BlockView<'_>,
         pos: BlockPos,
         state: glowberry_data::BlockState,
     ) -> Option<Self> {
@@ -599,7 +599,7 @@ fn combine_drop(drops: &mut Vec<(BlockPos, ItemStack)>, pos: BlockPos, mut stack
 
 /// Rays originate at the centre and fan out through the surface of a 16-cube.
 fn trace(
-    world: &dyn Blocks<crate::world::World>,
+    world: &BlockView<'_>,
     centre: [f64; 3],
     power: f32,
     interaction: Interaction,
@@ -687,7 +687,7 @@ struct Impact {
 impl Explosion {
     pub(super) fn trace_blocks(
         &self,
-        world: &dyn Blocks<crate::world::World>,
+        world: &BlockView<'_>,
         random: impl FnMut() -> f32,
         reached: &mut HashSet<BlockPos>,
     ) {
@@ -711,7 +711,7 @@ impl Explosion {
 
     fn impact(
         &self,
-        world: &dyn Blocks<crate::world::World>,
+        world: &BlockView<'_>,
         pos: [f64; 3],
         eye_height: f64,
         bounds: Aabb,
@@ -741,7 +741,7 @@ impl Explosion {
     }
 }
 
-fn exposure(world: &dyn Blocks<crate::world::World>, bounds: Aabb, centre: [f64; 3]) -> f32 {
+fn exposure(world: &BlockView<'_>, bounds: Aabb, centre: [f64; 3]) -> f32 {
     let size: [f64; 3] = std::array::from_fn(|i| bounds.max[i] - bounds.min[i]);
     let step = size.map(|width| (2.0 * width + 1.0).recip());
     let [x_offset, _, z_offset] = step.map(|stride| (1.0 - (1.0 / stride).floor() * stride) * 0.5);
@@ -780,6 +780,7 @@ fn distance_squared(a: [f64; 3], b: [f64; 3]) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use crate::block::Blocks;
     use glowberry_data::{BlockState, property::WATERLOGGED};
     use glowberry_features::random::CarverRandom;
 

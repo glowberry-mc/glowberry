@@ -2,104 +2,76 @@
 use super::Pos;
 use crate::{
     MovingBlock,
-    block::{
-        Behaviour, BlockEntities, BlockWorld, Blocks, Bounds, Host, ItemPlacement, Registry, Sky,
-        Support, SupportShape, flags, fluid, shape,
-        vanilla::{self, redstone},
-    },
+    block::{BlockEntities, Blocks, Bounds, Host, Policy, Sky, fluid, vanilla::redstone},
     scheduled::{BlockEvents, ChunkPos, ChunkTicks, Kind, MIN_Y, TickRun, TickStorage},
     sky,
 };
-use glowberry_data::{BlockState, ItemId, StaticRegistry, block, property::Direction};
+use glowberry_data::{BlockState, block};
 use glowberry_light::{Channel, ChunkLight, Height, LightWorld, LitChunk, Relighter};
 use std::collections::{HashMap, HashSet};
 
-pub(super) struct Rules {
-    families: Vec<&'static Behaviour<Grid>>,
+pub(super) type Rules = &'static crate::block::Table<Grid>;
+enum Section {
+    Uniform(BlockState),
+    Mixed {
+        cells: Box<[BlockState; 4096]>,
+        boundaries: u16,
+    },
 }
-impl Rules {
-    pub(super) fn new() -> Self {
-        let blocks = StaticRegistry::get("minecraft:block").unwrap();
-        let families = blocks
-            .entries
-            .iter()
-            .map(|id| {
-                let name = id.trim_start_matches("minecraft:");
-                redstone::family(name).unwrap_or(match name {
-                    "torch" | "soul_torch" | "copper_torch" => &Behaviour::TORCH,
-                    "wall_torch" | "soul_wall_torch" | "copper_wall_torch" => {
-                        &Behaviour::WALL_TORCH
-                    }
-                    _ if name.ends_with("_door") => &Behaviour::DOOR,
-                    _ if name.ends_with("_trapdoor") => &Behaviour::TRAPDOOR,
-                    _ if name.ends_with("_fence_gate") => &Behaviour::FENCE_GATE,
-                    "sand" | "red_sand" | "gravel" | "suspicious_sand" | "suspicious_gravel"
-                    | "anvil" | "chipped_anvil" | "damaged_anvil" => &Behaviour::GRAVITY,
-                    _ if name.ends_with("_concrete_powder") => &Behaviour::CONCRETE_POWDER,
-                    "hopper" => &Behaviour::HOPPER,
-                    "rail" | "powered_rail" | "detector_rail" | "activator_rail" => {
-                        &Behaviour::RAIL
-                    }
-                    "barrel" => &Behaviour::LOOKING_AWAY,
-                    "end_rod" => &Behaviour::CLICKED_FACE,
-                    _ => &Behaviour::DEFAULT,
-                })
-            })
-            .collect();
-        Self { families }
+
+impl Default for Section {
+    fn default() -> Self {
+        Self::Uniform(block::AIR)
     }
 }
-impl Registry<Grid> for Rules {
-    fn behaviour(&self, state: BlockState) -> &'static Behaviour<Grid> {
-        self.families[usize::from(state.block().0)]
+
+impl Section {
+    fn get(&self, index: usize) -> BlockState {
+        match self {
+            Self::Uniform(state) => *state,
+            Self::Mixed { cells, .. } => cells[index],
+        }
     }
-    fn item(&self, item: ItemId) -> ItemPlacement {
-        vanilla::item_placement(item, self.families.len())
-    }
-    fn is_door(&self, state: BlockState) -> bool {
-        state.block().name().ends_with("_door")
-    }
-    fn is_fire(&self, state: BlockState) -> bool {
-        matches!(
-            state.block().name(),
-            "minecraft:fire" | "minecraft:soul_fire"
-        )
-    }
-    fn counts_as_solid(&self, state: BlockState) -> bool {
-        vanilla::forced_solid(state.block().name().trim_start_matches("minecraft:"))
-            .unwrap_or_else(|| shape::solid_by_shape(state))
-    }
-    fn face_supports(&self, state: BlockState, face: Direction, support: Support) -> bool {
-        match vanilla::support(state.block().name().trim_start_matches("minecraft:"))
-            .unwrap_or(SupportShape::Collision)
-        {
-            SupportShape::Collision => {
-                shape::face_supports(state.data().collision.boxes(), face, support)
+
+    // Count changes between consecutive cells. A write touches at most two
+    // boundaries, so even an out-of-order fill can release the array cheaply.
+    fn set(&mut self, index: usize, state: BlockState) {
+        if let Self::Uniform(previous) = *self {
+            *self = Self::Mixed {
+                cells: Box::new([previous; 4096]),
+                boundaries: 0,
+            };
+        }
+        let Self::Mixed { cells, boundaries } = self else {
+            unreachable!()
+        };
+        for neighbour in [index.wrapping_sub(1), index + 1] {
+            if let Some(&other) = cells.get(neighbour) {
+                *boundaries -= u16::from(other != cells[index]);
+                *boundaries += u16::from(other != state);
             }
-            SupportShape::Full => true,
-            SupportShape::Empty => false,
-            SupportShape::Custom(boxes) => shape::face_supports(&boxes(state), face, support),
+        }
+        cells[index] = state;
+        if *boundaries == 0 {
+            *self = Self::Uniform(state);
         }
     }
 }
+
 struct Column {
-    sections: [Option<Box<[BlockState; 4096]>>; 24],
+    sections: [Section; 24],
     light: ChunkLight,
     ticks: Option<Box<ChunkTicks>>,
 }
 impl LitChunk for Column {
     fn block(&self, x: usize, y: i32, z: usize) -> BlockState {
-        self.sections[((y - MIN_Y) >> 4) as usize]
-            .as_ref()
-            .map_or(block::AIR, |states| {
-                states[((y as usize & 15) << 8) | (z << 4) | x]
-            })
+        self.sections[((y - MIN_Y) >> 4) as usize].get(((y as usize & 15) << 8) | (z << 4) | x)
     }
     fn is_section_empty(&self, section: usize) -> bool {
-        self.sections[section].is_none()
+        matches!(self.sections[section], Section::Uniform(block::AIR))
     }
     fn may_emit_light(&self, section: usize) -> bool {
-        self.sections[section].is_some()
+        !self.is_section_empty(section)
     }
     fn light(&self) -> &ChunkLight {
         &self.light
@@ -136,7 +108,7 @@ pub(super) struct Grid {
     pub moving: Vec<Pos>,
     pub detectors: Vec<Pos>,
     pub writes: Vec<(u64, Pos, BlockState)>,
-    random: (),
+    random: u64,
 }
 impl Grid {
     pub(super) fn new(bounds: Bounds) -> Self {
@@ -156,8 +128,20 @@ impl Grid {
             moving: Vec::new(),
             detectors: Vec::new(),
             writes: Vec::new(),
-            random: (),
+            random: 42,
         }
+    }
+    fn local_brightness(&self, pos: Pos, darken: u8) -> u8 {
+        let Some(column) = self.columns.0.get(&ChunkPos::of_block(pos)) else {
+            return 15_u8.saturating_sub(darken);
+        };
+        let x = (pos.x & 15) as usize;
+        let z = (pos.z & 15) as usize;
+        column
+            .light
+            .level(Channel::Sky, x, pos.y, z)
+            .saturating_sub(darken)
+            .max(column.light.level(Channel::Block, x, pos.y, z))
     }
     #[cfg(test)]
     pub(super) fn chunk_count(&self) -> usize {
@@ -193,6 +177,12 @@ impl Blocks<Grid> for Grid {
                 c.block((pos.x & 15) as usize, pos.y, (pos.z & 15) as usize)
             })
     }
+    fn brightness(&self, pos: Pos) -> u8 {
+        self.local_brightness(pos, 0)
+    }
+    fn ambient_brightness(&self, pos: Pos) -> u8 {
+        self.local_brightness(pos, self.sky_darken())
+    }
     fn set_block(&mut self, pos: Pos, state: BlockState) -> Option<BlockState> {
         if !self.bounds.contains(pos) {
             return None;
@@ -210,9 +200,8 @@ impl Blocks<Grid> for Grid {
                 ticks: None,
             }
         });
-        let section = column.sections[((pos.y - MIN_Y) >> 4) as usize]
-            .get_or_insert_with(|| Box::new([block::AIR; 4096]));
-        section[(((pos.y & 15) << 8) | ((pos.z & 15) << 4) | (pos.x & 15)) as usize] = state;
+        let index = ((pos.y & 15) << 8) | ((pos.z & 15) << 4) | (pos.x & 15);
+        column.sections[((pos.y - MIN_Y) >> 4) as usize].set(index as usize, state);
         self.writes.push((self.time as u64, pos, state));
         if !glowberry_light::lights_alike(old, state) {
             self.light.block_changed(pos.x, pos.y, pos.z);
@@ -251,8 +240,11 @@ impl Sky for Grid {
     }
 }
 impl TickStorage for Grid {
-    fn ticks(&self, at: ChunkPos) -> Option<&Option<Box<ChunkTicks>>> {
-        Some(&self.columns.0.get(&at)?.ticks)
+    fn tick_chunk_loaded(&self, at: ChunkPos) -> bool {
+        self.columns.0.contains_key(&at)
+    }
+    fn ticks(&self, at: ChunkPos) -> Option<&ChunkTicks> {
+        self.columns.0.get(&at)?.ticks.as_deref()
     }
     fn edit_ticks(&mut self, at: ChunkPos) -> &mut Option<Box<ChunkTicks>> {
         &mut self.columns.0.get_mut(&at).unwrap().ticks
@@ -309,9 +301,30 @@ impl Host for Grid {
     type Entities<'a> = ();
     type Rules = Rules;
     type Random = ();
-    type BlockRandom = ();
-    type Dispense = ();
-    fn block_random(&mut self) -> &mut () {
+    type BlockRandom = u64;
+    fn tip_age() -> u8 {
+        thread_local! {static SEED:std::cell::Cell<u64>=const {std::cell::Cell::new(42)};}
+        SEED.with(|cell| {
+            let mut seed = cell.get();
+            let age = Self::block_roll(&mut seed, 25);
+            cell.set(seed);
+            age as u8
+        })
+    }
+    fn block_roll(rng: &mut u64, n: i32) -> i32 {
+        *rng = rng.wrapping_mul(0x5deece66d).wrapping_add(11) & ((1 << 48) - 1);
+        ((*rng >> 17) % n as u64) as i32
+    }
+    fn block_pitch_draw(rng: &mut u64) -> f32 {
+        Self::block_roll(rng, 1 << 24) as f32 / (1 << 24) as f32
+    }
+    fn sound_pitch_draw(&mut self) -> f32 {
+        Self::block_pitch_draw(&mut self.random)
+    }
+    fn coral_delay(&mut self) -> u32 {
+        Self::block_roll(&mut self.random, 40) as u32
+    }
+    fn block_random(&mut self) -> &mut u64 {
         &mut self.random
     }
     fn torch_toggles(&mut self) -> &mut Vec<(Pos, i64)> {
@@ -335,12 +348,8 @@ impl Host for Grid {
             )
         }
     }
-    fn waterlog(level: &mut BlockWorld<'_, Self>, pos: Pos, wet: BlockState) {
-        level.set_block(
-            pos,
-            wet.with(glowberry_data::property::LIT, false)
-                .unwrap_or(wet),
-            flags::DEFAULT,
-        );
-    }
+}
+
+impl Policy for Grid {
+    type Dispense = ();
 }

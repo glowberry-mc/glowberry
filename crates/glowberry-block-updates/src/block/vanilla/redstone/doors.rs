@@ -4,8 +4,8 @@ use super::{
     super::{set, unless, waterlog},
 };
 use crate::block::{
-    Actor, Behaviour, BlockWorld, DirectionExt, Host, Placing, Registry, Support, flags,
-    horizontal_facing, relative, shape::is_full_block,
+    Actor, Behaviour, BlockWorld, DirectionExt, Host, Placing, Support, flags, horizontal_facing,
+    relative, shape::is_full_block,
 };
 use glowberry_data::{
     BlockState, block,

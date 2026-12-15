@@ -2,16 +2,13 @@
 
 use glowberry_data::{
     BlockState, block,
-    property::{
-        CHEST_TYPE, COPPER_GOLEM_POSE, ChestHalf, CopperGolemPose, DOUBLE_BLOCK_HALF, FACING,
-        TallHalf,
-    },
+    property::{CHEST_TYPE, ChestHalf, DOUBLE_BLOCK_HALF, FACING, TallHalf},
     tags,
 };
 use glowberry_protocol::packets::block::BlockPos;
 use glowberry_terrain::random::Rng as _;
 
-use super::{Behaviour, BlockWorld, HORIZONTAL_AWAY, flags, set};
+use super::{Behaviour, BlockWorld, flags};
 use crate::{block::Effect, rng::Rng};
 
 pub(in crate::block) fn tick(
@@ -109,25 +106,8 @@ pub(crate) fn strike(level: &mut BlockWorld<'_>, pos: BlockPos) {
     }
 }
 
-pub(super) static STATUE: Behaviour = Behaviour {
-    interact: |level, pos, state, actor| {
-        if !actor.main_hand.is_empty() || !actor.may_build {
-            return false;
-        }
-        let pose = match state.get(COPPER_GOLEM_POSE).unwrap() {
-            CopperGolemPose::Standing => CopperGolemPose::Sitting,
-            CopperGolemPose::Sitting => CopperGolemPose::Running,
-            CopperGolemPose::Running => CopperGolemPose::Star,
-            CopperGolemPose::Star => CopperGolemPose::Standing,
-        };
-        level.set_block(pos, set(state, COPPER_GOLEM_POSE, pose), flags::DEFAULT);
-        true
-    },
-    comparator_output: |_, _, state| state.get(COPPER_GOLEM_POSE).unwrap() as u8 + 1,
-    ..HORIZONTAL_AWAY
-};
-
 pub(super) static PUMPKIN: Behaviour = Behaviour {
+    family: glowberry_block_updates::block::vanilla::Family::Pumpkin,
     on_write: |level, pos, state, old| {
         if state.block() != old.block() {
             let base = BlockPos::new(pos.x, pos.y - 1, pos.z);
@@ -143,7 +123,7 @@ pub(super) static PUMPKIN: Behaviour = Behaviour {
             }
         }
     },
-    ..HORIZONTAL_AWAY
+    ..Behaviour::HORIZONTAL_AWAY
 };
 
 pub(crate) fn constructed_chest(state: BlockState, pumpkin: BlockState) -> Option<BlockState> {

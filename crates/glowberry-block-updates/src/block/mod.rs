@@ -1,4 +1,5 @@
 pub mod behaviour;
+pub mod bubble;
 mod host;
 pub mod interact;
 pub mod level;
@@ -46,6 +47,7 @@ pub trait DirectionExt: Copy {
 }
 
 impl DirectionExt for Direction {
+    #[inline]
     fn step(self) -> [i32; 3] {
         match self {
             Direction::Down => [0, -1, 0],
@@ -101,6 +103,7 @@ impl DirectionExt for Direction {
     }
 }
 
+#[inline]
 pub fn relative(pos: BlockPos, direction: Direction) -> BlockPos {
     let [dx, dy, dz] = direction.step();
     BlockPos::new(pos.x + dx, pos.y + dy, pos.z + dz)
@@ -166,3 +169,5 @@ pub fn night_active(time: i64) -> bool {
 }
 
 pub mod fluid;
+mod table;
+pub use table::Table;

@@ -7,7 +7,8 @@ use glowberry_protocol::packets::block::BlockPos;
 use super::{Behaviour, BlockWorld, flags};
 use crate::rng::Rng;
 
-pub(super) static FLOWER: Behaviour = Behaviour {
+pub(in crate::block::vanilla) static FLOWER: Behaviour = Behaviour {
+    family: glowberry_block_updates::block::vanilla::Family::Eyeblossom,
     random_tick: tick,
     scheduled_tick: |level, pos, state| {
         if let Some(time) = clock(level) {
@@ -18,7 +19,8 @@ pub(super) static FLOWER: Behaviour = Behaviour {
     ..super::super::VEGETATION
 };
 
-pub(super) static POTTED: Behaviour = Behaviour {
+pub(in crate::block::vanilla) static POTTED: Behaviour = Behaviour {
+    family: glowberry_block_updates::block::vanilla::Family::PottedBlossom,
     random_tick: tick,
     ..super::super::interactions::POT
 };

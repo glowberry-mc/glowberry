@@ -2,19 +2,19 @@
 //! a pulse. Repeated turns during it share the already scheduled tick.
 
 use glowberry_data::{
-    BlockState,
-    property::{Direction, HAS_BOOK, POWERED},
+    property::{HAS_BOOK, POWERED},
     tags,
 };
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 
-use super::{Behaviour, BlockWorld, HORIZONTAL_AWAY, flags, relative, set};
+use super::{Behaviour, BlockWorld, set};
 use crate::{
     block::Effect,
     block_entity::{BlockEntityData, Lectern},
 };
 
 pub(super) static LECTERN: Behaviour = Behaviour {
+    family: glowberry_block_updates::block::vanilla::Family::Lectern,
     interact_item: |level, hit, state, actor, hand, stack| {
         let pos = hit.pos;
         if state.get(HAS_BOOK) == Some(true) {
@@ -41,32 +41,9 @@ pub(super) static LECTERN: Behaviour = Behaviour {
             .and_then(|be| be.lectern())
             .map_or(0, Lectern::output)
     },
-    power: |_, _, state, _| super::redstone::switch_power(state),
-    strong_power: |_, _, state, towards| {
-        if towards == Direction::Down {
-            super::redstone::switch_power(state)
-        } else {
-            0
-        }
-    },
-    scheduled_tick: |level, pos, state| {
-        if state.get(POWERED) == Some(true) {
-            write(level, pos, set(state, POWERED, false));
-        }
-    },
-    after_replacement: |level, pos, state, moved| {
-        if !moved && state.get(POWERED) == Some(true) {
-            level.notify_neighbours(relative(pos, Direction::Down), state.block());
-        }
-    },
-    ..HORIZONTAL_AWAY
+    ..Behaviour::LECTERN
 };
-
-fn write(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
-    level.set_block(pos, state, flags::DEFAULT);
-    level.notify_neighbours(relative(pos, Direction::Down), state.block());
-}
-
+use glowberry_block_updates::block::vanilla::lectern::write;
 pub(crate) fn insert(level: &mut BlockWorld<'_>, pos: BlockPos, stack: ItemStack) -> bool {
     let state = level.block(pos);
     if state.get(HAS_BOOK) != Some(false) || stack.is_empty() {

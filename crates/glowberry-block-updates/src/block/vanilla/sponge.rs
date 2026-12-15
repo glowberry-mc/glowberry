@@ -1,36 +1,40 @@
 //! Drain connected water in face order. Each removal immediately updates
 //! neighbours, including the sponge itself while it is still dry.
 
+use crate::block::Host;
 use std::collections::VecDeque;
 
 use glowberry_data::{BlockState, block, property::WATERLOGGED};
 use glowberry_protocol::packets::block::{BlockPos, DIRECTIONS_3D};
-use glowberry_terrain::random::Rng as _;
 
 use super::{Behaviour, BlockWorld, flags, relative};
 use crate::block::Effect;
 
-pub(super) static DRY: Behaviour = Behaviour {
-    on_write: |level, pos, state, _| absorb(level, pos, state),
-    neighbour_changed: absorb,
-    ..Behaviour::DEFAULT
-};
+impl<W: Host> Behaviour<W> {
+    pub const SPONGE: Self = Behaviour {
+        on_write: |level, pos, state, _| absorb(level, pos, state),
+        neighbour_changed: absorb,
+        ..Behaviour::DEFAULT
+    };
+}
 
-pub(super) static WET: Behaviour = Behaviour {
-    on_write: |level, pos, _, _| {
-        if level.blocks().water_evaporates() {
-            level.set_block(pos, block::SPONGE, flags::DEFAULT);
-            level.level_event(None, 2009, pos, 0);
-            let pitch = level
-                .block_random()
-                .map_or(0.7, |rng| 0.7 * (1.0 + 0.2 * rng.next_float()));
-            level.play_sound(None, pos, "minecraft:block.wet_sponge.dries", 1.0, pitch);
-        }
-    },
-    ..Behaviour::DEFAULT
-};
+impl<W: Host> Behaviour<W> {
+    pub const WET_SPONGE: Self = Behaviour {
+        on_write: |level, pos, _, _| {
+            if level.blocks().water_evaporates() {
+                level.set_block(pos, block::SPONGE, flags::DEFAULT);
+                level.level_event(None, 2009, pos, 0);
+                let pitch = level
+                    .block_random()
+                    .map_or(0.7, |rng| 0.7 * (1.0 + 0.2 * W::block_pitch_draw(rng)));
+                level.play_sound(None, pos, "minecraft:block.wet_sponge.dries", 1.0, pitch);
+            }
+        },
+        ..Behaviour::DEFAULT
+    };
+}
 
-fn absorb(level: &mut BlockWorld<'_>, pos: BlockPos, _: BlockState) {
+fn absorb<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, _: BlockState) {
     let mut queue = VecDeque::from([(pos, 0)]);
     let mut drained = 0;
     'search: while let Some((at, distance)) = queue.pop_front() {

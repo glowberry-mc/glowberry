@@ -84,15 +84,7 @@ pub(super) fn cake(
     true
 }
 
-pub(super) fn snuff(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
-    if state.get(LIT) != Some(true) {
-        return false;
-    }
-    level.set_block(pos, set(state, LIT, false), flags::DEFAULT);
-    level.play_sound(None, pos, "minecraft:block.candle.extinguish", 1.0, 1.0);
-    true
-}
-
+pub use glowberry_block_updates::block::fluid::{snuff, waterlog};
 pub(crate) fn lightable(state: BlockState) -> bool {
     state.get(LIT) == Some(false)
         && state.get(WATERLOGGED) != Some(true)
@@ -109,24 +101,6 @@ pub(crate) fn douse(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState
     } else {
         snuff(level, pos, state);
     }
-}
-
-/// Waterlogging and extinguishing are a single state change. Like a bucket
-/// pour, an incoming source starts a water tick in the container itself.
-pub(crate) fn waterlog(level: &mut BlockWorld<'_>, pos: BlockPos, wet: BlockState) {
-    if wet.get(LIT) == Some(true) && has(tags::block::CAMPFIRES, wet) {
-        level.play_sound(
-            None,
-            pos,
-            "minecraft:entity.generic.extinguish_fire",
-            1.0,
-            1.0,
-        );
-        level.set_block(pos, set(wet, LIT, false), flags::DEFAULT);
-    } else if !has(tags::block::CANDLES, wet) || !snuff(level, pos, wet) {
-        level.set_block(pos, wet, flags::DEFAULT);
-    }
-    level.schedule_fluid(pos, glowberry_data::FluidId::WATER, 5);
 }
 
 pub(super) fn cook(
@@ -178,6 +152,7 @@ fn plant_name(name: &str) -> &str {
 }
 
 pub(super) static POT: Behaviour = Behaviour {
+    family: glowberry_block_updates::block::vanilla::Family::Pot,
     interact_item: |level, hit, state, actor, hand, item| {
         let held = item.item().name().trim_start_matches("minecraft:");
         let plant = tags::block::FLOWER_POTS
@@ -220,6 +195,7 @@ pub(crate) fn light_ore(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockS
 }
 
 pub(crate) static ORE: Behaviour = Behaviour {
+    family: glowberry_block_updates::block::vanilla::Family::Ore,
     attack: light_ore,
     interact_item: |level, hit, state, actor, _, item| {
         light_ore(level, hit.pos, state);

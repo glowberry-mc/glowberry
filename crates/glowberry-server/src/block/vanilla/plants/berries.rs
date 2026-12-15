@@ -11,6 +11,7 @@ use super::{Behaviour, fertilise_one, flags, grow_one, meal_used, relative, set}
 use crate::block::{InsideAction, InsideEffect};
 
 pub(in crate::block) static BUSH: Behaviour = Behaviour {
+    family: glowberry_block_updates::block::vanilla::Family::Bush,
     random_tick: |level, pos, state, rng| {
         if rng.below(5) == 0 && level.brightness(relative(pos, Direction::Up)) >= 9 {
             grow_one(level, pos, state);
@@ -48,7 +49,8 @@ pub(in crate::block) static BUSH: Behaviour = Behaviour {
     ..super::super::VEGETATION
 };
 
-pub(super) static VINE: Behaviour = Behaviour {
+pub(in crate::block::vanilla) static VINE: Behaviour = Behaviour {
+    family: glowberry_block_updates::block::vanilla::Family::CaveVines,
     random_tick: |level, pos, state, rng| {
         let below = relative(pos, Direction::Down);
         let age = state.get(AGE).unwrap();
@@ -64,7 +66,8 @@ pub(super) static VINE: Behaviour = Behaviour {
     ..VINE_BODY
 };
 
-pub(super) static VINE_BODY: Behaviour = Behaviour {
+pub(in crate::block::vanilla) static VINE_BODY: Behaviour = Behaviour {
+    family: glowberry_block_updates::block::vanilla::Family::CaveVinesBody,
     interact: |level, pos, state, actor| {
         if state.get(BERRIES) != Some(true) {
             return false;
@@ -93,5 +96,5 @@ pub(super) static VINE_BODY: Behaviour = Behaviour {
         level.set_block(pos, set(state, BERRIES, true), flags::SEND);
         Some(meal_used(level, pos))
     },
-    ..super::columns::GROWING_COLUMN
+    ..Behaviour::GROWING_COLUMN
 };

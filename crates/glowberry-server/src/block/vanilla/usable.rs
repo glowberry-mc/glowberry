@@ -36,6 +36,7 @@ pub(super) fn charge(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockStat
 }
 
 pub(super) static ANCHOR: Behaviour = Behaviour {
+    family: glowberry_block_updates::block::vanilla::Family::Anchor,
     interact_item: |level, hit, state, actor, hand, item| {
         let pos = hit.pos;
         let charges = state.get(CHARGES).unwrap();

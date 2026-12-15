@@ -1,10 +1,5 @@
-//! Vanilla's block families, and the registration that hands them out.
-//!
-//! Vanilla decides behaviour by Java class. Glowberry has no classes to look at,
-//! so [`family`] recognises each family by name and properties, and a test
-//! checks the result against the vanilla block probe.
+//! Server callbacks for the shared vanilla block families.
 
-use glowberry_block_updates::block::vanilla::{forced_solid, item_placement, support};
 mod amethyst;
 mod attached;
 mod attachments;
@@ -12,9 +7,9 @@ mod cauldron;
 pub(crate) mod hive;
 pub use cauldron::{CAULDRON, CauldronExchange};
 pub(crate) mod composter;
-mod connecting;
+
 pub(crate) mod copper;
-mod coral;
+
 mod dripstone;
 mod end_portal;
 mod fire;
@@ -31,13 +26,13 @@ pub mod portal;
 pub(crate) use glowberry_block_updates::block::vanilla::rails;
 pub(in crate::block) mod redstone;
 mod simple;
-mod sponge;
+
 mod tall;
 mod usable;
 
 use glowberry_data::{
-    BlockId, BlockState, ItemId, StaticRegistry, TagKey, block,
-    property::{AXIS, DOUBLE_BLOCK_HALF, Direction, FACE, FACING, OPEN, PART, WATERLOGGED},
+    BlockId, BlockState, ItemId, StaticRegistry,
+    property::{DOUBLE_BLOCK_HALF, Direction, FACING, OPEN},
     tags,
 };
 
@@ -50,93 +45,22 @@ use super::{
     Actor, Behaviour, BlockWorld, ItemPlacement, Placing, Rules, UseResult, level::flags, relative,
 };
 
-pub use super::bubble::{BUBBLE_COLUMN, COLUMN_WATER};
-pub use attached::*;
-#[cfg(test)]
-pub(super) use attachments::PORTAL;
-pub use connecting::*;
-#[cfg(test)]
-pub(super) use plants::{BUSH, FLOWER_BED, SAPLING};
-pub use portal::NETHER_PORTAL;
-pub static RAIL: Behaviour = Behaviour::RAIL;
-pub use simple::*;
-pub use tall::*;
-
-/// Vanilla data the families read, looked up once.
-pub struct Vanilla {
-    /// Blocks fences, panes and walls ignore even when sturdy.
-    pub connection_exceptions: [BlockId; 5],
-    pub fire: [BlockId; 2],
-    pub game_master: [BlockId; 7],
-}
-
-pub fn has(tag: TagKey, state: BlockState) -> bool {
-    tag.contains(state.block().0)
-}
-
+pub use glowberry_block_updates::block::vanilla::{Family, has, snow_rests_on};
+use simple::VEGETATION;
 fn id(name: &str) -> BlockId {
-    BlockId::from_name(name).unwrap_or_else(|| panic!("vanilla has {name}"))
+    BlockId::from_name(name).unwrap()
 }
-
-impl Vanilla {
-    fn load() -> Self {
-        Self {
-            connection_exceptions: [
-                "barrier",
-                "carved_pumpkin",
-                "jack_o_lantern",
-                "melon",
-                "pumpkin",
-            ]
-            .map(id),
-            fire: ["fire", "soul_fire"].map(id),
-            game_master: [
-                "command_block",
-                "repeating_command_block",
-                "chain_command_block",
-                "structure_block",
-                "jigsaw",
-                "test_block",
-                "test_instance_block",
-            ]
-            .map(id),
-        }
-    }
-}
-
 impl Rules {
     /// Every vanilla block and block item, registered the way a mod would
     /// register its own.
     pub fn vanilla() -> Self {
         let blocks = StaticRegistry::get("minecraft:block").expect("block registry");
-        let items = StaticRegistry::get("minecraft:item").expect("item registry");
-        let mut rules = Rules::new(Vanilla::load(), blocks.entries.len(), items.entries.len());
+        let mut rules = Rules::new();
         for (index, name) in blocks.entries.iter().enumerate() {
             let block = BlockId(index as u16);
             let name = name.strip_prefix("minecraft:").unwrap();
-            if let Some(behaviour) = family(name, block) {
-                rules.register(block, behaviour);
-            }
-            if let Some(support) = support(name) {
-                rules.set_support(block, support);
-            }
-            if let Some(solid) = forced_solid(name) {
-                rules.set_solid(block, solid);
-            }
             usable::register(&mut rules, block, name);
             crate::block_entity::transfer::register_vanilla(&mut rules, block);
-        }
-        for (tag, drag) in [
-            (tags::block::ENABLES_BUBBLE_COLUMN_DRAG_DOWN, true),
-            (tags::block::ENABLES_BUBBLE_COLUMN_PUSH_UP, false),
-        ] {
-            for &block in tag.ids() {
-                rules.set_bubble_base(BlockId(block), drag);
-            }
-        }
-        for index in 0..items.entries.len() {
-            let item = ItemId(index as u16);
-            rules.register_item(item, item_placement(item, blocks.entries.len()));
         }
         rules.register_dispenser(
             ItemId::from_name("minecraft:powder_snow_bucket").unwrap(),
@@ -163,263 +87,83 @@ pub(super) fn use_tool(
         .or_else(|| portal::ignite(level, actor, item, hit))
 }
 
-/// The vanilla family a block belongs to, from its name and properties.
-pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
-    if let Some(behaviour) = redstone::family(name)
-        .or_else(|| plants::family(name))
-        .or_else(|| attachments::family(name))
-    {
-        return Some(behaviour);
+/// Add game-specific item, inventory and growth hooks to the shared families.
+pub(super) fn extend(family: Family) -> &'static Behaviour {
+    match family {
+        Family::Anchor => &usable::ANCHOR,
+        Family::Azalea => &simple::AZALEA,
+        Family::Bamboo => &plants::columns::BAMBOO,
+        Family::BambooSapling => &plants::columns::BAMBOO_SAPLING,
+        Family::BigDripleaf => &plants::BIG_DRIPLEAF,
+        Family::BigDripleafStem => &plants::BIG_DRIPLEAF_STEM,
+        Family::Budding => &amethyst::BUDDING,
+        Family::Bush => &plants::berries::BUSH,
+        Family::Cactus => &plants::columns::CACTUS,
+        Family::Cake => &attachments::CAKE,
+        Family::Campfire => &simple::CAMPFIRE,
+        Family::Candle => &simple::CANDLE,
+        Family::Cauldron => &CAULDRON,
+        Family::CaveVines => &plants::berries::VINE,
+        Family::CaveVinesBody => &plants::berries::VINE_BODY,
+        Family::CeilingHangingSign => &attached::CEILING_HANGING_SIGN,
+        Family::ChorusFlower => &plants::chorus::FLOWER,
+        Family::Cocoa => &plants::COCOA,
+        Family::Composter => &composter::COMPOSTER,
+        Family::Crop => &plants::CROP,
+        Family::DoublePlant => &tall::DOUBLE_PLANT,
+        Family::DryGrass => &plants::DRY_GRASS,
+        Family::Eyeblossom => &plants::blossom::FLOWER,
+        Family::Farmland => &attachments::FARMLAND,
+        Family::FlowerBed => &plants::FLOWER_BED,
+        Family::Fire => &fire::FIRE,
+        Family::Frame => &end_portal::FRAME,
+        Family::FrostedIce => &ice::FROSTED_ICE,
+        Family::Fungus => &plants::FUNGUS,
+        Family::GlowLichen => &plants::faces::GLOW_LICHEN,
+        Family::Ground => &plants::surface::GROUND,
+        Family::HangingMoss => &plants::faces::HANGING_MOSS,
+        Family::Heart => &HEART,
+        Family::Hive => &hive::HIVE,
+        Family::Hopper => &simple::HOPPER,
+        Family::Ice => &ice::ICE,
+        Family::Icicle => &attachments::ICICLE,
+        Family::Kelp => &plants::columns::KELP,
+        Family::KelpBody => &plants::columns::KELP_BODY,
+        Family::Lava => &fire::LAVA,
+        Family::Leaves => &attachments::LEAVES,
+        Family::Lectern => &lectern::LECTERN,
+        Family::MangroveLeaves => &attachments::MANGROVE_LEAVES,
+        Family::MangrovePropagule => &plants::MANGROVE_PROPAGULE,
+        Family::Mushroom => &plants::MUSHROOM,
+        Family::NetherStem => &plants::columns::NETHER_STEM,
+        Family::NetherTip => &plants::columns::NETHER_TIP,
+        Family::NetherWart => &plants::NETHER_WART,
+        Family::Nylium => &plants::surface::NYLIUM,
+        Family::Ore => &interactions::ORE,
+        Family::PaleMossCarpet => &plants::PALE_MOSS_CARPET,
+        Family::PitcherCrop => &plants::PITCHER_CROP,
+        Family::PointedDripstone => &attachments::POINTED_DRIPSTONE,
+        Family::Pot => &interactions::POT,
+        Family::PottedBlossom => &plants::blossom::POTTED,
+        Family::Pumpkin => &copper::PUMPKIN,
+        Family::Sapling => &plants::trees::SAPLING,
+        Family::Seagrass => &plants::SEAGRASS,
+        Family::SeaPickle => &plants::SEA_PICKLE,
+        Family::ShelfMushroom => &attachments::SHELF_MUSHROOM,
+        Family::SmallDripleaf => &plants::SMALL_DRIPLEAF,
+        Family::SnowLayer => &simple::SNOW_LAYER,
+        Family::StandingSign => &attached::STANDING_SIGN,
+        Family::Stem => &plants::STEM,
+        Family::SugarCane => &plants::columns::SUGAR_CANE,
+        Family::Turf => &plants::surface::TURF,
+        Family::Vegetation => &simple::VEGETATION,
+        Family::Vine => &plants::faces::VINE,
+        Family::WallHangingSign => &attached::WALL_HANGING_SIGN,
+        Family::WallSign => &attached::WALL_SIGN,
+        _ => family.behaviour(),
     }
-    let state = block.default_state();
-    let ends = |suffix: &str| name.ends_with(suffix);
-    Some(match name {
-        _ if ends("copper_golem_statue") => &copper::STATUE,
-        "creaking_heart" => &HEART,
-        "beehive" | "bee_nest" => &hive::HIVE,
-        "end_portal_frame" => &end_portal::FRAME,
-        "jack_o_lantern" | "carved_pumpkin" => &copper::PUMPKIN,
-        "sea_lantern" | "moving_piston" => {
-            return None;
-        }
-        "nether_portal" => &NETHER_PORTAL,
-        "flower_pot" => &interactions::POT,
-        _ if name.starts_with("potted_") => &interactions::POT,
-        "redstone_ore" | "deepslate_redstone_ore" => &interactions::ORE,
-        "fire" => &fire::FIRE,
-        "lava" => &fire::LAVA,
-        "soul_fire" => &fire::SOUL_FIRE,
-        "torch" | "soul_torch" | "copper_torch" | "redstone_torch" => &TORCH,
-        "cauldron" | "water_cauldron" | "lava_cauldron" | "powder_snow_cauldron" => {
-            &super::CAULDRON
-        }
-        "bubble_column" => &BUBBLE_COLUMN,
-        "water" => &COLUMN_WATER,
-        "ladder" => &LADDER,
-        "snow" => &SNOW_LAYER,
-        "ice" => &ice::ICE,
-        "frosted_ice" => &ice::FROSTED_ICE,
-        "sponge" => &sponge::DRY,
-        "wet_sponge" => &sponge::WET,
-        "brittle_ice" => &ice::BRITTLE_ICE,
-        "ice_crystal" => &ice::ICE_CRYSTAL,
-        "anvil" | "chipped_anvil" | "damaged_anvil" => &ANVIL,
-        "sand" | "red_sand" | "gravel" | "suspicious_sand" | "suspicious_gravel" => {
-            &gravity::GRAVITY
-        }
-        "dragon_egg" => &gravity::DRAGON_EGG,
-        _ if ends("_concrete_powder") => &gravity::CONCRETE_POWDER,
-        "campfire" | "soul_campfire" => &CAMPFIRE,
-        "hopper" => &HOPPER,
-        "composter" => &composter::COMPOSTER,
-        "repeater" | "comparator" => &DIODE,
-        "rail" | "powered_rail" | "detector_rail" | "activator_rail" => &RAIL,
-        "chest" | "trapped_chest" => &CHEST,
-        "ender_chest" => &ENDER_CHEST,
-        _ if ends("copper_chest") => &CHEST,
-        "bell" => &BELL,
-        "azalea" | "flowering_azalea" => &AZALEA,
-        "wither_rose" => &WITHER_ROSE,
-        "candle" => &CANDLE,
-        _ if ends("_candle") => &CANDLE,
-        "budding_amethyst" => &amethyst::BUDDING,
-        "amethyst_cluster" => &AMETHYST,
-        _ if ends("_amethyst_bud") => &AMETHYST,
-        "podzol" => &SNOWY,
-
-        "lectern" => &lectern::LECTERN,
-        "respawn_anchor" => &usable::ANCHOR,
-        "grindstone" => &GRINDSTONE,
-        "iron_bars" => &PANE,
-        "dispenser" | "dropper" | "piston" | "sticky_piston" | "barrel" => &LOOKING_AWAY,
-        "observer" => &LOOKING,
-        "end_rod" => &CLICKED_FACE,
-        _ if ends("_wall_torch") || name == "wall_torch" => &WALL_TORCH,
-        _ if ends("_coral_block") && !name.starts_with("dead_") => &coral::BLOCK,
-        _ if ends("_coral_wall_fan") => &CORAL_WALL_FAN,
-        _ if ends("_coral_fan") || ends("_coral") && state.get(WATERLOGGED).is_some() => &CORAL,
-        _ if ends("_stairs") => &STAIRS,
-        _ if ends("_slab") => &SLAB,
-        _ if ends("_fence_gate") => &FENCE_GATE,
-        _ if ends("_fence") => &FENCE,
-        _ if ends("_pane") || ends("_bars") => &PANE,
-        _ if ends("_wall_hanging_sign") => &WALL_HANGING_SIGN,
-        _ if ends("_hanging_sign") => &CEILING_HANGING_SIGN,
-        _ if ends("_wall_sign") => &WALL_SIGN,
-        _ if ends("_wall_banner") => &WALL_BANNER,
-        _ if ends("_wall_skull") || ends("_wall_head") => &WALL_SKULL,
-        _ if ends("_wall") => &WALL,
-        _ if ends("_trapdoor") => &TRAPDOOR,
-        _ if ends("_door") => &DOOR,
-        _ if ends("_sign") => &STANDING_SIGN,
-        _ if ends("_banner") => &BANNER,
-        _ if ends("_skull") || ends("_head") => &SKULL,
-
-        _ if ends("_carpet") => &CARPET,
-        _ if ends("lantern") => &LANTERN,
-        _ if ends("_shulker_box") || name == "shulker_box" => &SHULKER_BOX,
-        _ if ends("_bed") && state.get(PART).is_some() => &BED,
-        _ if state.get(DOUBLE_BLOCK_HALF).is_some()
-            && matches!(
-                name,
-                "tall_grass"
-                    | "large_fern"
-                    | "pitcher_plant"
-                    | "sunflower"
-                    | "lilac"
-                    | "rose_bush"
-                    | "peony"
-            ) =>
-        {
-            &DOUBLE_PLANT
-        }
-        _ if ends("_sapling") => &plants::SAPLING,
-        _ if is_small_plant(name) => &VEGETATION,
-        // Logs, pillars and chains: only an axis, and perhaps water.
-        _ if state.get(AXIS).is_some() && only_properties(block, &["axis", "waterlogged"]) => {
-            &PILLAR
-        }
-        // Families not modelled yet fall back on what most of vanilla's
-        // directional blocks do: face away from the player.
-        _ if state.get(FACE).is_some() => return None,
-        _ if state.with(FACING, Direction::Up).is_some() => &LOOKING_AWAY,
-        _ if state.get(FACING).is_some() => &HORIZONTAL_AWAY,
-        _ if state.get(WATERLOGGED).is_some() => &WATERLOGGABLE,
-        _ => return None,
-    })
 }
-
-fn is_small_plant(name: &str) -> bool {
-    matches!(
-        name,
-        "dandelion"
-            | "golden_dandelion"
-            | "torchflower"
-            | "poppy"
-            | "blue_orchid"
-            | "allium"
-            | "azure_bluet"
-            | "red_tulip"
-            | "orange_tulip"
-            | "white_tulip"
-            | "pink_tulip"
-            | "oxeye_daisy"
-            | "cornflower"
-            | "lily_of_the_valley"
-            | "short_grass"
-            | "fern"
-            | "bush"
-            | "firefly_bush"
-            | "red_shrub"
-    )
-}
-
-fn only_properties(block: BlockId, allowed: &[&str]) -> bool {
-    let state = block.default_state();
-    // Every property a block has can be read back as a string.
-    PROPERTY_NAMES
-        .iter()
-        .filter(|name| state.get_str(name).is_some())
-        .all(|name| allowed.contains(name))
-}
-
-/// Every property name vanilla blocks use, for `only_properties`.
-const PROPERTY_NAMES: &[&str] = &[
-    "age",
-    "attached",
-    "attachment",
-    "axis",
-    "berries",
-    "bites",
-    "bloom",
-    "bottom",
-    "candles",
-    "can_summon",
-    "charges",
-    "conditional",
-    "cracked",
-    "crafting",
-    "creaking_heart_state",
-    "delay",
-    "disarmed",
-    "distance",
-    "down",
-    "drag",
-    "dusted",
-    "east",
-    "eggs",
-    "enabled",
-    "extended",
-    "eye",
-    "face",
-    "facing",
-    "flower_amount",
-    "half",
-    "hanging",
-    "has_book",
-    "has_bottle_0",
-    "has_bottle_1",
-    "has_bottle_2",
-    "has_record",
-    "hatch",
-    "hinge",
-    "honey_level",
-    "hydration",
-    "in_wall",
-    "instrument",
-    "inverted",
-    "layers",
-    "leaves",
-    "level",
-    "lit",
-    "locked",
-    "mode",
-    "moisture",
-    "natural",
-    "north",
-    "note",
-    "occupied",
-    "ominous",
-    "open",
-    "orientation",
-    "part",
-    "persistent",
-    "pickles",
-    "potent_sulfur_state",
-    "power",
-    "powered",
-    "rotation",
-    "sculk_sensor_phase",
-    "segment_amount",
-    "shape",
-    "short",
-    "shrieking",
-    "side_chain",
-    "signal_fire",
-    "slot_0_occupied",
-    "slot_1_occupied",
-    "slot_2_occupied",
-    "slot_3_occupied",
-    "slot_4_occupied",
-    "slot_5_occupied",
-    "snowy",
-    "south",
-    "stage",
-    "thickness",
-    "tilt",
-    "tip",
-    "trial_spawner_state",
-    "triggered",
-    "type",
-    "unstable",
-    "up",
-    "vault_state",
-    "vertical_direction",
-    "waterlogged",
-    "west",
-];
-
-use glowberry_block_updates::block::vanilla::{set, unless, waterlog};
+use glowberry_block_updates::block::vanilla::set;
 pub(super) use redstone::doors::opens_by_hand;
 /// A mob swings a door open or shut, as villagers do on their way through.
 /// Only doors tagged for mobs answer. Returns whether it swung.
@@ -441,11 +185,11 @@ pub(crate) fn wind_burst(level: &mut BlockWorld<'_>, pos: BlockPos) {
     use glowberry_data::property::{LIT, POWERED, TallHalf};
     let state = level.block(pos);
     let rules = level.rules;
-    if rules.is(state, rules.behaviour(block::STONE_BUTTON)) {
+    if rules.behaviour(state).family == Family::Button {
         usable::press_button(level, pos, state, None);
-    } else if rules.is(state, rules.behaviour(block::LEVER)) {
+    } else if rules.behaviour(state).family == Family::Lever {
         usable::pull_lever(level, pos, state);
-    } else if rules.is(state, &BELL) {
+    } else if rules.behaviour(state).family == Family::Bell {
         let facing = state.get(FACING).unwrap_or(Direction::North);
         let direction = match facing {
             Direction::South => 3,
@@ -459,16 +203,17 @@ pub(crate) fn wind_burst(level: &mut BlockWorld<'_>, pos: BlockPos) {
         if !opens_by_hand(state) || state.get(POWERED) == Some(true) {
             return;
         }
-        let kind =
-            if rules.is(state, &DOOR) && state.get(DOUBLE_BLOCK_HALF) == Some(TallHalf::Lower) {
-                "door"
-            } else if rules.is(state, &TRAPDOOR) {
-                "trapdoor"
-            } else if rules.is(state, &FENCE_GATE) {
-                "fence_gate"
-            } else {
-                return;
-            };
+        let kind = if rules.behaviour(state).family == Family::Door
+            && state.get(DOUBLE_BLOCK_HALF) == Some(TallHalf::Lower)
+        {
+            "door"
+        } else if rules.behaviour(state).family == Family::Trapdoor {
+            "trapdoor"
+        } else if rules.behaviour(state).family == Family::FenceGate {
+            "fence_gate"
+        } else {
+            return;
+        };
         level.set_block(pos, set(state, OPEN, !open), flags::SEND);
         level.play_sound(
             None,
@@ -485,11 +230,12 @@ pub(crate) fn wind_burst(level: &mut BlockWorld<'_>, pos: BlockPos) {
 }
 
 static HEART: Behaviour = Behaviour {
+    family: glowberry_block_updates::block::vanilla::Family::Heart,
     comparator_output: |level, pos, _| {
         level
             .world()
             .and_then(|world| world.hearts.iter().find(|heart| heart.pos == pos))
             .map_or(0, |heart| heart.signal)
     },
-    ..PILLAR
+    ..Behaviour::PILLAR
 };

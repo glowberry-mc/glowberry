@@ -13,7 +13,7 @@ use glowberry_protocol::packets::block::BlockPos;
 
 use super::super::set;
 use crate::block::{
-    Behaviour, BlockWorld, DirectionExt, Effect, NeighbourChange, flags,
+    Behaviour, BlockWorld, DirectionExt, Effect, flags,
     redstone::{POWER_ORDER, Wires, is_diode, priority, side_input},
     relative,
 };
@@ -298,10 +298,4 @@ pub fn refresh_output<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, sta
         }
         notify_front(level, pos, state);
     }
-}
-
-/// Unused by the diodes themselves: wire asks which way a diode lies.
-#[allow(dead_code)]
-pub(super) fn along(state: BlockState, change: &NeighbourChange) -> bool {
-    change.direction.axis() == facing(state).axis()
 }

@@ -13,7 +13,7 @@ use glowberry_protocol::{
 
 use super::{Behaviour, BlockWorld, flags, set};
 use crate::{
-    block::{Effect, HeldItemChange, relative},
+    block::{Effect, HeldItemChange},
     block_entity::transfer::ContainerRules,
 };
 
@@ -21,6 +21,7 @@ const FULL: u8 = 7;
 const READY: u8 = 8;
 
 pub(super) static COMPOSTER: Behaviour = Behaviour {
+    family: glowberry_block_updates::block::vanilla::Family::Composter,
     interact_item: |level, hit, state, actor, hand, item| {
         let pos = hit.pos;
         let n = state.get(LEVEL).unwrap();
@@ -43,21 +44,8 @@ pub(super) static COMPOSTER: Behaviour = Behaviour {
         }
         true
     },
-    interact: |level, pos, state, _| empty(level, pos, state),
-    on_write: |level, pos, state, old| {
-        if state.get(LEVEL) == Some(FULL) && old != state {
-            level.schedule_tick(pos, 20);
-        }
-    },
-    scheduled_tick: |level, pos, state| {
-        if state.get(LEVEL) == Some(FULL) {
-            level.set_block(pos, set(state, LEVEL, READY), flags::DEFAULT);
-            level.play_sound(None, pos, "minecraft:block.composter.ready", 1.0, 1.0);
-        }
-    },
-    ..Behaviour::DEFAULT
+    ..Behaviour::COMPOSTER
 };
-
 pub(super) static CONTAINER: ContainerRules = ContainerRules {
     push_one: Some(|level, pos, face, item| {
         let state = level.block(pos);
@@ -118,19 +106,7 @@ fn add(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, layers: u8)
     level.level_event(None, 1500, pos, i32::from(layers > 0));
 }
 
-pub(crate) fn empty(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
-    if state.get(LEVEL) != Some(READY) {
-        return false;
-    }
-    level.set_block(pos, set(state, LEVEL, 0), flags::DEFAULT);
-    level.play_sound(None, pos, "minecraft:block.composter.empty", 1.0, 1.0);
-    level.effects.push(Effect::DropItem {
-        pos: relative(pos, Direction::Up),
-        stack: meal(),
-    });
-    true
-}
-
+pub use glowberry_block_updates::block::vanilla::compost::empty;
 /// The farmer stops attempting seeds once the composter is full.
 pub(crate) fn compost(level: &mut BlockWorld<'_>, pos: BlockPos, item: &ItemStack) -> bool {
     let state = level.block(pos);

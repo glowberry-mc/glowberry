@@ -6,7 +6,7 @@ use glowberry_data::{
 };
 use glowberry_protocol::packets::block::BlockPos;
 
-use super::{Behaviour, BlockWorld, Host, Registry, holds, waterlog};
+use super::{Behaviour, BlockWorld, Host, holds, waterlog};
 use crate::block::{DirectionExt, HORIZONTAL, Support, flags, relative};
 
 pub fn is_rail(state: BlockState) -> bool {

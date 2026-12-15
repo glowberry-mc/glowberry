@@ -24,6 +24,7 @@ impl ChunkPos {
         }
     }
 
+    #[inline]
     pub fn of_block(pos: BlockPos) -> Self {
         Self {
             x: pos.x >> 4,
@@ -42,6 +43,7 @@ impl LocalPos {
         Self(index)
     }
 
+    #[inline]
     pub fn from_block(pos: BlockPos) -> Option<Self> {
         if !(MIN_Y..MIN_Y + HEIGHT).contains(&pos.y) {
             return None;
@@ -386,18 +388,33 @@ impl TickRun {
 
 /// Access to loaded chunks. Only take a mutable queue after checking for duplicates.
 pub trait TickStorage {
-    fn ticks(&self, at: ChunkPos) -> Option<&Option<Box<ChunkTicks>>>;
+    /// Can a new queue be created here? Check without loading or mutating the chunk.
+    fn tick_chunk_loaded(&self, at: ChunkPos) -> bool;
+    /// Read pending work. Return None for empty or absent chunks without crossing the save barrier.
+    fn ticks(&self, at: ChunkPos) -> Option<&ChunkTicks>;
+    /// Only called for a real insertion or removal in a loaded chunk. Cross the save barrier before returning the slot and mark the chunk dirty.
     fn edit_ticks(&mut self, at: ChunkPos) -> &mut Option<Box<ChunkTicks>>;
+    /// Index of loaded chunks with pending block or fluid ticks. Reads must leave it unchanged.
     fn ticking(&self) -> &HashSet<ChunkPos>;
+    /// Update the same index on insertion and when the last entry leaves a queue.
     fn ticking_mut(&mut self) -> &mut HashSet<ChunkPos>;
+    /// Can this chunk run due work with its neighbours now? A false result leaves it pending.
     fn ready(&self, at: ChunkPos) -> bool;
+    /// Allocate a dimension-wide tie breaker for a new tick, in insertion order.
     fn next_order(&mut self) -> i64;
+    /// Current absolute game tick. It must remain fixed during a phase.
     fn game_time(&self) -> i64;
+    /// Read the current block tick batch, including its cursor.
     fn run(&self) -> &TickRun;
+    /// Reuse the current batch across pauses. Do not clear or reorder it on access.
     fn run_mut(&mut self) -> &mut TickRun;
+    /// Return the shared event queue, retaining deferred events between ticks.
     fn events(&mut self) -> &mut BlockEvents;
+    /// Optionally record a block event request without changing the queue.
     fn trace_event(&mut self, _event: BlockEvent) {}
+    /// Optionally record an accepted block tick without changing the queue.
     fn trace_tick(&mut self, _pos: BlockPos, _id: u16, _delay: u32, _priority: i8) {}
+    /// Schedule a normal-priority block tick relative to the current game time.
     fn schedule_block_tick(&mut self, pos: BlockPos, block: BlockId, delay: u32) {
         self.schedule_tick(Kind::Block, pos, block.0, delay, 0);
     }
@@ -414,13 +431,11 @@ pub trait TickStorage {
         let Some(local) = LocalPos::from_block(pos) else {
             return false;
         };
-        self.ticks(ChunkPos::of_block(pos))
-            .and_then(|t| t.as_deref())
-            .is_some_and(|ticks| {
-                ticks.queues[Kind::Block as usize]
-                    .iter()
-                    .any(|tick| tick.pos == local && tick.id == block.0)
-            })
+        self.ticks(ChunkPos::of_block(pos)).is_some_and(|ticks| {
+            ticks.queues[Kind::Block as usize]
+                .iter()
+                .any(|tick| tick.pos == local && tick.id == block.0)
+        })
     }
 
     /// Whether `block` at `pos` is among this game tick's block ticks and
@@ -510,14 +525,10 @@ pub trait TickStorage {
         // A request for a tick that is already waiting changes nothing, and
         // blocks make many of those. The chunk is only looked at for it:
         // taking a chunk to change makes a save under way copy it first.
-        let Some(slot) = self.ticks(at) else {
-            return;
-        };
-        if slot
-            .as_ref()
-            .is_some_and(|ticks| ticks.is_queued(kind, local, id))
-        {
-            return;
+        match self.ticks(at) {
+            Some(ticks) if ticks.is_queued(kind, local, id) => return,
+            None if !self.tick_chunk_loaded(at) => return,
+            _ => {}
         }
         let now = self.game_time();
         let order = self.next_order();
@@ -559,7 +570,7 @@ pub trait TickStorage {
             .ticking()
             .iter()
             .filter_map(|&at| {
-                let ticks = self.ticks(at)?.as_deref()?;
+                let ticks = self.ticks(at)?;
                 let head = ready(ticks, kind, now, at)?;
                 self.ready(at).then_some(head)
             })

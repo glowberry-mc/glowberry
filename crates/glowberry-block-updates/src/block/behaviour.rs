@@ -13,6 +13,8 @@ use super::{
 /// functions. A family fills in what it changes and takes the rest from
 /// [`Behaviour::DEFAULT`].
 pub struct Behaviour<W: Host> {
+    /// Family identity for connections and interactions, independent of code generation.
+    pub family: super::vanilla::Family,
     /// The state a player places. `None` means the block can't go here.
     pub placement: fn(&Placing<'_, '_, W>, BlockId) -> Option<BlockState>,
     /// While placing: may the new block take this one's place?
@@ -148,6 +150,7 @@ pub enum SupportShape {
 impl<W: Host> Behaviour<W> {
     /// Places its default state, survives anywhere and ignores its neighbours.
     pub const DEFAULT: Self = Self {
+        family: super::vanilla::Family::Plain,
         placement: default_placement,
         replaceable: default_replaceable,
         supported: |_, _, _| true,
