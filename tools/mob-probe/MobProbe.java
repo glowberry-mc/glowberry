@@ -5551,7 +5551,7 @@ public final class MobProbe {
                 mob.getRandom().setSeed(42);
                 for (int t = 0; t < 40; t++) {
                     if (other == null) player.setPos(8.5, 80, 8.5 + Math.max(distance, 12 - t * 0.5));
-                        world.tick(() -> true);
+                    world.tick(() -> true);
                 }
                 dump.printf("flee %s %d %s %s%n", threat, distance, mob.getX(), mob.getZ());
                 mob.discard();
@@ -5570,7 +5570,11 @@ public final class MobProbe {
         // A spectator tracks jumps without keeping the idle stroll goal active.
         player.setGameMode(GameType.SPECTATOR);
         var centre = new BlockPos(8, 80, 8);
-        record Plot(String name, double x, double z, float yaw, int ticks, BlockPos... crops) {}
+        record Plot(String name, double x, double z, float yaw, int ticks, int seed, BlockPos... crops) {
+            Plot(String name, double x, double z, float yaw, int ticks, BlockPos... crops) {
+                this(name, x, z, yaw, ticks, 42, crops);
+            }
+        }
         var plots = new ArrayList<Plot>();
         plots.add(new Plot("diagonal", 3.5, 2.5, 180, 1200, centre));
         for (double z : new double[]{7.75, 7.65, 7.6, 7.5, 7.25, 7, 6.5, 6, 5.5, 4.5, 3.5})
@@ -5581,9 +5585,34 @@ public final class MobProbe {
         plots.add(new Plot("north", 8.5, 8.5, 0, 100, centre.west(3), centre.east(3), centre.north(3)));
         plots.add(new Plot("east", 8.5, 8.5, 0, 100, centre.west(3), centre.east(3)));
         for (int seed : new int[]{0, 5})
-            plots.add(new Plot("seed" + seed, 7.5, 7.5, 0, 450, centre));
+            plots.add(new Plot("seed" + seed, 7.5, 7.5, 0, 450, seed, centre));
         for (int dy : new int[]{-1, -2, 2})
             plots.add(new Plot("height" + dy, 8.5, 3.5, 0, 3, centre.above(dy)));
+        for (int seed = 0; seed < 100; seed++) {
+            plots.add(new Plot("straight" + seed, 8.5, 5.0, 0, 1200, seed, centre));
+            plots.add(new Plot("diagonal" + seed, 12.5, 12.5, 135, 1200, seed, centre));
+        }
+        plots.add(new Plot("patchPair", 8.5, 7.9, 0, 1200, centre, centre.north()));
+        plots.add(new Plot("patchThree", 8.5, 7.9, 0, 1200, centre, centre.north(), centre.east()));
+        plots.add(new Plot("patchWide", 8.5, 7.9, 0, 1200, centre.north(), centre.east(2)));
+        plots.add(new Plot("patchRegrow", 8.5, 7.9, 0, 1200, centre.north()));
+        plots.add(new Plot("patchGap", 8.5, 7.9, 0, 1200, centre.north(), centre.south(2)));
+        plots.add(new Plot("patchClose", 8.5, 7.9, 0, 1200, centre, centre.north()));
+        plots.add(new Plot("levelBelow", 8.5, 3.5, 0, 60, new BlockPos(11, 80, 3), new BlockPos(8, 79, 4)));
+        plots.add(new Plot("aboveBelow", 8.5, 3.5, 0, 60, new BlockPos(5, 81, 3), new BlockPos(6, 79, 3)));
+        plots.add(new Plot("levelAbove", 8.5, 3.5, 0, 60, new BlockPos(8, 81, 4), new BlockPos(11, 80, 3)));
+        for (double x : new double[]{3.5, 5.5, 6.5, 7.0, 7.3, 9.7, 10.5, 12.5})
+            plots.add(new Plot("x" + x, x, 8.5, x < 8 ? 270 : 90, 1200, centre));
+        plots.add(new Plot("diagNE", 13.5, 3.5, 0, 1200, centre));
+        plots.add(new Plot("diagSW", 4.5, 12.5, 90, 1200, centre));
+        plots.add(new Plot("diagSE", 12.5, 12.5, 135, 1200, centre));
+        plots.add(new Plot("offc", 9.2, 4.0, 0, 1200, centre));
+        plots.add(new Plot("near", 7.9, 7.2, 200, 1200, centre));
+        plots.add(new Plot("choice2", 8.5, 8.5, 0, 1200, centre.west(3), centre.south(4)));
+        plots.add(new Plot("choice3", 8.5, 8.5, 0, 1200, centre.offset(-2, 0, -2), centre.offset(2, 0, 2), centre.north(5)));
+        plots.add(new Plot("choice4", 5.5, 11.5, 0, 1200, centre.offset(-1, 0, -4), centre.offset(4, 0, 0)));
+        plots.add(new Plot("pairN", 8.5, 6.5, 0, 1200, centre, centre.east()));
+        plots.add(new Plot("pairX", 8.5, 9.6, 180, 1200, centre, centre.north()));
         plots.add(new Plot("step", 8.5, 3.8, 0, 90, centre.above()));
         for (var plot : plots) {
             if (plot.name().equals("step"))
@@ -5610,22 +5639,39 @@ public final class MobProbe {
             mob.setYBodyRot(plot.yaw());
             mob.setOnGround(true);
             world.addFreshEntity(mob);
-            int seed = plot.name().startsWith("seed") ? Integer.parseInt(plot.name().substring(4)) : 42;
-            mob.getRandom().setSeed(seed);
+            var rng = mob.getRandom();
+            rng.setSeed(plot.seed());
+            // Record the private stream's draw sizes. The replay regenerates
+            // the values from the seed, including draws unrelated to movement.
+            var draws = new StringBuilder();
+            var random = Entity.class.getDeclaredField("random");
+            random.setAccessible(true);
+            random.set(mob, Proxy.newProxyInstance(RandomSource.class.getClassLoader(),
+                new Class<?>[]{RandomSource.class}, (self, method, args) -> {
+                    switch (method.getName()) {
+                        case "nextInt" -> draws.append(' ').append(args[0]);
+                        case "nextFloat" -> draws.append(" 0");
+                        default -> throw new AssertionError(method);
+                    }
+                    return method.invoke(rng, args);
+                }));
             client.drain();
             for (int t = 0; t < plot.ticks(); t++) {
+                draws.setLength(0);
+                if (plot.name().equals("patchRegrow") && t % 100 == 0)
+                    world.setBlockAndUpdate(centre.north(), Blocks.CARROTS.defaultBlockState().setValue(BlockStateProperties.AGE_7, 7));
                 // Silence only the random ambient clock on both sides of the replay.
                 mob.ambientSoundTime = -100;
                 world.tick(() -> true);
                 var path = mob.getNavigation().getPath();
-                if (t == 0) dump.printf("destination %d %d %s%n", mob.getId(), seed,
+                if (t == 0) dump.printf("destination %d %d %s%n", mob.getId(), plot.seed(),
                     path == null ? "-" : path.getTarget().asLong());
                 var v = mob.getDeltaMovement();
                 var ages = new StringBuilder();
                 for (var crop : plot.crops()) ages.append(world.getBlockState(crop).getValue(BlockStateProperties.AGE_7));
-                dump.printf("rr %s %d %s %s %s %s %s %s %s %s %d %s%n", plot.name(), t, mob.getX(), mob.getY(), mob.getZ(),
-                    v.x, v.y, v.z, mob.getYRot(), ages, saveMob(world, mob).getIntOr("MoreCarrotTicks", -1), client.drain());
-                if (ages.indexOf("6") >= 0) break;
+                dump.printf("rr %s %d %s %s %s %s %s %s %s %s %d %s%s%n", plot.name(), t, mob.getX(), mob.getY(), mob.getZ(),
+                    v.x, v.y, v.z, mob.getYRot(), ages, saveMob(world, mob).getIntOr("MoreCarrotTicks", -1), client.drain(), draws);
+                if (!plot.name().startsWith("patch") && ages.indexOf("6") >= 0) break;
             }
             mob.discard();
             for (var crop : plot.crops()) {

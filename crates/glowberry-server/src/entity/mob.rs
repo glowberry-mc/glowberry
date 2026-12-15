@@ -340,14 +340,22 @@ pub struct MobHooks {
     pub landed: Option<fn(&mut Mob, f64)>,
     pub interact: Option<InteractHook>,
     pub grazes: bool,
+    /// Adjust the target after the shared animal goals and before navigation.
     pub(crate) goal: Option<GoalHook>,
+    /// Steer by yaw and prepare the next step, including the take-off impulse.
+    /// Clear small velocities before applying the impulse.
     pub(crate) prepare_step: Option<StepHook>,
+    /// Choose a default appearance for a summon in this biome.
     pub summon_variant: Option<fn(u16, &mut Rng) -> u8>,
+    /// Initialise a litter member on the chunk population stream.
     pub generated_litter: Option<LitterHook<FeatureRandom>>,
+    /// Initialise a litter member on the natural spawn stream.
     pub natural_litter: Option<LitterHook<glowberry_features::random::CarverRandom>>,
     /// Pathfinding may finish one block from the requested visit.
     pub adjacent_visits: bool,
+    /// Decide whether an airborne mob has cleared a path node.
     pub airborne_waypoint: Option<fn(&Mob, BlockPos) -> bool>,
+    /// Count airborne distance towards a stride of 1 / 0.6 blocks and use the floor sound.
     pub block_steps: bool,
     pub voice_volume: f32,
     pub sound: Option<fn(&Mob, MobSound) -> &'static str>,
@@ -1581,7 +1589,9 @@ impl Mob {
                 .friction
         });
         // Bees and bats clear drift before steering. Keep their small corrections.
-        if (fluid.is_none() || swimmer.is_some())
+        let taking_off = self.ty.hooks.prepare_step.is_some() && on_ground && self.vel[1] > 0.;
+        if !taking_off
+            && (fluid.is_none() || swimmer.is_some())
             && !matches!(
                 self.ty.hooks.flight,
                 Some(FlightGoal::Pollinate | FlightGoal::Roost)
@@ -1663,7 +1673,10 @@ impl Mob {
                 next.point[1] > self.pos[1]
                     && !terrain.block(block_at(next.point)).data().fluid.is_water()
             });
-        if blocked && (on_ground || leaving_water) && self.health > 0.0 && !self.no_ai {
+        // A hop landing on farmland can already step onto the higher
+        // block beside it on the same tick.
+        let landing = self.ty.hooks.prepare_step.is_some() && moved.landed(self.vel[1]);
+        if blocked && (on_ground || leaving_water || landing) && self.health > 0.0 && !self.no_ai {
             let height = self.ty.navigation.step_height();
             let stepped = if self.ty.hooks.lava_walker {
                 physics::step_up_with_support::<true, false>(terrain, &b, self.vel, height)
@@ -1927,7 +1940,12 @@ impl Mob {
             let [dx, dz] = [step.point[0] - self.pos[0], step.point[2] - self.pos[2]];
             let distance = dx.hypot(dz);
             if distance > 0.001 {
-                let [x, z] = [dx / distance, dz / distance];
+                let steered = self.ty.hooks.prepare_step.is_some() && !wet;
+                let [x, z] = if steered {
+                    physics::heading(self.yaw).map(f64::from)
+                } else {
+                    [dx / distance, dz / distance]
+                };
                 let speed = step.speed as f32;
                 // Walking uses the goal speed for ground acceleration and up to full
                 // forward input. Strafing supplies half input on each axis.
@@ -1949,7 +1967,7 @@ impl Mob {
                 };
                 self.vel[0] += x * acceleration;
                 self.vel[2] += z * acceleration;
-                if !strafing {
+                if !steered && !strafing {
                     self.yaw = approach_angle(self.yaw, heading(x, z), 30.0);
                 }
             }
