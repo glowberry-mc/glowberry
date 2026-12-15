@@ -235,7 +235,7 @@ const IRON_GOLEM: MobType = MobType {
     height: 2.7_f32 as f64,
     eye_height: 2.295_f32 as f64,
     speed: 0.25,
-    follow_range: 32.,
+    follow_range: 16.,
     tracking_range: 160.,
     fall_damage: false,
     hostile: None,

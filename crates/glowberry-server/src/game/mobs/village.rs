@@ -804,6 +804,7 @@ mod tests {
             .unwrap();
         assert!(!game.entities.mob(infected).excluded_from_spawn_caps());
         assert!(zombie::keeps_villager(game.entities.mob(infected)));
+        game.entities.mob_mut(infected).flags.set_breaks_doors(true);
         let shovel = ItemStack::new(ItemId::from_name("minecraft:iron_shovel").unwrap(), 1, None);
         game.entities
             .mob_mut(infected)
@@ -840,6 +841,7 @@ mod tests {
             .find_map(|s| {
                 let m = game.entities.mob(s);
                 if m.health > 0. && m.villager().is_some() {
+                    assert!(!m.flags.breaks_doors());
                     assert!(m.equipment("mainhand").is_empty());
                     m.villager()
                 } else {

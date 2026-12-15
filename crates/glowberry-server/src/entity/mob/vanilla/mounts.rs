@@ -384,6 +384,7 @@ pub const WANDERER: &str = "minecraft:wandering_trader";
 use crate::entity::mob::villager::Villager;
 static WANDERING_TRADER: MobType = MobType {
     translation: "entity.minecraft.wandering_trader",
+    speed: 0.7,
     sounds: &sounds!("wandering_trader"),
     hooks: MobHooks {
         read_field: Some(|mob, key, value| {

@@ -271,6 +271,9 @@ impl Game {
         replacement.fall = mob.fall;
         replacement.hurt_ticks = mob.hurt_ticks;
         replacement.flags = mob.flags;
+        if !crate::entity::mob::vanilla::zombie::infects(kind) && kind != ZOMBIFIED {
+            replacement.flags.set_breaks_doors(false);
+        }
         replacement.flags.clear_damage_cooldown();
         replacement.set_aggressive(false);
         replacement.player_damage_ticks = mob.player_damage_ticks;

@@ -127,7 +127,7 @@ JSON
     }
     # Protect the bot during setup, including the fortress trip, until it can set the game rules.
     case "$mode" in
-        special-mobs|maps|village|villager|villager-breed|village-mobs|fortress) echo 'difficulty=peaceful' > server.properties ;;
+        special-mobs|maps|village|villager|villager-breed|village-mobs|fortress|spider) echo 'difficulty=peaceful' > server.properties ;;
         chat) echo "chat-spam-threshold-seconds=4" > server.properties ;;
     esac
     if [[ $mode == special-mobs ]]; then

@@ -5649,6 +5649,15 @@ public final class MobProbe {
                         };
                         dump.printf("gear-setup %s %s %d %d %s %s%n", difficulty, BuiltInRegistries.ENTITY_TYPE.getKey(type),
                             (seed + seedBase) * 7919L, member, gear.length() == 0 ? "-" : gear, doors);
+                        dump.printf("attr-setup %s %s %d %d health=%s effects=%s", difficulty,
+                            BuiltInRegistries.ENTITY_TYPE.getKey(type), (seed + seedBase) * 7919L, member,
+                            sample.getHealth(), effects(sample.getActiveEffects()));
+                        for (var attribute : List.of(Attributes.MAX_HEALTH, Attributes.FOLLOW_RANGE,
+                                Attributes.KNOCKBACK_RESISTANCE, Attributes.SPAWN_REINFORCEMENTS_CHANCE, Attributes.MOVEMENT_SPEED)) {
+                            var value = sample.getAttribute(attribute);
+                            dump.printf(" %s=%s", attribute.getRegisteredName(), value == null ? "-" : value.getValue());
+                        }
+                        dump.println();
                         sample.discard();
                     }
                 }

@@ -134,6 +134,13 @@ impl Mob {
         {
             return bases.get(name).unwrap_or(fallback);
         }
+        if let Some(rolls) = self.data::<super::vanilla::zombie::SpawnBonuses>() {
+            for (id, value) in rolls.entries() {
+                if name == id {
+                    return value;
+                }
+            }
+        }
         self.ty
             .hooks
             .scaled_attributes
