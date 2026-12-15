@@ -1,8 +1,8 @@
 # Embedding Glowberry
 
 For a circuit or a bounded build, [glowberry-block-updates](../crates/glowberry-block-updates/README.md)
-provides `Sim`. It runs the server's neighbour updates, scheduled ticks,
-block events and moving pistons without players or runtime content.
+provides `Sim`. The server and simulator share neighbour updates, scheduled ticks,
+block events and moving pistons. Only the server needs players and runtime content.
 Call `step()` once per game tick and drain the ordered changes and events.
 The crate builds for bare Wasm and leaves the bindings to the host.
 
