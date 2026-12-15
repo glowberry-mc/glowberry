@@ -1123,4 +1123,20 @@ zombie tests the panic threshold at two and three villagers. Without it,
 the plots test gossip at four and five. The first successful gossip tick
 varies. The remaining rows cover an iron repair, shearing, snowballs, the
 trader's drink at night and by day, offers and a four tick despawn. Drink
-times start when the item appears in hand.
+times start when item use begins.
+
+Keep `stock.nbt` beside `mobs.txt`. The replay compares all nine seed 42
+offers in order, including the item components, stack sizes, prices and use
+limits. The trader plots also check return after displacement, flight from a
+zombie and panic after a hit. Drink times count the trader's own ticks.
+
+The defender plots try 40 summons on each surface, including a stepped hill
+and a field of single-block pits. They measure which distances provoke a
+defender, the mean velocity of 400 snowballs over six blocks, and the lift
+from an iron golem hit. Build both patterns in all six directions and check
+the spawn position, cleared blocks and Hired Help. The snow plots use glass,
+leaves, ice and a Nether visit.
+
+Each of seven biomes gets 256 natural and 256 command spawns. Compare the
+set of professions and the saved type, then cure a reloaded sample from each
+group. The farmer plot checks the cure advancement as well as the discount.

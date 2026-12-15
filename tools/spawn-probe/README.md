@@ -301,13 +301,14 @@ The husk and parched encounter is covered separately by `variant-spawns`.
 
 ```sh
 tools/spawn-probe/run.sh trader-spawns > "$ref/traders.txt"
-GLOWBERRY_TRADER_TRACE="$ref/traders.txt" cargo test -p glowberry-server --lib replay_trader_clock
+GLOWBERRY_TRADER_TRACE="$ref/traders.txt" cargo test -p glowberry-server --lib replay_trader
 ```
 
-A player stands in a loaded flat area. The probe ticks the special spawner
+A player stands in a loaded flat area covered with short grass. The probe ticks the special spawner
 with `spawn_wandering_traders` disabled for 2,400 ticks, then enables it and
 records every change in delay or chance. The last column counts the trader
-and llamas. Each successful group also records its saved entities. The replay
+and llamas. Each successful group records its saved entities and the block at
+the trader’s feet. The site replay checks that short grass allows a spawn. The clock replay
 checks the clock across save boundaries, using recorded successes to reset
 the chance. Vanilla saves the delay and chance in
 `data/minecraft/wandering_trader.dat` and omits fields at their defaults.

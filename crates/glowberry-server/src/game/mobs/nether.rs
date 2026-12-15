@@ -241,7 +241,7 @@ impl Game {
         if mob.type_id.name() == PIGLIN {
             self.drop_piglin_inventory(slot, true);
         }
-        let (source, silent) = self.convert_mob(slot, kind, true);
+        let (source, silent, _) = self.convert_mob(slot, kind, true);
         if !silent {
             self.entity_sound_from(sound, source, 1.0, 1.0, 5);
         }
@@ -253,7 +253,7 @@ impl Game {
         slot: Slot,
         kind: &str,
         nausea: bool,
-    ) -> ([f64; 3], bool) {
+    ) -> ([f64; 3], bool, Slot) {
         let registry = self.world.mob_registry();
         let ty = registry
             .get(EntityTypeId::from_name(kind).unwrap())
@@ -339,8 +339,8 @@ impl Game {
         let (source, silent) = (mob.pos, mob.flags.silent());
         mob.health = 0.0;
         mob.death_ticks = 20;
-        self.entities.add_mob(replacement, registry);
-        (source, silent)
+        let converted = self.entities.add_mob(replacement, registry);
+        (source, silent, converted)
     }
 
     pub(super) fn hoglin_avoidance(&mut self, slot: Slot) -> Option<Option<Target>> {

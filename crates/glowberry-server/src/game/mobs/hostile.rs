@@ -361,7 +361,8 @@ impl Game {
             }
             _ => {}
         }
-        if let Some(victim) = prey
+        if target.is_none()
+            && let Some(victim) = prey
             && let Some(melee) = &hostile.melee
         {
             return Some(self.melee_goal(slot, Living::Mob(victim), melee, state, None));

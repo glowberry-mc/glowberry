@@ -416,11 +416,37 @@ pub fn infects(name: &str) -> bool {
     )
 }
 
+pub(crate) fn settle_infected(mob: &mut Mob, biome: u16, roll: impl FnOnce(usize) -> usize) {
+    use crate::entity::mob::villager::{biome_name, kind_for_biome};
+    let nbt = std::sync::Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
+    if nbt.contains("VillagerData") {
+        return;
+    }
+    let jobs = glowberry_data::StaticRegistry::get("minecraft:villager_profession")
+        .unwrap()
+        .entries;
+    let data = Compound::new()
+        .with("type", kind_for_biome(biome_name(biome)))
+        .with("profession", jobs[roll(jobs.len())])
+        .with("level", 1);
+    nbt.insert("VillagerData", data);
+    nbt.insert("VillagerDataFinalized", true);
+}
+
 pub(super) const ZOMBIE_VILLAGER: MobType = MobType {
     translation: "entity.minecraft.zombie_villager",
     sounds: &sounds!("zombie_villager"),
     hooks: MobHooks {
         water_conversion: None,
+        persistent: Some(|mob| {
+            mob.extra.as_ref().is_some_and(|n| {
+                n.int("ConversionTime").is_some_and(|t| t >= 0) || n.int("Xp").unwrap_or(0) > 0
+            })
+        }),
+        generated: Some(|mob, biome, difficulty, rng| {
+            ZOMBIE.hooks.generated.unwrap()(mob, biome, difficulty, rng);
+            settle_infected(mob, biome, |len| rng.below(len as i32) as usize);
+        }),
         metadata: Some(|mob, values| {
             ZOMBIE.hooks.metadata.unwrap()(mob, values);
             let nbt = mob.extra.as_deref();

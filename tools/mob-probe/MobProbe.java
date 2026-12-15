@@ -2064,6 +2064,8 @@ public final class MobProbe {
         forceArea(world, 4);
         var server = world.getServer();
         var player = anchor(world, 1, 0, -60, 0, false);
+        for (int x = -48; x < 48; x++) for (int z = -48; z < 48; z++)
+            world.setBlock(new BlockPos(x, -60, z), Blocks.SHORT_GRASS.defaultBlockState(), 2);
         var store = server.getDataStorage();
         var data = store.computeIfAbsent(net.minecraft.world.level.saveddata.WanderingTraderData.TYPE);
         var spawner = new net.minecraft.world.entity.npc.wanderingtrader.WanderingTraderSpawner(store);
@@ -2078,11 +2080,187 @@ public final class MobProbe {
                         m -> m.getType() == EntityTypes.WANDERING_TRADER || m.getType() == EntityTypes.TRADER_LLAMA);
                     dump.printf("clock %s %d %d %d %d%n", enabled, tick, data.spawnDelay(), data.spawnChance(), group.size());
                     for (var m : group) {
+                        if (m.getType() == EntityTypes.WANDERING_TRADER)
+                            dump.println("site " + BuiltInRegistries.BLOCK.getKey(world.getBlockState(m.blockPosition()).getBlock()));
                         dump.println("member " + saveMob(world, m));
                         m.discard();
                     }
                     if (!group.isEmpty() && tick >= 144000) break;
                 }
+            }
+        }
+    }
+
+    static boolean villageAward(ServerLevel world, ServerPlayer player, String path) {
+        var entry = world.getServer().getAdvancements().get(Identifier.withDefaultNamespace(path));
+        return player.getAdvancements().getOrStartProgress(entry).isDone();
+    }
+
+    static void builtPlots(ServerLevel world, ServerPlayer player) {
+        var head = new BlockPos(8, 85, 8);
+        player.setPos(9.5, 84, 9.5);
+        var area = player.getBoundingBox().inflate(8);
+        for (var block : List.of(Blocks.SNOW_BLOCK, Blocks.IRON_BLOCK)) {
+            for (var direction : net.minecraft.core.Direction.values()) {
+                var body = head.relative(direction);
+                var feet = body.relative(direction);
+                world.setBlock(body, block.defaultBlockState(), 3);
+                world.setBlock(feet, block.defaultBlockState(), 3);
+                if (block == Blocks.IRON_BLOCK) {
+                    var side = direction.getAxis() == net.minecraft.core.Direction.Axis.X
+                        ? net.minecraft.core.Direction.UP : net.minecraft.core.Direction.EAST;
+                    world.setBlock(body.relative(side), block.defaultBlockState(), 3);
+                    world.setBlock(body.relative(side.getOpposite()), block.defaultBlockState(), 3);
+                }
+                world.setBlock(head, Blocks.CARVED_PUMPKIN.defaultBlockState(), 3);
+                var guard = world.getEntitiesOfClass(Mob.class, area, m -> m.getType() == EntityTypes.IRON_GOLEM || m.getType() == EntityTypes.SNOW_GOLEM).getFirst();
+                dump.printf("built %s %s %.2f %.2f %.2f %b %b%n", BuiltInRegistries.ENTITY_TYPE.getKey(guard.getType()),
+                    direction, guard.getX(), guard.getY(), guard.getZ(),
+                    world.isEmptyBlock(head) && world.isEmptyBlock(body) && world.isEmptyBlock(feet),
+                    villageAward(world, player, "adventure/summon_iron_golem"));
+                guard.discard();
+            }
+        }
+        var guard = placeMob(world, EntityTypes.IRON_GOLEM.create(world, EntitySpawnReason.COMMAND), 8.5,84,8.5);
+        var client = new CombatClient();
+        var victim = client.join(world, "Defence");
+        victim.setPos(9.5,84,8.5);
+        victim.setDeltaMovement(Vec3.ZERO);
+        victim.setOnGround(false);
+        client.drain();
+        guard.doHurtTarget(world, victim);
+        dump.printf("lift %.4f %s%n", victim.getDeltaMovement().y, client.drain());
+        world.getServer().getPlayerList().remove(victim);
+        guard.discard();
+        for (var floor : List.of(Blocks.GLASS, Blocks.OAK_LEAVES, Blocks.ICE)) {
+            world.setBlock(head.below(), floor.defaultBlockState(), 2);
+            var snow = placeMob(world, EntityTypes.SNOW_GOLEM.create(world, EntitySpawnReason.COMMAND), 8.5,85,8.5);
+            snow.setNoAi(true);
+            snow.tick();
+            dump.printf("trail %s %b%n", BuiltInRegistries.BLOCK.getKey(floor), world.getBlockState(head).is(Blocks.SNOW));
+            snow.discard();
+            world.setBlock(head, Blocks.AIR.defaultBlockState(), 2);
+        }
+        var nether = world.getServer().getLevel(Level.NETHER);
+        var snow = placeMob(nether, EntityTypes.SNOW_GOLEM.create(nether, EntitySpawnReason.COMMAND), 8.5,120,8.5);
+        snow.setNoAi(true);
+        snow.tick();
+        dump.printf("melt %.1f%n", snow.getHealth());
+        snow.discard();
+    }
+
+    static void defenderPlots(ServerLevel world, ServerPlayer player) {
+        var server = world.getServer();
+        var area = new net.minecraft.world.phys.AABB(-10, -64, -10, 46, -40, 30);
+        player.setPos(8.5, -60, -9.5);
+        for (String plot : List.of("stone", "glass", "glowstone", "smooth_stone_slab", "sea_lantern", "pits", "hill")) {
+            for (int x = 0; x <= 16; x++) for (int z = 0; z <= 16; z++) {
+                int top = switch (plot) {
+                    case "pits" -> x % 2 == 0 && z % 2 == 0 ? -62 : -61;
+                    case "hill" -> -61 + x / 3;
+                    default -> -61;
+                };
+                var ground = BuiltInRegistries.BLOCK.getValue(Identifier.parse(
+                    plot.equals("hill") || plot.equals("pits") ? "stone" : plot));
+                for (int y = -62; y <= -55; y++)
+                    world.setBlock(new BlockPos(x, y, z), (y <= top ? ground : Blocks.AIR).defaultBlockState(), 2);
+            }
+            int found = 0, low = 0;
+            for (int i = 0; i < 40; i++) {
+                var v = placeMob(world, villager(world, "none", 1, new CompoundTag()), 8.5, -60, 8.5);
+                v.getBrain().setMemory(net.minecraft.world.entity.ai.memory.MemoryModuleType.LAST_SLEPT, world.getGameTime());
+                v.spawnGolemIfNeeded(world, world.getGameTime(), 1);
+                for (var g : world.getEntitiesOfClass(Mob.class, area, m -> m.getType() == EntityTypes.IRON_GOLEM)) {
+                    found++;
+                    if (g.getY() < -60) low++;
+                    g.discard();
+                }
+                v.discard();
+            }
+            dump.printf("ground %s %d %d%n", plot, found, low);
+        }
+        for (int x = 0; x <= 40; x++) for (int z = 0; z <= 16; z++)
+            for (int y = -61; y <= -55; y++)
+                world.setBlock(new BlockPos(x, y, z), (y == -61 ? Blocks.STONE : Blocks.AIR).defaultBlockState(), 2);
+        for (boolean defend : new boolean[]{true, false}) {
+            for (int d : defend ? new int[]{6, 12, 20, 30} : new int[]{12, 15, 18, 24}) {
+                player.setPos(defend ? 8.5 + d : 8.5, -60, defend ? 8.5 : -20);
+                var golem = placeMob(world, EntityTypes.IRON_GOLEM.create(world, EntitySpawnReason.COMMAND), 8.5,-60,8.5);
+                var gossip = new CompoundTag();
+                gossip.putString("Type", "major_negative");
+                gossip.putInt("Value", 100);
+                gossip.putIntArray("Target", new int[]{0,0,0,701});
+                var list = new ListTag();
+                list.add(gossip);
+                var tag = new CompoundTag();
+                tag.put("Gossips", list);
+                Mob other = defend ? placeMob(world, villager(world, "none", 1, tag), 7.5,-60,8.5)
+                    : placeMob(world, EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND), 8.5 + d,-60,8.5);
+                other.setNoAi(true);
+                for (int t = 0; t < 200 && golem.getTarget() == null; t++) {
+                    golem.setPos(8.5,-60,8.5);
+                    world.tickNonPassenger(golem);
+                }
+                dump.printf("%s %d %b%n", defend ? "defend" : "hunt", d, golem.getTarget() == (defend ? player : other));
+                other.discard();
+                golem.discard();
+            }
+        }
+        var wanderer = EntityTypes.WANDERING_TRADER.create(world, EntitySpawnReason.COMMAND);
+        var home = new CompoundTag();
+        home.putIntArray("wander_target", new int[]{8,-60,8});
+        wanderer.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), home));
+        placeMob(world, wanderer, 8.5,-60,8.5);
+        for (int t = 0; t < 20; t++) world.tickNonPassenger(wanderer);
+        dump.println("wander " + saveMob(world, wanderer).getIntArray("wander_target").isPresent());
+        wanderer.setPos(14.5, -60, 8.5);
+        for (int t = 0; t < 40; t++) {
+            wanderer.setOnGround(true);
+            world.tickNonPassenger(wanderer);
+        }
+        dump.println("return " + (wanderer.getX() < 14.5));
+        wanderer.discard();
+        for (boolean hurt : List.of(false, true)) {
+            var trader = placeMob(world, EntityTypes.WANDERING_TRADER.create(world, EntitySpawnReason.COMMAND), 8.5,-60,8.5);
+            var enemy = placeMob(world, EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND), 11.5,-60,8.5);
+            enemy.setNoAi(true);
+            if (hurt) {
+                trader.hurtServer(world, world.damageSources().mobAttack(enemy), 1);
+                trader.setDeltaMovement(Vec3.ZERO);
+                enemy.discard();
+            }
+            double travelled = 0;
+            for (int t = 0; t < 40; t++) {
+                trader.setOnGround(true);
+                world.tickNonPassenger(trader);
+                travelled = Math.max(travelled, Math.hypot(trader.getX() - 8.5, trader.getZ() - 8.5));
+            }
+            dump.printf("flee %b %b%n", hurt, hurt ? travelled > 1 : trader.getX() < 8.5);
+            trader.discard();
+            enemy.discard();
+        }
+        var snow = placeMob(world, EntityTypes.SNOW_GOLEM.create(world, EntitySpawnReason.COMMAND), 8.5,-60,8.5);
+        var zombie = placeMob(world, EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND), 14.5,-60,8.5);
+        for (int i = 0; i < 400; i++) snow.performRangedAttack(zombie, 1);
+        var shots = world.getEntities(snow, area, e -> e.getType() == EntityTypes.SNOWBALL);
+        var mean = shots.stream().map(Entity::getDeltaMovement).reduce(Vec3.ZERO, Vec3::add).scale(1.0 / shots.size());
+        dump.printf("aim %.5f %.5f %.5f%n", mean.x, mean.y, mean.z);
+        for (String biome : List.of("plains","desert","snowy_plains","swamp","savanna","jungle","taiga")) {
+            server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "fillbiome 0 76 0 15 83 15 minecraft:" + biome);
+            for (var reason : List.of(EntitySpawnReason.NATURAL, EntitySpawnReason.COMMAND)) {
+                var jobs = new java.util.TreeSet<String>();
+                var kinds = new java.util.TreeSet<String>();
+                for (int i = 0; i < 256; i++) {
+                    var mob = EntityTypes.ZOMBIE_VILLAGER.create(world, reason);
+                    mob.setPos(8.5,80,8.5);
+                    mob.finalizeSpawn(world, world.getCurrentDifficultyAt(mob.blockPosition()), reason, null);
+                    mob.stopRiding();
+                    var data = saveMob(world, mob).getCompoundOrEmpty("VillagerData");
+                    jobs.add(data.getStringOr("profession", ""));
+                    kinds.add(data.getStringOr("type", ""));
+                }
+                dump.printf("infected_spawn %s %s %s %s%n", biome, reason, String.join(",", kinds), String.join(",", jobs));
             }
         }
     }
@@ -2127,6 +2305,7 @@ public final class MobProbe {
                         }
                         for (var cured : world.getEntitiesOfClass(Villager.class, area, Entity::isAlive)) {
                             dump.println("cured " + saveMob(world, cured));
+                            dump.println("cure_award " + villageAward(world, player, "story/cure_zombie_villager"));
                             for (var item : world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, area)) {
                                 dump.println("cure_drop " + item.getItem().getItem());
                                 item.discard();
@@ -2216,9 +2395,9 @@ public final class MobProbe {
                 visitor.setOnGround(true);
                 visitor.setPos(10.5, -60, 8.5);
                 world.tick(() -> true);
-                if (start == 0 && !visitor.getMainHandItem().isEmpty()) start = t;
+                if (start == 0 && visitor.isUsingItem()) start = visitor.tickCount;
                 if (visitor.isInvisible() != hidden) {
-                    dump.printf("drink %d %d %b%n", hour, t - start, visitor.isInvisible());
+                    dump.printf("drink %d %d %b%n", hour, visitor.tickCount - start, visitor.isInvisible());
                     break;
                 }
             }
@@ -2229,11 +2408,15 @@ public final class MobProbe {
         tag.putInt("DespawnDelay", 4);
         trader.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), tag));
         placeMob(world, trader, 10.5, -60, 8.5);
-        dump.println("offers " + trader.getOffers().size());
+        trader.getOffers();
+        NbtIo.write(saveMob(world, trader).getCompoundOrEmpty("Offers"), Path.of("stock.nbt"));
+        dump.println("stock stock.nbt");
         for (int t = 1; t <= 4; t++) {
             trader.tick();
             dump.printf("trader %d %d%n", t, saveMob(world, trader).getIntOr("DespawnDelay", -1));
         }
+        defenderPlots(world, player);
+        builtPlots(world, player);
     }
 
     static void villageWork(ServerLevel world) throws Exception {
