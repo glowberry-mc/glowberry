@@ -88,7 +88,6 @@ impl Statistics {
         self.counter(family::CUSTOM, id).change(0);
     }
 
-    #[cfg(test)]
     pub fn get(&self, family: u8, id: u16) -> i32 {
         self.entries
             .iter()

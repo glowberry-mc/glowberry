@@ -1526,3 +1526,65 @@ fn illager_patrols_match_vanilla() {
     }
     game.world.shutdown();
 }
+
+#[test]
+fn phantom_spawns_match_vanilla() {
+    let Ok(path) = std::env::var("GLOWBERRY_PHANTOM_TRACE") else {
+        return;
+    };
+    for line in std::fs::read_to_string(path).unwrap().lines() {
+        let values: Vec<i32> = line
+            .split_whitespace()
+            .map(|v| v.parse().unwrap())
+            .collect();
+        let mut random = CarverRandom::new(values[1].into());
+        random.below(60);
+        let pack = phantom_pack(
+            &mut random,
+            values[0],
+            2.25,
+            Difficulty::Hard,
+            BlockPos::new(0, 80, 0),
+        );
+        assert_eq!(pack.map_or(0, |(_, n)| n), values[2], "{line}");
+        if let Some((pos, n)) = pack {
+            assert_eq!(
+                values[3..],
+                [pos.x, pos.y, pos.z].repeat(n as usize),
+                "{line}"
+            );
+        }
+    }
+}
+
+#[test]
+fn insomnia_needs_an_open_sky_and_the_phantom_rule() {
+    use glowberry_data::{custom_stat::TIME_SINCE_REST, stat_type::CUSTOM};
+    let (mut game, _dir) = flat_game();
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    let _client = join_probe(&mut game, [4., 80., 4.]);
+    game.world.set_difficulty(Difficulty::Hard);
+    game.world.set_day_time(18000);
+    game.world.step_time_and_weather();
+    game.world.tick();
+    let rule = find_rule("spawn_phantoms").unwrap();
+    game.players[0]
+        .statistics
+        .add(CUSTOM, TIME_SINCE_REST, 144000);
+    game.world.set_game_rule(rule, RuleValue::Bool(false));
+    game.try_phantoms();
+    assert_eq!(game.spawning.phantom_wait, 0);
+    game.world.set_game_rule(rule, RuleValue::Bool(true));
+    let roof = BlockPos::new(4, 85, 4);
+    for state in [block::STONE, block::AIR] {
+        game.world.set_block(roof, state);
+        game.world.tick();
+        game.spawning.phantom_wait = 0;
+        game.spawning.random.reseed(1);
+        game.try_phantoms();
+        assert_eq!(
+            game.entities.mob_slots().count(),
+            if state == block::AIR { 2 } else { 0 }
+        );
+    }
+}

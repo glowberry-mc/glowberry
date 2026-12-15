@@ -153,7 +153,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
+            boolean live = List.of("hearts", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -191,6 +191,8 @@ public final class MobProbe {
                     case "farm-animals" -> farmAnimals(server.overworld());
                     case "farm-spawns" -> farmSpawns(server.overworld());
                     case "bees" -> bees(server.overworld());
+                    case "hearts" -> hearts(server.overworld());
+                    case "special", "phantoms" -> special(server.overworld(), args[0].equals("phantoms"));
                     case "bee-farms" -> beeFarms(server.overworld());
                     case "flat" -> flat(server.overworld(), args);
                     case "normal" -> normal(server.overworld(), args);
@@ -3179,6 +3181,221 @@ public final class MobProbe {
         try (var file = new DataOutputStream(Files.newOutputStream(Path.of("strider.nbt")))) {
             NbtIo.write(fixtures, file);
         }
+    }
+
+    static net.minecraft.world.entity.monster.creaking.Creaking freshCreaking(ServerLevel world, double x, double y, double z) {
+        var c = (net.minecraft.world.entity.monster.creaking.Creaking) EntityTypes.CREAKING.create(world, EntitySpawnReason.COMMAND);
+        return placeMob(world, c, x, y, z);
+    }
+
+    static void hearts(ServerLevel world) throws Exception {
+        flatGround(world);
+        var server = world.getServer();
+        server.setDifficulty(Difficulty.HARD, true);
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        java.util.function.Consumer<String> run = command -> server.getCommands().performPrefixedCommand(source, command);
+        var player = anchor(world, 0, 0.5, 80, 0.5, false);
+        player.setGameMode(GameType.SURVIVAL);
+        player.setYRot(0); player.setYHeadRot(0); player.setXRot(0);
+        var players = new java.util.ArrayList<net.minecraft.world.entity.player.Player>(List.of(player));
+        // 1. Gaze cone: creaking 6 blocks away at a horizontal angle from the look direction.
+        for (int deg = 40; deg <= 80; deg += 2) {
+            double r = Math.toRadians(deg);
+            var c = freshCreaking(world, 0.5 - 6 * Math.sin(r), 80, 0.5 + 6 * Math.cos(r));
+            c.getBrain().setMemory(net.minecraft.world.entity.ai.memory.MemoryModuleType.NEAREST_PLAYERS, players);
+            dump.printf("cone %d inactive_can_move=%b%n", deg, c.checkCanMove());
+            c.discard();
+        }
+        // Glass between the watcher and a creaking straight ahead.
+        for (var wall : List.of(Blocks.AIR, Blocks.GLASS, Blocks.STONE)) {
+            for (int y = 80; y < 83; y++) world.setBlockAndUpdate(new BlockPos(0, y, 3), wall.defaultBlockState());
+            var c = freshCreaking(world, 0.5, 80, 5.5);
+            c.getBrain().setMemory(net.minecraft.world.entity.ai.memory.MemoryModuleType.NEAREST_PLAYERS, players);
+            dump.printf("wall %s can_move=%b%n", BuiltInRegistries.BLOCK.getKey(wall), c.checkCanMove());
+            c.discard();
+        }
+        for (int y = 80; y < 83; y++) world.setBlockAndUpdate(new BlockPos(0, y, 3), Blocks.AIR.defaultBlockState());
+        // 3. Heart activation around dusk and dawn.
+        var heart = new BlockPos(10, 81, 10);
+        var type = net.minecraft.world.level.block.entity.BlockEntityTypes.CREAKING_HEART;
+        world.setBlockAndUpdate(heart.below(), Blocks.PALE_OAK_LOG.defaultBlockState());
+        world.setBlockAndUpdate(heart.above(), Blocks.PALE_OAK_LOG.defaultBlockState());
+        world.setBlockAndUpdate(heart, Blocks.CREAKING_HEART.defaultBlockState());
+        world.setBlockAndUpdate(heart.above(), Blocks.AIR.defaultBlockState());
+        world.setBlockAndUpdate(heart.above(), Blocks.PALE_OAK_LOG.defaultBlockState());
+        world.getBlockState(heart).tick(world, heart, world.getRandom());
+        for (int time : new int[]{12541, 12542, 12599, 12600, 23400, 23401, 23459, 23460}) {
+            run.accept("time set " + time);
+            var entity = world.getBlockEntity(heart, type).orElseThrow();
+            var ticker = world.getBlockState(heart).getTicker(world, type);
+            if (ticker != null) for (int t = 0; t < 30; t++) ticker.tick(world, heart, world.getBlockState(heart), entity);
+            dump.printf("time %d %s%n", time, world.getBlockState(heart).getValue(net.minecraft.world.level.block.CreakingHeartBlock.STATE));
+        }
+        // Stripped logs and wood count as roots.
+        for (var root : List.of(Blocks.STRIPPED_PALE_OAK_LOG, Blocks.PALE_OAK_WOOD)) {
+            var h2 = new BlockPos(14, 81, 10);
+            world.setBlockAndUpdate(h2.below(), root.defaultBlockState());
+            world.setBlockAndUpdate(h2.above(), root.defaultBlockState());
+            world.setBlockAndUpdate(h2, Blocks.CREAKING_HEART.defaultBlockState());
+            world.setBlockAndUpdate(h2.above(), Blocks.AIR.defaultBlockState());
+            world.setBlockAndUpdate(h2.above(), root.defaultBlockState());
+            world.getBlockState(h2).tick(world, h2, world.getRandom());
+            dump.printf("root %s %s%n", BuiltInRegistries.BLOCK.getKey(root), world.getBlockState(h2).getValue(net.minecraft.world.level.block.CreakingHeartBlock.STATE));
+            world.removeBlock(h2, false);
+        }
+        // 4. Hurt windows and comparator output on a linked creaking at night.
+        run.accept("time set midnight");
+        var entity = world.getBlockEntity(heart, type).orElseThrow();
+        var ticker = world.getBlockState(heart).getTicker(world, type);
+        for (int t = 0; t < 30; t++) ticker.tick(world, heart, world.getBlockState(heart), entity);
+        var tree = freshCreaking(world, 10.5, 80, 14.5);
+        tree.setTransient(heart);
+        entity.setCreakingInfo(tree);
+        java.util.function.IntSupplier resin = () -> (int) BlockPos.betweenClosedStream(heart.offset(-4,-4,-4), heart.offset(4,4,4))
+            .filter(p -> world.getBlockState(p).is(Blocks.RESIN_CLUMP)).count();
+        int[] hits = {0, 4, 9, 30, 99, 101, 110};
+        int now = 0;
+        for (int at : hits) {
+            for (; now < at; now++) { tree.aiStep(); ticker.tick(world, heart, world.getBlockState(heart), entity); }
+            boolean ok = tree.hurtServer(world, world.damageSources().playerAttack(player), 1);
+            dump.printf("hit %d accepted=%b resin_faces=%d%n", at, ok, resin.getAsInt());
+        }
+        for (double dz : new double[]{0, 8, 16, 24, 31, 33}) {
+            tree.setPos(10.5, 80, 10.5 + dz);
+            ticker.tick(world, heart, world.getBlockState(heart), entity);
+            dump.printf("comparator %.0f %d%n", dz, entity.computeAnalogOutputSignal());
+        }
+        // Measure from the bottom centre at two comparator thresholds.
+        for (double dx : new double[]{2.1, 4.2}) {
+            tree.setPos(10.5 + dx, 81, 10.5);
+            ticker.tick(world, heart, world.getBlockState(heart), entity);
+            dump.printf("level %.1f %d%n", dx, entity.computeAnalogOutputSignal());
+        }
+        tree.setPos(10.5, 81, 10.5 + 34.2);
+        for (int t = 0; t < 30; t++) ticker.tick(world, heart, world.getBlockState(heart), entity);
+        dump.printf("leash34.2 removed=%b%n", tree.isRemoved());
+        // 5. Leash: a linked creaking 35 blocks from the heart.
+        tree.setPos(10.5, 80, 10.5 + 35);
+        for (int t = 0; t < 30; t++) ticker.tick(world, heart, world.getBlockState(heart), entity);
+        dump.printf("leash35 removed=%b%n", tree.isRemoved());
+        // Hold each phantom in place so circling cannot change which players are in range.
+        player.setPos(0.5, 80, 0.5);
+        for (int distance : new int[]{20, 10}) {
+            var phantom = (net.minecraft.world.entity.monster.Phantom) EntityTypes.PHANTOM.create(world, EntitySpawnReason.COMMAND);
+            placeMob(world, phantom, 0.5, 100, 0.5 - distance);
+            for (int t = 0; t < 200 && phantom.getTarget() == null; t++) {
+                phantom.setPos(0.5, 100, 0.5 - distance);
+                phantom.setDeltaMovement(Vec3.ZERO);
+                phantom.tick();
+            }
+            dump.printf("fixed %d target=%s%n", distance, phantom.getTarget() != null);
+            phantom.discard();
+        }
+    }
+
+    static void special(ServerLevel world, boolean spawning) throws Exception {
+        flatGround(world);
+        var server = world.getServer();
+        server.setDifficulty(Difficulty.HARD, true);
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        server.getCommands().performPrefixedCommand(source, "time set midnight");
+        world.tick(() -> true);
+        var player = anchor(world, 0, 0.5, 80, 0.5, false);
+        player.setGameMode(GameType.SURVIVAL);
+        if (spawning) {
+            var rest = net.minecraft.stats.Stats.CUSTOM.get(net.minecraft.stats.Stats.TIME_SINCE_REST);
+            for (int ticks : new int[]{72000, 144000, 100000000}) {
+                player.getStats().setValue(player, rest, ticks);
+                for (int seed = 0; seed < 64; ++seed) {
+                    world.getRandom().setSeed(seed);
+                    new net.minecraft.world.level.levelgen.PhantomSpawner().tick(world, true);
+                    var pack = world.getEntities(player, PLOT, e -> e.getType() == EntityTypes.PHANTOM);
+                    dump.printf("%d %d %d", ticks, seed, pack.size());
+                    for (var mob : pack) {
+                        dump.printf(" %d %d %d", mob.getBlockX(), mob.getBlockY(), mob.getBlockZ());
+                        mob.discard();
+                    }
+                    dump.println();
+                }
+            }
+            return;
+        }
+        for (var type : List.of(EntityTypes.ENDERMITE, EntityTypes.SILVERFISH, EntityTypes.CREAKING, EntityTypes.PHANTOM)) {
+            var mob = type.create(world, EntitySpawnReason.COMMAND);
+            dump.printf("size %s %s %s %s %s%n", BuiltInRegistries.ENTITY_TYPE.getKey(type), mob.getBbWidth(),
+                mob.getBbHeight(), mob.getEyeHeight(), mob.getMaxHealth());
+        }
+        var mite = placeMob(world, EntityTypes.ENDERMITE.create(world, EntitySpawnReason.COMMAND), 3, 80, 3);
+        mite.setNoAi(true);
+        for (int i = 1; i <= 2401; ++i) {
+            mite.tick();
+            if (mite.isRemoved()) { dump.println("expire " + i); break; }
+        }
+        var fish = placeMob(world, EntityTypes.SILVERFISH.create(world, EntitySpawnReason.COMMAND), 2, 80, 2);
+        var stone = new BlockPos(2, 79, 2);
+        world.setBlockAndUpdate(stone, Blocks.INFESTED_STONE.defaultBlockState());
+        fish.hurtServer(world, world.damageSources().playerAttack(player), 1);
+        for (int i = 1; i <= 40; ++i) {
+            fish.setPos(2, 80, 2);
+            fish.tick();
+            if (world.getBlockState(stone).isAir()) { dump.println("call " + i); break; }
+        }
+        var heart = new BlockPos(4, 81, 4);
+        for (var pos : List.of(heart.above(), heart.below())) world.setBlockAndUpdate(pos, Blocks.PALE_OAK_LOG.defaultBlockState());
+        world.setBlockAndUpdate(heart, Blocks.CREAKING_HEART.defaultBlockState());
+        world.removeBlock(heart.above(), false);
+        world.setBlockAndUpdate(heart.above(), Blocks.PALE_OAK_LOG.defaultBlockState());
+        world.getGameRules().set(GameRules.SPAWN_MOBS, true, server);
+        for (int i = 0; i < 400; i++) {
+            world.tick(() -> true);
+            var found = world.getEntities(player, PLOT, e -> e.getType() == EntityTypes.CREAKING);
+            if (!found.isEmpty()) {
+                var tree = (net.minecraft.world.entity.monster.creaking.Creaking) found.getFirst();
+                world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+                world.getEntities(player, PLOT, e -> e instanceof Mob && e != tree).forEach(e -> e.discard());
+                player.setHealth(20);
+                player.setPos(0.5, 80, 0.5);
+                player.setYRot(0);
+                player.setXRot(0);
+                for (boolean blocked : List.of(false, true)) {
+                    for (int y = 80; y < 83; y++) {
+                        world.setBlockAndUpdate(new BlockPos(0, y, 2), (blocked ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+                    }
+                    for (int t = 0; t < 120; t++) {
+                        player.setYHeadRot(0);
+                        tree.setPos(0.5, 80, 3.5);
+                        world.tick(() -> true);
+                    }
+                    dump.printf("sight %b %b %b%n", blocked, tree.canMove(), tree.isActive());
+                }
+                tree.hurtServer(world, world.damageSources().playerAttack(player), 1);
+                long resin = BlockPos.betweenClosedStream(heart.offset(-3,-3,-3), heart.offset(3,3,3))
+                    .filter(p -> world.getBlockState(p).is(Blocks.RESIN_CLUMP)).count();
+                dump.printf("linked %s %b%n", tree.getHealth(), resin > 0);
+                world.removeBlock(heart, false);
+                for (int t = 0; t <= 100; t++) {
+                    if (tree.isRemoved()) { dump.println("break " + t); break; }
+                    world.tick(() -> true);
+                }
+                break;
+            }
+        }
+        if (!world.getBlockState(heart).isAir()) throw new AssertionError("No linked creaking");
+        world.setBlockAndUpdate(heart, Blocks.CREAKING_HEART.defaultBlockState());
+        world.removeBlock(heart.above(), false);
+        world.setBlockAndUpdate(heart.above(), Blocks.PALE_OAK_LOG.defaultBlockState());
+        world.getGameRules().set(GameRules.SPAWN_MOBS, true, server);
+        for (int i = 0; i < 400; i++) {
+            world.tick(() -> true);
+            var found = world.getEntities(player, PLOT, e -> e.getType() == EntityTypes.CREAKING);
+            if (found.isEmpty()) continue;
+            var tree = found.getFirst();
+            server.getCommands().performPrefixedCommand(source, "time set day");
+            for (int t = 0; t < 200 && !tree.isRemoved(); t++) world.tick(() -> true);
+            dump.println("dawn " + tree.isRemoved());
+            return;
+        }
+        throw new AssertionError("No second creaking at dawn");
     }
 
     static void ghast(ServerLevel world) throws Exception {

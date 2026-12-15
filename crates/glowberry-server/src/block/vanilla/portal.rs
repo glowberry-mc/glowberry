@@ -186,6 +186,13 @@ pub fn ignite(
         _ => return None,
     };
     let target = level.block(hit.pos);
+    if target.block() == block::TNT.block() {
+        if !super::redstone::prime(level, hit.pos, Some(actor.entity_id)) {
+            return Some(UseResult::Refused);
+        }
+        level.set_block(hit.pos, block::AIR, flags::DEFAULT);
+        return Some(result);
+    }
     if super::interactions::lightable(target) {
         use glowberry_terrain::random::Rng;
         let pitch = level.block_random().map_or(1.0, |rng| {

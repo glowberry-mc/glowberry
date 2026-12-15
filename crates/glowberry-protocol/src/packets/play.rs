@@ -1217,6 +1217,49 @@ impl Clientbound for StopSound<'_> {
     }
 }
 
+/// A trail converges on a point. A block burst carries the state to crumble.
+pub enum ParticleEffect {
+    Trail {
+        target: [f64; 3],
+        colour: u32,
+        duration: i32,
+    },
+    Block(i32),
+}
+
+pub struct EffectParticles {
+    pub override_limiter: bool,
+    pub particle_id: i32,
+    pub effect: ParticleEffect,
+    pub position: [f64; 3],
+    pub delta: [f32; 3],
+    pub count: i32,
+}
+
+impl Clientbound for EffectParticles {
+    const ID: i32 = clientbound::LEVEL_PARTICLES;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.particle_id);
+        match self.effect {
+            ParticleEffect::Trail {
+                target,
+                colour,
+                duration,
+            } => {
+                for v in target {
+                    out.put_f64(v);
+                }
+                out.put_u32(colour);
+                out.put_varint(duration);
+            }
+            ParticleEffect::Block(state) => out.put_varint(state),
+        }
+        out.put_bool(self.override_limiter);
+        out.put_bool(false);
+        particle_distribution(out, self.position, self.delta, [0.; 3], self.count, 0);
+    }
+}
+
 /// Vanilla's `level_particles` packet for simple (unparameterised) particles.
 pub struct LevelParticles {
     pub particle_id: i32,

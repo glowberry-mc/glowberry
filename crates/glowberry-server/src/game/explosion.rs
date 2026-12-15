@@ -184,7 +184,7 @@ impl Game {
                     pos,
                     radius,
                     drops_enabled,
-                    blast.source.is_some(),
+                    blast.source,
                     &mut scratch.drops,
                     &mut scratch.effects,
                 );
@@ -418,7 +418,7 @@ impl Game {
         pos: BlockPos,
         radius: Option<f32>,
         drops_enabled: bool,
-        has_source: bool,
+        source: Option<Source>,
         drops: &mut Vec<(BlockPos, ItemStack)>,
         effects: &mut Vec<Effect>,
     ) {
@@ -429,10 +429,22 @@ impl Game {
         if state.block() == block::TNT.block() {
             // TNT caught in a blast goes off itself instead of dropping.
             self.blast_write(pos, block::AIR, effects);
-            self.chain_tnt(pos);
+            self.chain_tnt(pos, source.and_then(|s| s.cause_id));
             return;
         }
         let entity = self.world.remove_block_entity(pos);
+        if state.block() == block::CREAKING_HEART.block() {
+            let player = source
+                .and_then(|s| s.cause_id)
+                .and_then(|id| self.players.iter().position(|p| p.entity_id == id));
+            self.break_heart(
+                player,
+                pos,
+                state,
+                entity.as_ref(),
+                source.map(|s| s.entity_id),
+            );
+        }
         if drops_enabled {
             let empty = &ItemStack::EMPTY;
             let shulker = match &entity {
@@ -450,7 +462,7 @@ impl Game {
                         pos,
                         tool: empty,
                         metadata: entity.as_ref().and_then(BlockEntityData::metadata),
-                        breaker: has_source,
+                        breaker: source.is_some(),
                         luck: 0.0,
                         explosion_radius: radius,
                         block_at: &|at| world.block(at),
@@ -485,6 +497,7 @@ impl Game {
             }
         }
         self.blast_write(pos, block::AIR, effects);
+        self.release_silverfish(pos, state);
     }
 
     fn light_blast_fires(&mut self, positions: &[BlockPos], effects: &mut Vec<Effect>) {
@@ -1042,7 +1055,7 @@ mod tests {
         game.world
             .set_block_entity(pos, BlockEntityData::Storage(named));
         let mut drops = Vec::new();
-        game.blast_block(pos, None, true, false, &mut drops, &mut Vec::new());
+        game.blast_block(pos, None, true, None, &mut drops, &mut Vec::new());
         let nbt = drops[0].1.to_nbt(|_| {}).unwrap();
         assert_eq!(
             nbt.compound("components")

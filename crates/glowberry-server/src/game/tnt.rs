@@ -26,7 +26,7 @@ use crate::{
 
 impl Game {
     /// A chain reaction gives the next block a short fuse.
-    pub(super) fn chain_tnt(&mut self, pos: BlockPos) {
+    pub(super) fn chain_tnt(&mut self, pos: BlockPos, cause_id: Option<i32>) {
         if !self
             .world
             .game_rules()
@@ -37,10 +37,16 @@ impl Game {
         let full = u32::from(tnt::FUSE.unsigned_abs());
         let fuse = (self.rng.below(full / 4) + full / 8) as i16;
         let angle = self.rng.next_f64() * std::f64::consts::TAU;
-        self.prime_tnt(pos, fuse, angle);
+        self.prime_tnt(pos, fuse, angle, cause_id);
     }
 
-    pub(super) fn prime_tnt(&mut self, pos: BlockPos, fuse: i16, angle: f64) {
+    pub(super) fn prime_tnt(
+        &mut self,
+        pos: BlockPos,
+        fuse: i16,
+        angle: f64,
+        cause_id: Option<i32>,
+    ) {
         let position = [
             f64::from(pos.x) + 0.5,
             f64::from(pos.y),
@@ -49,6 +55,7 @@ impl Game {
         let mut entity = PrimedTnt::new(crate::host::uuid().as_u128(), position, fuse);
         // A small hop in a random direction.
         entity.velocity = [-angle.sin() * 0.02, f64::from(0.2_f32), -angle.cos() * 0.02];
+        entity.cause_id = cause_id;
         entity.id = self.next_entity_id;
         self.next_entity_id += 1;
         self.entities.add_tnt(entity);
@@ -80,7 +87,7 @@ impl Game {
             interaction: Interaction::Tnt,
             source: Some(Source {
                 entity_id: entity.id,
-                cause_id: None,
+                cause_id: entity.cause_id,
                 silent: false,
             }),
         };

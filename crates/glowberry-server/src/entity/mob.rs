@@ -390,6 +390,7 @@ pub struct Split {
 pub enum FlightGoal {
     Charge,
     Drift,
+    Swoop,
     Pollinate,
     Perch,
 }

@@ -1,4 +1,4 @@
-//! Silverfish and endermites share their size and hostile goals. Only pearl spawns expire.
+//! Silverfish and endermites share their size and hostile goals. Persistent endermites do not age.
 
 use super::*;
 use hostile::{Despawn, Hostile, Melee, PlayerTargeting};
@@ -64,7 +64,7 @@ pub(super) const ENDERMITE: MobType = MobType {
     ..SILVERFISH
 };
 
-const fn hostile(damage: f32, experience: i32) -> Hostile {
+pub(super) const fn hostile(damage: f32, experience: i32) -> Hostile {
     Hostile {
         targeting: PlayerTargeting {
             search_interval: 5,

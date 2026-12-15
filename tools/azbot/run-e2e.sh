@@ -27,7 +27,7 @@ case "$mode" in
     walk-seed-42) level=normal; args=() ;;
     nether) level=normal; structures=false ;;
     piglin|ghast|strider|spawning) level=normal ;;
-    stats|advancements|survival|craft|special-crafting|maps|effects|brew|smelt|bucket|aquatic|hopper|loot|bundles|storage|copper|cauldron|plants|bees|farm|transform|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|skeleton|slime|spider|enderman|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
+    special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|brew|smelt|bucket|aquatic|hopper|loot|bundles|storage|copper|cauldron|plants|bees|farm|transform|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|skeleton|slime|spider|enderman|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
     *) echo "Unknown bot mode: $mode" >&2; exit 2 ;;
 esac
 
@@ -119,8 +119,12 @@ JSON
     }
     # A slime can spawn before the first game rule command arrives.
     case "$mode" in
-        maps|village|villager|villager-breed) echo 'difficulty=peaceful' > server.properties ;;
+        special-mobs|maps|village|villager|villager-breed) echo 'difficulty=peaceful' > server.properties ;;
     esac
+    if [[ $mode == special-mobs ]]; then
+        mkdir -p world/players/stats
+        echo '{"stats":{"minecraft:custom":{"minecraft:time_since_rest":1000000000}}}' > world/players/stats/40f5db53-a47a-33ee-b1f6-db0e20deded4.json
+    fi
     if [[ $mode == village ]]; then
         export GLOWBERRY_VIEW_DISTANCE=3
     fi

@@ -177,6 +177,7 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
     Some(match name {
         _ if ends("copper_bulb") => &copper::BULB,
         _ if ends("copper_golem_statue") => &copper::STATUE,
+        "creaking_heart" => &HEART,
         "beehive" | "bee_nest" => &hive::HIVE,
         "end_portal_frame" => &end_portal::FRAME,
         "jack_o_lantern" | "carved_pumpkin" => &copper::PUMPKIN,
@@ -684,3 +685,13 @@ pub(crate) fn wind_burst(level: &mut BlockWorld<'_>, pos: BlockPos) {
         interactions::snuff(level, pos, state);
     }
 }
+
+static HEART: Behaviour = Behaviour {
+    comparator_output: |level, pos, _| {
+        level
+            .world()
+            .and_then(|world| world.hearts.iter().find(|heart| heart.pos == pos))
+            .map_or(0, |heart| heart.signal)
+    },
+    ..PILLAR
+};

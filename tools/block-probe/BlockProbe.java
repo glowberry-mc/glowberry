@@ -50,6 +50,9 @@ public final class BlockProbe {
                 try (var writer = new PrintWriter(Files.newBufferedWriter(out.resolve("tall_breaks.txt")))) {
                     tall(server, writer);
                 }
+                try (var writer = new PrintWriter(Files.newBufferedWriter(out.resolve("encounters.txt")))) {
+                    encounters(server, writer);
+                }
             }
         } finally {
             Util.shutdownExecutors();
@@ -68,6 +71,46 @@ public final class BlockProbe {
             }
             out.println();
         });
+    }
+
+    static void encounters(GameTestServer server, PrintWriter out) {
+        var level = server.overworld();
+        var pos = level.getRespawnData().pos().atY(110);
+        var log = Blocks.PALE_OAK_LOG.defaultBlockState();
+        var heart = Blocks.CREAKING_HEART.defaultBlockState();
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        for (String time : List.of("noon", "midnight")) {
+            server.getCommands().performPrefixedCommand(source, "time set " + time);
+            for (var axis : Direction.Axis.values()) {
+                level.setBlockAndUpdate(pos.above(), Blocks.AIR.defaultBlockState());
+                level.setBlockAndUpdate(pos.below(), log);
+                level.setBlockAndUpdate(pos, heart);
+                level.setBlockAndUpdate(pos.above(), log.setValue(BlockStateProperties.AXIS, axis));
+                level.getBlockState(pos).tick(level, pos, level.getRandom());
+                var type = net.minecraft.world.level.block.entity.BlockEntityTypes.CREAKING_HEART;
+                var ticker = level.getBlockState(pos).getTicker(level, type);
+                if (ticker != null) {
+                    var entity = level.getBlockEntity(pos, type).orElseThrow();
+                    for (int tick = 0; tick < 40; tick++) ticker.tick(level, pos, level.getBlockState(pos), entity);
+                }
+                out.printf("heart %s %s %d%n", time, axis, Block.getId(level.getBlockState(pos)));
+                level.removeBlock(pos, false);
+            }
+        }
+        var player = new ServerPlayer(server, level, new GameProfile(new UUID(0, 2), "Miner"), ClientInformation.createDefault());
+        player.connection = new ServerGamePacketListenerImpl(server, new Connection(PacketFlow.SERVERBOUND), player,
+            CommonListenerCookie.createInitial(player.getGameProfile(), false));
+        server.setDifficulty(net.minecraft.world.Difficulty.NORMAL, true);
+        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND_PICKAXE));
+        for (var mode : List.of(GameType.CREATIVE, GameType.SURVIVAL)) {
+            player.setGameMode(mode);
+            level.setBlockAndUpdate(pos, Blocks.INFESTED_STONE.defaultBlockState());
+            player.gameMode.destroyBlock(pos);
+            var fish = level.getEntities(player, new net.minecraft.world.phys.AABB(pos).inflate(3),
+                e -> e.getType() == net.minecraft.world.entity.EntityTypes.SILVERFISH);
+            out.printf("mine %s %d%n", mode.getName(), fish.size());
+            fish.forEach(e -> e.discard());
+        }
     }
 
     static void walls(ServerLevel level, PrintWriter out) {

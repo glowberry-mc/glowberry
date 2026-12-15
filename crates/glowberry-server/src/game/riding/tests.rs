@@ -608,7 +608,7 @@ fn replay_turns(game: &mut Game, trace: &str) {
                     game.entities.remove_where(|_, _| true);
                     let bomb = BlockPos::new(12, 100, 8);
                     if when == "tnt-before" {
-                        game.prime_tnt(bomb, 1, 0.);
+                        game.prime_tnt(bomb, 1, 0., None);
                     }
                     let x = if when == "snap" { 14.6 } else { 11.5 };
                     let cow = game
@@ -626,7 +626,7 @@ fn replay_turns(game: &mut Game, trace: &str) {
                         .set_slot(36, crate::loot::farm_stack("lead", 1));
                     assert!(game.lead_interaction(0, cow, Hand::Main));
                     if when == "tnt-after" {
-                        game.prime_tnt(bomb, 1, 0.);
+                        game.prime_tnt(bomb, 1, 0., None);
                     }
                     if when == "between" {
                         game.damage_mob(cow, 5., "minecraft:generic", None, 0, false);

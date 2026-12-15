@@ -382,7 +382,7 @@ impl Pulse {
                 }
                 Action::Spawn => return target(level, Target::Spawn),
                 Action::Tnt => {
-                    if !prime(level, front) {
+                    if !prime(level, front, None) {
                         continue;
                     }
                 }
@@ -546,7 +546,7 @@ impl Pulse {
                 }
                 Action::Ignite => {
                     if state.block() == block::TNT.block() {
-                        if !prime(level, front) {
+                        if !prime(level, front, None) {
                             continue;
                         }
                         level.set_block(front, block::AIR, flags::DEFAULT);

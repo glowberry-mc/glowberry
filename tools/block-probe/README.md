@@ -16,3 +16,11 @@ GLOWBERRY_VANILLA_DUMP=/tmp/block-ref cargo test -p glowberry-server block::test
 
 It needs Java 25 and the server jar from `cargo xtask datagen`, either in
 `data/` or next to `GLOWBERRY_DATA_DIR`. Keep the dumps outside the repository.
+
+## Special encounters
+
+The usual `tools/block-probe/run.sh <fresh-directory>` also writes
+`encounters.txt`. It runs the heart's scheduled update and block entity
+ticker with each log axis at noon and midnight, then breaks infested stone
+in creative and survival. Set `GLOWBERRY_SPECIAL_BLOCKS` to that file for
+`cargo test -p glowberry-server --lib special_blocks_match_vanilla`.
