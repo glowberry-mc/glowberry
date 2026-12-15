@@ -492,6 +492,7 @@ pub enum BlockEntityData {
     Storage(StorageBlockEntity),
     Furnace(Box<Furnace>),
     Display(Box<display::Display>),
+    Brush(Box<crate::block::gravity::Brush>),
     Campfire(Box<campfire::Campfire>),
     Hive(Box<Hive>),
     Beacon(Beacon),
@@ -509,6 +510,7 @@ pub enum BlockEntityData {
 impl BlockEntityData {
     pub fn metadata(&self) -> Option<&Compound> {
         match self {
+            Self::Brush(b) => Some(&b.data),
             BlockEntityData::Display(d) => Some(&d.extra),
             BlockEntityData::Storage(storage) => storage.extra.as_deref(),
             BlockEntityData::Furnace(furnace) => Some(&furnace.extra),
@@ -563,6 +565,11 @@ impl BlockEntityData {
             Self::Sign(Box::new(Sign::load(*nbt)))
         } else if let Some(contents) = display::Contents::empty(id) {
             Self::Display(Box::new(display::Display::load(contents, *nbt)))
+        } else if id == crate::block::gravity::ID {
+            Self::Brush(Box::new(crate::block::gravity::Brush {
+                data: *nbt,
+                ..Default::default()
+            }))
         } else if id == campfire::ID {
             Self::Campfire(Box::new(campfire::Campfire::load(*nbt)))
         } else if id == "minecraft:beacon" {
@@ -768,6 +775,7 @@ impl BlockEntityData {
                 }
                 nbt
             }
+            Self::Brush(b) => b.data.clone(),
             Self::Display(d) => d.save(base(d.contents.id()), time),
             Self::Campfire(fire) => fire.save(base(campfire::ID)),
             Self::Furnace(furnace) => {
@@ -823,6 +831,9 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
     for be in block_entities {
         let type_id = match &be.data {
             BlockEntityData::Storage(s) => s.kind.network_type_id(),
+            BlockEntityData::Brush(_) => StaticRegistry::get("minecraft:block_entity_type")
+                .and_then(|r| r.id_of(crate::block::gravity::ID))
+                .map(|id| id as i32),
             BlockEntityData::Display(d) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of(d.contents.id()))
                 .map(|id| id as i32),
@@ -895,6 +906,8 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
             update.write_network(out);
         } else if let BlockEntityData::Sign(sign) = &be.data {
             sign.update().write_network(out);
+        } else if let BlockEntityData::Brush(b) = &be.data {
+            b.update().write_network(out);
         } else if let BlockEntityData::Display(d) = &be.data {
             d.update().write_network(out);
         } else if let BlockEntityData::Campfire(fire) = &be.data {

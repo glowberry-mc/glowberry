@@ -32,6 +32,7 @@ pub(super) enum UseAction {
     Block,
     Spear,
     Spyglass,
+    Brush,
     Shoot,
 }
 
@@ -627,13 +628,18 @@ impl Game {
         player.last_tick_position = player.position;
         if player.draw.as_ref().is_some_and(|draw| {
             let limit = match draw.action {
-                UseAction::Bundle => 200,
+                UseAction::Brush | UseAction::Bundle => 200,
                 UseAction::Spyglass => 1_200,
                 _ => 72_000,
             };
             !draw.still_held(player) || self.ticks.saturating_sub(draw.start) >= limit
         }) {
             self.cancel_bow(index);
+        }
+        if let Some(draw) = &self.players[index].draw
+            && draw.action == UseAction::Brush
+        {
+            self.tick_brush(index, draw.hand, self.ticks.saturating_sub(draw.start));
         }
         if self.players[index].draw.is_some() {
             self.using_item_criteria(index);

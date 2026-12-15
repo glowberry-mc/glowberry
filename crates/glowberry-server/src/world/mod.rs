@@ -1789,7 +1789,8 @@ impl World {
                 let removed = chunk.remove_block_entity(local);
                 if let Some(kind) = state.block().data().block_entity_type() {
                     match kind.name() {
-                        "minecraft:shelf"
+                        "minecraft:decorated_pot"
+                        | "minecraft:shelf"
                         | "minecraft:chiseled_bookshelf"
                         | "minecraft:jukebox"
                         | "minecraft:sign"
@@ -1798,7 +1799,7 @@ impl World {
                             chunk
                                 .set_block_entity(local, BlockEntityData::from_nbt(Box::new(data)));
                         }
-                        "minecraft:beacon" | "minecraft:conduit" => {
+                        "minecraft:brushable_block" | "minecraft:beacon" | "minecraft:conduit" => {
                             let data = glowberry_nbt::Compound::new()
                                 .with("id", kind.name())
                                 .with("x", pos.x)
@@ -1847,7 +1848,7 @@ impl World {
                 // Player breaks and explosions take their contents before
                 // this point. A plain replacement still returns the food.
                 if let Some(BlockEntityData::Display(d)) = removed {
-                    for stack in d.contents.into_items() {
+                    for stack in d.into_items(self) {
                         drop_item(stack);
                     }
                 } else if let Some(BlockEntityData::Campfire(fire)) = removed {

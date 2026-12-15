@@ -411,7 +411,7 @@ fn an_open_lid_supports_entities_until_it_retracts() {
     assert!(game.world.shulker_lids.is_empty());
 }
 
-fn bytes(hex: &str) -> Vec<u8> {
+pub(super) fn bytes(hex: &str) -> Vec<u8> {
     (0..hex.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())

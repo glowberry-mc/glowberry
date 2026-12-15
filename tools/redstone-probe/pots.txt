@@ -1,0 +1,19 @@
+case interact_pots 200 44 -1 3 1808 0 1823 15
+0 1808 -1 0 1823 -1 15 stone
+0 1812 0 4 decorated_pot
+0 1813 0 4 comparator[facing=west]
+0 1814 0 4 redstone_wire
+2 touch 1812 0 4 diamond
+4 touch 1812 0 4 stone
+6 touch 1812 0 4 air
+8 touch 1812 0 4 diamond
+10 reload 1812 0 4
+12 1812 -1 4 hopper[facing=down]
+0 1812 0 8 decorated_pot
+0 1813 0 8 comparator[facing=west]
+0 1814 0 8 redstone_wire
+0 1812 1 8 hopper[facing=down]
+2 items 1812 1 8 0 iron_sword 1
+4 items 1812 1 8 1 iron_sword 1
+8 touch 1812 0 8 iron_sword
+14 1812 -1 8 hopper[facing=down]

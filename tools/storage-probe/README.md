@@ -133,3 +133,30 @@ recording includes menu bytes, slot count, properties, saved disc and
 elapsed ticks. The Rust replay compares the menu bytes and playlist
 properties, including the previous slot on reopening. It checks start
 and stop events at both connections for all four covers.
+
+## Archaeology
+
+Use the structure probe to generate a warm ocean ruin. The storage probe
+places its first suspicious block's saved data on a clear plot so the
+player can brush it from a fixed angle.
+
+```sh
+work="$(mktemp -d)"
+GLOWBERRY_PROBE_WORK="$work/structures" tools/structure-probe/places.sh "$work" ruin_warm_large_8
+tools/run-java.sh tools/storage-probe/StorageProbe.java "$work/brush" archaeology "$work/place/ruin_warm_large_8.txt"
+GLOWBERRY_BRUSH_TRACE="$work/brush/vanilla.tsv" cargo test -p glowberry-server --lib game::tests::archaeology
+```
+
+The two players record sounds and completion events. Each tick records
+the hand, wear, block, saved data and client preview. Sand and gravel use
+different faces. Two more runs turn away or switch items at tick 68. The
+last two reload the block entity at that tick, including the ruin sample.
+The first stroke consumes the table and seed. The rolled item survives
+the reload, while the face and stroke count are transient.
+
+A seeded trial chamber pot reveals its contents on first use. The other
+pots get empty, compatible and incompatible clicks before breaking by hand,
+pickaxe, Silk Touch or arrow. Compare the saved item and decorations, the
+client tag, particle packets and ordered drops. See the [pot circuits](../redstone-probe/README.md#decorated-pots)
+for machine transfers and the [gravity probe](../gravity-probe/README.md)
+for unsupported sand.

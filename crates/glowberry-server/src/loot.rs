@@ -1264,6 +1264,33 @@ pub(crate) fn entity_roll(world: &mut World, id: &str, mob: &Mob) -> Vec<ItemSta
     )
 }
 
+/// Archaeology and trial chamber pots both draw one stack from a saved table.
+pub(crate) fn single_stack(world: &mut World, id: &str, seed: i64, luck: f32) -> ItemStack {
+    if seed == 0 {
+        return command_roll(world, id, &ItemStack::EMPTY, None, luck)
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+    }
+    let mut result = ItemStack::EMPTY;
+    if let Some(table) = named_table(id) {
+        let context = Context {
+            tool: &ItemStack::EMPTY,
+            luck,
+            biome: None,
+            origin: Origin::Reward,
+        };
+        roll_table(table, &context, &mut CarverRandom::new(seed), &mut |drop| {
+            split(drop, &mut |stack| {
+                if result.is_empty() {
+                    result = stack
+                }
+            });
+        });
+    }
+    result
+}
+
 pub(crate) fn command_roll(
     world: &mut World,
     id: &str,

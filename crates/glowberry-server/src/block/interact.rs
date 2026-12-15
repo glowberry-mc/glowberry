@@ -185,6 +185,18 @@ pub fn player_break(
         return None;
     }
     (level.rules.behaviour(state).before_break)(level, pos, state, actor);
+    let state = if state.block() == glowberry_data::block::DECORATED_POT.block()
+        && glowberry_data::tags::item::BREAKS_DECORATED_POTS.contains(actor.main_hand.item().0)
+        && !crate::enchantments::list(actor.main_hand, false)
+            .iter()
+            .any(|e| {
+                glowberry_data::tags::enchantment::PREVENTS_DECORATED_POT_SHATTERING
+                    .contains(e.id as u32)
+            }) {
+        state.with(glowberry_data::property::CRACKED, true).unwrap()
+    } else {
+        state
+    };
     // The breaker's client shows its own effect.
     let id = i32::from(state.id());
     level.level_event(

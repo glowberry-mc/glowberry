@@ -79,6 +79,7 @@ mod beacon;
 mod boat;
 mod border;
 mod brew;
+mod brush;
 mod buckets;
 mod bundles;
 mod cauldrons;
@@ -202,6 +203,7 @@ async fn main() -> AppExit {
             "--fire" => state.farm = Some(farm::Mode::Fire),
             "--natural" => state.farm = Some(farm::Mode::Natural),
             "--gravity" => state.gravity = true,
+            "--brush" => state.brush = true,
             "--stats" => state.stats = true,
             "--scoreboard" => state.scoreboard = Some(scoreboard::Role::Player),
             "--scoreboard-watch" => state.scoreboard = Some(scoreboard::Role::Observer),
@@ -324,6 +326,7 @@ pub struct State {
     farm: Option<farm::Mode>,
     consume: bool,
     gravity: bool,
+    brush: bool,
     stats: bool,
     scoreboard: Option<scoreboard::Role>,
     suffocate: bool,
@@ -551,6 +554,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.suffocate {
         return suffocate::handle(bot, event, state.suffocate_hits).await;
+    }
+    if state.brush {
+        return brush::handle(bot, event).await;
     }
     if state.gravity {
         return gravity::handle(bot, event).await;

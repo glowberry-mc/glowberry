@@ -5,6 +5,7 @@ use glowberry_nbt::{Compound, Limits, Tag, read_network};
 use glowberry_protocol::item::ItemStack;
 use std::sync::OnceLock;
 
+pub const POT: &str = "minecraft:decorated_pot";
 pub const SHELF: &str = "minecraft:shelf";
 pub const BOOKS: &str = "minecraft:chiseled_bookshelf";
 pub const JUKEBOX: &str = "minecraft:jukebox";
@@ -17,6 +18,7 @@ pub struct Display {
 
 #[derive(Clone, Debug)]
 pub enum Contents {
+    Pot(ItemStack),
     Shelf([ItemStack; 3]),
     Books {
         items: [ItemStack; 6],
@@ -99,6 +101,7 @@ impl Contents {
 
     pub fn empty(id: &str) -> Option<Self> {
         Some(match id {
+            POT => Self::Pot(ItemStack::EMPTY),
             SHELF => Self::Shelf(Default::default()),
             BOOKS => Self::Books {
                 items: Default::default(),
@@ -116,6 +119,7 @@ impl Contents {
     }
     pub fn id(&self) -> &'static str {
         match self {
+            Self::Pot(_) => POT,
             Self::Shelf(_) => SHELF,
             Self::Books { .. } => BOOKS,
             Self::Disc { .. } => JUKEBOX,
@@ -125,16 +129,16 @@ impl Contents {
         match self {
             Self::Shelf(items) => items,
             Self::Books { items, .. } => items,
-            Self::Disc { item, .. } => std::slice::from_ref(item),
+            Self::Pot(item) | Self::Disc { item, .. } => std::slice::from_ref(item),
         }
     }
-    pub fn into_items(mut self) -> impl Iterator<Item = ItemStack> {
+    fn into_items(mut self) -> impl Iterator<Item = ItemStack> {
         (0..self.items().len())
             .map(move |i| {
                 std::mem::take(match &mut self {
                     Self::Shelf(items) => &mut items[i],
                     Self::Books { items, .. } => &mut items[i],
-                    Self::Disc { item, .. } => item,
+                    Self::Pot(item) | Self::Disc { item, .. } => item,
                 })
             })
             .filter(|stack| !stack.is_empty())
@@ -164,11 +168,36 @@ impl Contents {
 }
 
 impl Display {
+    pub fn pending(&self) -> Option<(&str, i64)> {
+        if !matches!(self.contents, Contents::Pot(_)) {
+            return None;
+        }
+        Some((
+            self.extra.str("LootTable")?,
+            self.extra.long("LootTableSeed").unwrap_or_default(),
+        ))
+    }
+
+    pub fn into_items(
+        mut self,
+        world: &mut crate::world::World,
+    ) -> impl Iterator<Item = ItemStack> + use<> {
+        if let Some((table, seed)) = self.pending() {
+            self.contents = Contents::Pot(crate::loot::single_stack(world, table, seed, 0.));
+        }
+        self.contents.into_items()
+    }
+
     pub fn load(mut contents: Contents, mut extra: Compound) -> Self {
         for key in ["id", "x", "y", "z", "keepPacked"] {
             extra.remove(key);
         }
         match &mut contents {
+            Contents::Pot(item) => {
+                if let Some(Tag::Compound(data)) = extra.remove("item") {
+                    *item = ItemStack::from_nbt(&data).unwrap_or_default();
+                }
+            }
             Contents::Shelf(items) => load_items(extra.remove("Items"), items),
             Contents::Books { items, last } => {
                 load_items(extra.remove("Items"), items);
@@ -224,6 +253,11 @@ impl Display {
                     data.insert("ticks_since_song_started", clock.elapsed(time));
                 }
             }
+            Contents::Pot(item) => {
+                if let Some(stack) = item.to_nbt(|_| {}) {
+                    data.insert("item", stack);
+                }
+            }
             slots => {
                 save_items(&mut data, slots.items());
                 if !data.contains("Items") {
@@ -240,6 +274,16 @@ impl Display {
     }
     pub fn update(&self) -> Tag {
         let mut data = Compound::new();
+        if let Contents::Pot(item) = &self.contents {
+            for key in ["sherds", "LootTable", "LootTableSeed"] {
+                if let Some(value) = self.extra.get(key) {
+                    data.insert(key, value.clone());
+                }
+            }
+            if let Some(stack) = item.to_nbt(|_| {}) {
+                data.insert("item", stack);
+            }
+        }
         if let Contents::Shelf(items) = &self.contents {
             save_items(&mut data, items);
             data.insert(

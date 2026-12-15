@@ -19,6 +19,7 @@ pub use engine::{
     table_sin,
 };
 use glowberry_block_updates::block as engine;
+use glowberry_data::property::Direction;
 #[cfg(test)]
 pub(crate) use vanilla::grow_test_tree;
 pub type BlockWorld<'a> = engine::BlockWorld<'a, World>;
@@ -46,3 +47,15 @@ pub(crate) use vanilla::redstone::{
 };
 pub use vanilla::{CauldronExchange, burning_at, portal};
 pub(crate) use vanilla::{rails, set_door_open, snow_rests_on, wind_burst};
+
+/// Where a direction sits in vanilla's order, which level events carry.
+pub(crate) fn direction_index(direction: Direction) -> i32 {
+    match direction {
+        Direction::Down => 0,
+        Direction::Up => 1,
+        Direction::North => 2,
+        Direction::South => 3,
+        Direction::West => 4,
+        Direction::East => 5,
+    }
+}
