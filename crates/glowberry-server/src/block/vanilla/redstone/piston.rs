@@ -221,6 +221,7 @@ fn block_event(
             extending: false,
             source: true,
             steps: 0,
+            saved_steps: 0,
             ticked: 0,
         },
     );
@@ -564,6 +565,7 @@ impl Structure {
                     extending,
                     source: false,
                     steps: 0,
+                    saved_steps: 0,
                     ticked: 0,
                 },
             );
@@ -581,6 +583,7 @@ impl Structure {
                     extending: true,
                     source: true,
                     steps: 0,
+                    saved_steps: 0,
                     ticked: 0,
                 },
             );
@@ -657,6 +660,7 @@ pub fn advance(level: &mut BlockWorld<'_>, pos: BlockPos) {
     };
     let now = level.game_time() as u32;
     if moving.steps < 2 {
+        moving.saved_steps = moving.steps;
         moving.steps += 1;
         moving.ticked = now;
         if let Some(entity) = level.world_mut().and_then(|w| w.block_entity_mut(pos)) {

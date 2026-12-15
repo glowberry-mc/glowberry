@@ -1968,3 +1968,45 @@ case stroke_clearance 96 7 -1 4 7536 0 7551 15
 0 stand 7540 0 4
 1 7538 0 4 redstone_block
 5 7538 0 4 air
+
+case stroke_tnt_slime 96 8 -1 4 7600 0 7615 15
+0 7600 -1 0 7615 -1 15 obsidian
+0 7602 0 4 piston[facing=east]
+0 7603 0 4 slime_block
+0 summon tnt 7604.5 0 4.5 {fuse:200}
+1 7601 0 4 redstone_block
+
+case stroke_mob_honey 96 8 -1 4 7616 0 7631 15
+0 7616 -1 0 7631 -1 15 obsidian
+0 7618 0 4 sticky_piston[facing=east]
+0 7619 0 4 honey_block
+0 summon pig 7619.5 0.9375 4.5 {Silent:1b,attributes:[{id:"minecraft:movement_speed",base:0.0d}]}
+1 7617 0 4 redstone_block
+5 7617 0 4 air
+
+case stroke_player_ceiling 96 6 -1 6 7632 0 7647 15
+0 7635 0 4 piston[facing=up]
+0 7635 1 4 stone
+0 7635 4 4 obsidian
+0 stand 7635 2 4
+1 7634 0 4 redstone_block
+
+case stroke_player_push 96 7 -1 4 7648 0 7663 15
+0 7648 -1 0 7663 -1 15 obsidian
+0 7650 0 4 piston[facing=east]
+0 7651 0 4 slime_block
+0 stand 7652 0 4
+1 7649 0 4 redstone_block
+
+case stroke_cloud 96 4 -1 4 7664 0 7679 15
+0 7666 0 4 piston[facing=east]
+0 7667 0 4 slime_block
+0 summon area_effect_cloud 7668.5 0 4.5 {Radius:0.5f,Duration:200}
+1 7665 0 4 redstone_block
+
+case stroke_resave 96 6 -1 4 7680 0 7695 15
+0 7682 0 4 piston[facing=east]
+0 7683 0 4 stone
+1 7681 0 4 redstone_block
+3 reload 7684 0 4
+3 reload 7684 0 4

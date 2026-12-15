@@ -338,7 +338,6 @@ struct Player {
     controls: riding::Controls,
     stance: survival::Stance,
     motion: movement::Motion,
-    piston_steps: f32,
     sprinting: bool,
     flying: bool,
     fly_speed: f32,
@@ -949,7 +948,6 @@ impl Game {
             controls: Default::default(),
             stance: survival::Stance::Standing,
             motion: movement::Motion::default(),
-            piston_steps: 0.,
             sprinting: false,
             flying: match game_mode {
                 GameMode::Spectator => true,

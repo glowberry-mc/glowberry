@@ -910,6 +910,29 @@ impl Entities {
         })
     }
 
+    pub(crate) fn set_piston_velocity(&mut self, slot: Slot, axis: usize, speed: f64) {
+        let velocity = match slot.pool() {
+            ITEMS => {
+                let item = self.item_mut(slot);
+                item.sync.urgent = true;
+                &mut item.vel
+            }
+            ORBS => &mut self.orb_mut(slot).velocity,
+            ARROWS => &mut self.arrow_mut(slot).velocity,
+            FALLING_BLOCKS => &mut self.falling_block_mut(slot).velocity,
+            TNT => &mut self.tnt_mut(slot).velocity,
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
+                &mut self.fireball_mut(slot).velocity
+            }
+            CARTS => &mut self.cart_mut(slot).velocity,
+            BOATS => &mut self.boat_mut(slot).velocity,
+            BOBBERS => &mut self.bobber_mut(slot).velocity,
+            EYES | CRYSTALS | FANGS | FRAMES | CLOUDS => return,
+            _ => &mut self.mob_mut(slot).vel,
+        };
+        velocity[axis] = speed;
+    }
+
     pub(crate) fn displace(
         &mut self,
         area: &Aabb,
