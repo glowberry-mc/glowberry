@@ -1,0 +1,242 @@
+//! Ownership and equipment stay in the saved fields. Wild animals only use
+//! the existing inline flags, collar colour and variant indices.
+use super::*;
+
+pub const CAT: &str = "minecraft:cat";
+pub const WOLF: &str = "minecraft:wolf";
+pub const PARROT: &str = "minecraft:parrot";
+pub const OCELOT: &str = "minecraft:ocelot";
+pub const SIT: u8 = 1;
+pub const TRUST: u8 = 2;
+
+pub(super) fn register(registry: &mut MobRegistry) {
+    registry.register(CAT, &CAT_TYPE);
+    registry.register(WOLF, &WOLF_TYPE);
+    registry.register(PARROT, &PARROT_TYPE);
+    registry.register(OCELOT, &OCELOT_TYPE);
+}
+
+pub fn owner(mob: &Mob) -> Option<Uuid> {
+    saved::read_uuid(mob.extra.as_ref()?, "Owner").map(Uuid::from_u128)
+}
+
+pub fn tame(mob: &mut Mob, uuid: Uuid) {
+    let extra = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
+    extra.insert("Owner", saved::uuid_words(uuid.as_u128()));
+    match mob.type_id.name() {
+        CAT => {
+            extra.insert("PersistenceRequired", true);
+        }
+        WOLF => {
+            mob.set_attribute("minecraft:max_health", 40.);
+            mob.health = mob.max_health();
+        }
+        _ => {}
+    }
+    mob.sync.dirty = true;
+}
+
+fn offspring(child: &mut Mob, first: &Mob, second: &Mob, rng: &mut Rng) {
+    let parent = if rng.below(2) == 0 { first } else { second };
+    child.variant = parent.variant;
+    child.state[1] = parent.state[1];
+    if let Some(uuid) = owner(first) {
+        tame(child, uuid);
+    } else if child.type_id.name() == OCELOT {
+        child.state[0] = first.state[0] & TRUST;
+    }
+}
+
+fn read(mob: &mut Mob, key: &str, value: &Tag) -> bool {
+    match (mob.type_id.name(), key) {
+        (CAT | WOLF, "CollarColor") => mob.state[1] = value.as_byte().unwrap_or(14) as u8 & 15,
+        (OCELOT, "Trusting") => mob.state[0] = u8::from(value.as_bool() == Some(true)) * TRUST,
+        (CAT | WOLF | PARROT, "Sitting") => {
+            mob.state[0] = u8::from(value.as_bool() == Some(true)) * SIT
+        }
+        (PARROT, "Variant") => mob.variant = value.as_int().unwrap_or(0).clamp(0, 4) as u8,
+        (WOLF, "anger_end_time") => return *value == Tag::Long(-1),
+        _ => return false,
+    }
+    true
+}
+
+pub fn anger_end(mob: &Mob) -> i64 {
+    mob.extra
+        .as_ref()
+        .and_then(|n| n.long("anger_end_time"))
+        .unwrap_or(-1)
+}
+
+fn write(mob: &Mob, nbt: &mut Compound) {
+    let kind = mob.type_id.name();
+    if kind == OCELOT {
+        nbt.insert("Trusting", mob.state[0] & TRUST != 0);
+        return;
+    }
+    nbt.insert("Sitting", mob.state[0] & SIT != 0);
+    if kind == PARROT {
+        nbt.insert("Variant", i32::from(mob.variant));
+    } else {
+        nbt.insert("CollarColor", mob.state[1] as i8);
+        if kind == WOLF {
+            nbt.insert("anger_end_time", anger_end(mob));
+        }
+    }
+}
+
+fn metadata(mob: &Mob, values: &mut Metadata<'_>) {
+    let kind = mob.type_id.name();
+    if kind == OCELOT {
+        values.push((18, EntityData::Bool(mob.state[0] & TRUST != 0)));
+        return;
+    }
+    let uuid = owner(mob);
+    values.push((
+        18,
+        EntityData::Byte((mob.state[0] & SIT) | (u8::from(uuid.is_some()) << 2)),
+    ));
+    values.push((19, EntityData::Owner(uuid)));
+    let colour = EntityData::VarInt(i32::from(mob.state[1]));
+    match kind {
+        CAT => values.extend([
+            (20, EntityData::CatVariant(mob.variant)),
+            (23, colour),
+            (24, EntityData::CatSound(mob.voice)),
+        ]),
+        WOLF => values.extend([
+            (21, colour),
+            (22, EntityData::VarLong(anger_end(mob))),
+            (23, EntityData::WolfVariant(mob.variant)),
+            (24, EntityData::WolfSound(mob.voice)),
+        ]),
+        _ => values.push((20, EntityData::VarInt(i32::from(mob.variant)))),
+    }
+}
+
+const BASE: MobType = MobType {
+    translation: "entity.minecraft.ocelot",
+    max_health: 10.,
+    width: 0.6_f32 as f64,
+    height: 0.7_f32 as f64,
+    eye_height: 0.595_f32 as f64,
+    speed: 0.3_f32 as f64,
+    navigation: &navigation::FARM_GROUND,
+    follow_range: 16.,
+    panic_speed: 1.25,
+    tempt_speed: 0.6,
+    breeding: Some(breed(0.3, 0.35, 0.2975)),
+    hostile: None,
+    natural_spawn: Some(NaturalSpawn::Animal {
+        ground_tag: tags::block::ANIMALS_SPAWNABLE_ON,
+    }),
+    food: Some(tags::item::OCELOT_FOOD),
+    tempt_item: None,
+    tracking_range: 160.,
+    riding: &Riding::ANIMAL,
+    fall_damage: false,
+    descent_scale: None,
+    appearance: None,
+    voice: None,
+    initial_state: [0, 14, 0, 0, 0],
+    loot: None,
+    sounds: &sounds!("ocelot"),
+    hooks: MobHooks {
+        metadata: Some(metadata),
+        read_field: Some(read),
+        write_fields: Some(write),
+        persistent: Some(|m| owner(m).is_some() || m.state[0] & TRUST != 0),
+        ..MobHooks::DEFAULT
+    },
+};
+
+const fn breed(baby_width: f64, baby_height: f64, baby_eye_height: f64) -> Breeding {
+    Breeding {
+        baby_width,
+        baby_height,
+        baby_eye_height,
+        follow_speed: 1.1,
+        offspring,
+        eating_sound: None,
+    }
+}
+
+static OCELOT_TYPE: MobType = BASE;
+static CAT_TYPE: MobType = MobType {
+    translation: "entity.minecraft.cat",
+    eye_height: 0.35,
+    natural_spawn: Some(NaturalSpawn::Animal {
+        ground_tag: tags::block::ANIMALS_SPAWNABLE_ON,
+    }),
+    food: Some(tags::item::CAT_FOOD),
+    breeding: Some(breed(0.3, 0.35, 0.175)),
+    appearance: Some(Variant {
+        registry: "minecraft:cat_variant",
+        default: "minecraft:black",
+    }),
+    voice: Some(Variant {
+        registry: "minecraft:cat_sound_variant",
+        default: "minecraft:classic",
+    }),
+    sounds: &sounds!("cat"),
+    hooks: MobHooks {
+        loot_table: Some("minecraft:entities/cat"),
+        // The only biome-independent natural cat entry is the hut override.
+        generated: Some(|mob, _, _, _| {
+            if let Some(id) = mob.ty.variant_id("minecraft:all_black", false) {
+                mob.variant = id;
+            }
+        }),
+        ..BASE.hooks
+    },
+    ..BASE
+};
+static WOLF_TYPE: MobType = MobType {
+    translation: "entity.minecraft.wolf",
+    natural_spawn: Some(NaturalSpawn::Animal {
+        ground_tag: tags::block::WOLVES_SPAWNABLE_ON,
+    }),
+    max_health: 8.,
+    height: 0.85_f32 as f64,
+    eye_height: 0.68,
+    food: Some(tags::item::WOLF_FOOD),
+    breeding: Some(breed(0.3, 0.425, 0.34)),
+    appearance: Some(Variant {
+        registry: "minecraft:wolf_variant",
+        default: "minecraft:pale",
+    }),
+    voice: Some(Variant {
+        registry: "minecraft:wolf_sound_variant",
+        default: "minecraft:classic",
+    }),
+    sounds: &sounds!("wolf"),
+    fall_damage: true,
+    panic_speed: 0.,
+    ..BASE
+};
+static PARROT_TYPE: MobType = MobType {
+    translation: "entity.minecraft.parrot",
+    max_health: 6.,
+    width: 0.5,
+    height: 0.9_f32 as f64,
+    eye_height: 0.54,
+    speed: 0.2_f32 as f64,
+    breeding: None,
+    food: Some(tags::item::PARROT_FOOD),
+    natural_spawn: Some(NaturalSpawn::Animal {
+        ground_tag: tags::block::PARROTS_SPAWNABLE_ON,
+    }),
+    sounds: &sounds!("parrot"),
+    descent_scale: Some(0.6),
+    navigation: &bee::flight::Air,
+    hooks: MobHooks {
+        loot_table: Some("minecraft:entities/parrot"),
+        flight: Some(FlightGoal::Perch),
+        generated: Some(|mob, _, _, random| {
+            mob.age = 0;
+            mob.variant = random.below(5) as u8;
+        }),
+        ..BASE.hooks
+    },
+    ..BASE
+};

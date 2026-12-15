@@ -1584,6 +1584,9 @@ impl Game {
                 self.players[index].vitals.is_dead(),
             );
         }
+        if health_damage > 0. {
+            self.release_parrots(index);
+        }
         if self.players[index].vitals.is_dead() {
             let player = &mut self.players[index];
             if player.combat.credit > 0 {

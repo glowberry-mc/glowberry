@@ -1,7 +1,7 @@
 //! A flying worker uses the usual navigation state. Only bees with a hive
 //! or a remembered flower allocate the two packed positions.
 
-mod flight;
+pub(super) mod flight;
 
 use super::*;
 use glowberry_anvil::Difficulty;

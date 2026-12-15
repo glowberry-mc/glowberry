@@ -927,3 +927,26 @@ also vary. The reactions fixture checks cramming, expiry during death,
 silverfish launch velocity and web placement on a ledge and in a pit.
 The [explosion probe](../explosion-probe/README.md#wind-charged)
 records the impulses separately.
+
+## Companions
+
+Run `tools/mob-probe/run.sh "$ref" companions` with a fresh directory outside
+the checkout. Set `GLOWBERRY_COMPANION_TRACE` to its `mobs.txt` for
+`cargo test -p glowberry-server --lib companions`.
+
+The encounter uses one survival player and a stone floor. Each species starts
+wild. The probe records its dimensions and attributes, then repeats the
+taming food until the saved owner or trust flag changes. It records each
+interaction separately, including the collar dye, body slot, sit order and
+love timer. A move of 18 blocks checks whether the companion catches up.
+The wolf takes a fractional hit in armour and sees a zombie hit its keeper.
+Two wild wolves test retaliation. The ocelot may stay out of reach. The
+`approached` row records whether it came within three blocks for the offer.
+The parrot encounter checks the player's shoulder fields and the sound
+made beside a zombie. If the bird misses the shoulder during the flight,
+the probe calls the player's shoulder insertion directly to check the save
+format. The Azalea encounter checks boarding through ordinary movement.
+
+The last plots put a creeper beside a stationary cat, then remove the keeper
+and reload the wolf. Joining with the same profile checks that the UUID,
+armour and ability to follow survived the reload.

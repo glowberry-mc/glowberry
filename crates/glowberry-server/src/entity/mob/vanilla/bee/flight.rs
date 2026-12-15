@@ -8,7 +8,7 @@ use glowberry_data::{block, tags};
 use glowberry_protocol::packets::block::{BlockPos, DIRECTIONS_3D};
 use smallvec::smallvec;
 
-pub(super) struct Air;
+pub(in crate::entity::mob::vanilla) struct Air;
 
 fn open(view: &View<'_>, at: BlockPos) -> bool {
     if !view.loaded(at) {

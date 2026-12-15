@@ -2,6 +2,7 @@
 
 mod aquatic;
 mod breeding;
+mod companions;
 pub(super) mod nether;
 use crate::enchantments::{self as enchanting, Context as EnchantContext};
 use glowberry_data::enchantments::ValueKind;
@@ -186,6 +187,7 @@ impl Game {
     }
 
     pub(super) fn tick_entities(&mut self) {
+        self.tick_shoulders();
         for player in &mut self.players {
             player.update_attack_item(self.ticks);
         }
@@ -376,6 +378,7 @@ impl Game {
         } else {
             target
         };
+        let target = self.companion_goal(slot, target);
         let swimmer = self.entities.mob(slot).ty.hooks.swimmer;
         let target = if let Some(kind) = swimmer {
             self.swimmer_goal(slot, kind, target)
@@ -385,6 +388,7 @@ impl Game {
         let flight = self.entities.mob(slot).ty.hooks.flight;
         match flight {
             Some(FlightGoal::Drift) => self.fly_ghast(slot),
+            Some(FlightGoal::Perch) if self.fly_parrot(slot, target) => return,
             Some(FlightGoal::Pollinate) if self.fly_bee(slot, target) => return,
             _ => {}
         }
@@ -688,8 +692,16 @@ impl Game {
             }
         }
         let previous_absorption = mob.effects.absorption();
+        let protected = victim == vanilla::companions::WOLF
+            && !kind.has(tags::damage_type::BYPASSES_WOLF_ARMOR)
+            && mob.equipment("body").item().name() == "minecraft:wolf_armor";
+        let mut absorbed = 0_f32;
         let mut resisted = 0.;
         let mitigate = |damage| {
+            if protected {
+                absorbed = damage;
+                return 0.;
+            }
             let armour = crate::vitals::armour_fraction(damage, defence[0], defence[1]);
             let armour = weapon
                 .as_ref()
@@ -875,6 +887,9 @@ impl Game {
                 }
             }
         }
+        if absorbed > 0. {
+            self.wear_wolf_armour(slot, absorbed.ceil() as u16);
+        }
         if let Some(index) = attack.cause.and_then(|(attacker, _)| {
             self.players
                 .iter()
@@ -894,6 +909,7 @@ impl Game {
             );
             if !hurt.killed {
                 self.anger_from_hit(slot, index);
+                self.alert_wolves(slot, index);
             }
             for (piece, name, damage, wear) in thorns {
                 self.hurt(index, crate::vitals::DamageKind::Thorns, damage);
@@ -938,6 +954,7 @@ impl Game {
         };
         if self.lead_interaction(index, slot, hand)
             || self.riding_interaction(index, slot, hand)
+            || self.use_companion(index, slot, hand)
             || self.take_from_golem(index, slot, hand)
             || self.offer_piglin_ingot(slot, index, hand)
             || self.use_villager(index, slot, hand == Hand::Main)

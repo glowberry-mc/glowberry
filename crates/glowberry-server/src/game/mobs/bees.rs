@@ -266,17 +266,17 @@ impl Game {
             if flight.search_delay == 0 {
                 self.visit_flower(slot, &mut flight);
             } else {
-                self.wander(slot);
+                self.wander_in_air(slot);
             }
         } else {
-            self.wander(slot);
+            self.wander_in_air(slot);
         }
         flight.store(self.entities.mob_mut(slot));
         false
     }
 
     /// False once a route search has failed on a goal update.
-    fn fly_to(&mut self, slot: Slot, destination: [f64; 3], speed: f32) -> bool {
+    pub(super) fn fly_to(&mut self, slot: Slot, destination: [f64; 3], speed: f32) -> bool {
         let mob = self.entities.mob_mut(slot);
         if block_at(mob.pos) == block_at(destination) {
             mob.reset_navigation();
@@ -301,7 +301,7 @@ impl Game {
         }
     }
 
-    fn wander(&mut self, slot: Slot) {
+    pub(super) fn wander_in_air(&mut self, slot: Slot) {
         let mob = self.entities.mob_mut(slot);
         if let Some(step) = mob.navigate(&self.world, &mut self.pathfinder, None, &mut self.rng) {
             approach(mob, step.point, Aim::Waypoint(1.0));
@@ -325,7 +325,7 @@ impl Game {
         }
         bee::set_home(mob, home);
         let Some(home) = home else {
-            self.wander(slot);
+            self.wander_in_air(slot);
             return false;
         };
         if distance_squared(mob.pos, centre(home)) < 4.0 {
@@ -382,7 +382,7 @@ impl Game {
             let Some(plant) = local else {
                 bee::set_flower(mob, remembered);
                 flight.search_delay = self.rng.between(20, 60) as u8;
-                self.wander(slot);
+                self.wander_in_air(slot);
                 return;
             };
             // The search clock restarts on the first tick of an attempt,
