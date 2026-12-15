@@ -116,6 +116,7 @@ mod recipe;
 mod redstone;
 mod ride;
 mod scoreboard;
+mod shelves;
 mod signs;
 mod skeleton;
 mod sleep;
@@ -183,6 +184,7 @@ async fn main() -> AppExit {
             "--storage" => state.storage = Some(storage::Visit::Store),
             "--storage-restart" => state.storage = Some(storage::Visit::Restart),
             "--hopper" => state.hopper = true,
+            "--shelves" => state.shelves = true,
             "--aquatic" => state.aquatic = true,
             "--bucket" => state.bucket = true,
             "--copper" => state.copper = true,
@@ -306,6 +308,7 @@ pub struct State {
     drank: Arc<AtomicBool>,
     smelt: bool,
     hopper: bool,
+    shelves: bool,
     storage: Option<storage::Visit>,
     bundles: Option<bool>,
     loot: Option<bool>,
@@ -610,6 +613,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if let Some(visit) = state.storage {
         return storage::handle(bot, event, visit).await;
+    }
+    if state.shelves {
+        return shelves::handle(bot, event).await;
     }
     if state.hopper {
         return hopper::handle(bot, event).await;

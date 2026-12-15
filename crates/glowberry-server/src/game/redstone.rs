@@ -13,7 +13,7 @@ use super::{GameMode, Player, projectiles::Shot};
 use crate::{
     block::{
         BlockWorld, DirectionExt, Dispense, EntityView, dispense_slot, entered_tripwire,
-        hit_target, is_plate, is_target, is_tripwire, redstone, stepped_on,
+        hit_target, is_plate, is_target, is_tripwire, stepped_on,
     },
     entity::{Entities, arrow::Pickup, intersects, projectile},
 };
@@ -132,7 +132,7 @@ impl super::Game {
         let mut changed = std::mem::take(&mut self.world.container_changes);
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
         for pos in changed.drain(..) {
-            redstone::notify_comparators(&mut level, pos);
+            crate::block::display::changed(&mut level, pos);
         }
         let effects = level.effects;
         self.world.container_changes = changed;

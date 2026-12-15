@@ -177,6 +177,29 @@ static SMOKER: ContainerRules = ContainerRules {
     accepts: |_, slot, current, stack| furnace_accepts(FurnaceKind::Smoker, slot, current, stack),
     ..FURNACE_RULES
 };
+const DISPLAY: ContainerRules = ContainerRules {
+    items: |w, p| crate::block::display::read(w, p).map_or(&[], super::display::Contents::items),
+    set: crate::block::display::write,
+    ..ContainerRules::OPAQUE
+};
+static SHELF: ContainerRules = ContainerRules {
+    slot_count: 3,
+    ..DISPLAY
+};
+static BOOKS: ContainerRules = ContainerRules {
+    slot_count: 6,
+    limit: |_| 1,
+    accepts: |_, _, current, item| {
+        current.is_empty() && tags::item::BOOKSHELF_BOOKS.contains(item.item().0)
+    },
+    ..DISPLAY
+};
+static JUKEBOX: ContainerRules = ContainerRules {
+    slot_count: 1,
+    limit: |_| 1,
+    accepts: |_, _, current, item| current.is_empty() && super::display::song(item).is_some(),
+    ..DISPLAY
+};
 static OPAQUE: ContainerRules = ContainerRules::OPAQUE;
 
 pub fn register_vanilla(rules: &mut Rules, block: BlockId) {
@@ -190,13 +213,10 @@ pub fn register_vanilla(rules: &mut Rules, block: BlockId) {
         Some("minecraft:blast_furnace") => &BLAST_FURNACE,
         Some("minecraft:smoker") => &SMOKER,
         Some("minecraft:brewing_stand") => &STAND,
-        Some(
-            "minecraft:crafter"
-            | "minecraft:decorated_pot"
-            | "minecraft:chiseled_bookshelf"
-            | "minecraft:jukebox"
-            | "minecraft:shelf",
-        ) => &OPAQUE,
+        Some("minecraft:crafter" | "minecraft:decorated_pot") => &OPAQUE,
+        Some("minecraft:shelf") => &SHELF,
+        Some("minecraft:chiseled_bookshelf") => &BOOKS,
+        Some("minecraft:jukebox") => &JUKEBOX,
         _ => return,
     };
     rules.register_container(block, definition);

@@ -65,6 +65,10 @@ pub trait BlockEntityStore {
         None
     }
 
+    fn playlist(&self, _pos: BlockPos) -> Option<i16> {
+        None
+    }
+
     fn brewing(&self, _pos: BlockPos) -> Option<[i16; 4]> {
         None
     }
@@ -90,6 +94,17 @@ pub trait BlockEntityStore {
 impl BlockEntityStore for World {
     fn maps(&mut self) -> Option<&mut Maps> {
         Some(self.maps())
+    }
+
+    fn playlist(&self, pos: BlockPos) -> Option<i16> {
+        let below = relative(pos, Direction::Down);
+        if !crate::block::display::is_playlist(self, below) {
+            return None;
+        }
+        let next = crate::block::display::read(self, below)
+            .filter(|contents| contents.playing())
+            .and_then(|_| crate::block::display::next(self, pos));
+        Some(next.map_or(-1, |slot| slot as i16))
     }
 
     fn brewing(&self, pos: BlockPos) -> Option<[i16; 4]> {
@@ -355,6 +370,12 @@ impl OpenContainer {
             StorageKind::Dispenser | StorageKind::Dropper => "minecraft:generic_3x3",
             StorageKind::Hopper | StorageKind::ShulkerBox | StorageKind::BrewingStand => kind.id(),
             StorageKind::Crafter => "minecraft:crafter_3x3",
+            _ if kind.is_chest()
+                && secondary.is_none()
+                && store.playlist(primary.pos()).is_some() =>
+            {
+                "minecraft:jukebox"
+            }
             _ if secondary.is_some() => "minecraft:generic_9x6",
             _ => "minecraft:generic_9x3",
         });
@@ -513,6 +534,16 @@ impl OpenContainer {
                     && let Some(values) = store.brewing(primary.pos())
                 {
                     sync_properties(self.sync.container_id, properties, values, true, send);
+                } else if kind.is_chest()
+                    && secondary.is_none()
+                    && let Some(value) = store.playlist(primary.pos())
+                {
+                    properties[0] = value;
+                    send(encode(&ContainerSetData {
+                        container_id: self.sync.container_id,
+                        id: 0,
+                        value,
+                    }));
                 }
             }
         }
@@ -608,6 +639,17 @@ impl OpenContainer {
                     && let Some(values) = store.brewing(primary.pos())
                 {
                     sync_properties(self.sync.container_id, properties, values, false, send);
+                } else if kind.is_chest()
+                    && secondary.is_none()
+                    && let Some(value) = store.playlist(primary.pos())
+                    && properties[0] != value
+                {
+                    properties[0] = value;
+                    send(encode(&ContainerSetData {
+                        container_id: self.sync.container_id,
+                        id: 0,
+                        value,
+                    }));
                 }
             }
         }

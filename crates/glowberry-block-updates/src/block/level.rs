@@ -49,6 +49,7 @@ const MAX_CHAINED_UPDATES: u32 = 1_000_000;
 /// One neighbour's turn to hear about a change.
 #[derive(Clone, Copy)]
 enum Update {
+    Sound(BlockPos, SoundEventId),
     /// The neighbours of `pos` hear that it changed, one per step, skipping
     /// `skip`. `next` indexes [`fluid::NOTIFY_ORDER`].
     Neighbours {
@@ -58,7 +59,10 @@ enum Update {
         source: BlockId,
     },
     /// `pos` alone hears that a neighbour changed.
-    Neighbour { pos: BlockPos, source: BlockId },
+    Neighbour {
+        pos: BlockPos,
+        source: BlockId,
+    },
     /// `pos` hears that its neighbour towards `direction` became `neighbour`.
     Shape {
         pos: BlockPos,
@@ -253,6 +257,10 @@ pub enum Effect<D> {
     },
     /// A player right-clicked a block that opens a container screen.
     OpenMenu {
+        entity_id: i32,
+        pos: BlockPos,
+    },
+    SwapShelves {
         entity_id: i32,
         pos: BlockPos,
     },
@@ -751,6 +759,13 @@ impl<'a, W: Host> BlockWorld<'a, W> {
         state
     }
 
+    /// A block can finish reshaping its neighbours before playing its sound.
+    pub fn sound_after_updates(&mut self, pos: BlockPos, name: &str) {
+        if let Some(sound) = SoundEventId::from_name(name) {
+            self.queue(Update::Sound(pos, sound));
+        }
+    }
+
     fn queue(&mut self, update: Update) {
         let updates = &mut self.changes.updates;
         let running = updates.count > 0;
@@ -792,6 +807,11 @@ impl<'a, W: Host> BlockWorld<'a, W> {
     fn step(&mut self) -> bool {
         let top = self.changes.updates.stack.len() - 1;
         match self.changes.updates.stack[top] {
+            Update::Sound(pos, sound) => {
+                self.changes.updates.stack.pop();
+                self.play_sound_as(pos, sound, Sound::BLOCKS, 1., 1.);
+                false
+            }
             Update::Neighbours {
                 pos,
                 skip,

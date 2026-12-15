@@ -2808,6 +2808,7 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
             | Effect::Dispense { .. }
             | Effect::HarvestHive { .. }
             | Effect::OpenMenu { .. }
+            | Effect::SwapShelves { .. }
             | Effect::PutBook { .. }
             | Effect::UseSign { .. }
             | Effect::CopperGolem { .. }

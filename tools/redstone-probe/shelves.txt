@@ -1,0 +1,51 @@
+case interact_shelves 200 40 -1 3 1808 0 1823 15
+0 1808 -1 0 1823 -1 15 stone
+0 1812 0 4 oak_shelf[facing=north]
+0 1812 0 6 chiseled_bookshelf[facing=north]
+0 1812 0 8 jukebox
+0 1812 0 10 jukebox[playlist_mode=true]
+0 1813 0 4 comparator[facing=west]
+0 1813 0 6 comparator[facing=west]
+0 1813 0 8 comparator[facing=west]
+2 touch 1812 0 4 diamond:north
+3 touch 1812 0 6 book:north:low
+4 touch 1812 0 8 music_disc_13
+5 touch 1812 0 10 music_disc_cat
+8 touch 1812 0 4 apple:north
+9 touch 1812 0 6 apple:north:low
+10 touch 1812 0 8 music_disc_cat
+11 touch 1812 0 10 music_disc_13
+15 touch 1812 0 4 air:north
+16 touch 1812 0 6 air:north:low
+17 touch 1812 0 8 air
+18 touch 1812 0 10 air
+20 1811 0 4 oak_shelf[facing=north]
+21 1810 0 4 redstone_block
+22 touch 1812 0 4 diamond:north:slot4
+23 1812 0 5 redstone_block
+24 touch 1812 0 4 emerald:north:slot4
+25 touch 1811 0 4 air:north
+26 touch 1812 0 8 air:sneak
+27 touch 1812 0 8 music_disc_13
+28 touch 1812 0 8 air:sneak
+29 touch 1812 0 6 enchanted_book:north
+30 touch 1812 0 6 book:north
+31 touch 1812 0 6 air:north:slot4
+32 touch 1812 0 4 air:east
+33 touch 1812 0 4 apple:north
+34 1812 0 5 air
+35 touch 1812 0 4 air:north
+36 touch 1812 0 4 air:north
+0 1812 0 12 jukebox
+0 1812 1 12 hopper[facing=down]
+0 1814 0 6 redstone_wire
+0 1814 0 8 redstone_wire
+0 1811 0 8 redstone_lamp
+2 items 1812 1 12 0 stone 1
+4 items 1812 1 12 1 music_disc_cat 1
+6 reload 1812 0 8
+7 reload 1812 0 6
+9 reload 1812 0 12
+37 touch 1812 0 6 book:north:low:edge
+38 touch 1812 0 6 air:north:low:edge
+39 touch 1812 0 6 apple:north

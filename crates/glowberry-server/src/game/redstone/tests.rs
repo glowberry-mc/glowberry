@@ -303,7 +303,12 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
                 .unwrap()
                 .data
                 .save_nbt(pos, world.game_time());
-            world.set_block_entity(pos, BlockEntityData::from_nbt(Box::new(nbt)));
+            let old = level.block(pos);
+            crate::block::display::interrupt(&mut level, pos, old);
+            level
+                .world_mut()
+                .unwrap()
+                .set_block_entity(pos, BlockEntityData::from_nbt(Box::new(nbt)));
         }
         Kind::Items([x, y, z], slot, item, count) => {
             let pos = BlockPos::new(x, layout.y + y, z);
@@ -338,6 +343,7 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
                 let storage = world.block_entity_mut(pos).unwrap().as_storage_mut();
                 storage.unwrap().items[slot] = stack;
             }
+            crate::block::display::chest_changed(world, pos);
             // Vanilla's `item replace` doesn't tell a hopper's comparators.
             if !name.ends_with("hopper") {
                 crate::block::redstone::notify_comparators(&mut level, pos);
@@ -568,10 +574,15 @@ fn touch(game: &mut Game, pos: BlockPos, action: &str, out: &mut String, prefix:
                 pos,
                 face: match args.next() {
                     Some("east") => Direction::East,
+                    Some("north") => Direction::North,
                     Some("down") => Direction::Down,
                     _ => Direction::Up,
                 },
-                cursor: [0.5, if action.contains(":low") { 0.25 } else { 0.75 }, 0.5],
+                cursor: [
+                    if action.contains(":edge") { 0.125 } else { 0.5 },
+                    if action.contains(":low") { 0.25 } else { 0.75 },
+                    0.5,
+                ],
                 inside: false,
                 world_border: false,
             };
@@ -811,6 +822,40 @@ fn run(layouts: &[Layout<'_>]) -> String {
             game.world.trace = None;
             let snapshot = layout.snapshot(&mut previous, |pos| game.world.block(pos).id().into());
             writeln!(out, "{prefix}={snapshot}").unwrap();
+            if layout.name == "interact_shelves" {
+                for z in [4, 6, 8, 10, 12] {
+                    let pos = BlockPos::new(1812, layout.y, z);
+                    let Some(entity) = game.world.block_entity(pos) else {
+                        continue;
+                    };
+                    let data = entity.data.save_nbt(pos, game.world.game_time());
+                    write!(
+                        out,
+                        "{prefix}display {z} {} {}",
+                        data.int("last_interacted_slot").unwrap_or(-1),
+                        data.long("ticks_since_song_started").unwrap_or(-1)
+                    )
+                    .unwrap();
+                    for item in data
+                        .list("Items")
+                        .unwrap_or_default()
+                        .iter()
+                        .filter_map(|tag| tag.as_compound())
+                    {
+                        write!(
+                            out,
+                            " {}={}",
+                            item.byte("Slot").unwrap(),
+                            item.str("id").unwrap()
+                        )
+                        .unwrap();
+                    }
+                    if let Some(record) = data.compound("RecordItem") {
+                        write!(out, " 0={}", record.str("id").unwrap()).unwrap();
+                    }
+                    out.push('\n');
+                }
+            }
             if layout.name.starts_with("dispense_") {
                 let mut seen = std::collections::HashSet::new();
                 for action in &layout.actions {
@@ -1513,4 +1558,88 @@ fn standalone_matches_redstone_traces() {
             }
         }
     }
+}
+
+#[test]
+fn jukebox_listeners_match_storage_probe() {
+    use glowberry_protocol::{Clientbound, Reader, packets::block::LevelEvent};
+    let Some(path) = std::env::var_os("GLOWBERRY_JUKEBOX_TRACE") else {
+        return;
+    };
+    let reference = fs::read_to_string(path).unwrap();
+    let dir = TestWorld(std::env::temp_dir().join(format!("glowberry-songs-{}", Uuid::new_v4())));
+    let mut game = open_game(&dir.0);
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    let mut listeners = [
+        join_probe(&mut game, [0.5, 140., 2.5]),
+        join_probe(&mut game, [0.5, 140., 2.5]),
+    ];
+    game.set_game_mode(0, glowberry_protocol::packets::play::GameMode::Survival);
+    let pos = BlockPos::new(0, 140, 0);
+    game.world.set_block(pos, glowberry_data::block::JUKEBOX);
+    for action in ["air", "music_disc_13", "music_disc_cat", "air"] {
+        touch(&mut game, pos, action, &mut String::new(), "");
+    }
+    for (name, rx) in ["listener", "witness"].into_iter().zip(&mut listeners) {
+        let expected: Vec<_> = reference
+            .lines()
+            .skip_while(|line| *line != "cover air")
+            .skip(1)
+            .take_while(|line| !line.starts_with("cover "))
+            .filter(|line| line.starts_with(name))
+            .collect();
+        assert!(!expected.is_empty());
+        let mut actual = vec![];
+        while let Ok(bytes) = rx.try_recv() {
+            let mut reader = Reader::new(&bytes);
+            if reader.varint().unwrap() != LevelEvent::ID {
+                continue;
+            }
+            let event = i32::from_be_bytes(reader.bytes(4).unwrap().try_into().unwrap());
+            assert_eq!(reader.i64().unwrap(), pos.packed());
+            let data = i32::from_be_bytes(reader.bytes(4).unwrap().try_into().unwrap());
+            actual.push(format!("{name} {event} {data}"));
+        }
+        assert_eq!(actual, expected);
+    }
+
+    use glowberry_protocol::packets::inventory::{ContainerSetData, OpenScreen};
+    let above = BlockPos::new(0, 141, 0);
+    let mut menus = Vec::new();
+    for name in ["barrel", "chest", "copper_chest"] {
+        let cover = state(name);
+        let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+        level.set_block(above, cover, flags::DEFAULT);
+        let effects = level.effects;
+        game.apply_effects(effects);
+        game.open_storage(0, above, cover);
+        while let Ok(bytes) = listeners[0].try_recv() {
+            let mut reader = Reader::new(&bytes);
+            match reader.varint().unwrap() {
+                OpenScreen::ID => {
+                    let payload = reader.bytes(reader.remaining()).unwrap();
+                    let mut row = String::from("menu\t");
+                    for byte in payload {
+                        write!(row, "{byte:02x}").unwrap();
+                    }
+                    menus.push(row);
+                }
+                ContainerSetData::ID => {
+                    reader.varint().unwrap();
+                    menus.push(format!(
+                        "property {} {}",
+                        reader.u16().unwrap(),
+                        reader.u16().unwrap() as i16
+                    ));
+                }
+                _ => {}
+            }
+        }
+        game.close_open_container(0, false);
+    }
+    let expected: Vec<_> = reference
+        .lines()
+        .filter(|row| row.starts_with("menu\t") || row.starts_with("property "))
+        .collect();
+    assert_eq!(menus, expected);
 }

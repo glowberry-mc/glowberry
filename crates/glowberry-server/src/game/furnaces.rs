@@ -68,6 +68,21 @@ impl Game {
                     self.spawn_block_drop(pos, change.remainder);
                     self.notify_container_changes();
                 }
+                Some(tick @ (InventoryTick::SongEnded | InventoryTick::Playlist)) => {
+                    self.world.skip_inventory_ticker(index);
+                    let mut level =
+                        BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                    let ended = matches!(tick, InventoryTick::SongEnded);
+                    if ended {
+                        level.level_event(None, 1011, pos, 0);
+                    }
+                    crate::block::display::advance(&mut level, pos);
+                    if ended {
+                        level.notify_neighbours(pos, glowberry_data::block::JUKEBOX.block());
+                    }
+                    let effects = level.effects;
+                    self.apply_effects(effects);
+                }
                 Some(InventoryTick::Campfire(drops)) => {
                     if drops.iter().any(|stack| !stack.is_empty()) {
                         self.changes.record(pos, true);

@@ -23,6 +23,7 @@ use crate::{effects::EffectId, world::chunk::ChunkPos};
 
 pub mod brewing;
 pub mod campfire;
+pub mod display;
 pub mod furnace;
 mod hive;
 pub use glowberry_block_updates::{DIRECTION_IDS, MovingBlock, scheduled::LocalPos};
@@ -490,6 +491,7 @@ impl Beacon {
 pub enum BlockEntityData {
     Storage(StorageBlockEntity),
     Furnace(Box<Furnace>),
+    Display(Box<display::Display>),
     Campfire(Box<campfire::Campfire>),
     Hive(Box<Hive>),
     Beacon(Beacon),
@@ -507,6 +509,7 @@ pub enum BlockEntityData {
 impl BlockEntityData {
     pub fn metadata(&self) -> Option<&Compound> {
         match self {
+            BlockEntityData::Display(d) => Some(&d.extra),
             BlockEntityData::Storage(storage) => storage.extra.as_deref(),
             BlockEntityData::Furnace(furnace) => Some(&furnace.extra),
             BlockEntityData::Hive(hive) => Some(&hive.data),
@@ -546,7 +549,8 @@ impl BlockEntityData {
                     kind: StorageKind::Hopper | StorageKind::BrewingStand,
                     ..
                 })
-        ) || matches!(self, Self::Hive(hive) if !hive.occupants().is_empty())
+        ) || matches!(self,Self::Display(d) if d.contents.playing())
+            || matches!(self, Self::Hive(hive) if !hive.occupants().is_empty())
     }
 
     pub fn from_nbt(nbt: Box<Compound>) -> Self {
@@ -557,6 +561,8 @@ impl BlockEntityData {
             Self::Furnace(Box::new(Furnace::from_nbt(kind, *nbt)))
         } else if matches!(id, "minecraft:sign" | "minecraft:hanging_sign") {
             Self::Sign(Box::new(Sign::load(*nbt)))
+        } else if let Some(contents) = display::Contents::empty(id) {
+            Self::Display(Box::new(display::Display::load(contents, *nbt)))
         } else if id == campfire::ID {
             Self::Campfire(Box::new(campfire::Campfire::load(*nbt)))
         } else if id == "minecraft:beacon" {
@@ -762,6 +768,7 @@ impl BlockEntityData {
                 }
                 nbt
             }
+            Self::Display(d) => d.save(base(d.contents.id())),
             Self::Campfire(fire) => fire.save(base(campfire::ID)),
             Self::Furnace(furnace) => {
                 let mut nbt = base(furnace.kind.id());
@@ -816,6 +823,9 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
     for be in block_entities {
         let type_id = match &be.data {
             BlockEntityData::Storage(s) => s.kind.network_type_id(),
+            BlockEntityData::Display(d) => StaticRegistry::get("minecraft:block_entity_type")
+                .and_then(|r| r.id_of(d.contents.id()))
+                .map(|id| id as i32),
             BlockEntityData::Campfire(_) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of(campfire::ID))
                 .map(|id| id as i32),
@@ -885,6 +895,8 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
             update.write_network(out);
         } else if let BlockEntityData::Sign(sign) = &be.data {
             sign.update().write_network(out);
+        } else if let BlockEntityData::Display(d) = &be.data {
+            d.update().write_network(out);
         } else if let BlockEntityData::Campfire(fire) = &be.data {
             fire.update().write_network(out);
         } else if let BlockEntityData::Moving(moving) = &be.data {

@@ -148,7 +148,7 @@ impl Pulse {
         if target.insert(world, self.facing.opposite(), one, None) == 1 {
             take(world, self.pos, self.slot);
             let (first, second) = target.positions();
-            redstone::notify_comparators(level, first);
+            crate::block::display::changed(level, first);
             if let Some(second) = second {
                 redstone::notify_comparators(level, second);
             }

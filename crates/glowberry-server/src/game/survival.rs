@@ -544,6 +544,11 @@ impl Game {
                 }
             }
             BlockEntityData::Lectern(desk) => self.spawn_block_drop(pos, desk.book),
+            BlockEntityData::Display(d) => {
+                for stack in d.contents.into_items() {
+                    self.spawn_block_drop(pos, stack);
+                }
+            }
             BlockEntityData::Campfire(fire) => {
                 for stack in fire.items {
                     self.spawn_block_drop(pos, stack);
@@ -920,6 +925,16 @@ impl Game {
                     if let Some(index) = self.players.iter().position(|p| p.entity_id == entity_id)
                     {
                         self.use_sign(index, pos, hand);
+                    }
+                }
+                block::Effect::SwapShelves { entity_id, pos } => {
+                    if let Some(player) = self.players.iter_mut().find(|p| p.entity_id == entity_id)
+                    {
+                        let mut level =
+                            block::BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                        block::display::swap(&mut level, pos, &mut player.inventory);
+                        let effects = level.effects;
+                        self.apply_effects(effects);
                     }
                 }
                 block::Effect::PutBook {
