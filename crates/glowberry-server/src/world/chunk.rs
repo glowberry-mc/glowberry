@@ -129,12 +129,22 @@ impl Section {
         } else {
             (0, 0, Biomes::Uniform(0))
         };
+        // The job format leaves the portal count out, so recount it from the palette.
+        let mut portals = 0;
+        if blocks.any_state(is_portal) {
+            blocks.count(|state, count| {
+                if is_portal(state) {
+                    portals += count;
+                }
+            });
+        }
         Self {
             non_air,
             blocks,
             fluids,
             random_blocks,
             biomes,
+            portals,
         }
     }
 
