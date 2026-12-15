@@ -51,7 +51,7 @@ use glowberry_light::Height;
 use glowberry_protocol::packets::block::BlockPos;
 #[cfg(feature = "embedded")]
 pub(super) use inline::RegionStorage;
-use tracing::{debug, error, info};
+use tracing::{debug, error};
 
 use crate::entity::mob::MobRegistry;
 
@@ -794,27 +794,19 @@ impl Worker {
                 }
             }
         }
-        self.drain_in_flight(&requests);
-        self.finish_writes();
-        !self.failed
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn drain_in_flight(&mut self, requests: &Receiver<Request>) {
-        while self.in_flight_writes > 0 || self.in_flight_prelights > 0 {
-            match requests.recv() {
-                Ok(Request::EncodedSave(done)) => self.finish_encoded(done),
-                Ok(Request::Prelit(pos, chunk)) => {
-                    self.in_flight_prelights -= 1;
-                    self.promote_chunk(pos, chunk);
-                }
-                Ok(Request::FindCaveSpider(spots, claim, reply)) => {
-                    self.find_cave_spider(spots, claim, reply);
-                }
-                Ok(_) => {}
-                Err(_) => break,
-            }
+        // No more reads or saves can arrive after shutdown. Keep the pool
+        // encoding the backlog and put neighbouring writes together without
+        // moving a save copy behind an unload.
+        self.order
+            .make_contiguous()
+            .sort_unstable_by_key(|pos| (self.pending[pos].copy.is_none(), pos.x >> 5, pos.z >> 5));
+        let queued = self.order.len();
+        self.flush_writes(&requests);
+        self.storage.close_all();
+        if queued > 0 {
+            tracing::info!(chunks = queued, "finished saving chunks");
         }
+        !self.failed
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -890,13 +882,56 @@ impl Worker {
                 self.write_next();
                 continue;
             }
-            match requests.recv() {
-                Ok(Request::EncodedSave(done)) => self.finish_encoded(done),
-                Ok(Request::FindCaveSpider(spots, claim, reply)) => {
-                    self.find_cave_spider(spots, claim, reply);
+            // Only wait for jobs already dispatched. Each completion still
+            // occupies its normal encoder slot until the batch lands.
+            let mut batch = smallvec::SmallVec::<[EncodedSave; 8]>::new();
+            let count = self.in_flight_writes.min(batch.inline_size());
+            while batch.len() < count {
+                match requests.recv() {
+                    Ok(Request::EncodedSave(done)) => batch.push(done),
+                    Ok(Request::FindCaveSpider(spots, claim, reply)) => {
+                        self.find_cave_spider(spots, claim, reply);
+                    }
+                    Ok(other) => self.deferred.push_back(other),
+                    Err(_) => {
+                        self.failed = true;
+                        return;
+                    }
                 }
-                Ok(other) => self.deferred.push_back(other),
-                Err(_) => break,
+            }
+            let saved = self.try_write_batch(&batch);
+            for done in batch {
+                self.complete_encoded(done, saved);
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn try_write_batch(&mut self, batch: &[EncodedSave]) -> bool {
+        if batch.len() < 2 {
+            return false;
+        }
+        let mut chunks = smallvec::SmallVec::<[_; 8]>::new();
+        for done in batch {
+            let Ok(bytes) = &done.result else {
+                return false;
+            };
+            if !self.is_current(done) {
+                return false;
+            }
+            chunks.push((done.pos.x, done.pos.z, bytes.as_slice()));
+        }
+        let storage = &mut self.storage;
+        #[cfg(feature = "embedded")]
+        let RegionStorage::Disk(storage) = storage else {
+            unreachable!("only disk saves use encoders");
+        };
+        match timing::WRITE.measure(|| storage.try_write_new(&chunks)) {
+            Ok(written) => written,
+            Err(error) => {
+                self.failed = true;
+                error!("saving region batch: {error}. Retrying individually");
+                false
             }
         }
     }
@@ -915,18 +950,6 @@ impl Worker {
                 let stage = promote.then_some(Stage::Decorated);
                 self.queue_write(pos, chunk, time, stage, None);
             }
-        }
-    }
-
-    fn finish_writes(&mut self) {
-        let queued = self.order.len();
-        while !self.order.is_empty() {
-            self.write_next();
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        self.storage.close_all();
-        if queued > 0 {
-            info!(chunks = queued, "finished saving chunks");
         }
     }
 
@@ -1439,13 +1462,21 @@ impl Worker {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn finish_encoded(&mut self, done: EncodedSave) {
-        self.in_flight_writes -= 1;
-        let is_current = self
-            .pending
+    fn is_current(&self, done: &EncodedSave) -> bool {
+        self.pending
             .get(&done.pos)
-            .is_some_and(|entry| entry.generation == done.generation);
-        if !is_current {
+            .is_some_and(|entry| entry.generation == done.generation)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn finish_encoded(&mut self, done: EncodedSave) {
+        self.complete_encoded(done, false);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn complete_encoded(&mut self, done: EncodedSave, saved: bool) {
+        self.in_flight_writes -= 1;
+        if !self.is_current(&done) {
             return;
         }
         let entry = self
@@ -1456,6 +1487,9 @@ impl Worker {
         debug!(partial = entry.stage.is_some(), "chunk write");
         self.written += 1;
         let result = done.result.and_then(|bytes| {
+            if saved {
+                return Ok(());
+            }
             write_compressed_region(&mut self.storage, done.pos, &bytes).map_err(|e| e.to_string())
         });
         self.after_write(done.pos, &entry.chunk, entry.stage, result);
@@ -1932,6 +1966,11 @@ mod tests {
 
         fn worker(&self) -> (Worker, Receiver<Request>, Receiver<Loaded>) {
             let (done, requests) = channel();
+            let (worker, inbox) = self.worker_on(done);
+            (worker, requests, inbox)
+        }
+
+        fn worker_on(&self, done: Sender<Request>) -> (Worker, Receiver<Loaded>) {
             let (loaded, inbox) = channel();
             let pool = Pool::start(Arc::new(Overworld::new(42, true)), 1, done);
             let worker = Worker::new(
@@ -1943,7 +1982,7 @@ mod tests {
                 Copies::default(),
                 loaded,
             );
-            (worker, requests, inbox)
+            (worker, inbox)
         }
     }
 
@@ -1977,6 +2016,30 @@ mod tests {
             worker.write_next();
         }
         worker.storage.close_all();
+    }
+
+    #[test]
+    fn flush_waits_for_the_newest_copy_and_the_rest_of_the_region() {
+        let world = TestWorld::new();
+        let (mut worker, requests, _inbox) = world.worker();
+        worker.queue_write(ORIGIN, Box::new(Chunk::empty()), 1, None, None);
+        worker.dispatch_writes();
+        // The first encoding is still outstanding when its replacement arrives.
+        for x in 0..5 {
+            worker.queue_write(
+                ChunkPos { x, z: 0 },
+                Box::new(Chunk::empty()),
+                2,
+                None,
+                None,
+            );
+        }
+        worker.flush_writes(&requests);
+        assert!(!worker.failed);
+        let mut disk = world.storage();
+        for x in 0..5 {
+            assert_eq!(disk_chunk(&mut disk, ChunkPos { x, z: 0 }).last_update, 2);
+        }
     }
 
     #[test]
@@ -2165,12 +2228,12 @@ mod tests {
     #[test]
     fn shutdown_leaves_unpromoted_chunks_ready_to_populate() {
         let world = TestWorld::new();
-        let (mut worker, requests, inbox) = world.worker();
+        let (sender, requests) = channel();
+        let (mut worker, inbox) = world.worker_on(sender.clone());
         generate(&mut worker, &requests, ORIGIN);
 
-        let (sender, shutdown) = channel();
         sender.send(Request::Shutdown { inbox, time: 20 }).unwrap();
-        worker.run(shutdown);
+        assert!(worker.run(requests));
         let mut storage = world.storage();
         let ready = disk_chunk(&mut storage, ORIGIN);
         assert_eq!(&*ready.status, "minecraft:features");
