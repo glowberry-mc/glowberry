@@ -34,6 +34,19 @@ impl Game {
         let Some(at) = self.caravan_site(centre, 48) else {
             return;
         };
+        let BlockPos { x, y, z } = crate::entity::mob::block_at(at);
+        let area = Aabb {
+            min: [x, y, z].map(f64::from),
+            max: [x + 2, y + 3, z + 2].map(f64::from),
+        };
+        if tags::worldgen_biome::WITHOUT_WANDERING_TRADER_SPAWNS
+            .contains(self.world.biome([x, y, z]))
+            || crate::entity::physics::block_collisions(&self.world, &area)
+                .next()
+                .is_some()
+        {
+            return;
+        }
         let nbt = Compound::new()
             .with("DespawnDelay", 48000)
             .with("wander_target", vec![centre.x, centre.y, centre.z])
@@ -82,18 +95,6 @@ impl Game {
                         .allows_spawn_inside()
                 })
             {
-                let area = Aabb {
-                    min: [x, y, z].map(f64::from),
-                    max: [x + 2, y + 3, z + 2].map(f64::from),
-                };
-                if tags::worldgen_biome::WITHOUT_WANDERING_TRADER_SPAWNS
-                    .contains(self.world.biome([x, y, z]))
-                    || crate::entity::physics::block_collisions(&self.world, &area)
-                        .next()
-                        .is_some()
-                {
-                    return None;
-                }
                 return Some([f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5]);
             }
         }

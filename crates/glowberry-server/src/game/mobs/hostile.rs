@@ -45,7 +45,8 @@ impl Game {
         } else {
             return false;
         };
-        let persistent = self.entities.excluded_from_spawn_caps(slot);
+        let persistent = self.entities.excluded_from_spawn_caps(slot)
+            || crate::entity::mob::vanilla::zombie::keeps_villager(mob);
         let mob = self.entities.mob_mut(slot);
         let peaceful = rules.in_peaceful && self.world.difficulty() == Difficulty::Peaceful;
         let mut discard = peaceful;

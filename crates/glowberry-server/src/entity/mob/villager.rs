@@ -433,13 +433,13 @@ pub(super) fn write_place(place: Place) -> Compound {
         )
 }
 
-fn registry_id(registry: &str, name: &str) -> Option<u8> {
+pub(super) fn registry_id(registry: &str, name: &str) -> Option<u8> {
     StaticRegistry::get(registry)?
         .id_of(name)
         .and_then(|id| u8::try_from(id).ok())
 }
 
-fn registry_name(registry: &str, id: u8) -> &'static str {
+pub(super) fn registry_name(registry: &str, id: u8) -> &'static str {
     StaticRegistry::get(registry)
         .expect("vanilla registry")
         .entries[usize::from(id)]
@@ -761,6 +761,22 @@ impl Villager {
         );
         nbt.insert("VillagerDataFinalized", self.finalized);
         nbt.insert("FoodLevel", self.food as i8);
+        self.write_trades(nbt);
+        if self.pending_level {
+            nbt.insert("glowberry:pending_level", true);
+        }
+        nbt.insert("LastRestock", self.last_restock);
+        nbt.insert("LastGossipDecay", self.last_gossip_decay);
+        nbt.insert("RestocksToday", self.restocks_today);
+
+        nbt.insert(
+            "Brain",
+            Compound::new().with("memories", self.memories.write()),
+        );
+        nbt.insert("Inventory", self.inventory.write());
+    }
+
+    pub(crate) fn write_trades(&self, nbt: &mut Compound) {
         nbt.insert(
             "Gossips",
             Tag::list(
@@ -778,19 +794,9 @@ impl Villager {
             ),
         );
         nbt.insert("Xp", self.xp);
-        if self.pending_level {
-            nbt.insert("glowberry:pending_level", true);
-        }
-        nbt.insert("LastRestock", self.last_restock);
-        nbt.insert("LastGossipDecay", self.last_gossip_decay);
-        nbt.insert("RestocksToday", self.restocks_today);
         self.write_offers(nbt);
-        nbt.insert(
-            "Brain",
-            Compound::new().with("memories", self.memories.write()),
-        );
-        nbt.insert("Inventory", self.inventory.write());
     }
+
     pub(super) fn write_offers(&self, nbt: &mut Compound) {
         if let Some(offers) = &self.offers {
             nbt.insert(

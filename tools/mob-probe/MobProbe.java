@@ -2149,21 +2149,31 @@ public final class MobProbe {
         snow.discard();
     }
 
-    static void defenderPlots(ServerLevel world, ServerPlayer player) {
+    static void defenderPlots(ServerLevel world, ServerPlayer player) throws Exception {
         var server = world.getServer();
         var area = new net.minecraft.world.phys.AABB(-10, -64, -10, 46, -40, 30);
         player.setPos(8.5, -60, -9.5);
-        for (String plot : List.of("stone", "glass", "glowstone", "smooth_stone_slab", "sea_lantern", "pits", "hill")) {
+        for (String plot : List.of("stone", "glass", "glowstone", "smooth_stone_slab", "sea_lantern", "pits", "hill",
+                "magma_block", "ochre_froglight", "barrier", "tnt", "soul_sand", "mud", "top_stairs", "glass_roof", "leaf_roof")) {
             for (int x = 0; x <= 16; x++) for (int z = 0; z <= 16; z++) {
                 int top = switch (plot) {
                     case "pits" -> x % 2 == 0 && z % 2 == 0 ? -62 : -61;
                     case "hill" -> -61 + x / 3;
                     default -> -61;
                 };
-                var ground = BuiltInRegistries.BLOCK.getValue(Identifier.parse(
-                    plot.equals("hill") || plot.equals("pits") ? "stone" : plot));
-                for (int y = -62; y <= -55; y++)
-                    world.setBlock(new BlockPos(x, y, z), (y <= top ? ground : Blocks.AIR).defaultBlockState(), 2);
+                var ground = switch (plot) {
+                    case "hill", "pits", "glass_roof", "leaf_roof" -> Blocks.STONE.defaultBlockState();
+                    case "top_stairs" -> Blocks.OAK_STAIRS.defaultBlockState().setValue(BlockStateProperties.HALF,
+                        net.minecraft.world.level.block.state.properties.Half.TOP);
+                    default -> BuiltInRegistries.BLOCK.getValue(Identifier.parse(plot)).defaultBlockState();
+                };
+                for (int y = -62; y <= -55; y++) {
+                    var state = y <= top ? ground : Blocks.AIR.defaultBlockState();
+                    if (y == -56 && plot.equals("glass_roof")) state = Blocks.GLASS.defaultBlockState();
+                    if (y == -56 && plot.equals("leaf_roof"))
+                        state = Blocks.OAK_LEAVES.defaultBlockState().setValue(BlockStateProperties.PERSISTENT, true);
+                    world.setBlock(new BlockPos(x, y, z), state, 2);
+                }
             }
             int found = 0, low = 0;
             for (int i = 0; i < 40; i++) {
@@ -2172,7 +2182,7 @@ public final class MobProbe {
                 v.spawnGolemIfNeeded(world, world.getGameTime(), 1);
                 for (var g : world.getEntitiesOfClass(Mob.class, area, m -> m.getType() == EntityTypes.IRON_GOLEM)) {
                     found++;
-                    if (g.getY() < -60) low++;
+                    if (g.getY() < (plot.endsWith("_roof") ? -56 : -60)) low++;
                     g.discard();
                 }
                 v.discard();
@@ -2220,6 +2230,30 @@ public final class MobProbe {
         }
         dump.println("return " + (wanderer.getX() < 14.5));
         wanderer.discard();
+        // Ask the avoidance goals directly so random strolling cannot look like flight.
+        var goals = Mob.class.getDeclaredField("goalSelector");
+        goals.setAccessible(true);
+        for (var type : List.of(EntityTypes.ZOMBIE, EntityTypes.ZOMBIFIED_PIGLIN, EntityTypes.EVOKER,
+                EntityTypes.VINDICATOR, EntityTypes.VEX, EntityTypes.PILLAGER, EntityTypes.ILLUSIONER, EntityTypes.ZOGLIN)) {
+            int radius = type == EntityTypes.PILLAGER ? 15 : type == EntityTypes.ZOGLIN ? 10 :
+                type == EntityTypes.EVOKER || type == EntityTypes.ILLUSIONER ? 12 : 8;
+            for (double distance : new double[]{radius - 0.5, radius + 0.5}) {
+                var trader = placeMob(world, EntityTypes.WANDERING_TRADER.create(world, EntitySpawnReason.COMMAND), 8.5,-60,8.5);
+                trader.setOnGround(true);
+                var enemy = placeMob(world, type.create(world, EntitySpawnReason.COMMAND), 8.5 + distance,-60,8.5);
+                var selector = (net.minecraft.world.entity.ai.goal.GoalSelector) goals.get(trader);
+                var avoid = new ArrayList<net.minecraft.world.entity.ai.goal.Goal>();
+                selector.removeAllGoals(goal -> {
+                    if (goal instanceof net.minecraft.world.entity.ai.goal.AvoidEntityGoal<?>) avoid.add(goal);
+                    return false;
+                });
+                boolean active = false;
+                for (int i = 0; i < 40 && !active; i++) active = avoid.stream().anyMatch(goal -> goal.canUse());
+                dump.printf("avoid %s %.1f %b%n", BuiltInRegistries.ENTITY_TYPE.getKey(type), distance, active);
+                enemy.discard();
+                trader.discard();
+            }
+        }
         for (boolean hurt : List.of(false, true)) {
             var trader = placeMob(world, EntityTypes.WANDERING_TRADER.create(world, EntitySpawnReason.COMMAND), 8.5,-60,8.5);
             var enemy = placeMob(world, EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND), 11.5,-60,8.5);
