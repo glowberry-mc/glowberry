@@ -2,9 +2,12 @@
 //! working copy. The host can export a checkpoint or take the final save.
 
 use super::*;
+pub(super) mod jobs;
+mod transfer;
 use crate::player_data::Statistics;
 use glowberry_anvil::region::MemoryRegion;
 use glowberry_nbt::{Compound, Limits, Tag};
+pub use jobs::WorldgenWorker;
 use std::sync::{Mutex, MutexGuard};
 
 /// World-relative file names use forward slashes on every platform.
@@ -28,6 +31,7 @@ impl Bounds {
 
 #[derive(Default)]
 struct Store {
+    external_worldgen: bool,
     files: WorldFiles,
     regions: HashMap<String, MemoryRegion>,
     error: Option<String>,
@@ -53,9 +57,14 @@ fn player_path(uuid: u128) -> String {
 }
 
 impl Files {
-    pub(crate) fn new(files: WorldFiles) -> Self {
+    pub(super) fn external_worldgen(&self) -> bool {
+        self.store().external_worldgen
+    }
+
+    pub(crate) fn new(files: WorldFiles, external_worldgen: bool) -> Self {
         Self(Arc::new(Mutex::new(Store {
             files,
+            external_worldgen,
             ..Store::default()
         })))
     }
@@ -81,6 +90,7 @@ impl Files {
             mut files,
             regions,
             error,
+            ..
         } = Arc::into_inner(self.0)
             .expect("every dimension has closed")
             .into_inner()
@@ -312,6 +322,22 @@ impl Store {
 }
 
 impl World {
+    pub(crate) fn take_worldgen_job(&mut self, peaceful: bool) -> Option<Vec<u8>> {
+        self.io.take_job(peaceful)
+    }
+
+    pub(crate) fn complete_worldgen_job(&mut self, bytes: &[u8]) -> bool {
+        self.io.complete_job(bytes)
+    }
+
+    pub(crate) fn has_worldgen_loans(&self) -> bool {
+        self.io.has_loans()
+    }
+
+    pub(crate) fn snapshot_partials(&mut self, files: &Files) -> Result<(), String> {
+        self.io.snapshot_partials(files, self.dimension)
+    }
+
     pub(crate) fn complete_login(&mut self) {
         let read = self.io.joining_player();
         self.state_mut().players_read.push(read);

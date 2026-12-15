@@ -49,7 +49,7 @@ start for gameplay randomness and UUIDs. The clock is a non-decreasing
 `Fn() -> Duration` since the Unix epoch. Call `tick()` 20 times a second.
 Each call handles queued events and runs one full tick across the open
 dimensions. A return value of `false` means `/stop` requested shutdown.
-Generation and lighting run inline and can take longer than a tick.
+By default, generation and lighting run inline and can take longer than a tick.
 
 `join` uses an offline name. Each successful login sets operator access
 from the boolean you pass, including revoking it on a later login. Operators
@@ -66,8 +66,8 @@ as a client would. Use `leave(player)` to disconnect.
 Call `server.snapshot()?` between ticks for a checkpoint without disconnecting
 players. It saves the current state of all open dimensions, leaving queued
 packets for the next tick. Budget time and memory for a synchronous flush
-and a separate copy of the saved files. As with `save-all flush`, generation
-still in progress can resume from the last saved terrain.
+and a separate copy of the saved files. Generation
+still in progress can resume from the partial chunks in the checkpoint.
 
 Call `server.finish()?` to shut down and take the files, including partial
 terrain still held by the generator. Both methods return `WorldFiles`, which
@@ -76,3 +76,69 @@ Anvil regions, entities, player files and level data. Pass the trusted map back 
 `Embedded::restore(content, settings, files)`. The saved generator,
 difficulty and game rules take precedence. Operator and ban lists last
 only for the session. Dropping the server discards the world.
+
+## Dispatching world generation
+
+Set `settings.external_worldgen = true` before opening or restoring the
+server to dispatch terrain, decoration and interior lighting yourself.
+The default still runs inline. Open the same content once in each Wasm
+instance, then create one `WorldgenWorker` per worker. A worker needs
+neither a world nor a clock.
+
+```rust
+// On the host, after a tick and whenever a worker replies.
+while let Some(reply) = workers.try_receive() {
+    server.complete_worldgen_job(&reply)?;
+}
+while workers.has_capacity() {
+    let Some(job) = server.take_worldgen_job() else { break };
+    workers.send(job);
+}
+
+// In each worker, reuse the generator and scratch across messages.
+let mut worker = WorldgenWorker::new(content);
+while let Some(job) = host.receive() {
+    host.send(worker.run(job));
+}
+```
+
+The queues in this example belong to the host. Both messages are
+`Vec<u8>`. In a browser, transfer the message's own `ArrayBuffer` with
+`postMessage`. Copy only the message range out of Wasm memory. The bytes
+are trusted, private to one build and unsuitable for clients or storage.
+Route each reply back to its originating server exactly once. Keep at most
+one job outstanding per available worker. A missing reply leaves its chunks
+unavailable. Stop dispatching and drain replies until
+`server.worldgen_in_flight()` is false before `snapshot` or `finish`.
+Both return an error with outstanding loans and `finish` consumes the
+server. Queued jobs can stay queued.
+
+The scheduler uses the native distance, stage and submission priorities.
+A decoration job takes exclusive ownership of the centre and up to eight
+neighbours. The host keeps their noise biomes and saved metadata while
+the worker has their packed sections. A light job reads just the blocks
+and returns provisional light. The game thread handles shape updates,
+lighting across shared faces and population when it installs the chunk.
+A mineshaft that needs a spawner check outside the loan returns its
+original inputs for local execution. Map searches, saved early starts
+and simple flat chunks without villages also run locally.
+
+Workers may finish in any order. As with native generation, timing can
+change the order of overlapping decorations. See
+[exact decoration order](worlddiff.md#exact-decoration-order) for parity
+checks. Drop an idle worker to reclaim its generator cache and scratch.
+
+To time the byte transfers and generation on native threads, run
+`cargo test --release -p glowberry-server --no-default-features --features embedded --lib worldgen_host_benchmark -- --ignored --nocapture`.
+This uses the same seed 42 square as the default worldgen benchmark,
+225 finished chunks plus their dependencies.
+
+On x86-64 the inline driver adds one pointer per dimension. External
+generation allocates a 48 byte loan list and 10 bytes of generator settings
+per staged dimension, plus the flat settings for a village world. Each
+reserved list entry takes 48 bytes, including its job id. The list grows
+with peak concurrency. Wasm also gains a four byte counter per dimension
+for pending light jobs. There are no new fields on chunks. Each worker keeps
+one generator and its own scratch, so include those and the per-instance
+content images when choosing the pool size. See the
+[world generation memory figures](memory.md#world-generation-benchmarks).

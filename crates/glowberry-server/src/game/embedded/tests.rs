@@ -122,6 +122,8 @@ fn seed_42_matches_disk_server_around_spawn() {
     .unwrap();
     // The unit test binary already provides the same four images via dev-data.
     let mut local = Embedded::open(Content(()), Settings::new(42, 123, || Duration::ZERO)).unwrap();
+    let mut external = scheduled(Settings::new(42, 123, || Duration::ZERO));
+    let mut worker = WorldgenWorker::new(Content(()));
     assert_eq!(disk.spawn().pos, local.game.world.spawn().pos);
     let [x, _, z] = disk.spawn().pos;
     let centre = ChunkPos {
@@ -134,6 +136,7 @@ fn seed_42_matches_disk_server_around_spawn() {
     };
     disk.set_views(vec![view]);
     local.game.world.set_views(vec![view]);
+    external.game.world.set_views(vec![view]);
     // Give each pipeline the same sequence of tickets. Wait for each chunk
     // to settle so that we compare light with the same neighbours present.
     let positions = (-1..=1).flat_map(|dz| {
@@ -156,6 +159,13 @@ fn seed_42_matches_disk_server_around_spawn() {
                 world.tick();
             }
         });
+        while external.game.world.chunk(pos).is_none() {
+            assert!(std::time::Instant::now() < deadline);
+            external.host.run(|| external.game.world.tick());
+            while let Some(job) = external.take_worldgen_job() {
+                external.complete_worldgen_job(&worker.run(job)).unwrap();
+            }
+        }
     }
     for pos in positions {
         let packet = |world: &World| {
@@ -166,11 +176,172 @@ fn seed_42_matches_disk_server_around_spawn() {
         };
         let (expected, actual) = (packet(&disk), packet(&local.game.world));
         assert!(
+            packet(&external.game.world) == actual,
+            "worker packet at {pos:?}"
+        );
+        assert!(
             expected == actual,
             "chunk {pos:?} differs at byte {:?}",
             expected.iter().zip(&actual).position(|(a, b)| a != b)
         );
     }
     disk.shutdown();
+    external.finish().unwrap();
     local.finish().unwrap();
+}
+
+fn scheduled(mut settings: Settings) -> Embedded {
+    settings.external_worldgen = true;
+    Embedded::open(Content(()), settings).unwrap()
+}
+
+fn request_square(server: &mut Embedded, radius: i32) {
+    server.host.run(|| {
+        let world = &mut server.game.world;
+        world.set_views(vec![crate::world::View {
+            center: ChunkPos { x: 0, z: 0 },
+            radius: 2 * radius + 1,
+        }]);
+        for r in 0..=radius {
+            for z in -r..=r {
+                for x in -r..=r {
+                    if x.abs().max(z.abs()) == r {
+                        world.chunk(ChunkPos { x, z });
+                    }
+                }
+            }
+        }
+        world.tick();
+    });
+}
+
+#[test]
+fn worker_loans_complete_out_of_order_and_checkpoint_before_promotion() {
+    let mut settings = flat();
+    settings.generate_structures = true;
+    let mut server = scheduled(settings);
+    let mut worker = WorldgenWorker::new(Content(()));
+    request_square(&mut server, 0);
+    let first = server.take_worldgen_job().unwrap();
+    let second = server.take_worldgen_job().unwrap();
+    assert!(server.snapshot().is_err());
+    let reply = worker.run(second);
+    server.complete_worldgen_job(&reply).unwrap();
+    assert!(server.complete_worldgen_job(&reply).is_err());
+    server.complete_worldgen_job(&worker.run(first)).unwrap();
+    let mut stages = [0; 3];
+    while let Some(job) = server.take_worldgen_job() {
+        stages[usize::from(job[8])] += 1;
+        server.complete_worldgen_job(&worker.run(job)).unwrap();
+    }
+    assert_eq!(stages, [23, 9, 1]);
+    assert_eq!(server.game.world.loaded_chunks(), 0);
+    let checkpoint = server.snapshot().unwrap();
+    server.host.run(|| server.game.world.tick());
+    let pos = ChunkPos { x: 0, z: 0 };
+    let region = glowberry_anvil::region::MemoryRegion::from_bytes(
+        &checkpoint["dimensions/minecraft/overworld/region/r.0.0.mca"],
+    )
+    .unwrap();
+    let saved = region.read(0, 0, || unreachable!()).unwrap().unwrap();
+    let data = glowberry_anvil::ChunkData::from_bytes(&saved).unwrap();
+    assert_eq!(&*data.status, "minecraft:features");
+    assert!(!data.light_on);
+    let mut restored = Embedded::restore(Content(()), flat(), checkpoint).unwrap();
+    request_square(&mut restored, 0);
+    for _ in 0..40 {
+        if restored.game.world.loaded(pos).is_some() {
+            break;
+        }
+        restored.host.run(|| restored.game.world.tick());
+    }
+    // Anvil compacts palettes in first-appearance order. Compare the
+    // decoded columns and both light channels after the restart.
+    let column = |host: &Embedded, at: BlockPos| {
+        let world = &host.game.world;
+        (world.block(at), world.sky_light(at), world.block_light(at))
+    };
+    assert!(restored.game.world.loaded(pos).is_some());
+    for x in 0..16 {
+        for z in 0..16 {
+            for y in -64..320 {
+                let at = BlockPos::new(x, y, z);
+                assert_eq!(column(&restored, at), column(&server, at), "{at:?}");
+            }
+        }
+    }
+    server.finish().unwrap();
+    restored.finish().unwrap();
+}
+
+#[test]
+#[ignore = "release benchmark with isolated worker inputs"]
+fn worldgen_host_benchmark() {
+    use std::sync::mpsc::channel;
+    for workers in [1, 4] {
+        let mut server = scheduled(Settings::new(42, 123, || Duration::ZERO));
+        let (results, replies) = channel();
+        let mut idle = Vec::new();
+        let mut threads = Vec::new();
+        let mut inputs = Vec::new();
+        for index in 0..workers {
+            let (tx, jobs) = channel::<Vec<u8>>();
+            inputs.push(tx);
+            idle.push(index);
+            let results = results.clone();
+            threads.push(std::thread::spawn(move || {
+                let mut worker = WorldgenWorker::new(Content(()));
+                while let Ok(job) = jobs.recv() {
+                    let stage = job[8];
+                    let result = worker.run(job);
+                    results.send((index, stage, result)).unwrap();
+                }
+            }));
+        }
+        let mut stats = [[0usize; 5]; 3];
+        let start = std::time::Instant::now();
+        request_square(&mut server, 7);
+        let mut active = 0;
+        let mut count = 0usize;
+        loop {
+            while !idle.is_empty() {
+                let Some(job) = server.take_worldgen_job() else {
+                    break;
+                };
+                let row = &mut stats[job[8] as usize];
+                row[0] += 1;
+                row[1] += job.len();
+                row[3] = row[3].max(job.len());
+                inputs[idle.pop().unwrap()].send(job).unwrap();
+                active += 1;
+            }
+            if active > 0 {
+                let (index, stage, reply) = replies.recv_timeout(Duration::from_secs(60)).unwrap();
+                let row = &mut stats[usize::from(stage)];
+                row[2] += reply.len();
+                row[4] = row[4].max(reply.len());
+                server.complete_worldgen_job(&reply).unwrap();
+                idle.push(index);
+                active -= 1;
+                count += 1;
+            }
+            if active == 0 || count.is_multiple_of(16) {
+                server.host.run(|| server.game.world.tick());
+                if active == 0 && server.game.world.waiting_chunks() == 0 {
+                    break;
+                }
+                assert!(start.elapsed() < Duration::from_secs(180));
+            }
+        }
+        assert_eq!(server.game.world.loaded_chunks(), 225);
+        println!(
+            "{workers} workers {:?}, count, input, output, max input, max output {stats:?}",
+            start.elapsed()
+        );
+        drop(inputs);
+        server.finish().unwrap();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+    }
 }

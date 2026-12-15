@@ -47,7 +47,7 @@ pub struct Retained {
     /// generation, until generation takes them up.
     noise_biomes: Option<Box<[[u16; 64]]>>,
     /// Unmodelled block entities, ticks, structures and anything else at the top level.
-    extra: Compound,
+    pub(super) extra: Compound,
 }
 
 impl Retained {
@@ -111,7 +111,7 @@ pub fn status(chunk: &Chunk) -> Status {
 
 /// What a chunk of Glowberry's own carries as if it had been saved and read
 /// back, made on first use: most generated chunks never need it.
-fn retained_mut(chunk: &mut Chunk) -> &mut Retained {
+pub(super) fn retained_mut(chunk: &mut Chunk) -> &mut Retained {
     let sections = chunk.sections.len();
     chunk.retained.get_or_insert_with(|| {
         Box::new(Retained {

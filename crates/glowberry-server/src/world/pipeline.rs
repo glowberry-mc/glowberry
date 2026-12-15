@@ -102,6 +102,7 @@ pub struct Pipeline {
     sweep_now: bool,
     was_busy: bool,
     pub(super) order: Order,
+    pub(super) prelight: bool,
 }
 
 pub(super) fn around(pos: ChunkPos, radius: i32) -> impl DoubleEndedIterator<Item = ChunkPos> {
@@ -132,6 +133,10 @@ fn priority(views: &[View], order: Order, pos: ChunkPos, margin: i32) -> u32 {
 impl Pipeline {
     pub fn new(pool: Pool) -> Self {
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            prelight: pool.max_threads() > 0,
+            #[cfg(target_arch = "wasm32")]
+            prelight: false,
             pool,
             slots: HashMap::new(),
             queued: HashSet::new(),
@@ -174,8 +179,9 @@ impl Pipeline {
                 Job::Decorate(centre, region) => {
                     self.return_region(centre, *region, None);
                 }
+                Job::Prelight(..) => unreachable!("lighting survives view changes"),
                 #[cfg(not(target_arch = "wasm32"))]
-                Job::EncodeSave(..) | Job::Prelight(..) => {
+                Job::EncodeSave(..) => {
                     unreachable!("non-worldgen jobs are never cancelled")
                 }
             }
@@ -211,7 +217,27 @@ impl Pipeline {
         self.pool.submit_save(job);
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Snapshot queued loans as well as chunks still in their slots.
+    #[cfg(feature = "embedded")]
+    pub(super) fn visit_partials(&self, mut save: impl FnMut(ChunkPos, &Chunk, Stage)) {
+        for (&pos, slot) in &self.slots {
+            if let Some(chunk) = &slot.chunk {
+                save(pos, chunk, slot.stage);
+            }
+        }
+        self.pool.visit_pending(|job| match job {
+            Job::Decorate(centre, region) => {
+                for (pos, chunk) in around(*centre, 1).zip(region.iter()) {
+                    if let Some(chunk) = chunk {
+                        save(pos, chunk, self.slots[&pos].stage);
+                    }
+                }
+            }
+            Job::Prelight(pos, chunk) => save(*pos, chunk, Stage::Decorated),
+            _ => {}
+        });
+    }
+
     pub fn submit_prelight(&self, pos: ChunkPos, chunk: Box<Chunk>) {
         self.pool.submit_prelight(pos, chunk);
     }

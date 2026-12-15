@@ -110,6 +110,55 @@ impl ChunkLight {
         light
     }
 
+    /// Transfer a worker's interior lighting before any neighbour has
+    /// settled. Anvil intentionally omits these provisional layers.
+    pub fn write_prelit(&self, out: &mut Vec<u8>) {
+        assert!(self.is_prelit());
+        for word in self.tops {
+            out.put_u64(word);
+        }
+        out.put_u64(self.non_empty);
+        out.put_u64(self.stored);
+        for mask in self.written.into_iter().chain(self.changed) {
+            out.put_u64(mask);
+        }
+        for layer in self.layers.iter().flatten() {
+            match layer {
+                SectionLight::Uniform(n) => out.put_u8(*n),
+                SectionLight::Implied => out.put_u8(16),
+                layer => {
+                    out.put_u8(17);
+                    out.extend_from_slice(&*layer.to_nibbles());
+                }
+            }
+        }
+    }
+
+    /// Restore trusted bytes produced by [Self::write_prelit] at this height.
+    pub fn read_prelit(height: Height, mut input: &[u8]) -> Self {
+        use bytes::Buf;
+        let mut light = Self::new(height);
+        light.tops = std::array::from_fn(|_| input.get_u64());
+        light.non_empty = input.get_u64();
+        light.stored = input.get_u64();
+        light.written = std::array::from_fn(|_| input.get_u64());
+        light.changed = std::array::from_fn(|_| input.get_u64());
+        for layer in light.layers.iter_mut().flatten() {
+            *layer = match input.get_u8() {
+                16 => SectionLight::Implied,
+                17 => {
+                    let mut bytes = Box::new([0; 2048]);
+                    input.copy_to_slice(&mut *bytes);
+                    SectionLight::from_nibbles(bytes)
+                }
+                n => SectionLight::Uniform(n),
+            };
+        }
+        light.collapse_touched();
+        light.set_prelit();
+        light
+    }
+
     pub fn height(&self) -> Height {
         self.height
     }
