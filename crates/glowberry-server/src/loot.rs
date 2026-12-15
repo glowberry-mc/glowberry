@@ -1074,12 +1074,10 @@ fn modify<R: LootRandom>(
                 {
                     for key in fields.iter() {
                         let field = match key {
-                            "minecraft:custom_name"
-                                if drop.item.name() == "minecraft:player_head" =>
-                            {
-                                "custom_name"
-                            }
-                            "minecraft:custom_name" => "CustomName",
+                            "minecraft:custom_name" => match name_field(b.state) {
+                                Some(field) => field,
+                                None => continue,
+                            },
                             "minecraft:banner_patterns" => "patterns",
                             "minecraft:pot_decorations" => "sherds",
                             _ => key.strip_prefix("minecraft:").unwrap_or(key),
@@ -1932,4 +1930,15 @@ fn replay_vanilla_loot_fill() {
         recording::check_slots(&items, fields, row);
     }
     assert_eq!(trace.lines().count(), 32);
+}
+
+/// Where a block entity keeps the name `copy_components` reads: skulls under
+/// the component's own key, statues nowhere it can be copied from, and the
+/// rest as `CustomName`.
+fn name_field(state: BlockState) -> Option<&'static str> {
+    match state.block().data().block_entity_type().map(|t| t.name()) {
+        Some("minecraft:skull") => Some("custom_name"),
+        Some("minecraft:copper_golem_statue") => None,
+        _ => Some("CustomName"),
+    }
 }
