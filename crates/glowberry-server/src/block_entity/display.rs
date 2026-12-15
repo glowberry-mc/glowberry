@@ -27,6 +27,8 @@ pub enum Contents {
         song: Option<Song>,
         clock: Option<SongClock>,
         position: i32,
+        // A transfer writes the slot before it commits the block state and events.
+        stop_pending: bool,
     },
 }
 
@@ -77,16 +79,17 @@ pub fn song(stack: &ItemStack) -> Option<Song> {
         let fields = tag.as_compound()?;
         Some(Song {
             id: id as i32,
-            duration: (fields.float("length_in_seconds")? * 20.) as i64 + 20,
+            duration: (fields.float("length_in_seconds")? * 20.).ceil() as i64 + 20,
             signal: fields.int("comparator_output")?.clamp(0, 15) as u8,
         })
     })
 }
 
 impl Contents {
-    pub fn disc(item: ItemStack, position: i32, now: i64) -> Self {
+    pub fn with_disc(&self, item: ItemStack, position: i32, now: i64) -> Self {
         let song = song(&item);
         Self::Disc {
+            stop_pending: self.playing() && item.is_empty(),
             item,
             song,
             position,
@@ -106,6 +109,7 @@ impl Contents {
                 song: None,
                 clock: None,
                 position: -1,
+                stop_pending: false,
             },
             _ => return None,
         })
@@ -179,6 +183,7 @@ impl Display {
                 song: track,
                 clock,
                 position,
+                ..
             } => {
                 if let Some(Tag::Compound(data)) = extra.remove("RecordItem") {
                     *item = ItemStack::from_nbt(&data).unwrap_or_default();

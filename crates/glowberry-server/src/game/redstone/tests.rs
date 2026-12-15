@@ -351,10 +351,12 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
         }
         Kind::Data([x, y, z], nbt) => {
             let data = crate::game::commands::saved_compound(nbt).unwrap();
-            level.world_mut().unwrap().set_block_entity(
-                BlockPos::new(x, layout.y + y, z),
-                BlockEntityData::from_nbt(Box::new(data)),
-            );
+            let pos = BlockPos::new(x, layout.y + y, z);
+            level
+                .world_mut()
+                .unwrap()
+                .set_block_entity(pos, BlockEntityData::from_nbt(Box::new(data)));
+            crate::block::redstone::notify_comparators(&mut level, pos);
         }
         Kind::Summon(kind, [x, y, z], nbt) => {
             game.summon_for_trace(kind, [x, f64::from(layout.y) + y, z], nbt);

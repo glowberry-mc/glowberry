@@ -94,7 +94,10 @@ use glowberry_anvil::{
     Difficulty, GameRules, LevelData, PlayerData, RuleDef, RuleValue, WeatherData, WorldClocks,
     WorldGenSettings, level::Spawn,
 };
-use glowberry_data::{BlockState, block};
+use glowberry_data::{
+    BlockState, block,
+    property::{HAS_RECORD, PLAYLIST_MODE},
+};
 use glowberry_data::{VERSION_NAME, WORLD_VERSION};
 use glowberry_light::{Channel, ChunkLight, Height, LightWorld, LitChunk, Relighter};
 use glowberry_protocol::{
@@ -252,7 +255,36 @@ pub struct HopperTick {
     pub contents: crate::block_entity::transfer::HopperContents,
 }
 
-const REMOVED_INVENTORY_TICKER: BlockPos = BlockPos::new(0, i32::MIN, 0);
+/// Keep a sleeping jukebox in creation order without looking up its chunk.
+/// World heights fit in i16, so the status fits in the space of a BlockPos.
+struct InventoryTicker {
+    x: i32,
+    z: i32,
+    y: i16,
+    status: TickerStatus,
+}
+
+#[derive(PartialEq)]
+enum TickerStatus {
+    Active,
+    Sleeping,
+    Removed,
+}
+
+impl InventoryTicker {
+    fn new(pos: BlockPos) -> Self {
+        Self {
+            x: pos.x,
+            z: pos.z,
+            y: pos.y as i16,
+            status: TickerStatus::Active,
+        }
+    }
+
+    fn pos(&self) -> BlockPos {
+        BlockPos::new(self.x, i32::from(self.y), self.z)
+    }
+}
 
 /// An inventory only needs an identity while a menu refers to it. A new
 /// inventory at the same position must not inherit clicks or close events.
@@ -356,8 +388,8 @@ pub struct World {
     #[cfg(not(target_arch = "wasm32"))]
     dir: PathBuf,
     chunks: Chunks,
-    /// Furnaces, brewing stands, hoppers, campfires and occupied hives share insertion order.
-    inventory_tickers: Vec<BlockPos>,
+    /// Furnaces, brewing stands, hoppers, campfires, jukeboxes and occupied hives share insertion order.
+    inventory_tickers: Vec<InventoryTicker>,
     ticking_inventories: bool,
     inventories_pending: bool,
     /// Loaded monster spawners, which count down while a player is near.
@@ -1090,7 +1122,8 @@ impl World {
                         let mut running_clock = false;
                         for entry in &mut chunk.block_entities {
                             if entry.data.ticks_in_order() {
-                                self.inventory_tickers.push(entry.pos.world_pos(pos));
+                                self.inventory_tickers
+                                    .push(InventoryTicker::new(entry.pos.world_pos(pos)));
                             }
                             if let Some(storage) = entry.as_storage_mut()
                                 && storage.kind == StorageKind::Hopper
@@ -1140,7 +1173,8 @@ impl World {
                                     .set((self.time as u16).wrapping_sub(2));
                                 hopper.activate_cooldown(self.time.saturating_sub(1));
                                 chunk.set_block_entity(local, BlockEntityData::Storage(hopper));
-                                self.inventory_tickers.push(local.world_pos(pos));
+                                self.inventory_tickers
+                                    .push(InventoryTicker::new(local.world_pos(pos)));
                             }
                         }
                         self.spawner_tickers.extend(
@@ -1789,8 +1823,12 @@ impl World {
                 {
                     self.remove_inventory_ticker(pos);
                 }
-                if state == block::BEACON || state.block() == block::CONDUIT.block() {
-                    self.inventory_tickers.push(pos);
+                if state == block::BEACON
+                    || state.block() == block::CONDUIT.block()
+                    || (state.block() == block::JUKEBOX.block()
+                        && state.get(HAS_RECORD) == Some(true))
+                {
+                    self.inventory_tickers.push(InventoryTicker::new(pos));
                 }
                 // Player breaks and explosions take their contents before
                 // this point. A plain replacement still returns the food.
@@ -1808,6 +1846,12 @@ impl World {
             if old == block::LODESTONE || state == block::LODESTONE {
                 self.lodestones.set(pos, state == block::LODESTONE);
             }
+        } else if state.block() == block::JUKEBOX.block()
+            && state.get(HAS_RECORD) == Some(false)
+            && state.get(PLAYLIST_MODE) == Some(false)
+        {
+            // A natural stop keeps the slot. Ejecting the disc releases it.
+            self.remove_inventory_ticker(pos);
         }
         if old != state {
             self.claims.block_changed(pos, old, state);
@@ -1853,8 +1897,8 @@ impl World {
             d.contents.activate(self.inventory_clock());
         }
         if let Some(chunk) = self.chunks.get_mut(&ChunkPos::of_block(pos)) {
-            if data.ticks_in_order() && !self.inventory_tickers.contains(&pos) {
-                self.inventory_tickers.push(pos);
+            if data.ticks_in_order() {
+                Self::wake_inventory(&mut self.inventory_tickers, pos);
             }
             if let BlockEntityData::Storage(storage) = &mut data
                 && storage.kind == StorageKind::Hopper
@@ -1952,8 +1996,17 @@ impl World {
     }
 
     pub(crate) fn start_record(&mut self, pos: BlockPos) {
-        if !self.inventory_tickers.contains(&pos) {
-            self.inventory_tickers.push(pos);
+        Self::wake_inventory(&mut self.inventory_tickers, pos);
+    }
+
+    fn wake_inventory(tickers: &mut Vec<InventoryTicker>, pos: BlockPos) {
+        if let Some(ticker) = tickers
+            .iter_mut()
+            .find(|t| t.status != TickerStatus::Removed && t.pos() == pos)
+        {
+            ticker.status = TickerStatus::Active;
+        } else {
+            tickers.push(InventoryTicker::new(pos));
         }
     }
 
@@ -1967,18 +2020,28 @@ impl World {
     }
 
     pub fn inventory_ticker(&self, index: usize) -> BlockPos {
-        self.inventory_tickers[index]
+        self.inventory_tickers[index].pos()
+    }
+
+    pub fn inventory_active(&self, index: usize) -> bool {
+        self.inventory_tickers[index].status == TickerStatus::Active
+    }
+
+    pub fn sleep_inventory(&mut self, index: usize) {
+        if self.inventory_active(index) {
+            self.inventory_tickers[index].status = TickerStatus::Sleeping;
+        }
     }
 
     pub fn skip_inventory_ticker(&mut self, index: usize) {
-        self.inventory_tickers[index] = REMOVED_INVENTORY_TICKER;
+        self.inventory_tickers[index].status = TickerStatus::Removed;
     }
 
     pub fn finish_inventory_ticks(&mut self) {
         self.ticking_inventories = false;
         self.inventories_pending = false;
         self.inventory_tickers
-            .retain(|&pos| pos != REMOVED_INVENTORY_TICKER);
+            .retain(|t| t.status != TickerStatus::Removed);
     }
 
     fn remove_inventory_ticker(&mut self, pos: BlockPos) {
@@ -1987,12 +2050,12 @@ impl World {
             if let Some(ticker) = self
                 .inventory_tickers
                 .iter_mut()
-                .find(|ticker| **ticker == pos)
+                .find(|t| t.status != TickerStatus::Removed && t.pos() == pos)
             {
-                *ticker = REMOVED_INVENTORY_TICKER;
+                ticker.status = TickerStatus::Removed;
             }
         } else {
-            self.inventory_tickers.retain(|&ticker| ticker != pos);
+            self.inventory_tickers.retain(|t| t.pos() != pos);
         }
     }
 
@@ -2036,7 +2099,7 @@ impl World {
                 }
                 return Some(InventoryTick::SongEnded);
             }
-            BlockEntityData::Display(_) if crate::block::display::is_playlist(self, pos) => {
+            BlockEntityData::Display(_) => {
                 return Some(InventoryTick::Playlist);
             }
             BlockEntityData::Beacon(data) => {
@@ -2192,7 +2255,7 @@ impl World {
             self.surface_changes.push(change, self.time);
         }
         self.inventory_tickers
-            .retain(|&pos| self.chunks.contains_key(&ChunkPos::of_block(pos)));
+            .retain(|t| self.chunks.contains_key(&ChunkPos::of_block(t.pos())));
         self.hearts
             .retain(|h| self.chunks.contains_key(&ChunkPos::of_block(h.pos)));
         self.daylight_detectors

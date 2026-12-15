@@ -549,7 +549,7 @@ impl BlockEntityData {
                     kind: StorageKind::Hopper | StorageKind::BrewingStand,
                     ..
                 })
-        ) || matches!(self,Self::Display(d) if d.contents.playing())
+        ) || matches!(self, Self::Display(d) if matches!(&d.contents, display::Contents::Disc { item, .. } if !item.is_empty()))
             || matches!(self, Self::Hive(hive) if !hive.occupants().is_empty())
     }
 
