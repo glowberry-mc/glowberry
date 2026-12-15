@@ -50,6 +50,9 @@ impl Game {
         self.tick_shulker_lids();
         let count = self.world.begin_inventory_ticks();
         for index in 0..count {
+            if !self.world.inventory_active(index) {
+                continue;
+            }
             let pos = self.world.inventory_ticker(index);
             match self.world.tick_inventory(pos, &mut self.rng) {
                 Some(InventoryTick::Furnace(change)) => {
@@ -81,7 +84,7 @@ impl Game {
                         .and_then(|world| crate::block::display::read(world, pos))
                         .is_some_and(|d| d.playing())
                     {
-                        level.world_mut().unwrap().skip_inventory_ticker(index);
+                        level.world_mut().unwrap().sleep_inventory(index);
                     }
                     if ended {
                         level.notify_neighbours(pos, glowberry_data::block::JUKEBOX.block());

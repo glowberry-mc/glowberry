@@ -1,0 +1,23 @@
+case interact_shelves 200 28 -2 3 1808 0 1823 15
+0 1808 -2 0 1823 -2 15 stone
+0 1812 0 2 jukebox
+0 1812 -1 2 hopper[facing=down]
+0 1812 0 4 jukebox[has_record=true]
+0 1812 -1 4 hopper[facing=down]
+0 1812 0 6 jukebox
+0 1812 0 8 jukebox
+0 1812 0 10 jukebox[has_record=true]
+0 1812 0 12 jukebox[has_record=true]
+1 touch 1812 0 2 music_disc_13
+1 touch 1812 0 8 music_disc_13
+1 touch 1812 0 6 music_disc_13
+2 data 1812 0 2 {id:"minecraft:jukebox",RecordItem:{id:"minecraft:music_disc_13",count:1},ticks_since_song_started:3570L}
+2 data 1812 0 4 {id:"minecraft:jukebox",RecordItem:{id:"minecraft:music_disc_13",count:1},ticks_since_song_started:3570L}
+2 data 1812 0 6 {id:"minecraft:jukebox",RecordItem:{id:"minecraft:music_disc_13",count:1},ticks_since_song_started:3570L}
+2 data 1812 0 8 {id:"minecraft:jukebox",RecordItem:{id:"minecraft:music_disc_13",count:1},ticks_since_song_started:3570L}
+2 data 1812 0 10 {id:"minecraft:jukebox",RecordItem:{id:"minecraft:music_disc_13",count:1},ticks_since_song_started:3570L}
+2 data 1812 0 12 {id:"minecraft:jukebox",RecordItem:{id:"minecraft:music_disc_13",count:1},ticks_since_song_started:3570L}
+13 touch 1812 0 10 air
+14 touch 1812 0 10 music_disc_13
+15 data 1812 0 10 {id:"minecraft:jukebox",RecordItem:{id:"minecraft:music_disc_13",count:1},ticks_since_song_started:3570L}
+15 data 1812 0 12 {id:"minecraft:jukebox",RecordItem:{id:"minecraft:music_disc_cat",count:1},ticks_since_song_started:3710L}

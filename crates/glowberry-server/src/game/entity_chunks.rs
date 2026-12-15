@@ -326,6 +326,7 @@ pub(super) mod tests {
             game.world.tick();
             game.install_entities();
         }
+        game.world.finish_inventory_ticks();
     }
 
     #[test]

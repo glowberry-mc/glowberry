@@ -380,7 +380,7 @@ at x = 0.125 within the block.
 
 ```sh
 work="$(mktemp -d)"
-for plot in shelves playlist song-end sparse place double chains long-chain repower creative hoppers pistons; do
+for plot in shelves playlist song-end sparse place double chains long-chain repower creative hoppers pistons bridge posreset order comparator hopperclock reinsert; do
     layout="$PWD/tools/redstone-probe/$plot.txt"
     tools/redstone-probe/run.sh "$work/$plot" "$layout"
     GLOWBERRY_REDSTONE_LAYOUTS="$layout" GLOWBERRY_REDSTONE_TRACE="$work/$plot/vanilla.txt" \
@@ -402,6 +402,14 @@ exchanges on rows of five, eleven and seven shelves. `creative` tries
 single and powered exchanges in creative mode. `hoppers` includes pulling
 a different book from the last one inserted. `pistons` checks that the
 three filled blocks prevent extension.
+
+`bridge` checks the order of shelf sounds and neighbour reactions when
+groups meet. `posreset` drains and refills a playlist. `order` starts two
+jukeboxes in reverse creation order and ends both songs on the same tick.
+`comparator` reloads playing and stopped discs before a player ejects one.
+`hopperclock` checks the tick and sound of a hopper pulling a finished disc.
+`reinsert` compares the order of stops for jukeboxes placed full, filled
+in reverse order and emptied before restarting.
 
 The [storage probe](../storage-probe/README.md#jukeboxes) also records
 the menu and both listeners.

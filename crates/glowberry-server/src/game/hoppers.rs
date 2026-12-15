@@ -497,7 +497,7 @@ mod tests {
         place(&mut game, second, hopper(Direction::Down));
         place(&mut game, first, block::AIR);
         place(&mut game, first, hopper(Direction::Down));
-        assert_ne!(game.world.inventory_ticker(0), first);
+        assert!(!game.world.inventory_active(0));
         game.world.finish_inventory_ticks();
         assert_eq!(game.world.begin_inventory_ticks(), 2);
         assert_eq!(game.world.inventory_ticker(0), second);

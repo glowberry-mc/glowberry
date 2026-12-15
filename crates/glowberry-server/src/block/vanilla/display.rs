@@ -39,7 +39,8 @@ pub fn write(world: &mut World, pos: BlockPos, slot: usize, stack: ItemStack) ->
             *last = slot as i32;
         }
         Contents::Disc { position, .. } => {
-            d.contents = Contents::disc(stack, *position, now);
+            let position = *position;
+            d.contents = d.contents.with_disc(stack, position, now);
             if d.contents.playing() {
                 world.start_record(pos);
             }
@@ -79,14 +80,20 @@ pub fn changed(level: &mut BlockWorld<'_>, pos: BlockPos) {
             }
         }
         Some(Contents::Shelf(_)) => level.sync_block_entity(pos),
-        Some(Contents::Disc { item, song, .. }) => {
+        Some(Contents::Disc {
+            item,
+            song,
+            stop_pending,
+            ..
+        }) => {
             let next = set(state, HAS_RECORD, !item.is_empty());
             let track = *song;
+            let stopping = *stop_pending;
             if next != state {
                 level.set_block(pos, next, flags::SEND);
                 if let Some(track) = track {
                     level.level_event(None, 1010, pos, track.id);
-                } else {
+                } else if stopping {
                     level.level_event(None, 1011, pos, 0);
                 }
                 level.notify_neighbours(pos, state.block());
@@ -316,13 +323,16 @@ pub static SHELF: Behaviour = Behaviour {
                 .with_str("side_chain", "unconnected")
                 .unwrap();
             level.set_block(pos, next, flags::DEFAULT);
-            level.sound_after_updates(
+            level.play_sound(
+                None,
                 pos,
                 if power {
                     "minecraft:block.shelf.activate"
                 } else {
                     "minecraft:block.shelf.deactivate"
                 },
+                1.,
+                1.,
             );
         }
     },
@@ -533,7 +543,9 @@ pub fn advance(level: &mut BlockWorld<'_>, pos: BlockPos) {
     let BlockEntityData::Display(d) = &mut world.block_entity_mut(pos).unwrap().data else {
         unreachable!()
     };
-    d.contents = Contents::disc(incoming, next.map_or(-1, |i| i as i32), now);
+    d.contents = d
+        .contents
+        .with_disc(incoming, next.map_or(-1, |i| i as i32), now);
     if occupied
         && let Contents::Disc {
             song: Some(song), ..

@@ -1,0 +1,14 @@
+case interact_shelves 200 16 -1 3 1808 0 1823 15
+0 1808 -1 0 1823 -1 15 stone
+0 1812 0 8 jukebox[has_record=true]
+0 1812 0 10 jukebox[has_record=true]
+0 data 1812 0 8 {id:"minecraft:jukebox",RecordItem:{id:"minecraft:music_disc_cat",count:1},ticks_since_song_started:3712L}
+0 data 1812 0 10 {id:"minecraft:jukebox",RecordItem:{id:"minecraft:music_disc_13",count:1},ticks_since_song_started:100L}
+1 1813 0 8 comparator[facing=west]
+1 1814 0 8 redstone_wire
+1 1811 0 8 redstone_lamp
+1 1813 0 10 comparator[facing=west]
+3 reload 1812 0 8
+4 reload 1812 0 10
+10 reload 1812 0 8
+12 touch 1812 0 8 air
