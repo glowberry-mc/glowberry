@@ -53,7 +53,10 @@ fn run(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Comm
                 &game.players[source],
                 Text::translate(
                     format!("commands.experience.query.{unit}"),
-                    [display_name(player).into(), value.into()],
+                    [
+                        display_name(game.world.board(), player).into(),
+                        value.into(),
+                    ],
                 ),
             );
         }
@@ -61,7 +64,12 @@ fn run(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Comm
     };
     let set = context.has_literal("set");
     let mut changed = false;
-    let mut name = None;
+    let name = (targets.len() == 1).then(|| {
+        display_name(
+            game.world.board(),
+            game.all_players().find(|p| p.conn == targets[0]).unwrap(),
+        )
+    });
     for player in game.all_players_mut().filter(|p| targets.contains(&p.conn)) {
         let xp = &mut player.experience;
         match (set, levels) {
@@ -76,9 +84,6 @@ fn run(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Comm
         }
         changed = true;
         player.sync_experience();
-        if targets.len() == 1 {
-            name = Some(display_name(player));
-        }
     }
     if !changed {
         return Err(CommandError::new("commands.experience.set.points.invalid"));

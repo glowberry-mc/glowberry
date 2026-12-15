@@ -1,4 +1,9 @@
 import com.mojang.authlib.GameProfile;
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.tree.CommandNode;
+import com.mojang.brigadier.tree.RootCommandNode;
+import net.minecraft.commands.Commands;
+import net.minecraft.commands.CommandSourceStack;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
 import java.io.PrintWriter;
@@ -7,6 +12,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.SharedConstants;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtIo;
 import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.network.Connection;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -28,6 +36,20 @@ public final class ScoreboardProbe {
         try {
             SharedConstants.tryDetectVersion();
             Bootstrap.bootStrap();
+            var file = Path.of("worlds/scoreboard/data/minecraft/scoreboard.dat");
+            java.nio.file.Files.createDirectories(file.getParent());
+            var dangling = new CompoundTag();
+            dangling.putString("Name", "orphan");
+            dangling.putString("Objective", "missing");
+            dangling.putInt("Score", 9);
+            var scores = new ListTag();
+            scores.add(dangling);
+            var data = new CompoundTag();
+            data.put("PlayerScores", scores);
+            var root = new CompoundTag();
+            root.putInt("DataVersion", SharedConstants.getCurrentVersion().dataVersion().version());
+            root.put("data", data);
+            NbtIo.writeCompressed(root, file);
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("scoreboard");
             var packs = ServerPacksSource.createPackRepository(storage);
             var server = GameTestServer.create(Thread.currentThread(), storage, packs, Optional.empty(), false, 1);
@@ -101,13 +123,63 @@ public final class ScoreboardProbe {
         var source = server.createCommandSourceStack().withSource(sink).withEntity(alice);
         alice.setNoGravity(true);
         bob.setNoGravity(true);
-        for (int distance : new int[]{1, 2, 5, 9, 10, 11, 15, 16, 20, 24, 31, 32, 40, 41, 42, 43, 44, 45, 46, 47, 48, 63, 64, 128, 200, 240, 255, 256, 257, 300, 319, 320, 321, 333, 336, 340, 350, 351, 352, 360, 380, 399, 400, 500, 1000, 1}) {
-            out.println("distance\t" + distance);
-            alice.setPos(distance + 0.5, 140, 2.5);
-            alice.doTick();
-            bob.doTick();
+        var dispatcher = new CommandDispatcher<CommandSourceStack>();
+        Commands.registerVanillaCommands(dispatcher, Commands.CommandSelection.ALL, Commands.createValidationContext());
+        var roots = new RootCommandNode<CommandSourceStack>();
+        for (String root : List.of("scoreboard", "trigger", "team", "bossbar", "waypoint")) {
+            roots.addChild(dispatcher.getRoot().getChild(root));
+        }
+        var inspector = new ClientboundCommandsPacket.NodeInspector<CommandSourceStack>() {
+            public boolean isExecutable(CommandNode<? extends CommandSourceStack> node) {
+                return node.getCommand() != null;
+            }
+            @SuppressWarnings("unchecked")
+            public boolean isRestricted(CommandNode<? extends CommandSourceStack> node) {
+                return !((CommandNode<CommandSourceStack>) node).canUse(bob.createCommandSourceStack());
+            }
+        };
+        buffer.clear();
+        ClientboundCommandsPacket.STREAM_CODEC.encode(buffer, new ClientboundCommandsPacket(roots, inspector));
+        out.println("tree\t" + ByteBufUtil.hexDump(buffer));
+        var info = ClientInformation.createDefault();
+        for (int view : new int[]{2, 3, 6, 10, 12, 16, 24, 32}) {
+            bob.updateOptions(new ClientInformation(info.language(), view, info.chatVisibility(), info.chatColors(),
+                info.modelCustomisation(), info.mainHand(), info.textFilteringEnabled(), info.allowsListing(), info.particleStatus()));
+            server.getPlayerList().setViewDistance(view);
+            bob.setPos(0.5, 140, 2.5);
+            world.getChunkSource().move(bob);
+            out.println("view\t" + view);
+            for (int distance = 1; distance <= 520; distance++) {
+                if (distance % 16 > 1 && distance % 16 != 15 && (distance < 328 || distance > 340)) continue;
+                out.println("reset");
+                alice.setPos(-2048, 140, 2.5);
+                alice.doTick();
+                bob.doTick();
+                out.println("distance\t" + distance);
+                alice.setPos(distance + 0.5, 140, 2.5);
+                alice.doTick();
+                bob.doTick();
+            }
+        }
+        out.println("reset");
+        alice.setPos(1.5, 140, 2.5);
+        alice.doTick();
+        bob.doTick();
+        var commands = server.getCommands();
+        commands.performPrefixedCommand(source, "scoreboard objectives add calc dummy");
+        for (int a : new int[]{5, -5, 0}) {
+            for (int b : new int[]{3, -3, 0}) {
+                commands.performPrefixedCommand(source, "scoreboard players set a calc " + a);
+                commands.performPrefixedCommand(source, "scoreboard players set b calc " + b);
+                out.println("operation\t" + a + "\t" + b);
+                commands.performPrefixedCommand(source, "scoreboard players operation a calc %= b calc");
+            }
         }
         for (String command : List.of(
+            "item replace entity alice armor.head with carved_pumpkin",
+            "item replace entity alice armor.head with air",
+            "item replace entity alice armor.head with zombie_head",
+            "item replace entity alice armor.head with air",
             "scoreboard objectives add kills totalKillCount", "scoreboard objectives add kills dummy",
             "scoreboard objectives setdisplay sidebar kills", "scoreboard players set alice kills 2",
             "scoreboard objectives modify kills numberformat blank", "scoreboard players reset alice kills",

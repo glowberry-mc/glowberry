@@ -111,7 +111,7 @@ fn change(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), C
             continue;
         };
         if targets.len() == 1 {
-            target_name = Some(display_name(&game.players[index]));
+            target_name = Some(display_name(game.world.board(), &game.players[index]));
         }
         for &i in &entries {
             changed |= game.change_advancement(index, i, criterion, grant);

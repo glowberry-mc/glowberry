@@ -557,7 +557,7 @@ fn spawnpoint(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(
         }
     }
     let response = if targets.len() == 1 {
-        let who = display_name(&game.players[targets[0]]);
+        let who = display_name(game.world.board(), &game.players[targets[0]]);
         Text::translate(
             "commands.spawnpoint.success.single.new",
             [

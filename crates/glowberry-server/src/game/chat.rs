@@ -355,7 +355,7 @@ impl Game {
         let uuid = sender.uuid;
         let conn = sender.conn;
         let filter_sender = sender.client.text_filtering;
-        let name = commands::player_name(self.world.board(), sender);
+        let name = commands::display_name(self.world.board(), sender);
         let masks = self.masks.take();
         let mut hidden = false;
         let signed = self.signed.take();
@@ -436,7 +436,7 @@ impl Game {
                 let Some(name) = self
                     .all_players()
                     .find(|p| p.conn == target)
-                    .map(commands::display_name)
+                    .map(|p| commands::display_name(self.world.board(), p))
                 else {
                     continue;
                 };

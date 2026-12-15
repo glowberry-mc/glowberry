@@ -300,7 +300,7 @@ fn ban(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Comm
     });
     let source_conn = game.players[source].conn;
     let source_name = game.players[source].name.clone();
-    let sender = display_name(&game.players[source]);
+    let sender = display_name(game.world.board(), &game.players[source]);
 
     let mut banned = Vec::new();
     {
@@ -358,7 +358,7 @@ fn ban_ip(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), C
     });
     let source_conn = game.players[source].conn;
     let source_name = game.players[source].name.clone();
-    let sender = display_name(&game.players[source]);
+    let sender = display_name(game.world.board(), &game.players[source]);
 
     let entry = game
         .shared
@@ -382,7 +382,7 @@ fn ban_ip(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), C
         .players
         .iter()
         .filter(|p| p.ip.to_string() == entry.ip)
-        .map(|p| (p.conn, display_name(p)))
+        .map(|p| (p.conn, display_name(game.world.board(), p)))
         .collect();
     if !affected.is_empty() {
         let names = list_text(affected.iter().map(|(_, name)| name.clone()));

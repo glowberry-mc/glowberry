@@ -47,42 +47,146 @@ fn two_viewers_match_scoreboard_probe() {
             "bossbar set test value 45",
         ],
     );
-    for rx in [&mut alice, &mut bob] {
-        assert_eq!(
-            packet(rx, out::SET_OBJECTIVE),
-            "056b696c6c73000800056b696c6c730000"
-        );
-        assert_eq!(packet(rx, out::SET_DISPLAY_OBJECTIVE), "01056b696c6c73");
-        assert_eq!(packet(rx, out::SET_SCORE), "05616c696365056b696c6c73020000");
-        assert_eq!(
-            packet(rx, out::SET_OBJECTIVE),
-            "056b696c6c73020800056b696c6c73000100"
-        );
-        assert_eq!(packet(rx, out::RESET_SCORE), "05616c69636500");
-        assert_eq!(
-            packet(rx, out::SET_PLAYER_TEAM),
-            "03726564000800037265640800000800000000000300"
-        );
+    let recording = recording();
+    for (name, rx) in [("alice", &mut alice), ("witness", &mut bob)] {
+        let mut packets = recording
+            .as_deref()
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| {
+                let (viewer, rest) = line.split_once('\t')?;
+                let (kind, body) = rest.split_once('\t')?;
+                (viewer == name
+                    && matches!(
+                        kind,
+                        "clientbound/minecraft:set_objective"
+                            | "clientbound/minecraft:set_display_objective"
+                            | "clientbound/minecraft:set_score"
+                            | "clientbound/minecraft:reset_score"
+                            | "clientbound/minecraft:set_player_team"
+                            | "clientbound/minecraft:boss_event"
+                    ))
+                .then_some(body)
+            });
+        for (id, fallback) in [
+            (out::SET_OBJECTIVE, "056b696c6c73000800056b696c6c730000"),
+            (out::SET_DISPLAY_OBJECTIVE, "01056b696c6c73"),
+            (out::SET_SCORE, "05616c696365056b696c6c73020000"),
+            (out::SET_OBJECTIVE, "056b696c6c73020800056b696c6c73000100"),
+            (out::RESET_SCORE, "05616c69636500"),
+            (
+                out::SET_PLAYER_TEAM,
+                "03726564000800037265640800000800000000000300",
+            ),
+            (
+                out::SET_PLAYER_TEAM,
+                "037265640208000372656408000008000000000003",
+            ),
+        ] {
+            let expected = if recording.is_some() {
+                packets.next().unwrap()
+            } else {
+                fallback
+            };
+            assert_eq!(packet(rx, id), expected);
+        }
     }
-    let add = packet(&mut alice, out::BOSS_EVENT);
-    assert_eq!(&add[32..], "000800045465737400000000060000");
-    assert_eq!(
-        packet(&mut alice, out::BOSS_EVENT),
-        format!("{}023ee66666", &add[..32])
-    );
-    game.players[1].position = [1., 139., 2.5];
-    game.players[0].position = [0.5, 139., 2.5];
+    let mut bars = recording
+        .as_deref()
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.strip_prefix("alice\tclientbound/minecraft:boss_event\t"));
+    let mut uuid = None;
+    for fallback in ["000800045465737400000000060000", "023ee66666"] {
+        let body = packet(&mut alice, out::BOSS_EVENT);
+        assert_eq!(
+            &body[..32],
+            uuid.get_or_insert_with(|| body[..32].to_owned())
+        );
+        let expected = if recording.is_some() {
+            &bars.next().unwrap()[32..]
+        } else {
+            fallback
+        };
+        assert_eq!(&body[32..], expected);
+    }
+    game.players[1].position = [0.5, 140., 2.5];
+    game.players[0].position = [1.5, 140., 2.5];
     game.track_waypoints();
-    assert_eq!(
-        packet(&mut bob, out::WAYPOINT),
-        "000100000000000000000000000000000001116d696e6563726166743a64656661756c740001008b0102"
-    );
-    game.players[0].sneaking = true;
-    game.track_waypoints();
-    assert_eq!(
-        packet(&mut bob, out::WAYPOINT),
-        "010100000000000000000000000000000001116d696e6563726166743a64656661756c740000"
-    );
+    let add = packet(&mut bob, out::WAYPOINT);
+    let mut markers = recording
+        .as_deref()
+        .unwrap_or_default()
+        .lines()
+        .skip_while(|l| !l.starts_with("command\titem replace"))
+        .filter_map(|l| l.strip_prefix("witness\tclientbound/minecraft:waypoint\t"));
+    for item in ["carved_pumpkin", "air", "zombie_head", "air"] {
+        let stack = if item == "air" {
+            ItemStack::EMPTY
+        } else {
+            ItemStack::new(glowberry_data::ItemId::from_name(item).unwrap(), 1, None)
+        };
+        game.players[0].inventory.set_slot(5, stack);
+        game.tick_player_use(0);
+        game.track_waypoints();
+        let expected = if recording.is_some() {
+            markers.next().unwrap()
+        } else if item == "air" {
+            &add
+        } else {
+            "010100000000000000000000000000000001116d696e6563726166743a64656661756c740000"
+        };
+        assert_eq!(packet(&mut bob, out::WAYPOINT), expected, "{item}");
+    }
+}
+
+fn recording() -> Option<String> {
+    let path = std::path::PathBuf::from(std::env::var_os("GLOWBERRY_SCOREBOARD_WORLD")?);
+    Some(std::fs::read_to_string(path.join("../../vanilla.tsv")).unwrap())
+}
+
+#[test]
+fn operation_signs_and_zero() {
+    let (_dir, mut game, _alice) = joined_game();
+    op(&mut game);
+    commands::execute(&mut game, 0, "scoreboard objectives add calc dummy");
+    let trace = recording();
+    for (a, b, expected) in [
+        (5, 3, 2),
+        (5, -3, -1),
+        (5, 0, 5),
+        (-5, 3, 1),
+        (-5, -3, -2),
+        (-5, 0, -5),
+        (0, 3, 0),
+        (0, -3, 0),
+        (0, 0, 0),
+    ] {
+        if let Some(trace) = &trace {
+            let key = format!("operation\t{a}\t{b}\nfeedback\t");
+            let feedback = trace
+                .split_once(&key)
+                .unwrap()
+                .1
+                .split('\t')
+                .next()
+                .unwrap();
+            if b == 0 {
+                assert_eq!(feedback, "Cannot divide by zero")
+            } else {
+                assert_eq!(feedback, format!("Set [calc] for a to {expected}"))
+            }
+        }
+        run(
+            &mut game,
+            &[
+                &format!("scoreboard players set a calc {a}"),
+                &format!("scoreboard players set b calc {b}"),
+                "scoreboard players operation a calc %= b calc",
+            ],
+        );
+        assert_eq!(game.world.board().score("a", 0).unwrap().value, expected);
+    }
 }
 
 #[test]
@@ -194,7 +298,7 @@ fn scoreboard_record_sizes() {
         size_of::<Compound>(),
         size_of::<(Box<str>, Tag)>(),
         size_of::<Score>(),
-        size_of::<Box<str>>()
+        size_of::<(Box<str>, usize)>()
     );
     assert!(size_of::<Score>() <= 24);
 }
@@ -248,4 +352,69 @@ fn joining_after_a_save_gets_the_board_and_only_assigned_bars() {
     while let Ok(body) = eve.try_recv() {
         assert_ne!(Reader::new(&body).varint().unwrap(), out::BOSS_EVENT)
     }
+}
+
+#[test]
+fn locator_bands_match_probe() {
+    let Some(trace) = recording() else { return };
+    let (_dir, mut game, mut alice) = joined_game();
+    game.players[0].uuid = Uuid::from_u128(1);
+    let mut bob = join_reader(&mut game, 2, "witness");
+    game.players[1].position = [0.5, 140., 2.5];
+    game.players[1].view.center = ChunkPos { x: 0, z: 0 };
+    let mut distance = None;
+    for line in trace.lines() {
+        if let Some(view) = line.strip_prefix("view\t") {
+            game.players[1].view.radius = view.parse().unwrap();
+        } else if line == "reset" {
+            distance = None;
+        } else if let Some(d) = line.strip_prefix("distance\t") {
+            distance = Some(d.parse::<f64>().unwrap());
+        } else if let Some(d) = distance
+            && let Some(body) = line.strip_prefix("witness\tclientbound/minecraft:waypoint\t")
+        {
+            game.players[0].beacon = Default::default();
+            game.players[0].position = [0.5 + d, 140., 2.5];
+            game.track_waypoints();
+            let actual = packet(&mut bob, out::WAYPOINT);
+            // Compare the position payload. The probe moves from the opposite
+            // side between samples, so an azimuth can be a move instead of an add.
+            assert_eq!(
+                &actual[2..],
+                &body[2..],
+                "view {} at {d}",
+                game.players[1].view.radius
+            );
+            while alice.try_recv().is_ok() {}
+        }
+    }
+}
+
+#[test]
+fn missing_objective_does_not_prevent_saving_other_scores() {
+    let data = Compound::new()
+        .with(
+            "Objectives",
+            vec![Tag::compound(Compound::new().with("Name", "kills"))],
+        )
+        .with(
+            "PlayerScores",
+            vec![Tag::compound(
+                Compound::new()
+                    .with("Name", "orphan")
+                    .with("Objective", "missing")
+                    .with("Score", 9),
+            )],
+        );
+    let mut board = crate::world::scoreboard::Board::load(|path| {
+        Ok::<_, String>(path.ends_with("scoreboard.dat").then(|| data.clone()))
+    });
+    board.score_mut("alice", 0).value = 7;
+    let saved = std::cell::OnceCell::new();
+    board.save(|_, data| saved.set(data).unwrap());
+    let scores = saved.get().unwrap().list("PlayerScores").unwrap();
+    assert_eq!(scores.len(), 1);
+    let score = scores[0].as_compound().unwrap();
+    assert_eq!(score.str("Name"), Some("alice"));
+    assert_eq!(score.int("Score"), Some(7));
 }

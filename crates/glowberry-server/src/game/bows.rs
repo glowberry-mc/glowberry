@@ -720,6 +720,7 @@ impl Game {
                 player.sync_enchantment_attributes(slot, previous, &stack);
                 player.statistics.scores_changed = true;
                 player.sent_equipment[usize::from(slot)] = stack.clone();
+                player.beacon.ranges = None;
                 equipment.push((slot, stack));
             }
         }

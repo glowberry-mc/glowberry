@@ -153,7 +153,7 @@ fn kill_self_and_nearest_select_the_player_even_with_a_mob_present() {
     for command in ["kill", "kill @s", "kill @e[sort=nearest,limit=1]"] {
         let (_dir, mut game) = operator();
         execute(&mut game, 0, "summon pig ~ ~ ~1");
-        let player = display_name(&game.players[0]);
+        let player = display_name(game.world.board(), &game.players[0]);
         run(
             &mut game,
             command,

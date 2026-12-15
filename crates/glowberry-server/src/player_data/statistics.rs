@@ -38,7 +38,7 @@ pub(crate) enum Source {
     Xp,
 }
 
-fn registry(kind: u8) -> Option<&'static StaticRegistry> {
+pub(crate) fn registry(kind: u8) -> Option<&'static StaticRegistry> {
     StaticRegistry::get(match kind {
         family::CUSTOM => "minecraft:custom_stat",
         family::MINED => "minecraft:block",

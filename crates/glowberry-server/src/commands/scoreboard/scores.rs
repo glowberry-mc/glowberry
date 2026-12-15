@@ -241,7 +241,7 @@ fn value_changed(game: &mut Game, name: &str, id: usize) {
         let display = game
             .all_players()
             .find(|p| p.name == name)
-            .map(|p| player_name(board, p).to_nbt());
+            .map(|p| display_name(board, p).to_nbt());
         if let Some(display) = display {
             game.world
                 .board_mut()
@@ -316,7 +316,10 @@ fn operation(op: &str, a: i32, b: i32) -> ResultOf<i32> {
         "/=" => a
             .wrapping_div(b)
             .wrapping_sub(i32::from((a ^ b) < 0 && a.wrapping_rem(b) != 0)),
-        "%=" => a.wrapping_rem_euclid(b),
+        "%=" => {
+            let r = a.wrapping_rem(b);
+            if r != 0 && (r ^ b) < 0 { r + b } else { r }
+        }
         _ => return Err(CommandError::new("arguments.operation.invalid")),
     })
 }
@@ -337,7 +340,9 @@ fn players(game: &mut Game, i: usize, mut r: Cursor<'_>) -> ResultOf {
     let single = names.len() == 1;
     let count = if single { "single" } else { "multiple" };
     let who: TranslationArg = if single {
-        names[0].clone().into()
+        game.all_players()
+            .find(|p| p.name == names[0])
+            .map_or_else(|| names[0].clone().into(), |p| display_name(b, p).into())
     } else {
         (names.len() as i32).into()
     };

@@ -248,7 +248,7 @@ impl Game {
             let text = Text::translate(
                 key,
                 [
-                    commands::display_name(player).into(),
+                    commands::display_name(self.world.board(), player).into(),
                     display_name(i).into(),
                 ],
             );

@@ -202,7 +202,7 @@ pub(super) fn bossbar(game: &mut Game, i: usize, ctx: &Context<'_>) -> ResultOf 
             let players = game
                 .all_players()
                 .filter(|p| bar.member(p.uuid))
-                .map(|p| player_name(game.world.board(), p))
+                .map(|p| display_name(game.world.board(), p))
                 .collect::<Vec<_>>();
             if players.is_empty() {
                 key.push_str(".none")
@@ -235,7 +235,7 @@ pub(super) fn waypoint(game: &mut Game, i: usize, ctx: &Context<'_>) -> ResultOf
                 .players
                 .iter()
                 .filter(|p| p.waypoint_range(true) > 0.)
-                .map(|p| player_name(game.world.board(), p))
+                .map(|p| display_name(game.world.board(), p))
                 .chain(
                     game.entities
                         .waypoints
@@ -291,7 +291,7 @@ pub(super) fn waypoint(game: &mut Game, i: usize, ctx: &Context<'_>) -> ResultOf
                         "color",
                         Some(Tag::from(rgb.ok_or_else(syntax)?)),
                         "commands.waypoint.modify.color",
-                        vec![label.to_owned().into()],
+                        vec![Text::plain(label.to_owned()).color(label.to_owned()).into()],
                     )
                 }
                 ("style", "reset" | "set") => {

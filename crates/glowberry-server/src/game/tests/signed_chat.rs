@@ -82,7 +82,7 @@ fn two_clients_replay_signed_chat_and_command() {
             // The final name compound uses Java hash map order. Compare the
             // entire signed prefix as bytes and the name as network NBT.
             let mut name = Vec::new();
-            commands::display_name(&game.players[0])
+            commands::display_name(game.world.board(), &game.players[0])
                 .to_nbt()
                 .write_network(&mut name);
             let start = expected.len() - name.len() - 1;
@@ -176,8 +176,33 @@ fn suggestions_selectors_and_whispers_reach_the_other_dimension() {
             .windows(3)
             .any(|w| w == b"bob")
     );
+    commands::execute(&mut game, 0, "team add unused");
     commands::execute(&mut game, 0, "team add red");
     commands::execute(&mut game, 0, "team join red @a");
+    commands::execute(&mut game, 0, "team remove unused");
+    commands::execute(&mut game, 0, "team modify red prefix '[Red]'");
+    commands::execute(
+        &mut game,
+        0,
+        "scoreboard objectives add kills totalKillCount",
+    );
+    for (input, expected) in [
+        ("/team join re", "red"),
+        ("/scoreboard players set bo", "bob"),
+        ("/scoreboard players set bob ki", "kills"),
+        (
+            "/scoreboard objectives add jumps minecraft.custom:minecraft.ju",
+            "minecraft.custom:minecraft.jump",
+        ),
+    ] {
+        commands::complete(&mut game, 0, 1, input);
+        let body = next(&mut alice, out::COMMAND_SUGGESTIONS);
+        assert!(
+            body.windows(expected.len())
+                .any(|window| window == expected.as_bytes()),
+            "{input}"
+        );
+    }
     for command in [
         "say @a",
         "me @a",
@@ -191,6 +216,7 @@ fn suggestions_selectors_and_whispers_reach_the_other_dimension() {
         for rx in [&mut alice, &mut bob] {
             let body = next(rx, out::PLAYER_CHAT);
             assert!(body.windows(3).any(|w| w == b"bob"), "{command}");
+            assert!(body.windows(5).any(|w| w == b"[Red]"), "{command}");
         }
     }
 }

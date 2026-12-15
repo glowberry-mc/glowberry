@@ -346,12 +346,15 @@ fn replay_vanilla_combat() {
         if team == "true" {
             game.world
                 .board_mut()
+                .membership
+                .extend([("Alice".into(), 0), ("Bob".into(), 0)]);
+            game.world
+                .board_mut()
                 .teams
                 .push(crate::world::scoreboard::Team {
                     data: Compound::new()
                         .with("Name", "arena")
                         .with("AllowFriendlyFire", friendly == "true"),
-                    members: vec!["Alice".into(), "Bob".into()],
                 });
         }
         game.world

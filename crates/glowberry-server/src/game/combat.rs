@@ -145,7 +145,8 @@ impl Game {
 
     fn team_protects(&self, attacker: &Player, target: &Player) -> bool {
         self.world.board().team(&attacker.name).is_some_and(|t| {
-            t.has(&target.name) && !t.data.bool("AllowFriendlyFire").unwrap_or(true)
+            self.world.board().in_team(&target.name, t)
+                && !t.data.bool("AllowFriendlyFire").unwrap_or(true)
         })
     }
 
