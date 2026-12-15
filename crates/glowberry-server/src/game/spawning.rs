@@ -565,10 +565,7 @@ impl Cycle {
                             .spawn_equipment_factor(ChunkPos::of_block(pos));
                     frostbite::set_pickup(&mut mob, individual.next_f32() < chance);
                 }
-                crate::entity::mob::vanilla::mounts::generate(&mut mob, &mut coat, &mut individual);
-                *world.next_id += 1;
-                let slot = world.entities.add_mob(mob, world.terrain.mob_registry());
-                world.jockey(slot, biome, &mut individual);
+                world.finish_spawn(mob, biome, &mut individual, &mut coat, (uuid >> 64) as i64);
                 self.count_local(destination, category as usize, 1);
                 placed += 1;
                 added += 1;
@@ -587,6 +584,33 @@ impl Cycle {
 }
 
 impl SpawnWorld<'_> {
+    fn finish_spawn(
+        &mut self,
+        mob: Mob,
+        biome: u16,
+        individual: &mut FeatureRandom,
+        coat: &mut Option<u8>,
+        attribute_seed: i64,
+    ) -> crate::entity::Slot {
+        use crate::entity::mob::vanilla::mounts;
+        let kind = mob.ty.hooks.mount;
+        *self.next_id += 1;
+        let slot = self.entities.add_mob(mob, self.terrain.mob_registry());
+        self.jockey(slot, biome, individual);
+        if let Some(kind) = kind {
+            // The probe seeds the level and the individual separately. The zombie
+            // rider consumes ten level draws before the horse rolls its attributes.
+            let mut attributes = CarverRandom::new(attribute_seed);
+            if kind == mounts::Kind::Zombie {
+                for _ in 0..10 {
+                    attributes.next_i32();
+                }
+            }
+            mounts::generate(self.entities.mob_mut(slot), coat, &mut attributes);
+        }
+        slot
+    }
+
     fn can_spawn_in(&self, pos: ChunkPos) -> bool {
         self.terrain.has_entity_chunk(pos)
             && !self

@@ -1081,3 +1081,21 @@ The camel plot seats a pig behind the player and records the sitting pose.
 The lead plot follows a second llama for 40 ticks. The spit plot gives
 the projectile a known initial velocity to separate drag from aim spread.
 The final plot follows a trader with a five-tick departure timer.
+
+The interaction plot uses an explicit empty summon compound, or
+`{Strength:2}` for the two llamas. This keeps the base attributes while
+giving each pack two columns. Shear rows record the body and saddle
+counts and tool wear after each cut. Target rows count shots over 110
+ticks with the projectiles held still. The avoidance row measures the
+squared distance from a strength five llama after 40 ticks.
+
+Record idle poses separately with the game clock running. An empty
+dedicated server pauses after a minute by default. The plot summons
+30 camels in turn, samples `LastPoseTick` every second for six minutes
+each and records changes. The replay compares the number of changes
+and the delay in each pose, including the minimum of 400 ticks.
+
+```sh
+tools/mob-probe/run.sh "$ref/idle" camel-idle
+GLOWBERRY_CAMEL_IDLE="$ref/idle/mobs.txt" cargo test -p glowberry-server --lib idle_mounts_match_vanilla
+```

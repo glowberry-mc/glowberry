@@ -540,12 +540,12 @@ impl Game {
     }
 }
 
-fn mob_eyes(mob: &Mob) -> [f64; 3] {
+pub(super) fn mob_eyes(mob: &Mob) -> [f64; 3] {
     let [x, y, z] = mob.pos;
     [x, y + mob.dimensions()[2], z]
 }
 
-fn sees(mob: &Mob, eyes: [f64; 3], world: &crate::world::World) -> bool {
+pub(super) fn sees(mob: &Mob, eyes: [f64; 3], world: &crate::world::World) -> bool {
     !Ray::between(mob_eyes(mob), eyes).hits_collision(world)
 }
 

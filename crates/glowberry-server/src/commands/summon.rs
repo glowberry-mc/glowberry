@@ -59,14 +59,18 @@ fn summon(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
         return Err(CommandError::new("commands.summon.invalidPosition"));
     }
     let nbt = match context.get("nbt") {
-        Some(Argument::NbtCompound(nbt)) => nbt.clone(),
-        _ => Default::default(),
+        Some(Argument::NbtCompound(nbt)) => Some(nbt.clone()),
+        _ => None,
     };
     let name = if kind == LIGHTNING {
-        game.strike(pos, nbt.bool("visual").unwrap_or(false), None);
+        game.strike(
+            pos,
+            nbt.as_ref().and_then(|n| n.bool("visual")).unwrap_or(false),
+            None,
+        );
         Text::translate("entity.minecraft.lightning_bolt", [])
     } else {
-        let slot = game.summon(kind, pos, nbt).map_err(|error| {
+        let slot = game.summon_command(kind, pos, nbt).map_err(|error| {
             CommandError::new(match error {
                 SummonError::InvalidData => "commands.summon.failed",
                 SummonError::DuplicateUuid => "commands.summon.failed.uuid",

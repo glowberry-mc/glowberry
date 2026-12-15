@@ -576,7 +576,7 @@ impl Game {
         let ball = self.entities.fireball(slot);
         let (source_kind, damage) = match (kind, victim) {
             (Thrown::Ice, _) => (DamageKind::Thrown, ball.ice_damage()),
-            (Thrown::Spit, _) => (DamageKind::Thrown, 1.),
+            (Thrown::Spit, _) => (DamageKind::Spit, 1.),
             (Thrown::Snow, Living::Mob(target))
                 if self.entities.mob(target).type_id.name() == "minecraft:blaze" =>
             {

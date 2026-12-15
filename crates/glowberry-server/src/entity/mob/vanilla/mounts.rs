@@ -64,7 +64,7 @@ pub fn columns(mob: &Mob) -> u8 {
 pub fn sitting(mob: &Mob) -> bool {
     mob.ty.hooks.mount.is_some_and(Kind::camel) && pose(mob) < 0
 }
-fn pose(mob: &Mob) -> i64 {
+pub fn pose(mob: &Mob) -> i64 {
     mob.extra
         .as_ref()
         .and_then(|n| n.long("LastPoseTick"))
@@ -317,8 +317,7 @@ static WANDERING_TRADER: MobType = MobType {
     sounds: &sounds!("wandering_trader"),
     hooks: MobHooks {
         tick: Some(|mob, _| {
-            if !mob.no_ai
-                && let Some(nbt) = mob.extra.as_mut()
+            if let Some(nbt) = mob.extra.as_mut()
                 && let Some(delay) = nbt.int("DespawnDelay").filter(|d| *d > 0)
             {
                 Arc::make_mut(nbt).insert("DespawnDelay", delay - 1);

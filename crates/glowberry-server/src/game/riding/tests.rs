@@ -1098,16 +1098,25 @@ fn mounts_match_vanilla() {
     game.players[0].game_mode = GameMode::Survival;
     game.players[0].awaiting_teleport = None;
     let mut count = 0;
+    let mut strength = None;
     let mut current = None;
     let at = BlockPos::new(8, -60, 8);
     for line in data.lines() {
         let row: Vec<_> = line.split_whitespace().collect();
+        if let ["strength", _, value] = row[..] {
+            strength = Some(value.parse::<i32>().unwrap());
+            continue;
+        }
         if let ["wild", name, board, tame, temper, hp, speed, jump, leash] = row[..] {
             if game.players[0].controls.vehicle != 0 {
                 game.dismount(0);
             }
+            let mut tag = Compound::new();
+            if let Some(value) = strength {
+                tag.insert("Strength", value);
+            }
             let slot = game
-                .summon(&format!("minecraft:{name}"), pos, Default::default())
+                .summon_command(&format!("minecraft:{name}"), pos, Some(tag))
                 .unwrap();
             let mob = game.entities.mob(slot);
             let kind = mob.ty.hooks.mount.unwrap();
@@ -1137,7 +1146,8 @@ fn mounts_match_vanilla() {
                 let mob = game.entities.mob_mut(slot);
                 let kind = mob.ty.hooks.mount.unwrap();
                 mob.state[0] = kind.max_temper() as u8;
-                if kind.llama() {
+                // Older traces rolled llama attributes between boarding and taming.
+                if strength.take().is_none() && kind.llama() {
                     mounts::generate(
                         mob,
                         &mut None,
@@ -1206,6 +1216,33 @@ fn mounts_match_vanilla() {
                     mob.extra.as_ref().unwrap().get("Owner")
                 );
             }
+            ["shear", _, cut, body, saddle, damage] => {
+                if game.vehicle(0).is_some() {
+                    game.dismount(0);
+                }
+                game.players[0].position = pos;
+                if cut == "1" {
+                    game.players[0]
+                        .inventory
+                        .set_slot(36, farm_stack("shears", 1));
+                }
+                game.interact_mob(0, id, Hand::Main);
+                let mob = game.entities.mob(slot);
+                let wear = game.players[0]
+                    .inventory
+                    .main_hand()
+                    .integer_component("minecraft:damage", Some(0))
+                    .unwrap();
+                assert_eq!(
+                    [
+                        mob.equipment("body").count(),
+                        mob.equipment("saddle").count(),
+                        wear
+                    ],
+                    [body, saddle, damage].map(|s| s.parse::<i32>().unwrap()),
+                    "{line}"
+                );
+            }
             ["child", name, hp, speed, jump]
                 if matches!(name, "horse" | "donkey" | "llama" | "trader_llama") =>
             {
@@ -1248,6 +1285,8 @@ fn mounts_match_vanilla() {
                 assert!(mounts::sitting(mob));
                 assert!((mob.dimensions()[1] - height.parse::<f64>().unwrap()).abs() < 1e-6);
             }
+            ["target", scenario, shots] => check_llama_target(scenario, shots.parse().unwrap()),
+            ["avoid", distance] => check_wolf_avoidance(distance.parse().unwrap()),
             ["spit", step, velocity] => {
                 let mut shot = crate::entity::fireball::Fireball::new(99, pos, [0., 0., 1.]);
                 shot.thrown = Some(crate::entity::projectile::Thrown::Spit);
@@ -1295,7 +1334,7 @@ fn check_caravan(data: &str) {
     game.summon("minecraft:llama", [8.5, -60., 11.5], lead)
         .unwrap();
     let tail = game
-        .summon("minecraft:llama", [8.5, -60., 5.5], Default::default())
+        .summon_command("minecraft:llama", [8.5, -60., 5.5], None)
         .unwrap();
     for _ in 0..40 {
         game.tick_entities();
@@ -1381,5 +1420,232 @@ fn courting_mounts_produce_a_sterile_mule_and_an_ordinary_llama() {
         babies,
         [("minecraft:llama", true), ("minecraft:mule", false)]
     );
+    game.shutdown();
+}
+
+#[test]
+fn bare_summons_roll_mount_attributes_and_explicit_tags_keep_defaults() {
+    let dir = world();
+    let mut game = open_game_with_mobs(&dir.0, MobRegistry::vanilla(), false);
+    load(&mut game, WEST);
+    game.rng = crate::rng::Rng::seeded(25);
+    let pos = [8.5, -60., 8.5];
+    for name in ["minecraft:horse", "minecraft:llama"] {
+        let mut coats = std::collections::HashSet::new();
+        let mut strongest = 0;
+        for _ in 0..16 {
+            let slot = game.summon_command(name, pos, None).unwrap();
+            let mob = game.entities.mob(slot);
+            assert!((15.0..=30.0).contains(&mob.max_health()));
+            assert_eq!(mob.health, mob.max_health());
+            coats.insert((mob.variant, mob.voice));
+            if name == "minecraft:horse" {
+                assert_ne!(mob.speed(), mob.ty.speed);
+                assert_ne!(jump_velocity(mob, 1.), 0.7);
+            } else {
+                strongest = strongest.max(mob.state[1]);
+            }
+        }
+        assert!(coats.len() > 1);
+        if name == "minecraft:llama" {
+            assert!((2..=5).contains(&strongest));
+        }
+        let slot = game
+            .summon_command(name, pos, Some(Compound::new()))
+            .unwrap();
+        assert_eq!(game.entities.mob(slot).max_health(), 53.);
+    }
+    game.shutdown();
+}
+
+#[test]
+fn no_ai_does_not_suspend_trader_departure() {
+    let dir = world();
+    let mut game = open_game_with_mobs(&dir.0, MobRegistry::vanilla(), false);
+    load(&mut game, WEST);
+    let ids = [mounts::WANDERER, "minecraft:trader_llama"].map(|name| {
+        let s = game
+            .summon(
+                name,
+                [8.5, -60., 8.5],
+                Compound::new().with("NoAI", true).with("DespawnDelay", 40),
+            )
+            .unwrap();
+        game.entities.mob(s).id
+    });
+    for tick in 1..=40 {
+        game.tick_entities();
+        for id in ids {
+            assert_eq!(
+                game.entities
+                    .by_id(id)
+                    .is_none_or(|s| game.entities.removed(s)),
+                tick == 40,
+                "{tick} {id}"
+            );
+        }
+    }
+    game.shutdown();
+}
+
+#[test]
+fn idle_mounts_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_CAMEL_IDLE") else {
+        return;
+    };
+    let data = std::fs::read_to_string(path).unwrap();
+    let dir = world();
+    let mut game = open_game_with_mobs(&dir.0, MobRegistry::vanilla(), false);
+    load(&mut game, WEST);
+    game.rng = crate::rng::Rng::seeded(25);
+    let mut camels = Vec::new();
+    let mut expected = [Vec::new(), Vec::new()];
+    let mut previous = 0;
+    for line in data.lines() {
+        let row: Vec<_> = line.split_whitespace().collect();
+        let time = row[3].parse::<i64>().unwrap();
+        if row[2] == "0" {
+            let s = game
+                .summon_command("minecraft:camel", [8.5, -60., 8.5], None)
+                .unwrap();
+            game.entities.mob_mut(s).on_ground = true;
+            camels.push(s);
+        } else {
+            expected[usize::from(row[4] == "true")].push(time - previous);
+        }
+        previous = time;
+    }
+    assert_eq!(camels.len(), 30);
+    let mut actual = [Vec::new(), Vec::new()];
+    for tick in 1..=7200 {
+        game.world.tick_at(tick);
+        for &s in &camels {
+            let last = mounts::pose(game.entities.mob(s));
+            game.tick_mount(s, mounts::Kind::Camel);
+            let now = mounts::pose(game.entities.mob(s));
+            if now != last {
+                actual[usize::from(now < 0)].push(now.abs() - last.abs());
+            }
+        }
+    }
+    for (got, want) in actual.iter().zip(expected.iter()) {
+        let mean = |v: &Vec<i64>| v.iter().sum::<i64>() / v.len() as i64;
+        assert!(got.len().abs_diff(want.len()) < 25);
+        assert!(got.iter().all(|&n| n >= 400));
+        assert!(mean(got).abs_diff(mean(want)) < 30);
+    }
+    game.shutdown();
+}
+
+// Keep the victims still and the shots in flight, as in the probe.
+fn check_llama_target(scenario: &str, expected: usize) {
+    let dir = world();
+    let mut game = open_game_with_mobs(&dir.0, MobRegistry::vanilla(), false);
+    load(&mut game, WEST);
+    game.rng = crate::rng::Rng::seeded(25);
+    let pos = [8.5, -60., 8.5];
+    let _rx = join_probe(&mut game, [8.5, -60., 10.5]);
+    game.players[0].game_mode = if scenario == "creative" {
+        GameMode::Creative
+    } else {
+        GameMode::Survival
+    };
+    let (llama, victim) = if scenario == "trader" {
+        let trader = game
+            .summon(
+                mounts::WANDERER,
+                [6.5, -60., 8.5],
+                Compound::new().with("NoAI", true).with("DespawnDelay", 600),
+            )
+            .unwrap();
+        let lead =
+            Compound::new().with("UUID", uuid_words(game.entities.mob(trader).uuid.as_u128()));
+        let llama = game
+            .summon(
+                "minecraft:trader_llama",
+                pos,
+                Compound::new().with("leash", lead),
+            )
+            .unwrap();
+        game.tick_lead(llama);
+        (llama, trader)
+    } else {
+        let llama = game.summon_command("minecraft:llama", pos, None).unwrap();
+        (llama, llama)
+    };
+    match scenario {
+        "wolf" => {
+            game.summon_command("minecraft:wolf", [8.5, -60., 11.5], None)
+                .unwrap();
+        }
+        "trader" | "mob" => {
+            let at = [8.5, -60., 12.5];
+            let zombie = game
+                .summon("minecraft:zombie", at, Compound::new().with("NoAI", true))
+                .unwrap();
+            assert!(game.damage_mob(
+                victim,
+                1.,
+                "minecraft:mob_attack",
+                Some((game.entities.mob(zombie).id, at)),
+                0,
+                false
+            ));
+        }
+        "creative" | "survival" => {
+            let player = &game.players[0];
+            assert!(game.damage_mob(
+                victim,
+                1.,
+                "minecraft:player_attack",
+                Some((player.entity_id, player.position)),
+                0,
+                false
+            ));
+        }
+        _ => panic!("{scenario}"),
+    }
+    for _ in 0..110 {
+        let mob = game.entities.mob_mut(llama);
+        mob.ticks += 1;
+        let kind = mob.ty.hooks.mount.unwrap();
+        game.tick_mount(llama, kind);
+    }
+    let shots = game
+        .entities
+        .all_slots()
+        .filter(|s| s.pool() == crate::entity::projectile::SPIT.pool)
+        .count();
+    if scenario == "wolf" {
+        assert!(
+            shots > 0 && shots.abs_diff(expected) <= 1,
+            "{scenario} {shots}"
+        );
+    } else {
+        assert_eq!(shots, expected, "{scenario}");
+    }
+    game.shutdown();
+}
+
+fn check_wolf_avoidance(distance_squared: f64) {
+    let dir = world();
+    let mut game = open_game_with_mobs(&dir.0, MobRegistry::vanilla(), false);
+    load(&mut game, WEST);
+    game.rng = crate::rng::Rng::seeded(25);
+    game.summon(
+        "minecraft:llama",
+        [8.5, -60., 4.5],
+        Compound::new().with("NoAI", true).with("Strength", 5),
+    )
+    .unwrap();
+    let wolf = game
+        .summon_command("minecraft:wolf", [8.5, -60., 7.5], None)
+        .unwrap();
+    for _ in 0..40 {
+        game.tick_entities();
+    }
+    let [x, _, z] = game.entities.mob(wolf).pos;
+    let distance = (x - 8.5).hypot(z - 4.5);
+    assert!(distance > 3. && distance_squared > 9., "{distance}");
     game.shutdown();
 }

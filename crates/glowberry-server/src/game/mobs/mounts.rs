@@ -144,7 +144,7 @@ impl Game {
                 .equip_loot("body", &held.with_count(1));
             self.sync_mount_equipment(slot);
         } else {
-            if tame && !kind.llama() && self.riding_interaction(index, slot, hand) {
+            if tame && self.riding_interaction(index, slot, hand) {
                 return true;
             }
             let player = &self.players[index];
@@ -184,15 +184,15 @@ impl Game {
                 || mob.flags.leashed();
             let now = self.world.game_time().max(1);
             let sitting = mounts::sitting(mob);
-            let change = if sitting {
-                stand || (!mob.no_ai && self.rng.below(1000) == 0)
-            } else {
-                !mob.no_ai
+            // Idle recordings have a hard 400 tick minimum between changes.
+            let elapsed = now.saturating_sub(mounts::pose(mob).saturating_abs());
+            let change = sitting && stand
+                || !mob.no_ai
                     && rider.is_none()
                     && !stand
                     && mob.on_ground
-                    && self.rng.below(2000) == 0
-            };
+                    && elapsed >= 400
+                    && self.rng.below(if sitting { 75 } else { 112 }) == 0;
             let mob = self.entities.mob_mut(slot);
             mob.state[2] = mob.state[2].saturating_sub(1);
             if change {
@@ -206,7 +206,11 @@ impl Game {
             }
             return;
         }
-        if mob.no_ai || mounts::tame(mob) || kind == Kind::Skeleton {
+        if kind.llama() && !mob.no_ai {
+            self.tick_spit(slot);
+        }
+        let mob = self.entities.mob(slot);
+        if mounts::tame(mob) || kind == Kind::Skeleton {
             return;
         }
         if kind == Kind::Trader && rider.is_none() {
@@ -242,7 +246,8 @@ impl Game {
             Arc::make_mut(mob.extra.get_or_insert_with(Default::default))
                 .insert("DespawnDelay", delay - 1);
         }
-        if let Some(index) = player
+        if !self.entities.mob(slot).no_ai
+            && let Some(index) = player
             && self.rng.below(50) == 0
         {
             let mob = self.entities.mob_mut(slot);
@@ -285,6 +290,9 @@ impl Game {
             if mob.flags.leashed() {
                 return Some(depth);
             }
+            if mob.state[2] != 0 {
+                return None;
+            }
             slot = self
                 .entities
                 .by_id(mob.goal_target)
@@ -305,6 +313,9 @@ impl Game {
             });
         }
         if !kind.llama() || mob.no_ai || mob.age < 0 || mob.goals.in_love() > 0 {
+            return target;
+        }
+        if mob.state[2] != 0 {
             return target;
         }
         if mob.flags.leashed() {
@@ -331,10 +342,13 @@ impl Game {
                 let d = distance_squared(mob.pos, other.pos);
                 if d < 4.
                     || d >= nearest
-                    || self.entities.mob_slots().any(|t| {
-                        let tail = self.entities.mob(t);
-                        tail.ty.hooks.mount.is_some_and(Kind::llama) && tail.goal_target == other.id
-                    })
+                    || self
+                        .nearby_companion(other.pos, 26., |tail| {
+                            tail.ty.hooks.mount.is_some_and(Kind::llama)
+                                && tail.state[2] == 0
+                                && tail.goal_target == other.id
+                        })
+                        .is_some()
                 {
                     return;
                 }
@@ -359,9 +373,75 @@ impl Game {
         })
     }
 
-    pub(super) fn spit(&mut self, slot: Slot, at: [f64; 3]) {
+    pub(super) fn defend_caravan(&mut self, slot: Slot, attacker: i32) {
         let mob = self.entities.mob(slot);
-        if mob.no_ai || distance_squared(mob.pos, at) > 400. {
+        if mob.ty.hooks.mount.is_some_and(Kind::llama) {
+            self.aim_spit(slot, attacker, false);
+        } else if mob.type_id.name() == mounts::WANDERER {
+            let id = mob.id;
+            for i in 0..self.entities.links.leads.len() {
+                let lead = &self.entities.links.leads[i];
+                if lead.holder == id
+                    && let Some(s) = self.entities.by_id(lead.mob).filter(|s| s.is_mob())
+                    && self.entities.mob(s).ty.hooks.mount == Some(Kind::Trader)
+                {
+                    self.aim_spit(s, attacker, true);
+                }
+            }
+        }
+    }
+
+    // A llama retaliates once. A wolf or a threat to its trader stays a target.
+    // While the shot timer runs, goal_target names the victim instead of a caravan head.
+    fn aim_spit(&mut self, slot: Slot, target: i32, repeat: bool) {
+        let mob = self.entities.mob_mut(slot);
+        if mob.no_ai || mob.id == target {
+            return;
+        }
+        mob.goal_target = target;
+        if mob.state[2] == 0 {
+            mob.state[2] = 40;
+        }
+        mob.state[3] = u8::from(repeat);
+    }
+
+    fn tick_spit(&mut self, slot: Slot) {
+        let mob = self.entities.mob(slot);
+        if mob.state[2] == 0 {
+            if mob.goal_update()
+                && self.rng.below(10) == 0
+                && let Some(wolf) = self.nearby_companion(mob.pos, 4., |m| {
+                    m.ty.hooks.companion() == Some(vanilla::companions::Companion::Wolf)
+                        && vanilla::companions::owner(m).is_none()
+                        && hostile::sees(mob, hostile::mob_eyes(m), &self.world)
+                })
+            {
+                self.aim_spit(slot, self.entities.mob(wolf).id, true);
+            }
+            return;
+        }
+        let target = mob.goal_target;
+        let victim = if let Some(s) = self.entities.by_id(target).filter(|s| s.is_mob()) {
+            let m = self.entities.mob(s);
+            (m.health > 0.).then(|| (m.pos, hostile::mob_eyes(m)))
+        } else {
+            self.players
+                .iter()
+                .find(|p| p.entity_id == target && hostile::attackable(p))
+                .map(|p| (p.position, p.actor().eye_position()))
+        };
+        let Some((at, eyes)) = victim.filter(|(at, _)| distance_squared(mob.pos, *at) <= 400.)
+        else {
+            let mob = self.entities.mob_mut(slot);
+            mob.goal_target = 0;
+            mob.state[2] = 0;
+            return;
+        };
+        if mob.state[2] > 1 {
+            self.entities.mob_mut(slot).state[2] -= 1;
+            return;
+        }
+        if !hostile::sees(mob, eyes, &self.world) {
             return;
         }
         let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
@@ -382,6 +462,13 @@ impl Game {
         ball.thrown = Some(projectile::Thrown::Spit);
         ball.velocity = projectile::launch(dir, 1.5, 10., &mut self.rng);
         ball.rotation = projectile::angles(ball.velocity);
+        let mob = self.entities.mob_mut(slot);
+        mob.state[2] = if mob.state[3] != 0 {
+            40
+        } else {
+            mob.goal_target = 0;
+            0
+        };
         self.entities.add_fireball(ball);
     }
 }

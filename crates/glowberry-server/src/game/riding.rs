@@ -195,6 +195,45 @@ impl Game {
     pub(super) fn riding_interaction(&mut self, index: usize, slot: Slot, hand: Hand) -> bool {
         let player = &self.players[index];
         let mob = self.entities.mob(slot);
+        let tool = match hand {
+            Hand::Main => player.inventory.main_hand(),
+            Hand::Off => player.inventory.off_hand(),
+        };
+        let (id, pos, silent) = (mob.id, mob.pos, mob.flags.silent());
+        let occupied = self.entities.links.riders(id).next().is_some();
+        if !occupied
+            && (mob.ty.riding.saddle.is_some() || mob.ty.hooks.mount.is_some())
+            && tool.item().name() == "minecraft:shears"
+        {
+            for (slot_name, wire) in [("body", 6), ("saddle", 7)] {
+                let stack = mob.equipment(slot_name);
+                let Some(sound) = crate::inventory::equipment::wearable(&stack, mob.type_id)
+                    .and_then(|gear| gear.shear)
+                else {
+                    continue;
+                };
+                let mob = self.entities.mob_mut(slot);
+                let data = Arc::make_mut(mob.extra.as_mut().unwrap());
+                for field in ["equipment", "drop_chances"] {
+                    if let Some(slots) = data.compound_mut(field) {
+                        slots.remove(slot_name);
+                    }
+                }
+                self.damage_held_item(index, hand == Hand::Off, 1);
+                self.mob_drop(pos, stack);
+                self.broadcast_entity(
+                    id,
+                    encode(&play::SetEquipment {
+                        entity_id: id,
+                        slots: &[(wire, ItemStack::EMPTY)],
+                    }),
+                );
+                if !silent {
+                    self.entity_sound(sound.name(), pos, 1., 1.);
+                }
+                return true;
+            }
+        }
         let Some(rules) = &mob.ty.riding.saddle else {
             return false;
         };
@@ -202,12 +241,6 @@ impl Game {
         if mob.age < 0 || horse && !mounts::tame(mob) {
             return false;
         }
-        let tool = match hand {
-            Hand::Main => player.inventory.main_hand(),
-            Hand::Off => player.inventory.off_hand(),
-        };
-        let (id, pos, silent) = (mob.id, mob.pos, mob.flags.silent());
-        let occupied = self.entities.links.riders(id).next().is_some();
         let mob = self.entities.mob_mut(slot);
         let saddle = mob.equipment("saddle");
         let creative = player.game_mode == GameMode::Creative;
@@ -219,16 +252,6 @@ impl Game {
                 self.players[index].inventory.consume(hand == Hand::Off, 1);
             }
             (saddle, rules.sound)
-        } else if !occupied && !saddle.is_empty() && tool.item().name() == "minecraft:shears" {
-            let data = Arc::make_mut(mob.extra.as_mut().unwrap());
-            for field in ["equipment", "drop_chances"] {
-                if let Some(slots) = data.compound_mut(field) {
-                    slots.remove("saddle");
-                }
-            }
-            self.damage_held_item(index, hand == Hand::Off, 1);
-            self.mob_drop(pos, saddle);
-            (ItemStack::EMPTY, "minecraft:item.saddle.unequip")
         } else {
             if occupied
                 || player.sneaking

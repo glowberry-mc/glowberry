@@ -105,8 +105,20 @@ impl Game {
         &mut self,
         kind: &str,
         pos: [f64; 3],
-        mut nbt: Compound,
+        nbt: Compound,
     ) -> Result<Slot, SummonError> {
+        self.summon_command(kind, pos, Some(nbt))
+    }
+
+    pub(crate) fn summon_command(
+        &mut self,
+        kind: &str,
+        pos: [f64; 3],
+        tag: Option<Compound>,
+    ) -> Result<Slot, SummonError> {
+        // An explicit empty compound also skips vanilla spawn finalisation.
+        let roll = tag.is_none();
+        let mut nbt = tag.unwrap_or_default();
         let entry = saved::summoned(
             kind,
             pos,
@@ -127,7 +139,14 @@ impl Game {
         let mut entry = entry;
         match &mut entry {
             StoredEntity::Tree(tree) => self.prepare_summon_tree(tree, &nbt),
-            StoredEntity::Mob(mob) => self.prepare_summon(mob, &nbt),
+            StoredEntity::Mob(mob) => {
+                self.prepare_summon(mob, &nbt);
+                if roll && mob.ty.hooks.mount.is_some() {
+                    let mut random =
+                        glowberry_features::random::FeatureRandom::new(self.rng.next_u64() as i64);
+                    vanilla::mounts::generate(mob, &mut None, &mut random);
+                }
+            }
             StoredEntity::Item(item) if item.stack.is_empty() => {
                 return Err(SummonError::InvalidData);
             }
@@ -834,7 +853,8 @@ impl Game {
         if attacker.is_some() {
             mob.player_damage_ticks = 100;
         }
-        if !mob.ty.hooks.mount.is_some_and(vanilla::mounts::Kind::llama)
+        if kind != DamageKind::Spit
+            && !mob.ty.hooks.mount.is_some_and(vanilla::mounts::Kind::llama)
             && mob.ty.hostile.is_none()
             && mob.ty.hooks.flight.is_none()
         {
@@ -872,16 +892,9 @@ impl Game {
         }
         self.infested_hit(super::effects::Living::Mob(slot));
         if !hurt.killed
-            && let Some((_, at)) = attack.cause
-            && self
-                .entities
-                .mob(slot)
-                .ty
-                .hooks
-                .mount
-                .is_some_and(vanilla::mounts::Kind::llama)
+            && let Some((source_id, _)) = attack.cause
         {
-            self.spit(slot, at);
+            self.defend_caravan(slot, source_id);
         }
         let protected = hurt.killed && self.protect_death(super::effects::Living::Mob(slot), kind);
         hurt.killed &= !protected;
