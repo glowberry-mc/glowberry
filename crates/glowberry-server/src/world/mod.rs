@@ -39,6 +39,7 @@ mod generation;
 mod io;
 mod maps;
 pub(crate) use maps::{Maps, Search as MapSearch};
+mod command_storage;
 mod lodestones;
 #[cfg(test)]
 mod packet_test;
@@ -212,6 +213,7 @@ struct LevelState {
     clocks: WorldClocks,
     weather: WeatherData,
     board: scoreboard::Board,
+    storage: command_storage::Storage,
     trader: trader::TraderClock,
     rain_level: f32,
     thunder_level: f32,
@@ -569,6 +571,7 @@ impl World {
             game_rules,
             clocks,
             weather,
+            storage: command_storage::Storage::open(dir),
             board: scoreboard::Board::load(|path| {
                 glowberry_anvil::world_state::read_saved_data(&dir.join(path))
                     .map(|data| data.map(|(n, _)| n))
@@ -639,6 +642,7 @@ impl World {
             clocks,
             weather,
             board: Default::default(),
+            storage: Default::default(),
             trader: Default::default(),
             rain_level: 0.0,
             thunder_level: 0.0,
@@ -2227,6 +2231,7 @@ impl World {
     pub fn save_level_files(&mut self) {
         self.maps().save();
         self.save_level();
+        self.save_command_storage();
         if self.state().save_sequences && std::mem::take(&mut self.state_mut().sequences_changed) {
             self.save_file(LevelFile::Sequences(self.state().sequences.clone()));
         }

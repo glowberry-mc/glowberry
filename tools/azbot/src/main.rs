@@ -93,6 +93,7 @@ mod enchant;
 mod enchant_effects;
 mod end;
 mod enderman;
+mod execute;
 mod farm;
 mod farm_animals;
 mod fish;
@@ -209,6 +210,7 @@ async fn main() -> AppExit {
             "--redstone" => state.redstone = true,
             "--glide" => state.glide = Some(glide::Role::Pilot),
             "--glide-watch" => state.glide = Some(glide::Role::Viewer),
+            "--execute" => state.execute = true,
             "--admin" => state.admin = Some(false),
             "--admin-watch" => state.admin = Some(true),
             "--chat" => state.chat = Some(false),
@@ -326,6 +328,7 @@ pub struct State {
     signs: Option<signs::Wire>,
     mob: bool,
     glide: Option<glide::Role>,
+    execute: bool,
     admin: Option<bool>,
     chat: Option<bool>,
     combat: Option<combat::Role>,
@@ -466,6 +469,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if let Some(role) = state.glide {
         return glide::handle(bot, event, role).await;
+    }
+    if state.execute {
+        return execute::handle(bot, event).await;
     }
     if let Some(observer) = state.admin {
         return admin::handle(bot, event, observer).await;

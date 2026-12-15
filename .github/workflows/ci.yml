@@ -248,7 +248,7 @@ jobs:
           - village-mobs villager-breed end portal-entities gravity piston-entities craft stats advancements loot special-crafting maps timber slime fire storm
           - fortress skeleton end-eye villager village breed path throw projectiles fish aquatic brew combat damage glide
           - spawning piglin hopper storage copper zombie zombie-variants creeper mob bucket sleep bees effects enchant-effects chat scoreboard admin
-          - enderman nether survival walk-seed-42 plants strider ride companions wildlife minecart boat recipe workstations beacon signs interact consume
+          - enderman nether survival walk-seed-42 plants strider ride companions wildlife minecart boat recipe workstations beacon signs interact consume execute
           - special-mobs smelt bundles mounts spider redstone walk-flat ghast illagers cauldron farm farm-animals transform growth trees spread natural
     steps:
       - uses: actions/checkout@v4

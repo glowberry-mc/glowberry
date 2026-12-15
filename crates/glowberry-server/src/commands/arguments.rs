@@ -96,7 +96,7 @@ impl<'a> Cursor<'a> {
         CommandError::at(key, self.pos)
     }
 
-    fn number(&mut self) -> Result<f64, CommandError> {
+    pub(super) fn number(&mut self) -> Result<f64, CommandError> {
         let start = self.pos;
         while self
             .peek()
@@ -142,7 +142,7 @@ impl Default for Axis {
 #[derive(Clone, Copy)]
 pub(super) struct Coordinates<const N: usize> {
     axes: [Axis; N],
-    local: bool,
+    pub(super) local: bool,
 }
 
 impl<const N: usize> Coordinates<N> {
@@ -280,6 +280,7 @@ enum Order {
 #[derive(Clone, Copy)]
 pub(in crate::game) enum Origin<'a> {
     Player(&'a Player),
+    Branch([f64; 3], Option<i32>),
     Block(BlockPos),
     Position([f64; 3]),
 }
@@ -289,7 +290,7 @@ impl Origin<'_> {
         match self {
             Self::Player(player) => player.position,
             Self::Block(pos) => [pos.x, pos.y, pos.z].map(|n| f64::from(n) + 0.5),
-            Self::Position(pos) => pos,
+            Self::Position(pos) | Self::Branch(pos, _) => pos,
         }
     }
 }
@@ -316,6 +317,7 @@ pub(super) struct Query {
     order: Order,
     name: Option<(String, bool)>,
     team: Option<(String, bool)>,
+    tags: Vec<(String, bool)>,
     scores: Vec<(String, std::ops::RangeInclusive<i32>)>,
     types: SmallVec<[TypeFilter; 1]>,
     origin: [Option<f64>; 3],
@@ -476,7 +478,7 @@ impl Selector {
 
     pub fn select_entities(&self, game: &Game, source: Origin<'_>) -> Vec<Target> {
         // An explicit origin or distance (even 0..) limits the search to this dimension.
-        let local = matches!(self, Self::Query(q) if q.source_only || q.distance.is_some()
+        let local = matches!(self, Self::Query(q) if q.distance.is_some()
             || q.origin.iter().any(Option::is_some));
         let worlds = || {
             game.entity_sets()
@@ -484,6 +486,18 @@ impl Selector {
         };
         let players = worlds()
             .flat_map(|(_, players, _)| players.iter().map(|p| (Target::Player(p.conn), p)));
+        if matches!(self, Self::Query(q) if q.source_only) {
+            let actor = match source {
+                Origin::Branch(_, id) => id,
+                Origin::Player(p) => Some(p.entity_id),
+                _ => None,
+            };
+            let entities = worlds().filter_map(|(dim, _, pool)| {
+                let slot = pool.by_id(actor?)?;
+                Some((Target::Entity(dim, slot), pool, slot))
+            });
+            return self.resolve(game.world.board(), source, players, entities);
+        }
         let entities = worlds().flat_map(|(dim, _, entities)| {
             entities
                 .all_slots()
@@ -552,6 +566,7 @@ impl Query {
             order,
             name: None,
             team: None,
+            tags: vec![],
             scores: vec![],
             types: SmallVec::new(),
             origin: [None; 3],
@@ -586,6 +601,7 @@ impl Query {
                 "type" => 7,
                 "team" => 8,
                 "scores" => 9,
+                "tag" => 10,
                 _ => {
                     return Err(CommandError::with_args(
                         "argument.entity.options.unknown",
@@ -601,7 +617,7 @@ impl Query {
                     Some(start),
                 ));
             }
-            if option != 7 {
+            if !matches!(option, 7 | 10) {
                 seen |= 1 << option;
             }
             reader.skip_whitespace();
@@ -667,6 +683,10 @@ impl Query {
                         }
                     };
                 }
+                10 => {
+                    let inverted = reader.eat('!');
+                    self.tags.push((reader.word().to_owned(), inverted));
+                }
                 8 => {
                     let inverted = reader.eat('!');
                     self.team = Some((reader.word().into(), inverted));
@@ -687,20 +707,7 @@ impl Query {
                         }
                         reader.skip_whitespace();
                         let raw = reader.word();
-                        let number = |s: &str| {
-                            s.parse::<i32>()
-                                .map_err(|_| reader.error("argument.range.empty"))
-                        };
-                        let range = if let Some((lo, hi)) = raw.split_once("..") {
-                            if lo.is_empty() && hi.is_empty() {
-                                return Err(reader.error("argument.range.empty"));
-                            }
-                            (if lo.is_empty() { i32::MIN } else { number(lo)? })
-                                ..=(if hi.is_empty() { i32::MAX } else { number(hi)? })
-                        } else {
-                            let n = number(raw)?;
-                            n..=n
-                        };
+                        let range = int_range(raw, reader)?;
                         self.scores.push((key.into(), range));
                         reader.skip_whitespace();
                         if !reader.eat(',') {
@@ -759,43 +766,71 @@ impl Query {
                     .is_some_and(|score| range.contains(&score.value))
             })
         };
+        let matches_tags = |data: Option<&Compound>| {
+            let tags = data.and_then(|n| n.list("Tags")).unwrap_or_default();
+            self.tags.iter().all(|(name, inverted)| {
+                let found = if name.is_empty() {
+                    tags.is_empty()
+                } else {
+                    tags.iter().any(|t| t.as_str() == Some(name))
+                };
+                found != *inverted
+            })
+        };
         let matches_type = |kind: &str| self.types.iter().all(|filter| filter.matches(kind));
-        let mut candidates: Vec<_> = players
-            .filter_map(|(target, player)| {
-                if self.source_only && !matches!(source, Origin::Player(p) if p.conn == player.conn)
-                    || self.alive_only && player.vitals.is_dead()
+        let players = players.filter_map(|(target, player)| {
+            if self.source_only
+                && !matches!(source, Origin::Player(p) if p.conn == player.conn)
+                && !matches!(source,Origin::Branch(_,Some(id)) if id == player.entity_id)
+                || self.alive_only && player.vitals.is_dead()
+            {
+                return None;
+            }
+            let dist = distance(player.position);
+            (range.contains(&dist)
+                && matches_type("minecraft:player")
+                && matches_holder(&player.name)
+                && matches_tags(player.data.as_ref().map(|d| &d.data))
+                && self
+                    .name
+                    .as_ref()
+                    .is_none_or(|(name, inverted)| (player.name == *name) != *inverted))
+            .then_some((target, dist))
+        });
+        let include_entities = !self.only_players
+            && (!self.source_only || matches!(source, Origin::Branch(_, Some(_))));
+        let entities = entities
+            .take(if include_entities { usize::MAX } else { 0 })
+            .filter_map(|(target, pool, slot)| {
+                if self.source_only
+                    && !matches!(source,Origin::Branch(_,Some(id)) if id == pool.identity(slot).0)
                 {
                     return None;
                 }
-                let dist = distance(player.position);
-                (range.contains(&dist)
-                    && matches_type("minecraft:player")
-                    && matches_holder(&player.name)
-                    && self
-                        .name
-                        .as_ref()
-                        .is_none_or(|(name, inverted)| (player.name == *name) != *inverted))
-                .then_some((target, dist))
-            })
-            .collect();
-        if !self.only_players && !self.source_only {
-            candidates.extend(entities.filter_map(|(target, pool, slot)| {
                 if self.alive_only && slot.is_mob() && pool.mob(slot).health <= 0.0 {
                     return None;
                 }
                 let dist = distance(pool.identity(slot).2);
                 (range.contains(&dist)
                     && (self.types.is_empty() || matches_type(pool.description(slot).0))
+                    && (self.tags.is_empty() || matches_tags(pool.saved_fields(slot).1))
                     && ((self.team.is_none() && self.scores.is_empty())
                         || matches_holder(&Uuid::from_u128(pool.identity(slot).1).to_string()))
                     && self.name.as_ref().is_none_or(|(name, inverted)| {
                         super::names::entity_name_matches(pool, slot, name) != *inverted
                     }))
                 .then_some((target, dist))
-            }));
+            });
+        let candidates = players.chain(entities);
+        if matches!(self.order, Order::Arbitrary) {
+            return candidates
+                .take(self.limit)
+                .map(|(target, _)| target)
+                .collect();
         }
+        let mut candidates: Vec<_> = candidates.collect();
         match self.order {
-            Order::Arbitrary => {}
+            Order::Arbitrary => unreachable!(),
             Order::Nearest => candidates.sort_by(|a, b| a.1.total_cmp(&b.1)),
             Order::Furthest => candidates.sort_by(|a, b| b.1.total_cmp(&a.1)),
             Order::Random => {
@@ -1566,6 +1601,30 @@ fn parse_snbt_scalar(reader: &mut Cursor<'_>) -> Result<Tag, CommandError> {
         return Ok(Tag::Double(v));
     }
     Ok(Tag::string(token))
+}
+
+pub(super) fn int_range(
+    raw: &str,
+    reader: &Cursor<'_>,
+) -> Result<std::ops::RangeInclusive<i32>, CommandError> {
+    let number = |s: &str| {
+        s.parse::<i32>()
+            .map_err(|_| reader.error("argument.range.empty"))
+    };
+    let range = if let Some((lo, hi)) = raw.split_once("..") {
+        if lo.is_empty() && hi.is_empty() {
+            return Err(reader.error("argument.range.empty"));
+        }
+        (if lo.is_empty() { i32::MIN } else { number(lo)? })..=(if hi.is_empty() {
+            i32::MAX
+        } else {
+            number(hi)?
+        })
+    } else {
+        let n = number(raw)?;
+        n..=n
+    };
+    Ok(range)
 }
 
 #[cfg(test)]

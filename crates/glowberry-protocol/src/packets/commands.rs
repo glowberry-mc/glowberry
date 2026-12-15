@@ -40,6 +40,17 @@ pub enum CommandArgument {
     Time { min: i32 },
     GameMode,
     ItemStack,
+    Swizzle,
+    Heightmap,
+    Biome,
+    LootPredicate,
+    Function,
+    FloatRange,
+    IntRange,
+    NbtPath,
+    SlotSource,
+    ItemPredicate,
+    Double,
     Dimension,
 }
 
@@ -79,6 +90,17 @@ impl CommandArgument {
             Self::Time { .. } => "minecraft:time",
             Self::GameMode => "minecraft:gamemode",
             Self::ItemStack => "minecraft:item_stack",
+            Self::Swizzle => "minecraft:swizzle",
+            Self::Heightmap => "minecraft:heightmap",
+            Self::Biome => "minecraft:resource_or_tag",
+            Self::LootPredicate => "minecraft:loot_predicate",
+            Self::Function => "minecraft:function",
+            Self::FloatRange => "minecraft:float_range",
+            Self::IntRange => "minecraft:int_range",
+            Self::NbtPath => "minecraft:nbt_path",
+            Self::SlotSource => "minecraft:slot_source",
+            Self::ItemPredicate => "minecraft:item_predicate",
+            Self::Double => "minecraft:double",
             Self::Dimension => "minecraft:dimension",
         };
         let id = StaticRegistry::get("minecraft:command_argument_type")
@@ -117,6 +139,19 @@ impl CommandArgument {
                 if min != i32::MIN {
                     out.put_i32(min);
                 }
+            }
+            Self::Double => out.put_u8(0),
+            Self::Biome => out.put_string("minecraft:worldgen/biome"),
+            Self::LootPredicate | Self::SlotSource => {
+                let key = if matches!(self, Self::SlotSource) {
+                    "minecraft:command_slot_source"
+                } else {
+                    "minecraft:command_predicate"
+                };
+                let id = StaticRegistry::get("minecraft:context_key_set")
+                    .and_then(|registry| registry.id_of(key))
+                    .expect("command context");
+                out.put_varint(id as i32);
             }
             Self::Resource(registry) => out.put_string(registry),
             _ => {}

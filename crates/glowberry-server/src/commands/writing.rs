@@ -54,7 +54,7 @@ pub(in crate::game) fn resolve_book(
 ) -> Option<ItemStack> {
     let allowed = match origin {
         Origin::Player(player) => game.commands.permission(&game.shared, player.uuid) >= 2,
-        Origin::Block(_) | Origin::Position(_) => true,
+        Origin::Block(_) | Origin::Position(_) | Origin::Branch(..) => true,
     };
     let mut resolver = Resolver::new(game, origin);
     crate::books::resolve(stack, |tag| {
@@ -252,7 +252,7 @@ impl<'a> Resolver<'a> {
             self.budget.lookup()?;
             let (yaw, pitch) = match self.origin {
                 Origin::Player(player) => (player.yaw, player.pitch),
-                Origin::Block(_) | Origin::Position(_) => (0.0, 0.0),
+                Origin::Block(_) | Origin::Position(_) | Origin::Branch(..) => (0.0, 0.0),
             };
             let mut input = Cursor::new(coords, 0);
             let coords = Coordinates::<3>::parse_block_pos(&mut input).map_err(|_| Invalid)?;

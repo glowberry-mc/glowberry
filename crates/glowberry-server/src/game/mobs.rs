@@ -138,9 +138,16 @@ impl Game {
         }
         let id = self.next_entity_id;
         self.next_entity_id += 1;
+        if let StoredEntity::Tree(mut tree) = entry {
+            self.prepare_summon_tree(&mut tree, &nbt);
+            // Commands in this tick see the summon position. The vehicle
+            // moves its passengers to their seats on its first tick.
+            let root = self.install_entity(tree.entity, id);
+            self.install_passengers(root, tree.passengers, false);
+            return Ok(root);
+        }
         let mut entry = entry;
         match &mut entry {
-            StoredEntity::Tree(tree) => self.prepare_summon_tree(tree, &nbt),
             StoredEntity::Mob(mob) => {
                 self.prepare_summon(mob, &nbt);
                 if roll && mob.ty.hooks.mount.is_some() {

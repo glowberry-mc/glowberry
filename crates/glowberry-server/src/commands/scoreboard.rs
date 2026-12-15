@@ -6,7 +6,7 @@ use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::packets::scoreboard as wire;
 
 mod bars;
-mod scores;
+pub(super) mod scores;
 mod teams;
 pub(super) mod tree;
 

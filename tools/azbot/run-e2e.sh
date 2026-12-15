@@ -22,7 +22,7 @@ structures=true
 args=("--$mode")
 case "$mode" in
     scoreboard|chat|sleep|damage|glide|throw|projectiles|enchant-effects|fish|combat|ride|minecart|boat) ;;
-    admin|storm|mounts|village-mobs) structures=false ;;
+    execute|admin|storm|mounts|village-mobs) structures=false ;;
     walk-flat) args=() ;;
     walk-seed-42) level=normal; args=() ;;
     nether|portal-entities) level=normal; structures=false ;;
@@ -224,6 +224,7 @@ case "$mode" in
         grep -Fq 'unloaded claim survived and map points to the village' bot.txt
         ;;
     scoreboard) grep -Fq "Sidebar, team and bossbar survived restart" bot.txt ;;
+    execute) grep -Fq "Execute forks, tags, scores and Nether verified" bot.txt ;;
     admin) grep -Fq "Permission changes and whitelist disconnect verified" bot.txt ;;
     chat) grep -Fq "Chat spam disconnect" bot.txt ;;
     stats) grep -Fq "Checked mining, pickup and experience" bot.txt ;;

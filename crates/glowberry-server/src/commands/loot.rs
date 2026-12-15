@@ -155,7 +155,7 @@ fn roll(
     ))
 }
 
-fn slot_id(name: &str) -> Result<usize, CommandError> {
+pub(super) fn slot_id(name: &str) -> Result<usize, CommandError> {
     for (prefix, start, len) in [
         ("container.", 0, 54),
         ("hotbar.", 0, 9),

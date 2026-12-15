@@ -197,6 +197,13 @@ pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
     if action == "set" {
         key.push_str(".success")
     }
+    if matches!(option, "value" | "max") {
+        ctx.result.set(Some(if option == "value" {
+            bar.data.int("Value").unwrap_or(0)
+        } else {
+            bar.data.int("Max").unwrap_or(100)
+        }));
+    }
     match option {
         "players" => {
             let players = game
