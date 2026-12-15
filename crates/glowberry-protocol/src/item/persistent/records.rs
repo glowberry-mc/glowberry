@@ -444,8 +444,8 @@ pub(super) fn record_component(name: &str, value: &Value) -> Option<Persistent> 
                 .map(|value| value.as_long().map(Persistent::Long))
                 .transpose_option()?;
             Some(fields([
-                ("loot_table", Some(identifier(tag.str("loot_table")?))),
                 ("seed", seed),
+                ("loot_table", Some(identifier(tag.str("loot_table")?))),
             ]))
         }
         "map_decorations" => map_decorations(value),

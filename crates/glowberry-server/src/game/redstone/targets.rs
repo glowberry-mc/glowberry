@@ -8,7 +8,7 @@ use crate::{
         riding::{Steering, put_on_saddle},
     },
     game::{Game, GameMode},
-    inventory::armour_slot,
+    inventory::{armour_slot, equipment},
 };
 use glowberry_data::{Aabb, EntityTypeId, SoundEventId};
 use glowberry_nbt::Compound;
@@ -39,6 +39,7 @@ impl Game {
         let armour = armour_slot(stack);
         if matches!(target, Target::Equip)
             && let Some(slot) = armour
+            && let Some(gear) = equipment::player_wearable(stack)
             && let Some(player) = self.players.iter_mut().find(|player| {
                 player.game_mode != GameMode::Spectator
                     && !player.vitals.is_dead()
@@ -48,7 +49,7 @@ impl Game {
         {
             player.inventory.set_slot(slot, stack.with_count(1));
             let pos = player.position;
-            self.dispenser_sound(pos, equip_sound(stack), 1., 1., 7);
+            self.dispenser_sound(pos, gear.sound, 1., 1., 7);
             return true;
         }
         let mut candidates = smallvec::SmallVec::<[Slot; 4]>::new();
@@ -97,6 +98,9 @@ impl Game {
                 }
                 (7, SoundEventId::from_name(rules.sound))
             } else if let Some(slot) = armour {
+                let Some(gear) = equipment::wearable(stack, mob.type_id) else {
+                    continue;
+                };
                 let name = match slot {
                     5 => "head",
                     6 => "chest",
@@ -115,7 +119,7 @@ impl Game {
                     continue;
                 }
                 mob.equip_loot(name, &stack.with_count(1));
-                ((10 - slot) as u8, equip_sound(stack))
+                ((10 - slot) as u8, gear.sound)
             } else {
                 continue;
             };
@@ -184,9 +188,4 @@ impl Game {
         let effects = level.effects;
         self.apply_effects(effects);
     }
-}
-
-fn equip_sound(stack: &ItemStack) -> Option<SoundEventId> {
-    let data = stack.item().default_component("minecraft:equippable")?;
-    SoundEventId::from_name(data["equip_sound"].as_str()?)
 }

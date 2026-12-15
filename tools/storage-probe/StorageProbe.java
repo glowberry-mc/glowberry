@@ -50,6 +50,7 @@ public final class StorageProbe {
             try (var out = new PrintWriter("vanilla.tsv")) {
                 var probe = new StorageProbe(out, server.overworld());
                 if (args.length > 0 && args[0].equals("boats")) probe.boats();
+                else if (args.length > 0 && args[0].equals("bundles")) probe.bundles();
                 else probe.run();
             }
             server.close();
@@ -73,7 +74,7 @@ public final class StorageProbe {
 
     private ServerPlayer reader(String name) {
         var server = world.getServer();
-        var profile = new GameProfile(new UUID(0, 1), name);
+        var profile = new GameProfile(new UUID(0, name.equals("witness") ? 2 : 1), name);
         var player = new ServerPlayer(server, world, profile, ClientInformation.createDefault());
         var connection = new Connection(PacketFlow.SERVERBOUND) {
             @Override public <T extends net.minecraft.network.PacketListener> void setupInboundProtocol(
@@ -89,6 +90,7 @@ public final class StorageProbe {
                     ClientboundSystemChatPacket.STREAM_CODEC.encode(buffer, chat);
                     out.println("locked\t" + ByteBufUtil.hexDump(buffer));
                 } else if (packet instanceof ClientboundSoundPacket sound) {
+                    if (recording && name.equals("witness")) out.println("heard\t" + sound.getSound().value().location());
                     if (sound.getSound().value().location().getPath().equals("block.chest.locked")) {
                         ClientboundSoundPacket.STREAM_CODEC.encode(buffer, sound);
                         // Exclude the random seed.
@@ -118,6 +120,81 @@ public final class StorageProbe {
         var stack = ItemStack.CODEC.parse(ops, net.minecraft.nbt.TagParser.parseCompoundFully(item)).getOrThrow();
         out.println("key\t" + codec.encodeStart(ops, predicate).getOrThrow() + "\t" +
             ItemStack.CODEC.encodeStart(ops, stack).getOrThrow() + "\t" + predicate.test(stack));
+    }
+
+    private boolean recording;
+
+    private void bundles() throws Exception {
+        var player = reader("bundles");
+        var witness = reader("witness");
+        var menu = player.inventoryMenu;
+        var ops = world.registryAccess().createSerializationContext(NbtOps.INSTANCE);
+        var hashes = world.registryAccess().createSerializationContext(net.minecraft.util.HashOps.CRC32C_INSTANCE);
+        recording = true;
+        for (String step : List.of(
+                "9 stick 1 {attribute_modifiers:[{type:armor,id:'test:tough',amount:2.0d,operation:add_value,slot:head}]}",
+                "10 stick 1 {enchantable:{value:4}}",
+                "11 stick 1 {repairable:{items:'#minecraft:repairs_diamond_armor'}}",
+                "12 stick 1 {break_sound:'minecraft:item.shield.break'}",
+                "13 stick 1 {weapon:{item_damage_per_attack:3}}",
+                "14 stick 1 {use_effects:{can_sprint:1b}}",
+                "15 stick 1 {damage_resistant:{types:'#minecraft:is_fire'}}",
+                "16 bundle 1 {bundle_contents:[{id:diamond_helmet,components:{'!equippable':{}}}]}",
+                "17 stick 1 {custom_model_data:{floats:[2.0f],strings:['test']}}",
+                "36 bundle", "37 stone 48", "38 ender_pearl 8", "39 red_bundle",
+                "37 left", "36 left", "38 left", "36 left", "38 left",
+                "36 select 1", "36 right", "40 left", "36 left", "38 left", "41 right", "36 left",
+                "36 left", "39 left", "39 right", "36 left",
+                "36 left", "40 left", "41 left", "36 left", "36 use",
+                "36 tick", "36 tick", "36 tick", "36 tick", "36 tick", "36 tick", "36 tick", "36 tick",
+                "36 tick", "36 tick", "36 tick", "36 tick", "36 tick", "36 tick", "36 tick", "36 stop",
+                "36 iron_helmet", "36 use", "45 diamond_helmet", "45 use",
+                "36 elytra", "36 use", "36 iron_chestplate", "36 use",
+                "36 carved_pumpkin 2", "36 use", "36 skeleton_skull", "36 use",
+                "36 stone 2 {equippable:{slot:head}}", "36 use",
+                "36 stick 1 {equippable:{slot:head,allowed_entities:pig}}", "36 use",
+                "36 diamond_boots 1 {enchantments:{binding_curse:1}}", "36 use",
+                "36 iron_boots", "36 use", "36 iron_helmet 1 {'!equippable':{}}", "36 use",
+                "36 creative", "36 iron_leggings", "36 use", "36 diamond_leggings", "36 use")) {
+            String[] parts = step.split(" ");
+            int slot = Integer.parseInt(parts[0]);
+            out.println("step\t" + step);
+            switch (parts[1]) {
+                case "left", "right" -> menu.clicked(slot, parts[1].equals("left") ? 0 : 1,
+                    net.minecraft.world.inventory.ContainerInput.PICKUP, player);
+                case "select" -> player.connection.handleBundleItemSelectedPacket(
+                    new ServerboundSelectBundleItemPacket(slot, Integer.parseInt(parts[2])));
+                case "creative" -> player.setGameMode(GameType.CREATIVE);
+                case "tick" -> player.doTick();
+                case "stop" -> player.releaseUsingItem();
+                case "use" -> {
+                    var hand = slot == 45 ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
+                    player.gameMode.useItem(player, world, player.getItemInHand(hand), hand);
+                }
+                default -> {
+                    var data = "{id:" + parts[1] + ",count:" + (parts.length > 2 ? parts[2] : "1")
+                        + (parts.length > 3 ? ",components:" + parts[3] : "") + "}";
+                    menu.getSlot(slot).set(ItemStack.CODEC.parse(ops,
+                        net.minecraft.nbt.TagParser.parseCompoundFully(data)).getOrThrow());
+                }
+            }
+            menu.broadcastChanges();
+            for (int i : new int[]{-1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 36, 37, 38, 39, 40, 41, 45}) {
+                if (i >= 9 && i <= 17 && i != slot) continue;
+                var stack = i == -1 ? menu.getCarried() : menu.getSlot(i).getItem();
+                buffer.clear();
+                ItemStack.OPTIONAL_STREAM_CODEC.encode(buffer, stack);
+                String wire = ByteBufUtil.hexDump(buffer);
+                buffer.clear();
+                net.minecraft.network.HashedStack.STREAM_CODEC.encode(buffer,
+                    net.minecraft.network.HashedStack.create(stack, c -> c.encodeValue(hashes).getOrThrow().asInt()));
+                out.println("slot\t" + i + "\t" + wire + "\t" + ByteBufUtil.hexDump(buffer) + "\t"
+                    + (stack.isEmpty() ? "-" : ItemStack.CODEC.encodeStart(ops, stack).getOrThrow()));
+            }
+        }
+        recording = false;
+        world.getServer().getPlayerList().remove(witness);
+        world.getServer().getPlayerList().remove(player);
     }
 
     private void boats() throws Exception {

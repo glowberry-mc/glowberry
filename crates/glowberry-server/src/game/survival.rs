@@ -1558,7 +1558,13 @@ impl Game {
             let wear = if helmet_hit { taken * 0.75 } else { taken };
             let wear = (wear / 4.0).max(1.0) as u16;
             for (slot, event) in crate::inventory::ARMOUR.zip([49, 50, 51, 52]) {
-                self.wear_equipment(index, slot, wear, event);
+                let stack = self.players[index].inventory.slot(slot);
+                if crate::inventory::armour_slot(stack) == Some(slot)
+                    && crate::inventory::equipment::player_wearable(stack)
+                        .is_some_and(|w| w.damage_on_hurt)
+                {
+                    self.wear_equipment(index, slot, wear, event);
+                }
             }
         }
         if self.players[index].effects.absorption() != previous_absorption {

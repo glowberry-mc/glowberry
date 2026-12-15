@@ -127,6 +127,75 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
         "max_stack_size" | "max_damage" | "repair_cost" | "damage" => {
             Component::Integer(tag.as_int()?)
         }
+        "can_break" | "can_place_on" => {
+            let entries = tag.as_list().unwrap_or_else(|| std::slice::from_ref(tag));
+            Component::Other(ComponentValue::List(
+                entries.iter().map(block_predicate).collect::<Option<_>>()?,
+            ))
+        }
+        "break_sound" => Component::Other(sound(tag)?),
+        "enchantable" => Component::Other(ComponentValue::VarInt(tag.as_compound()?.int("value")?)),
+        "repairable" => Component::Other(registry_selection(
+            tag.as_compound()?.get("items")?,
+            "minecraft:item",
+        )?),
+        "damage_resistant" => Component::Other(registry_selection(
+            tag.as_compound()?.get("types")?,
+            "minecraft:damage_type",
+        )?),
+        "weapon" => {
+            let data = tag.as_compound()?;
+            Component::Other(ComponentValue::Record(
+                [
+                    ComponentValue::VarInt(data.int("item_damage_per_attack").unwrap_or(1)),
+                    ComponentValue::Float(
+                        data.float("disable_blocking_for_seconds")
+                            .unwrap_or_default()
+                            .to_bits(),
+                    ),
+                ]
+                .into(),
+            ))
+        }
+        "use_effects" => {
+            let data = tag.as_compound()?;
+            Component::Other(ComponentValue::Record(
+                [
+                    ComponentValue::Bool(data.bool("can_sprint").unwrap_or(false)),
+                    ComponentValue::Bool(data.bool("interact_vibrations").unwrap_or(true)),
+                    ComponentValue::Float(data.float("speed_multiplier").unwrap_or(0.2).to_bits()),
+                ]
+                .into(),
+            ))
+        }
+        "custom_model_data" => {
+            use ComponentValue as V;
+            let data = tag.as_compound()?;
+            let list = |name, read: fn(&Tag) -> Option<V>| {
+                Some(V::List(
+                    data.list(name)
+                        .unwrap_or_default()
+                        .iter()
+                        .map(read)
+                        .collect::<Option<_>>()?,
+                ))
+            };
+            Component::Other(V::Record(
+                [
+                    list("floats", |t| Some(V::Float(t.as_float()?.to_bits())))?,
+                    list("flags", |t| t.as_bool().map(V::Bool))?,
+                    list("strings", string)?,
+                    list("colors", |t| t.as_int().map(V::Int))?,
+                ]
+                .into(),
+            ))
+        }
+        "attribute_modifiers" => Component::Other(ComponentValue::List(
+            tag.as_list()?
+                .iter()
+                .map(attribute)
+                .collect::<Option<_>>()?,
+        )),
         "brewing_fuel" => {
             use ComponentValue as V;
             let fuel = tag.as_compound()?;
@@ -180,9 +249,12 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
             })
         }
         "custom_name" | "item_name" => Component::Text(tag.clone()),
-        "intangible_projectile" | "lock" | "container_loot" | "map_decorations" => {
-            Component::Other(ComponentValue::Nbt(tag.clone()))
-        }
+        "recipes"
+        | "debug_stick_state"
+        | "intangible_projectile"
+        | "lock"
+        | "container_loot"
+        | "map_decorations" => Component::Other(ComponentValue::Nbt(tag.clone())),
         "lore" => Component::Lore(tag.as_list()?.into()),
         "enchantments" | "stored_enchantments" => Component::Enchantments(
             tag.as_compound()?
@@ -797,4 +869,95 @@ fn registry_id(registry: &str, name: &str) -> Option<i32> {
         .map(|r| r.id_of(name))
         .or_else(|| StaticRegistry::get(registry).map(|r| r.id_of(name)))??;
     i32::try_from(id).ok()
+}
+
+fn attribute(tag: &Tag) -> Option<ComponentValue> {
+    use ComponentValue as V;
+    let data = tag.as_compound()?;
+    let display = match data.compound("display") {
+        None => V::VarInt(0),
+        Some(display) => match display.str("type")? {
+            "hidden" => V::VarInt(1),
+            "override" => V::Record([V::VarInt(2), V::Nbt(display.get("value")?.clone())].into()),
+            _ => return None,
+        },
+    };
+    Some(V::Record(
+        [
+            V::VarInt(registry_id("minecraft:attribute", data.str("type")?)?),
+            string(data.get("id")?)?,
+            V::Double(data.double("amount")?.to_bits()),
+            enum_value(
+                data.str("operation")?,
+                &["add_value", "add_multiplied_base", "add_multiplied_total"],
+            )?,
+            enum_value(
+                data.str("slot").unwrap_or("any"),
+                &[
+                    "any", "mainhand", "offhand", "hand", "feet", "legs", "chest", "head", "armor",
+                    "body", "saddle",
+                ],
+            )?,
+            display,
+        ]
+        .into(),
+    ))
+}
+
+fn block_predicate(tag: &Tag) -> Option<ComponentValue> {
+    use ComponentValue as V;
+    let data = tag.as_compound()?;
+    let mut exact = Vec::new();
+    if let Some(entries) = data.compound("components") {
+        for (key, value) in entries.iter() {
+            let ty = ComponentType::from_name(key)?;
+            exact.push(V::Record(
+                [
+                    V::VarInt(ty.0.into()),
+                    V::Component(Box::new(component(ty, value)?)),
+                ]
+                .into(),
+            ));
+        }
+    }
+    let mut predicates = Vec::new();
+    if let Some(entries) = data.compound("predicates") {
+        for (key, value) in entries.iter() {
+            let ty = ComponentType::from_name(key)?;
+            let presence = V::Record([V::VarInt(ty.0.into()), V::Nbt(value.clone())].into());
+            predicates.push(V::Record([V::Bool(false), presence].into()));
+        }
+    }
+    Some(V::Record(
+        [
+            optional(data, "blocks", |tag| {
+                registry_selection(tag, "minecraft:block")
+            })?,
+            optional(data, "state", |tag| {
+                let mut properties = Vec::new();
+                for (name, value) in tag.as_compound()?.iter() {
+                    let matcher = if let Some(range) = value.as_compound() {
+                        let bounds = V::Record(
+                            [
+                                optional(range, "min", string)?,
+                                optional(range, "max", string)?,
+                            ]
+                            .into(),
+                        );
+                        [V::Bool(false), bounds]
+                    } else {
+                        [V::Bool(true), string(value)?]
+                    };
+                    properties.push(V::Record(
+                        [V::String(name.into()), V::Record(matcher.into())].into(),
+                    ));
+                }
+                Some(V::List(properties.into()))
+            })?,
+            optional(data, "nbt", |tag| Some(V::Nbt(tag.clone())))?,
+            V::List(exact.into()),
+            V::List(predicates.into()),
+        ]
+        .into(),
+    ))
 }

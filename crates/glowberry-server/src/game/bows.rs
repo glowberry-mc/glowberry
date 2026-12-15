@@ -19,7 +19,7 @@ use crate::{
         mob::block_at,
         physics, projectile,
     },
-    inventory::{OFF_HAND, same_kind, same_stack},
+    inventory::{OFF_HAND, bundle, same_kind, same_stack},
     vitals::DamageKind,
 };
 
@@ -275,19 +275,36 @@ impl Game {
             self.use_throwable(index, packet, slot, kind);
             return;
         }
+        let is_bundle = bundle::contents(bow).is_some_and(|items| !items.is_empty());
         let shield = super::combat::can_block(bow);
         let spear = bow.item().spear();
-        let item = bow.item().name();
+        let held = bow.item();
+        let item = held.name();
         let spyglass = item == "minecraft:spyglass";
         let loaded = item == CROSSBOW && !charged(bow).is_empty();
         let trident = item == TRIDENT;
         let usable = !trident || self.can_use_trident(index, bow);
-        if !shield
+        if !is_bundle
+            && !shield
             && !spyglass
             && spear.is_none()
             && !matches!(item, "minecraft:bow" | CROSSBOW | TRIDENT)
         {
-            if self.start_eating(index, packet.hand, slot) {
+            if player.draw.is_none()
+                && player.game_mode != GameMode::Spectator
+                && !player.vitals.is_dead()
+                && player.awaiting_teleport.is_none()
+                && packet.yaw.is_finite()
+                && packet.pitch.is_finite()
+                && let Some(wearable) = self.players[index].inventory.equip(slot)
+            {
+                self.acknowledge(index, packet.sequence);
+                self.players[index].statistics.used(held);
+                self.throw_from_inventory(index);
+                if let Some(sound) = wearable.sound {
+                    self.combat_sound_except(index, sound.name());
+                }
+            } else if self.start_eating(index, packet.hand, slot) {
                 self.acknowledge(index, packet.sequence);
             } else {
                 self.use_raycast_item(index, packet);
@@ -304,7 +321,8 @@ impl Game {
             || !packet.pitch.is_finite()
             || spear.is_some() && packet.hand != Hand::Main
             || !usable
-            || !shield
+            || !is_bundle
+                && !shield
                 && !spyglass
                 && !trident
                 && !loaded
@@ -605,6 +623,22 @@ impl Game {
                 self.sync_player_use(index);
             } else if left % 4 == 3 && elapsed > 1 + u64::from(ticks) * 7 / 32 {
                 self.food_sound(index, &draw.stack.clone(), false);
+            }
+        }
+        if let Some(draw) = &mut self.players[index].draw
+            && bundle::contents(&draw.stack).is_some()
+        {
+            let elapsed = self.ticks.saturating_sub(draw.start);
+            if elapsed == 1 || elapsed >= 13 && (elapsed - 13).is_multiple_of(2) {
+                if let Some(drop) = bundle::remove(&mut draw.stack, 0, ItemStack::count) {
+                    let (slot, stack) = (draw.slot, draw.stack.clone());
+                    self.players[index].inventory.set_slot(slot, stack);
+                    self.drop_from_player(index, drop, false);
+                    self.combat_sound_except(index, "minecraft:item.bundle.remove_one");
+                    self.combat_sound_except(index, "minecraft:item.bundle.drop_contents");
+                } else {
+                    self.cancel_bow(index);
+                }
             }
         }
         self.players[index].tick_cooldowns();

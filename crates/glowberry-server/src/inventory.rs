@@ -6,6 +6,8 @@
 //! 5 to 8 armour (head to feet), 9 to 35 the main inventory, 36 to 44 the
 //! hotbar and 45 the off hand.
 
+pub(crate) mod bundle;
+pub(crate) mod equipment;
 use std::ops::Range;
 
 use bytes::Bytes;
@@ -38,6 +40,8 @@ const OUTSIDE: i16 = -999;
 pub enum Known {
     Stack(ItemStack),
     Hash(HashedStack),
+    /// The client highlighted a stack in this preview. Replacing the slot clears it.
+    Selected(ItemStack, usize),
 }
 
 impl Known {
@@ -45,6 +49,7 @@ impl Known {
     /// into the stack, so the next check is cheap.
     fn agrees(&mut self, stack: &ItemStack) -> bool {
         let agrees = match self {
+            Known::Selected(known, _) => return same_stack(known, stack),
             Known::Stack(known) => same_stack(known, stack),
             // A component we can't hash counts as a mismatch: resending is safe.
             Known::Hash(hash) => hash.matches(stack).unwrap_or(false),
@@ -92,6 +97,23 @@ impl<S: AsMut<[Known]>> MenuSync<S> {
             known,
             known_carried: Known::Stack(ItemStack::EMPTY),
             drag: None,
+        }
+    }
+
+    pub(crate) fn select_bundle(&mut self, slot: i32, index: i32) {
+        let Some(known) = self.known.as_mut().get_mut(slot as usize) else {
+            return;
+        };
+        let (Known::Stack(stack) | Known::Selected(stack, _)) = known else {
+            return;
+        };
+        let Some(items) = bundle::contents(stack) else {
+            return;
+        };
+        if index == -1 {
+            *known = Known::Stack(stack.clone());
+        } else if (index as usize) < items.len() {
+            *known = Known::Selected(stack.clone(), index as usize);
         }
     }
 
@@ -170,6 +192,14 @@ impl<S: AsMut<[Known]>> MenuSync<S> {
         }
         let stale = click.state_id != self.state_id;
         let slot = usize::try_from(slot).ok();
+        let selected = if let Some(i) = slot
+            && let Known::Selected(stack, index) = &self.known.as_mut()[i]
+            && same_stack(stack, menu.get(i))
+        {
+            *index
+        } else {
+            0
+        };
         match click.input {
             ContainerInput::QuickCraft => drag(
                 menu,
@@ -186,6 +216,7 @@ impl<S: AsMut<[Known]>> MenuSync<S> {
                 &mut result,
                 carried,
                 slot,
+                selected,
                 click.slot == OUTSIDE,
                 click.button,
             ),
@@ -222,6 +253,7 @@ impl<S: AsMut<[Known]>> MenuSync<S> {
 #[derive(Debug, Default, PartialEq)]
 pub struct ClickResult {
     pub handled: bool,
+    pub sound: Option<&'static str>,
     pub empty_craft: bool,
     pub output: Option<(glowberry_data::ItemId, i32)>,
     pub furnace: Option<glowberry_protocol::packets::block::BlockPos>,
@@ -415,6 +447,7 @@ fn pickup<M: MenuSlots + ?Sized>(
     result: &mut ClickResult,
     carried: &mut ItemStack,
     slot: Option<usize>,
+    selected: usize,
     outside: bool,
     button: i8,
 ) {
@@ -458,7 +491,9 @@ fn pickup<M: MenuSlots + ?Sized>(
 
     let mut cur = std::mem::take(carried);
     let mut target = menu.get(slot).clone();
-    if target.is_empty() {
+    if bundle::click(menu, slot, &mut cur, &mut target, whole, selected, result) {
+        // Both stacks are now ready for the usual slot notifications.
+    } else if target.is_empty() {
         if !cur.is_empty() && menu.accepts(slot, &cur) {
             let count = if whole { cur.count() } else { 1 };
             let count = count.min(menu.limit(slot, &cur));
@@ -744,7 +779,7 @@ fn finish_drag<M: MenuSlots + ?Sized>(
                 Spread::One => 1,
                 Spread::Full => 2,
             };
-            return pickup(menu, result, carried, Some(slot), false, button);
+            return pickup(menu, result, carried, Some(slot), 0, false, button);
         }
         _ => {}
     }
@@ -790,6 +825,8 @@ pub(crate) fn equipment_slot(stack: &ItemStack) -> Option<EquipmentSlot> {
             Some(ComponentValue::VarInt(3)) => Some(EquipmentSlot::Chest),
             Some(ComponentValue::VarInt(4)) => Some(EquipmentSlot::Head),
             Some(ComponentValue::VarInt(5)) => Some(EquipmentSlot::Offhand),
+            Some(ComponentValue::VarInt(6)) => Some(EquipmentSlot::Body),
+            Some(ComponentValue::VarInt(7)) => Some(EquipmentSlot::Saddle),
             _ => None,
         },
         Some(Some(_)) => None,
@@ -832,7 +869,9 @@ pub fn usable_for_crafting(stack: &ItemStack) -> bool {
 fn player_accepts(slot: usize, stack: &ItemStack) -> bool {
     match slot {
         RESULT => false,
-        s if ARMOUR.contains(&s) => armour_slot(stack) == Some(s),
+        s if ARMOUR.contains(&s) => {
+            armour_slot(stack) == Some(s) && equipment::player_wearable(stack).is_some()
+        }
         _ => true,
     }
 }
@@ -1054,7 +1093,7 @@ pub struct Inventory {
     pub(crate) ender: Option<Box<[ItemStack; crate::block_entity::STORAGE_SLOTS]>>,
     /// The stack on the cursor in container 0.
     pub(crate) carried: ItemStack,
-    sync: MenuSync<[Known; SLOT_COUNT]>,
+    pub(crate) sync: MenuSync<[Known; SLOT_COUNT]>,
 }
 
 impl Inventory {
@@ -1189,6 +1228,11 @@ impl Inventory {
     /// into the inventory, as vanilla does. What doesn't fit is thrown.
     pub fn close(&mut self) {
         self.sync.drag = None;
+        for known in &mut self.sync.known {
+            if let Known::Selected(stack, _) = known {
+                *known = Known::Stack(stack.clone());
+            }
+        }
         let carried = std::mem::take(&mut self.carried);
         self.inner.add_or_throw(carried);
         for slot in CRAFTING {
@@ -1433,6 +1477,43 @@ mod tests {
                 .collect::<BTreeMap<_, _>>(),
             carried_item: hash(carried),
         }
+    }
+
+    #[test]
+    fn nested_bundle_in_a_full_inventory_survives_a_hotbar_swap() {
+        let mut inventory = joined();
+        for slot in 9..45 {
+            inventory.set_slot(slot, stack("stone", 64));
+        }
+        inventory.set_slot(9, stack("red_bundle", 1));
+        inventory.set_slot(10, stack("bundle", 1));
+        inventory.set_slot(11, stack("ender_pearl", 3));
+        for slot in [11, 10, 9, 10, 10, 12, 10] {
+            inventory.click(
+                &click(ContainerInput::Pickup, slot, 0, &[], &ItemStack::EMPTY),
+                &mut |_| {},
+            );
+        }
+        assert_eq!(inventory.carried.count(), 16);
+        inventory.click(
+            &click(ContainerInput::Pickup, 12, 0, &[], &ItemStack::EMPTY),
+            &mut |_| {},
+        );
+        inventory.click(
+            &click(ContainerInput::Swap, 10, 0, &[], &ItemStack::EMPTY),
+            &mut |_| {},
+        );
+        assert_eq!(inventory.slot(10).count(), 64);
+        inventory.sync.select_bundle(36, 1);
+        inventory.click(
+            &click(ContainerInput::Pickup, 36, 1, &[], &ItemStack::EMPTY),
+            &mut |_| {},
+        );
+        assert_eq!(inventory.carried.item().name(), "minecraft:bundle");
+        let [ComponentValue::Stack(pearls)] = bundle::contents(&inventory.carried).unwrap() else {
+            panic!()
+        };
+        assert_eq!(pearls.count(), 3);
     }
 
     #[test]

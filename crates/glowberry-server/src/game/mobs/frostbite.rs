@@ -166,6 +166,11 @@ impl Game {
                     return None;
                 }
                 let equipment = equipment_slot(&item.stack);
+                if equipment.is_some()
+                    && crate::inventory::equipment::wearable(&item.stack, mob.type_id).is_none()
+                {
+                    return None;
+                }
                 let (name, network_slot) = match equipment {
                     None | Some(EquipmentSlot::Mainhand) => ("mainhand", 0),
                     Some(EquipmentSlot::Offhand) => ("offhand", 1),

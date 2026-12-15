@@ -683,3 +683,210 @@ fn killing_frames_clears_both_vertical_map_markers() {
     }
     assert_eq!(view(&mut game), Some(vec![0]));
 }
+
+#[test]
+fn bundles_match_vanilla() {
+    use glowberry_protocol::Reader;
+    let Ok(path) = std::env::var("GLOWBERRY_BUNDLE_TRACE") else {
+        return;
+    };
+    let path = std::path::Path::new(&path);
+    let player =
+        glowberry_anvil::PlayerData::read(&path.parent().unwrap().join("worlds/storage"), 1)
+            .unwrap()
+            .unwrap();
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game, _packets) = plot();
+    let mut viewer = second_player(&mut game);
+    let mut step = "";
+    let mut setup = None;
+    for line in trace.lines() {
+        let fields: Vec<_> = line.split('\t').collect();
+        match fields.as_slice() {
+            ["step", action] => {
+                step = action;
+                let parts: Vec<_> = action.split_whitespace().collect();
+                let slot: i16 = parts[0].parse().unwrap();
+                match parts[1] {
+                    "left" | "right" => game.handle_packet(
+                        0,
+                        play::Serverbound::ContainerClick(ContainerClick {
+                            container_id: 0,
+                            state_id: game.players[0].inventory.sync.state_id,
+                            slot,
+                            button: i8::from(parts[1] == "right"),
+                            input: ContainerInput::Pickup,
+                            changed_slots: Default::default(),
+                            carried_item: HashedStack::Empty,
+                        }),
+                    ),
+                    "select" => game.handle_packet(
+                        0,
+                        play::Serverbound::SelectBundle {
+                            slot: slot.into(),
+                            index: parts[2].parse().unwrap(),
+                        },
+                    ),
+                    "use" => bows::tests::use_item(
+                        &mut game,
+                        if slot == 45 { Hand::Off } else { Hand::Main },
+                        0.,
+                    ),
+                    "creative" => {
+                        game.set_game_mode(0, GameMode::Creative);
+                    }
+                    "tick" => {
+                        game.ticks += 1;
+                        game.tick_player_use(0);
+                    }
+                    "stop" => game.release_bow(0),
+                    _ => setup = Some(slot),
+                }
+            }
+            ["heard", name] => {
+                let sound = std::iter::from_fn(|| viewer.try_recv().ok()).find_map(|body| {
+                    let mut reader = Reader::new(&body);
+                    (reader.varint().ok()? == Sound::ID).then(|| reader.varint().unwrap() - 1)
+                });
+                assert_eq!(
+                    sound,
+                    Some(i32::from(
+                        glowberry_data::SoundEventId::from_name(name).unwrap().0
+                    )),
+                    "{step}: {name}"
+                );
+            }
+            ["slot", id, wire, hash, saved] => {
+                let slot: i16 = id.parse().unwrap();
+                let inventory = &mut game.players[0].inventory;
+                let expected = bytes(wire);
+                if setup == Some(slot) {
+                    let stack = ItemStack::decode_optional(
+                        &mut Reader::new(&expected),
+                        StackCodec::Trusted,
+                    )
+                    .unwrap();
+                    if (9..=17).contains(&slot) {
+                        let (_, saved) = player
+                            .inventory()
+                            .find(|(id, _)| i16::from(*id) == slot)
+                            .unwrap();
+                        let loaded = ItemStack::from_nbt(saved).unwrap();
+                        assert!(
+                            crate::inventory::same_stack(&stack, &loaded),
+                            "{step}: {loaded:?}"
+                        );
+                    }
+                    inventory.set_slot(slot as usize, stack);
+                    inventory.send_changes(&mut |_| {});
+                    setup = None;
+                }
+                let stack = if slot < 0 {
+                    &inventory.carried
+                } else {
+                    inventory.slot(slot as usize)
+                };
+                let mut actual = Vec::new();
+                stack.encode_optional(&mut actual, StackCodec::Trusted);
+                assert_eq!(actual, expected, "{step}: {line}");
+                actual.clear();
+                HashedStack::from_stack(stack).unwrap().encode(&mut actual);
+                assert_eq!(actual, bytes(hash), "{step}: {line}");
+                if *saved != "-" {
+                    let nbt = commands::probe_tag(saved);
+                    assert_eq!(
+                        stack.to_nbt(|ty| panic!("{ty:?}")),
+                        Some(nbt.clone()),
+                        "{step}: {line}"
+                    );
+                    let restored = ItemStack::from_nbt(&nbt).unwrap();
+                    assert!(
+                        crate::inventory::same_stack(stack, &restored),
+                        "{step}: {line}"
+                    );
+                    actual.clear();
+                    restored.encode_optional(&mut actual, StackCodec::Untrusted);
+                    let picked = ItemStack::decode_optional(
+                        &mut Reader::new(&actual),
+                        StackCodec::Untrusted,
+                    )
+                    .unwrap();
+                    assert!(
+                        crate::inventory::same_stack(stack, &picked),
+                        "{step}: {line}"
+                    );
+                }
+            }
+            _ => panic!("{line}"),
+        }
+    }
+}
+
+#[test]
+fn armour_break_is_visible_and_a_glider_ignores_combat_wear() {
+    let (_dir, mut game, mut wearer) = plot();
+    let mut viewer = second_player(&mut game);
+    let helmet = ItemStack::from_nbt(&commands::probe_tag(
+        r#"{id:"minecraft:iron_helmet",components:{"minecraft:damage":164}}"#,
+    ))
+    .unwrap();
+    game.players[0].inventory.set_slot(5, helmet);
+    game.players[0].inventory.set_slot(6, stack("elytra", 1));
+    game.tick_player_use(0);
+    game.players[0].spawn_protection = 0;
+    game.hurt(0, crate::vitals::DamageKind::Cactus, 4.);
+    let player = &game.players[0];
+    assert!(player.inventory.slot(5).is_empty());
+    assert!(player.inventory.slot(6).patch().is_none());
+    let event = glowberry_protocol::encode(&play::EntityEvent {
+        entity_id: player.entity_id,
+        event: 49,
+    });
+    for receiver in [&mut wearer, &mut viewer] {
+        assert!(std::iter::from_fn(|| receiver.try_recv().ok()).any(|body| body == event));
+    }
+}
+
+#[test]
+fn picked_bundle_crosses_menus_with_its_removals_and_hash() {
+    use glowberry_protocol::packets::inventory::SetCreativeModeSlot;
+    let (_dir, mut game, _packets) = plot();
+    let item = ItemStack::from_nbt(&commands::probe_tag(
+        r#"{id:"minecraft:blue_bundle",components:{"minecraft:bundle_contents":[{id:"minecraft:iron_helmet",components:{"!minecraft:equippable":{}}},{id:"minecraft:stone",count:20}]}}"#,
+    )).unwrap();
+    let hash = HashedStack::from_stack(&item).unwrap();
+    game.set_game_mode(0, GameMode::Creative);
+    game.handle_packet(
+        0,
+        play::Serverbound::SetCreativeModeSlot(SetCreativeModeSlot {
+            slot: 9,
+            item: item.clone(),
+        }),
+    );
+    game.players[0].inventory.pick(item);
+    game.set_game_mode(0, GameMode::Survival);
+    game.world.set_block(POS, block::ENDER_CHEST);
+    game.open_menu(0, POS);
+    click(&mut game, 0, 54, ContainerInput::QuickMove);
+    let stored = &game.players[0].inventory.ender.as_ref().unwrap()[0];
+    assert!(hash.matches(stored).unwrap());
+    let saved = stored.to_nbt(|_| panic!()).unwrap();
+    let loaded = ItemStack::from_nbt(&saved).unwrap();
+    assert!(hash.matches(&loaded).unwrap());
+    game.handle_packet(0, play::Serverbound::SelectBundle { slot: 0, index: 1 });
+    let menu = game.players[0].open_container.as_ref().unwrap();
+    game.handle_packet(
+        0,
+        play::Serverbound::ContainerClick(ContainerClick {
+            container_id: menu.id(),
+            state_id: menu.sync.state_id,
+            slot: 0,
+            button: 1,
+            input: ContainerInput::Pickup,
+            changed_slots: Default::default(),
+            carried_item: HashedStack::Empty,
+        }),
+    );
+    click(&mut game, 0, 54, ContainerInput::Pickup);
+    assert_eq!(game.players[0].inventory.main_hand().count(), 20);
+}
