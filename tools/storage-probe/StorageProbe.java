@@ -91,6 +91,7 @@ public final class StorageProbe {
                     out.println("locked\t" + ByteBufUtil.hexDump(buffer));
                 } else if (packet instanceof ClientboundSoundPacket sound) {
                     if (recording && name.equals("witness")) out.println("heard\t" + sound.getSound().value().location());
+                    if (recording && name.equals("bundles")) out.println("self\t" + sound.getSound().value().location());
                     if (sound.getSound().value().location().getPath().equals("block.chest.locked")) {
                         ClientboundSoundPacket.STREAM_CODEC.encode(buffer, sound);
                         // Exclude the random seed.
@@ -127,6 +128,7 @@ public final class StorageProbe {
     private void bundles() throws Exception {
         var player = reader("bundles");
         var witness = reader("witness");
+        player.setNoGravity(true);
         var menu = player.inventoryMenu;
         var ops = world.registryAccess().createSerializationContext(NbtOps.INSTANCE);
         var hashes = world.registryAccess().createSerializationContext(net.minecraft.util.HashOps.CRC32C_INSTANCE);
@@ -141,6 +143,15 @@ public final class StorageProbe {
                 "15 stick 1 {damage_resistant:{types:'#minecraft:is_fire'}}",
                 "16 bundle 1 {bundle_contents:[{id:diamond_helmet,components:{'!equippable':{}}}]}",
                 "17 stick 1 {custom_model_data:{floats:[2.0f],strings:['test']}}",
+                "18 stick 1 {can_break:{predicates:{damage:{durability:{min:3}}}}}",
+                "19 stick 1 {can_place_on:{predicates:{custom_name:{}}}}",
+                "20 stick 1 {can_break:{predicates:{enchantments:[{enchantments:sharpness}]}}}",
+                "36 apple 1 {equippable:{slot:head}}", "36 use", "36 hungry", "36 use", "36 stop",
+                "36 shield 1 {equippable:{slot:head}}", "36 use",
+                "36 shield 1 {equippable:{slot:head}}", "36 use",
+                "36 iron_helmet", "36 use",
+                "36 stone 1 {bundle_contents:[]}", "37 dirt 4", "37 left", "36 left", "37 left",
+                "36 bundle", "36 use", "36 tick 199", "36 tick",
                 "36 bundle", "37 stone 48", "38 ender_pearl 8", "39 red_bundle",
                 "37 left", "36 left", "38 left", "36 left", "38 left",
                 "36 select 1", "36 right", "40 left", "36 left", "38 left", "41 right", "36 left",
@@ -154,6 +165,7 @@ public final class StorageProbe {
                 "36 stone 2 {equippable:{slot:head}}", "36 use",
                 "36 stick 1 {equippable:{slot:head,allowed_entities:pig}}", "36 use",
                 "36 diamond_boots 1 {enchantments:{binding_curse:1}}", "36 use",
+                "38 bundle", "38 left", "8 left", "38 left",
                 "36 iron_boots", "36 use", "36 iron_helmet 1 {'!equippable':{}}", "36 use",
                 "36 creative", "36 iron_leggings", "36 use", "36 diamond_leggings", "36 use")) {
             String[] parts = step.split(" ");
@@ -165,7 +177,11 @@ public final class StorageProbe {
                 case "select" -> player.connection.handleBundleItemSelectedPacket(
                     new ServerboundSelectBundleItemPacket(slot, Integer.parseInt(parts[2])));
                 case "creative" -> player.setGameMode(GameType.CREATIVE);
-                case "tick" -> player.doTick();
+                case "hungry" -> player.getFoodData().setFoodLevel(10);
+                case "tick" -> {
+                    int ticks = parts.length > 2 ? Integer.parseInt(parts[2]) : 1;
+                    for (int i = 0; i < ticks; i++) player.doTick();
+                }
                 case "stop" -> player.releaseUsingItem();
                 case "use" -> {
                     var hand = slot == 45 ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
@@ -179,8 +195,10 @@ public final class StorageProbe {
                 }
             }
             menu.broadcastChanges();
-            for (int i : new int[]{-1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 36, 37, 38, 39, 40, 41, 45}) {
-                if (i >= 9 && i <= 17 && i != slot) continue;
+            out.println("use\t" + player.isUsingItem() + "\t" + player.getStats().getValue(
+                net.minecraft.stats.Stats.ITEM_USED.get(net.minecraft.world.item.Items.BUNDLE)));
+            for (int i : new int[]{-1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 36, 37, 38, 39, 40, 41, 45}) {
+                if (i >= 9 && i <= 20 && i != slot) continue;
                 var stack = i == -1 ? menu.getCarried() : menu.getSlot(i).getItem();
                 buffer.clear();
                 ItemStack.OPTIONAL_STREAM_CODEC.encode(buffer, stack);

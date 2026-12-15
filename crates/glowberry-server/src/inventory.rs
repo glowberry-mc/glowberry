@@ -463,9 +463,17 @@ fn pickup<M: MenuSlots + ?Sized>(
         }
         return;
     }
-    let Some(slot) = slot.filter(|&slot| menu.can_take(slot)) else {
+    let Some(slot) = slot else { return };
+    if !menu.can_take(slot) {
+        if whole
+            && !menu.is_result(slot)
+            && !menu.get(slot).is_empty()
+            && bundle::contents(carried).is_some()
+        {
+            result.sound = Some("minecraft:item.bundle.insert_fail");
+        }
         return;
-    };
+    }
     if menu.is_result(slot) {
         let target = menu.get(slot).clone();
         if target.is_empty() {

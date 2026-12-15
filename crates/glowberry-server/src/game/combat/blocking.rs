@@ -162,6 +162,9 @@ impl Game {
         let Some(draw) = &player.draw else {
             return 0.;
         };
+        if draw.action != super::super::bows::UseAction::Block {
+            return 0.;
+        }
         if source
             .direct
             .and_then(|id| self.entities.by_id(id))

@@ -56,6 +56,9 @@ impl Game {
             return;
         }
         let Some(draw) = &mut player.draw else { return };
+        if draw.action != super::super::bows::UseAction::Spear {
+            return;
+        }
         let Some(spear) = draw.stack.item().spear() else {
             return;
         };

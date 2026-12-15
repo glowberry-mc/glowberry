@@ -916,16 +916,24 @@ fn block_predicate(value: &Value) -> Option<Persistent> {
                 let Value::Record(pair) = value else {
                     return None;
                 };
-                let [Value::Bool(false), Value::Record(presence)] = pair.as_ref() else {
+                let [Value::Bool(typed), Value::Record(predicate)] = pair.as_ref() else {
                     return None;
                 };
-                let [id, Value::Nbt(Tag::Compound(_))] = presence.as_ref() else {
+                let [id, Value::Nbt(data)] = predicate.as_ref() else {
                     return None;
                 };
-                Some((
-                    registry_value(id, "minecraft:data_component_type")?,
-                    map([]),
-                ))
+                if *typed {
+                    Some((
+                        registry_value(id, "minecraft:data_component_predicate_type")?,
+                        nbt_value(data),
+                    ))
+                } else {
+                    data.as_compound()?;
+                    Some((
+                        registry_value(id, "minecraft:data_component_type")?,
+                        map([]),
+                    ))
+                }
             })
             .collect::<Option<Vec<_>>>()?))
     };

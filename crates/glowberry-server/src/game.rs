@@ -1777,7 +1777,7 @@ impl Game {
                     )
                 };
                 if let Some(sound) = result.sound {
-                    self.combat_sound_except(index, sound);
+                    self.bundle_sound(index, sound);
                 }
                 if !result.handled {
                     debug!(

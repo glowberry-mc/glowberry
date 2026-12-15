@@ -58,8 +58,16 @@ GLOWBERRY_BUNDLE_TRACE="$work/vanilla.tsv" cargo test -p glowberry-server --lib 
 ```
 
 Each step records the cursor and menu slots as network stacks, client
-prediction hashes and saved NBT. A second connection records the sounds it
-hears. The sequence fills a bundle with two stack sizes, selects the older
-entry, nests a coloured bundle and holds use to empty it. It then tries both
-hands, binding, headwear, a glider, a stackable wearable, an entity filter
-and an explicit component removal. Slots 9 to 17 hold saved component samples.
+prediction hashes and saved NBT. The replay checks every sound heard by
+the player and a nearby witness, including steps where neither hears one.
+It checks the active use flag and bundle use statistic through drops,
+release and the 200 tick timeout on an empty bundle. Equipment changes
+before the first tick are silent.
+
+The sequence fills a bundle with two stack sizes, selects the older entry,
+nests a coloured bundle and holds use to empty it. It tries both hands,
+binding, headwear, a glider, a stackable wearable, an entity filter and
+an explicit component removal. An apple and a shield with the same
+equippable patch check hand use order. A stone with bundle contents checks
+ordinary clicks and bound boots check failed insertion. Slots 9 to 20 hold
+saved component samples, including typed and presence predicates.

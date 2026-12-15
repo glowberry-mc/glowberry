@@ -82,17 +82,19 @@ pub(crate) fn player_wearable(stack: &ItemStack) -> Option<Wearable> {
 }
 
 impl Inventory {
-    pub(crate) fn equip(&mut self, hand: usize) -> Option<Wearable> {
+    pub(crate) fn equip(&mut self, hand: usize) -> bool {
         let held = self.slot(hand).clone();
-        let target = match equipment_slot(&held)? {
-            EquipmentSlot::Offhand => OFF_HAND,
-            EquipmentSlot::Mainhand => HOTBAR.start + self.selected(),
-            _ => armour_slot(&held)?,
+        let target = match equipment_slot(&held) {
+            Some(EquipmentSlot::Offhand) => OFF_HAND,
+            Some(EquipmentSlot::Mainhand) => HOTBAR.start + self.selected(),
+            _ => match armour_slot(&held) {
+                Some(slot) => slot,
+                None => return false,
+            },
         };
-        let wearable = player_wearable(&held)?;
         let previous = self.slot(target).clone();
-        if !wearable.swappable || same_kind(&held, &previous) || !self.inner.can_take(target) {
-            return None;
+        if same_kind(&held, &previous) || !self.inner.can_take(target) {
+            return false;
         }
         self.set_slot(target, held.with_count(1));
         if held.count() == 1 {
@@ -107,6 +109,6 @@ impl Inventory {
                 self.add_or_throw(previous);
             }
         }
-        Some(wearable)
+        true
     }
 }
