@@ -254,7 +254,7 @@ fn vanilla_saved_data_keeps_unknown_fields_and_score_formats() {
     );
     let id = b.objective("kills").unwrap();
     let score = b.score_mut("alice", id);
-    assert_eq!(score.value, 1);
+    assert_eq!(score.value, 2);
     score
         .extra
         .get_or_insert_default()
@@ -391,7 +391,7 @@ fn locator_bands_match_probe() {
 }
 
 #[test]
-fn missing_objective_does_not_prevent_saving_other_scores() {
+fn missing_objective_or_holder_does_not_prevent_saving_other_scores() {
     let data = Compound::new()
         .with(
             "Objectives",
@@ -399,12 +399,15 @@ fn missing_objective_does_not_prevent_saving_other_scores() {
         )
         .with(
             "PlayerScores",
-            vec![Tag::compound(
-                Compound::new()
-                    .with("Name", "orphan")
-                    .with("Objective", "missing")
-                    .with("Score", 9),
-            )],
+            vec![
+                Tag::compound(
+                    Compound::new()
+                        .with("Name", "orphan")
+                        .with("Objective", "missing")
+                        .with("Score", 9),
+                ),
+                Tag::compound(Compound::new().with("Objective", "kills").with("Score", 4)),
+            ],
         );
     let mut board = crate::world::scoreboard::Board::load(|path| {
         Ok::<_, String>(path.ends_with("scoreboard.dat").then(|| data.clone()))

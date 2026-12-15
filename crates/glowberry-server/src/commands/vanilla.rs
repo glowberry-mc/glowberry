@@ -264,7 +264,11 @@ fn kill(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
                     game.enter(dimension);
                 }
                 if count == 1 {
-                    name = Some(entity_display_name(&game.entities, slot));
+                    name = Some(entity_display_name(
+                        game.world.board(),
+                        &game.entities,
+                        slot,
+                    ));
                 }
                 if slot.is_mob() {
                     game.damage_mob(

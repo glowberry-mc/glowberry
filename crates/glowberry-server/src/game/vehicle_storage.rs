@@ -139,7 +139,7 @@ impl Game {
                 },
                 None,
             ),
-            super::commands::entity_display_name(&self.entities, slot),
+            super::commands::entity_display_name(self.world.board(), &self.entities, slot),
             &player.inventory,
             cargo,
             &mut Player::sink(&player.out),

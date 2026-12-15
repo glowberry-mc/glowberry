@@ -32,7 +32,7 @@ impl Game {
             player.next_container_id,
             crate::block_entity::StorageKind::Chest,
             (source, None),
-            crate::game::commands::entity_display_name(&self.entities, slot),
+            crate::game::commands::entity_display_name(self.world.board(), &self.entities, slot),
             &player.inventory,
             &menu,
             &mut Player::sink(&player.out),

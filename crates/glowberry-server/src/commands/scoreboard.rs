@@ -80,6 +80,25 @@ fn list(game: &Game, i: usize, key: &str, items: impl Iterator<Item = Text>) {
         )
     }
 }
+fn holder_display(game: &Game, name: &str) -> Text {
+    let board = game.world.board();
+    if let Some(player) = game.all_players().find(|p| p.name == name) {
+        return display_name(board, player);
+    }
+    if let Ok(uuid) = Uuid::parse_str(name)
+        && let Some((pool, slot)) = game.entity_sets().find_map(|(_, _, pool)| {
+            pool.all_slots()
+                .find(|&slot| !pool.removed(slot) && pool.identity(slot).1 == uuid.as_u128())
+                .map(|slot| (pool, slot))
+        })
+    {
+        return team_name(board, name, names::entity_name(pool, slot).1)
+            .hover_text(Text::plain(name.to_owned()))
+            .insertion(name.to_owned());
+    }
+    Text::plain(name.to_owned())
+}
+
 pub(super) fn holder(game: &Game, target: arguments::Target) -> Option<String> {
     match target {
         arguments::Target::Player(conn) => game

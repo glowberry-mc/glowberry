@@ -82,7 +82,20 @@ fn potion_name(fields: &[V]) -> &str {
         .trim_start_matches("strong_")
 }
 
-pub(in crate::game) fn entity_display_name(entities: &Entities, slot: Slot) -> Text {
+pub(in crate::game) fn entity_display_name(
+    board: &crate::world::scoreboard::Board,
+    entities: &Entities,
+    slot: Slot,
+) -> Text {
+    let (kind, text) = entity_name(entities, slot);
+    let uuid = Uuid::from_u128(entities.identity(slot).1);
+    let holder = uuid.to_string();
+    super::team_name(board, &holder, text.clone())
+        .hover_entity(kind, uuid, text)
+        .insertion(holder)
+}
+
+pub(super) fn entity_name(entities: &Entities, slot: Slot) -> (&'static str, Text) {
     let (kind, name) = name(entities, slot);
     let translated =
         |key: String| Text::from_nbt(Tag::compound(Compound::new().with("translate", key)));
@@ -93,10 +106,7 @@ pub(in crate::game) fn entity_display_name(entities: &Entities, slot: Slot) -> T
         Name::Translated(Cow::Owned(key)) => translated(key),
         Name::Falling(key) => Text::translate(FALLING, [translated(key).into()]),
     };
-    let uuid = Uuid::from_u128(entities.identity(slot).1);
-    text.clone()
-        .hover_entity(kind, uuid, text)
-        .insertion(uuid.to_string())
+    (kind, text)
 }
 
 pub(super) fn entity_name_matches(entities: &Entities, slot: Slot, filter: &str) -> bool {

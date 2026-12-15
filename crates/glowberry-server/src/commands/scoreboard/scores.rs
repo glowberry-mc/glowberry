@@ -340,9 +340,7 @@ fn players(game: &mut Game, i: usize, mut r: Cursor<'_>) -> ResultOf {
     let single = names.len() == 1;
     let count = if single { "single" } else { "multiple" };
     let who: TranslationArg = if single {
-        game.all_players()
-            .find(|p| p.name == names[0])
-            .map_or_else(|| names[0].clone().into(), |p| display_name(b, p).into())
+        holder_display(game, &names[0]).into()
     } else {
         (names.len() as i32).into()
     };

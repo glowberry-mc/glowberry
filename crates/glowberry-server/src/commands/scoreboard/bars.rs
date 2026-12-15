@@ -241,7 +241,7 @@ pub(super) fn waypoint(game: &mut Game, i: usize, ctx: &Context<'_>) -> ResultOf
                         .waypoints
                         .iter()
                         .filter_map(|(id, _, _)| game.entities.by_id(*id))
-                        .map(|slot| entity_display_name(&game.entities, slot)),
+                        .map(|slot| entity_display_name(game.world.board(), &game.entities, slot)),
                 )
                 .collect::<Vec<_>>();
             if names.is_empty() {
