@@ -443,16 +443,13 @@ impl Game {
                 }
                 _ => None,
             };
-            if let Some(id) = state.block().loot_id() {
-                loot::sequence(&mut self.world, id, |world, rng| {
+            if let Some(id) = state.block().loot_owner() {
+                loot::block_sequence(&mut self.world, id, |world, rng| {
                     let context = Breaking {
                         state,
                         pos,
                         tool: empty,
-                        metadata: match &entity {
-                            Some(BlockEntityData::Unmodelled(nbt)) => Some(nbt),
-                            _ => None,
-                        },
+                        metadata: entity.as_ref().and_then(BlockEntityData::metadata),
                         breaker: has_source,
                         luck: 0.0,
                         explosion_radius: radius,
@@ -1036,6 +1033,23 @@ mod tests {
             .map(ItemStack::count)
             .sum::<i32>();
         assert_eq!(diamonds, 37);
+
+        game.world.set_block(pos, chest);
+        let mut named = StorageBlockEntity::new(StorageKind::Chest);
+        named.extra = Some(Box::new(
+            glowberry_nbt::Compound::new().with("CustomName", "Box"),
+        ));
+        game.world
+            .set_block_entity(pos, BlockEntityData::Storage(named));
+        let mut drops = Vec::new();
+        game.blast_block(pos, None, true, false, &mut drops, &mut Vec::new());
+        let nbt = drops[0].1.to_nbt(|_| {}).unwrap();
+        assert_eq!(
+            nbt.compound("components")
+                .unwrap()
+                .str("minecraft:custom_name"),
+            Some("Box")
+        );
         game.world.shutdown();
     }
 

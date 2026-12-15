@@ -27,5 +27,17 @@ on the Silk Touch beehive roll.
 
 The replay compares stacks in order, including counts and decoded network
 components. Component and enchantment maps have no defined iteration order.
-The second test replays the commands in `commands.tsv` and compares chest
-slots after mining ore and a cracked pot, rolling a table and fishing.
+
+* `extra.tsv` covers 32 entity and fishing contexts with 64 seeds each. These
+  vary size, fire, killer, vehicle, age, colour, shearing, variant and open water.
+* `fill.tsv` compares all 27 slots of dungeon and mineshaft chests for 16 seeds
+  each, including stack splitting and shuffling.
+* `commands.tsv` follows four commands against the same chest.
+* `destinations.tsv` records 51 independent destination and feedback cases.
+  The replay compares chest contents, translation keys, counts, table names
+  and error arguments. It skips item hover styling and vanilla's internal
+  errors for an overflowing range and a player without a network connection.
+  Those cases still check the written slots.
+
+CI records all five files before running the Rust tests. A local test run
+without `GLOWBERRY_LOOT_TRACE` skips the comparisons.

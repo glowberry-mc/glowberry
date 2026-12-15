@@ -45,18 +45,70 @@ pub(crate) trait LootRandom: EnchantRandom {
 impl LootRandom for Rng {}
 impl LootRandom for Xoroshiro {}
 
+/// Keep a tentative stream until any pending map search has completed.
+pub(crate) enum Draw {
+    Named(Xoroshiro, [i64; 2]),
+    Level(Rng),
+}
+
+impl Draw {
+    pub fn new(world: &World, id: &str) -> Self {
+        if glowberry_data::loot::uses_sequence(id) {
+            let rng = world.sequence(id);
+            let before = rng.state();
+            Self::Named(rng, before)
+        } else {
+            Self::Level(world.rng.clone())
+        }
+    }
+
+    pub fn commit(self, world: &mut World, id: &str) {
+        match self {
+            Self::Named(rng, before) if rng.state() != before => world.store_sequence(id, rng),
+            Self::Named(..) => {}
+            Self::Level(rng) => world.rng = rng,
+        }
+    }
+}
+
+impl EnchantRandom for Draw {
+    fn below(&mut self, bound: u32) -> u32 {
+        match self {
+            Self::Named(rng, _) => rng.below(bound),
+            Self::Level(rng) => rng.below(bound),
+        }
+    }
+    fn fraction(&mut self) -> f32 {
+        match self {
+            Self::Named(rng, _) => rng.fraction(),
+            Self::Level(rng) => rng.fraction(),
+        }
+    }
+}
+impl LootRandom for Draw {}
+
 pub(crate) fn sequence<T>(
     world: &mut World,
     id: &str,
-    roll: impl FnOnce(&World, &mut Xoroshiro) -> T,
+    roll: impl FnOnce(&World, &mut Draw) -> T,
 ) -> T {
-    let mut rng = world.sequence(id);
-    let before = rng.state();
+    let mut rng = Draw::new(world, id);
     let result = roll(world, &mut rng);
-    if rng.state() != before {
-        world.store_sequence(id, rng);
-    }
+    rng.commit(world, id);
     result
+}
+
+pub(crate) fn block_sequence<T>(
+    world: &mut World,
+    owner: glowberry_data::BlockId,
+    roll: impl FnOnce(&World, &mut Draw) -> T,
+) -> T {
+    let (namespace, path) = owner.name().split_once(':').unwrap();
+    let mut id = SmallVec::<[u8; 64]>::new();
+    id.extend_from_slice(namespace.as_bytes());
+    id.extend_from_slice(b":blocks/");
+    id.extend_from_slice(path.as_bytes());
+    sequence(world, std::str::from_utf8(&id).unwrap(), roll)
 }
 
 impl EnchantRandom for CarverRandom {
@@ -287,10 +339,10 @@ pub(crate) fn mine(
     luck: f32,
 ) -> Vec<ItemStack> {
     let state = world.block(pos);
-    let Some(id) = state.block().loot_id() else {
+    let Some(id) = state.block().loot_owner() else {
         return Vec::new();
     };
-    sequence(world, id, |world, rng| {
+    block_sequence(world, id, |world, rng| {
         let entity = world.block_entity(pos);
         let context = Breaking {
             pos,
@@ -474,7 +526,20 @@ fn split(drop: Drop, out: &mut impl FnMut(ItemStack)) {
     } else {
         let stack = ItemStack::new(drop.item, 1, patch);
         let mut nbt = stack.to_nbt(|_| {}).unwrap_or_default();
-        let mut components = drop.components;
+        let mut components: Compound = drop
+            .components
+            .into_iter()
+            .map(|(key, value)| {
+                let canonical =
+                    ComponentType::from_name(&key).and_then(|kind| kind.canonical_nbt(&value));
+                (key, canonical.unwrap_or(value))
+            })
+            .filter(|(key, value)| {
+                drop.item
+                    .default_component(key)
+                    .is_none_or(|default| crate::game::json_to_nbt(&default) != *value)
+            })
+            .collect();
         if let Some(old) = nbt.compound("components") {
             for (key, value) in old.iter() {
                 components.insert(key, value.clone());
@@ -528,11 +593,11 @@ fn roll_pool<R: LootRandom>(
             (float(pool.bonus, rng) * context.luck).floor() as i64
         };
     for _ in 0..rolls {
-        let mut candidates = SmallVec::<[View<EntryRecord>; 8]>::new();
+        let mut candidates = SmallVec::<[Candidate; 8]>::new();
         for entry in pool.entries.entries() {
             expand(entry, context, rng, &mut candidates);
         }
-        let weight = |entry: &View<EntryRecord>| weight(entry, context.luck);
+        let weight = |entry: &Candidate| weight(&entry.0, context.luck);
         candidates.retain(|entry| weight(entry) > 0);
         let total: u32 = candidates.iter().map(&weight).sum();
         let chosen = match candidates.len() {
@@ -552,7 +617,14 @@ fn roll_pool<R: LootRandom>(
                 chosen
             }
         };
+        let (chosen, member) = chosen;
         match chosen.decode(chosen.image()) {
+            LootEntry::Tag { modifiers, .. } => {
+                let mut drop = Drop::new(member.unwrap());
+                modify(&mut drop, modifiers, context, rng);
+                modify(&mut drop, pool.modifiers, context, rng);
+                out(drop, rng);
+            }
             LootEntry::Item {
                 item, modifiers, ..
             } => {
@@ -615,21 +687,32 @@ fn weight(entry: &EntryRecord, luck: f32) -> u32 {
     }
 }
 
+type Candidate = (View<EntryRecord>, Option<ItemId>);
+
 /// Adds the entries this one stands for to `candidates`. Returns whether
 /// its conditions passed, which alternatives use to pick the first.
 fn expand<R: LootRandom>(
     entry: View<EntryRecord>,
     context: &Context<'_>,
     rng: &mut R,
-    candidates: &mut SmallVec<[View<EntryRecord>; 8]>,
+    candidates: &mut SmallVec<[Candidate; 8]>,
 ) -> bool {
     match entry.decode(entry.image()) {
+        LootEntry::Tag {
+            tag, conditions, ..
+        } => {
+            if !all(conditions, context, rng) {
+                return false;
+            }
+            candidates.extend(tag.ids().iter().map(|&id| (entry, Some(ItemId(id)))));
+            true
+        }
         LootEntry::Item { conditions, .. }
         | LootEntry::Table { conditions, .. }
         | LootEntry::Dynamic { conditions } => {
             let passed = all(conditions, context, rng);
             if passed {
-                candidates.push(entry);
+                candidates.push((entry, None));
             }
             passed
         }
@@ -945,16 +1028,15 @@ fn modify<R: LootRandom>(
             }
             LootFunctionKind::Amplifier(value) => {
                 let level = int(value, rng) as i32;
-                if level != 0 {
-                    drop.components
-                        .insert("minecraft:ominous_bottle_amplifier", level);
-                }
+                drop.components
+                    .insert("minecraft:ominous_bottle_amplifier", level);
             }
-            LootFunctionKind::Instrument(options) => {
-                let mut options = options.iter();
-                if let Some(id) = options.nth(rng.below(options.len() as u32) as usize)
-                    && id != "minecraft:ponder_goat_horn"
-                {
+            LootFunctionKind::Instrument(tag) => {
+                let options = tag.ids();
+                if !options.is_empty() {
+                    let index = options[rng.below(options.len() as u32) as usize];
+                    let id = SyncedRegistry::get("minecraft:instrument").unwrap().entries
+                        [usize::from(index)];
                     drop.components.insert("minecraft:instrument", id);
                 }
             }
@@ -964,11 +1046,7 @@ fn modify<R: LootRandom>(
                 {
                     let duration = int(duration, rng) as i32
                         * if id == "minecraft:saturation" { 1 } else { 20 };
-                    let mut effect = Compound::new().with("id", id);
-                    // The saved codec omits the default eight seconds.
-                    if duration != 160 {
-                        effect.insert("duration", duration);
-                    }
+                    let effect = Compound::new().with("id", id).with("duration", duration);
                     drop.components.insert(
                         "minecraft:suspicious_stew_effects",
                         Tag::list([Tag::compound(effect)]),
@@ -996,6 +1074,11 @@ fn modify<R: LootRandom>(
                 {
                     for key in fields.iter() {
                         let field = match key {
+                            "minecraft:custom_name"
+                                if drop.item.name() == "minecraft:player_head" =>
+                            {
+                                "custom_name"
+                            }
                             "minecraft:custom_name" => "CustomName",
                             "minecraft:banner_patterns" => "patterns",
                             "minecraft:pot_decorations" => "sherds",
@@ -1545,24 +1628,11 @@ mod farm_tests {
     }
 }
 
-#[test]
-fn replay_vanilla_loot() {
-    use crate::entity::mob::test_type;
-    let Some(path) = std::env::var_os("GLOWBERRY_LOOT_TRACE") else {
-        return;
-    };
-    let trace =
-        std::fs::read_to_string(std::path::PathBuf::from(path).join("vanilla.tsv")).unwrap();
-    let sheep = Mob::new(test_type("sheep"), 1, [0.; 3]);
-    let zombie = Mob::new(test_type("zombie"), 2, [0.; 3]);
-    let tools = [
-        ItemStack::EMPTY,
-        farm_stack("shears", 1),
-        tests::enchanted("minecraft:diamond_pickaxe", "minecraft:fortune", 3),
-        tests::enchanted("minecraft:diamond_pickaxe", "minecraft:silk_touch", 1),
-    ];
+#[cfg(test)]
+pub(crate) mod recording {
+    use super::*;
     // Map iteration order differs between Java and Rust.
-    fn canonical(stack: ItemStack) -> ItemStack {
+    pub fn canonical(stack: ItemStack) -> ItemStack {
         let Some(patch) = stack.patch() else {
             return stack;
         };
@@ -1586,7 +1656,7 @@ fn replay_vanilla_loot() {
         )
     }
 
-    fn decode(field: &str) -> ItemStack {
+    pub fn decode(field: &str) -> ItemStack {
         let (_, hex) = field.rsplit_once(':').unwrap();
         let bytes = (0..hex.len())
             .step_by(2)
@@ -1600,6 +1670,41 @@ fn replay_vanilla_loot() {
         canonical(stack)
     }
 
+    pub fn check_slots<'a>(slots: &[ItemStack], fields: impl Iterator<Item = &'a str>, row: &str) {
+        let mut expected = vec![ItemStack::EMPTY; 27];
+        for field in fields {
+            let (slot, _) = field.split_once(':').unwrap();
+            expected[slot.parse::<usize>().unwrap()] = decode(field);
+        }
+        for (index, stack) in expected.iter().enumerate() {
+            let actual = canonical(slots[index].clone());
+            // Compound equality ignores key order, including a shulker's loot seed.
+            assert_eq!(
+                stack.to_nbt(|key| panic!("missing codec for {key:?}")),
+                actual.to_nbt(|key| panic!("missing codec for {key:?}")),
+                "{row} slot {index}"
+            );
+        }
+    }
+}
+
+#[test]
+fn replay_vanilla_loot() {
+    use crate::entity::mob::test_type;
+    use recording::{canonical, decode};
+    let Some(path) = std::env::var_os("GLOWBERRY_LOOT_TRACE") else {
+        return;
+    };
+    let trace =
+        std::fs::read_to_string(std::path::PathBuf::from(path).join("vanilla.tsv")).unwrap();
+    let sheep = Mob::new(test_type("sheep"), 1, [0.; 3]);
+    let zombie = Mob::new(test_type("zombie"), 2, [0.; 3]);
+    let tools = [
+        ItemStack::EMPTY,
+        farm_stack("shears", 1),
+        tests::enchanted("minecraft:diamond_pickaxe", "minecraft:fortune", 3),
+        tests::enchanted("minecraft:diamond_pickaxe", "minecraft:silk_touch", 1),
+    ];
     let chest = Compound::new().with("CustomName", "Loot");
     let mut errors = Vec::new();
     let mut ids = std::collections::BTreeSet::new();
@@ -1682,4 +1787,149 @@ fn replay_vanilla_loot() {
         errors.len(),
         errors.join("\n")
     );
+}
+
+#[test]
+fn replay_vanilla_loot_entities() {
+    use crate::entity::mob::test_type;
+    let Some(dir) = std::env::var_os("GLOWBERRY_LOOT_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(std::path::PathBuf::from(dir).join("extra.tsv")).unwrap();
+    let fire = tests::enchanted("minecraft:diamond_sword", "minecraft:fire_aspect", 1);
+    let rod = farm_stack("fishing_rod", 1);
+    let registry = crate::entity::mob::MobRegistry::vanilla();
+    let fallback = test_type("sheep");
+    for row in trace.lines() {
+        let mut fields = row.split('\t');
+        let case = fields.next().unwrap();
+        let table = fields.next().unwrap();
+        let seed = fields.next().unwrap().parse().unwrap();
+        let kind = case.strip_prefix("charged_").unwrap_or_else(|| match case {
+            "lay_cold" | "lay_warm" | "lay_temperate" => "chicken",
+            _ => table.split_once('/').unwrap().1,
+        });
+        // A table can exist before the server simulates that species.
+        let id = glowberry_data::EntityTypeId::from_name(if kind == "fishing" {
+            "fishing_bobber"
+        } else {
+            kind
+        })
+        .unwrap();
+        let mut victim = Mob::new(registry.get(id).unwrap_or(fallback), 1, [0.; 3]);
+        victim.type_id = id;
+        victim.fire = i16::from(matches!(case, "zombie_fire_loot3" | "chicken_fire"));
+        victim.age = if case == "baby_on_chicken" { -1 } else { 0 };
+        victim.state[0] = match kind {
+            "slime" | "magma_cube" => {
+                if case.contains('2') {
+                    2
+                } else {
+                    1
+                }
+            }
+            "sheep" => {
+                (if case.ends_with("red") { 14 } else { 15 })
+                    | (if case.starts_with("sheared") { 16 } else { 0 })
+            }
+            _ => 0,
+        };
+        victim.variant = if let Some(name) = case.strip_prefix("lay_") {
+            victim
+                .ty
+                .variant_id(&format!("minecraft:{name}"), false)
+                .unwrap()
+        } else {
+            u8::from(case == "mooshroom_brown")
+        };
+        let vehicle = match case {
+            "baby_on_chicken" => Some("minecraft:chicken"),
+            "zombie_horse_loot3" => Some("minecraft:zombie_horse"),
+            _ => None,
+        };
+        let killer = Killer {
+            skeleton: case == "creeper_by_skeleton",
+            fireball: case == "ghast_fireball",
+            player: case.ends_with("loot3")
+                || case.starts_with("slime")
+                || case.starts_with("magma")
+                || matches!(
+                    case,
+                    "baby_on_chicken" | "pig_fire_aspect" | "ghast_fireball"
+                ),
+            ..Default::default()
+        };
+        let context = if let Some(open) = case.strip_prefix("fish_open_") {
+            Context {
+                tool: &rod,
+                luck: if open == "true" { 3. } else { 0. },
+                biome: None,
+                origin: Origin::Fishing {
+                    open: open == "true",
+                },
+            }
+        } else {
+            mob_context(
+                &victim,
+                vehicle,
+                if case.ends_with("loot3") { 3 } else { 0 },
+                killer,
+                if case == "pig_fire_aspect" {
+                    &fire
+                } else {
+                    &ItemStack::EMPTY
+                },
+            )
+        };
+        let mut actual = Vec::new();
+        roll_table(
+            named_table(table).unwrap(),
+            &context,
+            &mut CarverRandom::new(seed),
+            &mut |d| split(d, &mut |s| actual.push(recording::canonical(s))),
+        );
+        let expected = fields.map(recording::decode).collect::<Vec<_>>();
+        assert!(
+            expected.len() == actual.len()
+                && expected
+                    .iter()
+                    .zip(&actual)
+                    .all(|(a, b)| crate::inventory::same_stack(a, b)),
+            "{row}: {actual:?}"
+        );
+    }
+    assert_eq!(trace.lines().count(), 2048);
+}
+
+#[test]
+fn replay_vanilla_loot_fill() {
+    let Some(dir) = std::env::var_os("GLOWBERRY_LOOT_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(std::path::PathBuf::from(dir).join("fill.tsv")).unwrap();
+    for row in trace.lines() {
+        let mut fields = row.split('\t');
+        let id = fields.next().unwrap();
+        let seed = fields.next().unwrap().parse().unwrap();
+        let mut items = vec![ItemStack::EMPTY; 27];
+        fill_container(
+            id,
+            seed,
+            &Breaking {
+                state: glowberry_data::block::CHEST,
+                pos: BlockPos::new(0, 140, 0),
+                tool: &ItemStack::EMPTY,
+                breaker: false,
+                metadata: None,
+                luck: 0.,
+                explosion_radius: None,
+                block_at: &|_| glowberry_data::block::AIR,
+            },
+            &mut Rng::seeded(0),
+            &mut items,
+            &mut ChestMaps::default(),
+        );
+        recording::check_slots(&items, fields, row);
+    }
+    assert_eq!(trace.lines().count(), 32);
 }

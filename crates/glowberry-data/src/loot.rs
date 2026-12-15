@@ -22,26 +22,44 @@ pub(crate) fn loot() -> View<LootRoot> {
 }
 
 impl BlockId {
-    fn loot_record(self) -> Option<&'static crate::bake::loot::NamedTable> {
-        let root = loot();
-        let index = *root.slice(root.by_block).get(usize::from(self.0))?;
-        root.slice(root.named)
-            .get(usize::from(index.checked_sub(1)?))
-    }
-
     /// Wall forms share the standing block's table and random sequence.
-    pub fn loot_id(self) -> Option<&'static str> {
-        Some(loot().str(self.loot_record()?.name))
+    pub fn loot_owner(self) -> Option<Self> {
+        let root = loot();
+        let [owner, index] = *root.slice(root.by_block).get(usize::from(self.0))?;
+        (index != 0).then_some(Self(owner))
     }
 
     pub fn loot_table(self) -> Option<LootTable> {
-        Some(self.loot_record()?.table.decode(loot().image()))
+        let root = loot();
+        let [_, index] = *root.slice(root.by_block).get(usize::from(self.0))?;
+        Some(root.slice(root.blocks)[usize::from(index.checked_sub(1)?)].decode(root.image()))
     }
+}
+
+pub fn uses_sequence(id: &str) -> bool {
+    let root = loot();
+    !root
+        .slice(root.unnamed)
+        .iter()
+        .any(|&name| root.str(name) == id)
 }
 
 /// Resolve a full id or a path in the default namespace.
 pub fn named_table(id: &str) -> Option<LootTable> {
     let loot = loot();
+    let (namespace, path) = id.split_once(':').unwrap_or(("minecraft", id));
+    if let Some(path) = path.strip_prefix("blocks/") {
+        let block = if namespace == "minecraft" {
+            BlockId::from_name(path)
+        } else {
+            BlockId::from_name(&format!("{namespace}:{path}"))
+        };
+        if let Some(block) = block
+            && block.loot_owner() == Some(block)
+        {
+            return block.loot_table();
+        }
+    }
     let named = loot.slice(loot.named);
     let index = named
         .binary_search_by(|table| {
@@ -118,6 +136,11 @@ pub struct LootPool {
 
 #[derive(Debug)]
 pub enum LootEntry {
+    Tag {
+        tag: TagKey,
+        conditions: LootList<ConditionRecord>,
+        modifiers: LootList<FunctionRecord>,
+    },
     Item {
         item: ItemId,
         weight: u32,
@@ -237,7 +260,7 @@ pub struct LootFunction {
 pub enum LootFunctionKind {
     LootingIncrease(LootNumber, i64),
     Trim(&'static str),
-    Instrument(LootList<Str>),
+    Instrument(TagKey),
     Amplifier(LootNumber),
     Enchantments(LootList<NamedNumber>),
     Stew(LootList<NamedNumber>),
@@ -309,7 +332,7 @@ impl fmt::Debug for InvertedCondition {
 #[test]
 fn all_loot_tables() {
     let loot = loot();
-    assert_eq!(loot.named.len(), 1473);
+    assert_eq!(loot.named.len() + loot.blocks.len(), 1473);
     for entry in loot.slice(loot.named) {
         assert!(named_table(loot.str(entry.name)).is_some());
     }

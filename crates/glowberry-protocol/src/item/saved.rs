@@ -23,6 +23,14 @@ use crate::{
     nbt::{Compound, Tag},
 };
 
+impl ComponentType {
+    /// Newly generated components can omit default fields. Saved stacks instead
+    /// keep the original spelling so a load and save round trip is lossless.
+    pub fn canonical_nbt(self, tag: &Tag) -> Option<Tag> {
+        component_value(self, &component(self, tag)?)?.to_nbt()
+    }
+}
+
 impl ItemStack {
     /// The stack in saved NBT form, or `None` for an
     /// empty stack. A component that has no saved form is left out and
@@ -252,7 +260,8 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
         ),
         "unbreakable" | "glider" | "waxed" => Component::Other(ComponentValue::Unit),
         "enchantment_glint_override" => Component::Other(ComponentValue::Bool(tag.as_bool()?)),
-        "item_model" | "tooltip_style" => {
+        "profile" => Component::Other(profile(tag.as_compound()?)?),
+        "item_model" | "tooltip_style" | "note_block_sound" => {
             Component::Other(ComponentValue::String(tag.as_str()?.into()))
         }
         "dyed_color" => Component::Other(ComponentValue::Int(tag.as_int()?)),
@@ -448,6 +457,50 @@ fn explosion(tag: &Tag) -> Option<ComponentValue> {
             colours("fade_colors")?,
             V::Bool(saved.bool("has_trail").unwrap_or(false)),
             V::Bool(saved.bool("has_twinkle").unwrap_or(false)),
+        ]
+        .into(),
+    ))
+}
+
+fn profile(data: &Compound) -> Option<ComponentValue> {
+    use ComponentValue as V;
+    let name = optional(data, "name", string)?;
+    let id = optional(data, "id", |tag| {
+        let words: &[i32; 4] = tag.as_int_array()?.try_into().ok()?;
+        Some(V::Uuid(uuid::Uuid::from_bytes(
+            words.map(i32::to_be_bytes).as_flattened().try_into().ok()?,
+        )))
+    })?;
+    let properties = V::List(
+        data.list("properties")
+            .unwrap_or_default()
+            .iter()
+            .map(|tag| {
+                let property = tag.as_compound()?;
+                Some(V::Record(
+                    [
+                        string(property.get("name")?)?,
+                        string(property.get("value")?)?,
+                        optional(property, "signature", string)?,
+                    ]
+                    .into(),
+                ))
+            })
+            .collect::<Option<_>>()?,
+    );
+    let (full, fields) = match (name, id) {
+        (V::Optional(Some(name)), V::Optional(Some(id))) => (true, [*id, *name, properties]),
+        (name, id) => (false, [name, id, properties]),
+    };
+    Some(V::Record(
+        [
+            V::Record([V::Bool(full), V::Record(fields.into())].into()),
+            optional(data, "texture", string)?,
+            optional(data, "cape", string)?,
+            optional(data, "elytra", string)?,
+            optional(data, "model", |model| {
+                Some(V::Bool(model.as_str()? == "slim"))
+            })?,
         ]
         .into(),
     ))

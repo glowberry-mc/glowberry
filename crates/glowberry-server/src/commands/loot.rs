@@ -107,23 +107,30 @@ fn roll(
         world::check_pos_loaded(game, pos)?;
         if c.has_literal("mine") {
             let block = game.world.block(pos).block();
-            let id = block.loot_id().ok_or_else(|| {
+            let id = block.loot_owner().ok_or_else(|| {
                 CommandError::with_args(
                     "commands.drop.no_loot_table.block",
-                    [block.name().to_string().into()],
+                    [
+                        Text::translate(format!("block.{}", block.name().replace(':', ".")), [])
+                            .into(),
+                    ],
                     None,
                 )
             })?;
-            return Ok((id.into(), loot::mine(&mut game.world, pos, tool, luck)));
+            let (namespace, path) = id.name().split_once(':').unwrap();
+            return Ok((
+                format!("{namespace}:blocks/{path}"),
+                loot::mine(&mut game.world, pos, tool, luck),
+            ));
         }
     }
     let Some(Argument::String(name)) = c.get("table") else {
         unreachable!()
     };
     let id = arguments::normalise_id(name).into_owned();
-    if glowberry_data::loot::named_table(&id).is_none() {
+    if id == "minecraft:empty" || glowberry_data::loot::named_table(&id).is_none() {
         return Err(CommandError::with_args(
-            "argument.resource.not_found",
+            "argument.resource_or_id.no_such_element",
             [id.into(), "minecraft:loot_table".to_string().into()],
             None,
         ));
@@ -147,6 +154,8 @@ fn slot_id(name: &str) -> Result<usize, CommandError> {
         ("hotbar.", 0, 9),
         ("inventory.", 9, 27),
         ("enderchest.", 200, 27),
+        ("player.crafting.", 500, 4),
+        ("horse.", 500, 15),
     ] {
         if let Some(index) = name
             .strip_prefix(prefix)
@@ -157,6 +166,8 @@ fn slot_id(name: &str) -> Result<usize, CommandError> {
         }
     }
     Ok(match name {
+        "contents" => 0,
+        "player.cursor" | "horse.chest" => 499,
         "weapon" | "weapon.mainhand" => 98,
         "weapon.offhand" => 99,
         "armor.feet" => 100,
@@ -188,9 +199,19 @@ fn run(game: &mut Game, source: usize, c: &Context<'_>) -> Result<(), CommandErr
         world::check_pos_loaded(game, pos)?;
         let container = Container::at(&game.world, &game.rules, pos)
             .filter(|b| b.rules.slot_count > 0)
-            .ok_or_else(|| CommandError::new("commands.item.target.not_a_container"))?;
-        if first.is_some_and(|i| i >= container.rules.slot_count) {
-            return Err(CommandError::new("commands.item.target.no_such_slot"));
+            .ok_or_else(|| {
+                CommandError::with_args(
+                    "commands.item.target.not_a_container",
+                    [pos.x.into(), pos.y.into(), pos.z.into()],
+                    None,
+                )
+            })?;
+        if let Some(i) = first.filter(|&i| i >= container.rules.slot_count) {
+            return Err(CommandError::with_args(
+                "commands.item.target.no_such_slot",
+                [(i as i32).into()],
+                None,
+            ));
         }
         Some(container)
     } else {
@@ -254,7 +275,7 @@ fn run(game: &mut Game, source: usize, c: &Context<'_>) -> Result<(), CommandErr
                     };
                     let player = &mut game.players[index];
                     if let Some(first) = first {
-                        for (slot, stack) in replacements(first, 227) {
+                        for (slot, stack) in replacements(first, 504) {
                             if (200..227).contains(&slot) {
                                 crate::player_data::open_ender(
                                     &mut player.inventory,
@@ -266,6 +287,12 @@ fn run(game: &mut Game, source: usize, c: &Context<'_>) -> Result<(), CommandErr
                                 continue;
                             }
                             let index = match slot {
+                                499 => {
+                                    player.inventory.carried = stack.clone();
+                                    accepted.push(stack);
+                                    continue;
+                                }
+                                500..=503 => inventory::CRAFTING.start + slot - 500,
                                 0..=8 => inventory::HOTBAR.start + slot,
                                 9..=35 => slot,
                                 98 => inventory::HOTBAR.start + player.inventory.selected(),
@@ -274,6 +301,9 @@ fn run(game: &mut Game, source: usize, c: &Context<'_>) -> Result<(), CommandErr
                                 _ => continue,
                             };
                             player.inventory.set_slot(index, stack.clone());
+                            if inventory::CRAFTING.contains(&index) {
+                                player.inventory.refresh_result();
+                            }
                             accepted.push(stack);
                         }
                     } else {
