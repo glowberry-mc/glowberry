@@ -1,4 +1,4 @@
-# Standalone block updates
+# Block update engine and standalone simulation
 
 `Sim` runs Glowberry's block behaviour, including redstone, on the calling
 thread. It uses the same neighbour and shape updates, scheduled ticks,
@@ -31,7 +31,7 @@ fn main() -> Result<(), Error> {
 
 - `Sim::new(min, max)` starts at tick zero with air throughout. Supply ordered,
   inclusive corners in overworld coordinates (y from -64 to 319). Chunks
-  allocate on the first change. Filling untouched air with air costs no
+  allocate on the first change. Uniform sections store a single state. Filling untouched air with air costs no
   chunks. A piston stops if the stroke would move a block
   outside the box.
 - `set(pos, state)` writes a state and notifies its neighbours. `fill(min,
@@ -75,10 +75,12 @@ no loot. The simulation skips player-driven random ticks, sounds and menus.
 ## How the server uses the engine
 
 [`BlockWorld`](src/block/level.rs) runs the update queue against either the
-server's world or the simulator's [sparse grid](src/sim/grid.rs). Both use
-the same [redstone families](src/block/vanilla/redstone/mod.rs). A host
-registers a `Behaviour` for each block through its `Registry`, including
-blocks added by mods.
+server's world or the simulator's [sparse grid](src/sim/grid.rs). Both build
+the same [table](src/block/table.rs) of [block families](src/block/vanilla/family.rs).
+Placement, support, connections, waterlogging, sponge absorption and redstone
+run in both hosts. The server adds callbacks for actions such as opening a
+menu or generating loot. Vanilla and mod blocks use `Table::register` with
+a block id and a `Behaviour`. Family checks use the registered family id.
 
 The [host traits](src/block/host.rs) supply block access, sky light and time,
 comparator inputs, moving blocks and an `EntityView` for pressure plates
@@ -87,9 +89,8 @@ host's chunks. This lets the server record a chunk before its first change
 during a save. The host decides when to run each phase and handles effects
 such as item drops and dispensing.
 
-The grid models circuits and their supports. Blocks with server-specific
-behaviour, such as crop growth and inventory transfers, can still be written
-as states. They do not run those server systems.
+`Policy` supplies game rules and callbacks for actions such as dispensing.
+The grid runs without players, so it skips crop growth and other random ticks.
 
 ## Building and checking
 
@@ -100,17 +101,15 @@ re-exports the API for existing callers. A Wasm host supplies its own bindings.
 
 ```sh
 cargo test -p glowberry-block-updates
-cargo test -p glowberry-server --no-default-features --features block-updates --lib standalone_matches_redstone_traces
+cargo test -p glowberry-server --lib standalone_matches_redstone_traces
 cargo build -p glowberry-block-updates --target wasm32-unknown-unknown --release
 ```
 
-The replay checks edit and step timestamps and compares the simulator with
-the server on `repeater_delays`,
-`piston_qc` and `observer_chain`. Set `GLOWBERRY_REDSTONE_TRACE` to the
-[probe's](../../tools/redstone-probe/README.md) `vanilla.txt` to check the
-same changes, block events and tick snapshots against vanilla too. The probe
-records event requests. In these three layouts every request runs once in
-the tick the probe records it.
+The ordinary server tests compare the simulator with the server on all 25
+layouts that use only set, place and empty-hand actions. The replay checks
+edit and step timestamps, ordered writes, block events and tick snapshots.
+Set `GLOWBERRY_REDSTONE_TRACE` to the [probe's](../../tools/redstone-probe/README.md)
+`vanilla.txt` to include the recorded vanilla traces.
 
 The build also links a measurement binary at
 `target/wasm32-unknown-unknown/release/glowberry-block-updates.wasm`.
