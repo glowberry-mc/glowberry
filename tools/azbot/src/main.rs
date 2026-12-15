@@ -104,6 +104,7 @@ mod maps;
 mod minecart;
 mod nether;
 mod piglin;
+mod piston_entities;
 mod plants;
 mod projectiles;
 mod recipe;
@@ -194,6 +195,7 @@ async fn main() -> AppExit {
             "--suffocate" => state.suffocate = true,
             "--damage" => state.damage = true,
             "--signs" => state.signs = Some(Default::default()),
+            "--piston-entities" => state.piston_entities = true,
             "--redstone" => state.redstone = true,
             "--glide" => state.glide = Some(glide::Role::Pilot),
             "--glide-watch" => state.glide = Some(glide::Role::Viewer),
@@ -298,6 +300,7 @@ pub struct State {
     suffocate: bool,
     damage: bool,
     suffocate_hits: suffocate::Hits,
+    piston_entities: bool,
     redstone: bool,
     signs: Option<signs::Wire>,
     mob: bool,
@@ -476,6 +479,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if let Some(wire) = state.signs {
         return signs::handle(bot, event, wire).await;
+    }
+    if state.piston_entities {
+        return piston_entities::handle(bot, event).await;
     }
     if state.redstone {
         return redstone::handle(bot, event).await;

@@ -156,6 +156,10 @@ pub trait Terrain {
         self.block(pos).data().collision.boxes()
     }
 
+    fn piston_world(&self) -> Option<&crate::world::World> {
+        None
+    }
+
     fn shulker_lids(&self) -> &[(BlockPos, u8)] {
         &[]
     }
@@ -211,6 +215,10 @@ impl Terrain for crate::world::World {
 
     fn shulker_lids(&self) -> &[(BlockPos, u8)] {
         &self.shulker_lids
+    }
+
+    fn piston_world(&self) -> Option<&crate::world::World> {
+        (!self.moving_blocks.is_empty()).then_some(self)
     }
 
     fn in_berry_bush(&self, bounds: Aabb) -> bool {
@@ -493,6 +501,19 @@ pub(crate) fn block_collisions<'a>(
                     (step > 0 && nearby).then(|| lid_space(pos, terrain.block(pos), 0, step))
                 }),
         )
+        // The carrier lives at the destination, up to one cell outside
+        // the sweep. Look only in that neighbourhood, even on piston walls.
+        .chain(terrain.piston_world().into_iter().flat_map(move |world| {
+            (lo[0] - 1..=hi[0] + 1)
+                .flat_map(move |x| {
+                    (lo[2] - 1..=hi[2] + 1).flat_map(move |z| {
+                        (lo[1] - 2..=hi[1] + 1).map(move |y| BlockPos::new(x, y, z))
+                    })
+                })
+                .filter(move |&p| world.block(p).block() == block::MOVING_PISTON.block())
+                .filter_map(move |p| Some((p, world.moving_block(p)?)))
+                .flat_map(|(p, moving)| moving.collision(p))
+        }))
         .filter(|placed| (0..3).all(|i| placed.max[i] > area.min[i] && placed.min[i] < area.max[i]))
 }
 

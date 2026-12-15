@@ -1,5 +1,6 @@
 //! The game thread's side of redstone: what blocks can't do alone.
 
+mod piston;
 mod targets;
 
 #[cfg(test)]
@@ -314,13 +315,21 @@ impl super::Game {
         let mut moving = std::mem::take(&mut self.world.moving_blocks);
         let now = self.world.game_time() as u32;
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut pushes = piston::Pushes::default();
+        let mut frames = smallvec::SmallVec::<[_; 4]>::new();
         moving.retain(|&pos| {
             // A second entry for a block that already moved this tick is stale.
-            if level
-                .moving_block(pos)
-                .is_none_or(|block| block.ticked == now)
-            {
+            let Some(block) = level.moving_block(pos).filter(|b| b.ticked != now) else {
                 return false;
+            };
+            if block.steps < 2 && !(self.entities.is_empty() && self.players.is_empty()) {
+                frames.extend(pushes.advance(
+                    &mut level,
+                    &mut self.entities,
+                    &mut self.players,
+                    pos,
+                    block,
+                ));
             }
             advance_moving_block(&mut level, pos);
             level.moving_block(pos).is_some()
@@ -328,6 +337,9 @@ impl super::Game {
         let effects = level.effects;
         moving.append(&mut self.world.moving_blocks);
         self.world.moving_blocks = moving;
+        for frame in frames {
+            self.hit_frame(frame, false, true);
+        }
         self.apply_effects(effects);
     }
 }
@@ -444,6 +456,27 @@ impl super::Game {
                             for (index, slot) in slots.iter().enumerate() {
                                 if let Some(stack) = slot {
                                     write!(line, " {index}:{}", describe(stack)).unwrap();
+                                }
+                            }
+                        }
+                        if item.stack.item().name().ends_with("shulker_box") {
+                            use crate::block_entity::{StorageBlockEntity, StorageKind};
+                            let mut storage = StorageBlockEntity::new(StorageKind::ShulkerBox);
+                            storage.unpack_item(&item.stack);
+                            if let Some(extra) = storage.extra {
+                                if let Some(name) = extra.str("CustomName") {
+                                    write!(line, " name={name}").unwrap();
+                                }
+                                if let Some(lock) = extra.compound("lock") {
+                                    write!(line, " lock={}", lock.str("items").unwrap()).unwrap();
+                                }
+                                if let Some(loot) = extra.str("LootTable") {
+                                    write!(
+                                        line,
+                                        " loot={loot}/{}",
+                                        extra.long("LootTableSeed").unwrap_or(0)
+                                    )
+                                    .unwrap();
                                 }
                             }
                         }

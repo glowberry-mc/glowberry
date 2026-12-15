@@ -93,8 +93,34 @@ GLOWBERRY_REDSTONE_LAYOUTS="$work/layouts.txt" GLOWBERRY_REDSTONE_TRACE="$work/v
   cargo test -p glowberry-server matches_vanilla_redstone_traces
 ```
 
+## Moving pistons
+
+The `stroke_` layouts sample positions and velocities after each tick. They
+cover a bare head, a slab, a wall and a low ceiling, a sticky pull beside
+slime, honey on both strokes, a launch and a chicken riding a pig. The
+mount moves after its turn in the entity list, so the passenger catches up
+on the next tick. Resting items use the same phase of their four-tick clock
+in both runs. `stand x y z` places a survival player on the surface with no
+client movement reports. The player receives no position or velocity
+correction for the stroke.
+
+`stroke_save` saves and reloads a carried block halfway through each stroke.
+The saved progress trails the live progress by half a block. The collision
+comparison hashes the occupied sixteenths of a block in coordinate order,
+so different ways to divide the same shape into boxes compare equal.
+
+`tools/azbot/run-e2e.sh piston-entities <server> <bot>` runs the flat survival
+check. Azalea lacks moving piston physics, so the bot predicts the slime
+impulse from the extension event and checks the server's launch of a dropped
+item alongside it. Relative block placements check the server's player
+position after the stone lift and honey drag. The bot then collects the
+piston drop and reads its container component.
+
 ## Containers
 
+`shulker_colours` compares the number, colour, slot and stack count of
+every dropped box, including the undyed box, a name and lock, and a separate
+unopened loot table with its seed.
 `shulker_piston` breaks a filled blue box directly and another through a
 pushed block. The item trace includes the occupied slots in a dropped box.
 `shulker_hoppers` and `shulker_dropper` check ordinary items and rejected
@@ -159,6 +185,8 @@ Each line starts with the case name and the tick.
 | `p sound x y z volume pitch` | A sound. The test leaves the pitch out, since many are random. |
 | `x X Y Z power` | An explosion. |
 | `=` | Every sampled block that differs from the tick before. |
+| `v type x y z vx vy vz` | Position and velocity in a piston layout. |
+| `b x,y,z progress hash` | Saved progress and live collision shape. |
 | `m x,y,z state direction extending source progress` | A moving piston block. |
 | `n type x y z ...` | An entity, sorted. |
 | `b left total fuel capacity ...` | Saved brewing counters and occupied slots, with bottle contents. |

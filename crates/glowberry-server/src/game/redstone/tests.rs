@@ -60,6 +60,7 @@ enum Kind<'a> {
     Place([i32; 3], [i32; 3], BlockState),
     Use([i32; 3]),
     Touch([i32; 3], &'a str),
+    Stand([i32; 3]),
     Reload([i32; 3]),
     Viewer([i32; 3], bool),
     Book([i32; 3], usize),
@@ -159,6 +160,7 @@ fn parse(layouts: &str) -> Vec<Layout<'_>> {
             "open" | "close" => {
                 Kind::Viewer([number(2), number(3), number(4)], fields[1] == "open")
             }
+            "stand" => Kind::Stand([number(2), number(3), number(4)]),
             "reload" => Kind::Reload([number(2), number(3), number(4)]),
             "touch" => Kind::Touch([number(2), number(3), number(4)], fields[5]),
             "use" => Kind::Use([number(2), number(3), number(4)]),
@@ -264,6 +266,27 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
         }
         Kind::Button([x, y, z], button) => {
             crate::block::lectern::button(&mut level, BlockPos::new(x, layout.y + y, z), button);
+        }
+        Kind::Stand([x, y, z]) => {
+            let below = game.world.block(BlockPos::new(x, layout.y + y - 1, z));
+            let inset = if below == glowberry_data::block::HONEY_BLOCK {
+                0.0625
+            } else {
+                0.
+            };
+            let pos = [
+                f64::from(x) + 0.5,
+                f64::from(layout.y + y) - inset,
+                f64::from(z) + 0.5,
+            ];
+            if game.players.is_empty() {
+                join_probe(game, pos);
+            }
+            let player = &mut game.players[0];
+            player.position = pos;
+            player.on_ground = true;
+            player.motion.reset_position();
+            return;
         }
         Kind::Reload([x, y, z]) => {
             let pos = BlockPos::new(x, layout.y + y, z);
@@ -608,6 +631,80 @@ fn campfire_trace(out: &mut String, prefix: &str, game: &Game, pos: BlockPos) {
     }
 }
 
+fn stroke_trace(out: &mut String, prefix: &str, game: &Game, layout: &Layout<'_>) {
+    let mut positions: Vec<_> = game
+        .world
+        .moving_blocks
+        .iter()
+        .copied()
+        .filter(|&p| layout.inside(p))
+        .collect();
+    positions.sort_by_key(|p| (p.y, p.z, p.x));
+    positions.dedup();
+    for pos in positions {
+        let Some(moving) = game.world.moving_block(pos) else {
+            continue;
+        };
+        let saved = BlockEntityData::Moving(moving).save_nbt(pos, game.world.game_time());
+        let origin = [pos.x, pos.y, pos.z].map(f64::from);
+        let mut cells = std::collections::BTreeSet::new();
+        for b in moving.collision(pos) {
+            let range = |i: usize| {
+                ((b.min[i] - origin[i]) * 16.) as i32..((b.max[i] - origin[i]) * 16.) as i32
+            };
+            for x in range(0) {
+                for y in range(1) {
+                    for z in range(2) {
+                        cells.insert(((x + 16) * 48 + y + 16) * 48 + z + 16);
+                    }
+                }
+            }
+        }
+        let hash = cells
+            .into_iter()
+            .fold(1_i32, |h, c| h.wrapping_mul(31).wrapping_add(c));
+        writeln!(
+            out,
+            "{prefix}b {} {:?} {hash}",
+            layout.at(pos),
+            saved.float("progress").unwrap()
+        )
+        .unwrap();
+    }
+    let mut rows = Vec::new();
+    let mut sample = |kind: &str, [x, y, z]: [f64; 3], [a, b, c]: [f64; 3]| {
+        rows.push(format!(
+            "{prefix}v {kind} {x} {} {z} {a} {b} {c}",
+            y - f64::from(layout.y)
+        ));
+    };
+    for slot in game.entities.all_slots() {
+        if slot.is_mob() {
+            let mob = game.entities.mob(slot);
+            sample(
+                mob.type_id.name().trim_start_matches("minecraft:"),
+                mob.pos,
+                mob.vel,
+            );
+        } else {
+            let item = game.entities.item(slot);
+            sample("item", item.pos, item.vel);
+        }
+    }
+    if layout
+        .actions
+        .iter()
+        .any(|a| matches!(a.kind, Kind::Stand(_)))
+    {
+        let player = &game.players[0];
+        sample("player", player.position, player.motion.velocity());
+    }
+    rows.sort();
+    for row in rows {
+        writeln!(out, "{row}").unwrap();
+    }
+}
+
 fn run(layouts: &[Layout<'_>]) -> String {
     let dir =
         TestWorld(std::env::temp_dir().join(format!("glowberry-redstone-{}", Uuid::new_v4())));
@@ -662,10 +759,41 @@ fn run(layouts: &[Layout<'_>]) -> String {
                     drain_trace(&mut out, &prefix, layout, &mut game);
                 }
             }
+            let packets = (tick != 0
+                && layout
+                    .actions
+                    .iter()
+                    .any(|a| matches!(a.kind, Kind::Stand(_))))
+            .then(|| {
+                let (tx, rx) = crate::net::play_channel();
+                game.players[0].out = tx;
+                rx
+            });
+            if tick == 0 && layout.name.starts_with("stroke_") {
+                for i in 0..game.entities.len() {
+                    let slot = game.entities.at(i);
+                    if slot.pool() == crate::entity::ITEMS {
+                        let item = game.entities.item_mut(slot);
+                        item.ticks = (-item.id & 3) as u32;
+                    }
+                }
+            }
             if tick != 0 {
                 step(&mut game);
             }
             drain_trace(&mut out, &prefix, layout, &mut game);
+            if let Some(mut rx) = packets {
+                use glowberry_protocol::{
+                    Clientbound, Reader,
+                    packets::play::{PlayerPosition, SetEntityMotion},
+                };
+                while let Ok(bytes) = rx.try_recv() {
+                    let id = Reader::new(&bytes).varint().unwrap();
+                    if matches!(id, PlayerPosition::ID | SetEntityMotion::ID) {
+                        writeln!(out, "{prefix}piston_packet {id}").unwrap();
+                    }
+                }
+            }
             game.world.trace = None;
             let snapshot = layout.snapshot(&mut previous, |pos| game.world.block(pos).id().into());
             writeln!(out, "{prefix}={snapshot}").unwrap();
@@ -709,6 +837,10 @@ fn run(layouts: &[Layout<'_>]) -> String {
             {
                 writeln!(out, "{prefix}{line}").unwrap();
             }
+            if layout.name.starts_with("stroke_") {
+                stroke_trace(&mut out, &prefix, &game, layout);
+                continue;
+            }
             for line in game.entities_for_trace(layout.y) {
                 writeln!(out, "{prefix}{line}").unwrap();
             }
@@ -724,6 +856,9 @@ fn run(layouts: &[Layout<'_>]) -> String {
 /// their place to the nearest thousandth of a block.
 fn entity_summary(case: &str, line: &str) -> String {
     let fields: Vec<&str> = line.split(' ').collect();
+    if case == "shulker_colours" {
+        return fields[4..].join(" ");
+    }
     if fields[0] == "item" && matches!(case, "honey" | "dispense_shear" | "dispense_leash") {
         // Keep exact counts for combs, mushrooms and leads. Only the scatter varies.
         return fields[4..].join(" ");
@@ -820,6 +955,17 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
             let fields: Vec<&str> = rest.split(' ').collect();
             rest = fields[..5].join(" ");
         }
+        if kind == "v" {
+            rest = rest
+                .split_whitespace()
+                .map(|field| match field.parse::<f64>() {
+                    Ok(n) if n.abs() < 1e-6 => "0".to_owned(),
+                    Ok(n) => format!("{n:.5}"),
+                    Err(_) => field.to_owned(),
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+        }
         if kind == "n" && case != "rocket_dispensers" {
             rest = entity_summary(case, &rest);
         }
@@ -834,6 +980,7 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
             || ((case.starts_with("dispense_")
                 || case == "dispensers"
                 || case.starts_with("shulker_")
+                || case.starts_with("stroke_")
                 || case.starts_with("cart_")
                 || case.starts_with("brew_")
                 || case.starts_with("interact_")
@@ -879,7 +1026,10 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
                 items.push("wool".into());
             }
         }
-        if name.starts_with("interact_") || name.starts_with("dispense_") {
+        if *name == "shulker_colours"
+            || name.starts_with("interact_")
+            || name.starts_with("dispense_")
+        {
             items.sort_unstable();
         } else if name.starts_with("cart_") {
             // Container drops split randomly. Compare the total of each item
@@ -923,7 +1073,7 @@ fn differences(expected: &str, actual: &str) -> Vec<String> {
             .find(|(want, got)| want != got)
             .map(|(want, got)| {
                 let kind = [
-                    "s", "e", "l", "p", "x", "=", "m", "n", "u", "c", "d", "ordered",
+                    "s", "e", "l", "p", "x", "=", "m", "b", "v", "n", "u", "c", "d", "ordered",
                 ]
                 .into_iter()
                 .find(|kind| want.1.get(kind) != got.1.get(kind))

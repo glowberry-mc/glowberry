@@ -221,6 +221,11 @@ public final class RedstoneProbe {
                     for (Action action : layout.actions()) {
                         if (action.due(tick)) apply(server, world, viewers, layout, action);
                     }
+                    if (tick == 0 && layout.name().startsWith("stroke_")) {
+                        // Resting items move once every four ticks, phased by network id.
+                        for (Entity entity : world.getAllEntities())
+                            if (entity instanceof ItemEntity) entity.tickCount = -entity.getId() & 3;
+                    }
                     if (tick != 0) {
                         world.tick(() -> true);
                         long took = System.nanoTime() - start;
@@ -319,7 +324,12 @@ public final class RedstoneProbe {
             ClientInformation.createDefault());
         player.connection = new ServerGamePacketListenerImpl(server, new Connection(PacketFlow.SERVERBOUND),
             player, CommonListenerCookie.createInitial(player.getGameProfile(), false)) {
-            @Override public void send(net.minecraft.network.protocol.Packet<?> packet) {}
+            @Override public void send(net.minecraft.network.protocol.Packet<?> packet) {
+                if (Recorder.out != null && Recorder.layout.name().startsWith("stroke_")
+                    && (packet instanceof net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket
+                        || packet instanceof net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket))
+                    Recorder.line("piston_packet " + packet);
+            }
             @Override public boolean hasClientLoaded() { return true; }
         };
         player.setGameMode(GameType.SURVIVAL);
@@ -410,6 +420,15 @@ public final class RedstoneProbe {
                       Layout layout, Action action) {
         Player player = viewers[0];
         switch (action.kind()) {
+            case "stand" -> {
+                world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+                var guest = visitor(world);
+                var at = action.min();
+                double y = at.getY() - (world.getBlockState(at.below()).is(net.minecraft.world.level.block.Blocks.HONEY_BLOCK) ? 0.0625 : 0);
+                guest.setPos(at.getX() + 0.5, y, at.getZ() + 0.5);
+                guest.setOnGround(true);
+                world.addNewPlayer(guest);
+            }
             case "set" -> {
                 for (BlockPos pos : BlockPos.betweenClosed(action.min(), action.max())) {
                     world.setBlock(pos, action.state(), Block.UPDATE_ALL);
@@ -491,6 +510,17 @@ public final class RedstoneProbe {
         }
     }
 
+    // The same solid can be partitioned into different boxes.
+    static int shapeHash(List<net.minecraft.world.phys.AABB> boxes) {
+        var cells = new java.util.BitSet();
+        for (var box : boxes)
+            for (int x = (int)(16 * box.minX); x < 16 * box.maxX; x++)
+                for (int y = (int)(16 * box.minY); y < 16 * box.maxY; y++)
+                    for (int z = (int)(16 * box.minZ); z < 16 * box.maxZ; z++)
+                        cells.set(((x + 16) * 48 + y + 16) * 48 + z + 16);
+        return cells.stream().reduce(1, (hash, cell) -> hash * 31 + cell);
+    }
+
     static void moving(ServerLevel world, Layout layout) {
         var found = new ArrayList<PistonMovingBlockEntity>();
         int[] bounds = layout.bounds();
@@ -507,6 +537,13 @@ public final class RedstoneProbe {
             .thenComparing(piston -> piston.getBlockPos().getZ())
             .thenComparing(piston -> piston.getBlockPos().getX()));
         for (var piston : found) {
+            if (layout.name().startsWith("stroke_")) {
+                var pos = piston.getBlockPos();
+                var shape = world.getBlockState(pos).getCollisionShape(world, pos);
+                var saved = piston.saveWithoutMetadata(world.registryAccess());
+                Recorder.line("b " + Recorder.at(pos) + " " + saved.getFloatOr("progress", -1f)
+                    + " " + shapeHash(shape.toAabbs()));
+            }
             Recorder.line("m " + Recorder.at(piston.getBlockPos()) + " " + Block.getId(piston.getMovedState())
                 + " " + piston.getDirection().getName() + " " + piston.isExtending() + " "
                 + piston.isSourcePiston() + " " + piston.getProgress(1.0F));
@@ -529,6 +566,13 @@ public final class RedstoneProbe {
     static void entities(ServerLevel world, Layout layout) {
         var lines = new ArrayList<String>();
         for (Entity entity : world.getAllEntities()) {
+            if (layout.name().startsWith("stroke_")) {
+                var v = entity.getDeltaMovement();
+                lines.add("v " + BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).getPath()
+                    + " " + entity.getX() + " " + (entity.getY() - layout.y()) + " " + entity.getZ()
+                    + " " + v.x + " " + v.y + " " + v.z);
+                continue;
+            }
             if (entity instanceof Player) continue;
             String extra = switch (entity) {
                 case PrimedTnt tnt -> " fuse=" + tnt.getFuse();
@@ -537,6 +581,18 @@ public final class RedstoneProbe {
                 case FallingBlockEntity falling -> " state=" + Block.getId(falling.getBlockState());
                 default -> "";
             };
+            if (layout.name().equals("shulker_colours") && entity instanceof ItemEntity drop) {
+                var stack = drop.getItem();
+                var ops = world.registryAccess().createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE);
+                var tag = (net.minecraft.nbt.CompoundTag) ItemStack.CODEC.encodeStart(ops, stack).getOrThrow();
+                var components = tag.getCompoundOrEmpty("components");
+                if (stack.has(DataComponents.CUSTOM_NAME)) extra += " name=" + stack.get(DataComponents.CUSTOM_NAME).getString();
+                if (stack.has(DataComponents.LOCK)) extra += " lock=" + components.getCompoundOrEmpty("minecraft:lock").getStringOr("items", "?");
+                if (stack.has(DataComponents.CONTAINER_LOOT)) {
+                    var loot = components.getCompoundOrEmpty("minecraft:container_loot");
+                    extra += " loot=" + loot.getStringOr("loot_table", "?") + "/" + loot.getLongOr("seed", 0);
+                }
+            }
             if (layout.name().startsWith("cart_")) {
                 var saved = net.minecraft.world.level.storage.TagValueOutput.createWithContext(
                     net.minecraft.util.ProblemReporter.DISCARDING, world.registryAccess());
@@ -590,7 +646,7 @@ public final class RedstoneProbe {
             var when = fields[0].split("%");
             int tick = Integer.parseInt(when[0]);
             int period = when.length == 2 ? Integer.parseInt(when[1]) : 0;
-            if (fields[1].equals("use") || fields[1].equals("reload")) {
+            if (fields[1].equals("stand") || fields[1].equals("use") || fields[1].equals("reload")) {
                 var pos = position(fields, 2, layout.y());
                 layout.actions().add(new Action(tick, period, fields[1], pos, pos, null, null));
             } else if (List.of("book", "button", "open", "close", "touch").contains(fields[1])) {
