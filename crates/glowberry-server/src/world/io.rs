@@ -928,9 +928,9 @@ impl Worker {
         };
         match timing::WRITE.measure(|| storage.try_write_new(&chunks)) {
             Ok(written) => written,
+            // Each chunk is retried alone, which reports its own failure.
             Err(error) => {
-                self.failed = true;
-                error!("saving region batch: {error}. Retrying individually");
+                tracing::warn!("saving region batch: {error}. Retrying individually");
                 false
             }
         }
