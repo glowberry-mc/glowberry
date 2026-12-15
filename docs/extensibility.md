@@ -68,7 +68,7 @@ Chat gives ABI v1 a testable cancellation path without freezing block, inventory
 | `on_damage(victim, amount, type)` | Before health changes | Skip the damage |
 | `on_tick(tick)` | Start of the tick before `world.tick()` | No cancellation |
 
-Block events are for direct player actions. The existing neighbour and fluid update order stays inside each action. Future queued block writes would use `BlockWorld::set_block` to get the normal updates. Possible additions include world reads, block writes, item grants, sounds, permission checks, logging and per-plugin storage.
+Block events are for direct player actions. The existing neighbour and fluid update order stays inside each action. Future queued block writes would use [`BlockWorld::set_block`](../crates/glowberry-block-updates/src/block/level.rs) to get the normal updates. Possible additions include world reads, block writes, item grants, sounds, permission checks, logging and per-plugin storage.
 
 ### Runtime
 

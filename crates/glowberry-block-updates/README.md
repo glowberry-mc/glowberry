@@ -72,12 +72,31 @@ Primed TNT and falling blocks leave the grid without an entity, so TNT never
 explodes. Containers stay empty, hoppers move nothing and broken blocks drop
 no loot. The simulation skips player-driven random ticks, sounds and menus.
 
+## How the server uses the engine
+
+[`BlockWorld`](src/block/level.rs) runs the update queue against either the
+server's world or the simulator's [sparse grid](src/sim/grid.rs). Both use
+the same [redstone families](src/block/vanilla/redstone/mod.rs). A host
+registers a `Behaviour` for each block through its `Registry`, including
+blocks added by mods.
+
+The [host traits](src/block/host.rs) supply block access, sky light and time,
+comparator inputs, moving blocks and an `EntityView` for pressure plates
+and tripwires. [`TickStorage`](src/scheduled.rs) keeps the queues in the
+host's chunks. This lets the server record a chunk before its first change
+during a save. The host decides when to run each phase and handles effects
+such as item drops and dispensing.
+
+The grid models circuits and their supports. Blocks with server-specific
+behaviour, such as crop growth and inventory transfers, can still be written
+as states. They do not run those server systems.
+
 ## Building and checking
 
 Run `cargo xtask datagen` once to build the same block state and registry
 tables the server uses. Depend on `glowberry-block-updates` for the Rust API.
-It enables the server's `block-updates` feature with default features off.
-The host supplies its own Wasm bindings.
+The server depends on this crate. Its optional `block-updates` feature
+re-exports the API for existing callers. A Wasm host supplies its own bindings.
 
 ```sh
 cargo test -p glowberry-block-updates
