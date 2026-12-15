@@ -2096,7 +2096,7 @@ case craft_special 96 5 -1 2 7824 0 7839 15
 0 items 7828 0 4 1 gunpowder 1
 2 7828 0 3 redstone_block
 
-case craft_refused 96 5 -1 2 7840 0 7855 15
+case craft_invalid 96 5 -1 2 7840 0 7855 15
 0 7844 0 4 crafter[orientation=east_up]
 0 items 7844 0 4 0 white_banner 1
 0 items 7844 0 4 1 white_banner 1
@@ -2122,3 +2122,61 @@ case craft_chain 96 12 -1 2 7872 0 7887 15
 6 7876 0 3 air
 7 7876 0 3 redstone_block
 8 reload 7876 0 4
+
+case craft_missing_map 96 12 -1 2 8000 0 8015 15
+0 8004 0 4 crafter[orientation=east_up]
+0 8005 0 4 chest
+0 items 8004 0 4 4 filled_map[map_id=0] 1
+0 items 8004 0 4 0 paper 1
+0 items 8004 0 4 1 paper 1
+0 items 8004 0 4 2 paper 1
+0 items 8004 0 4 3 paper 1
+0 items 8004 0 4 5 paper 1
+0 items 8004 0 4 6 paper 1
+0 items 8004 0 4 7 paper 1
+0 items 8004 0 4 8 paper 1
+2 8004 0 3 redstone_block
+
+case craft_cart 96 14 -1 2 8064 0 8079 15
+0 8068 0 4 crafter[orientation=east_up]
+0 8069 -1 4 stone
+0 8069 0 4 rail
+0 summon chest_minecart 8069.5 0 4.5
+0 items 8068 0 4 0 oak_log 1
+2 8068 0 3 redstone_block
+
+case craft_order 96 20 -1 2 8128 0 8143 15
+0 8136 0 4 crafter[orientation=east_up]
+0 8137 0 4 chest
+0 8132 0 4 crafter[orientation=east_up]
+0 8133 0 4 chest
+0 items 8136 0 4 0 oak_log 1
+0 items 8132 0 4 0 oak_log 1
+2 8132 0 3 redstone_block
+2 8136 0 3 redstone_block
+
+case craft_quasi_power 96 20 -1 2 8144 0 8159 15
+0 8148 0 4 crafter[orientation=east_up]
+0 8148 1 4 piston[facing=up]
+0 8149 2 4 redstone_block
+0 items 8148 0 4 0 oak_log 1
+2 8148 0 3 redstone_block
+
+case craft_hopper_cart 96 14 -1 2 8080 0 8095 15
+0 8084 0 4 crafter[orientation=east_up]
+0 8085 -1 4 stone
+0 8085 0 4 rail
+0 summon hopper_minecart 8085.5 0 4.5
+0 items 8084 0 4 0 oak_log 1
+2 8084 0 3 redstone_block
+
+case craft_slot_write 96 14 -1 2 8192 0 8207 15
+0 8196 0 4 crafter[orientation=east_up]
+0 8195 -1 4 stone
+0 8195 0 4 comparator[facing=east]
+0 8194 -1 4 stone
+0 place 8194 0 4 redstone_wire
+0 data 8196 0 4 {id:"minecraft:crafter",disabled_slots:[I;0,1]}
+0 items 8196 0 4 0 oak_log 1
+4 reload 8196 0 4
+6 items 8196 0 4 0 air 1

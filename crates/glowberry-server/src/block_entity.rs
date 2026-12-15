@@ -220,6 +220,15 @@ impl DerefMut for StorageItems {
 }
 
 impl StorageBlockEntity {
+    pub(crate) fn set_slot(&mut self, slot: usize, stack: ItemStack) {
+        if !stack.is_empty()
+            && let StorageItems::Crafter { disabled, .. } = &mut *self.items
+        {
+            *disabled &= !(1 << slot);
+        }
+        self.items[slot] = stack;
+    }
+
     pub fn new(kind: StorageKind) -> Self {
         Self {
             kind,
@@ -562,12 +571,11 @@ impl BlockEntityData {
                 | Self::Conduit(..)
                 | Self::Campfire(_)
                 | Self::Storage(StorageBlockEntity {
-                    kind: StorageKind::Hopper | StorageKind::BrewingStand,
+                    kind: StorageKind::Hopper | StorageKind::BrewingStand | StorageKind::Crafter,
                     ..
                 })
         ) || matches!(self, Self::Display(d) if matches!(&d.contents, display::Contents::Disc { item, .. } if !item.is_empty()))
             || matches!(self, Self::Hive(hive) if !hive.occupants().is_empty())
-            || matches!(self, Self::Storage(s) if matches!(&*s.items, StorageItems::Crafter { remaining: 1.., .. }))
     }
 
     pub fn from_nbt(nbt: Box<Compound>) -> Self {

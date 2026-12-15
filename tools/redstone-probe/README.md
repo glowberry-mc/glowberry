@@ -446,10 +446,14 @@ inventories after each tick. A comparator and wire show the signal. The
 pulse plots cover held and short pulses, a reload during the animation
 and a reload while another pulse is pending. Other plots check hopper and
 dropper balancing, chained crafters, mirrored axes, rockets, invalid grids,
-cake buckets and honey bottles. A solid block and full and nearly full
+cake buckets, honey bottles and a missing map. The cart plots compare each
+slot of the chest and hopper minecarts. Two crafters powered in reverse
+placement order and a quasi-powered piston check the last animation tick.
+An item command re-enables a disabled slot before a reload.
+A solid block and full and nearly full
 hoppers exercise ejection. The probe records each item as it enters the
-world, before collision or merging. For those draws the replay supplies
-the same seed to the dispenser motion calculation. Ejections, block writes,
+world, before collision or merging. Both sides seed the world random
+stream at the start of the animation and record the actual spawn velocity. Ejections, block writes,
 events and sounds share one ordered comparison.
 
 See the [storage probe](../storage-probe/README.md#crafter) for the menu packets.

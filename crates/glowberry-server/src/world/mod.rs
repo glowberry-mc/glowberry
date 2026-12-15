@@ -182,12 +182,7 @@ pub(crate) enum Traced {
     // The vanilla probe observes requests, even those that never run.
     Event(scheduled::BlockEvent),
     Queued(usize),
-    Eject(
-        BlockPos,
-        glowberry_data::property::Direction,
-        glowberry_data::ItemId,
-        i32,
-    ),
+    Eject([f64; 3], [f64; 3], glowberry_data::ItemId, i32),
     Sound(glowberry_protocol::packets::block::Sound),
     Level(glowberry_protocol::packets::block::LevelEvent),
     Explosion([f64; 3], f32),
@@ -282,6 +277,19 @@ enum TickerStatus {
 }
 
 impl InventoryTicker {
+    fn for_entity(pos: BlockPos, data: &BlockEntityData) -> Self {
+        let mut ticker = Self::new(pos);
+        if let BlockEntityData::Storage(storage) = data
+            && matches!(
+                &*storage.items,
+                crate::block_entity::StorageItems::Crafter { remaining: 0, .. }
+            )
+        {
+            ticker.status = TickerStatus::Sleeping;
+        }
+        ticker
+    }
+
     fn new(pos: BlockPos) -> Self {
         Self {
             x: pos.x,
@@ -471,6 +479,10 @@ pub struct World {
 }
 
 impl World {
+    pub(crate) fn cached_map_extension(&self, id: i32) -> Option<bool> {
+        self.state().maps.cached_extension(id)
+    }
+
     pub(crate) fn maps(&mut self) -> &mut Maps {
         &mut self.state_mut().maps
     }
@@ -1146,8 +1158,10 @@ impl World {
                         let mut running_clock = false;
                         for entry in &mut chunk.block_entities {
                             if entry.data.ticks_in_order() {
-                                self.inventory_tickers
-                                    .push(InventoryTicker::new(entry.pos.world_pos(pos)));
+                                self.inventory_tickers.push(InventoryTicker::for_entity(
+                                    entry.pos.world_pos(pos),
+                                    &entry.data,
+                                ));
                             }
                             if let Some(storage) = entry.as_storage_mut()
                                 && storage.kind == StorageKind::Hopper
@@ -1923,7 +1937,10 @@ impl World {
         }
         if let Some(chunk) = self.chunks.get_mut(&ChunkPos::of_block(pos)) {
             if data.ticks_in_order() {
-                Self::wake_inventory(&mut self.inventory_tickers, pos);
+                Self::register_inventory(
+                    &mut self.inventory_tickers,
+                    InventoryTicker::for_entity(pos, &data),
+                );
             }
             if let BlockEntityData::Storage(storage) = &mut data
                 && storage.kind == StorageKind::Hopper
@@ -2021,17 +2038,18 @@ impl World {
     }
 
     pub(crate) fn wake_inventory_at(&mut self, pos: BlockPos) {
-        Self::wake_inventory(&mut self.inventory_tickers, pos);
+        Self::register_inventory(&mut self.inventory_tickers, InventoryTicker::new(pos));
     }
 
-    fn wake_inventory(tickers: &mut Vec<InventoryTicker>, pos: BlockPos) {
+    fn register_inventory(tickers: &mut Vec<InventoryTicker>, entry: InventoryTicker) {
+        let pos = entry.pos();
         if let Some(ticker) = tickers
             .iter_mut()
             .find(|t| t.status != TickerStatus::Removed && t.pos() == pos)
         {
-            ticker.status = TickerStatus::Active;
+            ticker.status = entry.status;
         } else {
-            tickers.push(InventoryTicker::new(pos));
+            tickers.push(entry);
         }
     }
 

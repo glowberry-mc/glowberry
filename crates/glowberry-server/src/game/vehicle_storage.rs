@@ -33,7 +33,7 @@ impl BlockEntityStore for Cargo {
 }
 
 impl Cargo {
-    fn insert(&mut self, stack: &ItemStack) -> i32 {
+    pub(super) fn insert(&mut self, stack: &ItemStack) -> i32 {
         let mut left = stack.count();
         for slot in self.slots_mut() {
             if !slot.is_empty() && !same_kind(slot, stack) {

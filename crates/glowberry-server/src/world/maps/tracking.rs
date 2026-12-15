@@ -236,7 +236,7 @@ impl Maps {
         id: i32,
         markers: &Compound,
     ) -> Option<(i8, Vec<MapDecoration>)> {
-        let map = self.header(id)??;
+        let map = self.cached_header(id)??;
         Some((map.scale, map.targets(markers).collect()))
     }
 

@@ -667,7 +667,7 @@ public final class RedstoneProbe {
                     extra += " loot=" + loot.getStringOr("loot_table", "?") + "/" + loot.getLongOr("seed", 0);
                 }
             }
-            if (layout.name().startsWith("cart_")) {
+            if (layout.name().startsWith("cart_") || layout.name().startsWith("craft_")) {
                 var saved = net.minecraft.world.level.storage.TagValueOutput.createWithContext(
                     net.minecraft.util.ProblemReporter.DISCARDING, world.registryAccess());
                 entity.saveWithoutId(saved);

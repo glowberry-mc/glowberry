@@ -263,7 +263,10 @@ impl Policy for World {
             .get_int("minecraft:fire_spread_radius_around_player", 128)
     }
     fn pause(item: &Dispense) -> bool {
-        matches!(item, Dispense::Target(..) | Dispense::Finish(..))
+        matches!(
+            item,
+            Dispense::Target(..) | Dispense::Finish(..) | Dispense::Craft { .. }
+        )
     }
     fn dispense(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
         if state.block() == block::CRAFTER.block() {
