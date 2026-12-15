@@ -25,7 +25,7 @@ case "$mode" in
     storm|mounts|village-mobs) structures=false ;;
     walk-flat) args=() ;;
     walk-seed-42) level=normal; args=() ;;
-    nether) level=normal; structures=false ;;
+    nether|portal-entities) level=normal; structures=false ;;
     piglin|ghast|strider|spawning) level=normal ;;
     special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|brew|smelt|bucket|aquatic|hopper|loot|bundles|storage|copper|cauldron|plants|bees|farm|transform|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|skeleton|slime|spider|enderman|piston-entities|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
     *) echo "Unknown bot mode: $mode" >&2; exit 2 ;;

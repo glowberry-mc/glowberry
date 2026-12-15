@@ -181,6 +181,7 @@ pub struct Entities {
     frames: Pool<frame::Frame>,
     mobs: Vec<Pool<Mob>>,
     pub links: riding::Links,
+    pub portal_exits: Vec<(ChunkPos, u64)>,
     order: Vec<Slot>,
     sections: HashMap<SectionKey, Vec<Slot>>,
     by_id: HashMap<i32, Slot, BuildHasherDefault<ChunkHasher>>,
@@ -535,7 +536,8 @@ impl Entities {
         let pool = usize::from(ty.pool);
         let (id, pos) = (entity.id, entity.pos);
         let target = riding::LeadTarget::take(&mut entity);
-        entity.flags.set_leashed(target.is_some());
+        // A saved endpoint is only attached once its holder resolves.
+        entity.flags.set_leashed(false);
         if let Some(target) = target {
             self.links.set_lead(riding::Lead {
                 mob: id,
@@ -555,7 +557,7 @@ impl Entities {
         slot
     }
 
-    fn snapshot_single(&mut self, slot: Slot) -> Option<StoredEntity> {
+    pub(crate) fn snapshot_single(&mut self, slot: Slot) -> Option<StoredEntity> {
         match slot.pool() {
             ITEMS => {
                 let item = self.item(slot);

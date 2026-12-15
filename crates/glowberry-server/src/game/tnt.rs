@@ -55,7 +55,7 @@ impl Game {
         let mut entity = PrimedTnt::new(crate::host::uuid().as_u128(), position, fuse);
         // A small hop in a random direction.
         entity.velocity = [-angle.sin() * 0.02, f64::from(0.2_f32), -angle.cos() * 0.02];
-        entity.cause_id = cause_id;
+        entity.cause_id = cause_id.and_then(std::num::NonZeroI32::new);
         entity.id = self.next_entity_id;
         self.next_entity_id += 1;
         self.entities.add_tnt(entity);
@@ -87,7 +87,7 @@ impl Game {
             interaction: Interaction::Tnt,
             source: Some(Source {
                 entity_id: entity.id,
-                cause_id: entity.cause_id,
+                cause_id: entity.cause_id.map(std::num::NonZeroI32::get),
                 silent: false,
             }),
         };
@@ -100,7 +100,7 @@ impl Game {
         if has_viewers && !entity.removed && entity.fuse % 10 == 0 {
             self.broadcast_entity(
                 entity.id,
-                position_sync(entity.id, entity.pos, [0.0; 2], entity.on_ground),
+                position_sync(entity.id, entity.pos, entity.rotation, entity.on_ground),
             );
             self.broadcast_entity(
                 entity.id,
@@ -125,8 +125,8 @@ pub(super) fn pairing(entity: &PrimedTnt) -> [Bytes; 2] {
         uuid: Uuid::from_u128(entity.uuid),
         kind: i32::from(EntityTypeId::from_name(tnt::NAME).unwrap().0),
         position: entity.pos,
-        yaw: 0.0,
-        pitch: 0.0,
+        yaw: entity.rotation[0],
+        pitch: entity.rotation[1],
         head_yaw: 0.0,
         velocity: entity.velocity,
         data: 0,

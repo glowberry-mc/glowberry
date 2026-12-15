@@ -156,7 +156,7 @@ impl Game {
         Ok(self.install_entity(entry, id))
     }
 
-    fn uuid_available(&self, uuid: u128) -> bool {
+    pub(super) fn uuid_available(&self, uuid: u128) -> bool {
         !self.players.iter().any(|p| p.uuid.as_u128() == uuid)
             && !self
                 .entities
@@ -241,17 +241,31 @@ impl Game {
                 self.tick_tree(slot, shade);
             }
         }
+        self.tick_knots();
     }
 
     fn tick_tree(&mut self, slot: Slot, shade: u8) {
+        if !self.crossings.is_empty()
+            && self
+                .crossings
+                .iter()
+                .any(|trip| trip.id == self.entities.identity(slot).0)
+        {
+            return;
+        }
+        let before = match slot.pool() {
+            TNT
+            | crate::entity::BOATS
+            | crate::entity::CARTS
+            | FIREBALLS
+            | LARGE_FIREBALLS
+            | ICE_BALLS..=WIND_CHARGES => Some(self.entities.identity(slot).2),
+            _ => None,
+        };
         match slot.pool() {
             ITEMS => self.tick_item(slot),
             ORBS => self.tick_orb(slot),
-            ARROWS => {
-                let before = self.entities.arrow(slot).pos;
-                self.tick_arrow(slot);
-                self.tick_arrow_cauldron(slot, before);
-            }
+            ARROWS => self.tick_arrow(slot),
             FALLING_BLOCKS => self.tick_falling_block(slot),
             crate::entity::CARTS => self.tick_cart(slot),
             crate::entity::BOATS => self.tick_boat(slot),
@@ -264,6 +278,9 @@ impl Game {
             EYES => self.tick_eye(slot),
             crate::entity::FANGS => self.tick_fangs(slot),
             _ => self.tick_mob(slot, shade),
+        }
+        if let Some(before) = before {
+            self.tick_moving_portal(slot, before);
         }
         let Some(vehicle) = Vehicle::of(slot) else {
             return;
@@ -302,7 +319,7 @@ impl Game {
         if self.check_despawn(slot, shade) {
             return;
         }
-        if self.entities.mob(slot).flags.leashed() {
+        if !self.entities.links.leads.is_empty() {
             self.tick_lead(slot);
         }
         if self.entities.mob(slot).type_id.name() == storm::HORSE && self.tick_trap(slot) {

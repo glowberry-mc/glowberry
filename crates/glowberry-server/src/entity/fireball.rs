@@ -28,6 +28,7 @@ const SIZE: f64 = 0.3125_f32 as f64;
 
 #[derive(Clone)]
 pub struct Fireball {
+    pub portal_cooldown: u16,
     pub uuid: u128,
     pub owner: u128,
     pub id: i32,
@@ -54,6 +55,7 @@ impl Fireball {
         let mut fireball = Self {
             uuid,
             owner: 0,
+            portal_cooldown: 0,
             id: 0,
             owner_id: 0,
             pos,

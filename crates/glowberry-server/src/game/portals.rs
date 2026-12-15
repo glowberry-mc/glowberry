@@ -1,4 +1,4 @@
-//! Players going through portals or waiting to respawn.
+//! Shared portal exits, player travel and respawns.
 //!
 //! A player who has stood in a portal long enough becomes a [`Travel`].
 //! Vanilla loads the far side there and then, holding up its tick;
@@ -15,6 +15,8 @@ use glowberry_protocol::packets::{
 };
 
 mod end;
+mod entities;
+pub(super) use entities::{Crossing, pane};
 
 use super::{ConnId, Game, WORLD_BORDER};
 use crate::{
@@ -86,6 +88,12 @@ pub(super) fn load_exit(
     loaded
 }
 
+fn scaled_exit([x, y, z]: [f64; 3], from: Dimension, to: Dimension) -> BlockPos {
+    let scale = from.coordinate_scale() / to.coordinate_scale();
+    let scaled = |v: f64| (v * scale).clamp(-WORLD_BORDER, WORLD_BORDER - 1.).floor() as i32;
+    BlockPos::new(scaled(x), y.floor() as i32, scaled(z))
+}
+
 impl Game {
     fn rule(&self, id: &str) -> RuleValue {
         let rule = find_rule(id).expect("vanilla gamerule");
@@ -101,6 +109,9 @@ impl Game {
             return;
         }
         player.portal_cooldown = player.portal_cooldown.saturating_sub(1);
+        if player.controls.vehicle != 0 {
+            return;
+        }
         let body = player.hitbox();
         let low = body.min.map(|n| n.floor() as i32);
         let high = body.max.map(|n| n.floor() as i32);
@@ -170,14 +181,11 @@ impl Game {
         let from = self.dimension();
         let player = &mut self.players[index];
         player.portal_cooldown = COOLDOWN;
-        let [x, y, z] = player.position;
-        let scale = self.world.dimension().coordinate_scale() / to.coordinate_scale();
-        let scaled = |n: f64| (n * scale).clamp(-WORLD_BORDER, WORLD_BORDER - 1.0).floor() as i32;
-        let exit = BlockPos::new(scaled(x), y.floor() as i32, scaled(z));
+        let exit = scaled_exit(player.position, from, to);
         let here = ChunkPos::of_block(exit);
         // Anything alive comes out in the middle of the portal's depth,
         // however far through they had walked.
-        let [across, up, _] = gate.standing(player.position, body.max[1] - body.min[1]);
+        let [across, up, _] = gate.standing(player.position, 0.6, body.max[1] - body.min[1]);
         let standing = [across, up, 0.0];
         self.travels.push(Travel {
             conn,
@@ -229,7 +237,37 @@ impl Game {
         let (yaw, pitch) = (player.yaw, player.pitch);
 
         self.enter(travel.to);
-        let radius = if travel.to == Dimension::Nether {
+        let gate = match self.exit_gate(exit, axis, &mut travel.held) {
+            Ok(Some(gate)) => gate,
+            Ok(None) => return true,
+            Err(()) => return false,
+        };
+        let position = gate.position(standing, 0.6, body_height);
+        let turn = if gate.axis == axis { 0.0 } else { 90.0 };
+        let Some(index) = self.locate(travel.conn) else {
+            return true;
+        };
+        self.players[index].portal_cooldown = COOLDOWN;
+        let index = self.change_dimension(index, travel.to, position, [yaw + turn, pitch], false);
+        let player = &mut self.players[index];
+        player.portal_time = 0;
+        player.send(&LevelEvent {
+            event: LevelEvent::PORTAL_TRAVEL,
+            pos: BlockPos::new(0, 0, 0),
+            data: 0,
+            global: false,
+        });
+        true
+    }
+
+    /// An error means the search still needs chunks. None means no site fits.
+    fn exit_gate(
+        &mut self,
+        exit: BlockPos,
+        axis: Axis,
+        held: &mut [ChunkPos; 2],
+    ) -> Result<Option<portal::Gate>, ()> {
+        let radius = if self.dimension() == Dimension::Nether {
             16
         } else {
             128
@@ -241,15 +279,15 @@ impl Game {
             Some(pos) => (pos, portal::MAX_SIDE),
             None => (exit, portal::BUILD_REACH),
         };
-        if !load_exit(&mut self.world, &mut travel.held, centre, reach) {
-            return false;
+        if !load_exit(&mut self.world, held, centre, reach) {
+            return Err(());
         }
 
         let gate = match found {
             Some(pos) => portal::Gate::around(|pos| self.world.block(pos), pos),
             None => {
                 let (bottom, top) = (self.world.min_y(), self.world.max_y());
-                let top = top.min(bottom + travel.to.logical_height() - 1);
+                let top = top.min(bottom + self.dimension().logical_height() - 1);
                 let world = &self.world;
                 let surface = |x: i32, z: i32| {
                     let chunk = world.loaded(ChunkPos {
@@ -267,6 +305,7 @@ impl Game {
                     axis,
                     (bottom, top),
                     surface,
+                    WORLD_BORDER as i32,
                 );
                 site.map(|site| {
                     let mut level =
@@ -278,26 +317,9 @@ impl Game {
                 })
             }
         };
-        let Some(gate) = gate else {
-            // Nowhere to come out: they stay where they are.
-            return found.is_none();
-        };
-
-        let position = gate.position(standing, body_height);
-        let turn = if gate.axis == axis { 0.0 } else { 90.0 };
-        let Some(index) = self.locate(travel.conn) else {
-            return true;
-        };
-        self.players[index].portal_cooldown = COOLDOWN;
-        let index = self.change_dimension(index, travel.to, position, [yaw + turn, pitch], false);
-        let player = &mut self.players[index];
-        player.portal_time = 0;
-        player.send(&LevelEvent {
-            event: LevelEvent::PORTAL_TRAVEL,
-            pos: BlockPos::new(0, 0, 0),
-            data: 0,
-            global: false,
-        });
-        true
+        if found.is_some() && gate.is_none() {
+            return Err(());
+        }
+        Ok(gate)
     }
 }

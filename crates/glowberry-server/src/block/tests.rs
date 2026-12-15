@@ -1270,8 +1270,16 @@ fn a_portal_goes_out_with_its_frame_but_not_with_what_is_in_front() {
 fn build_portal(store: &mut Scratch, origin: BlockPos, layers: (i32, i32)) -> portal::Gate {
     let rules = Rules::vanilla();
     let block_at = |pos| store.block(pos);
-    let site = portal::site(block_at, &rules, origin, Axis::X, layers, |_, _| 64)
-        .expect("room for a portal");
+    let site = portal::site(
+        block_at,
+        &rules,
+        origin,
+        Axis::X,
+        layers,
+        |_, _| 64,
+        i32::MAX,
+    )
+    .expect("room for a portal");
     let mut changes = Changes::default();
     let mut level = BlockWorld::new(store, &rules, &mut changes);
     portal::raise(&mut level, site, Axis::X)
@@ -1338,6 +1346,32 @@ fn a_new_portal_with_nowhere_to_stand_brings_its_own_platform() {
 }
 
 #[test]
+fn exit_at_the_positive_border_keeps_both_columns_inside() {
+    let rules = Rules::vanilla();
+    let site = portal::site(
+        |pos| {
+            if pos.y < -60 {
+                block::STONE
+            } else {
+                block::AIR
+            }
+        },
+        &rules,
+        at(7, 100, 7),
+        Axis::Z,
+        (-64, 319),
+        |_, _| -60,
+        8,
+    )
+    .unwrap();
+    let mut store = Scratch::default();
+    let mut changes = Changes::default();
+    let mut level = BlockWorld::new(&mut store, &rules, &mut changes);
+    let gate = portal::raise(&mut level, site, Axis::Z);
+    assert_eq!(gate.corner, at(7, -60, 6));
+}
+
+#[test]
 fn a_traveller_keeps_their_place_from_one_portal_to_the_next() {
     let from = portal::Gate {
         axis: Axis::X,
@@ -1355,10 +1389,10 @@ fn a_traveller_keeps_their_place_from_one_portal_to_the_next() {
         assert!((0..3).all(|i| (got[i] - want[i]).abs() < 1e-9), "{got:?}");
     };
     // Against the frame, on the floor, a quarter of a block in front.
-    let standing = from.standing([0.3, 64.0, 0.75], 1.8);
+    let standing = from.standing([0.3, 64.0, 0.75], 0.6, 1.8);
     near(standing, [0.0, 0.0, 0.25]);
-    near(to.position(standing, 1.8), [100.75, 30.0, -7.7]);
+    near(to.position(standing, 0.6, 1.8), [100.75, 30.0, -7.7]);
     // In the middle with their head against the top.
-    let standing = from.standing([1.0, 65.2, 0.5], 1.8);
-    near(to.position(standing, 1.8), [100.5, 33.2, -6.0]);
+    let standing = from.standing([1.0, 65.2, 0.5], 0.6, 1.8);
+    near(to.position(standing, 0.6, 1.8), [100.5, 33.2, -6.0]);
 }

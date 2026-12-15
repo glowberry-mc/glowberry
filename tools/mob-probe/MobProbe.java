@@ -147,13 +147,342 @@ import net.minecraft.world.phys.Vec3;
 public final class MobProbe {
     static PrintWriter dump;
 
+    static void portalBlocks(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        var nether = server.getLevel(Level.NETHER);
+        forceArea(world, 0);
+        var source = server.createCommandSourceStack();
+        for (String command : List.of("fill 6 99 8 9 103 8 obsidian", "fill 7 100 8 8 102 8 air",
+                "setblock 7 100 8 fire", "summon pig 7.6 100 8.4 {NoAI:1b}"))
+            server.getCommands().performPrefixedCommand(source, command);
+        dump.println("before " + nether.hasChunk(0, 0));
+        for (int i = 0; i < 2; i++) world.tick(() -> true);
+        dump.println("after " + nether.hasChunk(0, 0));
+        for (int x = -18; x <= 18; x++) for (int z = -18; z <= 18; z++) {
+            if (!nether.hasChunk(x >> 4, z >> 4)) continue;
+            for (int y = 1; y < 128; y++) {
+                var at = new BlockPos(x, y, z);
+                var state = nether.getBlockState(at);
+                if (state.is(Blocks.NETHER_PORTAL) || state.is(Blocks.OBSIDIAN))
+                    dump.printf("exit %d %d %d %s%n", x, y, z, state);
+            }
+        }
+        server.getCommands().performPrefixedCommand(source, "setblock 6 100 8 air");
+        dump.println("broken " + world.getBlockState(new BlockPos(8, 102, 8)));
+    }
+
+    static void portalSpawns(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        var nether = server.getLevel(Level.NETHER);
+        forceArea(world, 0);
+        forceArea(nether, 0);
+        var player = new CombatClient().join(world, "Observer");
+        player.setPos(7.5, 100., 5.);
+        var at = new BlockPos(7, 101, 8);
+        for (var level : List.of(world, nether)) {
+            for (String command : List.of("fill 6 99 8 9 103 8 obsidian",
+                     "fill 7 100 8 8 102 8 nether_portal[axis=x]"))
+                server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withLevel(level), command);
+            for (var scenario : List.of("peaceful", "easy", "normal", "hard", "no-mobs", "no-monsters")) {
+                server.setDifficulty(switch (scenario) {
+                    case "peaceful" -> Difficulty.PEACEFUL;
+                    case "easy" -> Difficulty.EASY;
+                    case "hard" -> Difficulty.HARD;
+                    default -> Difficulty.NORMAL;
+                }, true);
+                level.getGameRules().set(GameRules.SPAWN_MOBS, !scenario.equals("no-mobs"), server);
+                level.getGameRules().set(GameRules.SPAWN_MONSTERS, !scenario.equals("no-monsters"), server);
+                var state = level.getBlockState(at);
+                dump.printf("state %s %s %s%n", state, state.isRandomlyTicking(), level.getDifficulty());
+                var random = new LegacyRandomSource(42) {
+                    int calls;
+                    @Override public int nextInt(int bound) {
+                        if (calls++ == 0) dump.println("bound " + bound);
+                        return super.nextInt(bound);
+                    }
+                };
+                level.tick(() -> true);
+                for (int i = 0; i < 40000; i++) state.randomTick(level, at, random);
+                level.tick(() -> true);
+                int count = 0;
+                for (var e : com.google.common.collect.ImmutableList.copyOf(level.getAllEntities())) {
+                    if (e.getType() != EntityTypes.ZOMBIFIED_PIGLIN || e.getY() < 99) continue;
+                    if (count++ == 0) dump.printf("spawn %s %s %s%n", e.getType(), e.position(), saveMob(level, (Mob) e).getIntOr("PortalCooldown", -1));
+                    e.discard();
+                }
+                dump.printf("%s %s %d%n", level == world ? "overworld" : "nether", scenario, count);
+            }
+        }
+        world.getGameRules().set(GameRules.SPAWN_MONSTERS, true, server);
+        for (String floor : List.of("obsidian", "glass", "oak_slab", "magma_block", "air")) {
+            server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "setblock 7 99 8 " + floor + " strict");
+            var state = world.getBlockState(at);
+            var random = new LegacyRandomSource(42);
+            for (int i = 0; i < 40000; i++) state.randomTick(world, at, random);
+            int count = 0;
+            for (var e : com.google.common.collect.ImmutableList.copyOf(world.getAllEntities())) {
+                if (e.getType() != EntityTypes.ZOMBIFIED_PIGLIN) continue;
+                count++;
+                e.discard();
+            }
+            dump.printf("floor %s %s %d%n", floor, state, count);
+        }
+        server.getPlayerList().remove(player);
+    }
+
+    static void portals(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        forceArea(world, 0);
+        var nether = server.getLevel(Level.NETHER);
+        var end = server.getLevel(Level.END);
+        forceArea(nether, 0);
+        var source = server.createCommandSourceStack();
+        for (String command : List.of(
+                "fill 6 99 7 10 103 9 obsidian", "fill 7 100 7 8 102 9 air",
+                "fill 7 100 8 8 102 8 nether_portal[axis=x]",
+                "execute in the_nether run fill 0 99 0 2 103 3 obsidian",
+                "execute in the_nether run fill 0 100 1 2 102 2 air",
+                "execute in the_nether run fill 1 100 1 1 102 2 nether_portal[axis=z]"))
+            server.getCommands().performPrefixedCommand(source, command);
+        for (String kind : List.of("pig {NoAI:1b}", "item {Item:{id:stone,count:1}}", "experience_orb {}",
+                "oak_boat {}", "minecart {}", "arrow {}", "snowball {}", "ender_pearl {}",
+                "falling_block {BlockState:\"minecraft:sand\",Time:1}", "tnt {}",
+                "cow {NoAI:1b,Passengers:[{id:pig,NoAI:1b}]}")) {
+            String[] parts = kind.split(" ", 2);
+            server.getCommands().performPrefixedCommand(source, "summon " + parts[0] +
+                " 7.6 101 8.4 " + parts[1].replaceFirst("\\{", "{NoGravity:1b,Rotation:[12f,5f],Motion:[0.03d,0.01d,0.02d],"));
+            recordTrip(world, nether, parts[0]);
+        }
+        server.getCommands().performPrefixedCommand(source, "summon pig 7.6 100 8.4 {NoAI:1b,PortalCooldown:3}");
+        recordTrip(world, nether, "cooldown");
+        server.getCommands().performPrefixedCommand(source, "gamerule allow_entering_nether_using_portals false");
+        server.getCommands().performPrefixedCommand(source, "summon pig 7.6 100 8.4 {NoAI:1b}");
+        recordTrip(world, nether, "disabled");
+        server.getCommands().performPrefixedCommand(source, "gamerule allow_entering_nether_using_portals true");
+        var player = new CombatClient().join(world, "Rider");
+        player.setPos(7.5, 100, 6.5);
+        server.getCommands().performPrefixedCommand(source, "summon cow 7.6 100 8.4 {NoAI:1b}");
+        world.getEntitiesOfClass(Mob.class, PLOT, e -> e.getType() == EntityTypes.COW).getFirst().setLeashedTo(player, true);
+        recordTrip(world, nether, "leashed");
+        server.getCommands().performPrefixedCommand(source, "summon pig 7.6 100 8.4 {NoAI:1b}");
+        var pig = world.getEntitiesOfClass(Mob.class, PLOT, e -> e.getType() == EntityTypes.PIG).getFirst();
+        if (!player.startRiding(pig, true, false)) throw new IllegalStateException("seat");
+        recordTrip(world, nether, "ridden");
+        server.getPlayerList().remove(player);
+        forceArea(end, 0);
+        end.getChunk(6, 0);
+        server.getCommands().performPrefixedCommand(source, "setblock 7 100 8 end_portal");
+        server.getCommands().performPrefixedCommand(source, "summon pig 7.6 100 8.4 {NoAI:1b,Rotation:[12f,5f],Motion:[0.03d,0.01d,0.02d]}");
+        recordTrip(world, end, "end");
+        server.getCommands().performPrefixedCommand(source, "execute in the_end run setblock 7 100 8 end_portal");
+        server.getCommands().performPrefixedCommand(source, "execute in the_end run summon pig 7.6 100 8.4 {NoAI:1b,Rotation:[12f,5f],Motion:[0.03d,0.01d,0.02d]}");
+        recordTrip(end, world, "return");
+        server.getCommands().performPrefixedCommand(source, "worldborder set 16");
+        server.getCommands().performPrefixedCommand(source, "execute in the_nether run summon pig 1.5 100 1.5 {NoAI:1b}");
+        recordTrip(nether, world, "border");
+    }
+
+    static void recordTrip(ServerLevel from, ServerLevel to, String name) {
+        for (int tick = 0; tick <= 3; tick++) {
+            if (tick > 0) from.tick(() -> true);
+            for (var level : List.of(from, to)) {
+                for (var e : com.google.common.collect.ImmutableList.copyOf(level.getAllEntities())) {
+                    if (e.getType() == EntityTypes.END_CRYSTAL) continue;
+                    var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess());
+                    e.saveWithoutId(output);
+                    dump.printf("%s %d %s %s %s %s %s %s %s %s%n", name, tick, level == from ? "in" : "out",
+                        e.getType(), e.position(), e.getDeltaMovement(), e.getYRot(), e.getXRot(),
+                        output.buildResult().getIntOr("PortalCooldown", -1), e.isPassenger());
+                }
+            }
+        }
+        for (var level : List.of(from, to))
+            for (var e : com.google.common.collect.ImmutableList.copyOf(level.getAllEntities()))
+                if (!(e instanceof ServerPlayer) && e.getType() != EntityTypes.END_CRYSTAL) e.discard();
+    }
+
+    static void dumpAll(String name, ServerLevel a, ServerLevel b, int tick) {
+        for (var level : List.of(a, b)) {
+            for (var e : com.google.common.collect.ImmutableList.copyOf(level.getAllEntities())) {
+                if (e.getType() == EntityTypes.END_CRYSTAL) continue;
+                var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess());
+                e.saveWithoutId(output);
+                var tag = output.buildResult();
+                dump.printf("%s %d %s %s %s %s %s %s %s leash=%s item=%s%n", name, tick, level == a ? "A" : "B",
+                    e.getType(), e.position(), e.getDeltaMovement(), e.getYRot(),
+                    tag.getIntOr("PortalCooldown", -1), e.isPassenger(), tag.get("leash"),
+                    e instanceof net.minecraft.world.entity.item.ItemEntity item ? item.getItem().toString() : "-");
+            }
+        }
+    }
+
+    static void portalReview(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        forceArea(world, 0);
+        var nether = server.getLevel(Level.NETHER);
+        var end = server.getLevel(Level.END);
+        forceArea(nether, 0);
+        var source = server.createCommandSourceStack();
+        for (String command : List.of(
+                "fill 6 99 7 10 103 9 obsidian", "fill 7 100 7 8 102 9 air",
+                "fill 7 100 8 8 102 8 nether_portal[axis=x]",
+                "execute in the_nether run fill 0 99 0 2 103 3 obsidian",
+                "execute in the_nether run fill 0 100 1 2 102 2 air",
+                "execute in the_nether run fill 1 100 1 1 102 2 nether_portal[axis=z]"))
+            server.getCommands().performPrefixedCommand(source, command);
+        // The arrow starts and ends outside the lava.
+        server.getCommands().performPrefixedCommand(source, "setblock 3 101 2 lava");
+        server.getCommands().performPrefixedCommand(source, "summon arrow 1.5 101.5 2.5 {Motion:[4.0d,0.0d,0.0d],NoGravity:1b}");
+        world.tick(() -> true);
+        for (var e : world.getAllEntities()) {
+            if (e.getType() == EntityTypes.ARROW) dump.printf("lava %s %d%n", e.position(), e.getRemainingFireTicks());
+        }
+        clearPortalPlot(world, nether);
+        server.getCommands().performPrefixedCommand(source, "setblock 3 101 2 air");
+        // Follow both ends of the lead for several ticks.
+        var player = new CombatClient().join(world, "Holder");
+        player.setPos(7.5, 100, 6.5);
+        server.getCommands().performPrefixedCommand(source, "summon cow 7.6 100 8.4 {NoAI:1b}");
+        world.getEntitiesOfClass(Mob.class, PLOT, e -> e.getType() == EntityTypes.COW).getFirst().setLeashedTo(player, true);
+        for (int t = 0; t <= 8; t++) {
+            if (t > 0) { world.tick(() -> true); nether.tick(() -> true); }
+            dumpAll("leash", world, nether, t);
+        }
+        clearPortalPlot(world, nether);
+        // Fence knot leash.
+        server.getCommands().performPrefixedCommand(source, "setblock 7 100 6 oak_fence");
+        server.getCommands().performPrefixedCommand(source, "summon cow 7.6 100 8.4 {NoAI:1b}");
+        var knot = net.minecraft.world.entity.decoration.LeashFenceKnotEntity.getOrCreateKnot(world, new BlockPos(7, 100, 6));
+        world.getEntitiesOfClass(Mob.class, PLOT, e -> e.getType() == EntityTypes.COW).getFirst().setLeashedTo(knot, true);
+        for (int t = 0; t <= 8; t++) {
+            if (t > 0) { world.tick(() -> true); nether.tick(() -> true); }
+            dumpAll("knot", world, nether, t);
+        }
+        clearPortalPlot(world, nether);
+        server.getCommands().performPrefixedCommand(source, "setblock 7 100 6 air");
+        // A cart carrying a pig.
+        server.getCommands().performPrefixedCommand(source, "summon minecart 7.6 100 8.4 {Passengers:[{id:pig,NoAI:1b}]}");
+        for (int t = 0; t <= 3; t++) {
+            if (t > 0) world.tick(() -> true);
+            dumpAll("cartpig", world, nether, t);
+        }
+        clearPortalPlot(world, nether);
+        // Only the rider touches the portal: the cow sits below the opening.
+        for (String command : List.of("fill 6 99 7 10 106 9 air", "fill 6 101 8 9 105 8 obsidian",
+                "fill 7 102 8 8 104 8 nether_portal[axis=x]"))
+            server.getCommands().performPrefixedCommand(source, command);
+        server.getCommands().performPrefixedCommand(source, "summon cow 7.6 100 8.4 {NoAI:1b,NoGravity:1b,Passengers:[{id:pig,NoAI:1b}]}");
+        for (int t = 0; t <= 4; t++) {
+            if (t > 0) world.tick(() -> true);
+            dumpAll("rideronly", world, nether, t);
+        }
+        clearPortalPlot(world, nether);
+        dump.println("player " + player.level().dimension() + " " + player.position());
+        server.getPlayerList().remove(player);
+        // End return to a covered world spawn.
+        forceArea(end, 0);
+        end.getChunk(6, 0);
+        server.getCommands().performPrefixedCommand(source, "fill -1 -60 -1 1 -50 1 stone");
+        server.getCommands().performPrefixedCommand(source, "setblock 0 -45 0 stone");
+        dump.println("spawn " + world.getRespawnData());
+        server.getCommands().performPrefixedCommand(source, "execute in the_end run setblock 7 100 8 end_portal");
+        server.getCommands().performPrefixedCommand(source, "execute in the_end run summon pig 7.6 100 8.4 {NoAI:1b}");
+        server.getCommands().performPrefixedCommand(source, "execute in the_end run summon item 7.6 100 8.4 {Item:{id:stone,count:1}}");
+        for (int t = 0; t <= 3; t++) {
+            if (t > 0) end.tick(() -> true);
+            dumpAll("covered", end, world, t);
+        }
+        clearPortalPlot(end, world);
+    }
+
+    static void clearPortalPlot(ServerLevel a, ServerLevel b) {
+        for (var level : List.of(a, b))
+            for (var e : com.google.common.collect.ImmutableList.copyOf(level.getAllEntities()))
+                if (!(e instanceof ServerPlayer) && e.getType() != EntityTypes.END_CRYSTAL) e.discard();
+    }
+
+    static void leashLong(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        forceArea(world, 0);
+        var nether = server.getLevel(Level.NETHER);
+        forceArea(nether, 0);
+        var source = server.createCommandSourceStack();
+        for (String command : List.of(
+                "fill 6 99 7 10 103 9 obsidian", "fill 7 100 7 8 102 9 air",
+                "fill 7 100 8 8 102 8 nether_portal[axis=x]",
+                "execute in the_nether run fill 0 99 0 2 103 3 obsidian",
+                "execute in the_nether run fill 0 100 1 2 102 2 air",
+                "execute in the_nether run fill 1 100 1 1 102 2 nether_portal[axis=z]",
+                "execute in the_nether run fill 6 100 5 8 102 7 air",
+                "setblock 7 100 6 oak_fence"))
+            server.getCommands().performPrefixedCommand(source, command);
+        var holder = new CombatClient().join(world, "Holder");
+        holder.setPos(7.5, 100, 6.5);
+        for (String kind : List.of("knot", "player")) {
+            server.getCommands().performPrefixedCommand(source, "summon cow 7.6 100 8.4 {NoAI:1b}");
+            Entity holderEntity = kind.equals("knot") ? net.minecraft.world.entity.decoration.LeashFenceKnotEntity.getOrCreateKnot(world, new BlockPos(7, 100, 6)) : holder;
+            world.getEntitiesOfClass(Mob.class, PLOT, e -> e.getType() == EntityTypes.COW).getFirst().setLeashedTo(holderEntity, true);
+            String last = "";
+            for (int t = 0; t <= 400; t++) {
+                if (t > 0) { world.tick(() -> true); nether.tick(() -> true); }
+                var sb = new StringBuilder();
+                for (var level : List.of(world, nether))
+                    for (var e : com.google.common.collect.ImmutableList.copyOf(level.getAllEntities())) {
+                        if (e instanceof ServerPlayer) continue;
+                        var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess());
+                        e.saveWithoutId(output);
+                        sb.append(level == world ? " OW " : " N ").append(e.getType()).append(" leash=").append(output.buildResult().get("leash"))
+                          .append(e instanceof Mob m ? " leashed=" + m.isLeashed() + " tc=" + (m.tickCount / 50) + " pos=" + m.blockPosition() : "")
+                          .append(e instanceof net.minecraft.world.entity.item.ItemEntity item ? " " + item.getItem() + " " + e.blockPosition() : "");
+                    }
+                var now = sb.toString();
+                if (!now.equals(last)) dump.println(kind + "long " + t + now);
+                last = now;
+            }
+            clearPortalPlot(world, nether);
+        }
+        server.getPlayerList().remove(holder);
+    }
+
+    static void residency(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        forceArea(world, 0);
+        var nether = server.getLevel(Level.NETHER);
+        var source = server.createCommandSourceStack();
+        for (String command : List.of("fill 6 99 8 9 103 8 obsidian", "fill 7 100 8 8 102 8 air",
+                "setblock 7 100 8 fire", "summon item 7.6 101 8.4 {Item:{id:stone,count:1},Motion:[0.0d,0.0d,0.0d]}",
+                "summon pig 7.6 100 8.4 {}"))
+            server.getCommands().performPrefixedCommand(source, command);
+        dump.println("before " + nether.hasChunk(0, 0) + " " + nether.hasChunk(-1, 0));
+        String last = "";
+        for (int t = 1; t <= 1500; t++) {
+            world.tick(() -> true);
+            nether.tick(() -> true);
+            var sb = new StringBuilder();
+            sb.append(" chunks");
+            for (int x = -2; x <= 1; x++) for (int z = -2; z <= 1; z++) if (nether.hasChunk(x, z)) sb.append(" ").append(x).append(",").append(z);
+            for (var e : com.google.common.collect.ImmutableList.copyOf(nether.getAllEntities()))
+                sb.append(" | ").append(e.getType()).append(" ").append(e.blockPosition()).append(" ticking=").append(nether.isPositionEntityTicking(e.blockPosition()));
+            var now = sb.toString();
+            if (!now.equals(last)) dump.println("t " + t + now);
+            if (t % 100 == 0) for (var e : com.google.common.collect.ImmutableList.copyOf(nether.getAllEntities()))
+                dump.println("  at " + t + " " + e.getType() + " " + e.position() + " age " + e.tickCount);
+            last = now;
+        }
+    }
+
     public static void main(String[] args) {
         try {
             SharedConstants.tryDetectVersion();
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
+            boolean live = List.of("residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -174,6 +503,12 @@ public final class MobProbe {
             try (var file = new PrintWriter(Files.newBufferedWriter(Path.of(args[0].equals("aquatic-reload") ? "reload.txt" : "mobs.txt")))) {
                 dump = file;
                 switch (args[0]) {
+                    case "portal-blocks" -> portalBlocks(server.overworld());
+                    case "portal-spawns" -> portalSpawns(server.overworld());
+                    case "portals" -> portals(server.overworld());
+                    case "portal-review" -> portalReview(server.overworld());
+                    case "leash-long" -> leashLong(server.overworld());
+                    case "residency" -> residency(server.overworld());
                     case "boats" -> boats(server.overworld());
                     case "water-spawns" -> waterSpawns(server.overworld());
                     case "aquatic" -> aquatic(server.overworld());
@@ -727,7 +1062,6 @@ public final class MobProbe {
         }
         world.getServer().getPlayerList().remove(player);
     }
-
 
     static void effectReactions(ServerLevel world) throws Exception {
         forceArea(world, 0);
@@ -6419,7 +6753,6 @@ public final class MobProbe {
         }
     }
 
-
     static void platform(ServerLevel world, int x0, int z0, int x1, int z1, int y) {
         for (var at : BlockPos.betweenClosed(x0, y, z0, x1, y, z1)) world.setBlock(at, Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
     }
@@ -6720,7 +7053,6 @@ public final class MobProbe {
             !restored.getItemBySlot(EquipmentSlot.BODY).isEmpty(), restored.distanceTo(keeper) < 6);
         server.getPlayerList().remove(keeper);
     }
-
 
     static void cmd(ServerLevel world, String c) {
         var server = world.getServer();
@@ -7088,7 +7420,6 @@ public final class MobProbe {
         server.getPlayerList().remove(other);
         server.getPlayerList().remove(player);
     }
-
 
     static void companionDetails(ServerLevel world) throws Exception {
         var server = world.getServer();

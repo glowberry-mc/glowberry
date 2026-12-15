@@ -244,6 +244,7 @@ struct Game {
     closing: Vec<(Dimension, std::thread::JoinHandle<()>)>,
     /// Players waiting for the far side of a portal.
     travels: Vec<portals::Travel>,
+    crossings: Vec<portals::Crossing>,
     trade_draws: crate::entity::mob::villager::Draws,
     /// Connections waiting for their player file from the IO thread.
     joining: Vec<Joining>,
@@ -660,6 +661,7 @@ impl Game {
             #[cfg(not(target_arch = "wasm32"))]
             closing: Vec::new(),
             travels: Vec::new(),
+            crossings: Vec::new(),
             trade_draws: Default::default(),
             joining: Vec::new(),
             next_entity_id: 1,
@@ -2373,6 +2375,7 @@ impl Game {
             self.finish_dimension_tick();
         }
         self.finish_maps();
+        self.run_crossings();
         self.run_travels();
         if self.guest.is_some() {
             self.guest_tick_end();
@@ -2543,6 +2546,9 @@ impl Game {
     /// The end of a dimension's tick: chunk sending, keep-alives, unloading
     /// and the next chunks of a save under way.
     fn finish_dimension_tick(&mut self) {
+        self.entities
+            .portal_exits
+            .retain(|&(_, expires)| expires > self.ticks);
         let hold_exit = self.world.needs_end_exit() && !self.players.is_empty();
         if std::mem::take(&mut self.views_changed) {
             // Updating player views cancels pending loads outside them. Keep
@@ -2561,6 +2567,7 @@ impl Game {
                 .iter()
                 .map(|player| player.view)
                 .chain(pearls)
+                .chain(self.entities.exit_views())
                 .chain(maps)
                 .chain(self.world.chest_views());
             // Keep outstanding fountain requests through player view changes.
@@ -2606,7 +2613,9 @@ impl Game {
             self.world.unload_unless(|pos| {
                 players.iter().any(|p| p.view.contains(pos))
                     || self.entities.held_by_pearl(pos)
+                    || self.entities.exit_views().any(|view| view.contains(pos))
                     || (hold_exit && crate::world::EXIT_CHUNKS.contains(&pos))
+                    || self.crossings.iter().any(|trip| trip.holds(dimension, pos))
                     || travels.iter().any(|travel| travel.holds(dimension, pos))
             });
         }

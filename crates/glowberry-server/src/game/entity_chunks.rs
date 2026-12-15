@@ -129,11 +129,17 @@ impl Game {
     pub(super) fn unload_entities(&mut self) {
         // An in-flight load may already have read this position. Wait for
         // it before saving anything that has crossed over into that chunk.
+        let crossings = std::mem::take(&mut self.crossings);
         self.persist_entities(true, |world, players, entities, pos| {
-            !world.is_loading(pos)
+            !crossings
+                .iter()
+                .any(|trip| trip.holds(world.dimension(), pos))
+                && !world.is_loading(pos)
                 && (!world.has_entity_chunk(pos) || !players.iter().any(|p| p.view.contains(pos)))
                 && !entities.held_by_pearl(pos)
+                && !entities.exit_views().any(|view| view.contains(pos))
         });
+        self.crossings = crossings;
     }
 
     pub(super) fn shutdown_entities(&mut self) {

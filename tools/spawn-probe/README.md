@@ -312,3 +312,18 @@ the trader’s feet. The site replay checks that short grass allows a spawn. The
 checks the clock across save boundaries, using recorded successes to reset
 the chance. Vanilla saves the delay and chance in
 `data/minecraft/wandering_trader.dat` and omits fields at their defaults.
+
+## Portal spawns
+
+Run `tools/spawn-probe/run.sh portal-spawns <directory>` in a fresh directory.
+The shared mob fixture records the random bound, first spawn position, saved
+cooldown and counts in `mobs.txt`. Each case gives the middle portal block
+40,000 random ticks with seed 42. The overworld gives 0, 15, 32 and 46
+zombified piglins in difficulty order. Disabling either `spawn_mobs` or
+`spawn_monsters` prevents the roll, as does placing the frame in the Nether.
+Run `cargo test -p glowberry-server --lib portal_piglins_match_spawn_probe`
+to replay the draws and check the spawn at the base of the opening.
+
+The floor plot changes the support without updating the frame. On normal
+difficulty, obsidian and magma each give 32 spawns. Glass, a bottom oak
+slab and air give none.

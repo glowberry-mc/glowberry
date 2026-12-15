@@ -102,6 +102,9 @@ impl Game {
             self.finish_falling_block(slot, at, false);
         }
 
+        if self.tick_moving_portal(slot, before) {
+            return;
+        }
         let entity = self.entities.falling_block_mut(slot);
         let drag = f64::from(0.98_f32);
         entity.velocity = entity.velocity.map(|component| component * drag);

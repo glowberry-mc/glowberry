@@ -24,3 +24,17 @@ The usual `tools/block-probe/run.sh <fresh-directory>` also writes
 ticker with each log axis at noon and midnight, then breaks infested stone
 in creative and survival. Set `GLOWBERRY_SPECIAL_BLOCKS` to that file for
 `cargo test -p glowberry-server --lib special_blocks_match_vanilla`.
+
+## Portal exits
+
+Run `tools/block-probe/run.sh <directory> portals` in a fresh directory.
+The shared mob fixture lights a frame at x 7, z 8 and sends a pig into an
+unloaded Nether. The `before` and `after` rows in `mobs.txt` show chunk
+residency. The `exit` rows give the new frame and its six portal blocks.
+With seed 42 the opening starts at (-8, 72, 4). The last row checks that
+breaking the original frame removes the far corner of its portal.
+
+Set `GLOWBERRY_PORTAL_BLOCKS` to the absolute path of this `mobs.txt` and
+run `cargo test -p glowberry-server --lib recorded_portal_creation_in_a_cold_nether`.
+The replay starts without the Nether open and checks each obsidian and portal
+block after the pig crosses.

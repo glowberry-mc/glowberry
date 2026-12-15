@@ -263,10 +263,6 @@ impl Game {
                 if !self.world.has_entity_chunk(ChunkPos::of_block(pos)) {
                     return;
                 }
-                if !tags::block::FENCES.contains(self.world.block(pos).block().0) {
-                    self.detach(i, true);
-                    return;
-                }
                 let id = if link.holder == 0 {
                     self.entities
                         .links
@@ -294,10 +290,11 @@ impl Game {
                     holder.and_then(|id| Some((id, self.lead_holder(id)?)))
                 else {
                     // Allow time for a neighbouring chunk or a player to return.
+                    self.entities.mob_mut(slot).flags.set_leashed(false);
                     let pending = &mut self.entities.links.leads[i];
                     pending.holder = 0;
                     pending.unresolved_ticks += 1;
-                    if pending.unresolved_ticks >= 100 {
+                    if pending.unresolved_ticks > 100 {
                         self.detach(i, true);
                     }
                     return;
@@ -312,6 +309,7 @@ impl Game {
             }
         };
         if holder != link.holder {
+            self.entities.mob_mut(slot).flags.set_leashed(true);
             self.entities.links.leads[i].holder = holder;
             self.entities.links.leads[i].unresolved_ticks = 0;
             self.send_link(link.mob, holder);
@@ -355,6 +353,28 @@ impl Game {
             eyes: None,
             pursuit: Some(pursuit),
         })
+    }
+
+    // A shared knot checks its support after the mobs tick. Its leads
+    // come off on their next tick, just as when a player punches it.
+    pub(super) fn tick_knots(&mut self) {
+        for i in (0..self.entities.links.knots().len()).rev() {
+            let knot = &mut self.entities.links.knots_mut()[i];
+            let (id, pos) = (knot.id, knot.pos);
+            if !self.world.has_entity_chunk(ChunkPos::of_block(pos)) {
+                continue;
+            }
+            // A restored knot can start without a fence. Once supported,
+            // breaking its fence removes it without another grace period.
+            if tags::block::FENCES.contains(self.world.block(pos).block().0) {
+                knot.support_grace = 0;
+            } else if knot.support_grace <= 1 {
+                self.entities.links.remove_knot(id);
+                self.untrack_entities(&[id]);
+            } else {
+                knot.support_grace -= 1;
+            }
+        }
     }
 
     pub(super) fn sync_knots(&mut self) {

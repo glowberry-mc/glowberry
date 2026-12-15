@@ -257,6 +257,25 @@ impl Game {
     }
 
     pub(super) fn tick_arrow(&mut self, slot: Slot) {
+        let before = self.entities.arrow(slot).pos;
+        let wet = self.advance_arrow(slot);
+        let crossing = self.tick_arrow_cauldron(slot, before);
+        let Some(wet) = wet else {
+            return;
+        };
+        let arrow = self.entities.arrow_mut(slot);
+        if !crossing {
+            arrow.finish_flight(wet);
+        }
+        if arrow.fire > 0 {
+            arrow.fire -= 1;
+            arrow.changed |= arrow.fire == 0;
+        }
+        arrow.removed |= arrow.pos[1] < f64::from(self.world.min_y() - 64);
+        self.entities.refile(slot, before);
+    }
+
+    fn advance_arrow(&mut self, slot: Slot) -> Option<bool> {
         let arrow = self.entities.arrow(slot);
         let before = arrow.pos;
         if arrow.removed
@@ -264,10 +283,10 @@ impl Game {
                 .world
                 .has_entity_chunk(ChunkPos::containing(before[0], before[2]))
         {
-            return;
+            return None;
         }
         if self.tick_loyalty(slot) {
-            return;
+            return None;
         }
         let arrow = self.entities.arrow(slot);
         let ground_pos = block_at(before);
@@ -316,7 +335,7 @@ impl Game {
                         .velocity
                         .map(|v| v * f64::from(self.rng.next_f32() * 0.2));
                     arrow.changed = true;
-                    return;
+                    return None;
                 }
                 // Support cannot change between block edits or chunk changes.
                 arrow.support_revision = revision;
@@ -325,7 +344,7 @@ impl Game {
             if matches!(arrow.kind, Kind::Trident { loyalty: 1.., .. })
                 && arrow.pickup == Pickup::Allowed
             {
-                return;
+                return None;
             }
             arrow.life = arrow.life.saturating_add(1);
             arrow.flight_ticks = arrow.flight_ticks.saturating_add(1);
@@ -343,7 +362,7 @@ impl Game {
                     }),
                 );
             }
-            return;
+            return None;
         }
 
         // Water changes impact speed in this tick. The sweep still uses the
@@ -358,14 +377,7 @@ impl Game {
             }
         }
         self.move_arrow(slot, end);
-        let arrow = self.entities.arrow_mut(slot);
-        arrow.finish_flight(wet);
-        if arrow.fire > 0 {
-            arrow.fire -= 1;
-            arrow.changed |= arrow.fire == 0;
-        }
-        arrow.removed |= arrow.pos[1] < f64::from(self.world.min_y() - 64);
-        self.entities.refile(slot, before);
+        Some(wet)
     }
 
     fn move_arrow(&mut self, slot: Slot, end: [f64; 3]) {

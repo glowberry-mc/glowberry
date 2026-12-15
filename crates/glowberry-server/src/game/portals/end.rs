@@ -250,7 +250,7 @@ impl Game {
         true
     }
 
-    fn build_end_platform(&mut self) {
+    pub(super) fn build_end_platform(&mut self) {
         for z in -2..=2 {
             for x in -2..=2 {
                 for y in -1..=2 {
@@ -325,6 +325,77 @@ mod tests {
             .config
             .experimental_end = experimental_end;
         (dir, game)
+    }
+
+    #[test]
+    fn pig_enters_the_end_and_returns_to_world_spawn() {
+        let (_dir, mut game) = portal_game(true);
+        load(&mut game, ORIGIN);
+        let [x, _, z] = game.world.spawn().pos;
+        for cx in (x - 1) >> 4..=(x + 1) >> 4 {
+            for cz in (z - 1) >> 4..=(z + 1) >> 4 {
+                load(&mut game, ChunkPos { x: cx, z: cz });
+            }
+        }
+        game.world.set_block(BlockPos::new(x, -45, z), block::STONE);
+        game.world
+            .set_block(BlockPos::new(x, -40, z), block::OAK_LEAVES);
+        game.enter(Dimension::End);
+        for z in [-1, 0] {
+            game.world.add_test_chunk(ChunkPos { x: 6, z }, 0);
+        }
+        game.enter(Dimension::Overworld);
+        game.world.set_block(PORTAL, block::END_PORTAL);
+        let slot = game
+            .summon("minecraft:pig", [0.5, 64.4, 0.5], Default::default())
+            .unwrap();
+        let id = game.entities.identity(slot).0;
+        for (entry, to) in [
+            (PORTAL, Dimension::End),
+            (BlockPos::new(100, 50, 0), Dimension::Overworld),
+        ] {
+            game.world.set_block(entry, block::END_PORTAL);
+            let slot = game.entities.by_id(id).unwrap();
+            let pig = game.entities.mob_mut(slot);
+            pig.set_portal_cooldown(0);
+            pig.yaw = 12.;
+            pig.pitch = 5.;
+            pig.vel = [0.03, 0.01, 0.02];
+            let pos = pig.pos;
+            game.tick_moving_portal(slot, pos);
+            game.run_crossings();
+            game.run_crossings();
+            assert_eq!(game.dimension(), to);
+            let pig = game.entities.mob(game.entities.by_id(id).unwrap());
+            assert_eq!((pig.pitch, pig.portal_cooldown()), (5., 300));
+            if to == Dimension::End {
+                assert_eq!(pig.pos, [100.5, 50., 0.5]);
+                assert_eq!(pig.yaw, 90.);
+                assert!(
+                    (pig.vel[0] + 0.0133241).abs() < 1e-6 && (pig.vel[2] - 0.0335033).abs() < 1e-6
+                );
+            } else {
+                let mut surface = -44.;
+                if let Ok(path) = std::env::var("GLOWBERRY_PORTAL_REVIEW") {
+                    let trace = std::fs::read_to_string(path).unwrap();
+                    let row = trace
+                        .lines()
+                        .find(|l| l.starts_with("covered 2 B entity.minecraft.pig "))
+                        .unwrap();
+                    surface = row
+                        .split_whitespace()
+                        .nth(5)
+                        .unwrap()
+                        .trim_end_matches(',')
+                        .parse()
+                        .unwrap();
+                }
+                assert_eq!(pig.pos, [f64::from(x) + 0.5, surface, f64::from(z) + 0.5]);
+                assert_eq!(pig.yaw, 12.);
+                assert_eq!(pig.vel, [0.03, 0.01, 0.02]);
+            }
+        }
+        game.shutdown();
     }
 
     fn join_at_portal(game: &mut Game) {

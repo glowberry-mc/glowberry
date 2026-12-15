@@ -1,11 +1,15 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use azalea::{
     BlockPos, Vec3, WalkDirection,
-    core::direction::Direction,
+    core::{direction::Direction, entity_id::MinecraftEntityId},
+    ecs::query::With,
+    entity::metadata::{Item, Pig},
     prelude::*,
     protocol::packets::game::{
+        ClientboundGamePacket as Packet,
         s_interact::InteractionHand,
+        s_move_vehicle::ServerboundMoveVehicle,
         s_use_item_on::{BlockHit, ServerboundUseItemOn},
     },
     registry::builtin::BlockKind,
@@ -17,15 +21,27 @@ use super::buckets::{select, wait_for};
 /// A change of dimension looks like a second spawn.
 static STARTED: AtomicBool = AtomicBool::new(false);
 
-pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
+static SEAT: AtomicI32 = AtomicI32::new(0);
+
+pub(super) async fn handle(bot: Client, event: Event, entities: bool) -> eyre::Result<()> {
     match event {
-        Event::Spawn if !STARTED.swap(true, Ordering::Relaxed) => match check_nether(&bot).await {
-            Ok(()) => std::process::exit(0),
-            Err(error) => {
-                eprintln!("[{}] nether test failed: {error}", bot.username());
-                std::process::exit(1)
+        Event::Spawn if !STARTED.swap(true, Ordering::Relaxed) => {
+            match check_nether(&bot, entities).await {
+                Ok(()) => std::process::exit(0),
+                Err(error) => {
+                    eprintln!("[{}] nether test failed: {error}", bot.username());
+                    std::process::exit(1)
+                }
             }
-        },
+        }
+        Event::Packet(packet) if entities => {
+            if let Packet::SetPassengers(p) = &*packet
+                && p.passengers.contains(&bot.minecraft_id()?)
+            {
+                SEAT.store(p.vehicle.0, Ordering::Relaxed);
+            }
+            Ok(())
+        }
         Event::Death(_) | Event::Disconnect(_) | Event::ConnectionFailed(_) => {
             eprintln!("[{}] nether test failed: {event:?}", bot.username());
             std::process::exit(1)
@@ -119,7 +135,7 @@ fn in_pane(z: f64, gate: f64) -> bool {
     (gate + 0.15..gate + 0.85).contains(&z)
 }
 
-async fn check_nether(bot: &Client) -> eyre::Result<()> {
+async fn check_nether(bot: &Client, entities: bool) -> eyre::Result<()> {
     bot.wait_ticks(20).await;
     eyre::ensure!(
         dimension(bot)? == "minecraft:overworld",
@@ -185,6 +201,9 @@ async fn check_nether(bot: &Client) -> eyre::Result<()> {
     .await?;
     println!("[{}] lit a 2x3 portal with flint and steel", bot.username());
 
+    if entities {
+        return ride_through(bot, feet, gate).await;
+    }
     let stopped = walk_into(
         bot,
         f64::from(gate) + 0.23,
@@ -280,5 +299,77 @@ async fn check_nether(bot: &Client) -> eyre::Result<()> {
         back.y,
         back.z
     );
+    Ok(())
+}
+
+async fn ride_through(bot: &Client, feet: BlockPos, gate: i32) -> eyre::Result<()> {
+    use super::ride::interact;
+    let x = f64::from(feet.x) + 0.5;
+    let y = feet.y;
+    let z = f64::from(gate) + 0.5;
+    bot.write_command_packet("gamerule spawn_mobs false");
+    bot.write_command_packet("give @s carrot_on_a_stick");
+    bot.write_command_packet(&format!(r#"summon pig {x} {y} {} {{NoAI:1b,equipment:{{saddle:{{id:"minecraft:saddle",count:1}}}}}}"#,z-1.));
+    let nearby = || bot.nearest_entity_by::<(), With<Pig>>(|_| true);
+    wait_for(bot, "missing saddled pig", || {
+        let Some(pig) = nearby()? else {
+            return Ok(false);
+        };
+        let at = pig.position()?;
+        Ok((at.x - x).abs() < 0.25 && (at.z - (z - 1.)).abs() < 0.25)
+    })
+    .await?;
+    let mount = nearby()?.unwrap();
+    select(bot, "minecraft:carrot_on_a_stick").await?;
+    interact(bot, &mount)?;
+    let id = mount.minecraft_id()?.0;
+    wait_for(bot, "no seat before crossing", || {
+        Ok(SEAT.load(Ordering::Relaxed) == id)
+    })
+    .await?;
+    // Start outside the pane and push both entities through it.
+    bot.write_command_packet(&format!(
+        "summon pig {} {y} {} {{Motion:[0d,0d,0.6d]}}",
+        x + 1.,
+        z - 0.8
+    ));
+    bot.write_command_packet(&format!(
+        "summon item {} {y} {} {{Motion:[0d,0d,0.6d],Item:{{id:\"minecraft:diamond\",count:1}},PickupDelay:32767s}}",
+        x + 1., z - 0.8
+    ));
+    bot.wait_ticks(5).await;
+    SEAT.store(0, Ordering::Relaxed);
+    bot.write_packet(ServerboundMoveVehicle {
+        pos: Vec3::new(x, f64::from(y), z),
+        look_direction: Default::default(),
+        on_ground: true,
+    });
+    wait_long(bot, "mounted pig did not cross", || {
+        Ok(dimension(bot)? == "minecraft:the_nether")
+    })
+    .await?;
+    wait_long(bot, "seat not restored", || {
+        Ok(SEAT.load(Ordering::Relaxed) == id)
+    })
+    .await?;
+    wait_long(bot, "missing pig or item at exit", || {
+        let Some(pig) =
+            bot.nearest_entity_by::<&MinecraftEntityId, With<Pig>>(|other: &MinecraftEntityId| {
+                other.0 != id
+            })?
+        else {
+            return Ok(false);
+        };
+        let Some(item) = bot.nearest_entity_by::<(), With<Item>>(|_| true)? else {
+            return Ok(false);
+        };
+        Ok([pig.position()?, item.position()?, bot.position()?]
+            .iter()
+            .all(|p| {
+                (p.x - (x / 8.).floor()).abs() <= 18. && (p.z - (z / 8.).floor()).abs() <= 18.
+            }))
+    })
+    .await?;
+    println!("Both pigs, rider and item arrived at the scaled Nether exit");
     Ok(())
 }

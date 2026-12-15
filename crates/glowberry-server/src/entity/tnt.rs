@@ -14,11 +14,13 @@ pub const POWER: f32 = 4.0;
 
 #[derive(Clone)]
 pub struct PrimedTnt {
+    pub portal_cooldown: u16,
     pub uuid: u128,
     pub pos: [f64; 3],
+    pub rotation: [f32; 2],
     pub velocity: [f64; 3],
     pub id: i32,
-    pub cause_id: Option<i32>,
+    pub cause_id: Option<std::num::NonZeroI32>,
     pub fuse: i16,
     pub on_ground: bool,
     pub removed: bool,
@@ -30,7 +32,9 @@ impl PrimedTnt {
         Self {
             uuid,
             pos,
+            rotation: [0.; 2],
             velocity: [0.0; 3],
+            portal_cooldown: 0,
             id: 0,
             cause_id: None,
             fuse,
