@@ -21,6 +21,10 @@ static WHEAT: LazyLock<ItemId> =
 pub struct Inventory(Option<Box<[ItemStack; SLOTS]>>);
 
 impl Inventory {
+    pub(crate) fn slots(&self) -> &[ItemStack; SLOTS] {
+        static EMPTY: [ItemStack; SLOTS] = [const { ItemStack::EMPTY }; SLOTS];
+        self.0.as_deref().unwrap_or(&EMPTY)
+    }
     pub(super) fn read(value: &Tag) -> Option<Self> {
         let mut inventory = Self::default();
         for entry in value.as_list()? {

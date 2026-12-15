@@ -128,7 +128,7 @@ public final class ScoreboardProbe {
         }
     }
 
-    private void execute(CommandSourceStack source, CommandDispatcher<CommandSourceStack> dispatcher,
+    private void execute(ServerPlayer alice, CommandSourceStack source, CommandDispatcher<CommandSourceStack> dispatcher,
                          ClientboundCommandsPacket.NodeInspector<CommandSourceStack> inspector) {
         var root = dispatcher.getRoot();
         root.getChildren().removeIf(node -> !node.getName().equals("execute"));
@@ -147,6 +147,7 @@ public final class ScoreboardProbe {
             }
             level++;
         }
+        world.getServer().getCommands().performPrefixedCommand(source, "fillbiome 0 136 0 3 143 3 minecraft:plains");
         source = source.withCallback((ok, value) -> out.println("outcome\t" + ok + "\t" + value));
         for (String command : List.of(
                 "scoreboard objectives add probe dummy",
@@ -195,13 +196,149 @@ public final class ScoreboardProbe {
                 "execute store success score zero probe if entity @e[type=cod]",
                 "scoreboard players get zero probe",
                 "execute store result score outer probe run execute store success score inner probe if entity @e[type=cow]",
-                "scoreboard players get outer probe", "scoreboard players get inner probe")) {
+                "scoreboard players get outer probe", "scoreboard players get inner probe",
+                "execute as @e[type=pig] run scoreboard players add @s probe 1",
+                "execute as @e[type=pig] store result score @s nosuch if entity @s",
+                "execute store result score @s nosuch if entity @s",
+                "execute if score count probe = count probe",
+                "execute if score count probe < passed probe",
+                "execute if score count probe >= passed probe",
+                "execute unless score count probe matches 5",
+                "execute unless score nobody probe matches 0..",
+                "execute if data entity @e[tag=mount,limit=1] Tags",
+                "execute if data entity @e[tag=mount,limit=1] Rotation[0]",
+                "execute as @e[tag=mount] on controller if entity @s",
+                "execute as @e[tag=mount] on target if entity @s",
+                "execute as @e[tag=mount] on owner if entity @s",
+                "execute positioned 12 140 12 in minecraft:the_nether align xz in minecraft:overworld run summon chicken ~ ~ ~ {NoAI:1b}",
+                "setblock 1 120 2 stone",
+                "execute positioned 1 150 2 positioned over world_surface run summon chicken ~ ~ ~ {NoAI:1b}",
+                "execute positioned 1 150 2 positioned over motion_blocking_no_leaves run summon chicken ~ 145 ~ {NoAI:1b}",
+                "execute positioned 900 150 900 positioned over world_surface if entity @s",
+                "execute in minecraft:the_nether run setblock 0 64 0 stone",
+                "execute in minecraft:the_nether if loaded 0 64 0",
+                "execute in minecraft:the_nether run summon chicken 0 64 0 {NoAI:1b}",
+                "execute store result entity @s Health float 1 if entity @s",
+                "execute store result score big probe run execute as @e[type=pig] if entity @s",
+                "scoreboard players get big probe",
+                "execute facing entity @e[tag=mount] eyes run summon chicken ^ ^ ^1 {NoAI:1b}",
+                "execute anchored eyes positioned ^ ^ ^1 run summon chicken ~ ~ ~ {NoAI:1b}",
+                "execute rotated as @e[tag=mount] if entity @s",
+                "execute as @e[type=pig] as @e[type=cow] if entity @s",
+                "execute if entity @e[type=pig,sort=nearest,limit=1]",
+                "execute unless function demo:absent run say invalid",
+                "execute if biome 1 140 2 minecraft:plains",
+                "execute if biome 1 140 2 #minecraft:is_overworld",
+                "execute unless blocks 1 140 2 1 140 2 3 140 2 all",
+                "execute if loaded 900 0 900",
+                "execute if block 900 0 900 stone",
+                "execute as @e[type=sheep] run tag @s add woolly",
+                "tag @e[type=sheep] list",
+                "execute if entity @e[tag=]",
+                "execute store success storage demo:values flag byte 1 if entity @e[type=sheep]",
+                "execute if data storage demo:values flag",
+                "execute store result score @e[type=pig] probe if entity @e[type=cow]",
+                "scoreboard players get @e[tag=mount,limit=1] probe",
+                "execute as @e[type=pig] run scoreboard players set @s nosuch 1",
+                "execute as @e[type=pig] run tag @s remove absent",
+                "execute as @e[tag=mount] run tag @s remove absent",
+                "execute as @e[type=cow] on origin if entity @s",
+                "execute as @e[type=cow] store result entity @s Rotation[0] float 15 if entity @s",
+                "execute as @e[type=cow] store result entity @s Motion[1] double 0.25 if entity @s",
+                "execute as @e[type=cow] store result entity @s Pos[2] double 7 if entity @s",
+                "execute facing 2.5 140 3.5 run summon chicken ^ ^ ^1 {NoAI:1b}",
+                "execute facing 1.5 140 5.5 run summon chicken ^ ^ ^1 {NoAI:1b}",
+                "execute facing -0.5 140 4.5 run summon chicken ^ ^ ^1 {NoAI:1b}",
+                "execute facing -2.5 140 1.5 run summon chicken ^ ^ ^1 {NoAI:1b}",
+                "execute facing 4.5 140 1.5 run summon chicken ^ ^ ^1 {NoAI:1b}",
+                "execute facing 7.5 140 5.5 run summon chicken ^ ^ ^1 {NoAI:1b}",
+                "summon oak_chest_boat 6 140 2 {Items:[{Slot:0b,id:\"minecraft:diamond\",count:2}]}",
+                "execute if slots entity @e[type=oak_chest_boat] container.*",
+                "execute if items entity @e[type=oak_chest_boat] container.* diamond[count=2]",
+                "summon chest_minecart 7 140 2 {Items:[{Slot:0b,id:\"minecraft:diamond\",count:2}]}",
+                "execute if slots entity @e[type=chest_minecart] container.*",
+                "execute if items entity @e[type=chest_minecart] container.* diamond[count=2]",
+                "summon villager 8 140 2 {Inventory:[{id:\"minecraft:diamond\",count:2}]}",
+                "execute if slots entity @e[type=villager] inventory.*",
+                "execute if items entity @e[type=villager] inventory.* diamond[count=2]",
+                "summon donkey 9 140 2 {ChestedHorse:1b,Items:[{Slot:0b,id:\"minecraft:diamond\",count:2}]}",
+                "execute if slots entity @e[type=donkey] horse.*",
+                "execute if items entity @e[type=donkey] horse.* diamond[count=2]",
+                "summon item_frame 10 140 2 {block_pos:[I;10,140,2],Facing:3b,Item:{id:\"minecraft:diamond\",count:2}}",
+                "execute if slots entity @e[type=item_frame] contents",
+                "execute if items entity @e[type=item_frame] contents diamond[count=2]",
+                "execute if items entity @e[type=chest_minecart] container.* diamond[count=3]",
+                "execute if slots entity @e[type=villager] container.*",
+                "execute if slots entity @e[type=villager] mob.inventory.*",
+                "execute if items entity @e[type=villager] mob.inventory.* diamond[count=2]",
+                "execute if items entity @e[type=item_frame] contents diamond[count=1]",
+                "execute if slots entity @e[type=pig] saddle",
+                "execute if slots entity @s armor.*",
+                "execute if slots entity @e[type=donkey] horse.chest",
+                "execute if slots entity @e[type=pig] armor.*",
+                "setblock 6 139 2 brewing_stand",
+                "execute if slots block 6 139 2 container.*",
+                "setblock 7 139 2 crafter",
+                "execute if slots block 7 139 2 container.*",
+                "setblock 8 139 2 oak_shelf",
+                "execute if slots block 8 139 2 container.*",
+                "setblock 9 139 2 campfire",
+                "execute if slots block 9 139 2 container.*",
+                "setblock 10 139 2 lectern",
+                "execute if slots block 10 139 2 container.*",
+                "summon area_effect_cloud 2 140 5",
+                "summon evoker_fangs 2 140 5",
+                "tag @e[type=area_effect_cloud] add mist",
+                "tag @e[type=evoker_fangs] add bite",
+                "execute if entity @e[tag=mist]",
+                "execute if entity @e[tag=bite]",
+                "summon pig 3 140 6 {UUID:[I;1,2,3,4],Tags:[\"keeper\"]}",
+                "summon horse 4 140 6 {Tame:1b,Owner:[I;1,2,3,4]}",
+                "execute as @e[type=horse] on owner if entity @s[tag=keeper]",
+                "summon snowball 5 140 6 {Owner:[I;1,2,3,4]}",
+                "execute as @e[type=snowball] on origin if entity @s[tag=keeper]",
+                "summon area_effect_cloud 2 140 4 {Owner:[I;1,2,3,4]}",
+                "summon evoker_fangs 3 140 4 {Owner:[I;1,2,3,4]}",
+                "execute as @e[type=area_effect_cloud] on origin if entity @s[tag=keeper]",
+                "execute as @e[type=evoker_fangs] on origin if entity @s[tag=keeper]",
+                "execute at @e[tag=keeper] run tag @s remove absent",
+                "execute as @e[tag=mount] on passengers run tag @s remove absent",
+                "execute summon chicken run tag @s remove absent",
+                "execute summon chicken run scoreboard players set @s nosuch 1",
+                "execute as @e[tag=keeper] summon chicken run tag @s remove absent",
+                "execute positioned as @e[tag=keeper] run tag @s remove absent",
+                "execute rotated as @e[tag=keeper] run tag @s remove absent",
+                "execute facing entity @e[tag=keeper] eyes run tag @s remove absent",
+                "execute if items entity @e[type=chest_minecart] container.* *[damage=0]",
+                "execute as @e[tag=keeper] on attacker if entity @s[type=player]",
+                "tag @e[type=fishing_bobber] add cast",
+                "execute if entity @e[tag=cast]",
+                "execute as @e[tag=cast] on origin if entity @s[type=player]",
+                "execute if items entity @s weapon.mainhand *[damage=0]",
+                "execute summon lightning_bolt if dimension minecraft:overworld")) {
+            if (command.startsWith("tag @e[type=fishing_bobber]")) {
+                out.println("cast");
+                var rod = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.FISHING_ROD);
+                var hand = net.minecraft.world.InteractionHand.MAIN_HAND;
+                alice.setItemInHand(hand, rod);
+                alice.gameMode.useItem(alice, world, rod, hand);
+            }
+            if (command.contains("on attacker")) {
+                out.println("hit\tkeeper");
+                world.getServer().getCommands().performPrefixedCommand(source.withCallback((ok, value) -> {}),
+                    "damage @e[tag=keeper,limit=1] 1 player_attack by alice");
+            }
             out.println("execute-command\t" + command);
             world.getServer().getCommands().performPrefixedCommand(source, command);
         }
         for (var entity : world.getAllEntities()) {
-            if (!(entity instanceof ServerPlayer)) out.println("effect\t" + entity.getType() + "\t" + entity.position());
+            if (entity instanceof net.minecraft.world.entity.Mob mob) {
+                out.println("effect\t" + mob.getType() + "\t" + mob.position() + "\t" + mob.getHealth()
+                    + "\t" + mob.getYRot() + "\t" + mob.getDeltaMovement().y);
+            }
         }
+        var furnace = world.getBlockEntity(new net.minecraft.core.BlockPos(4, 140, 2));
+        out.println("furnace\t" + furnace.saveWithoutMetadata(world.registryAccess()).getIntOr("lit_time_remaining", -1));
         out.println("storage\t" + world.getServer().getCommandStorage().get(net.minecraft.resources.Identifier.parse("demo:values")));
         out.println("block\t" + world.getBlockState(new net.minecraft.core.BlockPos(1, 140, 3)));
     }
@@ -238,7 +375,7 @@ public final class ScoreboardProbe {
             }
         };
         if (execution) {
-            execute(source.withPosition(alice.position()), dispatcher, inspector);
+            execute(alice, source.withPosition(alice.position()), dispatcher, inspector);
             server.getPlayerList().remove(bob);
             server.getPlayerList().remove(alice);
             return;

@@ -508,6 +508,9 @@ impl Menu {
         }
         menu
     }
+    pub fn pack_slots(&self) -> &[ItemStack] {
+        &self.slots[2..self.slot_count()]
+    }
     pub fn slot_count(&self) -> usize {
         2 + 3 * usize::from(self.columns)
     }

@@ -181,6 +181,8 @@ pub struct Entities {
     frames: Pool<frame::Frame>,
     mobs: Vec<Pool<Mob>>,
     pub links: riding::Links,
+    /// Victim id to attacker id and victim tick. Only mobs hit in this session need an entry.
+    pub(crate) attackers: HashMap<i32, (i32, u32)>,
     pub(crate) waypoints: Vec<(i32, u128, crate::game::scoreboard::Beacon)>,
     pub portal_exits: Vec<(ChunkPos, u64)>,
     order: Vec<Slot>,
@@ -802,9 +804,9 @@ impl Entities {
                 self.boat(slot).kind.name(),
                 &self.boat(slot).cargo.saved.extra,
             ),
-            FANGS => return ("minecraft:evoker_fangs", None),
-            CLOUDS => return (cloud::NAME, None),
-            BOBBERS => return (bobber::NAME, None),
+            FANGS => ("minecraft:evoker_fangs", &self.fangs(slot).saved.extra),
+            CLOUDS => (cloud::NAME, &self.cloud(slot).saved.extra),
+            BOBBERS => (bobber::NAME, &self.bobber(slot).extra),
             FRAMES => (self.frame(slot).name(), &self.frame(slot).saved.extra),
             CRYSTALS => (crystal::NAME, &self.crystal(slot).saved.extra),
             EYES => (eye::NAME, &self.eye(slot).saved.extra),
@@ -819,8 +821,8 @@ impl Entities {
     pub(crate) fn extra_mut(
         &mut self,
         slot: Slot,
-    ) -> Option<&mut Option<std::sync::Arc<glowberry_nbt::Compound>>> {
-        Some(match slot.pool() {
+    ) -> &mut Option<std::sync::Arc<glowberry_nbt::Compound>> {
+        match slot.pool() {
             ITEMS => &mut self.item_mut(slot).saved.extra,
             ORBS => &mut self.orb_mut(slot).saved.extra,
             ARROWS => &mut self.arrow_mut(slot).extra,
@@ -834,9 +836,11 @@ impl Entities {
             FRAMES => &mut self.frame_mut(slot).saved.extra,
             CRYSTALS => &mut self.crystal_mut(slot).saved.extra,
             EYES => &mut self.eye_mut(slot).saved.extra,
-            FANGS | CLOUDS | BOBBERS => return None,
+            FANGS => &mut self.fangs_mut(slot).saved.extra,
+            CLOUDS => &mut self.cloud_mut(slot).saved.extra,
+            BOBBERS => &mut self.bobber_mut(slot).extra,
             _ => &mut self.mob_mut(slot).extra,
-        })
+        }
     }
 
     pub fn removed(&self, slot: Slot) -> bool {
@@ -892,6 +896,9 @@ impl Entities {
             let (id, _, pos) = self.identity(slot);
             unfile(&mut self.sections, section_of(pos), slot);
             self.by_id.remove(&id);
+            if slot.is_mob() {
+                self.attackers.remove(&id);
+            }
             match slot.pool() {
                 ITEMS => self.items.remove(slot),
                 ORBS => self.orbs.remove(slot),

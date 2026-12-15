@@ -1,6 +1,8 @@
 use super::*;
 use glowberry_nbt::{Compound, Tag};
 
+pub(super) const UNSUPPORTED: &str = "Unsupported live entity store path";
+
 pub(super) enum Address {
     Storage(String),
     Block(Dimension, BlockPos),
@@ -76,6 +78,41 @@ impl Address {
         data.map_or(0, |data| matches_path(&data, path))
     }
 
+    pub(super) fn validate_store(&self, game: &Game, path: &str) -> ResultOf<()> {
+        let Self::Entity(dim, id) = self else {
+            return Ok(());
+        };
+        let slot = game
+            .entity_sets()
+            .find(|(d, _, _)| d == dim)
+            .and_then(|(_, _, pool)| pool.by_id(*id))
+            .ok_or_else(|| CommandError::new("argument.entity.notfound.entity"))?;
+        let supported = if slot.is_mob() {
+            matches!(
+                path,
+                "Health"
+                    | "Age"
+                    | "NoAI"
+                    | "Fire"
+                    | "Rotation[0]"
+                    | "Rotation[1]"
+                    | "Motion[0]"
+                    | "Motion[1]"
+                    | "Motion[2]"
+                    | "Pos[0]"
+                    | "Pos[1]"
+                    | "Pos[2]"
+            )
+        } else {
+            slot.pool() == crate::entity::TNT && path == "fuse"
+        };
+        if supported {
+            Ok(())
+        } else {
+            Err(CommandError::new(UNSUPPORTED))
+        }
+    }
+
     pub(super) fn write(&self, game: &mut Game, path: &str, ty: &str, n: f64) {
         let tag = match ty {
             "int" => Tag::from(n as i32),
@@ -87,46 +124,37 @@ impl Address {
             _ => unreachable!(),
         };
         if let Self::Entity(dim, id) = self {
-            // Identity and spatial bookkeeping belong to the live pool.
-            if matches!(
-                path.split(['.', '[']).next(),
-                Some("UUID" | "id" | "Pos" | "Passengers")
-            ) {
-                return;
-            }
             let n = tag.as_double().unwrap();
             game.enter(*dim);
             let Some(slot) = game.entities.by_id(*id) else {
                 return;
             };
-            if slot.is_mob() {
-                let mob = game.entities.mob_mut(slot);
-                match path {
-                    "Health" => {
-                        mob.health = (n as f32).clamp(0., mob.max_health());
-                        return;
-                    }
-                    "Age" => {
-                        mob.set_age(n as i32);
-                        return;
-                    }
-                    "NoAI" => {
-                        mob.no_ai = n as i32 != 0;
-                        return;
-                    }
-                    "Fire" => {
-                        mob.fire = n as i16;
-                        return;
-                    }
-                    _ => {}
-                }
+            if path == "fuse" {
+                game.entities.tnt_mut(slot).fuse = n as i16;
+                return;
             }
-            if let Some(extra) = game.entities.extra_mut(slot) {
-                set(
-                    std::sync::Arc::make_mut(extra.get_or_insert_with(Default::default)),
-                    path,
-                    tag,
-                );
+            let mob = game.entities.mob_mut(slot);
+            match path {
+                "Health" => mob.health = (n as f32).clamp(0., mob.max_health()),
+                "Age" => mob.set_age(n as i32),
+                "NoAI" => mob.no_ai = n as i32 != 0,
+                "Fire" => mob.fire = n as i16,
+                "Rotation[0]" => mob.yaw = n as f32,
+                "Rotation[1]" => mob.pitch = (n as f32).clamp(-90., 90.),
+                _ => {
+                    let (key, Some(index), _) = part(path) else {
+                        unreachable!()
+                    };
+                    let i = index.parse::<usize>().unwrap();
+                    if key == "Motion" {
+                        mob.vel[i] = if n.abs() > 10. { 0. } else { n };
+                    } else {
+                        let before = mob.pos;
+                        let bound = if i == 1 { 20_000_000. } else { 30_000_512. };
+                        mob.pos[i] = n.clamp(-bound, bound);
+                        game.entities.refile(slot, before);
+                    }
+                }
             }
             return;
         }

@@ -93,9 +93,7 @@ fn tag(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Result<(), Command
                 .map(|d| &mut d.data),
             Target::Entity(dim, slot) => {
                 game.enter(dim);
-                let Some(extra) = game.entities.extra_mut(slot) else {
-                    continue;
-                };
+                let extra = game.entities.extra_mut(slot);
                 if name.is_none() {
                     found.extend(tags(extra.as_deref()).map(str::to_owned));
                     continue;

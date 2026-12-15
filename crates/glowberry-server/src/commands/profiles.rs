@@ -253,6 +253,10 @@ pub(super) fn defer(game: &mut Game, source: Sender, input: &str, c: &Context<'_
     if !game.shared.config.online_mode {
         return false;
     }
+    let mut c = c;
+    while let Some(next) = c.next.as_deref() {
+        c = next;
+    }
     let query = if let Some(Argument::GameProfile(GameProfileTarget::Name(n))) = c.get("targets") {
         Query::Name(n.clone())
     } else if c.has_literal("fetchprofile") {
@@ -322,9 +326,19 @@ pub(in crate::game) fn poll(game: &mut Game) {
     let parsed = game.commands.dispatcher.parse(&request.input, 0, level);
     if let Some(Execute::Native(run)) = parsed.execute
         && parsed.cursor == request.input.len()
-        && let Err(e) = run(game, source, &parsed.context)
     {
-        e.send(game, source, &request.input);
+        if parsed.context.has_literal("execute") {
+            chain::run(
+                game,
+                source,
+                &request.input,
+                &parsed.context,
+                Execute::Native(run),
+                |_| {},
+            );
+        } else if let Err(e) = run(game, source, &parsed.context) {
+            e.send(game, source, &request.input);
+        }
     }
 }
 
@@ -399,10 +413,10 @@ mod tests {
         });
         for command in [
             "fetchprofile name alice",
-            "op Alice",
+            "execute run op Alice",
             &format!("fetchprofile id {bob}"),
-            "whitelist add Bob",
-            "op unknown",
+            "execute run whitelist add Bob",
+            "execute run op unknown",
         ] {
             console(&mut game, command);
         }

@@ -12,6 +12,7 @@ use crate::{
 fn operator() -> (tempfile::TempDir, Game) {
     let dir = tempfile::tempdir().unwrap();
     let mut game = open_game(dir.path());
+    load(&mut game, ChunkPos { x: 0, z: 0 });
     join_probe(&mut game, [0.5, -60.0, 0.5]);
     let player = &game.players[0];
     game.shared
@@ -135,7 +136,6 @@ fn kill_pigs_sends_death_and_drops_loot_once() {
 #[test]
 fn kill_by_uuid_preserves_credit_for_a_recent_player_hit() {
     let (_dir, mut game) = operator();
-    load(&mut game, ChunkPos { x: 0, z: 0 });
     execute(&mut game, 0, "summon pig ~ ~ ~2");
     let pig = game.entities.at(0);
     let uuid = game.entities.mob(pig).uuid;
@@ -197,7 +197,6 @@ fn kill_self_and_nearest_select_the_player_even_with_a_mob_present() {
 #[test]
 fn kill_clears_the_saved_chunk_after_its_last_entity_is_removed() {
     let (dir, mut game) = operator();
-    load(&mut game, ChunkPos { x: 0, z: 0 });
     execute(&mut game, 0, "summon arrow");
     let saved = || {
         RegionStorage::new(overworld_folder(dir.path()), Compression::default(), 1)
@@ -377,6 +376,7 @@ fn kill_limits_the_combined_selection_and_respects_distance_across_dimensions() 
     let pig = game.entities.mob(game.entities.at(0)).uuid;
     let arrow = Uuid::from_u128(game.entities.arrow(game.entities.at(1)).uuid);
     game.enter(Dimension::End);
+    game.world.add_test_chunk(ChunkPos { x: 0, z: 0 }, 0);
     let slot = game
         .summon(
             "minecraft:pig",
@@ -429,7 +429,6 @@ fn kill_without_mob_drops_still_splits_cubes_after_twenty_ticks() {
         ),
     ] {
         let (_dir, mut game) = operator();
-        load(&mut game, ChunkPos { x: 0, z: 0 });
         execute(&mut game, 0, "difficulty normal");
         execute(&mut game, 0, "gamerule mob_drops false");
         execute(&mut game, 0, "summon pig");
@@ -480,7 +479,6 @@ fn replay_vanilla_loot_commands() {
     let trace =
         std::fs::read_to_string(std::path::PathBuf::from(dir).join("commands.tsv")).unwrap();
     let (_dir, mut game) = operator();
-    load(&mut game, ChunkPos { x: 0, z: 0 });
     execute(&mut game, 0, "setblock 0 140 0 chest");
     execute(&mut game, 0, "setblock 1 140 0 diamond_ore");
     execute(
@@ -533,6 +531,7 @@ fn loot_unpacks_a_remote_chest_cart_before_replacing_a_slot() {
 
     let (_dir, mut game) = operator();
     game.enter(Dimension::End);
+    game.world.add_test_chunk(ChunkPos { x: 0, z: 0 }, 0);
     let mut cart = Cart::new(Kind::Chest, 42, [0.5, 64., 0.5]);
     let pending = cart.cargo.data_mut();
     pending.insert("LootTable", "minecraft:chests/abandoned_mineshaft");
@@ -573,7 +572,6 @@ fn replay_vanilla_loot_destinations() {
     let trace =
         std::fs::read_to_string(std::path::PathBuf::from(dir).join("destinations.tsv")).unwrap();
     let (_dir, mut game) = operator();
-    load(&mut game, ChunkPos { x: 0, z: 0 });
     for row in trace.lines() {
         let mut fields = row.split('\t');
         let setup = fields.next().unwrap();
@@ -675,7 +673,6 @@ fn scoreboard_locator_combines_equipment_before_clamping() {
 #[test]
 fn execute_branches() {
     let (_dir, mut game) = operator();
-    load(&mut game, ChunkPos { x: 0, z: 0 });
     for command in [
         "scoreboard objectives add probe dummy",
         "summon pig 1 140 2 {NoAI:1b}",

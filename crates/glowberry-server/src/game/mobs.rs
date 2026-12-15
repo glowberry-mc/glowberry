@@ -84,6 +84,9 @@ impl Game {
                 falling_block::NAME,
                 tnt::NAME,
                 crate::entity::cloud::NAME,
+                "minecraft:evoker_fangs",
+                "minecraft:item_frame",
+                "minecraft:glow_item_frame",
             ])
             .chain(crate::entity::boat::Kind::names())
             .chain(crate::entity::cart::KINDS.map(|k| k.name()))
@@ -95,7 +98,14 @@ impl Game {
         let name = id.name();
         (matches!(
             name,
-            saved::ITEM | saved::ORB | falling_block::NAME | tnt::NAME | crate::entity::cloud::NAME
+            saved::ITEM
+                | saved::ORB
+                | falling_block::NAME
+                | tnt::NAME
+                | crate::entity::cloud::NAME
+                | "minecraft:evoker_fangs"
+                | "minecraft:item_frame"
+                | "minecraft:glow_item_frame"
         ) || crate::entity::cart::Kind::parse(name).is_some()
             || crate::entity::boat::Kind::parse(name).is_some()
             || projectile::TYPES.iter().any(|ty| ty.name == name)
@@ -939,6 +949,10 @@ impl Game {
             if scale > 0.0 {
                 mob.knockback(away, f64::from(0.4_f32) * scale, &mut self.rng);
             }
+        }
+        if let Some((attacker, _)) = attack.cause {
+            let tick = mob.ticks;
+            self.entities.attackers.insert(id, (attacker, tick));
         }
         if hurt.animate {
             let damage_type = kind.id();

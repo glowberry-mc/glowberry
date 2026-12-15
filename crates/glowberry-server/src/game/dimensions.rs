@@ -162,6 +162,11 @@ impl Game {
         )
     }
 
+    pub(super) fn entity_worlds(&self) -> impl Iterator<Item = (&World, &Entities)> {
+        std::iter::once((&self.world, &self.entities))
+            .chain(self.parked.iter().map(|p| (&p.world, &p.entities)))
+    }
+
     pub(super) fn discard_pearls(&mut self, owner: u128) {
         self.views_changed |= self.entities.discard_pearls(owner);
         for parked in &mut self.parked {
