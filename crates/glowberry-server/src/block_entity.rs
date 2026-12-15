@@ -25,6 +25,7 @@ pub mod brewing;
 pub mod campfire;
 pub mod furnace;
 mod hive;
+mod piston;
 pub use hive::Hive;
 pub mod writing;
 pub use writing::{Lectern, Sign};
@@ -486,7 +487,8 @@ impl MovingBlock {
             crate::world::block_entry(self.state).into_tag(),
         );
         nbt.insert("facing", facing.unwrap_or(0) as i32);
-        nbt.insert("progress", f32::from(self.steps) / 2.0);
+        // Vanilla resumes at the start of the last half step.
+        nbt.insert("progress", f32::from(self.steps.saturating_sub(1)) / 2.0);
         nbt.insert("extending", i8::from(self.extending));
         nbt.insert("source", i8::from(self.source));
     }

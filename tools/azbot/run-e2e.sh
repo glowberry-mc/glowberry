@@ -27,7 +27,7 @@ case "$mode" in
     walk-seed-42) level=normal; args=() ;;
     nether) level=normal; structures=false ;;
     piglin|ghast|strider|spawning) level=normal ;;
-    special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|brew|smelt|bucket|aquatic|hopper|loot|bundles|storage|copper|cauldron|plants|bees|farm|transform|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|skeleton|slime|spider|enderman|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
+    special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|brew|smelt|bucket|aquatic|hopper|loot|bundles|storage|copper|cauldron|plants|bees|farm|transform|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|skeleton|slime|spider|enderman|piston-entities|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
     *) echo "Unknown bot mode: $mode" >&2; exit 2 ;;
 esac
 
@@ -194,6 +194,7 @@ case "$mode" in
             exit 1
         fi
         ;;
+    piston-entities) grep -Fq "Checked piston lift, honey drag, slime launch and packed shulker" bot.txt ;;
     transform) grep -Fq "Stripped, tilled, flattened, extinguished, scraped and waxed with expected wear" bot.txt ;;
     maps) grep -Fq "explored, zoomed, locked and framed a map and checked both compass targets" bot.txt ;;
     village)

@@ -1031,16 +1031,13 @@ impl Mob {
     pub fn speed(&self) -> f64 {
         let adjustment = crate::effects::freezing_slowdown(self.frozen_ticks)
             + f64::from(self.effects.location_speed());
-        let Some(hostile) = &self.ty.hostile else {
-            return (self.ty.speed
-                + self.ty.hooks.speed_bonus.map_or(0.0, |bonus| bonus(self))
-                + adjustment)
-                * self.effects.move_multiplier();
-        };
         let speed = (self.attribute("minecraft:movement_speed", self.ty.speed)
             + self.ty.hooks.speed_bonus.map_or(0.0, |bonus| bonus(self))
             + adjustment)
             * self.effects.move_multiplier();
+        let Some(hostile) = &self.ty.hostile else {
+            return speed;
+        };
         // Vanilla also saves the baby modifier in the attribute list.
         let has_baby_modifier = self
             .extra

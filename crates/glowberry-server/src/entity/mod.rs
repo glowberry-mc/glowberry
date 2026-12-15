@@ -894,7 +894,9 @@ impl Entities {
     /// the spatial query before changing any of the section lists. Return
     /// displaced frames for the game to break once the borrow ends.
     pub fn lift_above(&mut self, area: &Aabb) -> smallvec::SmallVec<[Slot; 4]> {
-        self.displace(area, |bounds| [0.0, area.max[1] - bounds.min[1], 0.0])
+        self.displace(area, |_, _, bounds| {
+            Some([0.0, area.max[1] - bounds.min[1], 0.0])
+        })
     }
 
     pub fn push_from_lid(
@@ -903,13 +905,15 @@ impl Entities {
         area: &Aabb,
         delta: [f64; 3],
     ) -> smallvec::SmallVec<[Slot; 4]> {
-        self.displace(area, |bounds| physics::collide(world, bounds, delta).delta)
+        self.displace(area, |_, _, bounds| {
+            Some(physics::collide(world, bounds, delta).delta)
+        })
     }
 
-    fn displace(
+    pub(crate) fn displace(
         &mut self,
         area: &Aabb,
-        movement: impl Fn(&Aabb) -> [f64; 3],
+        mut movement: impl FnMut(&mut Self, Slot, &Aabb) -> Option<[f64; 3]>,
     ) -> smallvec::SmallVec<[Slot; 4]> {
         let mut lifted = smallvec::SmallVec::<[Slot; 4]>::new();
         self.visit_sections(area, |slot| {
@@ -921,7 +925,10 @@ impl Entities {
             }
         });
         lifted.retain(|&mut slot| {
-            let delta = movement(&self.bounds(slot).unwrap());
+            let bounds = self.bounds(slot).unwrap();
+            let Some(delta) = movement(self, slot, &bounds) else {
+                return false;
+            };
             let pos = match slot.pool() {
                 ITEMS => &mut self.item_mut(slot).pos,
                 ORBS => &mut self.orb_mut(slot).pos,

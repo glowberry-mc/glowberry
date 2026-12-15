@@ -101,13 +101,11 @@ Farm animals, zombies, frostbite, creepers, skeletons, strays, spiders, cave spi
 Redstone runs in vanilla's order, tick for tick. The [redstone probe](../tools/redstone-probe/README.md) records vanilla's block changes in order and Glowberry has to reproduce them exactly, so clocks and piston timings behave as they do in vanilla. `cargo xtask redstone-bench` times heavy circuits on both servers.
 
 - **Power and logic.** Wire, torches, repeaters, comparators, levers, buttons, pressure plates, tripwire, daylight detectors, lamps, redstone blocks, target blocks, note blocks and trapped chests carry and switch power.
-- **Pistons and observers.** Pistons and sticky pistons push up to 12 blocks with slime, honey and quasi-connectivity. Observers watch for changes.
+- **Pistons and observers.** Pistons and sticky pistons push up to 12 blocks with slime, honey and quasi-connectivity. Moving blocks push entities, slime launches them and honey carries them sideways. A shulker box broken by a piston keeps its contents. Observers watch for changes.
 - **Rails, doors and TNT.** Powered and activator rails light along their line, and rail junctions switch with power. Doors, trapdoors and fence gates open when powered. Powered TNT primes, falls and explodes.
 - **Containers and comparators.** Dispensers shoot arrows, prime TNT and throw other items out. Droppers pass items into the container they face. Hoppers move items between containers, collect dropped stacks and lock when powered. Comparators read chests, barrels, hoppers, furnaces, dispensers, droppers, shulker boxes, cakes, composters and cauldrons.
 
 Current redstone limits:
 
 - Hopper and dropper transfers involving brewing stands, composters, crafters, decorated pots, chiseled bookshelves, jukeboxes, shelves and minecarts are still to come.
-- Pistons that break shulker boxes currently lose their contents.
 - A daylight detector follows vanilla through the day and in settled rain and thunder, but can step a few ticks apart while weather fades in or out.
-- Detector rails and pistons pushing entities are still to come.

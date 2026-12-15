@@ -142,6 +142,10 @@ impl Terrain for Nearby<'_> {
         data.collision.boxes()
     }
 
+    fn piston_world(&self) -> Option<&World> {
+        self.world.piston_world()
+    }
+
     fn shulker_lids(&self) -> &[(BlockPos, u8)] {
         self.world.shulker_lids()
     }
@@ -171,6 +175,11 @@ impl Motion {
         self.velocity = [0.; 3];
         self.packets = 0;
         self.floating = 0;
+    }
+
+    // The client predicts the launch from the block event.
+    pub(super) fn piston_velocity(&mut self, axis: usize, speed: f64) {
+        self.velocity[axis] = speed as f32;
     }
 
     pub(super) fn velocity(&self) -> [f64; 3] {

@@ -1835,3 +1835,136 @@ case interact_graze 96 8 -1 3 6400 0 6415 15
 1 6405 2 4 redstone_block
 2 touch 6404 0 4 graze
 5 6405 0 5 stone
+
+# Piston strokes. Positions and velocity are sampled after each block entity pass.
+case stroke_push 96 7 -1 6 7400 0 7415 15
+0 7400 -1 0 7415 -1 15 obsidian
+0 7402 0 2 piston[facing=east]
+0 summon pig 7403.6 0 2.5 {Silent:1b,attributes:[{id:"minecraft:movement_speed",base:0.0d}]}
+0 7402 0 5 sticky_piston[facing=east]
+0 7403 0 5 honey_block
+0 summon item 7403.5 0.9375 5.5 {Item:{id:"minecraft:diamond",count:1},Motion:[0d,0d,0d]}
+0 7402 0 8 piston[facing=east]
+0 7403 0 8 stone_slab
+0 summon item 7404.25 0 8.5 {Item:{id:"minecraft:emerald",count:1},Motion:[0d,0d,0d]}
+0 summon pig 7404.5 0.5 8.5 {Silent:1b,attributes:[{id:"minecraft:movement_speed",base:0.0d}]}
+0 7402 0 11 piston[facing=east]
+0 7404 0 11 obsidian
+0 summon pig 7403.5 0 11.5 {Silent:1b,attributes:[{id:"minecraft:movement_speed",base:0.0d}]}
+1 7401 0 2 7401 0 11 redstone_block
+5 7401 0 2 7401 0 11 air
+
+case stroke_lift 96 6 -1 9 7424 0 7439 15
+0 7427 0 2 piston[facing=up]
+0 7427 1 2 slime_block
+0 summon item 7427.5 2 2.5 {Item:{id:"minecraft:diamond",count:1},Motion:[0d,0d,0d]}
+0 7427 0 5 piston[facing=up]
+0 7427 1 5 stone
+1 summon pig 7427.5 2 5.5 {Silent:1b,attributes:[{id:"minecraft:movement_speed",base:0.0d}],Passengers:[{id:"minecraft:chicken",NoAI:1b}]}
+0 7427 0 8 piston[facing=up]
+0 7427 1 8 stone
+0 7427 3 8 obsidian
+0 summon pig 7427.5 2 8.5 {Silent:1b,attributes:[{id:"minecraft:movement_speed",base:0.0d}]}
+0 7427 0 11 piston[facing=up]
+0 7427 1 11 slime_block
+0 summon pig 7427.5 2 11.5 {Silent:1b,attributes:[{id:"minecraft:movement_speed",base:0.0d}]}
+1 7426 0 2 7426 0 11 redstone_block
+4 7426 0 2 7426 0 11 air
+
+case stroke_pull 96 8 -1 4 7440 0 7455 15
+0 7440 -1 0 7455 -1 15 obsidian
+0 7442 0 4 sticky_piston[facing=east]
+0 7443 0 4 slime_block
+0 7443 0 5 stone
+1 7441 0 4 redstone_block
+4 summon pig 7443.5 0 5.5 {Silent:1b,attributes:[{id:"minecraft:movement_speed",base:0.0d}]}
+5 7441 0 4 air
+
+case stroke_save 96 9 -1 4 7456 0 7471 15
+0 7458 0 4 sticky_piston[facing=east]
+0 7459 0 4 stone
+1 7457 0 4 redstone_block
+2 reload 7460 0 4
+5 7457 0 4 air
+6 reload 7459 0 4
+
+case shulker_colours 96 4 -1 3 7472 0 7503 15
+0 7472 -1 0 7503 -1 15 obsidian
+0 7474 0 2 piston[facing=east]
+0 7475 0 2 shulker_box
+0 data 7475 0 2 {id:"minecraft:shulker_box",CustomName:"Vault",lock:{items:"minecraft:stick"},Items:[{Slot:0b,id:"minecraft:diamond",count:1}]}
+0 7474 0 3 piston[facing=east]
+0 7475 0 3 white_shulker_box
+0 items 7475 0 3 1 diamond 2
+0 7474 0 4 piston[facing=east]
+0 7475 0 4 orange_shulker_box
+0 items 7475 0 4 2 diamond 3
+0 7474 0 5 piston[facing=east]
+0 7475 0 5 magenta_shulker_box
+0 items 7475 0 5 3 diamond 4
+0 7474 0 6 piston[facing=east]
+0 7475 0 6 light_blue_shulker_box
+0 items 7475 0 6 4 diamond 5
+0 7474 0 7 piston[facing=east]
+0 7475 0 7 yellow_shulker_box
+0 items 7475 0 7 5 diamond 6
+0 7474 0 8 piston[facing=east]
+0 7475 0 8 lime_shulker_box
+0 items 7475 0 8 6 diamond 7
+0 7474 0 9 piston[facing=east]
+0 7475 0 9 pink_shulker_box
+0 items 7475 0 9 7 diamond 8
+0 7474 0 10 piston[facing=east]
+0 7475 0 10 gray_shulker_box
+0 items 7475 0 10 8 diamond 9
+0 7486 0 2 piston[facing=east]
+0 7487 0 2 light_gray_shulker_box
+0 items 7487 0 2 9 diamond 10
+0 7486 0 3 piston[facing=east]
+0 7487 0 3 cyan_shulker_box
+0 items 7487 0 3 10 diamond 11
+0 7486 0 4 piston[facing=east]
+0 7487 0 4 purple_shulker_box
+0 items 7487 0 4 11 diamond 12
+0 7486 0 5 piston[facing=east]
+0 7487 0 5 blue_shulker_box
+0 items 7487 0 5 12 diamond 13
+0 7486 0 6 piston[facing=east]
+0 7487 0 6 brown_shulker_box
+0 items 7487 0 6 13 diamond 14
+0 7486 0 7 piston[facing=east]
+0 7487 0 7 green_shulker_box
+0 items 7487 0 7 14 diamond 15
+0 7486 0 8 piston[facing=east]
+0 7487 0 8 red_shulker_box
+0 items 7487 0 8 15 diamond 16
+0 7486 0 9 piston[facing=east]
+0 7487 0 9 black_shulker_box
+0 items 7487 0 9 16 diamond 17
+0 7486 0 10 piston[facing=east]
+0 7487 0 10 green_shulker_box
+0 data 7487 0 10 {id:"minecraft:shulker_box",LootTable:"minecraft:chests/simple_dungeon",LootTableSeed:42L}
+1 7473 0 2 7473 0 10 redstone_block
+1 7485 0 2 7485 0 10 redstone_block
+
+case stroke_player 96 7 -1 6 7504 0 7519 15
+0 7508 0 4 piston[facing=up]
+0 7508 1 4 slime_block
+0 stand 7508 2 4
+1 7507 0 4 redstone_block
+4 7507 0 4 air
+
+
+case stroke_drag 96 7 -1 4 7520 0 7535 15
+0 7523 0 4 sticky_piston[facing=east]
+0 7524 0 4 honey_block
+0 stand 7524 1 4
+1 7522 0 4 redstone_block
+5 7522 0 4 air
+
+case stroke_clearance 96 7 -1 4 7536 0 7551 15
+0 7539 0 4 piston[facing=east]
+0 7541 0 4 obsidian
+0 stand 7540 0 4
+1 7538 0 4 redstone_block
+5 7538 0 4 air
