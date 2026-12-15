@@ -513,7 +513,9 @@ fn only_a_campfire_with_changing_progress_copies_its_chunk() {
     assert_eq!(world.begin_inventory_ticks(), 3);
     for index in 0..3 {
         let pos = world.inventory_ticker(index);
-        let tick = world.tick_inventory(pos).unwrap();
+        let tick = world
+            .tick_inventory(pos, &mut crate::rng::Rng::seeded(1))
+            .unwrap();
         assert_eq!(matches!(tick, InventoryTick::Campfire(_)), index == 2);
     }
     world.finish_inventory_ticks();
@@ -536,7 +538,8 @@ fn tick_furnaces(world: &mut World) -> usize {
     let mut changed = 0;
     for index in 0..world.begin_inventory_ticks() {
         let pos = world.inventory_ticker(index);
-        if let Some(InventoryTick::Furnace(effect)) = world.tick_inventory(pos)
+        if let Some(InventoryTick::Furnace(effect)) =
+            world.tick_inventory(pos, &mut crate::rng::Rng::seeded(1))
             && effect.changed
         {
             changed += 1;
@@ -573,7 +576,8 @@ fn a_furnace_at_rest_leaves_its_chunk_for_the_saves_turn() {
     let mut lit_furnaces = 0;
     for index in 0..world.begin_inventory_ticks() {
         let pos = world.inventory_ticker(index);
-        if let Some(InventoryTick::Furnace(effect)) = world.tick_inventory(pos)
+        if let Some(InventoryTick::Furnace(effect)) =
+            world.tick_inventory(pos, &mut crate::rng::Rng::seeded(1))
             && effect.lit == Some(true)
         {
             lit_furnaces += 1;
@@ -618,7 +622,7 @@ fn occupied_hives_wait_for_a_paced_save_and_keep_its_clock() {
         for i in 0..count {
             let pos = world.inventory_ticker(i);
             assert!(matches!(
-                world.tick_inventory(pos),
+                world.tick_inventory(pos, &mut crate::rng::Rng::seeded(1)),
                 Some(InventoryTick::Idle)
             ));
         }
@@ -679,7 +683,10 @@ fn idle_hoppers_leave_their_chunks_for_the_saves_turn() {
         world.tick();
         for index in 0..world.begin_inventory_ticks() {
             let pos = world.inventory_ticker(index);
-            let ready = matches!(world.tick_inventory(pos), Some(InventoryTick::Hopper(_)));
+            let ready = matches!(
+                world.tick_inventory(pos, &mut crate::rng::Rng::seeded(1)),
+                Some(InventoryTick::Hopper(_))
+            );
             assert_eq!(ready, pos != here(ORIGIN) || elapsed == 8);
         }
         world.finish_inventory_ticks();

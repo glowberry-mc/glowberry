@@ -51,7 +51,7 @@ impl Game {
         let count = self.world.begin_inventory_ticks();
         for index in 0..count {
             let pos = self.world.inventory_ticker(index);
-            match self.world.tick_inventory(pos) {
+            match self.world.tick_inventory(pos, &mut self.rng) {
                 Some(InventoryTick::Furnace(change)) => {
                     if change.changed {
                         self.world.container_changes.push(pos);
@@ -78,8 +78,8 @@ impl Game {
                 }
                 Some(InventoryTick::Brewing) => self.tick_stand(pos),
                 Some(InventoryTick::Hopper(hopper)) => self.tick_hopper(pos, hopper),
-                Some(InventoryTick::Beacon) => self.tick_beacon(pos),
-                Some(InventoryTick::Conduit) => self.tick_conduit(pos),
+                Some(InventoryTick::Beacon(tick)) => self.tick_beacon(pos, tick),
+                Some(InventoryTick::Conduit(tick)) => self.tick_conduit(pos, tick),
                 Some(InventoryTick::Hive) => self.tick_hive(pos),
                 Some(InventoryTick::Idle) => {}
                 None => self.world.skip_inventory_ticker(index),

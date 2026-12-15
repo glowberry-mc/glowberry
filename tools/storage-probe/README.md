@@ -80,28 +80,40 @@ until vanilla ticks entities in every chunk along the test strip.
 ```sh
 work="$(mktemp -d)"
 tools/run-java.sh tools/storage-probe/StorageProbe.java "$work" beacon
-GLOWBERRY_BEACON_TRACE="$work/vanilla.tsv" cargo test -p glowberry-server --lib game::beacons
+GLOWBERRY_BEACON_TRACE="$work/vanilla.tsv" cargo test -p glowberry-server --lib beacon
 ```
 
-The player opens each tier, inserts a diamond and selects Speed, then
-Speed II at level four. The replay checks the menu, property values, payment
-tag, selection packet, legal combinations, effect flags, reach and saved
-powers. Loading the beacon resets its level until the next scan.
+Both plots sit at (0, 140, 0), where four chunks meet. The Rust replay
+also unloads the diagonal neighbour between checks. The beacon must keep
+its level and the conduit its target. Revoking the construction award
+after activation makes a second trigger observable. The order rows give
+the vanilla ticker list after placing a beacon, hopper, conduit and furnace
+and ticking the level.
+
+The player tries Strength at level one and keeps the diamond, then buys
+Speed at each tier and Speed II at level four. The replay checks the menu
+against every item, the selection packets, property values, legal power
+combinations, effects, sounds, saved powers and update tags. The level
+shown on load starts at zero. A separate test reopens a saved world and
+checks the chunk stays clean when the base is unchanged.
 
 The beam rows give ARGB and height for each section. Red glass followed
-by a blue pane gives `ff763968` above the pane. Bedrock transmits the
-beam. Tinted glass and stone stop it without changing the saved level.
-Glowberry checks transmission and sends the blocks. The client computes
-the colours, so the replay checks whether the beam is present.
+by a blue pane gives `ff763968` above the pane. Bedrock transmits the beam.
+Tinted glass and stone stop it without changing the saved level. The
+client computes the colours. The replay compares the block update bytes
+for both filters, then checks transmission, effects and sounds on each tick. A glass block 19 blocks above the beacon stretches
+the scan over three ticks. The column rows also measure the construction
+award area. The height rows put the player above the build limit.
 
-The conduit plot grows from 15 to 42 blocks, reloads with a target and
-shrinks again. A wet player and a zombie stay nearby. The replay checks
-the radius in rain, loss of water in the core, air recovery, the effect
-used for underwater vision, damage and the saved target. Only the block
-entity ticks between attacks, so the zombie still has damage immunity on
-the second strike. The replay compares activation, deactivation and attack sounds in order.
-The remaining sound, level event and comparator rows are for manual
-comparison. Random short ambient sounds vary between recordings.
+The conduit grows from 15 to 42 frame blocks, reloads with a target and
+shrinks again. The replay checks the radius in rain, loss of water in the
+core, air recovery, underwater vision, damage, update tags and the saved
+target. Only the block entity ticks between attacks, so the zombie still
+has damage immunity on the second strike. A wet cow and a dry zombie
+share the plot. Once both zombies are wet, either is a valid random pick.
+The replay compares activation, deactivation and attack sounds in order.
+Ambient conduit timing, comparator and level event rows are for manual
+comparison.
 
 Run `tools/azbot/run-e2e.sh beacon <server> <bot>` to exercise both
 effects over the network on a fresh flat survival world.

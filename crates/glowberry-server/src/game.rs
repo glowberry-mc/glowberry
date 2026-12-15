@@ -2259,6 +2259,9 @@ impl Game {
     /// light settled and went out earlier in the tick, so it arrives first,
     /// as in vanilla.
     fn send_block_changes(&mut self) {
+        for pos in std::mem::take(&mut self.world.removed_beacons) {
+            self.power_sound(pos, "minecraft:block.beacon.deactivate");
+        }
         for (pos, changed) in std::mem::take(&mut self.changes.chunks) {
             if self.world.loaded(pos).is_none() {
                 continue;

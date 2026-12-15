@@ -72,23 +72,6 @@ impl Blocks<World> for World {
         let old = self.set_block_with_drops(pos, state, |stack| {
             effects.push(Effect::DropItem { pos, stack })
         })?;
-        if old == block::BEACON && old != state {
-            use glowberry_protocol::packets::block::Sound;
-            effects.push(Effect::Sound {
-                except: None,
-                sound: Sound {
-                    sound: glowberry_data::SoundEventId::from_name(
-                        "minecraft:block.beacon.deactivate",
-                    )
-                    .unwrap(),
-                    source: Sound::BLOCKS,
-                    position: [pos.x, pos.y, pos.z].map(|p| f64::from(p) + 0.5),
-                    volume: 1.0,
-                    pitch: 1.0,
-                    seed: 0,
-                },
-            });
-        }
         if old.block() != state.block()
             && state.block().data().block_entity_type().is_some()
             && let Some(kind) = FurnaceKind::from_id(state.block().name())
