@@ -581,22 +581,13 @@ A chunk loaded from disk starts clean (a full chunk served back from the IO thre
 | Stop (`SIGTERM`), before | 1,356 | 2,080 ms | 60.6 MiB (+1.0 MiB) |
 | Stop (`SIGTERM`), after | 0 | 485 ms | 60.8 MiB (+0.3 MiB) |
 
-`save-all flush` is the one save that waits on purpose. It copies every marked chunk at once, waiting for the IO thread whenever the copies pass 8 MiB, and holds the game thread until each dimension's IO thread has written everything it was sent: chunks, entities, players and the level's files. Every write is synced as it is made, so the answer means the save is on disk. Vanilla's flush holds its server thread the same way.
+`save-all flush` is the one save that waits on purpose. It copies every marked chunk at once, waiting for the IO thread whenever the copies pass 8 MiB, and holds the game thread until each dimension's IO thread has written everything it was sent: chunks, entities, players and the level's files. Everything is synced before it answers, so the answer means the save is on disk. Vanilla's flush holds its server thread the same way.
 
 Vanilla copies each chunk on the server thread as well. Its autosave, every 6,000 ticks, copies every changed chunk in that one tick, so those copies show one tick too, and it writes the players and `level.dat` before the chunks reach the disk. Between autosaves it also saves up to 20 changed chunks a tick, each at most once in ten seconds, so the chunks on its disk come from many different ticks. Neither server commits a save as a whole. Killed part-way through one, each file is whole and is either the old one or the new one, and the level's files can be newer than some of the chunks.
 
-During play the IO thread syncs each chunk's sectors and then the region
-header, so a header on disk never points at sectors that aren't. Vanilla
-does the same with its default `sync-chunk-writes` setting. A regular
-autosave waits for neither sync.
+During play the IO thread syncs each chunk twice as it writes it, the chunk's sectors and then the region's header, so a header on disk never points at sectors that aren't. Vanilla does the same unless told otherwise: with `sync-chunk-writes` on, its default, it opens region files with `DSYNC`. A regular autosave waits for neither sync.
 
-During a flush or shutdown the IO thread can share those two syncs across
-up to eight new chunks in one region. Their compressed bytes stay in the
-existing encoder slots until the header is synced. Replacements, external
-chunks and repairs still go through the individual writer. Only shutdown
-groups queued positions by region, once no more requests can arrive.
-The same worldgen workers keep encoding until the queue is empty, including
-the chunks that offline pregeneration unloads together at shutdown.
+During a flush or shutdown the IO thread can share those two syncs across up to eight new chunks in one region: every chunk's sectors are synced before any header entry is written. Their compressed bytes stay in the existing encoder slots until the header is synced. Replacements, external chunks and repairs still go through the individual writer, and a batch that fails is retried one chunk at a time. Only shutdown groups queued positions by region, once no more requests can arrive. The same worldgen workers keep encoding until the queue is empty, including the chunks that offline pregeneration unloads together at shutdown.
 
 **Partial chunks.** A new chunk is only finished once its eight neighbours are decorated, so generation holds a ring of partial chunks around the finished ones (see `world/pipeline.rs`). A partial chunk is kept while some wanted chunk still needs it, and up to 64 more stay cached within two chunks of a player's view, nearest first, so a player walking on doesn't regenerate them. Moving a view cancels queued jobs it no longer needs. When a partial chunk leaves, if decoration advanced its stage or wrote into it, the pipeline saves it at vanilla's `terrain` or `features` status and reads it back when needed. Untouched terrain can be regenerated and unchanged copies of saved partials can be dropped. When the game takes a finished chunk, the pipeline keeps its position until the full save reaches disk. Features read the surface and ocean floor heightmaps as they were when terrain finished, so a partial chunk also keeps those two (592 B, boxed). They are saved as `WORLD_SURFACE_WG` and `OCEAN_FLOOR_WG` with a partial chunk, as vanilla does, and dropped when it is finished.
 
