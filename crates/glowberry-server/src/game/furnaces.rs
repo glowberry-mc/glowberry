@@ -3,7 +3,7 @@ use glowberry_protocol::packets::block::BlockPos;
 
 use super::{Game, Player};
 use crate::{
-    block::{BlockWorld, flags, is_daylight_detector, measure_daylight},
+    block::{BlockWorld, flags},
     block_entity::{
         BlockEntity, BlockEntityData, StorageItems, brewing,
         furnace::{Furnace, FurnaceKind},
@@ -142,14 +142,7 @@ impl Game {
         let mut detectors = self.world.take_daylight_detectors();
         if !detectors.is_empty() {
             let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-            detectors.retain(|&pos| {
-                let state = level.block(pos);
-                let there = is_daylight_detector(state);
-                if there {
-                    measure_daylight(&mut level, pos, state);
-                }
-                there
-            });
+            level.update_daylight(&mut detectors);
             let effects = std::mem::take(&mut level.effects);
             self.apply_effects(effects);
         }

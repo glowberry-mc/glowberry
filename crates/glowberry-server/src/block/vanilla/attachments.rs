@@ -1,5 +1,6 @@
 //! Support and shape updates for blocks other than plants.
 
+use glowberry_block_updates::scheduled::TickStorage;
 use glowberry_data::{
     Aabb, BlockState, TagKey, block,
     property::{
@@ -15,7 +16,7 @@ use super::{
     Behaviour, BlockWorld, has,
     plants::{
         LIVE, break_unsupported, face_name, holds, reshape_unsupported, schedule_unsupported,
-        schedule_water, survives,
+        schedule_water,
     },
     set, unless, waterlog,
 };
@@ -32,15 +33,7 @@ fn reshape_from_below(level: &BlockWorld<'_>, change: NeighbourChange) -> BlockS
     }
 }
 
-pub(super) static PRESSURE_PLATE: Behaviour = Behaviour {
-    supported: |level, pos, _| {
-        holds(level, pos, Direction::Down, Support::Rim)
-            || holds(level, pos, Direction::Down, Support::Centre)
-    },
-    reshape: reshape_from_below,
-    ..LIVE
-};
-
+pub(super) static PRESSURE_PLATE: Behaviour = Behaviour::PRESSURE_PLATE;
 static CAKE: Behaviour = Behaviour {
     interact_item: super::interactions::cake,
     comparator_output: |_, _, state| {
@@ -56,193 +49,10 @@ static CAKE: Behaviour = Behaviour {
     ..LIVE
 };
 
-pub(super) static WALL_ATTACHMENT: Behaviour = Behaviour {
-    placement: |context, block| {
-        context
-            .look_order()
-            .into_iter()
-            .filter(|face| face.is_horizontal())
-            .find_map(|face| {
-                let state = set(block.default_state(), FACING, face.opposite());
-                survives(context.level, context.pos(), state).then_some(state)
-            })
-    },
-    supported: |level, pos, state| {
-        state
-            .get(FACING)
-            .is_some_and(|face| holds(level, pos, face.opposite(), Support::Full))
-    },
-    reshape: |level, change| {
-        if change.state.get(FACING) == Some(change.direction.opposite()) {
-            reshape_unsupported(level, change)
-        } else {
-            change.state
-        }
-    },
-    ..LIVE
-};
-
+pub(super) static WALL_ATTACHMENT: Behaviour = Behaviour::WALL_ATTACHMENT;
 static SHELF_MUSHROOM: Behaviour = Behaviour {
     use_item: super::plants::feed_plant,
     ..WALL_ATTACHMENT
-};
-
-fn tripwire_face(state: BlockState, face: Direction, neighbour: BlockState) -> BlockState {
-    let connects = neighbour.block() == block::TRIPWIRE.block()
-        || neighbour.block() == block::TRIPWIRE_HOOK.block()
-            && neighbour.get(FACING) == Some(face.opposite());
-    state
-        .with_str(face_name(face), if connects { "true" } else { "false" })
-        .unwrap()
-}
-
-pub(super) static TRIPWIRE: Behaviour = Behaviour {
-    placement: |context, block| {
-        Some(
-            HORIZONTAL
-                .into_iter()
-                .fold(block.default_state(), |state, face| {
-                    tripwire_face(state, face, context.block(relative(context.pos(), face)))
-                }),
-        )
-    },
-    reshape: |_, change| {
-        if change.direction.is_horizontal() {
-            tripwire_face(change.state, change.direction, change.neighbour)
-        } else {
-            change.state
-        }
-    },
-    ..LIVE
-};
-
-pub(super) fn wire_base(level: &BlockWorld<'_>, pos: BlockPos) -> bool {
-    level.block(relative(pos, Direction::Down)).block() == block::HOPPER.block()
-        || holds(level, pos, Direction::Down, Support::Full)
-}
-
-/// Whether wire reaches out to `side`, which lies `direction` from it.
-fn wire_connects(side: BlockState, direction: Direction) -> bool {
-    if side.block() == block::REDSTONE_WIRE.block() {
-        true
-    } else if side.block() == block::REPEATER.block() {
-        side.get(FACING)
-            .is_some_and(|face| face.axis() == direction.axis())
-    } else if side.block() == block::OBSERVER.block() {
-        side.get(FACING) == Some(direction)
-    } else {
-        side.block().data().emits_redstone()
-    }
-}
-
-fn full_conductor(state: BlockState) -> bool {
-    state.data().conducts_redstone()
-}
-
-/// The name of a wire's side property.
-pub(super) fn face_side(face: Direction) -> &'static str {
-    face_name(face)
-}
-
-fn wire_side(level: &BlockWorld<'_>, pos: BlockPos, face: Direction) -> &'static str {
-    let side = relative(pos, face);
-    let neighbour = level.block(side);
-    let wire = |at| level.block(at).block() == block::REDSTONE_WIRE.block();
-    // The cheapest question first: there is seldom a wire up there.
-    if wire(relative(side, Direction::Up))
-        && !full_conductor(level.block(relative(pos, Direction::Up)))
-        && (wire_base(level, relative(side, Direction::Up))
-            || neighbour.block().name().ends_with("_trapdoor"))
-    {
-        if holds(level, pos, face, Support::Full) {
-            "up"
-        } else {
-            "side"
-        }
-    } else if wire_connects(neighbour, face)
-        || !full_conductor(neighbour) && wire(relative(side, Direction::Down))
-    {
-        "side"
-    } else {
-        "none"
-    }
-}
-
-pub(super) fn wire_shape(
-    level: &BlockWorld<'_>,
-    pos: BlockPos,
-    mut state: BlockState,
-    dot: bool,
-) -> BlockState {
-    let mut sides = HORIZONTAL.map(|face| wire_side(level, pos, face));
-    // A wire with no arms stays a dot if manually set to one. A cross or
-    // one-ended wire receives the decorative arms on its empty axis.
-    let along_z = sides[0] != "none" || sides[2] != "none";
-    let along_x = sides[1] != "none" || sides[3] != "none";
-    if !dot || along_z || along_x {
-        if !along_z {
-            for i in [1, 3] {
-                if sides[i] == "none" {
-                    sides[i] = "side";
-                }
-            }
-        }
-        if !along_x {
-            for i in [0, 2] {
-                if sides[i] == "none" {
-                    sides[i] = "side";
-                }
-            }
-        }
-    }
-    for (face, side) in HORIZONTAL.into_iter().zip(sides) {
-        let name = face_name(face);
-        if state.get_str(name) != Some(side) {
-            state = state.with_str(name, side).unwrap();
-        }
-    }
-    state
-}
-
-pub(super) static WIRE: Behaviour = Behaviour {
-    placement: |context, block| {
-        Some(wire_shape(
-            context.level,
-            context.pos(),
-            block.default_state(),
-            false,
-        ))
-    },
-    supported: |level, pos, _| wire_base(level, pos),
-    neighbour_changed: |level, pos, _| {
-        if !wire_base(level, pos) {
-            level.remove_unsupported(pos);
-        }
-    },
-    reshape: |level, change| {
-        match change.direction {
-            Direction::Down => return reshape_from_below(level, change),
-            Direction::Up => {
-                let dot = HORIZONTAL
-                    .into_iter()
-                    .all(|face| change.state.get_str(face_name(face)) == Some("none"));
-                return wire_shape(level, change.pos, change.state, dot);
-            }
-            _ => {}
-        }
-        let name = face_name(change.direction);
-        let side = wire_side(level, change.pos, change.direction);
-        let was_connected = change.state.get_str(name) != Some("none");
-        let cross = HORIZONTAL
-            .into_iter()
-            .all(|face| change.state.get_str(face_name(face)) != Some("none"));
-        if was_connected == (side != "none") && !cross {
-            change.state.with_str(name, side).unwrap()
-        } else {
-            wire_shape(level, change.pos, change.state, false)
-        }
-    },
-    ..LIVE
 };
 
 fn spike_direction(state: BlockState) -> Direction {
@@ -803,8 +613,7 @@ pub(super) fn family(name: &str) -> Option<&'static Behaviour> {
         "cake" => &CAKE,
         "tripwire_hook" => &WALL_ATTACHMENT,
         "shelf_mushroom" => &SHELF_MUSHROOM,
-        "tripwire" => &TRIPWIRE,
-        "redstone_wire" => &WIRE,
+
         "pointed_dripstone" => &POINTED_DRIPSTONE,
         "icicle" => &ICICLE,
         "sulfur_spike" => &SPIKE,

@@ -735,6 +735,7 @@ fn dir_size(path: &Path) -> std::io::Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glowberry_block_updates::scheduled::TickStorage;
 
     #[test]
     fn a_delayed_first_row_holds_back_the_window() {

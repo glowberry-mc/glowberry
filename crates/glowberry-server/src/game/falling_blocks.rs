@@ -170,7 +170,8 @@ impl Game {
         let beneath = self.world.block(relative(pos, Direction::Down));
         if !entity.cancel_drop
             && previous.data().is_replaceable()
-            && (hardened.is_some() || !gravity::falls_through(&self.rules, beneath))
+            && (hardened.is_some()
+                || !gravity::falls_through::<crate::world::World>(&self.rules, beneath))
         {
             let fluid = previous.data().fluid;
             if fluid.is_source() && fluid.is_water() {

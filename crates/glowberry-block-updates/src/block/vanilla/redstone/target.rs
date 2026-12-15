@@ -1,39 +1,42 @@
 //! Target blocks: a projectile's hit gives a signal for a moment, stronger
 //! the nearer it lands to the centre of the face.
 
+use crate::block::Host;
 use glowberry_data::{BlockState, property::POWER};
 use glowberry_protocol::packets::block::BlockPos;
 
 use super::super::set;
 use crate::block::{Behaviour, BlockWorld, flags};
 
-pub static TARGET: Behaviour = Behaviour {
-    scheduled_tick: |level, pos, state| {
-        if state.get(POWER) != Some(0) {
-            level.set_block(pos, set(state, POWER, 0), flags::DEFAULT);
-        }
-    },
-    // One set down still lit, with the tick that would end it lost, goes out.
-    on_write: |level, pos, state, old| {
-        if old.block() != state.block()
-            && state.get(POWER) != Some(0)
-            && !level.has_tick(pos, state.block())
-        {
-            let off = set(state, POWER, 0);
-            level.set_block(pos, off, flags::SEND | flags::NO_RESHAPE);
-        }
-    },
-    power: |_, _, state, _| state.get(POWER).unwrap_or(0),
-    ..Behaviour::DEFAULT
-};
+impl<W: Host> Behaviour<W> {
+    pub const TARGET: Self = Behaviour {
+        scheduled_tick: |level, pos, state| {
+            if state.get(POWER) != Some(0) {
+                level.set_block(pos, set(state, POWER, 0), flags::DEFAULT);
+            }
+        },
+        // One set down still lit, with the tick that would end it lost, goes out.
+        on_write: |level, pos, state, old| {
+            if old.block() != state.block()
+                && state.get(POWER) != Some(0)
+                && !level.has_tick(pos, state.block())
+            {
+                let off = set(state, POWER, 0);
+                level.set_block(pos, off, flags::SEND | flags::NO_RESHAPE);
+            }
+        },
+        power: |_, _, state, _| state.get(POWER).unwrap_or(0),
+        ..Behaviour::DEFAULT
+    };
+}
 
 pub fn is_target(state: BlockState) -> bool {
     state.block().name() == "minecraft:target"
 }
 
 /// A projectile struck the target at `point` and lights it for `ticks`.
-pub fn hit(
-    level: &mut BlockWorld<'_>,
+pub fn hit<W: Host>(
+    level: &mut BlockWorld<'_, W>,
     pos: BlockPos,
     state: BlockState,
     point: [f64; 3],

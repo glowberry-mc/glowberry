@@ -1,6 +1,7 @@
 //! Doors, trapdoors and fence gates swing with redstone power, and a
 //! powered hopper stops moving items.
 
+use crate::block::Host;
 use glowberry_data::{
     BlockState, FluidId,
     property::{DOUBLE_BLOCK_HALF, Direction, ENABLED, OPEN, POWERED, TallHalf, WATERLOGGED},
@@ -38,7 +39,7 @@ pub fn swing_sound(state: BlockState, kind: &str, open: bool) -> String {
 }
 
 /// A door answers to power at either half.
-pub fn door_powered(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
+pub fn door_powered<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, state: BlockState) -> bool {
     let other = match state.get(DOUBLE_BLOCK_HALF) {
         Some(TallHalf::Upper) => Direction::Down,
         _ => Direction::Up,
@@ -47,7 +48,7 @@ pub fn door_powered(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) ->
 }
 
 /// The other half follows through its shape update.
-pub fn door_changed(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+pub fn door_changed<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     let powered = door_powered(level, pos, state);
     // Its other half changing isn't news.
     if level.source() == state.block() || state.get(POWERED) == Some(powered) {
@@ -61,7 +62,7 @@ pub fn door_changed(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState
     level.set_block(pos, swung, flags::SEND);
 }
 
-pub fn trapdoor_changed(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+pub fn trapdoor_changed<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     let powered = level.is_powered(pos);
     if state.get(POWERED) == Some(powered) {
         return;
@@ -77,7 +78,7 @@ pub fn trapdoor_changed(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockS
     }
 }
 
-pub fn gate_changed(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+pub fn gate_changed<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     let powered = level.is_powered(pos);
     if state.get(POWERED) == Some(powered) {
         return;
@@ -96,7 +97,7 @@ pub fn placed(state: BlockState, powered: bool) -> BlockState {
 }
 
 /// Power turns a hopper off.
-pub fn hopper_changed(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+pub fn hopper_changed<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     let enabled = !level.is_powered(pos);
     if state.get(ENABLED) != Some(enabled) {
         level.set_block(pos, set(state, ENABLED, enabled), flags::SEND);

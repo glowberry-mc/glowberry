@@ -53,7 +53,7 @@ mod save_test;
 pub(crate) mod scheduled;
 pub(crate) mod scoreboard;
 mod sequences;
-pub(crate) mod sky;
+pub(crate) use glowberry_block_updates::sky;
 mod spawn;
 mod storage;
 mod timing;
@@ -168,25 +168,17 @@ impl LightWorld for Loaded<'_> {
 }
 
 /// One step of a block update trace, including writes hidden from players.
-#[cfg(any(test, feature = "block-updates"))]
+#[cfg(test)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Traced {
     Set(BlockPos, BlockState),
     // The vanilla probe observes requests, even those that never run.
-    #[cfg(test)]
     Event(scheduled::BlockEvent),
-    #[cfg(test)]
     Queued(usize),
-    #[cfg(test)]
     Sound(glowberry_protocol::packets::block::Sound),
-    #[cfg(test)]
     Level(glowberry_protocol::packets::block::LevelEvent),
-    #[cfg(test)]
     Explosion([f64; 3], f32),
-    #[cfg(test)]
     Scheduled(BlockPos, u16, u32, i8),
-    #[cfg(feature = "block-updates")]
-    Executed(scheduled::BlockEvent),
 }
 
 /// Changes produced by ticking world time and weather for one game tick.
@@ -409,10 +401,8 @@ pub struct World {
     /// after 60 ticks, so it stays small.
     pub(crate) torch_toggles: Vec<(BlockPos, i64)>,
     /// Block changes and block events in the order they happened.
-    #[cfg(any(test, feature = "block-updates"))]
+    #[cfg(test)]
     pub(crate) trace: Option<Vec<Traced>>,
-    #[cfg(feature = "block-updates")]
-    pub(crate) bounds: Option<embedded::Bounds>,
     /// Loaded daylight detectors, which look at the sky once a second.
     daylight_detectors: Vec<BlockPos>,
     pub(crate) hearts: Vec<Heart>,
@@ -770,10 +760,8 @@ impl World {
             tick_run: Default::default(),
             block_events: Default::default(),
             torch_toggles: Vec::new(),
-            #[cfg(any(test, feature = "block-updates"))]
+            #[cfg(test)]
             trace: None,
-            #[cfg(feature = "block-updates")]
-            bounds: None,
             daylight_detectors: Vec::new(),
             hearts: Vec::new(),
             portals,
@@ -1056,20 +1044,6 @@ impl World {
         self.time = time;
         self.handling_tick = true;
         self.inventories_pending = true;
-    }
-
-    /// A bounded world has no IO replies or generation jobs to install.
-    #[cfg(feature = "block-updates")]
-    pub(crate) fn tick_simulation(&mut self) {
-        self.begin_tick(self.time + 1);
-        self.settle_simulation_light();
-    }
-
-    #[cfg(feature = "block-updates")]
-    pub(crate) fn settle_simulation_light(&mut self) {
-        self.light.drain(&mut Loaded(&mut self.chunks));
-        // Clear both the changed chunk list and its section masks. No viewers.
-        self.light_updates(|_| false);
     }
 
     /// As [`Self::tick`], at the game time another dimension has reached.
@@ -1609,15 +1583,7 @@ impl World {
         if !(self.height.min_y..self.height.max_y()).contains(&pos.y) {
             return block::VOID_AIR;
         }
-        #[cfg(feature = "block-updates")]
-        if self.bounds.is_some_and(|bounds| !bounds.contains(pos)) {
-            return block::VOID_AIR;
-        }
         let Some(chunk) = self.chunks.get(&ChunkPos::of_block(pos)) else {
-            #[cfg(feature = "block-updates")]
-            if self.bounds.is_some() {
-                return block::AIR;
-            }
             return block::VOID_AIR;
         };
         chunk.block((pos.x & 15) as usize, pos.y, (pos.z & 15) as usize)
@@ -1704,21 +1670,6 @@ impl World {
             return None;
         }
         let at = ChunkPos::of_block(pos);
-        #[cfg(feature = "block-updates")]
-        if let Some(bounds) = self.bounds {
-            if !bounds.contains(pos) {
-                return None;
-            }
-            // The simulation starts as air. Allocate a column on its first edit.
-            if !self.chunks.contains_key(&at) {
-                if state == block::AIR {
-                    return Some(block::AIR);
-                }
-                self.chunks
-                    .insert(at, Box::new(Chunk::empty_in(self.height)));
-                self.light.chunk_loaded(at.x, at.z);
-            }
-        }
         let (x, z) = ((pos.x & 15) as usize, (pos.z & 15) as usize);
         // Writing the same state changes nothing: avoid dirtying the chunk or
         // forcing an early copy during a save.
@@ -1728,7 +1679,7 @@ impl World {
         }
         let chunk = self.chunks.get_mut(&at)?;
         let old = chunk.set_block(x, pos.y, z, state);
-        #[cfg(any(test, feature = "block-updates"))]
+        #[cfg(test)]
         if old != state
             && let Some(trace) = &mut self.trace
         {

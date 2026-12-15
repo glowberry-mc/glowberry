@@ -21,10 +21,10 @@ mod enchantments;
 mod entity;
 mod experience;
 mod game;
-#[cfg(feature = "block-updates")]
-pub use game::block_updates;
 #[cfg(feature = "embedded")]
 pub use game::embedded;
+#[cfg(feature = "block-updates")]
+pub use glowberry_block_updates as block_updates;
 #[cfg(not(target_arch = "wasm32"))]
 mod guest_launcher;
 mod host;

@@ -55,27 +55,9 @@ fn below(level: &BlockWorld<'_>, pos: BlockPos) -> BlockState {
     level.block(relative(pos, Direction::Down))
 }
 
-pub(super) fn holds(
-    level: &BlockWorld<'_>,
-    pos: BlockPos,
-    towards: Direction,
-    support: Support,
-) -> bool {
-    level.rules.face_supports(
-        level.block(relative(pos, towards)),
-        towards.opposite(),
-        support,
-    )
-}
-
-pub(super) fn reshape_unsupported(level: &BlockWorld<'_>, change: NeighbourChange) -> BlockState {
-    unless(survives(level, change.pos, change.state), change.state)
-}
-
-pub(super) fn survives(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
-    (level.rules.behaviour(state).supported)(level, pos, state)
-}
-
+pub(super) use glowberry_block_updates::block::vanilla::{
+    face_name, holds, reshape_unsupported, survives,
+};
 pub(super) fn schedule_unsupported(level: &mut BlockWorld<'_>, change: NeighbourChange) {
     if !survives(level, change.pos, change.state) {
         level.schedule_tick(change.pos, 1);
@@ -88,11 +70,7 @@ pub(super) fn break_unsupported(level: &mut BlockWorld<'_>, pos: BlockPos, state
     }
 }
 
-pub(super) fn schedule_water(level: &mut BlockWorld<'_>, change: NeighbourChange) {
-    if change.state.get(WATERLOGGED) == Some(true) {
-        level.schedule_fluid(change.pos, FluidId::WATER, 5);
-    }
-}
+pub(super) use glowberry_block_updates::block::vanilla::schedule_water;
 
 macro_rules! tag {
     ($name:ident, $state:expr) => {
@@ -137,17 +115,6 @@ plants_on! {
     CRIMSON_ROOTS: SUPPORTS_CRIMSON_ROOTS,
     WARPED_ROOTS: SUPPORTS_WARPED_ROOTS,
     NETHER_SPROUTS: SUPPORTS_NETHER_SPROUTS,
-}
-
-pub(super) fn face_name(face: Direction) -> &'static str {
-    match face {
-        Direction::Down => "down",
-        Direction::Up => "up",
-        Direction::North => "north",
-        Direction::South => "south",
-        Direction::West => "west",
-        Direction::East => "east",
-    }
 }
 
 static CROP: Behaviour = Behaviour {
@@ -754,4 +721,18 @@ pub(super) fn family(name: &str) -> Option<&'static Behaviour> {
         "pale_moss_carpet" => &PALE_MOSS_CARPET,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+pub(crate) fn grow_test_tree(
+    level: &mut BlockWorld<'_>,
+    at: BlockPos,
+    tree: &glowberry_features::feature::Feature,
+    seed: i64,
+) {
+    plot::Plot::new(level).grow(
+        tree,
+        &mut glowberry_features::random::FeatureRandom::new(seed),
+        &[at],
+    );
 }

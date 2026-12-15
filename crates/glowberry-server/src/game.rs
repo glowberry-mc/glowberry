@@ -54,8 +54,6 @@ use crate::{
 };
 
 mod advancements;
-#[cfg(feature = "block-updates")]
-pub mod block_updates;
 mod boats;
 mod bows;
 mod bubbles;
@@ -111,6 +109,7 @@ mod random_ticks;
 mod ray;
 mod recipes;
 mod redstone;
+pub(crate) use redstone::Present;
 mod respawn;
 mod riding;
 mod sleep;

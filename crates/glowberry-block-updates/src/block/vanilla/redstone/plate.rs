@@ -1,36 +1,38 @@
 //! Pressure plates: pressed by what stands on them, and checked again every
 //! so often until it has gone.
 
+use crate::block::Host;
 use glowberry_data::{
     Aabb, BlockState,
     property::{Direction, POWER, POWERED},
 };
 use glowberry_protocol::packets::block::BlockPos;
 
-use super::super::attachments::PRESSURE_PLATE as SHAPE;
 use crate::block::{Behaviour, BlockWorld, flags, relative};
 
-pub static PLATE: Behaviour = Behaviour {
-    scheduled_tick: |level, pos, state| {
-        if signal(state) > 0 {
-            check(level, pos, state);
-        }
-    },
-    after_replacement: |level, pos, state, moved| {
-        if !moved && signal(state) > 0 {
-            notify(level, pos, state);
-        }
-    },
-    power: |_, _, state, _| signal(state),
-    strong_power: |_, _, state, towards| {
-        if towards == Direction::Down {
-            signal(state)
-        } else {
-            0
-        }
-    },
-    ..SHAPE
-};
+impl<W: Host> Behaviour<W> {
+    pub const PLATE: Self = Behaviour {
+        scheduled_tick: |level, pos, state| {
+            if signal(state) > 0 {
+                check(level, pos, state);
+            }
+        },
+        after_replacement: |level, pos, state, moved| {
+            if !moved && signal(state) > 0 {
+                notify(level, pos, state);
+            }
+        },
+        power: |_, _, state, _| signal(state),
+        strong_power: |_, _, state, towards| {
+            if towards == Direction::Down {
+                signal(state)
+            } else {
+                0
+            }
+        },
+        ..Self::PRESSURE_PLATE
+    };
+}
 
 pub fn is_plate(state: BlockState) -> bool {
     state.block().name().ends_with("_pressure_plate")
@@ -78,7 +80,7 @@ fn sound_set(state: BlockState) -> &'static str {
 }
 
 /// The signal for what is on the plate now.
-fn measure(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> u8 {
+fn measure<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, state: BlockState) -> u8 {
     let [x, y, z] = [pos.x, pos.y, pos.z].map(f64::from);
     let area = Aabb {
         min: [x + 0.0625, y, z + 0.0625],
@@ -93,19 +95,19 @@ fn measure(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> u8 {
     }
 }
 
-fn notify(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+fn notify<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     level.notify_neighbours(pos, state.block());
     level.notify_neighbours(relative(pos, Direction::Down), state.block());
 }
 
 /// Something is inside the plate's block: an idle plate looks at once.
-pub fn stepped_on(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+pub fn stepped_on<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     if signal(state) == 0 {
         check(level, pos, state);
     }
 }
 
-fn check(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+fn check<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     let before = signal(state);
     let now = measure(level, pos, state);
     if now != before {

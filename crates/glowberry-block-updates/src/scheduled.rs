@@ -7,12 +7,71 @@ use glowberry_data::{BlockId, FluidId};
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::packets::block::BlockPos;
 
-use crate::block_entity::LocalPos;
+use std::collections::HashSet;
+pub const MIN_Y: i32 = -64;
+pub const HEIGHT: i32 = 384;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ChunkPos {
+    pub x: i32,
+    pub z: i32,
+}
 
-use super::{
-    World,
-    chunk::{Chunk, ChunkPos},
-};
+impl ChunkPos {
+    pub fn containing(x: f64, z: f64) -> Self {
+        Self {
+            x: (x.floor() as i32) >> 4,
+            z: (z.floor() as i32) >> 4,
+        }
+    }
+
+    pub fn of_block(pos: BlockPos) -> Self {
+        Self {
+            x: pos.x >> 4,
+            z: pos.z >> 4,
+        }
+    }
+}
+
+/// Chunk-local block position packed into 17 bits: `(local_y << 8) | (z << 4) | x`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LocalPos(u32);
+
+impl LocalPos {
+    pub fn from_index(index: u32) -> Self {
+        debug_assert!(index < (HEIGHT as u32) << 8);
+        Self(index)
+    }
+
+    pub fn from_block(pos: BlockPos) -> Option<Self> {
+        if !(MIN_Y..MIN_Y + HEIGHT).contains(&pos.y) {
+            return None;
+        }
+        let local_y = (pos.y - MIN_Y) as u32;
+        let x = (pos.x & 15) as u32;
+        let z = (pos.z & 15) as u32;
+        Some(Self((local_y << 8) | (z << 4) | x))
+    }
+
+    pub fn x(self) -> usize {
+        (self.0 & 15) as usize
+    }
+
+    pub fn z(self) -> usize {
+        ((self.0 >> 4) & 15) as usize
+    }
+
+    pub fn y(self) -> i32 {
+        MIN_Y + (self.0 >> 8) as i32
+    }
+
+    pub fn world_pos(self, chunk: ChunkPos) -> BlockPos {
+        BlockPos::new(
+            chunk.x * 16 + self.x() as i32,
+            self.y(),
+            chunk.z * 16 + self.z() as i32,
+        )
+    }
+}
 
 #[derive(Clone, Copy)]
 pub enum Kind {
@@ -21,9 +80,9 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub(super) const ALL: [Self; 2] = [Self::Block, Self::Fluid];
+    pub const ALL: [Self; 2] = [Self::Block, Self::Fluid];
 
-    pub(super) fn key(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
             Self::Block => "block_ticks",
             Self::Fluid => "fluid_ticks",
@@ -153,7 +212,7 @@ impl ChunkTicks {
     }
 
     /// Mirrors writing to disk when IO serves a chunk from its write queue.
-    pub(super) fn freeze_at(&mut self, now: i64) {
+    pub fn freeze_at(&mut self, now: i64) {
         if !self.live {
             return;
         }
@@ -248,12 +307,12 @@ impl ChunkTicks {
         }
     }
 
-    pub(super) fn saved_len(&self, kind: Kind) -> usize {
+    pub fn saved_len(&self, kind: Kind) -> usize {
         self.queues[kind as usize].len()
     }
 
     /// Visits saved ticks for `kind` in insertion order without building NBT compounds.
-    pub(super) fn for_each_saved(
+    pub fn for_each_saved(
         &self,
         kind: Kind,
         at: ChunkPos,
@@ -303,7 +362,7 @@ pub struct BlockEvent {
 /// Block events in the order they were queued. Those before `run` have run
 /// this tick, the first `deferred` of them being kept for later.
 #[derive(Default)]
-pub(super) struct BlockEvents {
+pub struct BlockEvents {
     queue: Vec<BlockEvent>,
     run: usize,
     deferred: usize,
@@ -312,7 +371,7 @@ pub(super) struct BlockEvents {
 /// The block ticks being run this game tick, kept so a block can ask
 /// whether its own is still to come.
 #[derive(Default)]
-pub(super) struct TickRun {
+pub struct TickRun {
     due: Vec<(BlockPos, u16)>,
     next: usize,
     /// A long run's ticks by place and block, each with its turn, so the
@@ -325,32 +384,38 @@ impl TickRun {
     const SORT_FROM: usize = 32;
 }
 
-impl World {
-    pub fn schedule_block_tick(&mut self, pos: BlockPos, block: BlockId, delay: u32) {
+/// Access to loaded chunks. Only take a mutable queue after checking for duplicates.
+pub trait TickStorage {
+    fn ticks(&self, at: ChunkPos) -> Option<&Option<Box<ChunkTicks>>>;
+    fn edit_ticks(&mut self, at: ChunkPos) -> &mut Option<Box<ChunkTicks>>;
+    fn ticking(&self) -> &HashSet<ChunkPos>;
+    fn ticking_mut(&mut self) -> &mut HashSet<ChunkPos>;
+    fn ready(&self, at: ChunkPos) -> bool;
+    fn next_order(&mut self) -> i64;
+    fn game_time(&self) -> i64;
+    fn run(&self) -> &TickRun;
+    fn run_mut(&mut self) -> &mut TickRun;
+    fn events(&mut self) -> &mut BlockEvents;
+    fn trace_event(&mut self, _event: BlockEvent) {}
+    fn trace_tick(&mut self, _pos: BlockPos, _id: u16, _delay: u32, _priority: i8) {}
+    fn schedule_block_tick(&mut self, pos: BlockPos, block: BlockId, delay: u32) {
         self.schedule_tick(Kind::Block, pos, block.0, delay, 0);
     }
 
     /// Schedules a block tick with one of vanilla's priorities, -3 to 3,
     /// lowest first among ticks due together.
-    pub fn schedule_block_tick_at(
-        &mut self,
-        pos: BlockPos,
-        block: BlockId,
-        delay: u32,
-        priority: i8,
-    ) {
+    fn schedule_block_tick_at(&mut self, pos: BlockPos, block: BlockId, delay: u32, priority: i8) {
         self.schedule_tick(Kind::Block, pos, block.0, delay, priority);
     }
 
     /// Whether `block` has a tick waiting at `pos`. One taken for this game
     /// tick's run no longer counts.
-    pub fn has_block_tick(&self, pos: BlockPos, block: BlockId) -> bool {
+    fn has_block_tick(&self, pos: BlockPos, block: BlockId) -> bool {
         let Some(local) = LocalPos::from_block(pos) else {
             return false;
         };
-        self.chunks
-            .get(&ChunkPos::of_block(pos))
-            .and_then(|chunk| chunk.ticks.as_deref())
+        self.ticks(ChunkPos::of_block(pos))
+            .and_then(|t| t.as_deref())
             .is_some_and(|ticks| {
                 ticks.queues[Kind::Block as usize]
                     .iter()
@@ -360,8 +425,8 @@ impl World {
 
     /// Whether `block` at `pos` is among this game tick's block ticks and
     /// has yet to run.
-    pub fn block_tick_runs_now(&self, pos: BlockPos, block: BlockId) -> bool {
-        let run = &self.tick_run;
+    fn block_tick_runs_now(&self, pos: BlockPos, block: BlockId) -> bool {
+        let run = self.run();
         if run.sorted.is_empty() {
             return run.due[run.next..].contains(&(pos, block.0));
         }
@@ -376,11 +441,11 @@ impl World {
 
     /// Takes this game tick's block ticks. [`Self::next_block_tick`] hands
     /// them out one at a time.
-    pub fn begin_block_ticks(&mut self) {
-        let mut due = std::mem::take(&mut self.tick_run.due);
+    fn begin_block_ticks(&mut self) {
+        let mut due = std::mem::take(&mut self.run_mut().due);
         due.clear();
         self.collect_due(Kind::Block, &mut due);
-        let mut sorted = std::mem::take(&mut self.tick_run.sorted);
+        let mut sorted = std::mem::take(&mut self.run_mut().sorted);
         sorted.clear();
         if due.len() >= TickRun::SORT_FROM {
             sorted.extend(
@@ -390,63 +455,54 @@ impl World {
             );
             sorted.sort_unstable();
         }
-        self.tick_run = TickRun {
+        *self.run_mut() = TickRun {
             due,
             next: 0,
             sorted,
         };
     }
 
-    pub fn next_block_tick(&mut self) -> Option<(BlockPos, u16)> {
-        let tick = self.tick_run.due.get(self.tick_run.next).copied()?;
-        self.tick_run.next += 1;
+    fn next_block_tick(&mut self) -> Option<(BlockPos, u16)> {
+        let tick = self.run().due.get(self.run().next).copied()?;
+        self.run_mut().next += 1;
         Some(tick)
     }
 
     /// Queues a block event for this tick's block event phase. Asking twice
     /// for one that has yet to run is asking once.
-    pub fn queue_block_event(&mut self, event: BlockEvent) {
-        #[cfg(test)]
-        if let Some(trace) = &mut self.trace {
-            trace.push(super::Traced::Event(event));
-        }
-        if !self.block_events.queue[self.block_events.run..].contains(&event) {
-            self.block_events.queue.push(event);
+    fn queue_block_event(&mut self, event: BlockEvent) {
+        self.trace_event(event);
+        let events = self.events();
+        if !events.queue[events.run..].contains(&event) {
+            events.queue.push(event);
         }
     }
 
     /// The next block event to run. Events queued while others run join the
     /// end of the same run.
-    pub fn take_block_event(&mut self) -> Option<BlockEvent> {
-        let events = &mut self.block_events;
+    fn take_block_event(&mut self) -> Option<BlockEvent> {
+        let events = self.events();
         let event = events.queue.get(events.run).copied()?;
         events.run += 1;
         Some(event)
     }
 
     /// Keeps the event just taken for a later tick: its chunk isn't there.
-    pub fn defer_block_event(&mut self) {
-        let events = &mut self.block_events;
+    fn defer_block_event(&mut self) {
+        let events = self.events();
         events.queue.swap(events.deferred, events.run - 1);
         events.deferred += 1;
     }
 
     /// Ends the block event phase, leaving only the deferred events queued.
-    pub fn finish_block_events(&mut self) {
-        let events = &mut self.block_events;
+    fn finish_block_events(&mut self) {
+        let events = self.events();
         events.queue.truncate(events.deferred);
         events.run = 0;
         events.deferred = 0;
     }
 
-    pub(crate) fn schedule_tick(
-        &mut self,
-        kind: Kind,
-        pos: BlockPos,
-        id: u16,
-        delay: u32,
-        priority: i8,
-    ) {
+    fn schedule_tick(&mut self, kind: Kind, pos: BlockPos, id: u16, delay: u32, priority: i8) {
         let Some(local) = LocalPos::from_block(pos) else {
             return;
         };
@@ -454,22 +510,21 @@ impl World {
         // A request for a tick that is already waiting changes nothing, and
         // blocks make many of those. The chunk is only looked at for it:
         // taking a chunk to change makes a save under way copy it first.
-        let queued = |chunk: &Chunk| {
-            chunk
-                .ticks
-                .as_ref()
-                .is_some_and(|ticks| ticks.is_queued(kind, local, id))
+        let Some(slot) = self.ticks(at) else {
+            return;
         };
-        if self.chunks.get(&at).is_none_or(queued) {
+        if slot
+            .as_ref()
+            .is_some_and(|ticks| ticks.is_queued(kind, local, id))
+        {
             return;
         }
-        let Some(chunk) = self.chunks.get_mut(&at) else {
-            return;
-        };
-        let ticks = chunk.ticks.get_or_insert_with(|| {
+        let now = self.game_time();
+        let order = self.next_order();
+        let ticks = self.edit_ticks(at).get_or_insert_with(|| {
             Box::new(ChunkTicks {
                 live: true,
-                saved_at: self.time,
+                saved_at: now,
                 ..ChunkTicks::default()
             })
         });
@@ -478,25 +533,20 @@ impl World {
             Tick {
                 pos: local,
                 id,
-                due: self.time.saturating_add(i64::from(delay)),
+                due: now.saturating_add(i64::from(delay)),
                 priority,
-                order: self.next_tick_order,
+                order,
             },
         );
-        #[cfg(test)]
-        if matches!(kind, Kind::Block)
-            && let Some(trace) = &mut self.trace
-        {
-            trace.push(super::Traced::Scheduled(pos, id, delay, priority));
+        if matches!(kind, Kind::Block) {
+            self.trace_tick(pos, id, delay, priority);
         }
-        self.next_tick_order += 1;
-        self.ticking.insert(at);
-        chunk.dirty = true;
+        self.ticking_mut().insert(at);
     }
 
     /// Takes a phase's work before it runs, so ticks scheduled by those
     /// callbacks are picked up during the next pass of this phase.
-    pub fn due_ticks(&mut self, kind: Kind) -> Vec<(BlockPos, u16)> {
+    fn due_ticks(&mut self, kind: Kind) -> Vec<(BlockPos, u16)> {
         let mut due = Vec::new();
         self.collect_due(kind, &mut due);
         due
@@ -504,31 +554,14 @@ impl World {
 
     fn collect_due(&mut self, kind: Kind, due: &mut Vec<(BlockPos, u16)>) {
         const MAX_TICKS: usize = 65_536;
-        let now = self.time;
+        let now = self.game_time();
         let mut heads: BinaryHeap<_> = self
-            .ticking
+            .ticking()
             .iter()
             .filter_map(|&at| {
-                let ticks = self.chunks.get(&at)?.ticks.as_deref()?;
+                let ticks = self.ticks(at)?.as_deref()?;
                 let head = ready(ticks, kind, now, at)?;
-                // A bounded simulation has no more chunks to wait for.
-                #[cfg(feature = "block-updates")]
-                if self.bounds.is_some() {
-                    return Some(head);
-                }
-                // Glowberry loads only the player's view. Keep due work pending
-                // until its one-chunk neighbourhood is present, as at a vanilla
-                // ticking boundary. The flow search never reaches further.
-                (-1..=1)
-                    .all(|dz| {
-                        (-1..=1).all(|dx| {
-                            self.chunks.contains_key(&ChunkPos {
-                                x: at.x + dx,
-                                z: at.z + dz,
-                            })
-                        })
-                    })
-                    .then_some(head)
+                self.ready(at).then_some(head)
             })
             .collect();
 
@@ -537,106 +570,17 @@ impl World {
                 break;
             };
             let at = ChunkPos { x, z };
-            let chunk = self.chunks.get_mut(&at).expect("indexed chunk");
-            let ticks = chunk.ticks.as_mut().expect("indexed queue");
+            let slot = self.edit_ticks(at);
+            let ticks = slot.as_mut().expect("indexed queue");
             let tick = ticks.queues[kind as usize].pop().expect("due tick");
             due.push((tick.pos.world_pos(at), tick.id));
-            chunk.dirty = true;
+
             if let Some(head) = ready(ticks, kind, now, at) {
                 heads.push(head);
             } else if ticks.is_empty() {
-                chunk.ticks = None;
-                self.ticking.remove(&at);
+                *slot = None;
+                self.ticking_mut().remove(&at);
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use glowberry_data::block;
-
-    use super::*;
-    use crate::world::{storage, tests::scratch_world};
-
-    fn saved_tick(name: &str, pos: BlockPos, delay: i32, priority: i32) -> Tag {
-        Compound::new()
-            .with("i", name)
-            .with("x", pos.x)
-            .with("y", pos.y)
-            .with("z", pos.z)
-            .with("t", delay)
-            .with("p", priority)
-            .into()
-    }
-
-    #[test]
-    fn vanilla_tick_delays_and_priority_survive_the_write_queue() {
-        scratch_world("scheduled-save", |world| {
-            let at = ChunkPos { x: 0, z: 0 };
-            let stone = block::STONE.block();
-            let water = block::WATER.data().fluid.kind().0;
-            let west = BlockPos::new(4, 0, 4);
-            let centre = BlockPos::new(5, 0, 4);
-            let east = BlockPos::new(6, 0, 4);
-            let mut data = storage::save(at, &Chunk::empty(), 80);
-            data.extra.insert(
-                "block_ticks",
-                Tag::list(vec![
-                    saved_tick(stone.name(), west, 8, 0),
-                    saved_tick(stone.name(), centre, 8, -2),
-                ]),
-            );
-            data.extra.insert(
-                "fluid_ticks",
-                Tag::list(vec![
-                    saved_tick("minecraft:water", east, 12, 0),
-                    saved_tick("mod:custom_fluid", centre, 7, 0),
-                ]),
-            );
-
-            let mut chunk = storage::load(data, glowberry_light::Height::OVERWORLD).unwrap();
-            chunk.ticks.as_mut().unwrap().activate(100);
-            world.time = 105;
-            world.chunks.insert(at, Box::new(chunk));
-            world.ticking.insert(at);
-
-            // A duplicate request leaves the earlier request and its priority alone.
-            world.schedule_block_tick(centre, stone, 0);
-            assert!(world.due_ticks(Kind::Block).is_empty());
-
-            let queued = world.chunks.get_mut(&at).unwrap();
-            let nbt = storage::save(at, queued, 105);
-            assert_eq!(
-                nbt.extra.list("block_ticks").unwrap(),
-                &[
-                    saved_tick(stone.name(), west, 3, 0),
-                    saved_tick(stone.name(), centre, 3, -2),
-                ]
-            );
-            assert_eq!(
-                nbt.extra.list("fluid_ticks").unwrap(),
-                &[
-                    saved_tick("mod:custom_fluid", centre, 7, 0),
-                    saved_tick("minecraft:water", east, 7, 0),
-                ]
-            );
-
-            // The same chunk can be requested before it reaches the region file.
-            let pending = queued.ticks.as_mut().unwrap();
-            pending.freeze_at(105);
-            pending.activate(200);
-            world.time = 202;
-            assert!(world.due_ticks(Kind::Block).is_empty());
-            world.time = 203;
-            assert_eq!(
-                world.due_ticks(Kind::Block),
-                [(centre, stone.0), (west, stone.0)]
-            );
-            assert!(world.due_ticks(Kind::Fluid).is_empty());
-            world.time = 207;
-            assert_eq!(world.due_ticks(Kind::Fluid), [(east, water)]);
-            assert!(world.chunks[&at].ticks.is_none());
-        });
     }
 }

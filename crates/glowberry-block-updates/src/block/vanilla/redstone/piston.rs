@@ -6,20 +6,21 @@
 //! and set down in, quasi-connectivity, the 12 block limit and what a short
 //! pulse does to a sticky piston all come from its traces.
 
+use crate::block::Host;
 use glowberry_data::{
     BlockState, PistonResponse, block,
     property::{Direction, EXTENDED, FACING, PISTON_TYPE, PistonKind, WATERLOGGED},
 };
 use glowberry_protocol::packets::block::BlockPos;
 
-use super::super::{LOOKING_AWAY, set};
+use super::super::set;
 use crate::{
+    DIRECTION_IDS, MovingBlock,
     block::{
         Behaviour, BlockWorld, DirectionExt, Effect, NEIGHBOUR_ORDER, NeighbourChange, flags,
         redstone::{POWER_ORDER, Wires, java_set_order},
         relative,
     },
-    block_entity::{BlockEntityData, DIRECTION_IDS, MovingBlock},
 };
 
 /// The most blocks one piston moves.
@@ -32,43 +33,46 @@ const RETRACT: u8 = 1;
 /// a sticky piston leaves that block behind.
 const RETRACT_ALONE: u8 = 2;
 
-pub static PISTON: Behaviour = Behaviour {
-    neighbour_changed: react,
-    on_write: |level, pos, state, old| {
-        // A base that has just finished retracting may be powered again.
-        if old.block() != state.block() && level.moving_block(pos).is_none() {
-            react(level, pos, state);
-        }
-    },
-    block_event,
-    ..LOOKING_AWAY
-};
+impl<W: Host> Behaviour<W> {
+    pub const PISTON: Self = Behaviour {
+        neighbour_changed: react,
+        on_write: |level, pos, state, old| {
+            // A base that has just finished retracting may be powered again.
+            if old.block() != state.block() && level.moving_block(pos).is_none() {
+                react(level, pos, state);
+            }
+        },
+        block_event,
+        ..Self::LOOKING_AWAY
+    };
 
-pub static PISTON_HEAD: Behaviour = Behaviour {
-    placement: |_, _| None,
-    reshape: |level, change| {
-        let facing = facing(change.state);
-        if change.direction == facing.opposite() && !head_has_base(level, change.pos, change.state)
-        {
-            block::AIR
-        } else {
-            change.state
-        }
-    },
-    // The base is the part that reads power.
-    neighbour_changed: |level, pos, state| {
-        if head_has_base(level, pos, state) {
-            level.notify(relative(pos, facing(state).opposite()), level.source());
-        }
-    },
-    after_replacement: |level, pos, state, _| {
-        let base = relative(pos, facing(state).opposite());
-        if is_base_of(state, level.block(base)) {
-            level.break_unsupported(base);
-        }
-    },
-    ..Behaviour::DEFAULT
-};
+    pub const PISTON_HEAD: Self = Behaviour {
+        placement: |_, _| None,
+        reshape: |level, change| {
+            let facing = facing(change.state);
+            if change.direction == facing.opposite()
+                && !head_has_base(level, change.pos, change.state)
+            {
+                block::AIR
+            } else {
+                change.state
+            }
+        },
+        // The base is the part that reads power.
+        neighbour_changed: |level, pos, state| {
+            if head_has_base(level, pos, state) {
+                level.notify(relative(pos, facing(state).opposite()), level.source());
+            }
+        },
+        after_replacement: |level, pos, state, _| {
+            let base = relative(pos, facing(state).opposite());
+            if is_base_of(state, level.block(base)) {
+                level.break_unsupported(base);
+            }
+        },
+        ..Behaviour::DEFAULT
+    };
+}
 
 fn facing(state: BlockState) -> Direction {
     state.get(FACING).unwrap_or(Direction::North)
@@ -103,7 +107,7 @@ fn is_base_of(head: BlockState, base: BlockState) -> bool {
         && facing(base) == facing(head)
 }
 
-fn head_has_base(level: &BlockWorld<'_>, pos: BlockPos, head: BlockState) -> bool {
+fn head_has_base<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, head: BlockState) -> bool {
     let behind = level.block(relative(pos, facing(head).opposite()));
     is_base_of(head, behind) || (is_moving(behind) && facing(behind) == facing(head))
 }
@@ -115,7 +119,7 @@ fn offset(pos: BlockPos, direction: Direction, steps: i32) -> BlockPos {
 
 /// Whether anything powers the piston. Its face takes no power, and what
 /// would power the block above counts too: quasi-connectivity.
-fn powered(level: &BlockWorld<'_>, pos: BlockPos, facing: Direction) -> bool {
+fn powered<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, facing: Direction) -> bool {
     let from = |at: BlockPos, direction: Direction| {
         level.power_from(relative(at, direction), direction.opposite(), Wires::Count) > 0
     };
@@ -132,7 +136,7 @@ fn powered(level: &BlockWorld<'_>, pos: BlockPos, facing: Direction) -> bool {
 }
 
 /// Asks for the block event that brings the piston in line with its power.
-fn react(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+fn react<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     let facing = facing(state);
     let powered = powered(level, pos, facing);
     let extended = state.get(EXTENDED) == Some(true);
@@ -153,7 +157,7 @@ fn react(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
                 moving.extending
                     && (moving.steps < 1
                         || moving.ticked == level.game_time() as u32
-                        || level.world().is_some_and(|world| world.handling_tick))
+                        || level.world().is_some_and(|world| world.handling_tick()))
             });
         let kind = if still_going_out {
             RETRACT_ALONE
@@ -171,8 +175,8 @@ fn direction_id(direction: Direction) -> u8 {
         .unwrap_or(0) as u8
 }
 
-fn block_event(
-    level: &mut BlockWorld<'_>,
+fn block_event<W: Host>(
+    level: &mut BlockWorld<'_, W>,
     pos: BlockPos,
     state: BlockState,
     kind: u8,
@@ -274,8 +278,8 @@ fn stick_together(a: BlockState, b: BlockState) -> bool {
 /// Whether a piston may move the block. `along` is the way the caller is
 /// looking at the block from, which decides blocks that are pushed but
 /// never pulled.
-fn pushable(
-    level: &BlockWorld<'_>,
+fn pushable<W: Host>(
+    level: &BlockWorld<'_, W>,
     state: BlockState,
     pos: BlockPos,
     motion: Direction,
@@ -339,9 +343,9 @@ pub struct Structure {
 
 impl Structure {
     /// Finds what moves. `false` means the piston is stuck.
-    fn resolve(
+    fn resolve<W: Host>(
         &mut self,
-        level: &BlockWorld<'_>,
+        level: &BlockWorld<'_, W>,
         piston: BlockPos,
         facing: Direction,
         extending: bool,
@@ -355,8 +359,7 @@ impl Structure {
             (offset(piston, facing, 2), facing.opposite())
         };
         self.motion = Some(motion);
-        #[cfg(feature = "block-updates")]
-        if let Some(bounds) = level.world().and_then(|world| world.bounds)
+        if let Some(bounds) = level.world().and_then(|world| world.bounds())
             && !bounds.contains(start)
         {
             return false;
@@ -382,8 +385,7 @@ impl Structure {
             index += 1;
         }
         // Reject the whole stroke before taking up any block at the edge.
-        #[cfg(feature = "block-updates")]
-        if let Some(bounds) = level.world().and_then(|world| world.bounds) {
+        if let Some(bounds) = level.world().and_then(|world| world.bounds()) {
             return self
                 .push
                 .iter()
@@ -399,7 +401,12 @@ impl Structure {
     /// Takes in the row of blocks through `origin`: those a sticky block
     /// drags behind it, then those pushed ahead. `along` is the way the
     /// row was reached.
-    fn line(&mut self, level: &BlockWorld<'_>, origin: BlockPos, along: Direction) -> bool {
+    fn line<W: Host>(
+        &mut self,
+        level: &BlockWorld<'_, W>,
+        origin: BlockPos,
+        along: Direction,
+    ) -> bool {
         let motion = self.motion();
         let mut state = level.block(origin);
         if state.data().is_air()
@@ -471,7 +478,7 @@ impl Structure {
     }
 
     /// Takes in what a sticky block at `pos` holds on to at its sides.
-    fn branches(&mut self, level: &BlockWorld<'_>, pos: BlockPos) -> bool {
+    fn branches<W: Host>(&mut self, level: &BlockWorld<'_, W>, pos: BlockPos) -> bool {
         let state = level.block(pos);
         let motion = self.motion();
         for direction in POWER_ORDER {
@@ -489,7 +496,12 @@ impl Structure {
 
 /// Moves what the piston at `pos` pushes, or what a sticky one pulls.
 /// `false` means nothing could move.
-fn shift(level: &mut BlockWorld<'_>, pos: BlockPos, facing: Direction, extending: bool) -> bool {
+fn shift<W: Host>(
+    level: &mut BlockWorld<'_, W>,
+    pos: BlockPos,
+    facing: Direction,
+    extending: bool,
+) -> bool {
     let head = relative(pos, facing);
     if !extending && level.block(head).block() == block::PISTON_HEAD.block() {
         level.set_block(head, block::AIR, flags::NO_RESHAPE);
@@ -504,9 +516,9 @@ fn shift(level: &mut BlockWorld<'_>, pos: BlockPos, facing: Direction, extending
 }
 
 impl Structure {
-    fn carry(
+    fn carry<W: Host>(
         &mut self,
-        level: &mut BlockWorld<'_>,
+        level: &mut BlockWorld<'_, W>,
         piston: BlockPos,
         facing: Direction,
         extending: bool,
@@ -533,23 +545,11 @@ impl Structure {
             let state = level.block(pos);
             self.broken.push(state);
             // Capture the inventory before the piston replaces the box.
-            if let Some(storage) = level
-                .world()
-                .and_then(|world| world.block_entity(pos))
-                .and_then(|be| be.as_storage())
-                .filter(|s| s.kind == crate::block_entity::StorageKind::ShulkerBox)
-            {
-                if level
-                    .world()
-                    .is_some_and(|world| world.game_rules().get_bool("minecraft:block_drops", true))
-                {
-                    let item =
-                        glowberry_protocol::item::ItemStack::new(state.block().as_item(), 1, None);
-                    let stack = storage.pack_shulker(item);
-                    level.effects.push(Effect::DropItem { pos, stack });
-                }
-            } else {
-                level.effects.push(Effect::Drops { pos, state });
+            if let Some(drop) = level.world().map_or_else(
+                || Some(Effect::Drops { pos, state }),
+                |world| world.piston_drop(pos, state),
+            ) {
+                level.effects.push(drop);
             }
             level.set_block(pos, block::AIR, flags::SEND | flags::NO_RESHAPE);
         }
@@ -612,7 +612,27 @@ impl Structure {
     }
 }
 
-impl BlockWorld<'_> {
+impl<W: Host> BlockWorld<'_, W> {
+    /// Advance in launch order. The host sweeps entities before each half step.
+    pub fn advance_pistons(
+        &mut self,
+        moving: &mut Vec<BlockPos>,
+        mut sweep: impl FnMut(&mut Self, BlockPos, MovingBlock),
+    ) {
+        let now = self.game_time() as u32;
+        moving.retain(|&pos| {
+            // A second entry for a block that already moved this tick is stale.
+            let Some(block) = self.moving_block(pos).filter(|b| b.ticked != now) else {
+                return false;
+            };
+            if block.steps < 2 {
+                sweep(self, pos, block);
+            }
+            advance(self, pos);
+            self.moving_block(pos).is_some()
+        });
+    }
+
     /// The block a piston is moving into `pos`.
     pub fn moving_block(&self, pos: BlockPos) -> Option<MovingBlock> {
         self.world()?.moving_block(pos)
@@ -620,7 +640,7 @@ impl BlockWorld<'_> {
 
     fn set_moving(&mut self, pos: BlockPos, moving: MovingBlock) {
         if let Some(world) = self.world_mut() {
-            world.set_block_entity(pos, BlockEntityData::Moving(moving));
+            world.start_moving(pos, moving);
         }
     }
 
@@ -638,7 +658,11 @@ impl BlockWorld<'_> {
 /// The state `state` takes at `pos` once each neighbour has had its say,
 /// with the ticks that asks for. An observer set down by a piston starts
 /// its pulse here.
-fn settle(level: &mut BlockWorld<'_>, pos: BlockPos, mut state: BlockState) -> BlockState {
+fn settle<W: Host>(
+    level: &mut BlockWorld<'_, W>,
+    pos: BlockPos,
+    mut state: BlockState,
+) -> BlockState {
     for direction in NEIGHBOUR_ORDER {
         let change = NeighbourChange {
             pos,
@@ -654,7 +678,7 @@ fn settle(level: &mut BlockWorld<'_>, pos: BlockPos, mut state: BlockState) -> B
 
 /// One tick of the block moving into `pos`: half a block further, or its
 /// arrival once it has gone the whole way.
-pub fn advance(level: &mut BlockWorld<'_>, pos: BlockPos) {
+pub fn advance<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos) {
     let Some(mut moving) = level.moving_block(pos) else {
         return;
     };
@@ -663,13 +687,13 @@ pub fn advance(level: &mut BlockWorld<'_>, pos: BlockPos) {
         moving.saved_steps = moving.steps;
         moving.steps += 1;
         moving.ticked = now;
-        if let Some(entity) = level.world_mut().and_then(|w| w.block_entity_mut(pos)) {
-            entity.data = BlockEntityData::Moving(moving);
+        if let Some(world) = level.world_mut() {
+            world.advance_moving(pos, moving);
         }
         return;
     }
     if let Some(world) = level.world_mut() {
-        world.remove_block_entity(pos);
+        world.remove_moving(pos);
     }
     if !is_moving(level.block(pos)) {
         return;
@@ -691,12 +715,12 @@ pub fn advance(level: &mut BlockWorld<'_>, pos: BlockPos) {
 
 /// Ends a move early, as a piston does to its own head and to the block
 /// it was pushing when it is told to retract mid-stroke.
-fn arrive_now(level: &mut BlockWorld<'_>, pos: BlockPos) {
+fn arrive_now<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos) {
     let Some(moving) = level.moving_block(pos) else {
         return;
     };
     if let Some(world) = level.world_mut() {
-        world.remove_block_entity(pos);
+        world.remove_moving(pos);
     }
     if !is_moving(level.block(pos)) {
         return;

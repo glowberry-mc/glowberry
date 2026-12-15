@@ -12,49 +12,18 @@ use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 use super::{GameMode, Player, projectiles::Shot};
 use crate::{
     block::{
-        BlockWorld, DirectionExt, Dispense, EntityView, advance_moving_block, dispense_slot,
-        entered_tripwire, hit_target, is_plate, is_target, is_tripwire, redstone, stepped_on,
+        BlockWorld, DirectionExt, Dispense, EntityView, dispense_slot, entered_tripwire,
+        hit_target, is_plate, is_target, is_tripwire, redstone, stepped_on,
     },
     entity::{Entities, arrow::Pickup, intersects, projectile},
 };
 
-#[cfg(any(test, feature = "block-updates"))]
-pub(super) fn builder(pos: BlockPos, hand: &ItemStack) -> crate::block::Actor<'_> {
-    static EMPTY: ItemStack = ItemStack::EMPTY;
-    crate::block::Actor {
-        entity_id: 0,
-        position: [
-            f64::from(pos.x) + 0.5,
-            f64::from(pos.y),
-            f64::from(pos.z) + 0.5,
-        ],
-        yaw: 0.0,
-        pitch: 0.0,
-        sneaking: false,
-        eye_height: 1.62,
-        main_hand: hand,
-        off_hand: &EMPTY,
-        creative: true,
-        hungry: false,
-        may_build: true,
-    }
-}
-
-#[cfg(any(test, feature = "block-updates"))]
-impl BlockWorld<'_> {
-    /// The redstone probe and the standalone simulator both use an empty hand.
-    pub(super) fn use_empty_hand(&mut self, pos: BlockPos) {
-        let hand = ItemStack::EMPTY;
-        let actor = builder(pos, &hand);
-        let state = self.block(pos);
-        (self.rules.interact(state))(self, pos, state, &actor);
-    }
-}
-
+#[cfg(test)]
+pub(super) use glowberry_block_updates::block::interact::builder;
 /// The players and entities, as blocks see them.
-pub(super) struct Present<'a> {
+pub struct Present<'a> {
     pub entities: &'a Entities,
-    pub players: &'a [Player],
+    pub(super) players: &'a [Player],
 }
 
 impl EntityView for Present<'_> {
@@ -313,26 +282,19 @@ impl super::Game {
             return;
         }
         let mut moving = std::mem::take(&mut self.world.moving_blocks);
-        let now = self.world.game_time() as u32;
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
         let mut pushes = piston::Pushes::default();
         let mut frames = smallvec::SmallVec::<[_; 4]>::new();
-        moving.retain(|&pos| {
-            // A second entry for a block that already moved this tick is stale.
-            let Some(block) = level.moving_block(pos).filter(|b| b.ticked != now) else {
-                return false;
-            };
-            if block.steps < 2 && !(self.entities.is_empty() && self.players.is_empty()) {
+        level.advance_pistons(&mut moving, |level, pos, block| {
+            if !(self.entities.is_empty() && self.players.is_empty()) {
                 frames.extend(pushes.advance(
-                    &mut level,
+                    level,
                     &mut self.entities,
                     &mut self.players,
                     pos,
                     block,
                 ));
             }
-            advance_moving_block(&mut level, pos);
-            level.moving_block(pos).is_some()
         });
         let effects = level.effects;
         moving.append(&mut self.world.moving_blocks);

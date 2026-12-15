@@ -145,11 +145,6 @@ fn advance(level: &mut BlockWorld<'_>, pos: BlockPos, plant: BlockState, seed: i
         return;
     }
 
-    // The standalone block simulator has no content images.
-    #[cfg(feature = "block-updates")]
-    if level.world().is_some_and(|world| world.bounds.is_some()) {
-        return;
-    }
     let mut random = FeatureRandom::new(seed);
     let plot = plot::Plot::new(level);
     let kind = plant.block();

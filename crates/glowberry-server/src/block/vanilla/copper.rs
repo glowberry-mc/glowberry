@@ -3,8 +3,8 @@
 use glowberry_data::{
     BlockState, block,
     property::{
-        CHEST_TYPE, COPPER_GOLEM_POSE, ChestHalf, CopperGolemPose, DOUBLE_BLOCK_HALF, FACING, LIT,
-        POWERED, TallHalf,
+        CHEST_TYPE, COPPER_GOLEM_POSE, ChestHalf, CopperGolemPose, DOUBLE_BLOCK_HALF, FACING,
+        TallHalf,
     },
     tags,
 };
@@ -107,35 +107,6 @@ pub(crate) fn strike(level: &mut BlockWorld<'_>, pos: BlockPos) {
             from = at;
         }
     }
-}
-
-pub(super) static BULB: Behaviour = Behaviour {
-    on_write: |level, pos, state, old| {
-        if old.block() != state.block() {
-            power(level, pos, state);
-        }
-    },
-    neighbour_changed: power,
-    ..Behaviour::DEFAULT
-};
-
-fn power(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
-    let powered = level.is_powered(pos);
-    if state.get(POWERED) == Some(powered) {
-        return;
-    }
-    let mut next = set(state, POWERED, powered);
-    if powered {
-        let lit = state.get(LIT) != Some(true);
-        next = set(next, LIT, lit);
-        let sound = if lit {
-            "minecraft:block.copper_bulb.turn_on"
-        } else {
-            "minecraft:block.copper_bulb.turn_off"
-        };
-        level.play_sound(None, pos, sound, 1.0, 1.0);
-    }
-    level.set_block(pos, next, flags::DEFAULT);
 }
 
 pub(super) static STATUE: Behaviour = Behaviour {

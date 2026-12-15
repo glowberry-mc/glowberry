@@ -3,14 +3,14 @@
 use glowberry_data::{
     BlockState, TagKey, block,
     property::{
-        AXIS, BlockHalf, CANDLES, Direction, ENABLED, FACING, HALF, LAYERS, LIT, SIGNAL_FIRE,
-        SLAB_TYPE, SNOWY as SNOWY_PROPERTY, SlabLayer, WATERLOGGED,
+        AXIS, CANDLES, Direction, FACING, LAYERS, LIT, SIGNAL_FIRE, SLAB_TYPE,
+        SNOWY as SNOWY_PROPERTY, SlabLayer, WATERLOGGED,
     },
     tags,
 };
 use glowberry_protocol::packets::block::BlockPos;
 
-use super::{Behaviour, has, redstone, set, toggle_open, unless, waterlog};
+use super::{Behaviour, has, redstone, set, unless, waterlog};
 use crate::block::behaviour::default_replaceable;
 use crate::block::{
     BlockWorld, DirectionExt, NeighbourChange, Placing, Support, relative, shape::face_supports,
@@ -79,34 +79,7 @@ pub static SLAB: Behaviour = Behaviour {
 
 /// Trapdoors: hinged on the clicked side, or flat against the block
 /// above or below. Power opens them.
-pub static TRAPDOOR: Behaviour = Behaviour {
-    interact: toggle_open,
-    neighbour_changed: redstone::trapdoor_changed,
-    placement: |context, block| {
-        let face = context.face();
-        let state = block.default_state();
-        let state = if !context.into_clicked && face.is_horizontal() {
-            let half = if context.click_height() > 0.5 {
-                BlockHalf::Top
-            } else {
-                BlockHalf::Bottom
-            };
-            set(set(state, FACING, face), HALF, half)
-        } else {
-            let half = if face == Direction::Up {
-                BlockHalf::Bottom
-            } else {
-                BlockHalf::Top
-            };
-            let facing = context.look_horizontal().opposite();
-            set(set(state, FACING, facing), HALF, half)
-        };
-        let powered = context.level.is_powered(context.pos());
-        Some(waterlog(context, redstone::placed(state, powered)))
-    },
-    ..Behaviour::DEFAULT
-};
-
+pub static TRAPDOOR: Behaviour = Behaviour::TRAPDOOR;
 /// Furnaces, carved pumpkins, looms and the like: face the player.
 pub static HORIZONTAL_AWAY: Behaviour = Behaviour {
     placement: |context, block| {
@@ -119,49 +92,9 @@ pub static HORIZONTAL_AWAY: Behaviour = Behaviour {
     ..Behaviour::DEFAULT
 };
 
-/// Dispensers, droppers, pistons and barrels: face the player in 3D.
-pub static LOOKING_AWAY: Behaviour = Behaviour {
-    placement: |context, block| {
-        let facing = context.look_nearest().opposite();
-        Some(waterlog(
-            context,
-            set(block.default_state(), FACING, facing),
-        ))
-    },
-    ..Behaviour::DEFAULT
-};
-
-/// Observers: face where the player looks, so its face watches the far side.
-pub static LOOKING: Behaviour = Behaviour {
-    placement: |context, block| {
-        let facing = context.look_nearest();
-        Some(set(block.default_state(), FACING, facing))
-    },
-    ..Behaviour::DEFAULT
-};
-
-/// Shulker boxes, end rods and lightning rods: point out of the clicked face.
-/// End rods flip to stack on an end rod that points the same way.
-pub static CLICKED_FACE: Behaviour = Behaviour {
-    placement: |context, block| {
-        let face = context.face();
-        let behind = context.block(relative(context.pos(), face.opposite()));
-        let facing = if behind.block() == block
-            && behind.get(FACING) == Some(face)
-            && block.name() == "minecraft:end_rod"
-        {
-            face.opposite()
-        } else {
-            face
-        };
-        Some(waterlog(
-            context,
-            set(block.default_state(), FACING, facing),
-        ))
-    },
-    ..Behaviour::DEFAULT
-};
-
+pub static LOOKING: Behaviour = Behaviour::LOOKING;
+pub static LOOKING_AWAY: Behaviour = Behaviour::LOOKING_AWAY;
+pub static CLICKED_FACE: Behaviour = Behaviour::CLICKED_FACE;
 /// Carpets: anything but air below.
 pub static CARPET: Behaviour = Behaviour {
     supported: |level, pos, _| !level.block(relative(pos, Direction::Down)).data().is_air(),
@@ -378,22 +311,7 @@ pub static CAMPFIRE: Behaviour = Behaviour {
     ..Behaviour::DEFAULT
 };
 
-/// Hoppers point into the block clicked, or down when clicked from above
-/// or below.
 pub static HOPPER: Behaviour = Behaviour {
-    placement: |context, block| {
-        let into = match context.face().opposite() {
-            Direction::Up => Direction::Down,
-            into => into,
-        };
-        let enabled = !context.level.is_powered(context.pos());
-        Some(set(
-            set(block.default_state(), FACING, into),
-            ENABLED,
-            enabled,
-        ))
-    },
-    neighbour_changed: redstone::hopper_changed,
     on_write: |level, pos, state, old| {
         if old.block() != state.block() {
             if let Some(world) = level.world_mut() {
@@ -406,43 +324,7 @@ pub static HOPPER: Behaviour = Behaviour {
             redstone::hopper_changed(level, pos, state);
         }
     },
-    ..Behaviour::DEFAULT
+    ..Behaviour::HOPPER
 };
 
-/// Whether the block below has a top that rails and repeaters can stand on.
-fn firm_below(level: &BlockWorld<'_>, pos: BlockPos) -> bool {
-    let below = level.block(relative(pos, Direction::Down));
-    level
-        .rules
-        .face_supports(below, Direction::Up, Support::Rim)
-}
-
-/// Lose the block when what is under it no longer holds it. Vanilla checks
-/// on any neighbour's change, not only the block below's.
-fn drop_unless_firm(level: &BlockWorld<'_>, update: NeighbourChange) -> BlockState {
-    unless(firm_below(level, update.pos), update.state)
-}
-
-pub(super) static GENERATION_FIRM: Behaviour = Behaviour {
-    reshape: drop_unless_firm,
-    ..Behaviour::DEFAULT
-};
-
-/// Repeaters and comparators face away from the player, on a firm top.
-pub static DIODE: Behaviour = Behaviour {
-    placement: |context, block| {
-        Some(set(
-            block.default_state(),
-            FACING,
-            context.look_horizontal().opposite(),
-        ))
-    },
-    supported: |level, pos, _| firm_below(level, pos),
-    neighbour_changed: |level, pos, _| {
-        if !firm_below(level, pos) {
-            level.remove_unsupported(pos);
-        }
-    },
-    generation: Some(&GENERATION_FIRM),
-    ..Behaviour::DEFAULT
-};
+pub static DIODE: Behaviour = Behaviour::DIODE;

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::{block::relative, world::scheduled::Kind};
+use glowberry_block_updates::scheduled::TickStorage;
 
 #[test]
 fn matches_vanilla_natural_trace_in_world() {

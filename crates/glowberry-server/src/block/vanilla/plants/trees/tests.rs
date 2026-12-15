@@ -174,10 +174,3 @@ fn mushroom_ticks(rules: &Rules, f: &[&str], darken: u8) {
     assert_eq!(expected.next(), None);
     println!("{:?} -> {} new mushrooms", &f[..6], f.len() - 6);
 }
-
-impl BlockWorld<'_> {
-    /// Feed the hive tests the actual configured tree, including its block entity.
-    pub(crate) fn grow_test_tree(&mut self, at: BlockPos, tree: &Feature, seed: i64) {
-        plot::Plot::new(self).grow(tree, &mut FeatureRandom::new(seed), &[at]);
-    }
-}

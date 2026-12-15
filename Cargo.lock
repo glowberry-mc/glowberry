@@ -793,7 +793,12 @@ dependencies = [
 name = "glowberry-block-updates"
 version = "0.1.0"
 dependencies = [
- "glowberry-server",
+ "glowberry-data",
+ "glowberry-light",
+ "glowberry-nbt",
+ "glowberry-protocol",
+ "smallvec",
+ "thiserror",
 ]
 
 [[package]]
@@ -888,6 +893,7 @@ dependencies = [
  "getrandom 0.4.3",
  "glowberry-anvil",
  "glowberry-bake",
+ "glowberry-block-updates",
  "glowberry-data",
  "glowberry-datagen",
  "glowberry-features",

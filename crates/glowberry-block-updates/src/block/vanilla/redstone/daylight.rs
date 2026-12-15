@@ -3,6 +3,7 @@
 
 use std::f32::consts::{PI, TAU};
 
+use crate::block::Host;
 use glowberry_data::{
     BlockState, block,
     property::{INVERTED, POWER},
@@ -12,17 +13,20 @@ use glowberry_protocol::packets::block::BlockPos;
 use super::super::set;
 use crate::block::{Behaviour, BlockWorld, flags};
 
-pub static DETECTOR: Behaviour = Behaviour {
-    power: |_, _, state, _| state.get(POWER).unwrap_or(0),
-    ..Behaviour::DEFAULT
-};
+impl<W: Host> Behaviour<W> {
+    pub const DETECTOR: Self = Behaviour {
+        interact: super::switch::invert_detector,
+        power: |_, _, state, _| state.get(POWER).unwrap_or(0),
+        ..Behaviour::DEFAULT
+    };
+}
 
 pub fn is_detector(state: BlockState) -> bool {
     state.block() == block::DAYLIGHT_DETECTOR.block()
 }
 
 /// Reads the sky and sets the detector's signal to match.
-pub fn measure(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+pub fn measure<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     let Some(world) = level.world() else {
         return;
     };
@@ -40,5 +44,19 @@ pub fn measure(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
     let signal = signal.clamp(0, 15) as u8;
     if state.get(POWER) != Some(signal) {
         level.set_block(pos, set(state, POWER, signal), flags::DEFAULT);
+    }
+}
+
+impl<W: Host> BlockWorld<'_, W> {
+    /// Called once a second, after the inventory tickers.
+    pub fn update_daylight(&mut self, detectors: &mut Vec<BlockPos>) {
+        detectors.retain(|&pos| {
+            let state = self.block(pos);
+            if !is_detector(state) {
+                return false;
+            }
+            measure(self, pos, state);
+            true
+        });
     }
 }

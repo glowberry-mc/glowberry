@@ -11,18 +11,9 @@ use glowberry_protocol::{
     packets::block::{BlockPos, Hand, LevelEvent, Sound},
 };
 
-use super::{Behaviour, DirectionExt, NEIGHBOUR_ORDER, NeighbourChange, Rules, relative};
-use crate::{
-    block_entity::{
-        BlockEntityData,
-        furnace::{Furnace, FurnaceKind},
-    },
-    world::{
-        World,
-        chunk::{ChunkPos, HEIGHT, MIN_Y},
-        fluid,
-    },
-};
+use super::{Behaviour, DirectionExt, NEIGHBOUR_ORDER, NeighbourChange, relative};
+use super::{Host, Registry, fluid};
+use crate::scheduled::{ChunkPos, HEIGHT, MIN_Y};
 use glowberry_data::property::Direction;
 
 use super::redstone;
@@ -49,7 +40,7 @@ pub mod flags {
 }
 
 /// How far one write may ripple through shape updates before it stops, as in vanilla.
-pub(super) const RIPPLE_BUDGET: u32 = 512;
+pub const RIPPLE_BUDGET: u32 = 512;
 
 /// How many neighbour and shape updates one change may set off, vanilla's
 /// default for `max-chained-neighbor-updates`.
@@ -186,7 +177,7 @@ impl SettledWires {
 }
 
 impl Changes {
-    pub(crate) fn record(&mut self, pos: BlockPos, send: bool) {
+    pub fn record(&mut self, pos: BlockPos, send: bool) {
         let changed = self.chunks.entry(ChunkPos::of_block(pos)).or_default();
         if send {
             let relative = ((pos.x & 15) << 8 | (pos.z & 15) << 4 | (pos.y & 15)) as u16;
@@ -211,7 +202,7 @@ pub enum HeldItemChange {
 
 /// Something the game loop sends straight away rather than at the end of the tick.
 #[derive(Debug)]
-pub enum Effect {
+pub enum Effect<D> {
     AwardStat {
         entity_id: i32,
         family: u8,
@@ -313,10 +304,10 @@ pub enum Effect {
     Dispense {
         pos: BlockPos,
         facing: Direction,
-        item: super::vanilla::redstone::Dispense,
+        item: D,
     },
     /// A block took a block event, which the players near it hear about.
-    BlockEvent(crate::world::scheduled::BlockEvent),
+    BlockEvent(crate::scheduled::BlockEvent),
 }
 
 /// What blocks may ask about the entities around them.
@@ -330,12 +321,24 @@ pub trait EntityView {
     fn player_near(&self, pos: BlockPos, radius: i32) -> bool;
 }
 
+impl EntityView for () {
+    fn cart_signal(&self, _: &Aabb) -> Option<u8> {
+        None
+    }
+    fn count_in(&self, _: &Aabb, _: bool) -> u32 {
+        0
+    }
+    fn player_near(&self, _: BlockPos, _: i32) -> bool {
+        false
+    }
+}
+
 /// Somewhere blocks live: the world, or a scratch area in tests.
-pub trait Blocks {
+pub trait Blocks<W: Host> {
     /// The block at `pos`: void air outside the world or loaded chunks.
     fn block(&self, pos: BlockPos) -> BlockState;
-    fn biome(&self, pos: [i32; 3]) -> u16 {
-        self.world().map_or(0, |world| world.biome(pos))
+    fn biome(&self, _pos: [i32; 3]) -> u16 {
+        0
     }
     /// Light before any daylight or weather adjustment.
     fn brightness(&self, _pos: BlockPos) -> u8 {
@@ -355,16 +358,24 @@ pub trait Blocks {
         &mut self,
         pos: BlockPos,
         state: BlockState,
-        _effects: &mut Vec<Effect>,
+        _effects: &mut Vec<Effect<W::Dispense>>,
     ) -> Option<BlockState> {
         self.set_block(pos, state)
     }
+    /// Live worlds return `Access::Live(self)`. A plot may borrow the host's
+    /// clocks and random stream but must keep its own block storage.
+    fn access(&mut self) -> Access<'_, W>
+    where
+        Self: Sized,
+    {
+        Access::Scratch(self)
+    }
     /// The live world behind this, for scheduled ticks, block events and
     /// block entities. A scratch area has none.
-    fn world(&self) -> Option<&World> {
+    fn world(&self) -> Option<&W> {
         None
     }
-    fn world_mut(&mut self) -> Option<&mut World> {
+    fn world_mut(&mut self) -> Option<&mut W> {
         None
     }
     /// Whether the environment evaporates water.
@@ -381,101 +392,34 @@ pub trait Blocks {
     }
 }
 
-impl Blocks for World {
-    fn world(&self) -> Option<&World> {
-        Some(self)
-    }
-
-    fn world_mut(&mut self) -> Option<&mut World> {
-        Some(self)
-    }
-
-    fn block(&self, pos: BlockPos) -> BlockState {
-        World::block(self, pos)
-    }
-
-    fn brightness(&self, pos: BlockPos) -> u8 {
-        World::brightness(self, pos)
-    }
-
-    fn ambient_brightness(&self, pos: BlockPos) -> u8 {
-        self.local_brightness(pos, self.sky_darken())
-    }
-
-    fn block_entity_data(&self, pos: BlockPos) -> Option<Box<Compound>> {
-        self.block_entity(pos)
-            .map(|be| Box::new(be.data.save_nbt(pos, self.game_time())))
-    }
-
-    fn water_evaporates(&self) -> bool {
-        self.dimension().water_evaporates()
-    }
-
-    fn min_y(&self) -> i32 {
-        World::min_y(self)
-    }
-
-    fn max_y(&self) -> i32 {
-        World::max_y(self)
-    }
-
-    fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState> {
-        self.replace_block(pos, state, &mut Vec::new())
-    }
-
-    fn replace_block(
-        &mut self,
-        pos: BlockPos,
-        state: BlockState,
-        effects: &mut Vec<Effect>,
-    ) -> Option<BlockState> {
-        let old = self.set_block_with_drops(pos, state, |stack| {
-            effects.push(Effect::DropItem { pos, stack })
-        })?;
-        if old.block() != state.block()
-            && state.block().data().block_entity_type().is_some()
-            && let Some(kind) = FurnaceKind::from_id(state.block().name())
-        {
-            self.set_block_entity(pos, BlockEntityData::Furnace(Box::new(Furnace::new(kind))));
-        }
-        if old.block() != state.block()
-            && glowberry_data::tags::block::CAMPFIRES.contains(state.block().0)
-        {
-            self.set_block_entity(pos, BlockEntityData::Campfire(Box::default()));
-        }
-        if old.block() != state.block() && state.block() == block::BREWING_STAND.block() {
-            use crate::block_entity::{StorageBlockEntity, StorageKind};
-            self.set_block_entity(
-                pos,
-                BlockEntityData::Storage(StorageBlockEntity::new(StorageKind::BrewingStand)),
-            );
-        }
-        if old.block() != state.block() && super::vanilla::redstone::is_daylight_detector(state) {
-            self.watch_daylight_detector(pos);
-        }
-        Some(old)
-    }
+// Scratch plots can have different storage. The live path calls the concrete host directly.
+pub enum Access<'a, W: Host> {
+    Live(&'a mut W),
+    Scratch(&'a mut dyn Blocks<W>),
 }
-
 /// The world as block logic sees it: reads, and writes that let the
 /// neighbours react and record what clients need to hear about.
-pub struct BlockWorld<'a> {
-    world: &'a mut dyn Blocks,
-    pub rules: &'a Rules,
+pub struct BlockWorld<'a, W: Host> {
+    world: Access<'a, W>,
+    pub rules: &'a W::Rules,
     changes: &'a mut Changes,
     generating: bool,
-    pub(super) dispensing_meal: bool,
+    pub dispensing_meal: bool,
     source: BlockId,
-    entities: Option<&'a dyn EntityView>,
-    pub effects: Vec<Effect>,
+    entities: Option<&'a W::Entities<'a>>,
+    pub effects: Vec<Effect<W::Dispense>>,
 }
 
-impl<'a> BlockWorld<'a> {
-    pub fn new(world: &'a mut dyn Blocks, rules: &'a Rules, changes: &'a mut Changes) -> Self {
+impl<'a, W: Host> BlockWorld<'a, W> {
+    pub fn new(
+        world: &'a mut impl Blocks<W>,
+        rules: &'a W::Rules,
+        changes: &'a mut Changes,
+    ) -> Self {
         // Anything may have happened since the last one of these.
         changes.wires.epoch = changes.wires.epoch.wrapping_add(1);
         Self {
-            world,
+            world: world.access(),
             rules,
             changes,
             generating: false,
@@ -487,7 +431,7 @@ impl<'a> BlockWorld<'a> {
     }
 
     /// Lets blocks that react to entities, such as pressure plates, see them.
-    pub fn with_entities(mut self, entities: &'a dyn EntityView) -> Self {
+    pub fn with_entities(mut self, entities: &'a W::Entities<'a>) -> Self {
         self.entities = Some(entities);
         self
     }
@@ -517,17 +461,11 @@ impl<'a> BlockWorld<'a> {
         self.changes.wires.settle(pos, before, changed);
     }
 
-    pub(crate) fn block_random(&mut self) -> Option<&mut glowberry_terrain::random::Legacy> {
-        self.world.world_mut().map(|world| &mut world.block_random)
+    pub fn block_random(&mut self) -> Option<&mut W::BlockRandom> {
+        self.live_mut().map(W::block_random)
     }
-
-    /// A negative radius permits fire even with no players. Zero stops it.
     pub fn can_spread_fire(&self, pos: BlockPos) -> bool {
-        let radius = self.world().map_or(0, |world| {
-            world
-                .game_rules()
-                .get_int("minecraft:fire_spread_radius_around_player", 128)
-        });
+        let radius = self.world().map_or(0, W::fire_radius);
         radius < 0
             || radius > 0
                 && self
@@ -549,8 +487,8 @@ impl<'a> BlockWorld<'a> {
     }
 
     pub fn for_generation(
-        world: &'a mut dyn Blocks,
-        rules: &'a Rules,
+        world: &'a mut impl Blocks<W>,
+        rules: &'a W::Rules,
         changes: &'a mut Changes,
     ) -> Self {
         let mut level = Self::new(world, rules, changes);
@@ -558,7 +496,7 @@ impl<'a> BlockWorld<'a> {
         level
     }
 
-    pub fn behaviour(&self, state: BlockState) -> &'static Behaviour {
+    pub fn behaviour(&self, state: BlockState) -> &'static Behaviour<W> {
         let behaviour = self.rules.behaviour(state);
         if self.generating {
             behaviour.generation.unwrap_or(behaviour)
@@ -568,31 +506,72 @@ impl<'a> BlockWorld<'a> {
     }
 
     pub fn block(&self, pos: BlockPos) -> BlockState {
-        self.world.block(pos)
+        match &self.world {
+            Access::Live(world) => world.block(pos),
+            Access::Scratch(plot) => plot.block(pos),
+        }
     }
 
-    pub(crate) fn blocks(&self) -> &dyn Blocks {
-        &*self.world
+    pub fn world(&self) -> Option<&W> {
+        match &self.world {
+            Access::Live(w) => Some(w),
+            Access::Scratch(p) => p.world(),
+        }
     }
 
-    pub(crate) fn blocks_mut(&mut self) -> &mut dyn Blocks {
-        &mut *self.world
+    fn live_mut(&mut self) -> Option<&mut W> {
+        match &mut self.world {
+            Access::Live(w) => Some(w),
+            Access::Scratch(p) => p.world_mut(),
+        }
+    }
+
+    pub fn world_mut(&mut self) -> Option<&mut W> {
+        // Whoever asks may change what other blocks read.
+        self.touch();
+        self.live_mut()
+    }
+
+    pub fn blocks(&self) -> &dyn Blocks<W> {
+        match &self.world {
+            Access::Live(w) => &**w,
+            Access::Scratch(p) => &**p,
+        }
+    }
+
+    pub fn blocks_mut(&mut self) -> &mut dyn Blocks<W> {
+        match &mut self.world {
+            Access::Live(w) => &mut **w,
+            Access::Scratch(p) => &mut **p,
+        }
     }
 
     pub fn brightness(&self, pos: BlockPos) -> u8 {
-        self.world.brightness(pos)
+        match &self.world {
+            Access::Live(world) => world.brightness(pos),
+            Access::Scratch(plot) => plot.brightness(pos),
+        }
     }
 
     pub fn ambient_brightness(&self, pos: BlockPos) -> u8 {
-        self.world.ambient_brightness(pos)
+        match &self.world {
+            Access::Live(world) => world.ambient_brightness(pos),
+            Access::Scratch(plot) => plot.ambient_brightness(pos),
+        }
     }
 
     pub fn min_y(&self) -> i32 {
-        self.world.min_y()
+        match &self.world {
+            Access::Live(world) => world.min_y(),
+            Access::Scratch(plot) => plot.min_y(),
+        }
     }
 
     pub fn max_y(&self) -> i32 {
-        self.world.max_y()
+        match &self.world {
+            Access::Live(world) => world.max_y(),
+            Access::Scratch(plot) => plot.max_y(),
+        }
     }
 
     /// Whether `pos` holds still water, the only water placement fills from.
@@ -615,18 +594,12 @@ impl<'a> BlockWorld<'a> {
 
     /// Writes a block as [`Self::set_block`] does, with a limit on how far
     /// the shape updates may ripple.
-    pub(crate) fn write(
-        &mut self,
-        pos: BlockPos,
-        state: BlockState,
-        flags: u32,
-        budget: u32,
-    ) -> bool {
-        let Some(old) = self
-            .world
-            .replace_block(pos, state, &mut self.effects)
-            .filter(|&old| old != state)
-        else {
+    pub fn write(&mut self, pos: BlockPos, state: BlockState, flags: u32, budget: u32) -> bool {
+        let Some(old) = match &mut self.world {
+            Access::Live(w) => w.replace_block(pos, state, &mut self.effects),
+            Access::Scratch(p) => p.replace_block(pos, state, &mut self.effects),
+        }
+        .filter(|&old| old != state) else {
             return false;
         };
         if redstone::only_wire_level_differs(old, state) {
@@ -877,7 +850,7 @@ impl<'a> BlockWorld<'a> {
     }
 
     fn quench_lava(&mut self, pos: BlockPos, state: BlockState, budget: u32) -> bool {
-        let Some(solid) = fluid::quenched(self.blocks(), pos, state) else {
+        let Some(solid) = fluid::quenched(|p| self.block(p), pos, state) else {
             return false;
         };
         self.write(pos, solid, flags::DEFAULT, budget);
@@ -957,7 +930,7 @@ impl<'a> BlockWorld<'a> {
 
     /// Replaces the block with its fluid and lets the game thread spawn its entity.
     pub fn start_fall(&mut self, pos: BlockPos, state: BlockState, damage_per_block: f32) {
-        let block_entity = self.world.block_entity_data(pos);
+        let block_entity = self.blocks().block_entity_data(pos);
         if self.clear_block(pos) {
             self.effects.push(Effect::FallingBlock {
                 pos,
@@ -991,12 +964,10 @@ impl<'a> BlockWorld<'a> {
 
     /// Remember where the request occurred among the writes. The game
     /// delivers the queued sounds and level events after block updates.
-    pub(crate) fn emit(&mut self, effect: Effect) {
-        #[cfg(test)]
-        if let Some(world) = self.world.world_mut()
-            && let Some(trace) = &mut world.trace
-        {
-            trace.push(crate::world::Traced::Queued(self.effects.len()));
+    pub fn emit(&mut self, effect: Effect<W::Dispense>) {
+        let index = self.effects.len();
+        if let Some(w) = self.live_mut() {
+            w.trace_effect(index);
         }
         self.effects.push(effect);
     }
@@ -1032,7 +1003,7 @@ impl<'a> BlockWorld<'a> {
         self.play_sound_at(None, position, sound, source, volume, pitch);
     }
 
-    pub(crate) fn play_sound_at(
+    pub fn play_sound_at(
         &mut self,
         except: Option<i32>,
         position: [f64; 3],
@@ -1070,7 +1041,7 @@ impl<'a> BlockWorld<'a> {
     /// Asks for a tick for `block` at `pos`, whatever is there just now.
     pub fn schedule_tick_as(&mut self, pos: BlockPos, block: BlockId, delay: u32, priority: i8) {
         self.touch();
-        match self.world.world_mut() {
+        match self.live_mut() {
             Some(world) => world.schedule_block_tick_at(pos, block, delay, priority),
             None => self
                 .effects

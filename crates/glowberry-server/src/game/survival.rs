@@ -1,6 +1,7 @@
 //! Survival on the game thread: game modes, digging blocks over time,
 //! drops and tool wear, damage, hunger, death and respawning.
 
+use glowberry_block_updates::scheduled::TickStorage;
 use glowberry_data::{
     BlockState, DeathMessage, EntityTypeId, MiningModifiers, destroy_progress_with_attributes,
     property::Direction, tags,
@@ -815,16 +816,6 @@ impl Game {
                 block::Effect::ScheduleFluid { pos, fluid, delay } => {
                     self.world
                         .schedule_tick(Kind::Fluid, pos, fluid.0, delay, 0);
-                }
-                // Sim has no players, entities or loot image. Only the
-                // scheduled work above can feed back into its blocks.
-                #[cfg(feature = "block-updates")]
-                _ if self.world.bounds.is_some() => {
-                    if let block::Effect::BlockEvent(event) = effect
-                        && let Some(trace) = &mut self.world.trace
-                    {
-                        trace.push(crate::world::Traced::Executed(event));
-                    }
                 }
                 block::Effect::DropItem { pos, stack } => self.spawn_block_drop(pos, stack),
                 block::Effect::LiftEntities { area } => {

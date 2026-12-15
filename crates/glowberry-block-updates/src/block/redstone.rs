@@ -11,8 +11,9 @@ use glowberry_data::{
 };
 use glowberry_protocol::packets::block::BlockPos;
 
+use super::Host;
 use super::{BlockWorld, DirectionExt, Effect, relative};
-use crate::world::{World, scheduled::BlockEvent};
+use crate::scheduled::BlockEvent;
 
 pub enum TickPause {
     Thaw(BlockPos, BlockState),
@@ -79,20 +80,9 @@ pub enum Wires {
     Ignore,
 }
 
-impl BlockWorld<'_> {
-    /// The live world, where there is one.
-    pub fn world(&self) -> Option<&World> {
-        self.blocks().world()
-    }
-
-    pub fn world_mut(&mut self) -> Option<&mut World> {
-        // Whoever asks may change what other blocks read.
-        self.touch();
-        self.blocks_mut().world_mut()
-    }
-
+impl<W: Host> BlockWorld<'_, W> {
     pub fn game_time(&self) -> i64 {
-        self.world().map_or(0, World::game_time)
+        self.world().map_or(0, W::game_time)
     }
 
     /// Whether the block has a tick scheduled that hasn't been taken for
@@ -186,10 +176,10 @@ impl BlockWorld<'_> {
     }
 
     /// Runs this game tick's scheduled block ticks, in order, after
-    /// [`World::begin_block_ticks`]. Pause for the game to thaw ice or finish
+    /// [`W::begin_block_ticks`]. Pause for the game to thaw ice or finish
     /// an entity interaction before the next scheduled tick sees its result.
     pub fn run_block_ticks(&mut self) -> Option<TickPause> {
-        while let Some((pos, id)) = self.world_mut().and_then(World::next_block_tick) {
+        while let Some((pos, id)) = self.world_mut().and_then(W::next_block_tick) {
             let state = self.block(pos);
             if state.block().0 != id {
                 continue;
@@ -198,13 +188,7 @@ impl BlockWorld<'_> {
                 return Some(TickPause::Thaw(pos, state));
             }
             (self.behaviour(state).scheduled_tick)(self, pos, state);
-            if matches!(
-                self.effects.last(),
-                Some(Effect::Dispense {
-                    item: super::Dispense::Target(..) | super::Dispense::Finish(..),
-                    ..
-                })
-            ) {
+            if matches!(self.effects.last(),Some(Effect::Dispense{item,..}) if W::pause(item)) {
                 return Some(TickPause::Interaction);
             }
         }
@@ -214,7 +198,7 @@ impl BlockWorld<'_> {
     /// Runs the block events queued this tick, and those they queue in
     /// turn. Each one a block accepts goes to the players near it.
     pub fn run_block_events(&mut self) {
-        while let Some(event) = self.world_mut().and_then(World::take_block_event) {
+        while let Some(event) = self.world_mut().and_then(W::take_block_event) {
             let state = self.block(event.pos);
             // An unloaded chunk reads as void air: its events wait for it.
             if state == block::VOID_AIR {
@@ -246,7 +230,7 @@ pub fn only_wire_level_differs(old: BlockState, new: BlockState) -> bool {
 
 /// Tells comparators reading the block at `pos` that what it holds changed:
 /// those beside it, and those one conductor away.
-pub fn notify_comparators(level: &mut BlockWorld<'_>, pos: BlockPos) {
+pub fn notify_comparators<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos) {
     let source = level.block(pos).block();
     for side in SIDES {
         let at = relative(pos, side);
@@ -266,8 +250,8 @@ pub fn notify_comparators(level: &mut BlockWorld<'_>, pos: BlockPos) {
 /// strong power of the block at `pos` towards `towards`. `diodes_only`
 /// leaves out everything but repeaters and comparators, as a repeater's
 /// lock does.
-pub fn side_input(
-    level: &BlockWorld<'_>,
+pub fn side_input<W: Host>(
+    level: &BlockWorld<'_, W>,
     pos: BlockPos,
     towards: Direction,
     diodes_only: bool,

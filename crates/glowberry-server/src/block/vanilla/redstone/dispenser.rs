@@ -13,44 +13,23 @@ use glowberry_protocol::{
 
 use super::{
     super::{
-        LOOKING_AWAY, hive,
+        hive,
         interactions::{Bucket, lightable, pick_up, pour_at, transform_block},
         plants, usable,
     },
-    simple::prime,
+    prime,
 };
 use crate::{
-    block::{Behaviour, BlockWorld, DirectionExt, Effect, flags, redstone, relative},
+    block::{BlockWorld, DirectionExt, Effect, flags, redstone, relative},
     block_entity::transfer::Container,
     entity::{boat, cart::Kind, projectile::Thrown},
     world::World,
 };
 
-/// How long after the signal the item leaves.
-const DELAY: u32 = 4;
 /// Click, empty click and the puff of smoke from the front.
 const CLICK: i32 = 1000;
 const CLICK_EMPTY: i32 = 1001;
 const SMOKE: i32 = 2000;
-
-pub static DISPENSER: Behaviour = Behaviour {
-    neighbour_changed: |level, pos, state| {
-        let powered = level.is_powered(pos) || level.is_powered(relative(pos, Direction::Up));
-        let triggered = state.get_str("triggered") == Some("true");
-        if powered == triggered {
-            return;
-        }
-        if powered {
-            level.schedule_tick(pos, DELAY);
-        }
-        let value = if powered { "true" } else { "false" };
-        if let Some(next) = state.with_str("triggered", value) {
-            level.set_block(pos, next, flags::SEND);
-        }
-    },
-    scheduled_tick: fire,
-    ..LOOKING_AWAY
-};
 
 /// What became of an item a dispenser let go of, for the game thread to
 /// finish: blocks know nothing of entities.
@@ -123,7 +102,7 @@ pub(in crate::block::vanilla) fn powder_snow(
     Some(crate::loot::farm_stack("bucket", 1))
 }
 
-fn fire(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+pub(crate) fn fire(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
     let Some(world) = level.world_mut() else {
         return;
     };

@@ -50,7 +50,7 @@ impl Field {
     }
 }
 
-impl Blocks for Field {
+impl Blocks<crate::world::World> for Field {
     fn biome(&self, _: [i32; 3]) -> u16 {
         self.biome
     }

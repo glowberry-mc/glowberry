@@ -10,7 +10,7 @@
 use std::ops::{Deref, DerefMut};
 
 use bytes::{BufMut, BytesMut};
-use glowberry_data::{BlockId, BlockState, StaticRegistry, property::Direction};
+use glowberry_data::{BlockId, StaticRegistry};
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{
     WriteExt,
@@ -19,13 +19,13 @@ use glowberry_protocol::{
 };
 use tracing::warn;
 
-use crate::world::chunk::{ChunkPos, HEIGHT, MIN_Y};
+use crate::world::chunk::ChunkPos;
 
 pub mod brewing;
 pub mod campfire;
 pub mod furnace;
 mod hive;
-mod piston;
+pub use glowberry_block_updates::{DIRECTION_IDS, MovingBlock, scheduled::LocalPos};
 pub use hive::Hive;
 pub mod writing;
 pub use writing::{Lectern, Sign};
@@ -33,47 +33,6 @@ pub mod transfer;
 use furnace::{Furnace, FurnaceKind};
 
 pub const STORAGE_SLOTS: usize = 27;
-
-/// Chunk-local block position packed into 17 bits: `(local_y << 8) | (z << 4) | x`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct LocalPos(u32);
-
-impl LocalPos {
-    pub(crate) fn from_index(index: u32) -> Self {
-        debug_assert!(index < (HEIGHT as u32) << 8);
-        Self(index)
-    }
-
-    pub fn from_block(pos: BlockPos) -> Option<Self> {
-        if !(MIN_Y..MIN_Y + HEIGHT).contains(&pos.y) {
-            return None;
-        }
-        let local_y = (pos.y - MIN_Y) as u32;
-        let x = (pos.x & 15) as u32;
-        let z = (pos.z & 15) as u32;
-        Some(Self((local_y << 8) | (z << 4) | x))
-    }
-
-    pub fn x(self) -> usize {
-        (self.0 & 15) as usize
-    }
-
-    pub fn z(self) -> usize {
-        ((self.0 >> 4) & 15) as usize
-    }
-
-    pub fn y(self) -> i32 {
-        MIN_Y + (self.0 >> 8) as i32
-    }
-
-    pub fn world_pos(self, chunk: ChunkPos) -> BlockPos {
-        BlockPos::new(
-            chunk.x * 16 + self.x() as i32,
-            self.y(),
-            chunk.z * 16 + self.z() as i32,
-        )
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StorageKind {
@@ -440,36 +399,12 @@ fn with_shulker_component(stack: ItemStack, name: &str, value: Component) -> Ite
 const COMPARATOR_ID: &str = "minecraft:comparator";
 const MOVING_ID: &str = "minecraft:piston";
 
-/// The six directions as vanilla numbers them in NBT and block events.
-pub const DIRECTION_IDS: [Direction; 6] = [
-    Direction::Down,
-    Direction::Up,
-    Direction::North,
-    Direction::South,
-    Direction::West,
-    Direction::East,
-];
-
-/// A block a piston is carrying into this position, or the piston's own
-/// head or base on the way.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MovingBlock {
-    /// What arrives.
-    pub state: BlockState,
-    /// The way the piston faces, which a retraction moves against.
-    pub facing: Direction,
-    pub extending: bool,
-    /// Part of the piston itself rather than a block it moves.
-    pub source: bool,
-    /// Half blocks travelled so far. At two it arrives on its next tick.
-    pub steps: u8,
-    /// Progress at load or at the start of the most recent advance.
-    pub saved_steps: u8,
-    /// The game tick it last advanced on, as far as the low bits tell.
-    pub ticked: u32,
+/// The chunk format stores the start of the last piston step.
+trait MovingNbt: Sized {
+    fn from_nbt(nbt: &Compound) -> Option<Self>;
+    fn write_nbt(&self, nbt: &mut Compound);
 }
-
-impl MovingBlock {
+impl MovingNbt for MovingBlock {
     fn from_nbt(nbt: &Compound) -> Option<Self> {
         let entry = glowberry_anvil::BlockStateEntry::from_tag(nbt.get("blockState")?.clone());
         let steps = (nbt.float("progress").unwrap_or(0.0) * 2.0).clamp(0.0, 2.0) as u8;

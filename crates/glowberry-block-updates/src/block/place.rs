@@ -1,3 +1,4 @@
+use super::{Host, Registry};
 use glowberry_data::{BlockState, property::Direction};
 use glowberry_protocol::{
     item::ItemStack,
@@ -10,8 +11,8 @@ use super::{
 
 /// A block item on its way into the world: where it was clicked, where it
 /// goes, and how the player was looking.
-pub struct Placing<'a, 'w> {
-    pub level: &'a BlockWorld<'w>,
+pub struct Placing<'a, 'w, W: Host> {
+    pub level: &'a BlockWorld<'w, W>,
     pub actor: &'a Actor<'a>,
     pub item: &'a ItemStack,
     pub hit: BlockHit,
@@ -19,9 +20,9 @@ pub struct Placing<'a, 'w> {
     pub into_clicked: bool,
 }
 
-impl<'a, 'w> Placing<'a, 'w> {
+impl<'a, 'w, W: Host> Placing<'a, 'w, W> {
     pub fn new(
-        level: &'a BlockWorld<'w>,
+        level: &'a BlockWorld<'w, W>,
         actor: &'a Actor<'a>,
         item: &'a ItemStack,
         hit: BlockHit,
