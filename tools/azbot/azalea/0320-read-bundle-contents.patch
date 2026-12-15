@@ -1,0 +1,8 @@
+diff --git a/azalea-registry/src/item/components/mod.rs b/azalea-registry/src/item/components/mod.rs
+--- a/azalea-registry/src/item/components/mod.rs
++++ b/azalea-registry/src/item/components/mod.rs
+@@ -590,3 +590,3 @@
+ pub struct BundleContents {
+-    pub items: Vec<ItemStack>,
++    pub items: Vec<ItemStackTemplate>,
+ }

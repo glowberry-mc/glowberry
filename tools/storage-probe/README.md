@@ -45,3 +45,21 @@ replay checks the screen id, menu type, title and 27 slots. It follows
 three diamonds from the last slot into a hopper below for 18 ticks. The
 hopper takes one on ticks 1, 9 and 17. A powered detector rail gives a
 comparator signal of zero with a loaded chest boat or raft above it.
+
+## Bundles and wearable items
+
+Run in a fresh directory. Keep the saved world alongside the trace so the
+replay can load the same player's patched stacks from disk.
+
+```sh
+work="$(mktemp -d)"
+tools/run-java.sh tools/storage-probe/StorageProbe.java "$work" bundles
+GLOWBERRY_BUNDLE_TRACE="$work/vanilla.tsv" cargo test -p glowberry-server --lib bundles_match_vanilla
+```
+
+Each step records the cursor and menu slots as network stacks, client
+prediction hashes and saved NBT. A second connection records the sounds it
+hears. The sequence fills a bundle with two stack sizes, selects the older
+entry, nests a coloured bundle and holds use to empty it. It then tries both
+hands, binding, headwear, a glider, a stackable wearable, an entity filter
+and an explicit component removal. Slots 9 to 17 hold saved component samples.

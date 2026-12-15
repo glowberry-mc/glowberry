@@ -1706,6 +1706,13 @@ impl Game {
             } => {
                 self.workstation_button(index, container_id, button);
             }
+            play::Serverbound::SelectBundle { slot, index } => {
+                if let Some(menu) = &mut player.open_container {
+                    menu.sync.select_bundle(slot, index);
+                } else {
+                    player.inventory.sync.select_bundle(slot, index);
+                }
+            }
             play::Serverbound::ContainerClick(click) => {
                 let trader_ok = self.trader_in_reach(index);
                 let vehicle = self.menu_vehicle(index);
@@ -1769,6 +1776,9 @@ impl Game {
                         None,
                     )
                 };
+                if let Some(sound) = result.sound {
+                    self.combat_sound_except(index, sound);
+                }
                 if !result.handled {
                     debug!(
                         slot = click.slot,

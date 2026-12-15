@@ -49,6 +49,10 @@ pub enum Serverbound {
         command: String,
         track_output: bool,
     },
+    SelectBundle {
+        slot: i32,
+        index: i32,
+    },
     ContainerClick(ContainerClick),
     ContainerButtonClick {
         container_id: i32,
@@ -222,6 +226,10 @@ impl Serverbound {
             },
             serverbound::RENAME_ITEM => Self::RenameItem(r.string(32767)?.to_owned()),
             serverbound::SELECT_TRADE => Self::SelectTrade(r.varint()?),
+            serverbound::BUNDLE_ITEM_SELECTED => Self::SelectBundle {
+                slot: r.varint()?,
+                index: r.varint()?,
+            },
             serverbound::CONTAINER_CLICK => Self::ContainerClick(ContainerClick::read(&mut r)?),
             serverbound::CONTAINER_CLOSE => Self::ContainerClose(ContainerClose::read(&mut r)?.0),
             serverbound::SET_CARRIED_ITEM => Self::SetCarriedItem(r.u16()? as i16),

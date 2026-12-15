@@ -213,7 +213,10 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         let saddle = mob.equipment("saddle");
         let creative = player.game_mode == GameMode::Creative;
-        let (stack, sound) = if let Some(saddle) = put_on_saddle(mob, tool) {
+        let (stack, sound) = if crate::inventory::equipment::wearable(tool, mob.type_id)
+            .is_some_and(|gear| gear.equip_on_interact)
+            && let Some(saddle) = put_on_saddle(mob, tool)
+        {
             if !creative {
                 self.players[index].inventory.consume(hand == Hand::Off, 1);
             }

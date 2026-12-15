@@ -1,0 +1,112 @@
+//! A patch replaces all equippable fields, including any omitted defaults.
+use super::*;
+use ComponentValue as Value;
+use glowberry_data::{EntityTypeId, SoundEventId, TagKey};
+
+pub(crate) struct Wearable {
+    pub swappable: bool,
+    pub equip_on_interact: bool,
+    pub damage_on_hurt: bool,
+    pub sound: Option<SoundEventId>,
+}
+
+pub(crate) fn wearable(stack: &ItemStack, wearer: EntityTypeId) -> Option<Wearable> {
+    equipment_slot(stack)?;
+    let tagged = |tag: &str| {
+        TagKey::lookup("minecraft:entity_type", tag).is_some_and(|t| t.contains(wearer.0))
+    };
+    match crate::enchantments::component(stack, "minecraft:equippable") {
+        None => {
+            let data = stack.item().default_component("minecraft:equippable")?;
+            let allows = |name: &str| {
+                name.strip_prefix('#')
+                    .map_or_else(|| name == wearer.name(), tagged)
+            };
+            if let Some(allowed) = data.get("allowed_entities")
+                && !allowed.as_str().is_some_and(allows)
+                && !allowed
+                    .as_array()
+                    .is_some_and(|list| list.iter().any(|entry| entry.as_str().is_some_and(allows)))
+            {
+                return None;
+            }
+            Some(Wearable {
+                equip_on_interact: data["equip_on_interact"].as_bool().unwrap_or(false),
+                swappable: data["swappable"].as_bool().unwrap_or(true),
+                damage_on_hurt: data["damage_on_hurt"].as_bool().unwrap_or(true),
+                sound: data["equip_sound"]
+                    .as_str()
+                    .and_then(SoundEventId::from_name),
+            })
+        }
+        Some(Some(Component::Other(Value::Record(fields)))) => {
+            let [
+                _,
+                Value::Optional(sound),
+                _,
+                _,
+                Value::Optional(allowed),
+                _,
+                Value::Bool(swappable),
+                Value::Bool(damage_on_hurt),
+                Value::Bool(equip_on_interact),
+                ..,
+            ] = fields.as_ref()
+            else {
+                return None;
+            };
+            let accepts = match allowed.as_deref() {
+                None => true,
+                Some(Value::RegistryTag(tag)) => tagged(tag),
+                Some(Value::RegistryList(ids)) => ids
+                    .iter()
+                    .any(|v| matches!(v, Value::VarInt(id) if *id == i32::from(wearer.0))),
+                _ => false,
+            };
+            accepts.then(|| Wearable {
+                equip_on_interact: *equip_on_interact,
+                swappable: *swappable,
+                damage_on_hurt: *damage_on_hurt,
+                sound: match sound.as_deref() {
+                    Some(Value::VarInt(id)) => Some(SoundEventId((id - 1) as u16)),
+                    _ => None,
+                },
+            })
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn player_wearable(stack: &ItemStack) -> Option<Wearable> {
+    wearable(stack, EntityTypeId::from_name("minecraft:player").unwrap())
+}
+
+impl Inventory {
+    pub(crate) fn equip(&mut self, hand: usize) -> Option<Wearable> {
+        let held = self.slot(hand).clone();
+        let target = match equipment_slot(&held)? {
+            EquipmentSlot::Offhand => OFF_HAND,
+            EquipmentSlot::Mainhand => HOTBAR.start + self.selected(),
+            _ => armour_slot(&held)?,
+        };
+        let wearable = player_wearable(&held)?;
+        let previous = self.slot(target).clone();
+        if !wearable.swappable || same_kind(&held, &previous) || !self.inner.can_take(target) {
+            return None;
+        }
+        self.set_slot(target, held.with_count(1));
+        if held.count() == 1 {
+            if !self.creative() || !previous.is_empty() {
+                self.set_slot(hand, previous);
+            }
+        } else {
+            if !self.creative() {
+                self.set_slot(hand, held.with_count(held.count() - 1));
+            }
+            if !previous.is_empty() {
+                self.add_or_throw(previous);
+            }
+        }
+        Some(wearable)
+    }
+}

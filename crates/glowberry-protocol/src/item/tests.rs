@@ -432,7 +432,6 @@ fn constructed_patch_shares_storage_with_vanilla_stack() {
 /// the components Glowberry models come back as the same protocol values.
 #[test]
 fn saved_stacks_round_trip() {
-    let mut modelled = 0;
     for &(name, trusted, _) in STACKS {
         let stack = read_stack(trusted, StackCodec::Trusted);
         let mut skipped = Vec::new();
@@ -443,27 +442,19 @@ fn saved_stacks_round_trip() {
         assert!(skipped.is_empty(), "{name} can't save {skipped:?}");
         let read = ItemStack::from_nbt(&nbt).unwrap();
         assert_eq!(read.to_nbt(|_| panic!("{name}")), Some(nbt), "{name}");
-        let fully_modelled = read.patch().is_none_or(|patch| patch.kept().is_empty());
-        if matches!(
-            name,
-            "consumable_omitted"
-                | "consumable_sound"
-                | "equippable_omitted"
-                | "equippable_sounds"
-                | "tooltip"
-                | "dispense_ref"
-                | "dispense_direct"
-        ) {
-            assert!(fully_modelled, "{name} lost its wire value");
-        }
-        if fully_modelled {
-            let mut bytes = BytesMut::new();
-            read.encode_optional(&mut bytes, StackCodec::Trusted);
-            assert_eq!(bytes.as_ref(), hex(trusted).as_slice(), "{name}");
-            modelled += 1;
-        }
+        assert!(
+            read.patch().is_none_or(|patch| patch.kept().is_empty()),
+            "{name} lost its wire value"
+        );
+        let mut bytes = BytesMut::new();
+        read.encode_optional(&mut bytes, StackCodec::Trusted);
+        assert_eq!(bytes.as_ref(), hex(trusted).as_slice(), "{name}");
+        assert_eq!(
+            HashedStack::from_stack(&read).unwrap(),
+            HashedStack::from_stack(&stack).unwrap(),
+            "{name}"
+        );
     }
-    assert!(modelled >= 8, "only {modelled} stacks were fully modelled");
 }
 
 fn compound(entries: &[(&str, Tag)]) -> Compound {
@@ -598,4 +589,27 @@ fn reads_items_vanilla_saved() {
     ] {
         assert!(ItemStack::from_nbt(&broken).is_err(), "{broken:?}");
     }
+}
+
+#[test]
+fn identical_bundle_previews_retain_distinct_saved_data() {
+    let saved = |label: &str| {
+        let inner = Compound::new()
+            .with("id", "minecraft:stone")
+            .with("components", Compound::new().with("example:label", label));
+        Compound::new()
+            .with("id", "minecraft:bundle")
+            .with("count", 1)
+            .with(
+                "components",
+                Compound::new().with(
+                    "minecraft:bundle_contents",
+                    Tag::list([Tag::compound(inner)]),
+                ),
+            )
+    };
+    let first = ItemStack::from_nbt(&saved("first")).unwrap();
+    let second = ItemStack::from_nbt(&saved("second")).unwrap();
+    assert_eq!(first.to_nbt(|_| panic!()), Some(saved("first")));
+    assert_eq!(second.to_nbt(|_| panic!()), Some(saved("second")));
 }

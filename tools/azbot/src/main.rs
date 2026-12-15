@@ -77,6 +77,7 @@ mod aquatic;
 mod boat;
 mod brew;
 mod buckets;
+mod bundles;
 mod cauldrons;
 mod combat;
 mod companions;
@@ -164,6 +165,8 @@ async fn main() -> AppExit {
             "--smelt" => state.smelt = true,
             "--advancements" => state.advancements = Some(false),
             "--advancements-restart" => state.advancements = Some(true),
+            "--bundles" => state.bundles = Some(false),
+            "--bundles-restart" => state.bundles = Some(true),
             "--loot" => state.loot = Some(false),
             "--loot-restart" => state.loot = Some(true),
             "--storage" => state.storage = Some(storage::Visit::Store),
@@ -276,6 +279,7 @@ pub struct State {
     smelt: bool,
     hopper: bool,
     storage: Option<storage::Visit>,
+    bundles: Option<bool>,
     loot: Option<bool>,
     advancements: Option<bool>,
     aquatic: bool,
@@ -529,6 +533,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if let Some(restart) = state.advancements {
         return advancements::handle(bot, event, state.book, restart).await;
+    }
+    if let Some(restart) = state.bundles {
+        return bundles::handle(bot, event, restart).await;
     }
     if let Some(restart) = state.loot {
         return loot::handle(bot, event, restart).await;

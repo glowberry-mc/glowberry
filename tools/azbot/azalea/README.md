@@ -41,3 +41,5 @@ again.
   maps, including the plains village in the restart test.
 - `0160-read-charged-projectiles.patch` decodes the item templates in
   a charged crossbow and the empty NBT marker on Multishot copies.
+- `0320-read-bundle-contents.patch` reads bundle entries as stack templates,
+  with the item id before the count.

@@ -582,7 +582,8 @@ pub enum Drive {
 pub fn put_on_saddle(mob: &mut Mob, stack: &ItemStack) -> Option<ItemStack> {
     if !glowberry_data::tags::entity_type::CAN_EQUIP_SADDLE.contains(mob.type_id.0)
         || mob.age < 0
-        || stack.item().name() != "minecraft:saddle"
+        || crate::inventory::equipment_slot(stack) != Some(glowberry_data::EquipmentSlot::Saddle)
+        || crate::inventory::equipment::wearable(stack, mob.type_id).is_none()
         || !mob.equipment("saddle").is_empty()
     {
         return None;

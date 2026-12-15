@@ -1537,7 +1537,8 @@ mod tests {
                 handled: true,
                 empty_craft: false,
                 furnace: Some(pos),
-                output: Some((stack("iron_ingot", 1).item(), 1))
+                output: Some((stack("iron_ingot", 1).item(), 1)),
+                ..Default::default()
             }
         );
         assert_eq!(inventory.slot(44).count(), 64);

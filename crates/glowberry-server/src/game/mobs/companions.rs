@@ -103,7 +103,9 @@ impl Game {
             mob.state[1] = colour as u8;
             mob.sync.dirty = true;
         } else if kind == Wolf
-            && item.name() == "minecraft:wolf_armor"
+            && crate::inventory::equipment_slot(stack) == Some(glowberry_data::EquipmentSlot::Body)
+            && crate::inventory::equipment::wearable(stack, mob.type_id)
+                .is_some_and(|gear| item.name() == "minecraft:wolf_armor" || gear.equip_on_interact)
             && mob.age >= 0
             && mob.equipment("body").is_empty()
         {

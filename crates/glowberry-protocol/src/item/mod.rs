@@ -264,6 +264,16 @@ impl ComponentType {
         {
             return Err(DecodeError::Invalid("item component does not match type"));
         }
+        // A template's saved-only components have no wire representation.
+        // Keep its validated patch when a bundle is edited or loaded.
+        if self.name() == "minecraft:bundle_contents"
+            && let Component::Other(ComponentValue::List(items)) = value
+            && items
+                .iter()
+                .all(|item| matches!(item, ComponentValue::Stack(_)))
+        {
+            return Ok(value.clone());
+        }
         Ok(decoded)
     }
 }
@@ -489,6 +499,20 @@ impl ComponentPatch {
         Self::try_encode(Some(self), &mut bytes, StackCodec::Trusted)?;
         if !self.kept.is_empty() {
             Tag::compound(self.kept.clone()).write_network(&mut bytes);
+        }
+        // Equal previews can contain different saved-only values. Nested
+        // patches are already interned, so their identity distinguishes them
+        // without serialising the contents a second time.
+        for (kind, component) in &self.added {
+            if let Component::Other(ComponentValue::List(items)) = component
+                && kind.name() == "minecraft:bundle_contents"
+            {
+                for item in items {
+                    if let ComponentValue::Stack(stack) = item {
+                        bytes.put_u64(stack.patch().map_or(0, |patch| Arc::as_ptr(patch) as u64));
+                    }
+                }
+            }
         }
         Ok(bytes)
     }
