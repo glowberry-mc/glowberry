@@ -247,7 +247,14 @@ static WOLF_TYPE: MobType = MobType {
     panic_speed: 0.,
     hooks: MobHooks {
         companion: Some(Companion::Wolf),
-        prey: &["minecraft:sheep", "minecraft:skeleton"],
+        prey: &[
+            "minecraft:sheep",
+            "minecraft:skeleton",
+            "minecraft:stray",
+            "minecraft:bogged",
+            "minecraft:wither_skeleton",
+            "minecraft:parched",
+        ],
         ..BASE.hooks
     },
     ..BASE

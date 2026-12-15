@@ -246,7 +246,7 @@ impl Game {
             self.world.difficulty(),
             &mut FeatureRandom::new(uuid as i64),
         );
-        if !hut && let Some(variants) = SyncedRegistry::get("minecraft:cat_variant") {
+        if let Some(variants) = SyncedRegistry::get("minecraft:cat_variant") {
             let full_moon = self.world.day_time().div_euclid(24000).rem_euclid(8) == 0;
             let mut seen = 0;
             for (i, name) in variants.entries.iter().enumerate() {

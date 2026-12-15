@@ -964,9 +964,12 @@ same Rust test command for each.
   ages. Two 40,000 tick plots count shoulder sounds and sitting imitation
   beside a shaded zombie. A second mob tests the choice of voice.
 * `catPlots` runs the stock cat spawner with zero to five claimed homes
-  and a swamp hut start. The replay compares local caps on a valid floor.
+  and a swamp hut start. The replay compares local caps and the coats seen
+  in 40 hut spawns each on the full moon and the following night.
   Glowberry uses distinct home memories on loaded villagers. A claim held
   only by an unloaded villager is invisible to this check.
+* `tamePack` checks which wolves retaliate when a stranger hits a tame or wild wolf.
+* `skelFamily` checks hunting and flight for all five skeleton types.
 
 The gift replay checks the table separately from the wake-up chance. Exact
 sleep positioning, path choices and random timings are outside these plots.
