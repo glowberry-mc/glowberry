@@ -7,7 +7,8 @@ use super::{File, Tag};
 use crate::{
     BiomeClimate, EntityTypeId, SyncedRegistry,
     spawns::{
-        Category, SpawnBounds, SpawnEntry, SpawnList, StructureSpawns, VariantBiome, VariantRule,
+        Category, SpawnBounds, SpawnCost, SpawnEntry, SpawnList, StructureSpawns, VariantBiome,
+        VariantRule,
     },
 };
 
@@ -39,6 +40,7 @@ pub(crate) struct Sections {
 struct BiomeRoot {
     climates: Span<Climate>,
     spawns: Span<BiomeLists>,
+    costs: Span<SpawnCost>,
     max_probability: f32,
 }
 
@@ -136,6 +138,7 @@ struct Target {
 }
 
 pub(crate) struct Biomes {
+    pub costs: &'static [SpawnCost],
     pub climates: &'static [BiomeClimate],
     pub natural: &'static [(f32, [SpawnList; CATEGORIES.len()])],
     pub max_probability: f32,
@@ -174,6 +177,7 @@ pub(crate) fn biome_data() -> &'static Biomes {
         let entries = crate::bake::section(|root| root.spawning.biome_spawn_entries);
         let root = data.root();
         Biomes {
+            costs: entries.slice(root.costs),
             climates: data
                 .slice(root.climates)
                 .iter()
@@ -293,6 +297,7 @@ pub(crate) fn spawn_targets() -> &'static [SpawnTarget] {
 
 fn biomes(source: &dyn Source, out: &mut Writer, entries: &mut Writer) -> Result<BiomeRoot, Error> {
     let registry = SyncedRegistry::get(BIOMES).expect("biome registry");
+    let mut costs = Vec::new();
     let mut climates = Vec::with_capacity(registry.entries.len());
     let mut spawns = Vec::with_capacity(registry.entries.len());
     let mut max_probability = 0.0_f32;
@@ -327,6 +332,27 @@ fn biomes(source: &dyn Source, out: &mut Writer, entries: &mut Writer) -> Result
         if !natural.is_null() && natural["modifier"] != "overlay" {
             return Err(file.invalid("expected overlay for natural_mob_spawns"));
         }
+        if let Some(value) = natural["argument"].get("spawn_costs") {
+            for (name, cost) in value
+                .as_object()
+                .ok_or_else(|| file.invalid("expected spawn costs"))?
+            {
+                let number = |key: &str| {
+                    cost[key]
+                        .as_f64()
+                        .filter(|v| *v >= 0.0)
+                        .ok_or_else(|| file.invalid(format!("invalid {key} for {name}")))
+                };
+                costs.push(SpawnCost {
+                    biome: spawns.len() as u16,
+                    entity: EntityTypeId::from_name(name)
+                        .ok_or_else(|| file.invalid(format!("unknown entity {name}")))?,
+                    charge: number("charge")?,
+                    budget: number("energy_budget")?,
+                    padding: 0,
+                });
+            }
+        }
         let lists = &natural["argument"]["spawns_by_category"];
         let mut records = [List::zeroed(); CATEGORIES.len()];
         for (index, category) in CATEGORIES.into_iter().enumerate() {
@@ -340,6 +366,7 @@ fn biomes(source: &dyn Source, out: &mut Writer, entries: &mut Writer) -> Result
     Ok(BiomeRoot {
         climates: out.slice(&climates),
         spawns: out.slice(&spawns),
+        costs: entries.slice(&costs),
         max_probability,
     })
 }

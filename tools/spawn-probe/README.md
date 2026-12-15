@@ -327,3 +327,29 @@ to replay the draws and check the spawn at the base of the opening.
 The floor plot changes the support without updating the frame. On normal
 difficulty, obsidian and magma each give 32 spawns. Glass, a bottom oak
 slab and air give none.
+
+## Natural categories and ordinary spawners
+
+Use fresh directories for each recording. The placement probe rejects
+ambient candidates and records the next draw after each walk. The despawn
+probe fixes the idle timer and the roll. The flat plots record new chunk
+populations before their first entity tick.
+
+```sh
+tools/spawn-probe/run.sh categories "$ref/live"
+tools/mob-probe/run.sh "$ref/draw" natural 1 0 1 10 placement
+tools/mob-probe/run.sh "$ref/idle" natural 1 0 1 10 despawn
+tools/mob-probe/run.sh "$ref/new" flat plains 1 -3 legacy $(seq 1 256)
+GLOWBERRY_CATEGORY_TRACE="$ref/live/categories.txt" \
+GLOWBERRY_AMBIENT_TRACE="$ref/draw/mobs.txt" \
+GLOWBERRY_DESPAWN_TRACE="$ref/idle/mobs.txt" \
+GLOWBERRY_MOB_TRACE="$ref/new/mobs.txt" \
+cargo test -p glowberry-server --lib -- categories_match_vanilla aborted_ambient_packs_match_vanilla ordinary_spawners_match_vanilla idle_rolls_match_vanilla population_matches_vanilla_probe
+```
+
+The live recording covers every weighted interval, including entries with
+no simulated species, the first global cap opening and the last two local
+counts for each category. The density plots add zero, one or two charges
+and walk a candidate out of range. The block spawner plots record the input
+NBT, the mob at the requested position, its held item and the next delay.
+A blocked attempt retries on the next tick. A full nearby cap resets the delay.

@@ -5,7 +5,7 @@ here="$(dirname "$0")"
 if [ "${1:-}" = portal-spawns ]; then
     exec "$here/../mob-probe/run.sh" "${2:?Pass a fresh output directory}" portal-spawns
 fi
-if [ "${1:-}" = pearls ] || [ "${1:-}" = cart ]; then
+if [ "${1:-}" = pearls ] || [ "${1:-}" = cart ] || [ "${1:-}" = categories ]; then
     exec "$here/../run-java.sh" "$here/RespawnProbe.java" "${2:?Pass a fresh output directory}" "$1"
 fi
 if [ "${1:-}" = respawn ]; then

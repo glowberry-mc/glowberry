@@ -648,7 +648,7 @@ impl Game {
     }
 
     fn with_commands(shared: Arc<Shared>, world: World, commands: commands::Commands) -> Self {
-        let spawning = spawning::Cycle::new(world.mob_registry().natural_categories());
+        let spawning = spawning::Cycle::new();
         let [x, y, z] = world.spawn().pos;
         let spawn = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
         let clocks =

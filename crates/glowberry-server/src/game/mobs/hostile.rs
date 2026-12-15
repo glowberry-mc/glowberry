@@ -61,18 +61,18 @@ impl Game {
                 .map(|player| distance_squared(player.position, mob.pos))
                 .min_by(f64::total_cmp);
             if let Some(distance) = nearest {
+                // An idle mob rolls even at the near boundary or beyond the hard limit.
+                let idle = state.idle_ticks > 600
+                    && !mob
+                        .extra
+                        .as_ref()
+                        .is_some_and(|n| n.bool("Patrolling") == Some(true))
+                    && self.rng.below(800) == 0;
                 if distance < rules.near * rules.near {
                     state.idle_ticks = 0;
-                } else {
-                    discard = distance > rules.far * rules.far
-                        || (distance > rules.near * rules.near
-                            && state.idle_ticks > 600
-                            && !mob
-                                .extra
-                                .as_ref()
-                                .is_some_and(|n| n.bool("Patrolling") == Some(true))
-                            && self.rng.below(800) == 0);
                 }
+                discard = distance > rules.far * rules.far
+                    || (idle && distance > rules.near * rules.near);
             }
         }
         if discard {

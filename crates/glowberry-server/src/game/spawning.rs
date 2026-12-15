@@ -36,6 +36,10 @@ const CAP_RADIUS: i32 = 8;
 const FULL_CAP_AREA: u32 = (2 * CAP_RADIUS + 1).pow(2) as u32;
 const CREATURE_INTERVAL: i64 = 400;
 
+fn global_cap(category: Category, area: usize) -> u32 {
+    category.cap() * area as u32 / FULL_CAP_AREA
+}
+
 #[derive(Clone, Copy)]
 struct Anchor {
     at: [f64; 3],
@@ -55,10 +59,39 @@ impl Anchor {
     }
 }
 
+#[derive(Default)]
+struct Density(Vec<(i64, f64)>);
+
+impl Density {
+    fn add(&mut self, pos: BlockPos, cost: &spawns::SpawnCost) {
+        if cost.charge > 0.0 {
+            self.0.push((pos.packed(), cost.charge));
+        }
+    }
+
+    fn allows(&self, pos: BlockPos, cost: &spawns::SpawnCost) -> bool {
+        if cost.charge == 0.0 {
+            return true;
+        }
+        let mut potential = 0.0;
+        for &(packed, charge) in &self.0 {
+            let other = BlockPos::from_packed(packed);
+            let squared = f64::from(pos.x - other.x).powi(2)
+                + f64::from(pos.y - other.y).powi(2)
+                + f64::from(pos.z - other.z).powi(2);
+            potential += charge / squared.sqrt();
+            if potential * cost.charge > cost.budget {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 pub(super) struct Cycle {
+    density: Density,
     patrol_delay: u16,
     phantom_wait: u16,
-    categories: u8,
     anchors: Vec<Anchor>,
     centres: Vec<ChunkPos>,
     cap_chunks: HashSet<ChunkPos, BuildHasherDefault<ChunkHasher>>,
@@ -67,9 +100,9 @@ pub(super) struct Cycle {
 }
 
 impl Cycle {
-    pub(super) fn new(categories: u8) -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            categories,
+            density: Density::default(),
             patrol_delay: 0,
             phantom_wait: 0,
             anchors: Vec::new(),
@@ -119,6 +152,7 @@ impl Cycle {
     }
 
     fn count(&mut self, world: &SpawnWorld<'_>) -> Counts {
+        self.density.0.clear();
         let mut total = [0; Category::ALL.len()];
         for slot in world.entities.mob_slots() {
             let mob = world.entities.mob(slot);
@@ -131,6 +165,10 @@ impl Cycle {
                 || !world.terrain.has_entity_chunk(chunk)
             {
                 continue;
+            }
+            let [x, y, z] = mob.pos.map(|v| v.floor() as i32);
+            if let Some(cost) = spawns::cost(mob.type_id, || world.terrain.biome([x, y, z])) {
+                self.density.add(BlockPos::new(x, y, z), cost);
             }
             total[category as usize] += 1;
             self.count_local(chunk, category as usize, 1);
@@ -306,7 +344,8 @@ struct SpawnWorld<'a> {
 
 impl Cycle {
     fn run(&mut self, world: &mut SpawnWorld<'_>, players: &[Player], simulation: u32) {
-        let mut categories = self.categories;
+        // Even a wholly dormant category consumes its pack and walk draws.
+        let mut categories = (1u8 << Category::ALL.len()) - 1;
         if world.terrain.game_time().rem_euclid(CREATURE_INTERVAL) != 0 {
             categories &= !(1 << Category::Creature as usize);
         }
@@ -317,9 +356,6 @@ impl Cycle {
                 .get_bool("minecraft:spawn_monsters", true)
         {
             categories &= !(1 << Category::Monster as usize);
-        }
-        if categories == 0 {
-            return;
         }
 
         self.collect_anchors(
@@ -333,8 +369,7 @@ impl Cycle {
             return;
         }
         let mut total = self.count(world);
-        let cap = Category::ALL
-            .map(|category| category.cap() * self.cap_chunks.len() as u32 / FULL_CAP_AREA);
+        let cap = Category::ALL.map(|category| global_cap(category, self.cap_chunks.len()));
         let category_open = |total: &Counts, category: Category| {
             let index = category as usize;
             categories & (1 << index) != 0 && total[index] < cap[index]
@@ -502,6 +537,10 @@ impl Cycle {
                     continue;
                 }
 
+                let cost = spawns::cost(entry.entity, || biome);
+                if cost.is_some_and(|cost| !self.density.allows(pos, cost)) {
+                    continue;
+                }
                 let uuid = crate::host::uuid().as_u128();
                 let mut mob = Mob::new(ty, uuid, at);
                 mob.id = *world.next_id;
@@ -568,6 +607,9 @@ impl Cycle {
                     frostbite::set_pickup(&mut mob, individual.next_f32() < chance);
                 }
                 world.finish_spawn(mob, biome, &mut individual, &mut coat, (uuid >> 64) as i64);
+                if let Some(cost) = cost {
+                    self.density.add(pos, cost);
+                }
                 self.count_local(destination, category as usize, 1);
                 placed += 1;
                 added += 1;

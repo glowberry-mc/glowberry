@@ -148,16 +148,6 @@ impl MobRegistry {
         self.types.len()
     }
 
-    pub fn natural_categories(&self) -> u8 {
-        self.types
-            .iter()
-            .filter_map(|ty| {
-                ty.natural_spawn()?;
-                glowberry_data::spawns::category(ty.id)
-            })
-            .fold(0, |mask, category| mask | 1 << category as usize)
-    }
-
     pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.types.iter().map(|ty| ty.id.name())
     }

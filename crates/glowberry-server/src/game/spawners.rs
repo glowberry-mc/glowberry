@@ -185,27 +185,17 @@ impl Game {
             return;
         }
 
-        let entity = self
+        let data = self
             .spawner_data(pos, cart)
-            .and_then(|nbt| nbt.compound("SpawnData")?.compound("entity").cloned());
+            .and_then(|nbt| nbt.compound("SpawnData"))
+            .cloned();
+        let Some(data) = data else {
+            self.restart_spawner(pos, cart);
+            return;
+        };
         let mut spawned = false;
         for _ in 0..settings.count.max(0) {
-            let Some(entity) = entity.clone() else {
-                self.restart_spawner(pos, cart);
-                return;
-            };
-            let kind = entity.str("id").map(str::to_owned);
-            let ty = kind
-                .as_deref()
-                .and_then(EntityTypeId::from_name)
-                .and_then(|id| self.world.mob_registry().get(id).map(|ty| (id, ty)));
-            // A mob Glowberry doesn't simulate can't be placed, so the spawner
-            // just waits out its delay again.
-            let (Some(kind), Some((type_id, ty))) = (kind, ty) else {
-                self.restart_spawner(pos, cart);
-                return;
-            };
-            match self.spawner_attempt(pos, &settings, (type_id, ty), &kind, entity) {
+            match self.spawner_attempt(pos, &settings, &data) {
                 Attempt::Spawned => spawned = true,
                 Attempt::Blocked => {}
                 Attempt::Crowded => {
@@ -221,14 +211,16 @@ impl Game {
 
     /// One try at placing a mob. Where it goes is drawn around the spawner
     /// unless the mob's data names a spot.
-    fn spawner_attempt(
-        &mut self,
-        pos: BlockPos,
-        settings: &Settings,
-        (type_id, ty): (EntityTypeId, RegisteredMob),
-        kind: &str,
-        mut entity: Compound,
-    ) -> Attempt {
+    fn spawner_attempt(&mut self, pos: BlockPos, settings: &Settings, data: &Compound) -> Attempt {
+        let Some(entity) = data.compound("entity") else {
+            return Attempt::Crowded;
+        };
+        let Some(type_id) = entity.str("id").and_then(EntityTypeId::from_name) else {
+            return Attempt::Crowded;
+        };
+        let Some(ty) = self.world.mob_registry().get(type_id) else {
+            return Attempt::Crowded;
+        };
         let spread = f64::from(settings.spawn_range);
         let named = entity.list("Pos").and_then(|list| match list {
             [x, y, z] => Some([x.as_double()?, y.as_double()?, z.as_double()?]),
@@ -246,7 +238,9 @@ impl Game {
             min: [at[0] - radius, at[1], at[2] - radius],
             max: [at[0] + radius, at[1] + f64::from(height), at[2] + radius],
         };
-        if physics::is_stuck(&self.world, &area) || !self.spawner_allows(ty, at) {
+        if physics::is_stuck(&self.world, &area)
+            || !self.spawner_allows(ty, at, data.compound("custom_spawn_rules"))
+        {
             return Attempt::Blocked;
         }
 
@@ -265,12 +259,35 @@ impl Game {
             return Attempt::Crowded;
         }
 
+        let mut entity = entity.clone();
         let yaw = self.rng.next_f32() * 360.0;
         entity.insert("Rotation", vec![Tag::Float(yaw), Tag::Float(0.0)]);
-        if self.summon(kind, at, entity).is_err() {
+        let Ok(slot) = self.summon(type_id.name(), at, entity) else {
             return Attempt::Crowded;
+        };
+        if let Some(gear) = data.compound("equipment")
+            && let Some(table) = gear.str("loot_table")
+        {
+            let mob = self.entities.mob_mut(slot);
+            for stack in crate::loot::entity_roll(&mut self.world, table, mob) {
+                use glowberry_data::EquipmentSlot;
+                let name = match crate::inventory::equipment_slot(&stack) {
+                    Some(EquipmentSlot::Head) => "head",
+                    Some(EquipmentSlot::Chest) => "chest",
+                    Some(EquipmentSlot::Legs) => "legs",
+                    Some(EquipmentSlot::Feet) => "feet",
+                    Some(EquipmentSlot::Offhand) => "offhand",
+                    Some(EquipmentSlot::Body) => "body",
+                    Some(EquipmentSlot::Saddle) => "saddle",
+                    _ => "mainhand",
+                };
+                let chance = gear
+                    .float("slot_drop_chances")
+                    .or_else(|| gear.compound("slot_drop_chances")?.float(name));
+                mob.set_equipment(name, &stack, chance);
+            }
         }
-        let id = self.next_entity_id - 1;
+        let id = self.entities.mob(slot).id;
         self.apply_effects([Effect::Event {
             except: None,
             event: LevelEvent {
@@ -293,7 +310,12 @@ impl Game {
     /// Whether the mob may appear at `at` for a spawner: no hostile mobs on
     /// peaceful, and monsters that mind the light need it dark enough. The
     /// ground doesn't matter to a spawner.
-    fn spawner_allows(&mut self, ty: RegisteredMob, at: [f64; 3]) -> bool {
+    fn spawner_allows(
+        &mut self,
+        ty: RegisteredMob,
+        at: [f64; 3],
+        rules: Option<&Compound>,
+    ) -> bool {
         if ty.despawns_on_peaceful()
             && self.world.difficulty() == glowberry_anvil::Difficulty::Peaceful
         {
@@ -304,6 +326,29 @@ impl Game {
             at[1].floor() as i32,
             at[2].floor() as i32,
         );
+        if let Some(rules) = rules {
+            let Some(chunk) = self.world.loaded(ChunkPos::of_block(pos)) else {
+                return false;
+            };
+            let accepts = |key, channel| {
+                let level = i32::from(chunk.light().level(
+                    channel,
+                    (pos.x & 15) as usize,
+                    pos.y,
+                    (pos.z & 15) as usize,
+                ));
+                if let Some(limit) = rules.int(key) {
+                    return level == limit;
+                }
+                rules.compound(key).is_none_or(|range| {
+                    let min = range.int("min_inclusive").unwrap_or(0);
+                    let max = range.int("max_inclusive").unwrap_or(15);
+                    (min..=max).contains(&level)
+                })
+            };
+            return accepts("block_light_limit", Channel::Block)
+                && accepts("sky_light_limit", Channel::Sky);
+        }
         match ty.natural_spawn() {
             Some(NaturalSpawn::NetherMonster { .. }) => {
                 return self.world.block(BlockPos::new(pos.x, pos.y - 1, pos.z))
@@ -434,6 +479,84 @@ enum Attempt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordinary_spawners_match_vanilla() {
+        use crate::{
+            block_entity::BlockEntityData,
+            game::entity_chunks::tests::{TestWorld, join_probe, load, open_game},
+        };
+        let Some(path) = std::env::var_os("GLOWBERRY_CATEGORY_TRACE") else {
+            return;
+        };
+        let trace = std::fs::read_to_string(path).unwrap();
+        let mut cases = 0;
+        for row in trace
+            .lines()
+            .filter_map(|line| line.strip_prefix("spawner "))
+        {
+            let fields = row.split_whitespace().collect::<Vec<_>>();
+            let scenario = fields[0];
+            let dir = TestWorld(
+                std::env::temp_dir().join(format!("glowberry-spawner-{}", uuid::Uuid::new_v4())),
+            );
+            let mut game = open_game(&dir.0);
+            let pos = BlockPos::new(8, 160, 8);
+            load(&mut game, ChunkPos::of_block(pos));
+            game.world.set_day_time(6000);
+            game.world
+                .set_difficulty(glowberry_anvil::Difficulty::Normal);
+            join_probe(&mut game, [8.5, 160., 5.]);
+            match scenario {
+                "solid" => {
+                    game.world
+                        .set_block(BlockPos::new(10, 160, 8), block::STONE);
+                }
+                "near" | "outside" | "husk" => {
+                    let (kind, x) = match scenario {
+                        "near" => ("minecraft:zombie", 13.2),
+                        "outside" => ("minecraft:zombie", 13.4),
+                        _ => ("minecraft:husk", 12.),
+                    };
+                    game.summon(kind, [x, 160., 8.5], Compound::new()).unwrap();
+                }
+                _ => {}
+            }
+            let mut nbt = crate::game::commands::probe_tag(fields[4]);
+            nbt.insert("id", "minecraft:mob_spawner");
+            game.world.set_block(pos, block::SPAWNER);
+            game.world
+                .set_block_entity(pos, BlockEntityData::from_nbt(Box::new(nbt)));
+            game.tick_spawners();
+            let spawned = game
+                .entities
+                .mob_slots()
+                .map(|slot| game.entities.mob(slot))
+                .filter(|mob| mob.pos == [10.5, 160., 8.5])
+                .collect::<Vec<_>>();
+            assert_eq!(spawned.len(), fields[1].parse::<usize>().unwrap(), "{row}");
+            let item = if scenario == "table" {
+                "minecraft:bow"
+            } else {
+                "minecraft:diamond_sword"
+            };
+            assert_eq!(
+                spawned
+                    .iter()
+                    .any(|mob| mob.equipment("mainhand").item().name() == item),
+                fields[2] == "true",
+                "{row}"
+            );
+            assert_eq!(
+                game.world.spawner_nbt(pos).unwrap().int("Delay"),
+                fields[3].parse().ok(),
+                "{row}"
+            );
+            game.world.shutdown();
+            cases += 1;
+        }
+        assert!(cases > 0);
+    }
 
     #[test]
     fn a_bare_spawner_gets_vanillas_settings_and_potentials() {

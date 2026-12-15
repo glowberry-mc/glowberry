@@ -127,7 +127,7 @@ JSON
     }
     # A slime can spawn before the first game rule command arrives.
     case "$mode" in
-        special-mobs|maps|village|villager|villager-breed) echo 'difficulty=peaceful' > server.properties ;;
+        special-mobs|maps|village|villager|villager-breed|fortress) echo 'difficulty=peaceful' > server.properties ;;
         chat) echo "chat-spam-threshold-seconds=4" > server.properties ;;
     esac
     if [[ $mode == special-mobs ]]; then
