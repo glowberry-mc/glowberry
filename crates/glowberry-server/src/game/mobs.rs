@@ -209,6 +209,10 @@ impl Game {
         if mob.type_id.name() == crate::entity::mob::nether::BRUTE {
             nether::set_brute_home(mob, self.world.dimension().id());
         }
+        if mob.type_id.name() == vanilla::zombie::INFECTED {
+            let biome = self.world.biome(pos.map(|v| v.floor() as i32));
+            vanilla::zombie::settle_infected(mob, biome, |len| self.rng.below(len as u32) as usize);
+        }
         if let Some(villager) = mob.villager_mut() {
             let biome = self.world.biome(pos.map(|v| v.floor() as i32));
             villager.settle_kind(crate::entity::mob::villager::biome_name(biome));

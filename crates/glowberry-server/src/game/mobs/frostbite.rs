@@ -129,7 +129,7 @@ impl Game {
         } else {
             return false;
         };
-        let (position, silent) = self.convert_mob(slot, target, false);
+        let (position, silent, _) = self.convert_mob(slot, target, false);
         if !silent {
             let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
             level.level_event(None, event, block_at(position), 0);

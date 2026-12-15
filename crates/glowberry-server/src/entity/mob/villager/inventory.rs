@@ -85,6 +85,10 @@ impl Inventory {
         stack
     }
 
+    pub(crate) fn store_equipment(&mut self, index: u8, stack: ItemStack) {
+        self.0.get_or_insert_with(Default::default)[usize::from(index)] = stack;
+    }
+
     pub fn slots_mut(&mut self) -> &mut [ItemStack] {
         self.0
             .as_mut()

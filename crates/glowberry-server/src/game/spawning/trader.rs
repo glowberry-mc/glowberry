@@ -15,7 +15,7 @@ impl Game {
         let Some(chance) = self.world.trader_clock().advance() else {
             return;
         };
-        if self.rng.below(100) as i32 >= chance {
+        if self.rng.below(100) as i32 > chance {
             return;
         }
         let Some(player) = self
@@ -63,7 +63,7 @@ impl Game {
 
     fn caravan_site(&mut self, centre: BlockPos, radius: i32) -> Option<[f64; 3]> {
         for _ in 0..10 {
-            let mut offset = || self.rng.below((2 * radius + 1) as u32) as i32 - radius;
+            let mut offset = || self.rng.below((2 * radius) as u32) as i32 - radius;
             let x = centre.x + offset();
             let z = centre.z + offset();
             let chunk = ChunkPos::of_block(BlockPos::new(x, 0, z));
@@ -76,18 +76,52 @@ impl Game {
                     .world
                     .block(BlockPos::new(x, y - 1, z))
                     .is_spawn_ground()
-                && (0..3).all(|dy| {
+                && (0..2).all(|dy| {
                     self.world
                         .block(BlockPos::new(x, y + dy, z))
-                        .data()
-                        .is_air()
+                        .allows_spawn_inside()
                 })
-                && !tags::worldgen_biome::WITHOUT_WANDERING_TRADER_SPAWNS
-                    .contains(self.world.biome([x, y, z]))
             {
+                let area = Aabb {
+                    min: [x, y, z].map(f64::from),
+                    max: [x + 2, y + 3, z + 2].map(f64::from),
+                };
+                if tags::worldgen_biome::WITHOUT_WANDERING_TRADER_SPAWNS
+                    .contains(self.world.biome([x, y, z]))
+                    || crate::entity::physics::block_collisions(&self.world, &area)
+                        .next()
+                        .is_some()
+                {
+                    return None;
+                }
                 return Some([f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5]);
             }
         }
         None
     }
+}
+
+#[cfg(test)]
+#[test]
+fn replay_trader_site() {
+    let Ok(file) = std::env::var("GLOWBERRY_TRADER_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(file).unwrap();
+    assert!(trace.lines().any(|l| l == "site minecraft:short_grass"));
+    use crate::game::entity_chunks::tests::{TestWorld, open_game};
+    let dir = TestWorld(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+    let mut game = open_game(&dir.0);
+    crate::game::entity_chunks::tests::load(&mut game, ChunkPos { x: 0, z: 0 });
+    for x in 0..16 {
+        for z in 0..16 {
+            game.world
+                .set_block(BlockPos::new(x, -60, z), block::SHORT_GRASS);
+        }
+    }
+    let at = game.caravan_site(BlockPos::new(8, -60, 8), 4).unwrap();
+    assert_eq!(
+        game.world.block(crate::entity::mob::block_at(at)),
+        block::SHORT_GRASS
+    );
 }

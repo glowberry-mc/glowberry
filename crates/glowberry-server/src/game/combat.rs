@@ -129,7 +129,7 @@ impl Living {
         }
     }
 
-    fn resistance_scale(self, game: &Game) -> f64 {
+    pub(super) fn resistance_scale(self, game: &Game) -> f64 {
         match self {
             Self::Mob(slot) => game.entities.mob(slot).knockback_scale(),
             Self::Player(index) => game.players[index].knockback_scale(),

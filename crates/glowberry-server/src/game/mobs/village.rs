@@ -42,11 +42,6 @@ pub(super) fn transfer(source: &Mob, target: &mut Mob) {
                 target.ty.hooks.read_field.unwrap()(target, key, value);
             }
         }
-        if let Some(uuid) = saved::read_uuid(nbt, "ConversionPlayer") {
-            let v = target.villager_mut().unwrap();
-            v.add_gossip(uuid, GossipKind::MajorPositive, 20);
-            v.add_gossip(uuid, GossipKind::MinorPositive, 25);
-        }
     }
 }
 
@@ -74,13 +69,15 @@ impl Game {
             .unwrap()
             .add_gossip(who, GossipKind::MinorNegative, 25);
         self.wake_villager(slot, self.world.game_time());
-        self.village_conversion(slot, zombie::INFECTED, 1026);
+        self.convert_mob(slot, zombie::INFECTED, false);
+        self.village_event(source, 1026);
         true
     }
 
-    fn village_conversion(&mut self, slot: Slot, name: &str, event: i32) {
-        let (pos, silent) = self.convert_mob(slot, name, name == villager::NAME);
-        if !silent {
+    fn village_event(&mut self, slot: Slot, event: i32) {
+        let mob = self.entities.mob(slot);
+        let pos = mob.pos;
+        if !mob.flags.silent() {
             let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
             level.level_event(None, event, block_at(pos), 0);
             let effects = level.effects;
@@ -125,18 +122,16 @@ impl Game {
             // Only bound equipment follows the villager. Return picked up items.
             use glowberry_data::enchantments::Action;
             let gear: SmallVec<[_; 2]> = mob.equipped().collect();
-            for (_, name, stack) in gear {
-                if crate::enchantments::enabled(&stack, crate::enchantments::ANY, Action::Binding) {
-                    continue;
-                }
+            let player = mob
+                .extra
+                .as_ref()
+                .and_then(|n| saved::read_uuid(n, "ConversionPlayer"))
+                .and_then(|uuid| self.players.iter().position(|p| p.uuid.as_u128() == uuid));
+            let mut bound = SmallVec::<[_; 2]>::new();
+            for (index, name, stack) in gear {
                 let mob = self.entities.mob_mut(slot);
                 let pos = mob.pos;
-                let drop = mob.equipment_drop_chance(name) > 1.
-                    && !crate::enchantments::enabled(
-                        &stack,
-                        crate::enchantments::ANY,
-                        Action::Vanishing,
-                    );
+                let drop = mob.equipment_drop_chance(name) > 1.;
                 let extra = Arc::make_mut(mob.extra.as_mut().unwrap());
                 for key in ["equipment", "drop_chances"] {
                     if let Some(fields) = extra.compound_mut(key) {
@@ -146,11 +141,31 @@ impl Game {
                         }
                     }
                 }
-                if drop {
+                if crate::enchantments::enabled(&stack, crate::enchantments::ANY, Action::Binding) {
+                    bound.push((index, stack));
+                } else if drop {
                     self.mob_drop(pos, stack);
                 }
             }
-            self.village_conversion(slot, villager::NAME, 1027);
+            let (_, _, cured) = self.convert_mob(slot, villager::NAME, true);
+            self.village_event(slot, 1027);
+            let v = self.entities.mob_mut(cured).villager_mut().unwrap();
+            for (index, stack) in bound {
+                v.inventory.store_equipment(index, stack);
+            }
+            if let Some(index) = player {
+                let uuid = self.players[index].uuid.as_u128();
+                v.add_gossip(uuid, GossipKind::MajorPositive, 20);
+                v.add_gossip(uuid, GossipKind::MinorPositive, 25);
+                self.trigger(
+                    index,
+                    "minecraft:cured_zombie_villager",
+                    crate::game::advancements::Event {
+                        mob: Some(cured),
+                        ..Default::default()
+                    },
+                );
+            }
             return true;
         }
         Arc::make_mut(self.entities.mob_mut(slot).extra.as_mut().unwrap())
@@ -232,64 +247,77 @@ const IRON: &str = "minecraft:iron_golem";
 const SNOW: &str = "minecraft:snow_golem";
 
 impl Game {
-    pub(in crate::game) fn build_defender(&mut self, pos: BlockPos) {
-        let at = |x, y, z| BlockPos::new(pos.x + x, pos.y + y, pos.z + z);
-        let head = at(0, 1, 0);
-        let feet = at(0, -1, 0);
-        let material = self.world.block(pos);
+    pub(in crate::game) fn build_defender(&mut self, head: BlockPos) {
+        use crate::block::{DirectionExt, NEIGHBOUR_ORDER, relative};
         if ![block::CARVED_PUMPKIN.block(), block::JACK_O_LANTERN.block()]
             .contains(&self.world.block(head).block())
-            || self.world.block(feet) != material
         {
             return;
         }
-        let mut parts: SmallVec<[BlockPos; 5]> = smallvec::smallvec![head, pos, feet];
-        let (name, nbt) = if material == block::IRON_BLOCK {
-            let Some((x, z)) = [(1, 0), (0, 1)].into_iter().find(|&(x, z)| {
-                [-1, 1].into_iter().all(|s| {
-                    self.world.block(at(x * s, 0, z * s)) == material
-                        && [-1, 1]
-                            .into_iter()
-                            .all(|y| self.world.block(at(x * s, y, z * s)).data().is_air())
-                })
-            }) else {
-                return;
+        for down in NEIGHBOUR_ORDER {
+            let body = relative(head, down);
+            let feet = relative(body, down);
+            let material = self.world.block(body);
+            if self.world.block(feet) != material {
+                continue;
+            }
+            let mut parts: SmallVec<[BlockPos; 5]> = smallvec::smallvec![head, body, feet];
+            let (name, nbt) = if material == block::IRON_BLOCK {
+                let Some(arm) = NEIGHBOUR_ORDER.into_iter().find(|&d| {
+                    d.axis() != down.axis()
+                        && [d, d.opposite()].into_iter().all(|side| {
+                            self.world.block(relative(body, side)) == material
+                                && [head, feet]
+                                    .into_iter()
+                                    .all(|p| self.world.block(relative(p, side)).data().is_air())
+                        })
+                }) else {
+                    continue;
+                };
+                parts.extend([relative(body, arm), relative(body, arm.opposite())]);
+                (IRON, Compound::new().with("PlayerCreated", true))
+            } else if material == block::SNOW_BLOCK {
+                (SNOW, Compound::new())
+            } else {
+                continue;
             };
-            parts.push(at(x, 0, z));
-            parts.push(at(-x, 0, -z));
-            (IRON, Compound::new().with("PlayerCreated", true))
-        } else if material == block::SNOW_BLOCK {
-            (SNOW, Compound::new())
-        } else {
-            return;
-        };
-        let centre = [
-            f64::from(pos.x) + 0.5,
-            f64::from(feet.y) + 0.05,
-            f64::from(pos.z) + 0.5,
-        ];
-        if self.summon(name, centre, nbt).is_err() {
+            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            for &part in &parts {
+                let state = level.block(part);
+                level.set_block(part, block::AIR, flags::SEND);
+                level.level_event(
+                    None,
+                    glowberry_protocol::packets::block::LevelEvent::DESTROY_BLOCK,
+                    part,
+                    i32::from(state.id()),
+                );
+            }
+            let effects = level.effects;
+            self.apply_effects(effects);
+            let centre = [
+                f64::from(feet.x) + 0.5,
+                f64::from(feet.y) + 0.05,
+                f64::from(feet.z) + 0.5,
+            ];
+            if let Ok(golem) = self.summon(name, centre, nbt) {
+                self.summon_criteria(golem);
+            }
+            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            for part in parts {
+                level.notify_neighbours(part, block::AIR.block());
+            }
+            let effects = level.effects;
+            self.apply_effects(effects);
             return;
         }
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-        for part in parts {
-            let state = level.block(part);
-            level.set_block(part, block::AIR, flags::DEFAULT);
-            level.level_event(
-                None,
-                glowberry_protocol::packets::block::LevelEvent::DESTROY_BLOCK,
-                part,
-                i32::from(state.id()),
-            );
-        }
-        let effects = level.effects;
-        self.apply_effects(effects);
     }
 
     fn snow_trail(&mut self, slot: Slot) {
         let [x, y, z] = self.entities.mob(slot).pos;
         let biome = self.world.biome([x, y, z].map(|a| a.floor() as i32));
-        if glowberry_data::BiomeClimate::get(biome).is_some_and(|b| b.melts_snow_golems) {
+        if self.world.dimension() == crate::world::Dimension::Nether
+            || glowberry_data::BiomeClimate::get(biome).is_some_and(|b| b.melts_snow_golems)
+        {
             self.damage_mob(slot, 1., "minecraft:on_fire", None, 0, false);
         }
         if !self
@@ -304,9 +332,7 @@ impl Game {
             for dz in [-0.25, 0.25] {
                 let p = block_at([x + dx, y, z + dz]);
                 if level.block(p).data().is_air()
-                    && level
-                        .block(BlockPos::new(p.x, p.y - 1, p.z))
-                        .is_spawn_ground()
+                    && crate::block::snow_rests_on(level.block(BlockPos::new(p.x, p.y - 1, p.z)))
                 {
                     level.set_block(p, block::SNOW, flags::DEFAULT);
                 }
@@ -318,7 +344,7 @@ impl Game {
 
     pub(super) fn defender_goal(&mut self, slot: Slot) -> Option<Target> {
         let mob = self.entities.mob(slot);
-        if mob.no_ai || mob.health <= 0. {
+        if mob.health <= 0. {
             return None;
         }
         let snow = mob.type_id.name() == SNOW;
@@ -326,14 +352,58 @@ impl Game {
             self.snow_trail(slot);
         }
         let mob = self.entities.mob_mut(slot);
-        mob.state[1] = mob.state[1].saturating_sub(1);
-        if mob.goal_target == 0 && !mob.ticks.is_multiple_of(10) {
+        if mob.no_ai || mob.health <= 0. {
             return None;
         }
+        mob.state[1] = mob.state[1].saturating_sub(1);
+        let id = mob.goal_target;
+        let current = (id != 0)
+            .then(|| {
+                self.entities
+                    .by_id(id)
+                    .filter(|&s| {
+                        s.is_mob() && self.entities.mob(s).health > 0. && !self.entities.removed(s)
+                    })
+                    .map(Living::Mob)
+                    .or_else(|| {
+                        self.players
+                            .iter()
+                            .position(|p| p.entity_id == id && hostile::attackable(p))
+                            .map(Living::Player)
+                    })
+            })
+            .flatten();
         let mob = self.entities.mob(slot);
-        let range = if snow { 16. } else { 32. };
+        let victim = current
+            .filter(|v| distance_squared(mob.pos, v.position(self)) <= 256.)
+            .or_else(|| {
+                mob.ticks
+                    .is_multiple_of(10)
+                    .then(|| self.find_defender_target(mob, snow))
+                    .flatten()
+            });
+        let Some(victim) = victim else {
+            self.entities.mob_mut(slot).goal_target = 0;
+            return None;
+        };
+        let best = distance_squared(mob.pos, victim.position(self));
+        if snow && !hostile::sees(mob, self.melee_target(victim).1, &self.world) {
+            self.entities.mob_mut(slot).goal_target = 0;
+            return None;
+        }
+        self.attack_defender_target(slot, victim, snow, best)
+    }
+
+    fn find_defender_target(&self, mob: &Mob, snow: bool) -> Option<Living> {
+        let range = 16.;
         let mut best = range * range;
         let mut victim = None;
+        let bounds = mob.bbox();
+        let margin = [10., 8., 10.];
+        let village = Aabb {
+            min: std::array::from_fn(|i| bounds.min[i] - margin[i]),
+            max: std::array::from_fn(|i| bounds.max[i] + margin[i]),
+        };
         if !snow
             && mob.state[0] == 0
             && let Some((uuid, until)) = crate::entity::mob::nether::anger(mob)
@@ -365,12 +435,14 @@ impl Game {
             if !snow
                 && mob.state[0] == 0
                 && let Some(v) = prey.villager()
+                && crate::entity::intersects(&village, &prey.bbox())
             {
                 for (i, p) in self.players.iter().enumerate() {
-                    let d = distance_squared(mob.pos, p.position);
-                    if d < best && hostile::attackable(p) && v.reputation(p.uuid.as_u128()) <= -100
+                    if crate::entity::intersects(&village, &p.hitbox())
+                        && hostile::attackable(p)
+                        && v.reputation(p.uuid.as_u128()) <= -100
                     {
-                        best = d;
+                        best = 0.;
                         victim = Some(Living::Player(i));
                     }
                 }
@@ -379,15 +451,21 @@ impl Game {
                 return;
             }
             let d = distance_squared(mob.pos, prey.pos);
-            if d < best && hostile::sees(mob, hostile::mob_eyes(prey), &self.world) {
+            if d < best && (!snow || hostile::sees(mob, hostile::mob_eyes(prey), &self.world)) {
                 best = d;
                 victim = Some(Living::Mob(other));
             }
         });
-        let Some(victim) = victim else {
-            self.entities.mob_mut(slot).goal_target = 0;
-            return None;
-        };
+        victim
+    }
+
+    fn attack_defender_target(
+        &mut self,
+        slot: Slot,
+        victim: Living,
+        snow: bool,
+        best: f64,
+    ) -> Option<Target> {
         let (mut target, eyes, _) = self.melee_target(victim);
         let id = victim.id(self);
         let mob = self.entities.mob_mut(slot);
@@ -409,7 +487,7 @@ impl Game {
             let mut position = hostile::mob_eyes(mob);
             position[1] -= 0.1;
             let mut direction = std::array::from_fn(|i| eyes[i] - position[i]);
-            direction[1] += direction[0].hypot(direction[2]) * 0.2;
+            direction[1] += direction[0].hypot(direction[2]) * 0.2 - 1.1;
             self.launch_projectile(
                 &projectile::SNOWBALL,
                 crate::game::projectiles::Shot {
@@ -440,11 +518,19 @@ impl Game {
                 }),
             );
             let damage = 7.5 + self.rng.below(15) as f32;
-            if self.strike_living(slot, victim, damage)
-                && let Living::Mob(other) = victim
-            {
-                self.entities.mob_mut(other).vel[1] += 0.4;
+            if self.strike_living(slot, victim, damage) {
+                let lift = 0.4 * victim.resistance_scale(self);
+                match victim {
+                    Living::Mob(other) => self.entities.mob_mut(other).vel[1] += lift,
+                    Living::Player(index) => self.players[index].add_motion([0., lift, 0.]),
+                }
             }
+            self.entity_sound(
+                "minecraft:entity.iron_golem.attack",
+                self.entities.mob(slot).pos,
+                1.,
+                1.,
+            );
         }
         Some(target)
     }
@@ -466,13 +552,32 @@ impl Game {
                 pursuit: Some(Pursuit::Hold),
             });
         }
-        let data = mob.extra.as_mut()?;
+        if mob.panicking() {
+            return None;
+        }
+        let pos = mob.pos;
+        if let Some(threat) = self.nearby_companion(pos, 12., |m| {
+            let range = match m.type_id.name() {
+                "minecraft:evoker"
+                | "minecraft:vindicator"
+                | "minecraft:illusioner"
+                | "minecraft:pillager"
+                | "minecraft:zoglin" => 12.,
+                "minecraft:vex" => 8.,
+                name if zombie::infects(name) => 8.,
+                _ => return false,
+            };
+            distance_squared(pos, m.pos) < range * range
+        }) {
+            return Some(companions::flee(pos, self.entities.mob(threat).pos, 0.5));
+        }
+        let mob = self.entities.mob(slot);
+        let data = mob.extra.as_ref()?;
         let &[x, y, z] = data.int_array("wander_target")? else {
             return None;
         };
         let feet = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
         if distance_squared(feet, mob.pos) < 4. {
-            Arc::make_mut(data).remove("wander_target");
             return None;
         }
         Some(Target {
@@ -581,29 +686,32 @@ impl Game {
                 let x = origin.x + self.rng.below(17) as i32 - 8;
                 let z = origin.z + self.rng.below(17) as i32 - 8;
                 for y in (origin.y - 6..=origin.y + 6).rev() {
-                    if !self
-                        .world
-                        .block(BlockPos::new(x, y - 1, z))
-                        .is_spawn_ground()
-                    {
+                    let floor = self.world.block(BlockPos::new(x, y - 1, z));
+                    let space = self.world.block(BlockPos::new(x, y, z));
+                    if !space.data().is_air() && space.block() != block::WATER.block() {
                         continue;
                     }
-                    if (-1..=1).all(|dx| {
-                        (-1..=1).all(|dz| {
-                            (0..3).all(|dy| {
-                                self.world
-                                    .block(BlockPos::new(x + dx, y + dy, z + dz))
-                                    .allows_spawn_inside()
-                            })
-                        })
-                    }) {
-                        present = self
-                            .summon(
-                                IRON,
-                                [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5],
-                                Compound::new(),
-                            )
-                            .is_ok();
+                    if !floor.data().is_solid() {
+                        continue;
+                    }
+                    if floor.data().collision != block::STONE.data().collision
+                        || !floor.is_spawn_ground()
+                    {
+                        break;
+                    }
+                    let pos = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
+                    let [cx, cy, cz] = pos;
+                    let body = Aabb {
+                        min: [cx - 0.7, cy, cz - 0.7],
+                        max: [cx + 0.7, cy + 2.7, cz + 0.7],
+                    };
+                    if (1..3).all(|dy| {
+                        self.world
+                            .block(BlockPos::new(x, y + dy, z))
+                            .allows_spawn_inside()
+                    }) && self.living_targets(body).is_empty()
+                    {
+                        present = self.summon(IRON, pos, Compound::new()).is_ok();
                         if present {
                             break 'search;
                         }
@@ -670,6 +778,7 @@ mod tests {
             .mob_slots()
             .find(|&s| game.entities.mob(s).type_id.name() == zombie::INFECTED)
             .unwrap();
+        assert!(game.entities.mob(infected).excluded_from_spawn_caps());
         let shovel = ItemStack::new(ItemId::from_name("minecraft:iron_shovel").unwrap(), 1, None);
         game.entities
             .mob_mut(infected)
@@ -693,6 +802,9 @@ mod tests {
         for t in 1..=3 {
             assert_eq!(game.tick_cure(infected), t == 3);
         }
+        assert!(game.players[0].progress.done(
+            glowberry_data::advancements::find("minecraft:story/cure_zombie_villager").unwrap()
+        ));
         let cured = game
             .entities
             .mob_slots()
@@ -732,6 +844,7 @@ mod tests {
         assert_eq!(drops, [shovel.item()]);
         if let Ok(file) = std::env::var("GLOWBERRY_VILLAGE_MOBS_TRACE") {
             let trace = std::fs::read_to_string(file).unwrap();
+            assert!(trace.lines().any(|l| l == "cure_award true"));
             assert!(
                 trace
                     .lines()
@@ -817,6 +930,348 @@ mod tests {
     }
 
     #[test]
+    fn replay_trader_movement() {
+        let Ok(file) = std::env::var("GLOWBERRY_VILLAGE_MOBS_TRACE") else {
+            return;
+        };
+        let trace = std::fs::read_to_string(file).unwrap();
+        let (_dir, mut game) = setup();
+        let home = [8.5, -60., 8.5];
+        let trader = game
+            .summon(
+                vanilla::mounts::WANDERER,
+                home,
+                Compound::new().with("wander_target", vec![8, -60, 8]),
+            )
+            .unwrap();
+        assert!(game.trader_goal(trader).is_none());
+        assert!(trace.contains("wander true"));
+        game.entities.mob_mut(trader).pos[0] = 14.5;
+        assert_eq!(game.trader_goal(trader).unwrap().feet, home);
+        assert!(trace.contains("return true"));
+        game.entities.mob_mut(trader).pos = home;
+        let enemy = game
+            .summon("minecraft:zombie", [11.5, -60., 8.5], Compound::new())
+            .unwrap();
+        assert!(game.trader_goal(trader).unwrap().feet[0] < home[0]);
+        assert!(trace.contains("flee false true"));
+        assert!(game.strike_living(enemy, Living::Mob(trader), 1.));
+        game.entities.mob_mut(enemy).health = 0.;
+        assert!(game.entities.mob(trader).panicking());
+        assert!(game.trader_goal(trader).is_none());
+        assert!(trace.contains("flee true true"));
+    }
+
+    #[test]
+    fn replay_built_golems() {
+        let Ok(file) = std::env::var("GLOWBERRY_VILLAGE_MOBS_TRACE") else {
+            return;
+        };
+        use crate::block::{DirectionExt, relative};
+        use glowberry_data::property::Direction::*;
+        let (_dir, mut game) = setup();
+        let _rx = join_probe(&mut game, [9.5, 84., 9.5]);
+        let head = BlockPos::new(8, 85, 8);
+        let mut checked = 0;
+        for line in std::fs::read_to_string(file).unwrap().lines() {
+            let row = line.split_whitespace().collect::<Vec<_>>();
+            match row.as_slice() {
+                ["built", name, dir, x, y, z, clear, earned] => {
+                    let down = match *dir {
+                        "down" => Down,
+                        "up" => Up,
+                        "north" => North,
+                        "south" => South,
+                        "east" => East,
+                        "west" => West,
+                        _ => panic!("{line}"),
+                    };
+                    let body = relative(head, down);
+                    let feet = relative(body, down);
+                    let material = if *name == SNOW {
+                        block::SNOW_BLOCK
+                    } else {
+                        block::IRON_BLOCK
+                    };
+                    let mut parts = vec![body, feet];
+                    if *name == IRON {
+                        let arm = if matches!(down, East | West) {
+                            Up
+                        } else {
+                            East
+                        };
+                        parts.extend([relative(body, arm), relative(body, arm.opposite())]);
+                    }
+                    for &p in &parts {
+                        game.world.set_block(p, material);
+                    }
+                    game.world.set_block(head, block::CARVED_PUMPKIN);
+                    parts.push(head);
+                    let before = game.entities.len();
+                    game.build_defender(head);
+                    let mob = game.entities.mob(game.entities.at(before));
+                    assert_eq!(mob.type_id.name(), *name);
+                    assert_eq!(mob.pos, [x, y, z].map(|s| s.parse::<f64>().unwrap()));
+                    assert_eq!(
+                        parts.iter().all(|&p| game.world.block(p) == block::AIR),
+                        *clear == "true"
+                    );
+                    assert_eq!(
+                        game.players[0].progress.done(
+                            glowberry_data::advancements::find(
+                                "minecraft:adventure/summon_iron_golem"
+                            )
+                            .unwrap()
+                        ),
+                        *earned == "true",
+                        "{line}"
+                    );
+                }
+                ["lift", dy, events] => {
+                    assert!(events.contains("entity.iron_golem.attack"));
+                    game.players[0].game_mode = GameMode::Survival;
+                    game.players[0].spawn_protection = 0;
+                    game.players[0].on_ground = false;
+                    let g = game.summon(IRON, [8.5, 84., 8.5], Compound::new()).unwrap();
+                    game.entities.mob_mut(g).goal_target = game.players[0].entity_id;
+                    game.defender_goal(g);
+                    assert!(
+                        (game.players[0].motion.velocity()[1] - dy.parse::<f64>().unwrap()).abs()
+                            < 0.0001
+                    );
+                }
+                ["trail", name, covered] => {
+                    let floor = match *name {
+                        "minecraft:glass" => block::GLASS,
+                        "minecraft:oak_leaves" => block::OAK_LEAVES,
+                        "minecraft:ice" => block::ICE,
+                        _ => panic!("{line}"),
+                    };
+                    game.world.set_block(relative(head, Down), floor);
+                    game.world.set_block(head, block::AIR);
+                    let g = game
+                        .summon(SNOW, [8.5, 85., 8.5], Compound::new().with("NoAI", true))
+                        .unwrap();
+                    game.defender_goal(g);
+                    assert_eq!(
+                        game.world.block(head) == block::SNOW,
+                        *covered == "true",
+                        "{line}"
+                    );
+                }
+                ["melt", hp] => {
+                    game.enter(crate::world::Dimension::Nether);
+                    let g = game
+                        .summon(SNOW, [8.5, 120., 8.5], Compound::new().with("NoAI", true))
+                        .unwrap();
+                    game.defender_goal(g);
+                    assert_eq!(game.entities.mob(g).health, hp.parse::<f32>().unwrap());
+                }
+                _ => continue,
+            }
+            checked += 1;
+        }
+        assert_eq!(checked, 17);
+    }
+
+    #[test]
+    fn replay_defender_plots() {
+        let Ok(file) = std::env::var("GLOWBERRY_VILLAGE_MOBS_TRACE") else {
+            return;
+        };
+        let at = [8.5, -60., 8.5];
+        let mut checked = 0;
+        for line in std::fs::read_to_string(file).unwrap().lines() {
+            let row = line.split_whitespace().collect::<Vec<_>>();
+            match row.as_slice() {
+                ["ground", name, count, pits] => {
+                    let (_dir, mut game) = setup();
+                    for (x, z) in [(0, 1), (1, 0), (1, 1)] {
+                        load(&mut game, ChunkPos { x, z });
+                    }
+                    let floor = match *name {
+                        "glass" => block::GLASS,
+                        "glowstone" => block::GLOWSTONE,
+                        "smooth_stone_slab" => block::SMOOTH_STONE_SLAB,
+                        "sea_lantern" => block::SEA_LANTERN,
+                        "stone" | "pits" | "hill" => block::STONE,
+                        _ => panic!("{line}"),
+                    };
+                    for x in 0..=16 {
+                        for z in 0..=16 {
+                            let top = match *name {
+                                "pits" if x % 2 == 0 && z % 2 == 0 => -62,
+                                "hill" => -61 + x / 3,
+                                _ => -61,
+                            };
+                            for y in -62..=-55 {
+                                game.world.set_block(
+                                    BlockPos::new(x, y, z),
+                                    if y <= top { floor } else { block::AIR },
+                                );
+                            }
+                        }
+                    }
+                    let mut found = 0;
+                    let mut low = 0;
+                    for _ in 0..40 {
+                        let v = game.summon(villager::NAME, at, Compound::new()).unwrap();
+                        game.entities
+                            .mob_mut(v)
+                            .villager_mut()
+                            .unwrap()
+                            .memories
+                            .last_slept = Some(0);
+                        game.summon_defender(v, 1);
+                        let guard = game.entities.mob_slots().find(|&s| {
+                            let m = game.entities.mob(s);
+                            m.health > 0. && m.type_id.name() == IRON
+                        });
+                        if let Some(g) = guard {
+                            let mob = game.entities.mob_mut(g);
+                            found += 1;
+                            low += usize::from(mob.pos[1] < -60.);
+                            if *name == "hill" {
+                                assert_eq!(mob.pos[1] as i32, -60 + mob.pos[0] as i32 / 3);
+                            }
+                            mob.health = 0.;
+                        }
+                        game.entities.mob_mut(v).health = 0.;
+                    }
+                    assert_eq!(found, count.parse::<i32>().unwrap(), "{line}");
+                    assert_eq!(low > 0, *pits != "0", "{line}");
+                }
+                [mode @ ("defend" | "hunt"), distance, expected] => {
+                    let (_dir, mut game) = setup();
+                    let g = game.summon(IRON, at, Compound::new()).unwrap();
+                    let target = [8.5 + distance.parse::<f64>().unwrap(), -60., 8.5];
+                    let id = if *mode == "defend" {
+                        let _rx = join_probe(&mut game, target);
+                        game.players[0].game_mode = GameMode::Survival;
+                        let v = game
+                            .summon(villager::NAME, [7.5, -60., 8.5], Compound::new())
+                            .unwrap();
+                        game.entities.mob_mut(v).villager_mut().unwrap().add_gossip(
+                            game.players[0].uuid.as_u128(),
+                            GossipKind::MajorNegative,
+                            100,
+                        );
+                        game.players[0].entity_id
+                    } else {
+                        let z = game
+                            .summon("minecraft:zombie", target, Compound::new())
+                            .unwrap();
+                        game.entities.mob(z).id
+                    };
+                    game.defender_goal(g);
+                    assert_eq!(
+                        game.entities.mob(g).goal_target == id,
+                        *expected == "true",
+                        "{line}"
+                    );
+                }
+                ["aim", x, y, z] => {
+                    let (_dir, mut game) = setup();
+                    let g = game.summon(SNOW, at, Compound::new()).unwrap();
+                    let victim = game
+                        .summon("minecraft:zombie", [14.5, -60., 8.5], Compound::new())
+                        .unwrap();
+                    let mut mean = [0.; 3];
+                    for _ in 0..400 {
+                        game.entities.mob_mut(g).state[1] = 0;
+                        game.entities.mob_mut(g).goal_target = game.entities.mob(victim).id;
+                        let index = game.entities.len();
+                        game.defender_goal(g);
+                        let ball = game.entities.fireball(game.entities.at(index));
+                        for (sum, v) in mean.iter_mut().zip(ball.velocity) {
+                            *sum += v / 400.;
+                        }
+                    }
+                    for (v, want) in mean.into_iter().zip([x, y, z]) {
+                        assert!(
+                            (v - want.parse::<f64>().unwrap()).abs() < 0.04,
+                            "{line} got {mean:?}"
+                        );
+                    }
+                }
+                _ => continue,
+            }
+            checked += 1;
+        }
+        assert_eq!(checked, 16);
+    }
+
+    #[test]
+    fn replay_infected_spawns() {
+        let Ok(file) = std::env::var("GLOWBERRY_VILLAGE_MOBS_TRACE") else {
+            return;
+        };
+        let mut checked = 0;
+        for line in std::fs::read_to_string(file).unwrap().lines() {
+            let row = line.split_whitespace().collect::<Vec<_>>();
+            let ["infected_spawn", name, reason, kind, jobs] = row.as_slice() else {
+                continue;
+            };
+            let (_dir, mut game) = setup();
+            let biome = SyncedRegistry::get("minecraft:worldgen/biome")
+                .unwrap()
+                .id_of(&format!("minecraft:{name}"))
+                .unwrap() as u16;
+            game.world.add_test_chunk(ChunkPos { x: 1, z: 0 }, biome);
+            let mut seen = std::collections::BTreeSet::new();
+            let at = [24.5, 80., 8.5];
+            let mut rng = glowberry_features::random::FeatureRandom::new(42);
+            for i in 0..256 {
+                let slot = if *reason == "NATURAL" {
+                    let registry = game.world.mob_registry();
+                    let ty = registry
+                        .get(EntityTypeId::from_name(zombie::INFECTED).unwrap())
+                        .unwrap();
+                    let mut mob = Mob::new(ty, i + 1, at);
+                    mob.id = game.next_entity_id;
+                    game.next_entity_id += 1;
+                    mob.set_generated(biome, 0, Difficulty::Hard, &mut rng);
+                    game.entities.add_mob(mob, registry)
+                } else {
+                    game.summon_command(zombie::INFECTED, at, None).unwrap()
+                };
+                let mob = game.entities.mob(slot);
+                let data = mob
+                    .extra
+                    .as_ref()
+                    .unwrap()
+                    .compound("VillagerData")
+                    .unwrap();
+                assert_eq!(data.str("type"), Some(*kind));
+                let job = data.str("profession").unwrap().to_owned();
+                seen.insert(job.clone());
+                if i == 0 {
+                    reload(&mut game, slot);
+                    let mob = game.entities.mob_mut(slot);
+                    assert!(!mob.excluded_from_spawn_caps());
+                    Arc::make_mut(mob.extra.as_mut().unwrap()).insert("ConversionTime", 1);
+                    assert!(mob.excluded_from_spawn_caps());
+                    let id = game.next_entity_id;
+                    assert!(game.tick_cure(slot));
+                    let v = game
+                        .entities
+                        .mob(game.entities.by_id(id).unwrap())
+                        .villager()
+                        .unwrap();
+                    assert_eq!((v.kind_name(), v.profession_name()), (*kind, job.as_str()));
+                }
+            }
+            assert_eq!(
+                seen.into_iter().collect::<Vec<_>>().join(","),
+                *jobs,
+                "{line}"
+            );
+            checked += 1;
+        }
+        assert_eq!(checked, 14);
+    }
+
+    #[test]
     fn replay_village_mobs() {
         let Ok(file) = std::env::var("GLOWBERRY_VILLAGE_MOBS_TRACE") else {
             return;
@@ -833,7 +1288,7 @@ mod tests {
             .unwrap();
         let id = game.entities.mob(trader).id;
         let mut checked = 0;
-        for line in std::fs::read_to_string(file).unwrap().lines() {
+        for line in std::fs::read_to_string(&file).unwrap().lines() {
             let row = line.split_ascii_whitespace().collect::<Vec<_>>();
             match row.as_slice() {
                 ["infection", difficulty, count] => {
@@ -892,19 +1347,18 @@ mod tests {
                         health.parse::<f32>().unwrap()
                     );
                 }
-                ["offers", count] => {
+                ["stock", filename] => {
                     assert!(game.use_villager(0, trader, true));
-                    assert_eq!(
-                        game.entities
-                            .mob(trader)
-                            .data::<villager::Villager>()
-                            .unwrap()
-                            .offers
-                            .as_ref()
-                            .unwrap()
-                            .len(),
-                        count.parse::<usize>().unwrap()
-                    );
+                    let expected = glowberry_nbt::read_disk_compound(
+                        std::fs::File::open(std::path::Path::new(&file).with_file_name(filename))
+                            .unwrap(),
+                        glowberry_nbt::Limits::network(),
+                    )
+                    .unwrap();
+                    let actual = StoredEntity::Mob(game.entities.mob(trader).clone())
+                        .into_nbt()
+                        .unwrap();
+                    assert_eq!(actual.compound("Offers"), Some(&expected));
                     game.close_open_container(0, false);
                 }
                 ["trader", tick, delay] => {

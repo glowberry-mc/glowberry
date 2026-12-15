@@ -162,8 +162,13 @@ pub(super) static PUMPKIN: Behaviour = Behaviour {
             let base = BlockPos::new(pos.x, pos.y - 1, pos.z);
             if tags::block::COPPER.contains(level.block(base).block().0) {
                 level.effects.push(Effect::CopperGolem { pos: base });
-            } else if matches!(level.block(base), block::IRON_BLOCK | block::SNOW_BLOCK) {
-                level.effects.push(Effect::BuildDefender { pos: base });
+            } else if crate::block::NEIGHBOUR_ORDER.into_iter().any(|d| {
+                matches!(
+                    level.block(crate::block::relative(pos, d)),
+                    block::IRON_BLOCK | block::SNOW_BLOCK
+                )
+            }) {
+                level.effects.push(Effect::BuildDefender { pos });
             }
         }
     },
