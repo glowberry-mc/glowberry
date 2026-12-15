@@ -334,7 +334,9 @@ impl Group {
                 }
                 self.animal(mob, index, rng);
             }
-            vanilla::rabbit::NAME => vanilla::rabbit::litter(mob, biome, &mut self.coat, rng),
+            _ if let Some(litter) = mob.ty.hooks.natural_litter => {
+                litter(mob, biome, &mut self.coat, rng)
+            }
             "minecraft:parrot" => mob.variant = rng.below(5) as u8,
             "minecraft:wolf" => {
                 if index == 0 {

@@ -250,7 +250,7 @@ pub fn run(
     }
 }
 
-struct Game {
+pub(crate) struct Game {
     profiles: commands::profiles::Profiles,
     shared: Arc<Shared>,
     /// The dimension the game thread is working in: see `dimensions.rs`.

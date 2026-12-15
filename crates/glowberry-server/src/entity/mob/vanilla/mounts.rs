@@ -241,7 +241,7 @@ pub fn generate<B: glowberry_features::random::Bits>(
     mob.health = mob.max_health();
 }
 
-fn offspring(child: &mut Mob, a: &Mob, b: &Mob, rng: &mut Rng) {
+fn offspring(child: &mut Mob, a: &Mob, b: &Mob, _: u16, rng: &mut Rng) {
     let kind = child.ty.hooks.mount.unwrap();
     if kind.camel() {
         return;

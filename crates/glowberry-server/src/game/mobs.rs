@@ -161,9 +161,9 @@ impl Game {
         match &mut entry {
             StoredEntity::Mob(mob) => {
                 self.prepare_summon(mob, &nbt);
-                if roll && mob.ty.hooks.rabbit {
+                if roll && let Some(variant) = mob.ty.hooks.summon_variant {
                     let biome = self.world.biome(pos.map(|v| v.floor() as i32));
-                    mob.variant = vanilla::rabbit::coat(biome, self.rng.below(100) as i32);
+                    mob.variant = variant(biome, &mut self.rng);
                 }
                 if roll && mob.ty.hooks.mount.is_some() {
                     let mut random =
@@ -499,12 +499,8 @@ impl Game {
         } else {
             target
         };
-        let rabbit = self.entities.mob(slot).ty.hooks.rabbit;
-        let target = if rabbit {
-            self.rabbit_goal(slot, target)
-        } else {
-            target
-        };
+        let hooks = &self.entities.mob(slot).ty.hooks;
+        let target = hooks.goal.map_or(target, |goal| goal(self, slot, target));
         let target = self.companion_goal(slot, target);
         let target = self.mount_goal(slot, target);
         let swimmer = self.entities.mob(slot).ty.hooks.swimmer;
@@ -555,11 +551,9 @@ impl Game {
                 &mut self.rng,
             )
         };
-        let step = if rabbit {
-            self.rabbit_jump(slot, step)
-        } else {
-            step
-        };
+        let step = hooks
+            .prepare_step
+            .map_or(step, |prepare| prepare(self, slot, step));
         let mob = self.entities.mob_mut(slot);
         let mut result = mob.tick_motion(&self.world, target.as_ref(), step, drive, &mut self.rng);
         if flight == Some(FlightGoal::Roost) {
@@ -643,9 +637,47 @@ impl Game {
         if result.ambient {
             self.mob_sound(slot, MobSound::Ambient, 1.0);
         }
-        if result.step {
+        if result.step && hooks.block_steps {
+            let mob = self.entities.mob(slot);
+            let floor = self.step_floor(mob);
+            let group = floor.block().data().sound_group();
+            if !mob.flags.silent()
+                && let Some(sound) = group.step_sound
+            {
+                self.entity_sound(sound.name(), mob.pos, group.volume * 0.15, group.pitch);
+            }
+        } else if result.step {
             self.mob_sound(slot, MobSound::Step, 0.15);
         }
+    }
+
+    // A mob straddling farmland can still be standing on its taller neighbour.
+    fn step_floor(&self, mob: &Mob) -> BlockState {
+        let [x, y, z] = mob.pos;
+        let bounds = mob.bbox();
+        let at = crate::entity::mob::block_at([x, y - 0.01, z]);
+        let mut floor = self.world.block(at);
+        let mut nearest = f64::INFINITY;
+        for bx in bounds.min[0].floor() as i32..=bounds.max[0].floor() as i32 {
+            for bz in bounds.min[2].floor() as i32..=bounds.max[2].floor() as i32 {
+                let state = self.world.block(BlockPos::new(bx, at.y, bz));
+                let dx = x - f64::from(bx);
+                let dz = z - f64::from(bz);
+                let d = (dx - 0.5).powi(2) + (dz - 0.5).powi(2);
+                if d < nearest
+                    && state
+                        .data()
+                        .collision
+                        .boxes()
+                        .iter()
+                        .any(|shape| (f64::from(at.y) + shape.max[1] - y).abs() < 1e-6)
+                {
+                    nearest = d;
+                    floor = state;
+                }
+            }
+        }
+        floor
     }
 
     fn reachable_mob(&self, player_index: usize, id: i32, range: f64) -> Option<Slot> {

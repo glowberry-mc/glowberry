@@ -28,11 +28,11 @@ pub(super) fn dye(mob: &mut Mob, held: &ItemStack) -> Option<Action> {
     Some(Action::Dye)
 }
 
-pub(super) fn calf(child: &mut Mob, first: &Mob, second: &Mob, rng: &mut Rng) {
+pub(super) fn calf(child: &mut Mob, first: &Mob, second: &Mob, biome: u16, rng: &mut Rng) {
     if first.variant == second.variant && rng.below(1024) == 0 {
         child.variant = first.variant ^ 1;
     } else {
-        inherit_appearance(child, first, second, rng);
+        inherit_appearance(child, first, second, biome, rng);
     }
 }
 

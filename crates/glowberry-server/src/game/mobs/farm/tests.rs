@@ -363,7 +363,7 @@ fn farm_animals_match_vanilla() {
                 let offspring = first.ty.breeding.as_ref().unwrap().offspring;
                 let count = (0..row[3].parse::<usize>().unwrap())
                     .filter(|_| {
-                        offspring(&mut calf, &first, &second, &mut game.rng);
+                        offspring(&mut calf, &first, &second, 0, &mut game.rng);
                         calf.variant == 1
                     })
                     .count();
@@ -381,6 +381,7 @@ fn farm_animals_match_vanilla() {
                         &mut child,
                         &sheep,
                         &mate,
+                        0,
                         &mut game.rng,
                     );
                     mask |= 1_u32 << child.state[0];

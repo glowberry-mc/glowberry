@@ -28,7 +28,8 @@ MOB_PROBE_STRIPES=1 tools/mob-probe/run.sh "$(mktemp -d)" flat plains 1 -3 trace
 `survey` finds the closest sampled chunk for each top biome in a square.
 `flat` calls vanilla's population entry point with a fixed biome and a grass
 surface at y=63. With `MOB_PROBE_STRIPES=1`, even x columns have stone.
-`MOB_PROBE_GROUND` replaces the grass with a block id. `tracelegacy` prints
+`MOB_PROBE_GROUND` replaces the grass with a block id. The flat header records
+the ground so the replay uses the same block. `tracelegacy` prints
 the random calls and terrain queries. `legacy` emits only the chunk headers
 and entities. The `xoro` and `tracexoro` modes were used to distinguish the
 legacy stream from the stream used for features.
@@ -1238,16 +1239,34 @@ checks distances and idle rolls.
 
 ```sh
 tools/mob-probe/run.sh "$ref/rabbits" rabbits
-GLOWBERRY_RABBIT_TRACE="$ref/rabbits/mobs.txt" cargo test -p glowberry-server --lib rabbit
+tools/mob-probe/run.sh "$ref/gardens" rabbit-gardens
+GLOWBERRY_RABBIT_TRACE="$ref/rabbits/mobs.txt" \
+GLOWBERRY_RABBIT_GARDENS="$ref/gardens/mobs.txt" cargo test -p glowberry-server --lib rabbit
 ```
 
-The approach plot records four hops towards ripe carrots. Compare position,
-velocity, yaw and jump sounds each tick. Close plots isolate the bite from
-path selection. Check young carrots, ripe carrots and ripe carrots with
-`mob_griefing` disabled. A bite takes one stage and the break event carries
-the previous state. The saved delay falls by zero to two each tick. Its
-individual draws differ because the server shares a random stream.
+The short plots isolate the bite with young carrots, ripe carrots and ripe
+carrots with `mob_griefing` disabled. A bite takes one stage and the break
+event carries the previous state and crop position. The saved delay falls
+by zero to two each tick. Individual draws differ on the shared game stream.
 
-The other plots cover feeding adults and babies, the items and quantities
-dropped on death, saved coats and the offspring of a white and a gold rabbit.
-The server test also closes and reopens a world after the first bite.
+The garden plots tick the level. A spectator tracks the rabbit without
+keeping it active. Both sides silence the random ambient clock. Compare
+position, velocity, yaw, crop ages, sounds and events each tick. The
+distance sweep, diagonal approach and two-carrot choice run until a bite
+or 1,200 ticks. Shorter plots check ties, vertical reach, a step up and the
+killer bunny without a victim. The replay matches the first random search
+delay and the entity id, which determines which ticks run goals.
+
+The rabbit picks a crop in square rings and can finish its path one block
+short. It checks the distance to the crop centre when the raid starts.
+The rabbit facing two crops picks the diagonal one, stops at (11.12, 11.12)
+and bites on its next search at tick 366. A new search can also prompt a
+last hop from just outside the adjacent block.
+
+The flight plots compare whether a rabbit moves away from an approaching
+player, a wolf or a husk within 40 ticks. A cow is the control. The exact
+escape direction can differ.
+Foxes are not registered yet. Other plots check feeding, possible sets of
+drops from unassisted adult and baby deaths, saved coats and delays, and
+offspring frequencies for white and gold parents. The server test closes
+and reopens a world after the first bite.

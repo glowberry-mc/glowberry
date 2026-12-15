@@ -4,23 +4,25 @@ use super::*;
 use crate::game::effects::Living;
 use crate::{
     block::{BlockWorld, flags},
-    entity::mob::{block_at, heading, navigation::Step},
+    entity::mob::{approach_angle, block_at, heading, navigation::Step},
 };
 use glowberry_data::{block, property::AGE};
 use glowberry_protocol::packets::block::LevelEvent;
+use vanilla::rabbit::{delay, set_delay};
 
 impl Game {
-    pub(super) fn rabbit_goal(&mut self, slot: Slot, target: Option<Target>) -> Option<Target> {
+    pub(crate) fn rabbit_goal(&mut self, slot: Slot, target: Option<Target>) -> Option<Target> {
         let mob = self.entities.mob_mut(slot);
         if mob.no_ai || mob.health <= 0. || mob.vehicle != 0 {
             return None;
         }
-        if mob.state[0] > 0 {
-            mob.state[0] = mob.state[0].saturating_sub(self.rng.below(3) as u8);
+        if delay(mob) > 0 {
+            set_delay(mob, (delay(mob) - self.rng.below(3) as i32).max(0));
         }
         if mob.panicking()
             || target.is_some_and(|t| matches!(t.pursuit, Some(Pursuit::Breed | Pursuit::Tempt)))
         {
+            mob.state[2] = 0;
             return target;
         }
         let pos = mob.pos;
@@ -51,6 +53,7 @@ impl Game {
                     close: 0.5,
                 });
                 let mob = self.entities.mob_mut(slot);
+                mob.state[2] = 0;
                 if mob.state[4] == 0 && hostile::melee_reach(mob.bbox(), bounds, 0.8) {
                     mob.state[4] = 20;
                     let silent = mob.flags.silent();
@@ -60,31 +63,41 @@ impl Game {
                 }
                 return Some(chase);
             }
-            return target;
         } else {
-            if let Some(player) = self
+            let player = self
                 .players
                 .iter()
-                .find(|p| hostile::attackable(p) && distance_squared(p.position, pos) < 64.)
+                .filter(|p| hostile::attackable(p) && distance_squared(p.position, pos) < 64.)
+                .map(|p| p.position)
+                .min_by(|a, b| distance_squared(*a, pos).total_cmp(&distance_squared(*b, pos)));
+            let threat = self
+                .nearby_companion(pos, 10., |other| {
+                    matches!(
+                        other.type_id.name(),
+                        vanilla::companions::WOLF | "minecraft:fox"
+                    ) || (other.ty.hostile.is_some() && distance_squared(pos, other.pos) < 16.)
+                })
+                .map(|slot| self.entities.mob(slot).pos);
+            if let Some(nearest) = player
+                .into_iter()
+                .chain(threat)
+                .min_by(|a, b| distance_squared(*a, pos).total_cmp(&distance_squared(*b, pos)))
             {
-                return Some(companions::flee(pos, player.position, 2.2));
-            }
-            if let Some(threat) = self.nearby_companion(pos, 10., |other| {
-                matches!(
-                    other.type_id.name(),
-                    vanilla::companions::WOLF | "minecraft:fox"
-                ) || (other.ty.hostile.is_some() && distance_squared(pos, other.pos) < 16.)
-            }) {
-                return Some(companions::flee(pos, self.entities.mob(threat).pos, 2.2));
+                self.entities.mob_mut(slot).state[2] = 0;
+                return Some(companions::flee(pos, nearest, 2.2));
             }
         }
         let mob = self.entities.mob_mut(slot);
-        if mob.state[0] != 0
+        if delay(mob) > 0
             || !self
                 .world
                 .game_rules()
                 .get_bool("minecraft:mob_griefing", true)
         {
+            if mob.state[2] != 0 {
+                mob.reset_navigation();
+                mob.state[2] = 0;
+            }
             return target;
         }
         let origin = block_at(pos);
@@ -92,59 +105,79 @@ impl Game {
         let farmland = |p: BlockPos| {
             self.world.block(BlockPos::new(p.x, p.y - 1, p.z)).block() == block::FARMLAND.block()
         };
-        // Search loaded palettes only. Between searches the last two bytes
-        // identify a nearby column, even across a chunk boundary.
-        let crop = match mob.state[2] {
-            0 => {
-                let mut best = None;
-                let mut distance = i32::MAX;
-                for x in (origin.x - 16) >> 4..=(origin.x + 16) >> 4 {
-                    for z in (origin.z - 16) >> 4..=(origin.z + 16) >> 4 {
-                        let Some(chunk) = self.world.loaded(ChunkPos { x, z }) else {
-                            continue;
-                        };
-                        chunk.find_blocks(
-                            origin.y - 1..=origin.y + 1,
-                            |state| state == ripe,
-                            |dx, y, dz| {
-                                let p = BlockPos::new(x * 16 + dx as i32, y, z * 16 + dz as i32);
-                                let (a, b) = (p.x - origin.x, p.z - origin.z);
-                                let d = a * a + b * b;
-                                if a.abs().max(b.abs()) <= 16 && d < distance && farmland(p) {
-                                    distance = d;
-                                    best = Some(p);
-                                }
-                            },
-                        );
-                    }
-                }
-                best
+        // A raid checks reach when it starts. Finishing the path does not
+        // trigger another bite, even if the last hop overshoots the waypoint.
+        let search = mob.goal_update() && mob.state[0] == 0;
+        let crop = if !search {
+            if mob.goal_update() {
+                mob.state[0] -= 1;
             }
-            255 => {
-                let near = |n: i32, low: u8| n + i32::from(low.wrapping_sub(n as u8) as i8);
-                let x = near(origin.x, mob.state[3]);
-                let z = near(origin.z, mob.state[4]);
-                [0, -1, 1]
-                    .into_iter()
-                    .map(|dy| BlockPos::new(x, origin.y + dy, z))
-                    .find(|&p| self.world.block(p) == ripe && farmland(p))
-            }
-            _ => {
-                mob.state[2] -= 1;
+            if mob.state[2] == 0 {
                 return target;
             }
-        };
-        let Some(crop) = crop else {
-            mob.state[2] = 200 + self.rng.below(50) as u8;
-            return target;
+            let Some(crop) = mob.path_target() else {
+                return Some(Target {
+                    feet: pos,
+                    eyes: None,
+                    pursuit: Some(Pursuit::Hold),
+                });
+            };
+            if self.world.block(crop) != ripe || !farmland(crop) {
+                mob.state[2] = 0;
+                mob.reset_navigation();
+                return target;
+            }
+            crop
+        } else {
+            // Goals update every other tick. Round the 200 to 399 tick
+            // delay up to the next whole goal update.
+            mob.state[0] = (200 + self.rng.below(200)).div_ceil(2) as u8;
+            mob.state[2] = 0;
+            let mut best = None;
+            let mut order = None;
+            for x in (origin.x - 16) >> 4..=(origin.x + 16) >> 4 {
+                for z in (origin.z - 16) >> 4..=(origin.z + 16) >> 4 {
+                    let Some(chunk) = self.world.loaded(ChunkPos { x, z }) else {
+                        continue;
+                    };
+                    chunk.find_blocks(
+                        origin.y - 1..=origin.y + 1,
+                        |state| state == ripe,
+                        |dx, y, dz| {
+                            let p = BlockPos::new(x * 16 + dx as i32, y, z * 16 + dz as i32);
+                            let (a, b) = (p.x - origin.x, p.z - origin.z);
+                            // Square rings, centre out along x, positive before negative.
+                            let radius = a.abs().max(b.abs());
+                            let key = (
+                                (y - origin.y).abs(),
+                                y < origin.y,
+                                radius,
+                                a.abs(),
+                                a < 0,
+                                b.abs(),
+                                b < 0,
+                            );
+                            if radius < 16 && order.is_none_or(|old| key < old) && farmland(p) {
+                                order = Some(key);
+                                best = Some(p);
+                            }
+                        },
+                    );
+                }
+            }
+            let Some(crop) = best else {
+                return target;
+            };
+            mob.state[2] = 1;
+            mob.reset_navigation();
+            crop
         };
         let feet = [
             f64::from(crop.x) + 0.5,
             f64::from(crop.y),
             f64::from(crop.z) + 0.5,
         ];
-        if distance_squared(pos, feet) >= 1. {
-            mob.state[2..].copy_from_slice(&[255, crop.x as u8, crop.z as u8]);
+        if !search || distance_squared(pos, [feet[0], feet[1] + 0.5, feet[2]]) >= 1. {
             return Some(Target {
                 feet,
                 eyes: Some(feet[1]),
@@ -155,17 +188,22 @@ impl Game {
             });
         }
         mob.reset_navigation();
-        mob.state[0] = 40 - self.rng.below(3) as u8;
-        mob.state[2] = 10;
+        set_delay(mob, 40 - self.rng.below(3) as i32);
+        mob.state[2] = 0;
+        mob.state[0] = 5;
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
         level.set_block(crop, ripe.with(AGE, 6).unwrap(), flags::DEFAULT);
         level.level_event(None, LevelEvent::DESTROY_BLOCK, crop, i32::from(ripe.id()));
         let effects = level.effects;
         self.apply_effects(effects);
-        target
+        Some(Target {
+            feet,
+            eyes: Some(feet[1]),
+            pursuit: Some(Pursuit::Hold),
+        })
     }
 
-    pub(super) fn rabbit_jump(&mut self, slot: Slot, step: Option<Step>) -> Option<Step> {
+    pub(crate) fn rabbit_jump(&mut self, slot: Slot, step: Option<Step>) -> Option<Step> {
         let mob = self.entities.mob_mut(slot);
         if mob.no_ai
             || mob.health <= 0.
@@ -173,6 +211,26 @@ impl Game {
             || mob.travel_fluid(&self.world).is_some()
         {
             return step;
+        }
+        // The last waypoint still steers a rabbit as it slides to a stop.
+        // Before the first route the recorded heading is towards the origin.
+        let [x, _, z] = mob.pos;
+        if let Some(step) = step {
+            let point = block_at(step.point);
+            mob.state[3] = 1 + ((point.x & 7) * 8 + (point.z & 7)) as u8;
+            mob.yaw = approach_angle(mob.yaw, heading(step.point[0] - x, step.point[2] - z), 90.);
+        } else if mob.on_ground && (mob.ticks == 0 || mob.state[1] != 0) {
+            let [dx, dz] = if let Some(last) = mob.state[3].checked_sub(1) {
+                let offset = |axis: f64, bits: u8| {
+                    let cell = axis.floor() as i32;
+                    let delta = (i32::from(bits) - cell + 4).rem_euclid(8) - 4;
+                    f64::from(cell + delta) + 0.5 - axis
+                };
+                [offset(x, last >> 3), offset(z, last & 7)]
+            } else {
+                [-x, -z]
+            };
+            mob.yaw = approach_angle(mob.yaw, heading(dx, dz), 90.);
         }
         if !mob.on_ground {
             mob.state[1] = if step.is_some_and(|s| s.speed > 0.6) {
@@ -186,7 +244,6 @@ impl Game {
         let step = step?;
         let dx = step.point[0] - mob.pos[0];
         let dz = step.point[2] - mob.pos[2];
-        mob.yaw = heading(dx, dz);
         if mob.state[1] > 0 || mob.ticks == 0 {
             return None;
         }
@@ -208,6 +265,11 @@ impl Game {
             mob.vel[2] += dz * scale;
         }
         let (id, pos, silent, baby) = (mob.id, mob.pos, mob.flags.silent(), mob.age < 0);
+        if !silent {
+            let pitch =
+                (self.rng.next_f32() - self.rng.next_f32()) * 0.2 + if baby { 1.5 } else { 1. };
+            self.entity_sound("minecraft:entity.rabbit.jump", pos, 0.4, pitch);
+        }
         self.broadcast_entity(
             id,
             encode(&play::EntityEvent {
@@ -215,11 +277,6 @@ impl Game {
                 event: 1,
             }),
         );
-        if !silent {
-            let pitch =
-                (self.rng.next_f32() - self.rng.next_f32()) * 0.2 + if baby { 1.5 } else { 1. };
-            self.entity_sound("minecraft:entity.rabbit.jump", pos, 0.4, pitch);
-        }
         Some(step)
     }
 }

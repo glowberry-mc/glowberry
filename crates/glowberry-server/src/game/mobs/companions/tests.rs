@@ -767,7 +767,7 @@ fn check_inheritance(game: &mut Game, kind: &str, nbt: &str) {
     let offspring = child.ty.breeding.as_ref().unwrap().offspring;
     // Every observed combination must be reachable, including mixed parents.
     for _ in 0..512 {
-        offspring(&mut child, first, second, &mut game.rng);
+        offspring(&mut child, first, second, 0, &mut game.rng);
         let variant = child.ty.variant_name(child.variant, false).unwrap();
         let voice = child.ty.variant_name(child.voice, true).unwrap();
         if nbt.contains(&format!(",variant:\"{variant}\""))
