@@ -81,13 +81,13 @@ For framing bounds, rate limits and queue caps, see [Connection limits](network.
 
 ## Console and operators
 
-Type one command per line on standard input. A leading slash is optional. The console runs at permission level 4 at the overworld spawn. Give commands such as `gamemode creative alice` an explicit player. Use `list` to see players across dimensions and `stop` to save and shut down. Closing standard input leaves the server running.
+Type one command per line on standard input. A leading slash is optional. The console runs at permission level 4 at the lower corner of the overworld spawn block. Console `say`, `me` and `msg` use disguised chat, so players with chat set to Commands Only do not see them. Give commands such as `gamemode creative alice` an explicit player. Use `list` to see players across dimensions and `stop` to save and shut down. Closing standard input leaves the server running.
 
 Use `op alice` to grant the configured level and `deop alice` to revoke it. Existing entries in `ops.json` keep their level. Only entries with `bypassesPlayerLimit` set to true can join a full server. Operators see console feedback when both `broadcast-console-to-ops` and the `send_command_feedback` game rule are on. The `log_admin_commands` game rule controls logging of player admin feedback.
 
-Use `whitelist add alice`, `whitelist list` and `whitelist remove alice`, or edit `whitelist.json` and run `whitelist reload`. With `enforce-whitelist=true` and the whitelist on, enabling or reloading the list, removing a name or revoking operator access disconnects players who no longer qualify. Bans in `banned-players.json` and `banned-ips.json` apply to operators too. Use `banlist`, `pardon alice` and `pardon-ip 192.0.2.1` to inspect or remove them.
+Use `whitelist add alice`, `whitelist list` and `whitelist remove alice`, or edit `whitelist.json` and run `whitelist reload`. With `enforce-whitelist=true` and the whitelist on, enabling or reloading the list, removing a name or revoking operator access disconnects everyone missing from the list, including operators. An unlisted operator can still log back in. Bans in `banned-players.json` and `banned-ips.json` apply to operators too. Use `banlist`, `pardon alice` and `pardon-ip 192.0.2.1` to inspect or remove them.
 
-At level 2 or above, use `fetchprofile name alice`, `fetchprofile id <uuid>` or `fetchprofile entity @p`. Online lookups run in the background. Offline mode derives UUIDs from names without contacting the profile service. A UUID alone needs a known profile in offline mode.
+At level 2 or above, use `fetchprofile name alice`, `fetchprofile id <uuid>` or `fetchprofile entity @p`. Online lookups run in the background. Even in offline mode, vanilla asks Mojang first for name lookups such as `fetchprofile name`, `op`, `whitelist add` and `ban`. It uses the premium UUID when available. Glowberry always derives the offline UUID locally in offline mode, matching the UUID the player will log in with. A UUID alone needs a known profile in offline mode.
 
 ## Worlds and saves
 

@@ -62,8 +62,10 @@ pub struct PlayerBanEntry {
     #[serde(with = "uuid_str")]
     pub uuid: Uuid,
     pub name: String,
+    #[serde(deserialize_with = "read_ban_date")]
     pub created: String,
     pub source: String,
+    #[serde(deserialize_with = "read_ban_date")]
     pub expires: String,
     pub reason: String,
 }
@@ -71,8 +73,10 @@ pub struct PlayerBanEntry {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IpBanEntry {
     pub ip: String,
+    #[serde(deserialize_with = "read_ban_date")]
     pub created: String,
     pub source: String,
+    #[serde(deserialize_with = "read_ban_date")]
     pub expires: String,
     pub reason: String,
 }
@@ -176,9 +180,7 @@ impl AdminLists {
     }
 
     pub fn allowed(&self, uuid: Uuid) -> bool {
-        !self.whitelist_enabled
-            || self.is_operator(uuid)
-            || self.whitelist.iter().any(|e| e.uuid == uuid)
+        !self.whitelist_enabled || self.whitelist.iter().any(|e| e.uuid == uuid)
     }
 
     pub fn set_whitelist_enabled(&mut self, enabled: bool) -> bool {
@@ -236,7 +238,7 @@ impl AdminLists {
         let entry = PlayerBanEntry {
             uuid,
             name,
-            created: format_utc(now_unix_secs()),
+            created: format_ban_date(now_unix_secs()),
             source,
             expires: "forever".to_owned(),
             reason: reason.unwrap_or_else(|| DEFAULT_BAN_REASON.to_owned()),
@@ -269,7 +271,7 @@ impl AdminLists {
         }
         let entry = IpBanEntry {
             ip,
-            created: format_utc(now_unix_secs()),
+            created: format_ban_date(now_unix_secs()),
             source,
             expires: "forever".to_owned(),
             reason: reason.unwrap_or_else(|| DEFAULT_BAN_REASON.to_owned()),
@@ -343,10 +345,7 @@ impl AdminLists {
                 &ban.expires,
             ));
         }
-        if self.whitelist_enabled
-            && !operator
-            && !self.whitelist.iter().any(|entry| entry.uuid == uuid)
-        {
+        if !operator && !self.allowed(uuid) {
             return Err(
                 serde_json::json!({ "translate": "multiplayer.disconnect.not_whitelisted" })
                     .to_string(),
@@ -396,7 +395,7 @@ fn ban_disconnect_json(
         "translate": reason_key,
         "with": [reason],
     });
-    if !expires.eq_ignore_ascii_case("forever") {
+    if let Some(expires) = parse_timestamp(expires).and_then(expiry_message) {
         base["extra"] = serde_json::json!([{
             "translate": expiration_key,
             "with": [expires],
@@ -442,78 +441,49 @@ fn now_unix_secs() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-/// Formats a Unix timestamp in vanilla's `yyyy-MM-dd HH:mm:ss +0000` layout.
-fn format_utc(unix_secs: i64) -> String {
-    let days = unix_secs.div_euclid(86_400);
-    let secs = unix_secs.rem_euclid(86_400);
-    let (year, month, day) = civil_from_days(days);
-    let hour = secs / 3600;
-    let minute = (secs % 3600) / 60;
-    let second = secs % 60;
-    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} +0000")
+const BAN_DATE: &[time::format_description::BorrowedFormatItem<'static>] = time::macros::format_description!(
+    "[year]-[month]-[day] [hour]:[minute]:[second] [offset_hour sign:mandatory][offset_minute]"
+);
+
+fn read_ban_date<'de, D: serde::Deserializer<'de>>(input: D) -> Result<String, D::Error> {
+    let text = String::deserialize(input)?;
+    Ok(parse_timestamp(&text).map_or(text, format_ban_date))
 }
 
-/// Parses vanilla's `yyyy-MM-dd HH:mm:ss +HHMM` ban expiration timestamp.
+fn local_time(timestamp: i64) -> time::OffsetDateTime {
+    use time::{OffsetDateTime, UtcOffset};
+    let instant = OffsetDateTime::from_unix_timestamp(timestamp).unwrap();
+    let offset = UtcOffset::local_offset_at(instant).unwrap_or(UtcOffset::UTC);
+    instant.checked_to_offset(offset).unwrap_or(instant)
+}
+
+fn format_ban_date(unix_secs: i64) -> String {
+    local_time(unix_secs).format(BAN_DATE).unwrap()
+}
+
 fn parse_timestamp(text: &str) -> Option<i64> {
-    let mut parts = text.split_whitespace();
-    let date = parts.next()?;
-    let time = parts.next()?;
-    let offset = parts.next()?;
-    let mut d = date.split('-');
-    let year: i64 = d.next()?.parse().ok()?;
-    let month: u32 = d.next()?.parse().ok()?;
-    let day: u32 = d.next()?.parse().ok()?;
-    let mut t = time.split(':');
-    let hour: i64 = t.next()?.parse().ok()?;
-    let minute: i64 = t.next()?.parse().ok()?;
-    let second: i64 = t.next()?.parse().ok()?;
-    if offset.len() != 5 {
-        return None;
-    }
-    let sign = match offset.as_bytes()[0] {
-        b'+' => 1,
-        b'-' => -1,
-        _ => return None,
+    Some(
+        time::OffsetDateTime::parse(text, BAN_DATE)
+            .ok()?
+            .unix_timestamp(),
+    )
+}
+
+fn expiry_message(timestamp: i64) -> Option<String> {
+    use time::macros::format_description;
+    let local = local_time(timestamp);
+    let format = if local.offset().is_utc() {
+        format_description!("[year]-[month]-[day] at [hour]:[minute]:[second] UTC")
+    } else {
+        format_description!(
+            "[year]-[month]-[day] at [hour]:[minute]:[second] GMT[offset_hour sign:mandatory]:[offset_minute]"
+        )
     };
-    let off_h: i64 = offset[1..3].parse().ok()?;
-    let off_m: i64 = offset[3..5].parse().ok()?;
-    let days = days_from_civil(year, month, day)?;
-    let local_secs = days * 86_400 + hour * 3600 + minute * 60 + second;
-    Some(local_secs - sign * (off_h * 3600 + off_m * 60))
+    local.format(format).ok()
 }
 
 fn is_expired(expires: &str, now: i64) -> bool {
-    if expires.eq_ignore_ascii_case("forever") {
-        return false;
-    }
-    parse_timestamp(expires).is_some_and(|until| until <= now)
-}
-
-/// Howard Hinnant's civil-from-days algorithm (UTC proleptic Gregorian).
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (y + i64::from(m <= 2), m as u32, d as u32)
-}
-
-fn days_from_civil(y: i64, m: u32, d: u32) -> Option<i64> {
-    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
-        return None;
-    }
-    let y = y - i64::from(m <= 2);
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400) as u64;
-    let mp = if m > 2 { m - 3 } else { m + 9 } as u64;
-    let doy = (153 * mp + 2) / 5 + u64::from(d) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Some(era * 146_097 + doe as i64 - 719_468)
+    expires != "forever" && parse_timestamp(expires).is_some_and(|until| until <= now)
 }
 
 #[cfg(test)]
@@ -657,9 +627,44 @@ mod tests {
     }
 
     #[test]
-    fn utc_timestamps_round_trip() {
+    fn expiring_ban_matches_login_recording() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join(BANNED_PLAYERS_FILE),
+            include_bytes!("../../../tools/admin-probe/expiry.json"),
+        )
+        .unwrap();
+        let mut lists = AdminLists::load(dir.path(), false);
+        let uuid = lists.banned_players[0].uuid;
+        let json = lists
+            .check_login(uuid, Ipv4Addr::LOCALHOST.into())
+            .unwrap_err();
+        let reason: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(reason["translate"], "multiplayer.disconnect.banned.reason");
+        assert_eq!(reason["with"][0], "testing");
+        let extra = &reason["extra"][0];
+        assert_eq!(
+            extra["translate"],
+            "multiplayer.disconnect.banned.expiration"
+        );
+        let date = extra["with"][0].as_str().unwrap();
+        if let Some(dir) = std::env::var_os("GLOWBERRY_ADMIN_PROBE") {
+            let trace = fs::read_to_string(Path::new(&dir).join("expiry.log")).unwrap();
+            for field in [
+                reason["translate"].as_str().unwrap(),
+                "testing",
+                extra["translate"].as_str().unwrap(),
+                date,
+            ] {
+                assert!(trace.contains(field), "missing {field} in {trace}");
+            }
+        }
+    }
+
+    #[test]
+    fn ban_timestamps_round_trip() {
         let ts = 1_796_588_514;
-        let formatted = format_utc(ts);
+        let formatted = format_ban_date(ts);
         assert_eq!(parse_timestamp(&formatted), Some(ts));
         assert_eq!(
             parse_timestamp("2026-12-06 21:00:00 +0100"),

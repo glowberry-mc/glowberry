@@ -281,6 +281,7 @@ enum Order {
 pub(in crate::game) enum Origin<'a> {
     Player(&'a Player),
     Block(BlockPos),
+    Position([f64; 3]),
 }
 
 impl Origin<'_> {
@@ -288,6 +289,7 @@ impl Origin<'_> {
         match self {
             Self::Player(player) => player.position,
             Self::Block(pos) => [pos.x, pos.y, pos.z].map(|n| f64::from(n) + 0.5),
+            Self::Position(pos) => pos,
         }
     }
 }

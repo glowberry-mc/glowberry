@@ -27,19 +27,27 @@ with log.open("w") as output, subprocess.Popen(
 ) as server:
     try:
         wait_for(server, log, "Done (")
+        with Path("expiry.log").open("w") as trace:
+            subprocess.run([bot, "timed", f"127.0.0.1:{port}", "--admin-watch"],
+                           stdout=trace, stderr=subprocess.STDOUT, timeout=30)
+        if "multiplayer.disconnect.banned.expiration" not in Path("expiry.log").read_text():
+            raise RuntimeError("Missing expiry in expiry.log")
         for command, undo, expected in [
             ("kick observer testing", "", "testing"),
             ("ban observer testing", "pardon observer", "multiplayer.disconnect.banned"),
             ("ban-ip observer testing", "pardon-ip 127.0.0.1", "multiplayer.disconnect.ip_banned"),
-            ("whitelist on", "whitelist off", "multiplayer.disconnect.not_whitelisted"),
+            ("op observer\nwhitelist on", "whitelist off\ndeop observer", "multiplayer.disconnect.not_whitelisted"),
         ]:
             path = Path(command.split()[0] + ".log")
             with path.open("w") as trace, subprocess.Popen(
                 [bot, "observer", f"127.0.0.1:{port}", "--admin-watch"],
                 stdout=trace, stderr=subprocess.STDOUT,
+                env=dict(os.environ, RUST_LOG="info,azalea_protocol::read=trace" if command.startswith("kick") else "info"),
             ) as client:
                 try:
                     wait_for(client, path, "Ready for admin")
+                    if command.startswith("kick"):
+                        print("say hello\nme waves\nmsg observer private", file=server.stdin, flush=True)
                     print(command, file=server.stdin, flush=True)
                     client.wait(timeout=30)
                     if expected not in path.read_text():

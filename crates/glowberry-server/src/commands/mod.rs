@@ -88,10 +88,8 @@ impl Sender {
     fn origin(self, game: &Game) -> Origin<'_> {
         match self {
             Self::Player(i) => Origin::Player(&game.players[i]),
-            _ => {
-                let [x, y, z] = game.world.spawn().pos;
-                Origin::Block(glowberry_protocol::packets::block::BlockPos { x, y, z })
-            }
+            Self::Cart(pos) => Origin::Position(pos),
+            Self::Console => Origin::Position(game.world.spawn().pos.map(f64::from)),
         }
     }
 
@@ -1389,7 +1387,25 @@ pub(super) fn feedback(game: &Game, source: impl Into<Sender>, text: Text) {
 }
 
 fn log_message(text: &Text) {
-    tracing::info!("{}", names::plain(text));
+    log_chat("System chat:", text);
+}
+
+fn log_chat(prefix: &str, text: &Text) {
+    use std::io::Write;
+    if !tracing::enabled!(tracing::Level::INFO) {
+        return;
+    }
+    let now = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+    // Keep the dedicated console transcript compatible with vanilla, even
+    // when the rest of the server log includes tracing targets and spans.
+    let _ = writeln!(
+        std::io::stdout(),
+        "[{:02}:{:02}:{:02}] [Server thread/INFO]: {prefix} {}",
+        now.hour(),
+        now.minute(),
+        now.second(),
+        names::plain(text)
+    );
 }
 
 fn send_feedback(game: &Game, source: Option<ConnId>, sender: &Text, text: Text) {

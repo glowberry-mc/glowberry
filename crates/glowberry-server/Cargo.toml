@@ -39,7 +39,7 @@ glowberry-terrain.workspace = true
 regex-syntax = { version = "0.8", default-features = false, features = ["std"] }
 serde.workspace = true
 serde_json.workspace = true
-time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
+time = { version = "0.3", features = ["formatting", "parsing", "macros", "local-offset"] }
 smallvec = "1"
 target-lexicon = { version = "0.13", optional = true }
 thiserror.workspace = true

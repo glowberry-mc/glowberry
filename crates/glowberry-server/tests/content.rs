@@ -172,6 +172,11 @@ fn dedicated_console_matches_admin_probe() {
         "op-permission-level=2\nlevel-seed=42\n",
     )
     .unwrap();
+    fs::write(
+        path.join("banned-players.json"),
+        include_bytes!("../../../tools/admin-probe/expiry.json"),
+    )
+    .unwrap();
     let generated = std::env::var_os("GLOWBERRY_DATA_DIR").map_or_else(
         || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/generated"),
         PathBuf::from,
@@ -197,25 +202,32 @@ fn dedicated_console_matches_admin_probe() {
     let result = child.wait_with_output().unwrap();
     let log = output(&result);
     assert!(result.status.success(), "{log}");
-    for message in [
-        "There are 0 of a max of 20 players online:",
-        "A player is required to run this command here",
-        "An entity is required to run this command here",
-        "Seed: [42]",
-        "Made alice a server operator",
-        "There are 1 whitelisted player(s): bob",
-        "Reloaded the whitelist",
-        "charlie was banned by Server: testing",
-        "192.0.2.1 was banned by Server: testing",
-        "[Server] hello",
-        "Resolved profile for name alice:",
-        "Failed to resolve profile for ID 00000000-0000-0000-0000-000000000001",
-        "Stopping the server",
-    ] {
-        assert!(log.contains(message), "missing {message} in {log}");
-    }
-
     let reference = std::env::var_os("GLOWBERRY_ADMIN_PROBE").map(PathBuf::from);
+    let messages = |log: &str| {
+        log.lines()
+            .filter_map(|line| {
+                let (_, message) = line.split_once("] ")?;
+                (message.starts_with("[Server thread/INFO]: System chat: ")
+                    || message.starts_with("[Server thread/INFO]: [Not Secure] "))
+                .then(|| message.to_owned())
+            })
+            .collect::<Vec<_>>()
+    };
+    let actual = messages(&log);
+    assert!(
+        actual
+            .iter()
+            .any(|m| m == "[Server thread/INFO]: [Not Secure] [Server] hello"),
+        "{log}"
+    );
+    assert_eq!(
+        actual.last().unwrap(),
+        "[Server thread/INFO]: System chat: Stopping the server"
+    );
+    if let Some(dir) = &reference {
+        let recorded = fs::read_to_string(dir.join("console.log")).unwrap();
+        assert_eq!(actual, messages(&recorded));
+    }
     for file in [
         "ops.json",
         "whitelist.json",
@@ -225,8 +237,15 @@ fn dedicated_console_matches_admin_probe() {
         let read = |dir: &Path| {
             let mut rows: Vec<serde_json::Value> =
                 serde_json::from_slice(&fs::read(dir.join(file)).unwrap()).unwrap();
-            assert_eq!(rows.len(), 1);
-            rows[0].as_object_mut().unwrap().remove("created");
+            assert_eq!(
+                rows.len(),
+                if file == "banned-players.json" { 2 } else { 1 }
+            );
+            for row in &mut rows {
+                if row["name"] != "timed" {
+                    row.as_object_mut().unwrap().remove("created");
+                }
+            }
             rows
         };
         let actual = read(path);

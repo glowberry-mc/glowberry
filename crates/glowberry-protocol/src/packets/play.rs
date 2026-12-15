@@ -1043,6 +1043,22 @@ impl Clientbound for RotateHead {
     }
 }
 
+pub struct DisguisedChat<'a> {
+    pub content: &'a Text,
+    pub chat_type: i32,
+    pub sender_name: &'a Text,
+}
+
+impl Clientbound for DisguisedChat<'_> {
+    const ID: i32 = clientbound::DISGUISED_CHAT;
+    fn write(&self, out: &mut BytesMut) {
+        self.content.to_nbt().write_network(out);
+        out.put_varint(self.chat_type + 1);
+        self.sender_name.to_nbt().write_network(out);
+        out.put_bool(false); // No target name for incoming messages.
+    }
+}
+
 pub struct SystemChat<'a> {
     pub text: &'a Text,
     /// Shows the message above the hotbar instead of in chat.

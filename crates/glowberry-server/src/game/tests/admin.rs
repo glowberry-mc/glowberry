@@ -9,7 +9,7 @@ fn messages(rx: &mut OutboundReceiver, id: i32) -> Vec<bytes::Bytes> {
 }
 
 #[test]
-fn administration_reaches_the_nether_and_preserves_operator_exemptions() {
+fn whitelist_enforcement_reaches_the_nether_and_kicks_unlisted_operators() {
     let (dir, mut game, mut alice) = joined_game();
     let config = &mut Arc::get_mut(&mut game.shared).unwrap().config;
     config.enforce_whitelist = true;
@@ -26,14 +26,15 @@ fn administration_reaches_the_nether_and_preserves_operator_exemptions() {
     commands::console(&mut game, "whitelist on");
     commands::console(&mut game, "deop bob");
     assert_eq!(messages(&mut bob, out::COMMANDS).len(), 1);
-    assert_eq!(game.online(), 2);
+    assert_eq!(game.online(), 1);
+    let kick = messages(&mut alice, out::DISCONNECT);
+    assert_eq!(kick.len(), 1);
+    assert!(String::from_utf8_lossy(&kick[0]).contains("multiplayer.disconnect.not_whitelisted"));
     std::fs::write(dir.0.join("whitelist.json"), "[]").unwrap();
     commands::console(&mut game, "whitelist reload");
-    assert_eq!(game.online(), 1);
     let reason = messages(&mut bob, out::DISCONNECT);
     assert_eq!(reason.len(), 1);
     assert!(String::from_utf8_lossy(&reason[0]).contains("multiplayer.disconnect.not_whitelisted"));
-    commands::console(&mut game, "deop alice");
     assert_eq!(game.online(), 0);
     game.shutdown();
 }
@@ -45,13 +46,41 @@ fn console_chat_and_moderation_use_the_remote_connection() {
     game.change_dimension(1, Dimension::Nether, [0., 70., 0.], None, false);
     while bob.try_recv().is_ok() {}
     while alice.try_recv().is_ok() {}
-    for line in ["say hello", "msg bob private", "kick bob goodbye"] {
+    game.enter(Dimension::Overworld);
+    game.players[0].client.visibility = glowberry_protocol::packets::config::Visibility::Commands;
+    for line in [
+        "say hello",
+        "me waves",
+        "msg bob private",
+        "msg alice quiet",
+        "kick bob goodbye",
+    ] {
         commands::console(&mut game, line);
     }
+    assert!(messages(&mut alice, out::DISGUISED_CHAT).is_empty());
     let packets: Vec<_> = std::iter::from_fn(|| bob.try_recv().ok()).collect();
+    if let Some(dir) = std::env::var_os("GLOWBERRY_ADMIN_PROBE") {
+        let trace = std::fs::read_to_string(std::path::Path::new(&dir).join("kick.log")).unwrap();
+        let recorded: Vec<_> = trace
+            .lines()
+            .filter_map(|line| {
+                line.split_once("Reading packet with bytes: ")
+                    .map(|(_, packet)| packet)
+            })
+            .filter_map(|packet| serde_json::from_str::<Vec<u8>>(packet).ok())
+            .filter(|p| Reader::new(p).varint().ok() == Some(out::DISGUISED_CHAT))
+            .collect();
+        let sent: Vec<_> = packets
+            .iter()
+            .filter(|p| Reader::new(p).varint().unwrap() == out::DISGUISED_CHAT)
+            .map(|p| p.to_vec())
+            .collect();
+        assert_eq!(sent, recorded);
+    }
     for (id, text) in [
-        (out::SYSTEM_CHAT, "chat.type.announcement"),
-        (out::SYSTEM_CHAT, "commands.message.display.incoming"),
+        (out::DISGUISED_CHAT, "hello"),
+        (out::DISGUISED_CHAT, "waves"),
+        (out::DISGUISED_CHAT, "private"),
         (out::DISCONNECT, "goodbye"),
     ] {
         assert!(
@@ -63,6 +92,11 @@ fn console_chat_and_moderation_use_the_remote_connection() {
         );
     }
     assert_eq!(game.online(), 1);
+    commands::console(&mut game, "tp alice ~ ~ ~");
+    assert_eq!(
+        game.players[0].position,
+        game.world.spawn().pos.map(f64::from)
+    );
     commands::console(&mut game, "ban-ip alice");
     assert_eq!(game.online(), 0);
     assert_eq!(messages(&mut alice, out::DISCONNECT).len(), 1);

@@ -154,12 +154,10 @@ fn bake_names(source: &dyn Source, out: &mut Writer) -> Result<Span<[Str; 2]>, E
                         | "parsing"
                         | "gameMode"
                         | "multiplayer"
-                        | "options"
                         | "pack"
                         | "effect"
                         | "enchantment"
                         | "gamerule"
-                        | "advancements"
                         | "death"
                         | "team"
                 )
