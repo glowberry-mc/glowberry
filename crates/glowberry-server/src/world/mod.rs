@@ -2233,6 +2233,10 @@ impl World {
     /// Whether nothing here is loaded or on its way, so the dimension can
     /// be closed.
     pub fn is_idle(&self) -> bool {
+        #[cfg(feature = "embedded")]
+        if self.io.has_loans() {
+            return false;
+        }
         self.chunks.is_empty() && self.loading.is_empty()
     }
 

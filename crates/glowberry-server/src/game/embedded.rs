@@ -23,7 +23,10 @@ use bytes::BytesMut;
 use glowberry_anvil::{GameRules, RuleKind, gamerules::find_rule};
 use glowberry_protocol::{WriteExt, frame::MAX_UNCOMPRESSED_LEN};
 
-pub use crate::{config::LevelType, world::embedded::WorldFiles};
+pub use crate::{
+    config::LevelType,
+    world::embedded::{WorldFiles, WorldgenWorker},
+};
 pub use bytes::Bytes;
 pub use glowberry_anvil::{Difficulty, RuleValue};
 pub use glowberry_bake::{Error as ContentError, JarSource, MemorySource, Source};
@@ -52,6 +55,8 @@ impl Content {
 
 #[non_exhaustive]
 pub struct Settings {
+    /// Let the host dispatch generation jobs between ticks.
+    pub external_worldgen: bool,
     pub seed: i64,
     pub level_type: LevelType,
     pub generate_structures: bool,
@@ -72,6 +77,7 @@ impl Settings {
     pub fn new(seed: i64, entropy_seed: u64, clock: impl Fn() -> Duration + 'static) -> Self {
         Self {
             seed,
+            external_worldgen: false,
             entropy_seed,
             clock: Box::new(clock),
             level_type: LevelType::Normal,
@@ -159,7 +165,7 @@ impl Embedded {
     pub fn restore(_: Content, settings: Settings, files: WorldFiles) -> Result<Self, String> {
         let (config, rules) = settings.config()?;
         let host = Host::new(settings.clock, settings.entropy_seed);
-        let files = Files::new(files);
+        let files = Files::new(files, settings.external_worldgen);
         let game = host.run(|| {
             let world = World::embedded(&config, files.clone(), rules)?;
             Ok::<_, String>(Game::new(Shared::local(config), world))
@@ -289,6 +295,43 @@ impl Embedded {
         })
     }
 
+    /// Take one ready job when [Settings::external_worldgen] is enabled.
+    /// Each loan must be returned once before a checkpoint or shutdown.
+    pub fn take_worldgen_job(&mut self) -> Option<Vec<u8>> {
+        self.host.run(|| {
+            let peaceful = self.game.world.difficulty() == Difficulty::Peaceful;
+            self.game
+                .open_worlds()
+                .find_map(|world| world.take_worldgen_job(peaceful))
+        })
+    }
+
+    /// Accept a trusted reply from [WorldgenWorker::run]. Jobs may finish
+    /// in any order. Reject stale, duplicate and foreign replies.
+    pub fn complete_worldgen_job(&mut self, reply: &[u8]) -> Result<(), String> {
+        self.host.run(|| {
+            self.game
+                .open_worlds()
+                .any(|world| world.complete_worldgen_job(reply))
+                .then_some(())
+                .ok_or_else(|| "unknown worldgen job".into())
+        })
+    }
+
+    pub fn worldgen_in_flight(&mut self) -> bool {
+        self.game
+            .open_worlds()
+            .any(|world| world.has_worldgen_loans())
+    }
+
+    fn check_loans(&mut self) -> Result<(), String> {
+        if self.worldgen_in_flight() {
+            Err("return outstanding worldgen jobs before saving".into())
+        } else {
+            Ok(())
+        }
+    }
+
     /// Take the encoded clientbound play bodies in send order.
     pub fn drain(&mut self, player: PlayerId) -> Result<Vec<Bytes>, String> {
         let receiver = self.players.get(&player).ok_or("unknown player")?;
@@ -310,12 +353,20 @@ impl Embedded {
     /// packets stay queued until the host drives the game again. As with
     /// `save-all flush`, the work happens synchronously on the calling thread.
     pub fn snapshot(&mut self) -> Result<WorldFiles, String> {
-        self.host.run(|| self.game.save_and_flush());
-        self.files.snapshot()
+        self.check_loans()?;
+        self.host.run(|| {
+            self.game.save_and_flush();
+            let copy = Files::new(self.files.snapshot()?, false);
+            for world in self.game.open_worlds() {
+                world.snapshot_partials(&copy)?;
+            }
+            copy.finish()
+        })
     }
 
     /// Shut down and take the world folder, including partial terrain.
     pub fn finish(mut self) -> Result<WorldFiles, String> {
+        self.check_loans()?;
         self.host.run(|| {
             drop(self.send);
             while self.game.handle_queued(&self.events) {}

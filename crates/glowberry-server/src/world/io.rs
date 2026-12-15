@@ -171,7 +171,6 @@ pub enum Request {
     #[cfg(not(target_arch = "wasm32"))]
     EncodedSave(EncodedSave),
     /// A finished chunk completed interior pre-lighting on a worker thread.
-    #[cfg(not(target_arch = "wasm32"))]
     Prelit(ChunkPos, Box<Chunk>),
     /// A corridor reaches into an already finished or unborrowed chunk.
     #[cfg(not(target_arch = "wasm32"))]
@@ -658,7 +657,6 @@ struct Worker {
     #[cfg(not(target_arch = "wasm32"))]
     in_flight_writes: usize,
     /// Finished chunks currently being pre-lit on worker threads.
-    #[cfg(not(target_arch = "wasm32"))]
     in_flight_prelights: usize,
     /// Requests received while waiting for in-flight saves during a flush.
     #[cfg(not(target_arch = "wasm32"))]
@@ -707,7 +705,6 @@ impl Worker {
             next_write_gen: 0,
             #[cfg(not(target_arch = "wasm32"))]
             in_flight_writes: 0,
-            #[cfg(not(target_arch = "wasm32"))]
             in_flight_prelights: 0,
             #[cfg(not(target_arch = "wasm32"))]
             deferred: VecDeque::new(),
@@ -963,7 +960,6 @@ impl Worker {
     }
 
     fn is_generating(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
         if self.in_flight_prelights > 0 {
             return true;
         }
@@ -1174,7 +1170,6 @@ impl Worker {
             Request::Generated(done) => self.generated(done),
             #[cfg(not(target_arch = "wasm32"))]
             Request::EncodedSave(done) => self.finish_encoded(done),
-            #[cfg(not(target_arch = "wasm32"))]
             Request::Prelit(pos, chunk) => {
                 self.in_flight_prelights -= 1;
                 self.promote_chunk(pos, chunk);
@@ -1329,9 +1324,8 @@ impl Worker {
                     self.order.retain(|&queued| queued != pos);
                 }
             }
-            #[cfg(not(target_arch = "wasm32"))]
             if let Generation::Staged(pipeline) = &self.generation
-                && pipeline.max_threads() > 0
+                && pipeline.prelight
             {
                 self.in_flight_prelights += 1;
                 pipeline.submit_prelight(pos, chunk);

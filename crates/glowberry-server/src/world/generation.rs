@@ -2,7 +2,7 @@
 //!
 //! Flat chunks without villages stay on the chunk IO thread. Vanilla's
 //! terrain takes milliseconds a chunk, so it runs on a small pool of worker
-//! threads in two kinds of job, as vanilla's own stages do:
+//! threads in three kinds of job, as vanilla's own stages do:
 //!
 //! - **Terrain**: noise, surface rules and carvers, which only touch the
 //!   chunk itself. Each worker keeps its own `Scratch` and converts the
@@ -10,6 +10,8 @@
 //! - **Decoration**: structures and features. Features write into the
 //!   eight neighbours too, so the job borrows all nine chunks and gives
 //!   them back.
+//! - **Light**: the interior of a finished chunk, before the game thread
+//!   settles its seams with loaded neighbours.
 //!
 //! A structure's start is worked out from the seed and the terrain's
 //! estimate alone (`glowberry-structures`), so nothing waits on chunks far
@@ -981,6 +983,17 @@ impl Terrain {
         }))
     }
 
+    #[cfg(feature = "embedded")]
+    pub(super) fn worker_settings(&self) -> (i64, bool, Option<&FlatGenerator>) {
+        match self {
+            Self::Normal(g) => (g.seed, g.structures.is_some(), None),
+            Self::Nether(g) => (g.seed, g.structures.is_some(), None),
+            Self::End(g) => (g.seed, false, None),
+            Self::Villages(g) => (g.seed, true, Some(&g.flat)),
+            Self::Flat(_) => unreachable!("plain flat worlds have no worker jobs"),
+        }
+    }
+
     /// The generator the worldgen pool runs, unless chunks are made on the
     /// IO thread.
     pub fn staged(&self) -> Option<Arc<dyn Staged>> {
@@ -1025,7 +1038,6 @@ pub enum Job {
     #[cfg(not(target_arch = "wasm32"))]
     EncodeSave(SaveJob),
     /// Pre-light a finished chunk's interior before handing it to the game thread.
-    #[cfg(not(target_arch = "wasm32"))]
     Prelight(ChunkPos, Box<Chunk>),
 }
 
@@ -1122,6 +1134,16 @@ struct JobQueue {
 }
 
 impl JobQueue {
+    /// The outer option closes the scheduler. An empty inner option lets
+    /// native workers sleep and an event loop return to the host.
+    fn claim(&self) -> Option<Option<Job>> {
+        let job = self.dispatch(|state| state.jobs.as_mut().map(PendingJobs::pop))?;
+        if job.as_ref().is_some_and(Job::is_worldgen) {
+            timing::JOBS.leave();
+        }
+        Some(job)
+    }
+
     // Do not read clocks or publish counters under the job mutex. On a
     // contended acquisition this bounds the wait by including the short
     // queue operation. Uncontended dispatch does not read a clock at all.
@@ -1180,7 +1202,6 @@ impl Job {
             Self::Decorate(pos, _) => (*pos, 1),
             #[cfg(not(target_arch = "wasm32"))]
             Self::EncodeSave(save) => (save.pos, 0),
-            #[cfg(not(target_arch = "wasm32"))]
             Self::Prelight(pos, _) => (*pos, 0),
         }
     }
@@ -1200,7 +1221,8 @@ impl Queued {
     fn key(&self) -> Reverse<(u32, u8, u64)> {
         let stage = match &self.job {
             #[cfg(not(target_arch = "wasm32"))]
-            Job::EncodeSave(..) | Job::Prelight(..) => 0,
+            Job::EncodeSave(..) => 0,
+            Job::Prelight(..) => 0,
             Job::Decorate(..) => 1,
             Job::Terrain(..) => 2,
             Job::MapWork(_) => 3,
@@ -1300,13 +1322,7 @@ impl WorkerGuard {
         relighter: &mut Option<glowberry_light::Relighter>,
         timeout: Duration,
     ) -> Option<Job> {
-        if let Some(job) = self
-            .queue
-            .dispatch(|state| state.jobs.as_mut().map(PendingJobs::pop))?
-        {
-            if job.is_worldgen() {
-                timing::JOBS.leave();
-            }
+        if let Some(job) = self.queue.claim()? {
             return Some(job);
         }
         // Free large buffers outside the lock. The wait predicate also
@@ -1406,11 +1422,7 @@ impl Pool {
     pub(super) fn take(&self) -> Option<Job> {
         #[cfg(not(target_arch = "wasm32"))]
         debug_assert!(self.max_threads == 0);
-        let job = self.jobs.dispatch(|state| state.jobs.as_mut()?.pop())?;
-        if job.is_worldgen() {
-            timing::JOBS.leave();
-        }
-        Some(job)
+        self.jobs.claim().flatten()
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1465,7 +1477,15 @@ impl Pool {
         self.submit(Job::EncodeSave(job), 0);
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(feature = "embedded")]
+    pub(super) fn visit_pending(&self, mut visit: impl FnMut(&Job)) {
+        self.jobs.dispatch(|state| {
+            for queued in &state.jobs.as_ref().unwrap().heap {
+                visit(&queued.job);
+            }
+        });
+    }
+
     pub fn submit_prelight(&self, pos: ChunkPos, chunk: Box<Chunk>) {
         self.submit(Job::Prelight(pos, chunk), 0);
     }
@@ -1553,12 +1573,7 @@ fn work(generator: &dyn Staged, mut worker: WorkerGuard, done: &Sender<Request>)
                 continue;
             }
             Job::Prelight(pos, mut chunk) => {
-                let height = chunk.light.height();
-                let engine = match &mut relighter {
-                    Some(engine) if engine.height() == height => engine,
-                    slot => slot.insert(glowberry_light::Relighter::new(height)),
-                };
-                timing::LIGHT.measure(|| engine.prelight(&mut *chunk));
+                prelight(&mut chunk, &mut relighter);
                 if done.send(Request::Prelit(pos, chunk)).is_err() {
                     return;
                 }
@@ -1610,6 +1625,15 @@ fn work(generator: &dyn Staged, mut worker: WorkerGuard, done: &Sender<Request>)
     crate::memory::trim();
 }
 
+pub(super) fn prelight(chunk: &mut Chunk, relighter: &mut Option<glowberry_light::Relighter>) {
+    let height = chunk.light.height();
+    let engine = match relighter {
+        Some(engine) if engine.height() == height => engine,
+        slot => slot.insert(glowberry_light::Relighter::new(height)),
+    };
+    timing::LIGHT.measure(|| engine.prelight(chunk));
+}
+
 impl Job {
     pub(super) fn run(
         self,
@@ -1618,7 +1642,7 @@ impl Job {
         read_spawner: &dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
     ) -> Done {
         match self {
-            Job::MapWork(_) => unreachable!("map searches reply directly"),
+            Job::MapWork(_) | Job::Prelight(..) => unreachable!("these jobs reply directly"),
             Job::Terrain(pos, saved) => {
                 let scratch = scratch.get_or_insert_with(Scratch::default);
                 let mut chunk = generator.terrain(scratch, pos);
@@ -1641,7 +1665,7 @@ impl Job {
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Job::EncodeSave(..) | Job::Prelight(..) => {
+            Job::EncodeSave(..) => {
                 unreachable!("non-worldgen jobs run directly on workers")
             }
         }

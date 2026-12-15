@@ -327,6 +327,49 @@ pub enum Container<T> {
     Packed(Box<Packed<T>>),
 }
 
+#[cfg(feature = "embedded")]
+impl<T: Entry> Container<T> {
+    pub(super) fn write_job(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Uniform(entry) => {
+                out.put_u8(0);
+                out.put_u16(entry.id());
+            }
+            Self::Packed(p) => {
+                out.put_u8(p.bits);
+                out.put_u8(p.compacted as u8);
+                out.put_u16(p.palette.len() as u16);
+                for entry in &p.palette {
+                    out.put_u16(entry.id());
+                }
+                for &word in &p.words {
+                    out.put_u64(word);
+                }
+            }
+        }
+    }
+
+    pub(super) fn read_job(input: &mut &[u8]) -> Self {
+        use bytes::Buf;
+        let bits = input.get_u8();
+        if bits == 0 {
+            return Self::Uniform(T::from_id(input.get_u16()));
+        }
+        let compacted = input.get_u8() != 0;
+        let palette = (0..input.get_u16())
+            .map(|_| T::from_id(input.get_u16()))
+            .collect();
+        let len = ENTRIES.div_ceil(64 / usize::from(bits));
+        let words = (0..len).map(|_| input.get_u64()).collect();
+        Self::Packed(Box::new(Packed {
+            bits,
+            compacted,
+            palette,
+            words,
+        }))
+    }
+}
+
 /// A section's blocks.
 pub type Blocks = Container<BlockState>;
 /// A section's biomes, one per block, as vanilla 26.4 keeps them.

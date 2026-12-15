@@ -93,6 +93,36 @@ impl Section {
         }
     }
 
+    #[cfg(feature = "embedded")]
+    pub(super) fn write_job(&self, out: &mut Vec<u8>, biomes: bool) {
+        out.put_u16(self.non_air);
+        self.blocks.write_job(out);
+        if biomes {
+            out.put_u16(self.fluids);
+            out.put_u16(self.random_blocks);
+            self.biomes.write_job(out);
+        }
+    }
+
+    #[cfg(feature = "embedded")]
+    pub(super) fn read_job(input: &mut &[u8], biomes: bool) -> Self {
+        use bytes::Buf;
+        let non_air = input.get_u16();
+        let blocks = Blocks::read_job(input);
+        let (fluids, random_blocks, biomes) = if biomes {
+            (input.get_u16(), input.get_u16(), Biomes::read_job(input))
+        } else {
+            (0, 0, Biomes::Uniform(0))
+        };
+        Self {
+            non_air,
+            blocks,
+            fluids,
+            random_blocks,
+            biomes,
+        }
+    }
+
     fn has_random_blocks(&self) -> bool {
         self.random_blocks != 0
     }

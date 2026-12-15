@@ -4,7 +4,11 @@
 use std::cell::RefCell;
 
 use super::*;
-use crate::world::{chunks::SAVE_BACKLOG, embedded::Files, generation::Staged};
+use crate::world::{
+    chunks::SAVE_BACKLOG,
+    embedded::{Files, jobs::Loans},
+    generation::{Job, Staged},
+};
 use glowberry_terrain::Scratch;
 
 pub(super) struct Inline {
@@ -14,6 +18,7 @@ pub(super) struct Inline {
     worker: Worker,
     generator: Option<Arc<dyn Staged>>,
     scratch: Option<Scratch>,
+    loans: Option<Box<Loans>>,
 }
 
 impl Io {
@@ -32,13 +37,19 @@ impl Io {
             dimension,
             entities,
         };
+        let loans = (generator.is_some() && files.external_worldgen())
+            .then(|| Box::new(Loans::new(dimension, &terrain)));
+        let mut generation = Generation::new(terrain, 0, requests.clone());
+        if let Generation::Staged(pipeline) = &mut generation {
+            pipeline.prelight = loans.is_some();
+        }
         let worker = Worker::new(
             #[cfg(not(target_arch = "wasm32"))]
             PathBuf::new(),
             dimension,
             regions(false),
             EntityStorage::in_memory(regions(true), mobs),
-            Generation::new(terrain, 0, requests.clone()),
+            generation,
             copies.clone(),
             out,
         );
@@ -52,6 +63,7 @@ impl Io {
                 worker,
                 generator,
                 scratch: None,
+                loans,
             })),
         }
     }
@@ -107,32 +119,99 @@ impl Io {
         }
     }
 
+    pub(in crate::world) fn has_loans(&self) -> bool {
+        match &self.driver {
+            Driver::Inline(driver) => driver.loans.as_ref().is_some_and(|loans| !loans.is_empty()),
+            #[cfg(not(target_arch = "wasm32"))]
+            _ => false,
+        }
+    }
+
+    pub(in crate::world) fn take_job(&mut self, peaceful: bool) -> Option<Vec<u8>> {
+        let driver = self.inline()?;
+        driver.loans.as_ref()?;
+        loop {
+            let Generation::Staged(pipeline) = &driver.worker.generation else {
+                return None;
+            };
+            let job = pipeline.take_job()?;
+            // Saved early starts and exploration maps need the local store.
+            if matches!(job, Job::MapWork(_) | Job::Terrain(_, Some(_))) {
+                driver.run(job);
+                continue;
+            }
+            return Some(driver.loans.as_mut()?.issue(job, peaceful));
+        }
+    }
+
+    pub(in crate::world) fn complete_job(&mut self, bytes: &[u8]) -> bool {
+        let driver = self.inline().unwrap();
+        let Some(result) = driver
+            .loans
+            .as_mut()
+            .and_then(|loans| loans.complete(bytes, driver.worker.height))
+        else {
+            return false;
+        };
+        match result {
+            Ok(request) => {
+                driver.worker.handle(request);
+                driver.worker.advance();
+            }
+            Err(job) => driver.run(job),
+        }
+        true
+    }
+
+    pub(in crate::world) fn snapshot_partials(
+        &mut self,
+        files: &Files,
+        dimension: Dimension,
+    ) -> Result<(), String> {
+        let replies: Vec<_> = self.loaded.try_iter().collect();
+        let driver = self.inline().expect("embedded snapshot");
+        let mut buf = Vec::new();
+        let mut result = Ok(());
+        let mut save = |pos: ChunkPos, chunk: &Chunk, stage| {
+            if result.is_ok() {
+                result = storage::save_bytes(pos, chunk, Some(stage), 0, &mut buf)
+                    .and_then(|()| files.write_chunk(dimension, false, pos.x, pos.z, Some(&buf)))
+                    .map_err(|e| e.to_string());
+            }
+        };
+        if let Generation::Staged(pipeline) = &driver.worker.generation {
+            pipeline.visit_partials(&mut save);
+        }
+        // A completed light job can be waiting for the next game tick.
+        for reply in replies {
+            if let Loaded::Chunk {
+                pos,
+                ref chunk,
+                promote: true,
+                ..
+            } = reply
+            {
+                save(pos, chunk, Stage::Decorated);
+            }
+            let _ = driver.worker.loaded.send(reply);
+        }
+        result
+    }
+
     pub(in crate::world) fn drive(&mut self) {
         let Some(driver) = self.inline() else {
             return;
         };
         driver.pump(64);
         // Bound the expensive work independently of the size of a new view.
-        for _ in 0..4 {
+        for _ in 0..if driver.loans.is_some() { 0 } else { 4 } {
             let Generation::Staged(pipeline) = &driver.worker.generation else {
                 break;
             };
             let Some(job) = pipeline.take_job() else {
                 break;
             };
-            let generator = driver.generator.as_deref().expect("staged terrain");
-            if let super::super::generation::Job::MapWork(search) = job {
-                if let Some(request) = search.run(generator) {
-                    driver.worker.handle(request);
-                }
-                continue;
-            }
-            let worker = RefCell::new(&mut driver.worker);
-            let done = job.run(generator, &mut driver.scratch, &|spots, claim| {
-                worker.borrow_mut().claim_spawner(spots, claim)
-            });
-            driver.worker.handle(Request::Generated(done));
-            driver.worker.advance();
+            driver.run(job);
         }
         if !driver.worker.is_generating() {
             driver.scratch = None;
@@ -148,6 +227,22 @@ impl Io {
 }
 
 impl Inline {
+    fn run(&mut self, job: Job) {
+        let generator = self.generator.as_deref().expect("staged terrain");
+        if let Job::MapWork(search) = job {
+            if let Some(request) = search.run(generator) {
+                self.worker.handle(request);
+            }
+            return;
+        }
+        let worker = RefCell::new(&mut self.worker);
+        let done = job.run(generator, &mut self.scratch, &|spots, claim| {
+            worker.borrow_mut().claim_spawner(spots, claim)
+        });
+        self.worker.handle(Request::Generated(done));
+        self.worker.advance();
+    }
+
     fn pump(&mut self, limit: usize) {
         for _ in 0..limit {
             if self.worker.copies_come_first() {
@@ -179,6 +274,19 @@ impl Inline {
         // No more requests can arrive. Abandon returns every queued loan
         // to the pipeline, so there are no outstanding jobs to wait for.
         self.pump(usize::MAX);
+        // No worker can claim queued lighting after shutdown. Return those
+        // chunks as decorated partials through the ordinary promotion inbox.
+        if self.loans.is_some() {
+            while self.worker.in_flight_prelights != 0 {
+                let Generation::Staged(pipeline) = &self.worker.generation else {
+                    unreachable!()
+                };
+                let Some(Job::Prelight(pos, chunk)) = pipeline.take_job() else {
+                    unreachable!()
+                };
+                self.worker.handle(Request::Prelit(pos, chunk));
+            }
+        }
         self.worker.save_unclaimed(&self.requests, inbox, time);
         while !self.worker.order.is_empty() {
             self.worker.write_next();
