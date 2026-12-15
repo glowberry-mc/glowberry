@@ -6616,7 +6616,7 @@ public final class MobProbe {
             beast.discard();
         }
         defender.stopUsingItem();
-        defender.setPos(8, 80, 10);
+        defender.setPos(8, 80, 8);
         for (int trial = 0; trial < 12; trial++) {
             var fleeing = placeMob(world, EntityTypes.EVOKER.create(world, EntitySpawnReason.COMMAND), 8, 80, 5);
             fleeing.setOnGround(true);
@@ -6625,6 +6625,7 @@ public final class MobProbe {
             dump.printf("flee %s %s%n", fleeing.getZ() < 5, saveMob(world, fleeing).getIntOr("SpellTicks", 0));
             fleeing.discard();
         }
+        defender.setPos(8, 80, 10);
         for (int i = 0; i < 5; i++) world.tick(() -> true);
         var roaring = placeMob(world, EntityTypes.RAVAGER.create(world, EntitySpawnReason.COMMAND), 8, 80, 8);
         for (int i = 0; i < 3; i++) world.tick(() -> true);
@@ -6668,6 +6669,92 @@ public final class MobProbe {
             fang.discard();
         }
         owner.discard();
+        illagerCombat(world);
+    }
+
+    static void illagerCombat(ServerLevel world) throws Exception {
+        forceArea(world, 2);
+        {
+            var client = new CombatClient();
+            var runner = client.join(world, "Runner");
+            runner.setPos(10, -60, 0);
+            runner.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+            for (var mode : List.of("known", "delta", "easy", "normal", "hard")) {
+                boolean spread = !mode.equals("known") && !mode.equals("delta");
+                if (spread) {
+                    var difficulty = Difficulty.valueOf(mode.toUpperCase(java.util.Locale.ROOT));
+                    world.getServer().setDifficulty(difficulty, true);
+                    if (world.getDifficulty() != difficulty) throw new IllegalStateException(mode);
+                }
+                double sum = 0; int n = 0;
+                for (int i = 0; i < (spread ? 512 : 64); i++) {
+                    var witch = placeMob(world, EntityTypes.WITCH.create(world, EntitySpawnReason.COMMAND), 4, -60, 0);
+                    runner.setPos(10, -60, 0);
+                    if (spread) { runner.setDeltaMovement(Vec3.ZERO); runner.setKnownMovement(Vec3.ZERO); }
+                    else if (mode.equals("known")) { runner.setDeltaMovement(Vec3.ZERO); runner.setKnownMovement(new Vec3(0, 0, 0.8)); }
+                    else { runner.setKnownMovement(Vec3.ZERO); runner.setDeltaMovement(new Vec3(0, 0, 0.8)); }
+                    witch.performRangedAttack(runner, 1);
+                    for (var e : world.getEntities(witch, witch.getBoundingBox().inflate(1), e -> e != runner)) {
+                        var v = e.getDeltaMovement();
+                        sum += spread ? v.z * v.z : v.z / v.x;
+                        n++;
+                        e.discard();
+                    }
+                    witch.discard();
+                }
+                dump.printf("%s %s %d %.5f%n", spread ? "spread" : "xlead", mode, n,
+                    spread ? Math.sqrt(sum / n) : sum / n);
+            }
+            world.getServer().setDifficulty(Difficulty.NORMAL, true);
+            world.getServer().getPlayerList().remove(runner);
+        }
+        {
+            var golem = placeMob(world, EntityTypes.IRON_GOLEM.create(world, EntitySpawnReason.COMMAND), 8, -60, 6);
+            golem.setNoAi(true);
+            var beast = placeMob(world, EntityTypes.RAVAGER.create(world, EntitySpawnReason.COMMAND), 8, -60, 0);
+            for (var mob : List.of(beast, golem))
+                dump.printf("resist %s %s%n", BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()),
+                    mob.getAttributeBaseValue(Attributes.KNOCKBACK_RESISTANCE));
+            var bd = saveMob(world, beast);
+            bd.putInt("AttackTick", 10);
+            beast.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), bd));
+            beast.setTarget(golem);
+            for (int t = 1; t <= 25; t++) {
+                world.tickNonPassenger(beast);
+                beast.setTarget(golem);
+                dump.printf("xspeed %d %d %.5f%n", t, beast.getAttackTick(), beast.getAttributeBaseValue(Attributes.MOVEMENT_SPEED));
+            }
+            beast.discard();
+            for (var preyType : List.of(EntityTypes.PILLAGER, EntityTypes.EVOKER, EntityTypes.WITCH, EntityTypes.RAVAGER)) {
+                var johnny = placeMob(world, EntityTypes.VINDICATOR.create(world, EntitySpawnReason.COMMAND), 3.5, -60, 20);
+                johnny.setCustomName(Component.literal("Johnny"));
+                var prey = placeMob(world, (Mob) preyType.create(world, EntitySpawnReason.COMMAND), 9, -60, 20);
+                prey.setNoAi(true);
+                for (int i = 0; i < 100 && johnny.getTarget() == null; i++) world.tickNonPassenger(johnny);
+                dump.printf("xjohnny %s %s%n", BuiltInRegistries.ENTITY_TYPE.getKey(preyType), johnny.getTarget() == prey);
+                johnny.discard();
+                prey.discard();
+            }
+            var evoker = placeMob(world, EntityTypes.EVOKER.create(world, EntitySpawnReason.COMMAND), 8, -60, -6);
+            var field = net.minecraft.world.entity.monster.illager.SpellcasterIllager.class.getDeclaredField("DATA_SPELL_CASTING_ID");
+            field.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            var key = (net.minecraft.network.syncher.EntityDataAccessor<Byte>) field.get(null);
+            int last = -1;
+            for (int t = 0; t < 400; t++) {
+                evoker.setTarget(golem);
+                world.tickNonPassenger(evoker);
+                int spell = evoker.getEntityData().get(key);
+                if (spell != last) {
+                    int vexes = world.getEntitiesOfClass(net.minecraft.world.entity.monster.Vex.class, evoker.getBoundingBox().inflate(16)).size();
+                    int fangs = world.getEntitiesOfClass(net.minecraft.world.entity.projectile.EvokerFangs.class, evoker.getBoundingBox().inflate(16)).size();
+                    dump.printf("xspell %d %d vexes=%d fangs=%d%n", t, spell, vexes, fangs);
+                    last = spell;
+                }
+            }
+            evoker.discard();
+            golem.discard();
+        }
     }
 
     static void patrols(ServerLevel world) throws Exception {
@@ -6745,6 +6832,23 @@ public final class MobProbe {
         dump.printf("survived %s%n", captain.isAlive());
         captain.discard();
         follower.discard();
+        for (int ty : new int[]{0, -60}) {
+            var cap = placeMob(world, EntityTypes.PILLAGER.create(world, EntitySpawnReason.PATROL), 40, -60, 0);
+            var fol = placeMob(world, EntityTypes.PILLAGER.create(world, EntitySpawnReason.PATROL), 41, -60, 0);
+            for (var m : List.of(cap, fol)) { m.setOnGround(true); m.setNoGravity(false); }
+            cap.setPatrolLeader(true);
+            cap.setPatrolTarget(new BlockPos(46, ty, 0));
+            var md = saveMob(world, fol);
+            md.putBoolean("Patrolling", true);
+            fol.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), md));
+            for (int t = 1; t <= 600; t++) {
+                world.tickNonPassenger(cap);
+                world.tickNonPassenger(fol);
+                if (t % 100 == 0) dump.printf("xorbit %d %d %s %s%n", ty, t, cap.getPatrolTarget(), vector(cap.position()));
+            }
+            cap.discard();
+            fol.discard();
+        }
         for (var enabled : List.of(false, true)) {
             for (var command : List.of("time set 126000", "gamerule spawn_patrols " + enabled))
                 server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), command);

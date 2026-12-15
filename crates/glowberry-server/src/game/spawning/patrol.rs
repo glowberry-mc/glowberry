@@ -155,10 +155,8 @@ impl Game {
                 if s != slot && s.is_mob() {
                     let other = self.entities.mob(s);
                     if other.health > 0.
-                        && other
-                            .extra
-                            .as_ref()
-                            .is_some_and(|n| n.bool("Patrolling") == Some(true))
+                        && glowberry_data::tags::entity_type::RAIDERS.contains(other.type_id.0)
+                        && other.pos.iter().zip(pos).all(|(a, b)| (a - b).abs() <= 16.)
                     {
                         pack.push(s);
                     }
@@ -172,11 +170,9 @@ impl Game {
         let &[x, y, z] = data.int_array("patrol_target")? else {
             return None;
         };
-        if !leader {
-            return Some(walk(BlockPos::new(x, y, z)));
-        }
+        let dy = y as f64 + 0.5 - pos[1];
         let (dx, dz) = (x as f64 + 0.5 - pos[0], z as f64 + 0.5 - pos[2]);
-        if dx.hypot(dz) < 10. {
+        if leader && dx.hypot(dz).hypot(dy) < 10. {
             let [x, y, z] = pos.map(|n| n.floor() as i32);
             let next = [
                 x + self.rng.below(1000) as i32 - 500,
@@ -194,17 +190,23 @@ impl Game {
             dx - 0.4 * (cos * dx + sin * dz),
             dz + 0.4 * (sin * dx - cos * dz),
         );
-        let scale = 10. / dx.hypot(dz);
+        let scale = 10. / dx.hypot(dz).hypot(0.6 * dy).max(1e-6);
         let x = (pos[0] + dx * scale).floor() as i32;
         let z = (pos[2] + dz * scale).floor() as i32;
         let chunk = self
             .world
             .loaded(ChunkPos::of_block(BlockPos::new(x, 0, z)))?;
         let y = chunk.height(3, (x & 15) as usize, (z & 15) as usize);
-        for s in pack {
-            let data = self.entities.mob_mut(s).extra.as_mut()?;
-            if data.bool("PatrolLeader") != Some(true) {
-                Arc::make_mut(data).insert("patrol_target", Tag::int_array([x, y, z]));
+        if leader {
+            for s in pack {
+                let data = Arc::make_mut(
+                    self.entities
+                        .mob_mut(s)
+                        .extra
+                        .get_or_insert_with(Default::default),
+                );
+                data.insert("Patrolling", true);
+                data.insert("patrol_target", Tag::int_array([x, y, z]));
             }
         }
         Some(walk(BlockPos::new(x, y, z)))

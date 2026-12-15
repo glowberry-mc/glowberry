@@ -639,10 +639,7 @@ impl Game {
                         mob.stick_arrow();
                     }
                     if push != [0.0; 3] {
-                        let scale = 1.0
-                            - mob
-                                .attribute("minecraft:knockback_resistance", 0.0)
-                                .clamp(0.0, 1.0);
+                        let scale = mob.knockback_scale();
                         if scale > 0.0 {
                             mob.vel[0] += push[0] * scale;
                             mob.vel[1] += push[1];

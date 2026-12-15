@@ -580,7 +580,7 @@ fn can_hunt(hunter: &Mob, prey: &Mob) -> bool {
                 || n.str("CustomName") == Some("Johnny")
                 || n.compound("CustomName").and_then(|c| c.str("text")) == Some("Johnny")
         });
-    johnny
+    (johnny && !glowberry_data::tags::entity_type::ILLAGER_FRIENDS.contains(prey.type_id.0))
         || prey.type_id.name() == "minecraft:iron_golem"
         || (prey.villager().is_some() && prey.age >= 0)
 }

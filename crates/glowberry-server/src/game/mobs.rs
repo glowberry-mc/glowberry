@@ -800,10 +800,7 @@ impl Game {
                     self.rng.between_f64(-1.0, 1.0),
                 ];
             }
-            let scale = 1.0
-                - mob
-                    .attribute("minecraft:knockback_resistance", 0.0)
-                    .clamp(0.0, 1.0);
+            let scale = mob.knockback_scale();
             if scale > 0.0 {
                 mob.knockback(away, f64::from(0.4_f32) * scale, &mut self.rng);
             }

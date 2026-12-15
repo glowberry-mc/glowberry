@@ -64,7 +64,11 @@ pub(super) const RAIDER: MobHooks = MobHooks {
             "RoarTick" if mob.type_id.name() == "minecraft:ravager" => 2,
             "SpellTicks" if mob.ty.hooks.attack == Some(AttackGoal::Raider(Role::Evoker)) => 0,
             "CanJoinRaid" => {
-                return value.as_bool() == Some(mob.ty.hooks.attack != Some(AttackGoal::Witch));
+                if mob.ty.hooks.attack == Some(AttackGoal::Witch) {
+                    mob.state[2] = u8::from(value.as_bool() == Some(true));
+                    return true;
+                }
+                return value.as_bool() == Some(true);
             }
             "PatrolLeader" | "Patrolling" => return value.as_bool() == Some(false),
             "Wave" => return value.as_int() == Some(0),
@@ -76,7 +80,7 @@ pub(super) const RAIDER: MobHooks = MobHooks {
     write_fields: Some(|mob, nbt| {
         nbt.insert(
             "CanJoinRaid",
-            mob.ty.hooks.attack != Some(AttackGoal::Witch),
+            mob.ty.hooks.attack != Some(AttackGoal::Witch) || mob.state[2] != 0,
         );
         nbt.insert("Wave", 0_i32);
         nbt.insert("PatrolLeader", false);
@@ -183,6 +187,9 @@ const ILLUSIONER: MobType = MobType {
     ..EVOKER
 };
 
+// Fixed point keeps the full 0 to 0.35 range in two bytes.
+pub const RAVAGER_WALK: u16 = 54_000;
+pub const RAVAGER_CHASE: u16 = 63_000;
 const RAVAGER: MobType = MobType {
     translation: "entity.minecraft.ravager",
     max_health: 100.,
@@ -201,10 +208,17 @@ const RAVAGER: MobType = MobType {
         experience: 20,
         ..HOSTILE
     }),
+    initial_state: {
+        let [a, b] = RAVAGER_WALK.to_ne_bytes();
+        [0, 0, 0, a, b]
+    },
     sounds: &sounds!("ravager"),
     hooks: MobHooks {
         attack: Some(AttackGoal::Raider(Role::Ravager)),
-        speed_bonus: Some(|m| f64::from(u16::from_ne_bytes([m.state[3], m.state[4]])) / 1_000_000.),
+        knockback_resistance: 0.75,
+        speed_bonus: Some(|m| {
+            f64::from(u16::from_ne_bytes([m.state[3], m.state[4]])) / 180_000. - m.ty.speed
+        }),
         ..RAIDER
     },
     ..VINDICATOR
@@ -227,6 +241,10 @@ const IRON_GOLEM: MobType = MobType {
         hurt: "minecraft:entity.iron_golem.hurt",
         death: "minecraft:entity.iron_golem.death",
         step: "minecraft:entity.iron_golem.step",
+    },
+    hooks: MobHooks {
+        knockback_resistance: 1.,
+        ..GIANT.hooks
     },
     ..GIANT
 };

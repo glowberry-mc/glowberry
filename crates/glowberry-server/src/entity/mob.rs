@@ -329,6 +329,7 @@ pub struct MobHooks {
     pub grazes: bool,
     pub voice_volume: f32,
     pub sound: Option<fn(&Mob, MobSound) -> &'static str>,
+    pub knockback_resistance: f64,
     pub speed_bonus: Option<fn(&Mob) -> f64>,
     pub preferred_weapons: Option<TagKey>,
     pub picks_up_loot: bool,
@@ -455,6 +456,7 @@ impl MobHooks {
         grazes: false,
         voice_volume: 1.0,
         sound: None,
+        knockback_resistance: 0.,
         speed_bonus: None,
         preferred_weapons: None,
         picks_up_loot: false,
@@ -1143,6 +1145,15 @@ impl Mob {
             animate,
             killed: self.health == 0.0,
         })
+    }
+
+    pub fn knockback_scale(&self) -> f64 {
+        1. - self
+            .attribute(
+                "minecraft:knockback_resistance",
+                self.ty.hooks.knockback_resistance,
+            )
+            .clamp(0., 1.)
     }
 
     /// `away` points away from the source of the blow.

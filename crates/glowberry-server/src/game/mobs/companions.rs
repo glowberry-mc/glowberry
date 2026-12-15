@@ -209,7 +209,7 @@ impl Game {
                 .nearby_companion(pos, range, |m| {
                     m.ty.hooks.companion().is_some_and(|c| threats.contains(&c))
                 })
-                .map(|s| flee(pos, self.entities.mob(s).pos))
+                .map(|s| flee(pos, self.entities.mob(s).pos, 1.3))
                 .or(target);
         }
         let Some(kind) = mob.ty.hooks.companion() else {
@@ -242,7 +242,7 @@ impl Game {
                             .total_cmp(&distance_squared(pos, b.position))
                     })
                 {
-                    return Some(flee(pos, p.position));
+                    return Some(flee(pos, p.position, 1.3));
                 }
             }
             let mob = self.entities.mob(slot);
@@ -362,15 +362,12 @@ fn hold(feet: [f64; 3]) -> Target {
         pursuit: Some(Pursuit::Hold),
     }
 }
-pub(super) fn flee([x, y, z]: [f64; 3], from: [f64; 3]) -> Target {
+pub(super) fn flee([x, y, z]: [f64; 3], from: [f64; 3], speed: f32) -> Target {
     let scale = 8. / (x - from[0]).hypot(z - from[2]).max(0.1);
     Target {
         feet: [x + (x - from[0]) * scale, y, z + (z - from[2]) * scale],
         eyes: None,
-        pursuit: Some(Pursuit::Visit {
-            speed: 1.3,
-            close: 1.,
-        }),
+        pursuit: Some(Pursuit::Visit { speed, close: 1. }),
     }
 }
 
