@@ -134,7 +134,13 @@ impl Mob {
         {
             return bases.get(name).unwrap_or(fallback);
         }
-        if let Some(rolls) = self.data::<super::vanilla::zombie::SpawnBonuses>() {
+        if matches!(
+            name,
+            "minecraft:max_health"
+                | "minecraft:spawn_reinforcements"
+                | "minecraft:knockback_resistance"
+        ) && let Some(rolls) = super::vanilla::zombie::SpawnBonuses::get(self)
+        {
             for (id, value) in rolls.entries() {
                 if name == id {
                     return value;
