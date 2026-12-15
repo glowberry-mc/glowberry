@@ -26,6 +26,23 @@ pub fn read(world: &World, pos: BlockPos) -> Option<&Contents> {
     }
 }
 
+pub fn unpack_pot(world: &mut World, pos: BlockPos) {
+    let Some(BlockEntityData::Display(d)) = world.block_entity(pos).map(|be| &be.data) else {
+        return;
+    };
+    let Some((table, seed)) = d.pending() else {
+        return;
+    };
+    let table = table.to_owned();
+    let item = crate::loot::single_stack(world, &table, seed, 0.);
+    let BlockEntityData::Display(d) = &mut world.block_entity_mut(pos).unwrap().data else {
+        unreachable!()
+    };
+    d.extra.remove("LootTable");
+    d.extra.remove("LootTableSeed");
+    d.contents = Contents::Pot(item);
+}
+
 pub fn write(world: &mut World, pos: BlockPos, slot: usize, stack: ItemStack) -> bool {
     let now = world.game_time();
     let Some(BlockEntityData::Display(d)) = world.block_entity_mut(pos).map(|be| &mut be.data)
@@ -33,6 +50,7 @@ pub fn write(world: &mut World, pos: BlockPos, slot: usize, stack: ItemStack) ->
         return false;
     };
     match &mut d.contents {
+        Contents::Pot(item) => *item = stack,
         Contents::Shelf(items) => items[slot] = stack,
         Contents::Books { items, last } => {
             items[slot] = stack;
@@ -79,7 +97,7 @@ pub fn changed(level: &mut BlockWorld<'_>, pos: BlockPos) {
                 level.set_block(pos, next, flags::DEFAULT);
             }
         }
-        Some(Contents::Shelf(_)) => level.sync_block_entity(pos),
+        Some(Contents::Shelf(_) | Contents::Pot(_)) => level.sync_block_entity(pos),
         Some(Contents::Disc {
             item,
             song,
@@ -117,11 +135,18 @@ fn click(
     held: &ItemStack,
 ) -> bool {
     let pos = hit.pos;
+    if state.block() == glowberry_data::block::DECORATED_POT.block()
+        && let Some(world) = level.world_mut()
+    {
+        unpack_pot(world, pos);
+    }
     let Some(contents) = level.world().and_then(|w| read(w, pos)) else {
         return false;
     };
     let mut slot = 0;
-    if let Some(face) = state.get(FACING) {
+    if !matches!(contents, Contents::Pot(_))
+        && let Some(face) = state.get(FACING)
+    {
         if hit.face != face {
             return false;
         }
@@ -150,6 +175,33 @@ fn click(
     let mut sound = None;
     let mut drop = None;
     let (new, change) = match contents {
+        Contents::Pot(_) => {
+            use crate::inventory::{max_size, same_kind};
+            let accepts = !held.is_empty()
+                && (old.is_empty() || (same_kind(old, held) && old.count() < max_size(old)));
+            let count = old.count() + 1;
+            if !accepts {
+                level.play_sound(
+                    None,
+                    pos,
+                    "minecraft:block.decorated_pot.insert_fail",
+                    1.,
+                    1.,
+                );
+                level.queue_block_event(pos, 1, 1);
+                return true;
+            }
+            level.queue_block_event(pos, 1, 0);
+            let pitch = 0.7 + 0.5 * count as f32 / max_size(held) as f32;
+            level.play_sound(None, pos, "minecraft:block.decorated_pot.insert", 1., pitch);
+            level.effects.push(Effect::PotInsert(pos));
+            actor.used(level, held);
+            (
+                held.with_count(count),
+                (!actor.creative)
+                    .then(|| HeldItemChange::Replace(held.with_count(held.count() - 1))),
+            )
+        }
         Contents::Shelf(_) => {
             if state.get(POWERED) == Some(true) {
                 level.effects.push(Effect::SwapShelves {
@@ -231,6 +283,62 @@ fn click(
     }
     true
 }
+
+fn shatter(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+    use crate::loot::{self, Breaking};
+    let cracked = set(state, glowberry_data::property::CRACKED, true);
+    level.level_event(
+        None,
+        glowberry_protocol::packets::block::LevelEvent::DESTROY_BLOCK,
+        pos,
+        i32::from(cracked.id()),
+    );
+    // The table needs the decorations before the replacement spills the contents.
+    if let Some(world) = level.world_mut()
+        && world.game_rules().get_bool("minecraft:block_drops", true)
+        && let Some(owner) = cracked.block().loot_owner()
+    {
+        let drops = loot::block_sequence(world, owner, |world, rng| {
+            loot::block_drops(
+                &Breaking {
+                    state: cracked,
+                    pos,
+                    tool: &ItemStack::EMPTY,
+                    metadata: world.block_entity(pos).and_then(|be| be.metadata()),
+                    breaker: false,
+                    luck: 0.,
+                    explosion_radius: None,
+                    block_at: &|at| world.block(at),
+                },
+                rng,
+            )
+        });
+        for stack in drops {
+            level.effects.push(Effect::DropItem { pos, stack });
+        }
+    }
+    level.clear_block(pos);
+}
+
+pub static POT: Behaviour = Behaviour {
+    projectile_hit: Some(shatter),
+    placement: |p, id| {
+        Some(set(
+            set(id.default_state(), FACING, p.look_horizontal()),
+            WATERLOGGED,
+            p.in_water(),
+        ))
+    },
+    interact_item: click,
+    block_event: |_, _, _, kind, _| kind == 1,
+    comparator_output: |level, pos, _| {
+        level
+            .world()
+            .and_then(|w| read(w, pos))
+            .map_or(0, |pot| crate::block::inventory_signal(pot.items()))
+    },
+    ..Behaviour::DEFAULT
+};
 
 pub static BOOKS: Behaviour = Behaviour {
     placement: |p, id| {

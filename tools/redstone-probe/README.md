@@ -413,3 +413,17 @@ in reverse order and emptied before restarting.
 
 The [storage probe](../storage-probe/README.md#jukeboxes) also records
 the menu and both listeners.
+
+## Decorated pots
+
+The first pot takes diamonds, rejects a different stack and an empty
+hand, then reloads before a hopper drains it. The second takes a single
+unstackable item from a hopper. Follow the sounds, wobble events and
+comparator output in tick order.
+
+```sh
+work="$(mktemp -d)"
+layout="$PWD/tools/redstone-probe/pots.txt"
+tools/redstone-probe/run.sh "$work" "$layout"
+GLOWBERRY_REDSTONE_LAYOUTS="$layout" GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
+```

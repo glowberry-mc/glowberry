@@ -460,7 +460,19 @@ mod tests {
                 _ => unreachable!(),
             };
             if let Some(state) = source {
-                edit(game, position(x, 8, z), state);
+                let pos = position(x, 8, z);
+                edit(game, pos, state);
+                if case == "suspicious" {
+                    let crate::block_entity::BlockEntityData::Brush(brush) =
+                        &mut game.world.block_entity_mut(pos).unwrap().data
+                    else {
+                        panic!("missing brushable block")
+                    };
+                    brush
+                        .data
+                        .insert("LootTable", "minecraft:archaeology/ocean_ruin_warm");
+                    brush.data.insert("LootTableSeed", 42_i64);
+                }
             }
 
             for tick in 0..=35 {
@@ -480,6 +492,9 @@ mod tests {
                     let (id, _, [ex, ey, ez]) = game.entities.identity(slot);
                     if slot.pool() == FALLING_BLOCKS && ex as i32 == x && ez as i32 == z {
                         let entity = game.entities.falling_block(slot);
+                        if case == "suspicious" {
+                            assert!(entity.cancel_drop && entity.block_entity.is_none());
+                        }
                         in_flight.push((ey - f64::from(FLOOR), entity.state.id()));
                     }
                     if slot.pool() == ITEMS

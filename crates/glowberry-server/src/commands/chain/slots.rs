@@ -139,6 +139,7 @@ pub(super) fn count(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Resul
         world::check_pos_loaded(game, pos)?;
         if item.is_some() {
             game.world.roll_container_loot(pos, 0.0);
+            crate::block::display::unpack_pot(&mut game.world, pos);
         }
         let be = game.world.block_entity(pos);
         if let Some(container) = be.and_then(|b| b.as_storage()) {
@@ -147,44 +148,23 @@ pub(super) fn count(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Resul
         if let Some(furnace) = be.and_then(|b| b.as_furnace()) {
             return Ok(read(&furnace.items));
         }
-        let kind = game
-            .world
-            .block(pos)
-            .block()
-            .data()
-            .block_entity_type()
-            .map(|ty| ty.name());
-        let data = be.and_then(|b| b.data.metadata());
-        let mut stacks = [const { ItemStack::EMPTY }; 9];
-        let size = match kind {
-            Some("minecraft:shelf") => 3,
-            Some("minecraft:crafter") => 9,
-            Some("minecraft:chiseled_bookshelf") => 6,
-            Some("minecraft:jukebox" | "minecraft:decorated_pot") => {
-                let key = if kind == Some("minecraft:jukebox") {
-                    "RecordItem"
-                } else {
-                    "item"
-                };
-                if let Some(nbt) = data.and_then(|d| d.compound(key)) {
-                    stacks[0] = ItemStack::from_nbt(nbt)
-                        .map_err(|_| CommandError::new("Invalid container item"))?;
-                }
-                return Ok(read(&stacks[..1]));
-            }
-            _ => {
-                return Err(CommandError::with_args(
-                    "commands.item.source.not_a_container",
-                    [pos.x.into(), pos.y.into(), pos.z.into()],
-                    None,
-                ));
-            }
-        };
-        crate::block_entity::load_items(
-            data.and_then(|d| d.get("Items")).cloned(),
-            &mut stacks[..size],
-        );
-        return Ok(read(&stacks[..size]));
+        if let Some(contents) = crate::block::display::read(&game.world, pos) {
+            return Ok(read(contents.items()));
+        }
+        if game.world.block(pos).block() == glowberry_data::block::CRAFTER.block() {
+            let mut stacks = [const { ItemStack::EMPTY }; 9];
+            let data = be.and_then(|b| b.data.metadata());
+            crate::block_entity::load_items(
+                data.and_then(|d| d.get("Items")).cloned(),
+                &mut stacks,
+            );
+            return Ok(read(&stacks));
+        }
+        return Err(CommandError::with_args(
+            "commands.item.source.not_a_container",
+            [pos.x.into(), pos.y.into(), pos.z.into()],
+            None,
+        ));
     }
     let mut total = 0i32;
     let home = game.dimension();

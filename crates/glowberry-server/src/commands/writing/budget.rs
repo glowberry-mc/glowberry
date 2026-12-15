@@ -156,6 +156,7 @@ impl Budget {
                 self.fields(&sign.extra, 0)?;
                 sign.faces.iter().try_for_each(|face| self.fields(face, 1))
             }
+            BlockEntityData::Brush(brush) => self.fields(&brush.data, 0),
             BlockEntityData::Hive(hive) => self.fields(&hive.data, 0),
             BlockEntityData::Beacon(beacon) => beacon
                 .extra

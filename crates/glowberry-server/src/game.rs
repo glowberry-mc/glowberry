@@ -57,6 +57,7 @@ mod advancements;
 mod beacons;
 mod boats;
 mod bows;
+mod brush;
 mod bubbles;
 mod buckets;
 mod carts;
@@ -2215,9 +2216,8 @@ impl Game {
         }
         if pass {
             let slot = bows::hand_slot(&self.players[index], packet.hand);
-            if self.players[index].inventory.slot(slot).item().name()
-                == crate::entity::projectile::ROCKET.name
-            {
+            let item = self.players[index].inventory.slot(slot).item().name();
+            if item == crate::entity::projectile::ROCKET.name {
                 use crate::block::DirectionExt;
                 let normal = hit.face.step();
                 self.use_rocket(
@@ -2227,6 +2227,8 @@ impl Game {
                         location[i] + f64::from(normal[i]) * 0.15
                     })),
                 );
+            } else if item == "minecraft:brush" {
+                self.start_brush(index, packet.hand, slot);
             } else {
                 self.start_eating(index, packet.hand, slot);
             }
@@ -2773,6 +2775,27 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
                 let range = 16.0 * f64::from(sound.volume.max(1.0));
                 (except, encode(&sound), sound.position, range)
             }
+            Effect::PotInsert(pos) => {
+                let at = [
+                    f64::from(pos.x) + 0.5,
+                    f64::from(pos.y) + 1.2,
+                    f64::from(pos.z) + 0.5,
+                ];
+                let body = encode(&play::LevelParticles {
+                    particle_id: StaticRegistry::get("minecraft:particle_type")
+                        .unwrap()
+                        .id_of("minecraft:dust_plume")
+                        .unwrap() as i32,
+                    override_limiter: false,
+                    always_show: false,
+                    uniform: false,
+                    position: at,
+                    delta: [0.; 3],
+                    speed: 0.,
+                    count: 7,
+                });
+                (None, body, at, 32.)
+            }
             Effect::Evaporation(pos) => {
                 let at = [pos.x, pos.y, pos.z].map(f64::from);
                 let body = encode(&play::LevelParticles {
@@ -2854,6 +2877,7 @@ fn is_placement_attempt(item: &ItemStack, mobs: &crate::entity::mob::MobRegistry
 #[cfg(test)]
 mod tests {
     mod admin;
+    mod archaeology;
     mod border;
     mod fluids;
     mod scoreboard;

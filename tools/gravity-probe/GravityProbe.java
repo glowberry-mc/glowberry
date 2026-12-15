@@ -56,16 +56,18 @@ public final class GravityProbe {
         world.getChunk(0, 0);
         var runTasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
         runTasks.setAccessible(true);
-        long deadline = System.nanoTime() + 60_000_000_000L;
-        while (!world.getChunkSource().isPositionTicking(0)) {
+        var clock = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
+        clock.setAccessible(true);
+        var poll = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
+        poll.setAccessible(true);
+        long deadline = System.nanoTime() + 90_000_000_000L;
+        while (!world.areEntitiesActuallyLoadedAndTicking(new ChunkPos(0, 0))) {
             runTasks.invoke(server);
+            clock.setInt(server, clock.getInt(server) + 1);
+            for (int task = 0; task < 256 && (boolean) poll.invoke(server); task++) {}
             for (int task = 0; task < 64 && world.getChunkSource().pollTask(); task++) {}
             world.tick(() -> true);
             if (System.nanoTime() >= deadline) throw new IllegalStateException("Forced chunk did not become ready");
-        }
-        for (int ticks = 0; ticks < 40 && !world.areEntitiesActuallyLoadedAndTicking(new ChunkPos(0, 0)); ticks++) {
-            runTasks.invoke(server);
-            world.tick(() -> true);
         }
         try (var trace = new PrintWriter(output.toFile())) {
             for (var block : BuiltInRegistries.BLOCK) {
@@ -168,7 +170,10 @@ public final class GravityProbe {
         }
         switch (name) {
             case "column" -> {}
-            case "suspicious" -> world.setBlockAndUpdate(source, Blocks.SUSPICIOUS_SAND.defaultBlockState());
+            case "suspicious" -> world.getServer().getCommands().performPrefixedCommand(
+                world.getServer().createCommandSourceStack().withSuppressedOutput(),
+                "setblock " + x + " " + source.getY() + " " + z +
+                " suspicious_sand{LootTable:'minecraft:archaeology/ocean_ruin_warm',LootTableSeed:42L}");
             case "dragon_egg" -> world.setBlockAndUpdate(source, Blocks.DRAGON_EGG.defaultBlockState());
             case "anvil" -> world.setBlockAndUpdate(source, Blocks.ANVIL.defaultBlockState());
             case "dripstone" -> {

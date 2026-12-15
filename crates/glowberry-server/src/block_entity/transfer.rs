@@ -182,6 +182,11 @@ const DISPLAY: ContainerRules = ContainerRules {
     set: crate::block::display::write,
     ..ContainerRules::OPAQUE
 };
+static POT: ContainerRules = ContainerRules {
+    unpack: Some(crate::block::display::unpack_pot),
+    slot_count: 1,
+    ..DISPLAY
+};
 static SHELF: ContainerRules = ContainerRules {
     slot_count: 3,
     ..DISPLAY
@@ -213,7 +218,8 @@ pub fn register_vanilla(rules: &mut Rules, block: BlockId) {
         Some("minecraft:blast_furnace") => &BLAST_FURNACE,
         Some("minecraft:smoker") => &SMOKER,
         Some("minecraft:brewing_stand") => &STAND,
-        Some("minecraft:crafter" | "minecraft:decorated_pot") => &OPAQUE,
+        Some("minecraft:crafter") => &OPAQUE,
+        Some(super::display::POT) => &POT,
         Some("minecraft:shelf") => &SHELF,
         Some("minecraft:chiseled_bookshelf") => &BOOKS,
         Some("minecraft:jukebox") => &JUKEBOX,

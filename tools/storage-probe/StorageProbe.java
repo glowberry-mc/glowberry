@@ -54,6 +54,7 @@ public final class StorageProbe {
                 else if (args.length > 0 && args[0].equals("bundles")) probe.bundles();
                 else if (args.length > 0 && args[0].equals("beacon")) probe.beacon();
                 else if (args.length > 0 && args[0].equals("jukebox")) probe.jukebox();
+                else if (args.length > 0 && args[0].equals("archaeology")) probe.archaeology(Path.of(args[1]));
                 else probe.run();
             }
             server.close();
@@ -91,6 +92,13 @@ public final class StorageProbe {
                 if (recording && packet instanceof ClientboundLevelEventPacket event
                         && (name.equals("listener") || name.equals("witness")))
                     out.println(name + " " + event.getType() + " " + event.getData());
+                if (recording && name.equals("witness")) {
+                    if (packet instanceof ClientboundBlockEventPacket e) out.println("wobble " + e.getB0() + " " + e.getB1());
+                    if (packet instanceof ClientboundLevelParticlesPacket e) {
+                        ClientboundLevelParticlesPacket.STREAM_CODEC.encode(buffer, e);
+                        out.println("particles " + ByteBufUtil.hexDump(buffer));
+                    }
+                }
                 if (recording && name.equals("beacon")) {
                     if (packet instanceof ClientboundContainerSetDataPacket data) out.println("data " + data.getId() + " " + data.getValue());
                     if (packet instanceof ClientboundContainerSetSlotPacket slot) out.println("slot " + slot.getSlot() + " " + slot.getItem());
@@ -547,6 +555,110 @@ public final class StorageProbe {
             world.setBlockAndUpdate(hopperPos, Blocks.AIR.defaultBlockState());
         }
         world.getServer().getPlayerList().remove(player);
+    }
+
+    private void archaeology(Path ruin) throws Exception {
+        String sample;
+        try (var lines = java.nio.file.Files.lines(ruin)) {
+            sample = lines.filter(s -> s.startsWith("nbt {") && s.contains("minecraft:brushable_block")).findFirst().orElseThrow().substring(4);
+        }
+        var original = net.minecraft.nbt.TagParser.parseCompoundFully(sample);
+        if (!original.contains("LootTableSeed")) throw new IllegalArgumentException("Expected seeded ruin loot");
+        awaitTickingChunk();
+        var player = reader("listener");
+        var witness = reader("witness");
+        var server = world.getServer();
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        var hand = InteractionHand.MAIN_HAND;
+        var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.SOUTH, pos, false);
+        world.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+        world.setBlockAndUpdate(pos.south(3).below(), Blocks.STONE.defaultBlockState());
+        world.setBlockAndUpdate(pos.east(3).below(), Blocks.STONE.defaultBlockState());
+        player.snapTo(0.5, 140, 3.5, 180, 20);
+        world.tick(() -> true);
+        player.doTick();
+        witness.setPos(3, 140, 3);
+        recording = true;
+        for (String plot : List.of("sand", "gravel", "turn", "switch", "reload", "ruin")) {
+            world.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+            String type = plot.equals("gravel") ? "gravel" : "sand";
+            boolean ruinPlot = plot.equals("ruin");
+            String data = ruinPlot ? original.toString() : "{LootTable:'minecraft:archaeology/ocean_ruin_warm',LootTableSeed:42L}";
+            server.getCommands().performPrefixedCommand(source, "setblock 0 140 0 suspicious_" + type
+                + data);
+            if (plot.equals("gravel")) player.snapTo(3.5, 140, 0.5, 90, 20);
+            else player.snapTo(0.5, 140, 3.5, 180, 20);
+            player.setOldPosAndRot();
+            var brush = new ItemStack(Items.BRUSH);
+            player.setItemInHand(hand, brush);
+            player.gameMode.useItemOn(player, world, brush, hand, hit);
+            for (int retry = 0; retry < 10 && !player.isUsingItem(); retry++) {
+                world.tick(() -> true);
+                player.doTick();
+                player.gameMode.useItemOn(player, world, brush, hand, hit);
+            }
+            if (!player.isUsingItem()) throw new IllegalStateException("No brush use on " + plot);
+            for (int t = 0; t <= 175; t++) {
+                if (t == 68) {
+                    if (plot.equals("turn")) player.setXRot(-90);
+                    if (plot.equals("switch")) player.setItemInHand(hand, ItemStack.EMPTY);
+                    if (plot.equals("reload") || ruinPlot) reload(world.getBlockEntity(pos));
+                }
+                if (t > 0) {
+                    world.tick(() -> true);
+                    player.doTick();
+                }
+                var entity = world.getBlockEntity(pos);
+                out.println(plot + " " + t + " " + player.isUsingItem() + " " + brush.getDamageValue()
+                    + " " + world.getBlockState(pos) + " " + (entity == null ? "-" :
+                        entity.saveWithoutMetadata(world.registryAccess()) + " " + entity.getUpdateTag(world.registryAccess())));
+                drops();
+            }
+            player.stopUsingItem();
+        }
+        server.getCommands().performPrefixedCommand(source, "setblock 0 140 0 decorated_pot{LootTable:'minecraft:pots/trial_chambers/corridor',LootTableSeed:42L}");
+        var pending = world.getBlockEntity(pos);
+        out.println("pending " + pending.saveWithoutMetadata(world.registryAccess()) + " " + pending.getUpdateTag(world.registryAccess()));
+        player.setItemInHand(hand, ItemStack.EMPTY);
+        player.gameMode.useItemOn(player, world, ItemStack.EMPTY, hand, hit);
+        world.tick(() -> true);
+        out.println("opened " + pending.saveWithoutMetadata(world.registryAccess()) + " " + pending.getUpdateTag(world.registryAccess()));
+        world.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+        drops();
+        for (String tool : List.of("air", "iron_pickaxe", "silk", "arrow")) {
+            server.getCommands().performPrefixedCommand(source, "setblock 0 140 0 decorated_pot{sherds:{front:{id:'minecraft:archer_pottery_sherd'}}}");
+            for (var item : List.of(Items.AIR, Items.STONE, Items.DIAMOND, Items.STONE)) {
+                var held = item == Items.AIR ? ItemStack.EMPTY : new ItemStack(item, 2);
+                player.setItemInHand(hand, held);
+                var result = player.gameMode.useItemOn(player, world, held, hand, hit);
+                world.tick(() -> true);
+                var pot = world.getBlockEntity(pos);
+                out.println("pot " + item + " " + result.consumesAction() + " " + held.getCount() + " "
+                    + pot.saveWithoutMetadata(world.registryAccess()) + " " + pot.getUpdateTag(world.registryAccess()));
+            }
+            out.println("break " + tool);
+            if (tool.equals("arrow")) {
+                server.getCommands().performPrefixedCommand(source, "summon arrow 0.5 140.5 2.0 {Motion:[0d,0d,-1.5d]}");
+                world.tick(() -> true);
+            } else {
+                player.setItemInHand(hand, tool.equals("air") ? ItemStack.EMPTY : new ItemStack(Items.IRON_PICKAXE));
+                if (tool.equals("silk")) server.getCommands().performPrefixedCommand(source, "enchant listener silk_touch");
+                player.gameMode.destroyBlock(pos);
+            }
+            drops();
+            out.println("after " + world.getBlockState(pos));
+        }
+        server.getPlayerList().remove(witness);
+        server.getPlayerList().remove(player);
+    }
+
+    private void drops() {
+        for (var entity : com.google.common.collect.ImmutableList.copyOf(world.getAllEntities())) {
+            if (!(entity instanceof net.minecraft.world.entity.item.ItemEntity drop)) continue;
+            if (drop.getDeltaMovement().lengthSqr() == 0) out.println("position " + drop.getX() + " " + drop.getY() + " " + drop.getZ());
+            item("drop", drop.getItem());
+            drop.discard();
+        }
     }
 
     private void jukebox() throws Exception {

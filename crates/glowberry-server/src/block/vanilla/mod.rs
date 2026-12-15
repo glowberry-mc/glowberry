@@ -61,6 +61,10 @@ impl Rules {
             let block = BlockId(index as u16);
             let name = name.strip_prefix("minecraft:").unwrap();
             match name {
+                "suspicious_sand" | "suspicious_gravel" => {
+                    rules.register(block, &gravity::SUSPICIOUS)
+                }
+                "decorated_pot" => rules.register(block, &display::POT),
                 "jukebox" => rules.register(block, &display::JUKEBOX),
                 "chiseled_bookshelf" => rules.register(block, &display::BOOKS),
                 _ if name.ends_with("_shelf") => rules.register(block, &display::SHELF),

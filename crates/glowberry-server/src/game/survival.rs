@@ -185,18 +185,6 @@ pub(super) fn tool_damage(tool: &ItemStack) -> Option<(i32, i32)> {
     Some((damage, max))
 }
 
-/// Where a direction sits in vanilla's order, which level events carry.
-fn direction_index(direction: Direction) -> i32 {
-    match direction {
-        Direction::Down => 0,
-        Direction::Up => 1,
-        Direction::North => 2,
-        Direction::South => 3,
-        Direction::West => 4,
-        Direction::East => 5,
-    }
-}
-
 impl Player {
     pub(super) fn may_fly(&self) -> bool {
         matches!(self.game_mode, GameMode::Creative | GameMode::Spectator)
@@ -447,7 +435,7 @@ impl Game {
                 let event = LevelEvent {
                     event,
                     pos,
-                    data: direction_index(direction),
+                    data: block::direction_index(direction),
                     global: false,
                 };
                 send_effects(
@@ -549,7 +537,7 @@ impl Game {
             }
             BlockEntityData::Lectern(desk) => self.spawn_block_drop(pos, desk.book),
             BlockEntityData::Display(d) => {
-                for stack in d.contents.into_items() {
+                for stack in d.into_items(&mut self.world) {
                     self.spawn_block_drop(pos, stack);
                 }
             }

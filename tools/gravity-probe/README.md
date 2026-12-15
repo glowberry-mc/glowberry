@@ -18,3 +18,9 @@ and track 32 runs of the same six-leaf branch. The comparison checks that
 the distant leaves decay, the persistent leaf survives, and the decay times
 have a similar distribution. Set `GLOWBERRY_GRAVITY_ACTUAL` to save the
 Glowberry trace as well.
+
+The suspicious sand starts with a seeded archaeology table. The probe waits
+for the forced chunk to tick entities before building the plots. Check the
+tick four entity dump for `CancelDrop` and the absence of block entity data.
+On landing there is neither a block nor an item. The [storage probe](../storage-probe/README.md#archaeology)
+checks what happens if a player brushes the sand instead.
