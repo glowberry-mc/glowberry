@@ -1431,6 +1431,11 @@ impl World {
     }
 
     #[cfg(test)]
+    pub fn fill_test_biome(&mut self, pos: ChunkPos, biome: u16) {
+        self.chunks.get_mut(&pos).unwrap().fill_biome(biome);
+    }
+
+    #[cfg(test)]
     pub fn add_test_chunk(&mut self, pos: ChunkPos, biome: u16) {
         let mut chunk = Chunk::empty_in(self.height);
         chunk.fill_biome(biome);

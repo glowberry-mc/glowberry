@@ -434,26 +434,6 @@ public final class RespawnProbe {
         server.setDifficulty(Difficulty.NORMAL, true);
         var area = new net.minecraft.world.phys.AABB(SITE).inflate(12);
         try (var out = new PrintWriter("categories.txt")) {
-            for (var category : MobCategory.values()) {
-                if (category == MobCategory.MISC) continue;
-                var local = new LocalMobCapCalculator(world.getChunkSource().chunkMap);
-                var chunk = world.getChunkAt(SITE).getPos();
-                for (int i = 0; i <= category.getMaxInstancesPerChunk(); i++) {
-                    if (i >= category.getMaxInstancesPerChunk() - 1)
-                        out.printf("cap %d %d %s%n", category.ordinal(), i, local.canSpawn(category, chunk));
-                    local.addMob(chunk, category);
-                }
-            }
-            // Find the first area large enough for one member of each category.
-            for (int areaSize = 1; areaSize <= 60; areaSize++) {
-                var state = NaturalSpawner.createState(areaSize, world, (key, accept) -> {},
-                    new LocalMobCapCalculator(world.getChunkSource().chunkMap));
-                var open = NaturalSpawner.getFilteredSpawningCategories(state, true, true);
-                for (var category : MobCategory.values()) {
-                    if (category != MobCategory.MISC)
-                        out.printf("global %d %d %s%n", category.ordinal(), areaSize, open.contains(category));
-                }
-            }
             var attribute = net.minecraft.world.attribute.EnvironmentAttributes.NATURAL_MOB_SPAWNS;
             for (var biome : world.registryAccess().lookupOrThrow(Registries.BIOME).listElements().toList()) {
                 var settings = biome.value().getAttributes().get(attribute);
@@ -483,11 +463,22 @@ public final class RespawnProbe {
                     }
                 }
             }
-            for (var scenario : List.of("day", "allow", "sky", "block", "solid", "near", "outside", "husk", "equipment", "table")) {
+            for (var scenario : List.of("day", "allow", "sky", "block", "solid", "near", "outside", "husk", "equipment",
+                "midnight", "storm", "peaceful")) {
+                server.setDifficulty(scenario.equals("peaceful") ? Difficulty.PEACEFUL : Difficulty.NORMAL, true);
+                server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(),
+                    "time set " + (scenario.equals("midnight") ? 18000 : 6000));
+                boolean storm = scenario.equals("storm");
+                world.getWeatherData().setRaining(storm);
+                world.getWeatherData().setThundering(storm);
+                world.setRainLevel(storm ? 1 : 0);
+                world.setThunderLevel(storm ? 1 : 0);
+                world.updateSkyBrightness();
                 world.setBlock(SITE, Blocks.AIR.defaultBlockState(), 3);
                 world.setBlock(SITE.east(2), (scenario.equals("solid") ? Blocks.STONE : Blocks.AIR).defaultBlockState(), 3);
                 var rules = switch (scenario) {
                     case "day" -> "";
+                    case "midnight", "storm" -> ",custom_spawn_rules:{sky_light_limit:{min_inclusive:0,max_inclusive:4}}";
                     case "sky" -> ",custom_spawn_rules:{sky_light_limit:{min_inclusive:0,max_inclusive:14}}";
                     case "block" -> ",custom_spawn_rules:{block_light_limit:{min_inclusive:1,max_inclusive:15}}";
                     default -> ",custom_spawn_rules:{}";
@@ -498,18 +489,57 @@ public final class RespawnProbe {
                 if (scenario.equals("near") || scenario.equals("outside"))
                     commands.performPrefixedCommand(source, "summon zombie " + (scenario.equals("near") ? "13.2" : "13.4") + " 160 8.5");
                 if (scenario.equals("husk")) commands.performPrefixedCommand(source, "summon husk 12 160 8.5");
-                var table = scenario.equals("table") ? ",equipment:{loot_table:'minecraft:equipment/trial_chamber_ranged',slot_drop_chances:0.0f}" : "";
                 var nbt = "{Delay:0s,SpawnCount:1s,MaxNearbyEntities:1s,"
                     + "MinSpawnDelay:3s,MaxSpawnDelay:3s,SpawnData:{entity:{id:'minecraft:zombie',Pos:[10.5d,160.0d,8.5d]"
-                    + gear + "}" + rules + table + "}}";
+                    + gear + "}" + rules + "}}";
                 commands.performPrefixedCommand(source, "setblock 8 160 8 spawner" + nbt);
                 var block = (net.minecraft.world.level.block.entity.SpawnerBlockEntity)world.getBlockEntity(SITE);
                 net.minecraft.world.level.block.entity.SpawnerBlockEntity.serverTick(world, SITE, world.getBlockState(SITE), block);
                 var spawned = world.getEntities(visitor, area, e -> e.position().equals(new Vec3(10.5,160,8.5)));
-                boolean equipped = spawned.stream().anyMatch(e -> ((net.minecraft.world.entity.Mob)e).getMainHandItem().is(scenario.equals("table") ? Items.BOW : Items.DIAMOND_SWORD));
+                boolean equipped = spawned.stream().anyMatch(e -> ((net.minecraft.world.entity.Mob)e).getMainHandItem().is(Items.DIAMOND_SWORD));
                 out.printf("spawner %s %d %s %d %s%n", scenario, spawned.size(), equipped,
                     block.saveWithoutMetadata(world.registryAccess()).getIntOr("Delay", -1), nbt);
                 world.getEntities(visitor, area).forEach(Entity::discard);
+            }
+            var field = Level.class.getDeclaredField("random");
+            field.setAccessible(true);
+            var rng = new net.minecraft.world.level.levelgen.LegacyRandomSource(0);
+            field.set(world, rng);
+            var source = server.createCommandSourceStack().withSuppressedOutput();
+            for (String mode : List.of("trial_chamber", "trial_chamber_ranged", "trial_chamber_melee", "search", "bare", "hard")) {
+                server.setDifficulty(mode.equals("hard") ? Difficulty.HARD : Difficulty.NORMAL, true);
+                boolean table = mode.startsWith("trial");
+                if (table) server.getCommands().performPrefixedCommand(source,
+                    "random reset minecraft:equipment/" + mode + " 42 false true");
+                for (int seed = 0; seed < (table ? 12 : 64); seed++) {
+                    world.setBlock(SITE, Blocks.AIR.defaultBlockState(), 3);
+                    String chances = switch (seed % 3) {
+                        case 0 -> ",slot_drop_chances:0.25f";
+                        case 1 -> ",slot_drop_chances:{head:0.1f,mainhand:0.7f}";
+                        default -> "";
+                    };
+                    String gear = table ? ",equipment:{loot_table:'minecraft:equipment/" + mode + "'" + chances + "}" : "";
+                    String entity = table ? ",Pos:[10.5d,160.0d,8.5d]" : mode.equals("search") ? ",NoAI:1b" : "";
+                    String nbt = "{Delay:0s,SpawnCount:1s,MinSpawnDelay:3s,MaxSpawnDelay:73s,SpawnData:{entity:{id:'minecraft:zombie'"
+                        + entity + "},custom_spawn_rules:{}" + gear + "}}";
+                    server.getCommands().performPrefixedCommand(source, "setblock 8 160 8 spawner" + nbt);
+                    var block = (net.minecraft.world.level.block.entity.SpawnerBlockEntity)world.getBlockEntity(SITE);
+                    rng.setSeed(seed * 7919L);
+                    net.minecraft.world.level.block.entity.SpawnerBlockEntity.serverTick(world, SITE, world.getBlockState(SITE), block);
+                    var spawned = world.getEntities(visitor, area, e -> e.getType() == EntityTypes.ZOMBIE);
+                    out.printf("trial %s %d %s %d %d", mode, seed * 7919L, nbt,
+                        block.saveWithoutMetadata(world.registryAccess()).getIntOr("Delay", -1), rng.nextInt());
+                    for (var e : spawned) {
+                        var saved = net.minecraft.world.level.storage.TagValueOutput.createWithContext(
+                            net.minecraft.util.ProblemReporter.DISCARDING, world.registryAccess());
+                        e.saveWithoutId(saved);
+                        var data = saved.buildResult();
+                        out.printf(" %s %s %s %s %s %s", e.getX(), e.getY(), e.getZ(), ((net.minecraft.world.entity.Mob)e).isBaby(),
+                            data.getCompoundOrEmpty("equipment"), data.getCompoundOrEmpty("drop_chances"));
+                    }
+                    out.println();
+                    world.getEntities(visitor, area).forEach(Entity::discard);
+                }
             }
         }
     }

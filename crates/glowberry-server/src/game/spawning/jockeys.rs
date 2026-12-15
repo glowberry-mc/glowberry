@@ -1,6 +1,5 @@
-//! Special spawns use the individual mob's random stream so that a rider
-//! cannot change the walk or size of the rest of the pack.
-use super::{BABY_AGE, FeatureRandom, Mob, SpawnWorld};
+//! Jockey selection and attachment for natural groups.
+use super::{BABY_AGE, CarverRandom, FeatureRandom, Mob, SpawnWorld};
 use crate::entity::{
     Slot,
     mob::nether,
@@ -10,7 +9,7 @@ use glowberry_data::EntityTypeId;
 use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Partner {
+pub(super) enum Partner {
     Chicken,
     NearbyChicken,
     Zombie,
@@ -19,7 +18,11 @@ enum Partner {
     Piglin,
 }
 
-fn roll(kind: Option<Jockey>, baby: bool, random: &mut FeatureRandom) -> Option<Partner> {
+pub(super) fn roll(
+    kind: Option<Jockey>,
+    baby: bool,
+    random: &mut glowberry_features::random::Random<impl glowberry_features::random::Bits>,
+) -> Option<Partner> {
     match kind? {
         Jockey::ZombieHorse => Some(Partner::Zombie),
         Jockey::BabyZombie
@@ -50,12 +53,13 @@ fn roll(kind: Option<Jockey>, baby: bool, random: &mut FeatureRandom) -> Option<
 }
 
 impl SpawnWorld<'_> {
-    fn mounted_group(
+    pub(super) fn mounted_group(
         &mut self,
         rider: Slot,
         biome: u16,
         random: &mut FeatureRandom,
         group: &MountedGroup,
+        level: &mut CarverRandom,
     ) {
         let registry = self.terrain.mob_registry();
         let mob = self.entities.mob(rider);
@@ -67,7 +71,17 @@ impl SpawnWorld<'_> {
             *self.next_id += 1;
             other.yaw = yaw;
             other.head_yaw = yaw;
-            other.set_generated(biome, 0, self.terrain.difficulty(), random);
+            if name == "minecraft:zombie_nautilus" {
+                level.below(1201);
+            }
+            super::setup::Group::default().prepare(
+                self.terrain,
+                &mut other,
+                biome,
+                0,
+                level,
+                random,
+            );
             Some(self.entities.add_mob(other, registry))
         };
         let Some(mount) = spawn(group.mount) else {
@@ -83,21 +97,15 @@ impl SpawnWorld<'_> {
         }
     }
 
-    pub(super) fn jockey(&mut self, slot: Slot, biome: u16, random: &mut FeatureRandom) {
+    pub(super) fn attach(
+        &mut self,
+        slot: Slot,
+        biome: u16,
+        random: &mut FeatureRandom,
+        partner: Partner,
+        level: &mut CarverRandom,
+    ) {
         let mob = self.entities.mob(slot);
-        if mob.age >= 0
-            && let Some(Jockey::Group(group)) = mob.ty.riding.jockey
-            && group
-                .requires
-                .is_none_or(|item| mob.equipment("mainhand").item().name() == item)
-            && random.next_f32() < group.chance
-        {
-            self.mounted_group(slot, biome, random, group);
-            return;
-        }
-        let Some(partner) = roll(mob.ty.riding.jockey, mob.age < 0, random) else {
-            return;
-        };
         if partner == Partner::NearbyChicken {
             let mut area = mob.bbox();
             for (i, d) in [5., 3., 5.].into_iter().enumerate() {
@@ -141,7 +149,21 @@ impl SpawnWorld<'_> {
         *self.next_id += 1;
         other.yaw = mob.yaw;
         other.head_yaw = mob.yaw;
-        other.set_generated(biome, 0, self.terrain.difficulty(), random);
+        if partner == Partner::Strider {
+            super::setup::shared_traits(&mut other, level);
+        } else {
+            if partner == Partner::Piglin {
+                level.next_f32();
+            }
+            super::setup::Group::default().prepare(
+                self.terrain,
+                &mut other,
+                biome,
+                u8::from(partner == Partner::Piglin),
+                level,
+                random,
+            );
+        }
         match partner {
             Partner::Chicken => other.state[4] = 1,
             Partner::Strider => other.set_age(BABY_AGE),
@@ -226,7 +248,13 @@ mod tests {
                 next_id: &mut game.next_entity_id,
                 entity_chunks: &game.entity_chunks,
             };
-            world.jockey(slot, 0, &mut FeatureRandom::new(seed));
+            world.attach(
+                slot,
+                0,
+                &mut FeatureRandom::new(seed),
+                partner,
+                &mut CarverRandom::new(seed),
+            );
             let root = game.entities.root(slot);
             let vehicle = game.entities.mob(root);
             let id = game.entities.links.riders(vehicle.id).next().unwrap();

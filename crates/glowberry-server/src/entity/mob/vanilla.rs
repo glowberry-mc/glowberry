@@ -470,6 +470,14 @@ fn generated_sheep(
     _: glowberry_anvil::Difficulty,
     random: &mut FeatureRandom,
 ) {
+    sheep_colour(mob, biome, random);
+}
+
+pub(crate) fn sheep_colour(
+    mob: &mut Mob,
+    biome: u16,
+    random: &mut glowberry_features::random::Random<impl glowberry_features::random::Bits>,
+) {
     let climate = |tag: TagKey| tag.contains(biome);
     let (common, uncommon) = if climate(tags::worldgen_biome::SPAWNS_COLD_VARIANT_FARM_ANIMALS) {
         (15, [0, 7, 8, 12])

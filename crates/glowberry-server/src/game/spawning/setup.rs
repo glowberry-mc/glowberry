@@ -1,0 +1,374 @@
+//! The walk and live group setup draw from the same level stream. Chunk
+//! population has its own random and does not go through this path.
+use super::*;
+use crate::entity::{
+    Slot,
+    mob::vanilla::{self, illager, mounts, nether, zombie},
+    riding::Jockey,
+};
+use crate::world::World;
+use std::sync::Arc;
+
+#[derive(Default)]
+pub(super) struct Group {
+    coat: Option<u8>,
+    baby: bool,
+    school: aquatic::Group,
+}
+
+pub(super) fn shared_traits(mob: &mut Mob, rng: &mut CarverRandom) {
+    mob.follow_bonus = (rng.next_f64() - rng.next_f64()) * 0.11485;
+    if rng.next_f32() < 0.05 {
+        Arc::make_mut(mob.extra.get_or_insert_with(Default::default)).insert("LeftHanded", true);
+    }
+}
+
+fn pickup(mob: &mut Mob, rng: &mut CarverRandom, factor: f32) {
+    let enabled = rng.next_f32() < 0.55 * factor;
+    if mob.ty.hooks.preferred_weapons.is_some() {
+        frostbite::set_pickup(mob, enabled);
+    } else if enabled {
+        Arc::make_mut(mob.extra.get_or_insert_with(Default::default)).insert("CanPickUpLoot", true);
+    }
+}
+
+const ARMOUR: [(&str, &str); 4] = [
+    ("feet", "boots"),
+    ("legs", "leggings"),
+    ("chest", "chestplate"),
+    ("head", "helmet"),
+];
+
+fn armour(mob: &mut Mob, rng: &mut CarverRandom, hard: bool, factor: f32) {
+    if rng.next_f32() >= 0.15 * factor {
+        return;
+    }
+    let mut tier = rng.below(3) as usize;
+    for _ in 0..3 {
+        tier += usize::from(rng.next_f32() < 0.095);
+    }
+    let material = [
+        "leather",
+        "copper",
+        "golden",
+        "chainmail",
+        "iron",
+        "diamond",
+    ][tier];
+    for (slot, piece) in ARMOUR {
+        if slot != "feet" && rng.next_f32() < if hard { 0.1 } else { 0.25 } {
+            break;
+        }
+        mob.set_equipment(
+            slot,
+            &crate::loot::farm_stack(&format!("{material}_{piece}"), 1),
+            None,
+        );
+    }
+}
+
+fn enchant(mob: &mut Mob, rng: &mut CarverRandom, factor: f32) {
+    for slot in ["mainhand", "feet", "legs", "chest", "head"] {
+        let stack = mob.equipment(slot);
+        let chance = if slot == "mainhand" { 0.25 } else { 0.5 };
+        if !stack.is_empty() && rng.next_f32() < chance * factor {
+            let stack = crate::game::lightning::enchant_gear(rng, factor, &stack);
+            mob.set_equipment(slot, &stack, None);
+        }
+    }
+}
+
+fn piglin(mob: &mut Mob, rng: &mut CarverRandom, factor: f32) {
+    let baby = rng.next_f32() < 0.2;
+    nether::remember(
+        mob,
+        "minecraft:hunted_recently",
+        true,
+        Some(i64::from(600 + rng.below(1801))),
+    );
+    if baby {
+        mob.set_age(BABY_AGE);
+    } else {
+        // The hand uses the individual stream. Armour and enchanting
+        // continue on the level stream even when the hand differs.
+        let mut hand = CarverRandom::new(mob.uuid.as_u128() as i64);
+        if !hand.next_bool() {
+            nether::equip_piglin(mob, true);
+        } else if hand.below(10) == 0 {
+            nether::equip_spear(mob);
+        } else {
+            nether::equip_piglin(mob, false);
+        }
+        for (slot, piece) in ARMOUR.into_iter().rev() {
+            if rng.next_f32() < 0.1 {
+                mob.set_equipment(
+                    slot,
+                    &crate::loot::farm_stack(&format!("golden_{piece}"), 1),
+                    None,
+                );
+            }
+        }
+        enchant(mob, rng, factor);
+    }
+}
+
+fn undead_gear(mob: &mut Mob, hard: bool, factor: f32, rng: &mut CarverRandom) {
+    let name = mob.type_id.name();
+    let doors = rng.next_f32() < 0.1 * factor;
+    if doors
+        && matches!(
+            name,
+            "minecraft:zombie" | "minecraft:husk" | zombie::INFECTED
+        )
+    {
+        Arc::make_mut(mob.extra.get_or_insert_with(Default::default)).insert("CanBreakDoors", true);
+    }
+    match name {
+        nether::ZOMBIFIED => {
+            if rng.below(20) == 0 {
+                nether::equip_spear(mob)
+            } else {
+                nether::equip_zombified(mob)
+            }
+        }
+        frostbite::NAME => {
+            if rng.next_f32() > 0.75 {
+                frostbite::equip_default(mob)
+            }
+        }
+        "minecraft:drowned" => {
+            if rng.next_f32() > 0.9 {
+                let item = if rng.below(16) < 10 {
+                    "trident"
+                } else {
+                    "fishing_rod"
+                };
+                mob.set_equipment("mainhand", &crate::loot::farm_stack(item, 1), None);
+            }
+        }
+        _ => {
+            armour(mob, rng, hard, factor);
+            if rng.next_f32() < if hard { 0.05 } else { 0.01 } {
+                let item = match rng.below(6) {
+                    0 => "iron_sword",
+                    1 => "iron_spear",
+                    _ => "iron_shovel",
+                };
+                mob.set_equipment("mainhand", &crate::loot::farm_stack(item, 1), None);
+            }
+        }
+    }
+    enchant(mob, rng, factor);
+    if name == "minecraft:drowned" && rng.next_f32() < 0.03 {
+        mob.set_equipment(
+            "offhand",
+            &crate::loot::farm_stack("nautilus_shell", 1),
+            Some(2.),
+        );
+    }
+    if name == "minecraft:husk" {
+        pickup(mob, rng, factor);
+    }
+}
+
+impl Group {
+    pub(super) fn place(
+        &mut self,
+        world: &mut SpawnWorld<'_>,
+        mut mob: Mob,
+        biome: u16,
+        index: u8,
+        rng: &mut CarverRandom,
+    ) -> Slot {
+        let mut individual = FeatureRandom::new(mob.uuid.as_u128() as i64);
+        let partner = self.prepare(world.terrain, &mut mob, biome, index, rng, &mut individual);
+        let kind = mob.ty.riding.jockey;
+        *world.next_id += 1;
+        let slot = world.entities.add_mob(mob, world.terrain.mob_registry());
+        if let Some(partner) = partner {
+            world.attach(slot, biome, &mut individual, partner, rng);
+        }
+        let mob = world.entities.mob_mut(slot);
+        if matches!(kind, Some(Jockey::ZombieHorse | Jockey::Strider)) {
+            if matches!(kind, Some(Jockey::ZombieHorse)) {
+                self.animal(mob, index, rng);
+            }
+            shared_traits(mob, rng);
+        }
+        if let Some(Jockey::Group(group)) = kind
+            && mob.age >= 0
+            && group
+                .requires
+                .is_none_or(|item| mob.equipment("mainhand").item().name() == item)
+            && rng.next_f32() < group.chance
+        {
+            world.mounted_group(slot, biome, &mut individual, group, rng);
+        }
+        slot
+    }
+
+    fn animal(&mut self, mob: &mut Mob, index: u8, rng: &mut CarverRandom) {
+        if mob.ty.hooks.mount.is_some() {
+            mounts::generate(mob, &mut self.coat, rng);
+        }
+        let chance = match mob.type_id.name() {
+            "minecraft:ocelot" => 1.,
+            "minecraft:camel" | "minecraft:donkey" | "minecraft:zombie_horse" => 0.2,
+            _ => 0.05,
+        };
+        if index > 0 && rng.next_f32() <= chance {
+            mob.set_age(BABY_AGE);
+        }
+    }
+
+    pub(super) fn prepare(
+        &mut self,
+        terrain: &World,
+        mob: &mut Mob,
+        biome: u16,
+        index: u8,
+        rng: &mut CarverRandom,
+        individual: &mut FeatureRandom,
+    ) -> Option<jockeys::Partner> {
+        mob.sync.angles =
+            [mob.yaw, mob.pitch, mob.head_yaw].map(glowberry_protocol::packets::play::pack_angle);
+        let name = mob.type_id.name();
+        let difficulty = terrain.difficulty();
+        let hard = difficulty == Difficulty::Hard;
+        let chunk = ChunkPos::containing(mob.pos[0], mob.pos[2]);
+        let factor = || terrain.spawn_equipment_factor(chunk);
+        let kind = mob.ty.riding.jockey;
+        let mut partner = None;
+        let baby_chance = match mob.ty.natural_spawn {
+            Some(
+                NaturalSpawn::Monster { baby_chance, .. }
+                | NaturalSpawn::Exposed { baby_chance }
+                | NaturalSpawn::Submerged { baby_chance }
+                | NaturalSpawn::NetherMonster {
+                    baby_group_chance: baby_chance,
+                },
+            ) => baby_chance,
+            _ => 0.,
+        };
+        // These registrations share a baby roll across the pack. Piglins
+        // and hoglins roll their ages separately before their attributes.
+        let undead = baby_chance > 0.;
+        mob.set_biome_variant(biome);
+        let mut initialise = |mob: &mut Mob| {
+            if let Some(hook) = mob.ty.hooks.generated {
+                hook(mob, biome, difficulty, individual);
+            }
+        };
+        if matches!(kind, Some(Jockey::ZombieHorse | Jockey::Strider)) {
+            return jockeys::roll(kind, false, rng);
+        }
+        match name {
+            "minecraft:cave_spider" => {
+                initialise(mob);
+                return None;
+            }
+            "minecraft:pillager" | "minecraft:witch" => {
+                if name == "minecraft:pillager" {
+                    illager::equip(mob);
+                }
+                if rng.next_f32() < 0.06 {
+                    illager::banner(mob);
+                }
+                if name == "minecraft:pillager" {
+                    rng.below(300);
+                    crate::game::mobs::illager::enchant_weapon(mob, factor(), rng);
+                }
+            }
+            nether::PIGLIN => piglin(mob, rng, factor()),
+            nether::HOGLIN => {
+                if rng.next_f32() < 0.2 {
+                    mob.set_age(BABY_AGE);
+                }
+                self.animal(mob, index, rng);
+            }
+            "minecraft:parrot" => mob.variant = rng.below(5) as u8,
+            "minecraft:wolf" => {
+                if index == 0 {
+                    rng.below(1);
+                }
+                if let Some(voice) = &mob.ty.voice
+                    && let Some(registry) = glowberry_data::SyncedRegistry::get(voice.registry)
+                {
+                    mob.voice = rng.below(registry.entries.len() as i32) as u8;
+                }
+            }
+            "minecraft:axolotl" => {
+                if index == 0 {
+                    mob.variant = rng.below(4) as u8;
+                }
+                self.school.join(mob, index, rng);
+            }
+            _ if matches!(
+                mob.ty.natural_spawn,
+                Some(NaturalSpawn::Animal { .. } | NaturalSpawn::Ocelot)
+            ) || mob.ty.hooks.mount.is_some()
+                || mob.ty.hooks.swimmer.is_some_and(|s| s.jet) =>
+            {
+                if let Some(voice) = &mob.ty.voice
+                    && let Some(registry) = glowberry_data::SyncedRegistry::get(voice.registry)
+                {
+                    rng.below(1);
+                    mob.voice = rng.below(registry.entries.len() as i32) as u8;
+                }
+                if name == "minecraft:sheep" {
+                    vanilla::sheep_colour(mob, biome, rng);
+                } else {
+                    initialise(mob);
+                }
+                self.animal(mob, index, rng);
+                if mob.ty.hooks.mount.is_some() {
+                    mounts::start_pose(mob, terrain.game_time());
+                }
+            }
+            _ if !undead && name != "minecraft:tropical_fish" => initialise(mob),
+            _ => {}
+        }
+        shared_traits(mob, rng);
+        if undead {
+            let factor = factor();
+            pickup(mob, rng, factor);
+            if index == 0 {
+                self.baby = rng.next_f32() < baby_chance;
+            }
+            if self.baby {
+                mob.set_age(BABY_AGE);
+                partner = jockeys::roll(kind, true, rng);
+            }
+            undead_gear(mob, hard, factor, rng);
+            if name == zombie::INFECTED {
+                zombie::settle_infected(mob, biome, |n| individual.below(n as i32) as usize);
+            }
+        } else {
+            match name {
+                "minecraft:skeleton" | "minecraft:bogged" | "minecraft:stray"
+                | "minecraft:parched" => {
+                    let factor = factor();
+                    armour(mob, rng, hard, factor);
+                    enchant(mob, rng, factor);
+                    pickup(mob, rng, factor);
+                }
+                "minecraft:wither_skeleton" => pickup(mob, rng, factor()),
+                "minecraft:slime" | "minecraft:magma_cube" => cube::roll_size(mob, factor(), rng),
+                "minecraft:spider" => {
+                    partner = jockeys::roll(kind, false, rng);
+                    if hard && index == 0 && rng.next_f32() < 0.1 * factor() {
+                        rng.below(5);
+                    }
+                }
+                _ if mob.ty.hooks.swimmer.is_some() && name != "minecraft:axolotl" => {
+                    if name == "minecraft:tropical_fish" {
+                        self.school.live_pattern(mob, rng);
+                    }
+                    self.school.join(mob, index, rng);
+                }
+                _ => {}
+            }
+        }
+        partner
+    }
+}

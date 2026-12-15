@@ -488,7 +488,33 @@ pub struct Group {
 }
 
 impl Group {
-    pub fn join(&mut self, mob: &mut Mob, index: u8, rng: &mut FeatureRandom) {
+    pub(crate) fn live_pattern(
+        &mut self,
+        mob: &mut Mob,
+        rng: &mut glowberry_features::random::CarverRandom,
+    ) {
+        if self.colour.is_none() {
+            let packed = if rng.next_f32() < 0.9 {
+                COMMON[rng.below(COMMON.len() as i32) as usize]
+            } else {
+                let pattern = rng.below(12) as u8;
+                i32::from_le_bytes([
+                    pattern % 2,
+                    pattern / 2,
+                    rng.below(16) as u8,
+                    rng.below(16) as u8,
+                ])
+            };
+            set_pattern(mob, packed);
+        }
+    }
+
+    pub fn join(
+        &mut self,
+        mob: &mut Mob,
+        index: u8,
+        rng: &mut glowberry_features::random::Random<impl glowberry_features::random::Bits>,
+    ) {
         let kind = species(mob);
         if kind.school.is_some() {
             mob.goal_target = self.leader;
