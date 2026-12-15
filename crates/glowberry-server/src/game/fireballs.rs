@@ -346,6 +346,7 @@ impl Game {
             }),
         };
         let (owner, left_owner) = (fireball.owner, fireball.left_owner);
+        let projectile = (fireball.name(), owner);
         let large = fireball.explosion_power.is_some();
         let thrown = fireball.thrown;
         let is_thrown = thrown.is_some();
@@ -408,7 +409,7 @@ impl Game {
             fireball.pos = std::array::from_fn(|i| before[i] + movement.delta[i]);
             let hit_rocket = hit.is_some() || (block.is_some() && fireball.stars() != 0);
             if let Some((pos, _, _)) = block {
-                self.hit_target_block(pos, stop, 8, false);
+                self.hit_target_block(pos, stop, 8, false, projectile);
             }
             self.tick_rocket(slot, hit_rocket);
         } else if let Some((victim, time, _)) = hit {
@@ -433,10 +434,10 @@ impl Game {
             }
         } else if let Some((pos, face, _)) = block {
             fireball.pos = stop;
+            if let Some(score) = self.hit_target_block(pos, stop, 8, false, projectile) {
+                self.target_criteria(slot, stop, score);
+            }
             if let Some(kind) = thrown {
-                if let Some(score) = self.hit_target_block(pos, stop, 8, false) {
-                    self.target_criteria(slot, stop, score);
-                }
                 self.break_throwable(slot, kind, Impact::Block(pos, face), before);
             } else if slot.pool() == LARGE_FIREBALLS {
                 let cause = self.fireball_shooter(owner).map(|(id, _)| id);

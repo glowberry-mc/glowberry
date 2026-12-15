@@ -234,7 +234,7 @@ impl Game {
     pub(super) fn block_entity_packet(&self, pos: BlockPos) -> Option<Bytes> {
         let (id, tag) = match &self.world.block_entity(pos)?.data {
             BlockEntityData::Sign(sign) => (sign.id(), sign.update()),
-            BlockEntityData::Brush(b) => (crate::block::gravity::ID, b.update()),
+            BlockEntityData::Brush(b) => (crate::block::brushable::ID, b.update()),
             BlockEntityData::Display(d) => (d.contents.id(), d.update()),
             BlockEntityData::Campfire(fire) => (crate::block_entity::campfire::ID, fire.update()),
             data => data.power_update()?,

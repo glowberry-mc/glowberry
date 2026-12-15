@@ -510,6 +510,7 @@ impl Game {
             arrow.pierced = None;
             arrow.changed = true;
             let burning = arrow.fire > 0;
+            let projectile = (arrow.kind.name(), arrow.owner);
             let trident = matches!(arrow.kind, Kind::Trident { .. });
             self.arrow_hit_sound(slot);
             if trident {
@@ -523,7 +524,7 @@ impl Game {
                     None,
                 );
             }
-            if let Some(score) = self.hit_target_block(pos, stop, 20, burning) {
+            if let Some(score) = self.hit_target_block(pos, stop, 20, burning, projectile) {
                 self.target_criteria(slot, stop, score);
             }
         } else {

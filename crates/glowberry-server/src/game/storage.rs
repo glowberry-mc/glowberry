@@ -43,12 +43,21 @@ impl Game {
         }
         let Some(stack) = stack else { return };
         if block == glowberry_data::block::DECORATED_POT.block() {
+            let Some(BlockEntityData::Display(d)) =
+                self.world.block_entity_mut(pos).map(|be| &mut be.data)
+            else {
+                return;
+            };
+            if let Some(Some(glowberry_protocol::item::Component::Container(slots))) =
+                crate::enchantments::component(stack, "minecraft:container")
+                && let Some(Some(item)) = slots.first()
+            {
+                d.contents = crate::block_entity::display::Contents::Pot(item.clone());
+            }
             if let Some(sherds) = stack.to_nbt(|_| {}).and_then(|mut nbt| {
                 nbt.compound_mut("components")?
                     .remove("minecraft:pot_decorations")
-            }) && let Some(BlockEntityData::Display(d)) =
-                self.world.block_entity_mut(pos).map(|be| &mut be.data)
-            {
+            }) {
                 d.extra.insert("sherds", sherds);
                 self.send_block_entity(pos);
             }

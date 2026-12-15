@@ -43,7 +43,7 @@ impl Blocks<World> for World {
     }
 
     fn block_entity_data(&self, pos: BlockPos) -> Option<Box<Compound>> {
-        // A falling suspicious block shatters and carries no archaeology loot.
+        // Only start_fall reads this snapshot. A falling suspicious block shatters and carries no archaeology loot.
         self.block_entity(pos)
             .filter(|be| !matches!(be.data, BlockEntityData::Brush(_)))
             .map(|be| Box::new(be.data.save_nbt(pos, self.game_time())))

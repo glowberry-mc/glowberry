@@ -146,9 +146,29 @@ impl super::Game {
         point: [f64; 3],
         duration: u32,
         burning: bool,
+        projectile: (&str, u128),
     ) -> Option<u8> {
         let mut score = None;
         let state = self.world.block(pos);
+        if state.block() == glowberry_data::block::DECORATED_POT.block() {
+            let (kind, owner) = projectile;
+            let rules = self.world.game_rules();
+            if !rules.get_bool("minecraft:projectiles_can_break_blocks", true)
+                || !glowberry_data::tags::entity_type::IMPACT_PROJECTILES
+                    .contains(glowberry_data::EntityTypeId::from_name(kind)?.0)
+                || (!rules.get_bool("minecraft:mob_griefing", true)
+                    && self.entities.find_mob_by_uuid(owner).is_some())
+                || self
+                    .players
+                    .iter()
+                    .position(|p| p.uuid.as_u128() == owner)
+                    .is_some_and(|i| {
+                        !self.players[i].game_mode.may_build() || self.spawn_protects(i, pos)
+                    })
+            {
+                return None;
+            }
+        }
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
         if burning && crate::block::interactions::lightable(state) {
             let lit = state.with(glowberry_data::property::LIT, true).unwrap();

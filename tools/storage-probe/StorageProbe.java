@@ -55,6 +55,8 @@ public final class StorageProbe {
                 else if (args.length > 0 && args[0].equals("beacon")) probe.beacon();
                 else if (args.length > 0 && args[0].equals("jukebox")) probe.jukebox();
                 else if (args.length > 0 && args[0].equals("archaeology")) probe.archaeology(Path.of(args[1]));
+                else if (args.length > 0 && args[0].equals("archextra")) probe.archextra();
+                else if (args.length > 0 && args[0].equals("potproj")) probe.potproj();
                 else probe.run();
             }
             server.close();
@@ -93,6 +95,7 @@ public final class StorageProbe {
                         && (name.equals("listener") || name.equals("witness")))
                     out.println(name + " " + event.getType() + " " + event.getData());
                 if (recording && name.equals("witness")) {
+                    if (packet instanceof ClientboundBlockEntityDataPacket e && e.getPos().equals(pos)) out.println("preview " + e.getTag());
                     if (packet instanceof ClientboundBlockEventPacket e) out.println("wobble " + e.getB0() + " " + e.getB1());
                     if (packet instanceof ClientboundLevelParticlesPacket e) {
                         ClientboundLevelParticlesPacket.STREAM_CODEC.encode(buffer, e);
@@ -578,6 +581,7 @@ public final class StorageProbe {
         world.tick(() -> true);
         player.doTick();
         witness.setPos(3, 140, 3);
+        witness.connection.chunkSender.sendNextChunks(witness);
         recording = true;
         for (String plot : List.of("sand", "gravel", "turn", "switch", "reload", "ruin")) {
             world.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
@@ -649,6 +653,191 @@ public final class StorageProbe {
             out.println("after " + world.getBlockState(pos));
         }
         server.getPlayerList().remove(witness);
+        server.getPlayerList().remove(player);
+    }
+
+    private void brushTicks(ServerPlayer p, ServerPlayer q, int ticks, String label) {
+        for (int t = 1; t <= ticks; t++) {
+            world.tick(() -> true);
+            p.doTick();
+            if (q != null) q.doTick();
+            var e = world.getBlockEntity(pos);
+            int falling = world.getEntitiesOfClass(net.minecraft.world.entity.item.FallingBlockEntity.class, new net.minecraft.world.phys.AABB(-5, 100, -5, 5, 160, 5)).size();
+            out.println(label + " " + t + " " + p.isUsingItem() + " " + (q == null ? "-" : q.isUsingItem()) + " " + world.getBlockState(pos) + " " + world.getBlockState(pos.below()) + " falling=" + falling + " " + (e == null ? "-" : e.getUpdateTag(world.registryAccess())));
+            drops();
+        }
+    }
+
+    private void startBrush(ServerPlayer player, Direction face) {
+        var hit = new BlockHitResult(Vec3.atCenterOf(pos), face, pos, false);
+        var brush = new ItemStack(Items.BRUSH);
+        player.setItemInHand(InteractionHand.MAIN_HAND, brush);
+        for (int attempt = 0; attempt < 10; attempt++) {
+            player.gameMode.useItemOn(player, world, brush, InteractionHand.MAIN_HAND, hit);
+            if (player.isUsingItem()) return;
+            world.tick(() -> true);
+            player.doTick();
+        }
+        throw new IllegalStateException("Could not start brushing " + face);
+    }
+
+    private void brushPlot(ServerPlayer player, String material, String table, long seed) {
+        var server = world.getServer();
+        world.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(),
+            "setblock 0 140 0 suspicious_" + material + "{LootTable:'minecraft:archaeology/" + table + "',LootTableSeed:" + seed + "L}");
+        player.snapTo(0.5, 140, 3.5, 180, 20);
+        player.setOldPosAndRot();
+        startBrush(player, Direction.SOUTH);
+    }
+
+    private void archextra() throws Exception {
+        awaitTickingChunk();
+        var player = reader("listener");
+        var witness = reader("witness");
+        var server = world.getServer();
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        world.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+        world.setBlockAndUpdate(pos.south(3).below(), Blocks.STONE.defaultBlockState());
+        world.setBlockAndUpdate(pos.east(3).below(), Blocks.STONE.defaultBlockState());
+        player.snapTo(0.5, 140, 3.5, 180, 20);
+        witness.snapTo(3.5, 140, 3.5, 0, 0);
+        world.tick(() -> true);
+        player.doTick();
+        witness.doTick();
+        recording = true;
+        // Seeds across the six tables.
+        String[] tables = {"desert_pyramid", "desert_well", "ocean_ruin_cold", "ocean_ruin_warm", "trail_ruins_common", "trail_ruins_rare"};
+        long[] seeds = {1L, 2L, 3L, 7L, 42L, -1L, 123456789L, -987654321012345L};
+        for (String table : tables) for (long seed : seeds) {
+            brushPlot(player, "sand", table, seed);
+            out.println("seed " + table + " " + seed);
+            for (int t = 0; t < 120 && !world.getBlockState(pos).is(Blocks.SAND); t++) { world.tick(() -> true); player.doTick(); }
+            drops();
+            player.stopUsingItem();
+        }
+        // An entity steps into the line of sight.
+        brushPlot(player, "sand", "ocean_ruin_warm", 42L);
+        brushTicks(player, null, 20, "blockpre");
+        server.getCommands().performPrefixedCommand(source, "summon cow 0.5 140 2 {NoAI:1b,NoGravity:1b}");
+        brushTicks(player, null, 5, "blocked");
+        for (var e : world.getEntitiesOfClass(net.minecraft.world.entity.Mob.class, new net.minecraft.world.phys.AABB(0, 140, 1, 1, 142, 3))) e.discard();
+        player.stopUsingItem();
+        // Sample both sides of a scheduled tick.
+        for (int duration : List.of(29, 30)) {
+            brushPlot(player, "sand", "ocean_ruin_warm", 42L);
+            brushTicks(player, null, duration, "fallpre");
+            world.setBlockAndUpdate(pos.below(), Blocks.AIR.defaultBlockState());
+            brushTicks(player, null, 4, "fall");
+            player.stopUsingItem();
+            for (var e : world.getEntitiesOfClass(net.minecraft.world.entity.item.FallingBlockEntity.class, new net.minecraft.world.phys.AABB(-50, -70, -50, 50, 320, 50))) e.discard();
+            for (int y = 100; y <= 141; y++) world.setBlockAndUpdate(new BlockPos(0, y, 0), Blocks.AIR.defaultBlockState());
+            world.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+        }
+        // Two players on different faces.
+        witness.snapTo(3.5, 140, 0.5, 90, 20);
+        witness.setOldPosAndRot();
+        brushPlot(player, "sand", "ocean_ruin_warm", 42L);
+        brushTicks(player, witness, 3, "two");
+        startBrush(witness, Direction.EAST);
+        brushTicks(player, witness, 80, "two");
+        player.stopUsingItem(); witness.stopUsingItem();
+        // Keep the player on solid ground while backing out of reach.
+        for (int z = 4; z <= 7; z++) world.setBlockAndUpdate(pos.south(z).below(), Blocks.STONE.defaultBlockState());
+        brushPlot(player, "gravel", "trail_ruins_common", 5L);
+        for (int step = 0; step < 12 && player.isUsingItem(); step++) {
+            double z = 3.5 + step * 0.25;
+            double pitch = Math.toDegrees(Math.atan2(1.62 - 0.5, z - 0.5 - 0.5));
+            player.snapTo(0.5, 140, z, 180, (float) pitch); player.setOldPosAndRot();
+            out.println("distance z=" + z + " pitch=" + (float) pitch);
+            brushTicks(player, null, 10, "dist");
+        }
+        player.stopUsingItem();
+        recording = false;
+        server.getPlayerList().remove(witness);
+        server.getPlayerList().remove(player);
+    }
+
+    private void potproj() throws Exception {
+        awaitTickingChunk();
+        var server = world.getServer();
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        world.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+        for (String rule : List.of("true", "false")) {
+            server.getCommands().performPrefixedCommand(source, "gamerule projectiles_can_break_blocks " + rule);
+            for (String kind : List.of("fireball", "spectral_arrow", "ice_ball", "lingering_potion", "arrow", "snowball", "ender_pearl", "egg", "splash_potion", "experience_bottle", "llama_spit", "small_fireball", "wind_charge", "trident", "firework_rocket")) {
+                world.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+                server.getCommands().performPrefixedCommand(source, "setblock 0 140 0 decorated_pot");
+                String extra = kind.equals("splash_potion") ? ",Item:{id:'minecraft:splash_potion',count:1}" : "";
+                if (kind.equals("fireball")) extra = ",ExplosionPower:0b";
+                String motion = kind.equals("small_fireball") || kind.equals("wind_charge") ? "acceleration_power:0.1d,Motion:[0d,0d,-1.5d]" : "Motion:[0d,0d,-1.5d]";
+                server.getCommands().performPrefixedCommand(source, "summon " + kind + " 0.5 140.5 2.5 {" + motion + extra + "}");
+                for (int t = 0; t < 6; t++) world.tick(() -> true);
+                out.println("proj rule=" + rule + " " + kind + " " + world.getBlockState(pos));
+                for (var e : world.getEntitiesOfClass(net.minecraft.world.entity.Entity.class, new net.minecraft.world.phys.AABB(-10, 130, -10, 10, 150, 10))) if (!(e instanceof ServerPlayer)) e.discard();
+            }
+        }
+        server.getCommands().performPrefixedCommand(source, "gamerule projectiles_can_break_blocks true");
+        for (String rule : List.of("true", "false")) {
+            server.getCommands().performPrefixedCommand(source, "gamerule mob_griefing " + rule);
+            world.setBlockAndUpdate(pos, Blocks.DECORATED_POT.defaultBlockState());
+            var owner = EntityTypes.BLAZE.create(world, EntitySpawnReason.COMMAND);
+            owner.setNoAi(true);
+            owner.setPos(0.5, 140, 5);
+            world.addFreshEntity(owner);
+            var ball = EntityTypes.SMALL_FIREBALL.create(world, EntitySpawnReason.COMMAND);
+            ball.setOwner(owner);
+            ball.setPos(0.5, 140.5, 2.5);
+            ball.setDeltaMovement(0, 0, -1.5);
+            world.addFreshEntity(ball);
+            for (int t = 0; t < 6; t++) world.tick(() -> true);
+            out.println("mob " + rule + " " + world.getBlockState(pos));
+            owner.discard();
+            for (var e : world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, new net.minecraft.world.phys.AABB(-10, 130, -10, 10, 150, 10))) e.discard();
+        }
+        var player = reader("listener");
+        player.snapTo(0.5, 140, 5, 180, 20);
+        for (var mode : List.of(GameType.SURVIVAL, GameType.ADVENTURE)) {
+            player.setGameMode(mode);
+            world.setBlockAndUpdate(pos, Blocks.DECORATED_POT.defaultBlockState());
+            var snowball = EntityTypes.SNOWBALL.create(world, EntitySpawnReason.COMMAND);
+            snowball.setOwner(player);
+            snowball.setPos(0.5, 140.5, 2.5);
+            snowball.setDeltaMovement(0, 0, -1.5);
+            world.addFreshEntity(snowball);
+            for (int t = 0; t < 6; t++) world.tick(() -> true);
+            out.println("owner " + mode.getName() + " " + world.getBlockState(pos));
+            for (var e : world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, new net.minecraft.world.phys.AABB(-10, 130, -10, 10, 150, 10))) e.discard();
+        }
+        player.setGameMode(GameType.SURVIVAL);
+        server.getCommands().performPrefixedCommand(source, "gamerule mob_griefing true");
+        recording = true;
+        world.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+        player.snapTo(0.5, 140, 3.5, 180, 20); player.setOldPosAndRot();
+        world.tick(() -> true); player.doTick();
+        var ops = world.registryAccess().createSerializationContext(NbtOps.INSTANCE);
+        var potItem = ItemStack.CODEC.parse(ops, net.minecraft.nbt.TagParser.parseCompoundFully("{id:'minecraft:decorated_pot',count:1,components:{'minecraft:pot_decorations':{front:{id:'minecraft:archer_pottery_sherd'}},'minecraft:container':[{slot:0,item:{id:'minecraft:diamond',count:5}}]}}")).getOrThrow();
+        item("placeitem", potItem);
+        player.setItemInHand(InteractionHand.MAIN_HAND, potItem);
+        var r = player.gameMode.useItemOn(player, world, potItem, InteractionHand.MAIN_HAND, new BlockHitResult(new Vec3(0.5, 140, 0.5), Direction.UP, pos.below(), false));
+        world.tick(() -> true);
+        var be = world.getBlockEntity(pos);
+        out.println("placed " + r + " " + world.getBlockState(pos) + " " + (be == null ? "-" : be.saveWithoutMetadata(world.registryAccess())));
+        player.snapTo(0.5, 140, 15, 180, 20);
+        // Explosion beside a full pot.
+        server.getCommands().performPrefixedCommand(source, "summon tnt 0.5 140 1.5 {fuse:0}");
+        for (int t = 0; t < 3; t++) world.tick(() -> true);
+        out.println("exploded " + world.getBlockState(pos));
+        for (var e : world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, new net.minecraft.world.phys.AABB(-10, 130, -10, 10, 150, 10))) { item("blastdrop", e.getItem()); e.discard(); }
+        // Comparator beside an unopened loot pot.
+        world.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+        world.setBlockAndUpdate(pos.east().below(), Blocks.STONE.defaultBlockState());
+        world.setBlockAndUpdate(pos.east(2).below(), Blocks.STONE.defaultBlockState());
+        server.getCommands().performPrefixedCommand(source, "setblock 0 140 0 decorated_pot{LootTable:'minecraft:pots/trial_chambers/corridor',LootTableSeed:42L}");
+        server.getCommands().performPrefixedCommand(source, "setblock 1 140 0 comparator[facing=west]");
+        for (int t = 0; t < 4; t++) world.tick(() -> true);
+        out.println("lootpot comparator " + world.getBlockState(pos.east()) + " " + world.getBlockEntity(pos).saveWithoutMetadata(world.registryAccess()));
+        recording = false;
         server.getPlayerList().remove(player);
     }
 

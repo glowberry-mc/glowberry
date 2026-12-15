@@ -1,5 +1,3 @@
-pub use glowberry_block_updates::block::vanilla::gravity::{falls_through, hardened};
-
 use super::Behaviour;
 use crate::{
     block::{BlockWorld, flags},
@@ -57,13 +55,11 @@ fn decay(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
     };
     let now = world.game_time();
     if brush.strokes == 0 {
-        if state.get(DUSTED) != Some(0) {
-            level.set_block(pos, state.with(DUSTED, 0).unwrap(), flags::DEFAULT);
-        }
         return;
     }
     if now < brush.decay {
-        level.schedule_tick(pos, (brush.decay - now) as u32);
+        // Keep the two-tick gravity cadence while a stroke is decaying.
+        level.schedule_tick(pos, 2);
         return;
     }
     let Some(BlockEntityData::Brush(brush)) = level
@@ -87,7 +83,7 @@ fn decay(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
         level.sync_block_entity(pos);
     }
     if active {
-        level.schedule_tick(pos, 4);
+        level.schedule_tick(pos, 2);
     }
 }
 

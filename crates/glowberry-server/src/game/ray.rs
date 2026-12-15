@@ -100,6 +100,27 @@ impl Ray {
         .map(|(pos, face, _)| (pos, face))
     }
 
+    /// Clip the selection ray at the first block before testing entities.
+    pub(super) fn aimed_block(
+        mut self,
+        game: &super::Game,
+        index: usize,
+    ) -> Option<(BlockPos, Direction)> {
+        let (pos, face, distance) = self.trace(&game.world, Fluids::Ignore, Shape::Selection)?;
+        self.reach = distance;
+        let end = self.point(distance);
+        let area = Aabb {
+            min: std::array::from_fn(|i| self.origin[i].min(end[i]) - 0.1),
+            max: std::array::from_fn(|i| self.origin[i].max(end[i]) + 0.1),
+        };
+        let vehicle = game.players[index].controls.vehicle;
+        let blocked = game
+            .nearby(index, area)
+            .into_iter()
+            .any(|target| target.id(game) != vehicle && self.intersects(&target.bounds(game)));
+        (!blocked).then_some((pos, face))
+    }
+
     pub(super) fn boat_target(&self, world: &block::BlockView<'_>) -> Option<(BlockPos, [f64; 3])> {
         let (pos, _, distance) = self.trace(world, Fluids::All, Shape::Selection)?;
         Some((pos, self.point(distance)))
