@@ -237,9 +237,15 @@ GLOWBERRY_FARM_SPAWNS="$ref/farm-spawns.txt" cargo test -p glowberry-server --li
 ```
 
 The probe finds mooshrooms in the biome creature lists and records their pack
-weight, group sizes and initial colour after natural spawning. It checks grass
-blocks, mycelium and stone at raw light levels 0, 8, 9 and 15. Mooshrooms
-require mycelium. Cows, sheep, pigs and chickens require grass blocks on
-this plot. All five pass only at 9 and 15 on their preferred ground. The
-probe checks that the light query applies no sky darkening at midnight.
+weight, group sizes and initial colour after natural spawning. At midnight it
+checks nine species on grass blocks, mycelium, stone and oak leaves at raw
+light levels 0, 8, 9 and 15. The light query must apply no sky darkening.
+
+Mooshrooms need mycelium. Cows, sheep, pigs, chickens, cats and wolves pass
+only on grass blocks in this plot. Parrots also pass on oak leaves. All eight
+need light 9 or above. Ocelots pass on grass blocks and oak leaves at every
+light level with seed 42. The probe checks both placement and obstruction,
+then repeats the ocelot check on grass with 32 seeds. At sea level 21 pass.
+One block below sea level none pass.
+
 See the [mob probe](../mob-probe/README.md#farm-animals) for lightning and breeding.

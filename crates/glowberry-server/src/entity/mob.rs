@@ -193,6 +193,7 @@ pub struct MobType {
 
 #[derive(Clone, Copy)]
 pub enum NaturalSpawn {
+    Ocelot,
     Animal {
         ground_tag: TagKey,
     },
@@ -288,8 +289,14 @@ type HitEffect = fn(&Mob, glowberry_anvil::Difficulty, f32) -> Option<(&'static 
 
 type ScaledAttribute = (&'static str, fn(&Mob) -> f64);
 
+#[derive(Clone, Copy)]
+pub enum ItemUse {
+    Companion(vanilla::companions::Companion),
+    Farm(fn(&mut Mob, &ItemStack) -> Option<vanilla::farm::Action>),
+}
+
 pub struct MobHooks {
-    pub companion: Option<vanilla::companions::Companion>,
+    pub item_use: Option<ItemUse>,
     pub avoids: Option<(f64, &'static [vanilla::companions::Companion])>,
     pub prey: &'static [&'static str],
     /// Attribute bases derived from inline state unless explicitly overridden.
@@ -318,7 +325,6 @@ pub struct MobHooks {
     pub hostile_pursuit: Option<HostilePursuitHook>,
     pub landed: Option<fn(&mut Mob, f64)>,
     pub interact: Option<InteractHook>,
-    pub farm_item: Option<fn(&mut Mob, &ItemStack) -> Option<vanilla::farm::Action>>,
     pub grazes: bool,
     pub voice_volume: f32,
     pub sound: Option<fn(&Mob, MobSound) -> &'static str>,
@@ -413,9 +419,16 @@ pub struct Hop {
 }
 
 impl MobHooks {
+    pub fn companion(&self) -> Option<vanilla::companions::Companion> {
+        match self.item_use {
+            Some(ItemUse::Companion(kind)) => Some(kind),
+            _ => None,
+        }
+    }
+
     pub const DEFAULT: Self = Self {
         scaled_attributes: &[],
-        companion: None,
+        item_use: None,
         avoids: None,
         prey: &[],
 
@@ -434,7 +447,6 @@ impl MobHooks {
         hostile_pursuit: None,
         landed: None,
         interact: None,
-        farm_item: None,
         grazes: false,
         voice_volume: 1.0,
         sound: None,

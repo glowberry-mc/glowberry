@@ -11,7 +11,7 @@ pub enum Companion {
 }
 
 pub fn sitting(mob: &Mob) -> bool {
-    mob.ty.hooks.companion.is_some() && mob.state[0] & SIT != 0
+    mob.ty.hooks.companion().is_some() && mob.state[0] & SIT != 0
 }
 
 pub const CAT: &str = "minecraft:cat";
@@ -35,7 +35,7 @@ pub fn owner(mob: &Mob) -> Option<Uuid> {
 pub fn tame(mob: &mut Mob, uuid: Uuid) {
     let extra = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
     extra.insert("Owner", saved::uuid_words(uuid.as_u128()));
-    match mob.ty.hooks.companion {
+    match mob.ty.hooks.companion() {
         Some(Companion::Cat) => {
             extra.insert("PersistenceRequired", true);
         }
@@ -52,7 +52,7 @@ fn offspring(child: &mut Mob, first: &Mob, second: &Mob, rng: &mut Rng) {
     let parent = if rng.below(2) == 0 { first } else { second };
     child.variant = parent.variant;
     child.state[1] = if rng.below(2) == 0 { first } else { second }.state[1];
-    if child.ty.hooks.companion == Some(Companion::Wolf)
+    if child.ty.hooks.companion() == Some(Companion::Wolf)
         && let Some(voice) = &child.ty.voice
         && let Some(registry) = SyncedRegistry::get(voice.registry)
     {
@@ -64,7 +64,7 @@ fn offspring(child: &mut Mob, first: &Mob, second: &Mob, rng: &mut Rng) {
 }
 
 fn read(mob: &mut Mob, key: &str, value: &Tag) -> bool {
-    match (mob.ty.hooks.companion.expect("companion hooks"), key) {
+    match (mob.ty.hooks.companion().expect("companion hooks"), key) {
         (Companion::Cat | Companion::Wolf, "CollarColor") => {
             mob.state[1] = value.as_byte().unwrap_or(14) as u8 & 15
         }
@@ -91,7 +91,7 @@ pub fn anger_end(mob: &Mob) -> i64 {
 }
 
 fn write(mob: &Mob, nbt: &mut Compound) {
-    let kind = mob.ty.hooks.companion.expect("companion hooks");
+    let kind = mob.ty.hooks.companion().expect("companion hooks");
     if kind == Companion::Ocelot {
         nbt.insert("Trusting", mob.state[0] & TRUST != 0);
         return;
@@ -108,7 +108,7 @@ fn write(mob: &Mob, nbt: &mut Compound) {
 }
 
 fn metadata(mob: &Mob, values: &mut Metadata<'_>) {
-    let kind = mob.ty.hooks.companion.expect("companion hooks");
+    let kind = mob.ty.hooks.companion().expect("companion hooks");
     if kind == Companion::Ocelot {
         values.push((18, EntityData::Bool(mob.state[0] & TRUST != 0)));
         return;
@@ -149,9 +149,7 @@ const BASE: MobType = MobType {
     tempt_speed: 0.6,
     breeding: Some(breed(0.3, 0.35, 0.2975)),
     hostile: None,
-    natural_spawn: Some(NaturalSpawn::Animal {
-        ground_tag: tags::block::ANIMALS_SPAWNABLE_ON,
-    }),
+    natural_spawn: Some(NaturalSpawn::Ocelot),
     food: Some(tags::item::OCELOT_FOOD),
     tempt_item: None,
     tracking_range: 160.,
@@ -188,7 +186,7 @@ static OCELOT_TYPE: MobType = MobType {
         ..Riding::ANIMAL
     },
     hooks: MobHooks {
-        companion: Some(Companion::Ocelot),
+        item_use: Some(ItemUse::Companion(Companion::Ocelot)),
         prey: &["minecraft:chicken"],
         ..BASE.hooks
     },
@@ -212,7 +210,7 @@ static CAT_TYPE: MobType = MobType {
     }),
     sounds: &sounds!("cat"),
     hooks: MobHooks {
-        companion: Some(Companion::Cat),
+        item_use: Some(ItemUse::Companion(Companion::Cat)),
         loot_table: Some("minecraft:entities/cat"),
         // The only biome-independent natural cat entry is the hut override.
         generated: Some(|mob, _, _, _| {
@@ -246,7 +244,7 @@ static WOLF_TYPE: MobType = MobType {
     fall_damage: true,
     panic_speed: 0.,
     hooks: MobHooks {
-        companion: Some(Companion::Wolf),
+        item_use: Some(ItemUse::Companion(Companion::Wolf)),
         prey: &[
             "minecraft:sheep",
             "minecraft:skeleton",
@@ -275,7 +273,7 @@ static PARROT_TYPE: MobType = MobType {
     descent_scale: Some(0.6),
     navigation: &bee::flight::Air,
     hooks: MobHooks {
-        companion: Some(Companion::Parrot),
+        item_use: Some(ItemUse::Companion(Companion::Parrot)),
         loot_table: Some("minecraft:entities/parrot"),
         flight: Some(FlightGoal::Perch),
         generated: Some(|mob, _, _, random| {

@@ -4875,7 +4875,10 @@ public final class MobProbe {
         placements(new String[]{"placements", "mooshroom"});
         world.getServer().getCommands().performPrefixedCommand(world.getServer().createCommandSourceStack(), "time set midnight");
         var point = new BlockPos(8, 80, 8);
-        for (var ground : List.of(Blocks.GRASS_BLOCK, Blocks.MYCELIUM, Blocks.STONE)) {
+        var cat = EntityTypes.OCELOT.create(world, EntitySpawnReason.NATURAL);
+        for (var ground : List.of(Blocks.GRASS_BLOCK, Blocks.MYCELIUM, Blocks.STONE, Blocks.OAK_LEAVES)) {
+            world.setBlockAndUpdate(point.below(), ground.defaultBlockState());
+            cat.setPos(8.5, 80, 8.5);
             for (int light : new int[]{0, 8, 9, 15}) {
                 var level = (ServerLevelAccessor) Proxy.newProxyInstance(ServerLevelAccessor.class.getClassLoader(),
                     new Class<?>[]{ServerLevelAccessor.class}, (self, method, args) -> switch (method.getName()) {
@@ -4888,10 +4891,25 @@ public final class MobProbe {
                         case "getMaxLocalRawBrightness", "getEffectiveSkyBrightness", "getBrightness" -> light;
                         default -> method.invoke(world, args);
                     });
-                for (var animal : List.of(EntityTypes.MOOSHROOM, EntityTypes.COW, EntityTypes.SHEEP, EntityTypes.PIG, EntityTypes.CHICKEN)) {
+                for (var animal : List.of(EntityTypes.MOOSHROOM, EntityTypes.COW, EntityTypes.SHEEP, EntityTypes.PIG, EntityTypes.CHICKEN,
+                        EntityTypes.OCELOT, EntityTypes.CAT, EntityTypes.WOLF, EntityTypes.PARROT)) {
                     dump.printf("floor %s %s %d %b%n", BuiltInRegistries.ENTITY_TYPE.getKey(animal), BuiltInRegistries.BLOCK.getKey(ground), light,
-                        SpawnPlacements.checkSpawnRules(animal, level, EntitySpawnReason.NATURAL, point, world.getRandom()));
+                        SpawnPlacements.isSpawnPositionOk(animal, level, point)
+                        && SpawnPlacements.checkSpawnRules(animal, level, EntitySpawnReason.NATURAL, point, RandomSource.create(42))
+                        && (animal != EntityTypes.OCELOT || cat.checkSpawnObstruction(world)));
                 }
+            }
+        }
+        for (int y : new int[]{world.getSeaLevel() - 1, world.getSeaLevel()}) {
+            var pos = new BlockPos(8, y, 8);
+            world.setBlockAndUpdate(pos.below(), Blocks.GRASS_BLOCK.defaultBlockState());
+            world.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+            world.setBlockAndUpdate(pos.above(), Blocks.AIR.defaultBlockState());
+            cat.setPos(8.5, y, 8.5);
+            for (int seed = 0; seed < 32; seed++) {
+                dump.printf("ocelot %d %d %b%n", y - world.getSeaLevel(), seed,
+                    SpawnPlacements.checkSpawnRules(EntityTypes.OCELOT, world, EntitySpawnReason.NATURAL, pos, RandomSource.create(seed))
+                    && cat.checkSpawnObstruction(world));
             }
         }
         var biomes = world.registryAccess().lookupOrThrow(Registries.BIOME);

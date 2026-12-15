@@ -468,7 +468,9 @@ impl Cycle {
                     .any(|other| other.entity == entry.entity)
                     || (!matches!(
                         kind,
-                        NaturalSpawn::Animal { .. } | NaturalSpawn::LavaCreature
+                        NaturalSpawn::Animal { .. }
+                            | NaturalSpawn::Ocelot
+                            | NaturalSpawn::LavaCreature
                     ) && distance
                         > match kind {
                             NaturalSpawn::Water(species) => species.range.powi(2),
@@ -505,7 +507,7 @@ impl Cycle {
                         );
                         school.join(&mut mob, placed, &mut individual);
                     }
-                    NaturalSpawn::Animal { .. } => mob.set_generated(
+                    NaturalSpawn::Animal { .. } | NaturalSpawn::Ocelot => mob.set_generated(
                         biome,
                         placed,
                         world.terrain.difficulty(),
@@ -651,10 +653,25 @@ impl SpawnWorld<'_> {
             {
                 return false;
             }
-        } else if !ty.has_spawn_ground(below) || !allows_spawn(pos) || !allows_spawn(above) {
-            return false;
+        } else {
+            // The baked ground check uses zombies. Ocelots and parrots can
+            // also stand on leaves if the species' floor rule below allows it.
+            let leaf_ground = matches!(kind, NaturalSpawn::Ocelot | NaturalSpawn::Animal { .. })
+                && tags::block::LEAVES.contains(below.block().0);
+            if !(ty.has_spawn_ground(below) || leaf_ground)
+                || !allows_spawn(pos)
+                || !allows_spawn(above)
+            {
+                return false;
+            }
         }
         match kind {
+            NaturalSpawn::Ocelot => {
+                random.below(3) != 0
+                    && pos.y >= environment().3
+                    && (below.block() == block::GRASS_BLOCK.block()
+                        || tags::block::LEAVES.contains(below.block().0))
+            }
             NaturalSpawn::Animal { ground_tag } => {
                 if !ground_tag.contains(below.block().0) {
                     return false;

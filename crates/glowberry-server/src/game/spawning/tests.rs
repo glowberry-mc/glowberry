@@ -1186,6 +1186,7 @@ fn farm_animals_spawn_like_vanilla() {
     let ty = crate::entity::mob::test_type("minecraft:mooshroom");
     let kind = ty.natural_spawn().unwrap();
     let mut floors = 0;
+    let mut rolls = 0;
     let mut herds = 0;
     for line in std::fs::read_to_string(path).unwrap().lines() {
         let fields: Vec<_> = line.split_whitespace().collect();
@@ -1203,7 +1204,25 @@ fn farm_animals_spawn_like_vanilla() {
                 );
                 assert!(matches!(kind, NaturalSpawn::Animal { .. }));
             }
-            ["floor", animal, name, light, expected] => {
+            ["floor", ..] | ["ocelot", ..] => {
+                let (animal, name, light, seed, sea, expected) = match fields[..] {
+                    ["floor", animal, name, light, expected] => {
+                        floors += 1;
+                        (animal, name, light.parse::<u8>().unwrap(), 42, 63, expected)
+                    }
+                    ["ocelot", offset, seed, expected] => {
+                        rolls += 1;
+                        (
+                            "minecraft:ocelot",
+                            "minecraft:grass_block",
+                            0,
+                            seed.parse().unwrap(),
+                            pos.y - offset.parse::<i32>().unwrap(),
+                            expected,
+                        )
+                    }
+                    _ => panic!("{line}"),
+                };
                 let ty = crate::entity::mob::test_type(animal);
                 let kind = ty.natural_spawn().unwrap();
                 let state = BlockId::from_name(name).unwrap().default_state();
@@ -1214,19 +1233,17 @@ fn farm_animals_spawn_like_vanilla() {
                     next_id: &mut game.next_entity_id,
                     entity_chunks: &game.entity_chunks,
                 };
-                let light = light.parse::<u8>().unwrap();
                 for (sky, block) in [(light, 0), (0, light)] {
                     let allowed = world.placement_allows(
                         pos,
                         ty,
                         kind,
                         11,
-                        &mut CarverRandom::new(42),
-                        || (sky, block, true, 63),
+                        &mut CarverRandom::new(seed),
+                        || (sky, block, true, sea),
                     );
                     assert_eq!(allowed, expected == "true", "{line}");
                 }
-                floors += 1;
             }
             ["herd", name, weight, min, max, variant] => {
                 let biome = SyncedRegistry::get("minecraft:worldgen/biome")
@@ -1253,6 +1270,6 @@ fn farm_animals_spawn_like_vanilla() {
             _ => panic!("{line}"),
         }
     }
-    assert_eq!((floors, herds), (60, 1));
+    assert_eq!((floors, rolls, herds), (144, 64, 1));
     game.world.shutdown();
 }

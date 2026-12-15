@@ -43,8 +43,8 @@ use crate::{
         LARGE_FIREBALLS, ORBS, Slot, TNT, WIND_CHARGES, falling_block,
         item::BLOCK_DROP_DELAY,
         mob::{
-            AttackGoal, FlightGoal, Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Swimmer,
-            Target,
+            AttackGoal, FlightGoal, Hazard, ItemUse, Metadata, Mob, MobAction, MobSound, Pursuit,
+            Swimmer, Target,
             vanilla::{self, copper::Golem, cube as cubes, storm, strider},
         },
         physics, projectile,
@@ -700,7 +700,7 @@ impl Game {
             }
         }
         let previous_absorption = mob.effects.absorption();
-        let protected = mob.ty.hooks.companion == Some(vanilla::companions::Companion::Wolf)
+        let protected = mob.ty.hooks.companion() == Some(vanilla::companions::Companion::Wolf)
             && !kind.has(tags::damage_type::BYPASSES_WOLF_ARMOR)
             && mob.equipment("body").item().name() == "minecraft:wolf_armor";
         let mut absorbed = 0_f32;
@@ -927,6 +927,23 @@ impl Game {
         true
     }
 
+    fn use_mob_item(&mut self, index: usize, slot: Slot, hand: Hand) -> bool {
+        let mob = self.entities.mob_mut(slot);
+        match mob.ty.hooks.item_use {
+            Some(ItemUse::Companion(kind)) => self.use_companion(index, slot, hand, kind),
+            Some(ItemUse::Farm(apply)) => {
+                let player = &self.players[index];
+                let held = player.inventory.slot(super::bows::hand_slot(player, hand));
+                let Some(action) = apply(mob, held) else {
+                    return false;
+                };
+                self.farm_action(index, slot, hand, action);
+                true
+            }
+            None => false,
+        }
+    }
+
     pub(super) fn interact_mob(&mut self, index: usize, id: i32, hand: Hand) {
         if let Some(slot) = self.reachable_vehicle(index, id) {
             if slot.pool() == crate::entity::BOATS {
@@ -962,11 +979,10 @@ impl Game {
         };
         if self.lead_interaction(index, slot, hand)
             || self.riding_interaction(index, slot, hand)
-            || self.use_companion(index, slot, hand)
+            || self.use_mob_item(index, slot, hand)
             || self.take_from_golem(index, slot, hand)
             || self.offer_piglin_ingot(slot, index, hand)
             || self.use_villager(index, slot, hand == Hand::Main)
-            || self.farm_item(index, slot, hand, &held)
         {
             interacted(self);
             return;

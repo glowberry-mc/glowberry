@@ -208,7 +208,7 @@ pub(crate) const COW: MobType = MobType {
                 (19, EntityData::CowSound(mob.voice)),
             ]);
         }),
-        farm_item: Some(farm::milk),
+        item_use: Some(ItemUse::Farm(farm::milk)),
         sound: Some(cow_sound),
         voice_volume: 0.4,
         ..MobHooks::DEFAULT
@@ -259,7 +259,7 @@ static SHEEP: MobType = MobType {
         read_field: Some(read_sheep),
         write_fields: Some(write_sheep),
         interact: Some(shear),
-        farm_item: Some(farm::dye),
+        item_use: Some(ItemUse::Farm(farm::dye)),
         grazes: true,
         generated: Some(generated_sheep),
         ..MobHooks::DEFAULT

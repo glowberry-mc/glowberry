@@ -8,17 +8,8 @@ use glowberry_data::block;
 use glowberry_protocol::packets::block::{EntitySound, LevelEvent};
 
 impl Game {
-    pub(super) fn farm_item(
-        &mut self,
-        index: usize,
-        slot: Slot,
-        hand: Hand,
-        held: &ItemStack,
-    ) -> bool {
-        let mob = self.entities.mob_mut(slot);
-        let Some(action) = mob.ty.hooks.farm_item.and_then(|apply| apply(mob, held)) else {
-            return false;
-        };
+    pub(super) fn farm_action(&mut self, index: usize, slot: Slot, hand: Hand, action: Action) {
+        let mob = self.entities.mob(slot);
         let (pos, silent) = (mob.pos, mob.flags.silent());
         let player = &mut self.players[index];
         if matches!(action, Action::Feed | Action::Dye) && player.game_mode != GameMode::Creative {
@@ -74,7 +65,6 @@ impl Game {
             }
             Action::Full => self.farm_particles(slot, "minecraft:smoke", 2),
         }
-        true
     }
 
     pub(super) fn attached_sound(

@@ -109,7 +109,7 @@ fn companion_encounters_match_vanilla() {
                     game.companion_goal(s, target);
                 }
                 for _ in 0..128 {
-                    game.use_companion(0, s, Hand::Main);
+                    game.use_mob_item(0, s, Hand::Main);
                     let m = game.entities.mob(s);
                     if owner(m).is_some()
                         || m.state[0] & TRUST != 0
@@ -391,7 +391,7 @@ fn companion_behaviour_matches_vanilla() {
                     HOTBAR.start,
                     loot::farm_stack(food.trim_start_matches("minecraft:"), 4),
                 );
-                assert!(game.use_companion(0, s, Hand::Main));
+                assert!(game.use_mob_item(0, s, Hand::Main));
                 assert_eq!(
                     game.entities.mob(s).max_health(),
                     max.parse::<f32>().unwrap()
@@ -405,7 +405,7 @@ fn companion_behaviour_matches_vanilla() {
                     .inventory
                     .set_slot(HOTBAR.start, loot::farm_stack("cod", 64));
                 for _ in 0..64 {
-                    game.use_companion(0, s, Hand::Main);
+                    game.use_mob_item(0, s, Hand::Main);
                     if owner(game.entities.mob(s)).is_some() {
                         break;
                     }
@@ -431,7 +431,7 @@ fn companion_behaviour_matches_vanilla() {
                 game.players[0]
                     .inventory
                     .set_slot(HOTBAR.start, loot::farm_stack("cookie", 4));
-                assert!(game.use_companion(0, s, Hand::Main));
+                assert!(game.use_mob_item(0, s, Hand::Main));
                 let bird = game.entities.mob(s);
                 assert_eq!(bird.health <= 0., dead == "true");
                 assert_eq!(

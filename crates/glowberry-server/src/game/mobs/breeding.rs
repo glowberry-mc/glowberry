@@ -17,7 +17,7 @@ impl Game {
     pub(super) fn feed_mob(&mut self, player: usize, slot: Slot, off_hand: bool, item: ItemId) {
         let mob = self.entities.mob_mut(slot);
         if matches!(
-            mob.ty.hooks.companion,
+            mob.ty.hooks.companion(),
             Some(Companion::Cat | Companion::Wolf)
         ) && vanilla::companions::owner(mob).is_none()
         {
