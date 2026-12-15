@@ -209,6 +209,7 @@ pub enum NaturalSpawn {
     },
     /// A monster that spawns in any light, such as a blaze.
     AnyLightMonster,
+    Outpost,
     /// Slime chunks underground or moonlit swamps.
     Slime,
     /// Ghasts attempt one ground spawn per cluster and ignore light.
@@ -386,6 +387,7 @@ pub struct Split {
 /// Flight goals supply their own steering before the shared movement tick.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum FlightGoal {
+    Charge,
     Drift,
     Pollinate,
     Perch,
@@ -394,6 +396,9 @@ pub enum FlightGoal {
 /// Attack goals that need the game thread: they fire projectiles or jump.
 #[derive(Clone, Copy, PartialEq)]
 pub enum AttackGoal {
+    Raider(vanilla::illager::Role),
+    Witch,
+    Vex,
     /// Throws a held ice ball at range and strikes in reach.
     IceBalls,
     /// Charge up, then three small fireballs, as a blaze does.
@@ -1456,7 +1461,14 @@ impl Mob {
             self.vel = self.effects.web_motion(self.vel);
             self.fall = 0.;
         }
-        let mut moved = collide(terrain, &b, self.vel);
+        let mut moved = if self.ty.hooks.flight == Some(FlightGoal::Charge) {
+            physics::Moved {
+                delta: self.vel,
+                collided: [false; 3],
+            }
+        } else {
+            collide(terrain, &b, self.vel)
+        };
         let blocked = moved.collided[0] || moved.collided[2];
         let leaving_water = wet
             && self.ty.hooks.seeks_shore

@@ -347,7 +347,7 @@ pub const ADMIRES: &str = "minecraft:admiring_item";
 pub const ADMIRE_DISABLED: &str = "minecraft:admiring_disabled";
 pub const ANGRY_AT: &str = "minecraft:angry_at";
 
-const PIGLIN_HOSTILE: Hostile = Hostile {
+pub(super) const PIGLIN_HOSTILE: Hostile = Hostile {
     targeting: PlayerTargeting {
         search_interval: 3,
         unseen_updates: 30,

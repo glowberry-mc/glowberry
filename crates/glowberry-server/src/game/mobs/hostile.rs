@@ -174,7 +174,12 @@ impl Game {
             })
             .flatten();
         let frostbite = mob.ty.hooks.attack == Some(AttackGoal::IceBalls);
-        let mut villager = if frostbite && mob.goal_target != 0 && target.is_none() {
+        let hunts_villagers = frostbite
+            || matches!(
+                mob.ty.hooks.attack,
+                Some(AttackGoal::Raider(_) | AttackGoal::Vex)
+            );
+        let mut villager = if hunts_villagers && mob.goal_target != 0 && target.is_none() {
             self.entities
                 .by_id(mob.goal_target)
                 .filter(|&slot| Entities::is_mob(slot))
@@ -225,7 +230,7 @@ impl Game {
                     .min_by(|a, b| a.0.total_cmp(&b.0))
                     .map(|(_, index)| index);
                 sight = target.map(|_| true);
-                if frostbite && target.is_none() && villager.is_none() {
+                if hunts_villagers && target.is_none() && villager.is_none() {
                     villager = nearest_villager(&self.entities, mob, range);
                 }
             }
@@ -236,6 +241,29 @@ impl Game {
                 && self.rng.below(100) == 0
             {
                 target = None;
+            }
+        }
+        if mob.ty.hooks.attack == Some(AttackGoal::Vex)
+            && let Some(owner) = mob
+                .extra
+                .as_ref()
+                .and_then(|data| crate::entity::saved::read_uuid(data, "owner"))
+                .and_then(|uuid| self.entities.find_mob_by_uuid(uuid))
+        {
+            let id = self.entities.mob(owner).goal_target;
+            if let Some(index) = self
+                .players
+                .iter()
+                .position(|p| p.entity_id == id && valid(p))
+            {
+                target = Some(index);
+            } else if let Some(v) = self
+                .entities
+                .by_id(id)
+                .filter(|s| s.is_mob() && targetable_villager(self.entities.mob(*s)))
+            {
+                target = None;
+                villager = Some(v);
             }
         }
         let id = target
@@ -255,6 +283,16 @@ impl Game {
             if hostile.ranged.is_some() {
                 super::ranged::clear(mob);
             }
+        }
+        if matches!(
+            mob.ty.hooks.attack,
+            Some(AttackGoal::Raider(_) | AttackGoal::Witch | AttackGoal::Vex)
+        ) {
+            mob.goals.set_hostile(state);
+            let victim = target
+                .map(Living::Player)
+                .or_else(|| villager.map(Living::Mob));
+            return self.raider_goal(slot, victim, hostile);
         }
         if frostbite {
             mob.goals.set_hostile(state);
@@ -316,7 +354,7 @@ impl Game {
                 mob.goals.set_hostile(state);
                 return self.hop_goal(slot, target, hop);
             }
-            Some(AttackGoal::IceBalls) | Some(AttackGoal::Gaze) | None => {}
+            _ => {}
         }
         let Some(index) = target else {
             mob.goals.set_hostile(state);
@@ -349,7 +387,14 @@ impl Game {
         {
             let visible = sight.unwrap_or_else(|| can_see(mob, player));
             mob.goals.set_hostile(state);
-            return Some(self.ranged_goal(slot, index, ranged, hand, visible, target));
+            return Some(self.ranged_goal(
+                slot,
+                Living::Player(index),
+                ranged,
+                hand,
+                visible,
+                target,
+            ));
         }
         let Some(melee) = &hostile.melee else {
             mob.goals.set_hostile(state);
@@ -394,6 +439,23 @@ impl Game {
                     self.hoglin_attack(slot, index, melee.damage);
                 }
                 _ => {
+                    if mob.ty.hooks.attack
+                        == Some(AttackGoal::Raider(
+                            crate::entity::mob::vanilla::illager::Role::Ravager,
+                        ))
+                    {
+                        mob.state[0] = 10;
+                        let id = mob.id;
+                        self.broadcast_entity(
+                            id,
+                            glowberry_protocol::encode(
+                                &glowberry_protocol::packets::play::EntityEvent {
+                                    entity_id: id,
+                                    event: 4,
+                                },
+                            ),
+                        );
+                    }
                     self.strike_living(slot, victim, melee.damage);
                 }
             }

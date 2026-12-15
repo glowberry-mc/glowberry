@@ -66,7 +66,7 @@ pub(super) static WITCH_TYPE: MobType = MobType {
     max_health: 26.0,
     height: 1.95_f32 as f64,
     eye_height: 1.62_f32 as f64,
-    natural_spawn: None,
+    natural_spawn: Some(NaturalSpawn::MONSTER),
     hostile: Some(Hostile {
         targeting: PlayerTargeting {
             search_interval: 10,
@@ -88,7 +88,14 @@ pub(super) static WITCH_TYPE: MobType = MobType {
         death: "minecraft:entity.witch.death",
         step: "",
     },
-    hooks: MobHooks::DEFAULT,
+    hooks: MobHooks {
+        attack: Some(AttackGoal::Witch),
+        read_field: illager::RAIDER.read_field,
+        write_fields: illager::RAIDER.write_fields,
+        metadata: Some(|mob, values| values.push((17, EntityData::Bool(mob.state[0] != 0)))),
+        speed_bonus: Some(|mob| if mob.state[0] != 0 { -0.25 } else { 0. }),
+        ..MobHooks::DEFAULT
+    },
     ..skeleton::SKELETON
 };
 

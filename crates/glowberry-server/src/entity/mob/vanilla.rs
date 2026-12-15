@@ -47,6 +47,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register("minecraft:endermite", &endermite::ENDERMITE);
     registry.register(copper::NAME, &copper::GOLEM);
     registry.register(bee::NAME, &bee::BEE);
+    illager::register(registry);
     aquatic::register(registry);
     companions::register(registry);
 }
@@ -74,6 +75,7 @@ mod endermite;
 pub(crate) mod farm;
 pub(crate) mod frostbite;
 pub(crate) mod ghast;
+pub(crate) mod illager;
 pub(crate) mod nether;
 mod skeleton;
 pub(crate) mod spider;

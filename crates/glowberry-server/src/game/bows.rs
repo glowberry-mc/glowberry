@@ -77,7 +77,7 @@ fn charged(stack: &ItemStack) -> &[ComponentValue] {
     }
 }
 
-fn charge_ticks(stack: &ItemStack) -> u64 {
+pub(super) fn charge_ticks(stack: &ItemStack) -> u64 {
     (enchanting::projectile_value(stack, ValueKind::ChargeTime, 1.25) * 20.0) as u64
 }
 
@@ -123,6 +123,28 @@ fn take_ammo(
             .set_slot(slot, stack.with_count(stack.count() - used));
     }
     Some((ammo, creative || used <= 0))
+}
+
+pub(super) fn load_shots(
+    stack: &ItemStack,
+    ammo: ItemStack,
+    count: usize,
+    free: bool,
+) -> ItemStack {
+    let copy = (count > 1 || free).then(|| copy_ammo(&ammo));
+    let shots = (0..count)
+        .map(|i| {
+            ComponentValue::Stack(if i == 0 && !free {
+                ammo.clone()
+            } else {
+                copy.as_ref().unwrap().clone()
+            })
+        })
+        .collect();
+    stack.with_component(
+        ComponentType::from_name(CHARGED).unwrap(),
+        Some(Component::Other(ComponentValue::List(shots))),
+    )
 }
 
 fn copy_ammo(ammo: &ItemStack) -> ItemStack {
@@ -431,20 +453,7 @@ impl Game {
             None,
         )
         .clamp(1.0, 1024.0) as usize;
-        let copy = (count > 1 || free).then(|| copy_ammo(&ammo));
-        let shots = (0..count)
-            .map(|i| {
-                ComponentValue::Stack(if i == 0 && !free {
-                    ammo.clone()
-                } else {
-                    copy.as_ref().unwrap().clone()
-                })
-            })
-            .collect();
-        let loaded = draw.stack.with_component(
-            ComponentType::from_name(CHARGED).unwrap(),
-            Some(Component::Other(ComponentValue::List(shots))),
-        );
+        let loaded = load_shots(&draw.stack, ammo, count, free);
         player.inventory.set_slot(draw.slot, loaded);
         let pos = player.position;
         let pitch = 1.0 / (self.rng.next_f32() * 0.5 + 1.0) + 0.2;

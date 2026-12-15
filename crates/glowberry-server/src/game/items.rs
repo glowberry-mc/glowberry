@@ -278,6 +278,11 @@ impl Game {
                             .collect(),
                         crate::entity::FRAMES => super::frames::pairing(entities.frame(slot)),
                         CRYSTALS => super::crystals::pairing(entities.crystal(slot)),
+                        crate::entity::FANGS => {
+                            smallvec::smallvec![super::mobs::illager::pair_fangs(
+                                entities.fangs(slot)
+                            )]
+                        }
                         EYES => super::eyes::pairing(entities.eye(slot))
                             .into_iter()
                             .collect(),
@@ -297,7 +302,7 @@ impl Game {
                         self.broadcast_entity(id, body);
                     }
                 }
-                ORBS | CRYSTALS | crate::entity::FRAMES => {}
+                ORBS | CRYSTALS | crate::entity::FANGS | crate::entity::FRAMES => {}
                 ARROWS => self.sync_arrow(slot, has_viewers),
                 FALLING_BLOCKS => self.sync_falling_block(slot, has_viewers),
                 crate::entity::BOATS => self.sync_boat(slot, has_viewers),
@@ -417,6 +422,12 @@ fn visible(entities: &Entities, slot: Slot, player: &super::Player) -> bool {
                 && (cloud.pos[2] - player.position[2]).abs() <= range.min(160.0)
         }
         BOBBERS => super::fishing::visible(entities.bobber(slot), player, range),
+        crate::entity::FANGS => {
+            let f = entities.fangs(slot);
+            !entities.removed(slot)
+                && (f.pos[0] - player.position[0]).abs() <= range.min(96.)
+                && (f.pos[2] - player.position[2]).abs() <= range.min(96.)
+        }
         EYES => super::eyes::visible(entities.eye(slot), player, range),
         _ => entities.mob(slot).visible_from(player.position, range),
     }

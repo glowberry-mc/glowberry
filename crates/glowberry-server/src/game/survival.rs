@@ -1368,6 +1368,9 @@ impl Game {
             ..Default::default()
         };
         if blocked > 0. && blocked == amount {
+            if let Some(id) = attack.direct {
+                self.ravager_blocked(id);
+            }
             self.trigger(index, "minecraft:entity_hurt_player", damage(0.));
             return false;
         }

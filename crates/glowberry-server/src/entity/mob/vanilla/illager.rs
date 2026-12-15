@@ -1,0 +1,346 @@
+use super::*;
+use hostile::{Despawn, Hostile, Melee, PlayerTargeting, Ranged};
+use std::sync::OnceLock;
+
+pub const PILLAGER: &str = "minecraft:pillager";
+pub const VEX: &str = "minecraft:vex";
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Role {
+    Pillager,
+    Vindicator,
+    Evoker,
+    Ravager,
+    Illusioner,
+}
+
+pub(super) fn register(registry: &mut MobRegistry) {
+    registry.register(PILLAGER, &ARCHER);
+    registry.register("minecraft:vindicator", &VINDICATOR);
+    registry.register("minecraft:evoker", &EVOKER);
+    registry.register("minecraft:ravager", &RAVAGER);
+    registry.register(VEX, &SPIRIT);
+    registry.register("minecraft:giant", &GIANT);
+    registry.register("minecraft:illusioner", &ILLUSIONER);
+}
+
+const HOSTILE: Hostile = Hostile {
+    targeting: PlayerTargeting {
+        search_interval: 5,
+        unseen_updates: 30,
+        disguise: None,
+    },
+    despawn: Despawn::MONSTER,
+    melee: None,
+    ranged: None,
+    burns_in_daylight: false,
+    water_breathing: false,
+    baby: None,
+    armour: 0.,
+    experience: 5,
+};
+
+const fn melee(damage: f32, speed: f64) -> Melee {
+    Melee {
+        damage,
+        speed,
+        interval: 20,
+        reach: 0.828_285_648_512_600_4,
+        raise_arms_after: 0,
+    }
+}
+
+pub(super) const RAIDER: MobHooks = MobHooks {
+    summoned: Some(|mob, nbt, _| {
+        if !nbt.contains("equipment") {
+            equip(mob);
+            if nbt.bool("PatrolLeader") == Some(true) {
+                banner(mob);
+            }
+        }
+    }),
+    read_field: Some(|mob, key, value| {
+        let index = match key {
+            "AttackTick" if mob.type_id.name() == "minecraft:ravager" => 0,
+            "StunTick" if mob.type_id.name() == "minecraft:ravager" => 1,
+            "RoarTick" if mob.type_id.name() == "minecraft:ravager" => 2,
+            "SpellTicks" if mob.ty.hooks.attack == Some(AttackGoal::Raider(Role::Evoker)) => 0,
+            "CanJoinRaid" => return value.as_bool() == Some(true),
+            "PatrolLeader" | "Patrolling" => return value.as_bool() == Some(false),
+            "Wave" => return value.as_int() == Some(0),
+            _ => return false,
+        };
+        mob.state[index] = value.as_int().unwrap_or_default().clamp(0, 255) as u8;
+        true
+    }),
+    write_fields: Some(|mob, nbt| {
+        nbt.insert("CanJoinRaid", true);
+        nbt.insert("Wave", 0_i32);
+        nbt.insert("PatrolLeader", false);
+        nbt.insert("Patrolling", false);
+        match mob.ty.hooks.attack {
+            Some(AttackGoal::Raider(Role::Ravager)) => {
+                for (key, ticks) in ["AttackTick", "StunTick", "RoarTick"]
+                    .into_iter()
+                    .zip(mob.state)
+                {
+                    nbt.insert(key, i32::from(ticks));
+                }
+            }
+            Some(AttackGoal::Raider(Role::Evoker)) => {
+                nbt.insert("SpellTicks", i32::from(mob.state[0]));
+            }
+            Some(AttackGoal::Raider(Role::Illusioner)) => {
+                nbt.insert("SpellTicks", 0_i32);
+            }
+            Some(AttackGoal::Raider(Role::Pillager)) => {
+                nbt.insert("Inventory", Vec::<Tag>::new());
+            }
+            _ => {}
+        }
+    }),
+    ..MobHooks::DEFAULT
+};
+
+const VINDICATOR: MobType = MobType {
+    translation: "entity.minecraft.vindicator",
+    max_health: 24.,
+    height: 1.95_f32 as f64,
+    eye_height: 1.6575_f32 as f64,
+    speed: 0.35_f32 as f64,
+    follow_range: 12.,
+    natural_spawn: None,
+    hostile: Some(Hostile {
+        melee: Some(melee(5., 1.)),
+        ..HOSTILE
+    }),
+    sounds: &sounds!("vindicator"),
+    hooks: MobHooks {
+        attack: Some(AttackGoal::Raider(Role::Vindicator)),
+        ..RAIDER
+    },
+    ..skeleton::SKELETON
+};
+
+const ARCHER: MobType = MobType {
+    translation: "entity.minecraft.pillager",
+    follow_range: 32.,
+    natural_spawn: Some(NaturalSpawn::Outpost),
+    hostile: Some(Hostile {
+        ranged: Some(Ranged {
+            range: 8.,
+            ..nether::PIGLIN_HOSTILE.ranged.unwrap()
+        }),
+        ..HOSTILE
+    }),
+    sounds: &sounds!("pillager"),
+    hooks: MobHooks {
+        attack: Some(AttackGoal::Raider(Role::Pillager)),
+        generated: Some(|mob, _, _, rng| {
+            equip(mob);
+            if rng.next_f32() < 0.06 {
+                banner(mob);
+            }
+        }),
+        metadata: Some(|mob, values| values.push((17, EntityData::Bool(mob.state[3] != 0)))),
+        ..RAIDER
+    },
+    ..VINDICATOR
+};
+
+const EVOKER: MobType = MobType {
+    translation: "entity.minecraft.evoker",
+    speed: 0.5,
+    hostile: Some(Hostile {
+        experience: 10,
+        ..HOSTILE
+    }),
+    sounds: &sounds!("evoker"),
+    hooks: MobHooks {
+        attack: Some(AttackGoal::Raider(Role::Evoker)),
+        metadata: Some(|mob, values| values.push((17, EntityData::Byte(mob.state[1])))),
+        ..RAIDER
+    },
+    ..VINDICATOR
+};
+
+const ILLUSIONER: MobType = MobType {
+    translation: "entity.minecraft.illusioner",
+    max_health: 32.,
+    follow_range: 18.,
+    hostile: Some(Hostile {
+        ranged: Some(skeleton::BOW),
+        ..HOSTILE
+    }),
+    sounds: &sounds!("illusioner"),
+    hooks: MobHooks {
+        attack: Some(AttackGoal::Raider(Role::Illusioner)),
+        ..RAIDER
+    },
+    ..EVOKER
+};
+
+const RAVAGER: MobType = MobType {
+    translation: "entity.minecraft.ravager",
+    max_health: 100.,
+    follow_range: 32.,
+    width: 1.95_f32 as f64,
+    height: 2.2_f32 as f64,
+    eye_height: (2.2_f32 * 0.85) as f64,
+    speed: 0.3,
+    tracking_range: 160.,
+    riding: &Riding {
+        height: |_| 2.3625,
+        ..Riding::DEFAULT
+    },
+    hostile: Some(Hostile {
+        melee: Some(melee(12., 1.)),
+        experience: 20,
+        ..HOSTILE
+    }),
+    sounds: &sounds!("ravager"),
+    hooks: MobHooks {
+        attack: Some(AttackGoal::Raider(Role::Ravager)),
+        ..RAIDER
+    },
+    ..VINDICATOR
+};
+
+const GIANT: MobType = MobType {
+    translation: "entity.minecraft.giant",
+    max_health: 100.,
+    speed: 0.5,
+    width: 3.6_f32 as f64,
+    height: 12.,
+    eye_height: 10.44_f32 as f64,
+    tracking_range: 160.,
+    riding: &Riding::DEFAULT,
+    hostile: Some(Hostile {
+        targeting: PlayerTargeting {
+            search_interval: 0,
+            ..HOSTILE.targeting
+        },
+        ..HOSTILE
+    }),
+    natural_spawn: None,
+    sounds: &sounds!("zombie"),
+    hooks: MobHooks::DEFAULT,
+    ..skeleton::SKELETON
+};
+
+const SPIRIT: MobType = MobType {
+    translation: "entity.minecraft.vex",
+    max_health: 14.,
+    speed: 0.7,
+    width: 0.4_f32 as f64,
+    height: 0.8_f32 as f64,
+    eye_height: 0.51875_f32 as f64,
+    riding: &Riding::DEFAULT,
+    fall_damage: false,
+    hostile: Some(Hostile {
+        melee: Some(melee(4., 1.)),
+        ..HOSTILE
+    }),
+    natural_spawn: None,
+    sounds: &sounds!("vex"),
+    hooks: MobHooks {
+        attack: Some(AttackGoal::Vex),
+        flight: Some(FlightGoal::Charge),
+        fire_immune: true,
+        summoned: Some(|mob, nbt, _| {
+            if !nbt.contains("equipment") {
+                equip(mob);
+            }
+        }),
+        metadata: Some(|mob, values| values.push((16, EntityData::Byte(mob.state[4])))),
+        read_field: Some(|mob, key, value| {
+            if key != "life_ticks" {
+                return false;
+            }
+            mob.state[..4].copy_from_slice(&value.as_int().unwrap_or(1).max(1).to_ne_bytes());
+            true
+        }),
+        write_fields: Some(|mob, nbt| {
+            let ticks = life(mob);
+            if ticks > 0 {
+                nbt.insert("life_ticks", ticks);
+            }
+        }),
+        ..MobHooks::DEFAULT
+    },
+    ..skeleton::SKELETON
+};
+
+pub fn life(mob: &Mob) -> i32 {
+    i32::from_ne_bytes(*mob.state.first_chunk().unwrap())
+}
+
+pub fn equip(mob: &mut Mob) {
+    static CROSSBOW: OnceLock<Arc<Compound>> = OnceLock::new();
+    static AXE: OnceLock<Arc<Compound>> = OnceLock::new();
+    static SWORD: OnceLock<Arc<Compound>> = OnceLock::new();
+    static BOW: OnceLock<Arc<Compound>> = OnceLock::new();
+    match mob.type_id.name() {
+        PILLAGER => nether::equip_mainhand(mob, &CROSSBOW, nether::CROSSBOW),
+        "minecraft:vindicator" => nether::equip_mainhand(mob, &AXE, "minecraft:iron_axe"),
+        "minecraft:illusioner" => nether::equip_mainhand(mob, &BOW, "minecraft:bow"),
+        VEX => {
+            nether::equip_mainhand(mob, &SWORD, "minecraft:iron_sword");
+            Arc::make_mut(mob.extra.as_mut().unwrap())
+                .insert("drop_chances", Compound::new().with("mainhand", 0_f32));
+        }
+        _ => {}
+    }
+}
+
+pub fn banner(mob: &mut Mob) {
+    let layers = [
+        ("cyan", "rhombus"),
+        ("light_gray", "stripe_bottom"),
+        ("gray", "stripe_center"),
+        ("light_gray", "border"),
+        ("black", "stripe_middle"),
+        ("light_gray", "half_horizontal"),
+        ("light_gray", "circle"),
+        ("black", "border"),
+    ];
+    let patterns = layers
+        .into_iter()
+        .map(|(colour, pattern)| {
+            Tag::compound(
+                Compound::new()
+                    .with("color", colour)
+                    .with("pattern", format!("minecraft:{pattern}")),
+            )
+        })
+        .collect::<Vec<_>>();
+    let components = Compound::new()
+        .with("minecraft:banner_patterns", patterns)
+        .with(
+            "minecraft:item_name",
+            Compound::new().with("translate", "block.minecraft.ominous_banner"),
+        )
+        .with("minecraft:rarity", "uncommon")
+        .with(
+            "minecraft:tooltip_display",
+            Compound::new().with(
+                "hidden_components",
+                vec![Tag::from("minecraft:banner_patterns")],
+            ),
+        );
+    let head = Compound::new()
+        .with("id", "minecraft:white_banner")
+        .with("count", 1_i32)
+        .with("components", components);
+    let extra = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
+    extra.insert("PatrolLeader", true);
+    for (key, value) in [
+        ("equipment", Tag::compound(head)),
+        ("drop_chances", Tag::Float(2.)),
+    ] {
+        if extra.compound(key).is_none() {
+            extra.insert(key, Compound::new());
+        }
+        extra.compound_mut(key).unwrap().insert("head", value);
+    }
+}

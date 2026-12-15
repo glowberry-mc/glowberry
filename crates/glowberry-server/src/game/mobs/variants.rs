@@ -231,7 +231,7 @@ fn zombie_variants_replay_vanilla() {
                 let before = game.entities.len();
                 game.ranged_goal(
                     slot,
-                    0,
+                    crate::game::effects::Living::Player(0),
                     ranged,
                     Hand::Main,
                     true,

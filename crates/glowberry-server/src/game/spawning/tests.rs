@@ -1271,5 +1271,85 @@ fn farm_animals_spawn_like_vanilla() {
         }
     }
     assert_eq!((floors, rolls, herds), (144, 64, 1));
+}
+
+#[test]
+fn illager_patrols_match_vanilla() {
+    use crate::entity::{
+        mob::{test_type, vanilla::illager},
+        saved::StoredEntity,
+    };
+    let Ok(path) = std::env::var("GLOWBERRY_PATROL_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (mut game, _dir) = flat_game();
+    game.world.set_day_time(126000);
+    game.world.set_difficulty(Difficulty::Normal);
+    add_flat_anchor(&mut game, 0);
+    let ty = test_type(illager::PILLAGER);
+    assert!(matches!(ty.natural_spawn(), Some(NaturalSpawn::Outpost)));
+    assert!(trace.contains("outpost STRUCTURE Weighted[value=minecraft:pillager*(1-1)"));
+    let mut random = FeatureRandom::new(42);
+    let mut groups = 0;
+    for line in trace.lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        match fields[..] {
+            ["light", light, accepted] => assert_eq!(
+                patrol::light_allows(light.parse().unwrap()),
+                accepted == "true"
+            ),
+            ["leaders", expected, total] => {
+                let mut leaders = 0_i32;
+                for i in 0..total.parse().unwrap() {
+                    let mut mob = Mob::new(ty, i, [0.; 3]);
+                    mob.set_generated(0, 0, Difficulty::Normal, &mut random);
+                    leaders += i32::from(!mob.equipment("head").is_empty());
+                }
+                assert!((leaders - expected.parse::<i32>().unwrap()).abs() < 60);
+            }
+            ["groups", rule, expected] => {
+                game.world.set_game_rule(
+                    find_rule("spawn_patrols").unwrap(),
+                    RuleValue::Bool(rule == "true"),
+                );
+                for _ in 0..100 {
+                    game.spawning.patrol_delay = 0;
+                    game.try_patrol();
+                    if game
+                        .entities
+                        .mob_slots()
+                        .any(|s| game.entities.mob(s).type_id.name() == illager::PILLAGER)
+                    {
+                        groups += 1;
+                        break;
+                    }
+                }
+                assert_eq!(groups, expected.parse::<i32>().unwrap());
+            }
+            _ => {}
+        }
+    }
+    let mut members = 0;
+    let mut leaders = 0;
+    for s in game.entities.mob_slots() {
+        let mob = game.entities.mob(s);
+        if mob.type_id.name() != illager::PILLAGER {
+            continue;
+        }
+        members += 1;
+        let data = StoredEntity::Mob(mob.clone()).into_nbt().unwrap();
+        assert_eq!(data.bool("Patrolling"), Some(true));
+        if data.bool("PatrolLeader") == Some(true) {
+            leaders += 1;
+            assert_eq!(
+                mob.equipment("head").item().name(),
+                "minecraft:white_banner"
+            );
+            assert_eq!(mob.equipment_drop_chance("head"), 2.);
+            assert!(data.contains("patrol_target"));
+        }
+    }
+    assert!(trace.contains(&format!("pack true {members} {leaders}")));
     game.world.shutdown();
 }

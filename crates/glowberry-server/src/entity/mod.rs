@@ -108,7 +108,19 @@ pub const CARTS: usize = CLOUDS + 1;
 pub const CRYSTALS: usize = CARTS + 1;
 pub const BOATS: usize = CRYSTALS + 1;
 pub const FRAMES: usize = BOATS + 1;
-const FIRST_MOB: usize = FRAMES + 1;
+pub const FANGS: usize = FRAMES + 1;
+const FIRST_MOB: usize = FANGS + 1;
+
+#[derive(Clone)]
+pub struct Fangs {
+    pub id: i32,
+    pub uuid: u128,
+    pub pos: [f64; 3],
+    pub yaw: f32,
+    pub owner: u128,
+    pub warmup: i32,
+    pub saved: saved::SavedFields,
+}
 
 struct Pool<T> {
     entries: Vec<Option<T>>,
@@ -164,6 +176,7 @@ pub struct Entities {
     boats: Pool<Boat>,
     carts: Pool<Cart>,
     eyes: Pool<Eye>,
+    fangs: Pool<Fangs>,
     crystals: Pool<Crystal>,
     frames: Pool<frame::Frame>,
     mobs: Vec<Pool<Mob>>,
@@ -453,6 +466,18 @@ impl Entities {
         self.insert(slot, id, pos)
     }
 
+    pub fn add_fangs(&mut self, entity: Fangs) -> Slot {
+        let (id, pos) = (entity.id, entity.pos);
+        let slot = self.fangs.add(FANGS, entity);
+        self.insert(slot, id, pos)
+    }
+    pub fn fangs(&self, slot: Slot) -> &Fangs {
+        self.fangs.get(slot)
+    }
+    pub fn fangs_mut(&mut self, slot: Slot) -> &mut Fangs {
+        self.fangs.get_mut(slot)
+    }
+
     pub fn add_eye(&mut self, entity: Eye) -> Slot {
         let (id, pos) = (entity.id, entity.pos);
         let slot = self.eyes.add(EYES, entity);
@@ -558,6 +583,7 @@ impl Entities {
                 let entity = self.cloud(slot);
                 (!entity.removed).then(|| StoredEntity::Cloud(entity.clone()))
             }
+            FANGS => (!self.removed(slot)).then(|| StoredEntity::Fangs(self.fangs(slot).clone())),
             BOBBERS => None, // A line only lives as long as its owner is here.
             EYES => {
                 let eye = self.eye(slot);
@@ -579,7 +605,7 @@ impl Entities {
             ARROWS => self.arrow(slot).on_ground,
             FALLING_BLOCKS => self.falling_block(slot).on_ground,
             TNT => self.tnt(slot).on_ground,
-            FRAMES => false,
+            FRAMES | FANGS => false,
             CRYSTALS => self.crystal(slot).on_ground,
             CARTS => self.cart(slot).on_ground,
             BOATS => self.boat(slot).on_ground,
@@ -626,7 +652,7 @@ impl Entities {
                 (!crystal.removed).then(|| cube(crystal.pos, 1.0))
             }
             FRAMES => (!self.removed(slot)).then(|| self.frame(slot).bounds()),
-            EYES => None,
+            EYES | FANGS => None,
             CARTS => {
                 let cart = self.cart(slot);
                 (!cart.removed).then(|| cart.bounds())
@@ -715,6 +741,10 @@ impl Entities {
                 let f = self.frame(slot);
                 (f.id, f.uuid, f.position())
             }
+            FANGS => {
+                let f = self.fangs(slot);
+                (f.id, f.uuid, f.pos)
+            }
             EYES => {
                 let eye = self.eye(slot);
                 (eye.id, eye.uuid, eye.pos)
@@ -746,6 +776,7 @@ impl Entities {
                 self.boat(slot).kind.name(),
                 &self.boat(slot).cargo.saved.extra,
             ),
+            FANGS => return ("minecraft:evoker_fangs", None),
             CLOUDS => return (cloud::NAME, None),
             BOBBERS => return (bobber::NAME, None),
             FRAMES => (self.frame(slot).name(), &self.frame(slot).saved.extra),
@@ -774,6 +805,7 @@ impl Entities {
             FRAMES => self.frame(slot).removed,
             CRYSTALS => self.crystal(slot).removed,
             EYES => self.eye(slot).expired(),
+            FANGS => self.fangs(slot).warmup < -22,
             _ => self.mob(slot).death_ticks >= 20,
         }
     }
@@ -827,6 +859,7 @@ impl Entities {
                 FRAMES => self.frames.remove(slot),
                 CRYSTALS => self.crystals.remove(slot),
                 EYES => self.eyes.remove(slot),
+                FANGS => self.fangs.remove(slot),
                 pool => self.mobs[pool - FIRST_MOB].remove(slot),
             }
             pending.next();
@@ -891,7 +924,7 @@ impl Entities {
                 BOATS => &mut self.boat_mut(slot).pos,
                 CLOUDS => &mut self.cloud_mut(slot).pos,
                 BOBBERS => &mut self.bobber_mut(slot).pos,
-                EYES | CRYSTALS => return false,
+                EYES | CRYSTALS | FANGS => return false,
                 FRAMES => return true,
                 _ => &mut self.mob_mut(slot).pos,
             };
