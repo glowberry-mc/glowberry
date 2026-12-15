@@ -27,11 +27,13 @@ with log.open("w") as output, subprocess.Popen(
 ) as server:
     try:
         wait_for(server, log, "Done (")
-        with Path("expiry.log").open("w") as trace:
-            subprocess.run([bot, "timed", f"127.0.0.1:{port}", "--admin-watch"],
-                           stdout=trace, stderr=subprocess.STDOUT, timeout=30)
-        if "multiplayer.disconnect.banned.expiration" not in Path("expiry.log").read_text():
-            raise RuntimeError("Missing expiry in expiry.log")
+        for name in ("timed", "snow"):
+            path = Path(f"{name}.log")
+            with path.open("w") as trace:
+                subprocess.run([bot, name, f"127.0.0.1:{port}", "--admin-watch"],
+                               stdout=trace, stderr=subprocess.STDOUT, timeout=30)
+            if "multiplayer.disconnect.banned.expiration" not in path.read_text():
+                raise RuntimeError(f"Missing expiry in {path}")
         for command, undo, expected in [
             ("kick observer testing", "", "testing"),
             ("ban observer testing", "pardon observer", "multiplayer.disconnect.banned"),

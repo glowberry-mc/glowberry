@@ -469,11 +469,25 @@ fn parse_timestamp(text: &str) -> Option<i64> {
     )
 }
 
+// Locale.ROOT distinguishes UTC from other zones at zero offset, including London in winter.
+fn utc_zone() -> bool {
+    let zone = std::env::var_os("TZ")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::fs::canonicalize("/etc/localtime").ok());
+    zone.as_deref()
+        .and_then(std::path::Path::file_name)
+        .is_none_or(|name| name == "UTC" || name == ":UTC")
+}
+
 fn expiry_message(timestamp: i64) -> Option<String> {
     use time::macros::format_description;
     let local = local_time(timestamp);
     let format = if local.offset().is_utc() {
-        format_description!("[year]-[month]-[day] at [hour]:[minute]:[second] UTC")
+        if utc_zone() {
+            format_description!("[year]-[month]-[day] at [hour]:[minute]:[second] UTC")
+        } else {
+            format_description!("[year]-[month]-[day] at [hour]:[minute]:[second] GMT")
+        }
     } else {
         format_description!(
             "[year]-[month]-[day] at [hour]:[minute]:[second] GMT[offset_hour sign:mandatory]:[offset_minute]"
@@ -635,28 +649,31 @@ mod tests {
         )
         .unwrap();
         let mut lists = AdminLists::load(dir.path(), false);
-        let uuid = lists.banned_players[0].uuid;
-        let json = lists
-            .check_login(uuid, Ipv4Addr::LOCALHOST.into())
-            .unwrap_err();
-        let reason: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(reason["translate"], "multiplayer.disconnect.banned.reason");
-        assert_eq!(reason["with"][0], "testing");
-        let extra = &reason["extra"][0];
-        assert_eq!(
-            extra["translate"],
-            "multiplayer.disconnect.banned.expiration"
-        );
-        let date = extra["with"][0].as_str().unwrap();
-        if let Some(dir) = std::env::var_os("GLOWBERRY_ADMIN_PROBE") {
-            let trace = fs::read_to_string(Path::new(&dir).join("expiry.log")).unwrap();
-            for field in [
-                reason["translate"].as_str().unwrap(),
-                "testing",
-                extra["translate"].as_str().unwrap(),
-                date,
-            ] {
-                assert!(trace.contains(field), "missing {field} in {trace}");
+        for name in ["timed", "snow"] {
+            let uuid = crate::net::offline_uuid(name);
+            let json = lists
+                .check_login(uuid, Ipv4Addr::LOCALHOST.into())
+                .unwrap_err();
+            let reason: serde_json::Value = serde_json::from_str(&json).unwrap();
+            assert_eq!(reason["translate"], "multiplayer.disconnect.banned.reason");
+            assert_eq!(reason["with"][0], "testing");
+            let extra = &reason["extra"][0];
+            assert_eq!(
+                extra["translate"],
+                "multiplayer.disconnect.banned.expiration"
+            );
+            let date = extra["with"][0].as_str().unwrap();
+            if let Some(dir) = std::env::var_os("GLOWBERRY_ADMIN_PROBE") {
+                let trace =
+                    fs::read_to_string(Path::new(&dir).join(format!("{name}.log"))).unwrap();
+                for field in [
+                    reason["translate"].as_str().unwrap(),
+                    "testing",
+                    extra["translate"].as_str().unwrap(),
+                    date,
+                ] {
+                    assert!(trace.contains(field), "missing {field} in {trace}");
+                }
             }
         }
     }

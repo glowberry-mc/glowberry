@@ -1391,21 +1391,7 @@ fn log_message(text: &Text) {
 }
 
 fn log_chat(prefix: &str, text: &Text) {
-    use std::io::Write;
-    if !tracing::enabled!(tracing::Level::INFO) {
-        return;
-    }
-    let now = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
-    // Keep the dedicated console transcript compatible with vanilla, even
-    // when the rest of the server log includes tracing targets and spans.
-    let _ = writeln!(
-        std::io::stdout(),
-        "[{:02}:{:02}:{:02}] [Server thread/INFO]: {prefix} {}",
-        now.hour(),
-        now.minute(),
-        now.second(),
-        names::plain(text)
-    );
+    tracing::info!("{prefix} {}", names::plain(text));
 }
 
 fn send_feedback(game: &Game, source: Option<ConnId>, sender: &Text, text: Text) {
