@@ -304,7 +304,7 @@ pub const fn definition(
                 baby_height: 0.21_f32 as f64,
                 baby_eye_height: 0.13755_f32 as f64,
                 follow_speed: 1.0,
-                offspring: |baby, parent, mate, rng| {
+                offspring: |baby, parent, mate, _, rng| {
                     baby.variant = if rng.below(1200) == 0 {
                         4
                     } else if rng.below(2) == 0 {

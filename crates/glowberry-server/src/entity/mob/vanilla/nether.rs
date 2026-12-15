@@ -225,7 +225,7 @@ pub(super) const HOGLIN_TYPE: MobType = MobType {
         baby_height: TUSKED_BABY.dimensions[1],
         baby_eye_height: TUSKED_BABY.dimensions[2],
         follow_speed: 0.6,
-        offspring: |child, _, _, _| {
+        offspring: |child, _, _, _, _| {
             Arc::make_mut(child.extra.get_or_insert_with(Default::default))
                 .insert("PersistenceRequired", true);
         },

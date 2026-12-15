@@ -395,7 +395,7 @@ fn chicken_sound(mob: &Mob, sound: MobSound) -> &'static str {
 const SHEARED: u8 = 16;
 const COLOUR: u8 = 15;
 
-fn inherit_appearance(child: &mut Mob, first: &Mob, second: &Mob, rng: &mut Rng) {
+fn inherit_appearance(child: &mut Mob, first: &Mob, second: &Mob, _: u16, rng: &mut Rng) {
     // Appearance is inherited. The sound variant keeps its registry default.
     child.variant = if rng.below(2) == 0 {
         first.variant
@@ -404,12 +404,12 @@ fn inherit_appearance(child: &mut Mob, first: &Mob, second: &Mob, rng: &mut Rng)
     };
 }
 
-fn new_chick(child: &mut Mob, first: &Mob, second: &Mob, rng: &mut Rng) {
-    inherit_appearance(child, first, second, rng);
+fn new_chick(child: &mut Mob, first: &Mob, second: &Mob, biome: u16, rng: &mut Rng) {
+    inherit_appearance(child, first, second, biome, rng);
     set_egg_timer(child, 6000 + rng.below(6000) as i32);
 }
 
-fn inherit_wool(child: &mut Mob, first: &Mob, second: &Mob, rng: &mut Rng) {
+fn inherit_wool(child: &mut Mob, first: &Mob, second: &Mob, _: u16, rng: &mut Rng) {
     const DYES: [&str; 16] = [
         "minecraft:white_dye",
         "minecraft:orange_dye",
@@ -581,7 +581,7 @@ mod tests {
         red.state[0] = SHEARED | 14;
         let white = Mob::new(kind, 2, [0.0; 3]);
         let mut lamb = Mob::new(kind, 3, [0.0; 3]);
-        inherit_wool(&mut lamb, &red, &white, &mut Rng::seeded(42));
+        inherit_wool(&mut lamb, &red, &white, 0, &mut Rng::seeded(42));
         assert_eq!(lamb.state[0], 6);
     }
 }

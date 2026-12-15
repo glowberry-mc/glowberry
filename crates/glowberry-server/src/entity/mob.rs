@@ -242,7 +242,7 @@ pub struct Breeding {
     pub baby_height: f64,
     pub baby_eye_height: f64,
     pub follow_speed: f64,
-    pub offspring: fn(&mut Mob, &Mob, &Mob, &mut Rng),
+    pub offspring: fn(&mut Mob, &Mob, &Mob, u16, &mut Rng),
     pub eating_sound: Option<fn(&Mob) -> &'static str>,
 }
 
@@ -303,6 +303,11 @@ pub enum ItemUse {
     Farm(fn(&mut Mob, &ItemStack) -> Option<vanilla::farm::Action>),
 }
 
+type GoalHook = fn(&mut crate::game::Game, super::Slot, Option<Target>) -> Option<Target>;
+type StepHook =
+    fn(&mut crate::game::Game, super::Slot, Option<navigation::Step>) -> Option<navigation::Step>;
+type LitterHook<R> = fn(&mut Mob, u16, &mut Option<u8>, &mut R);
+
 pub struct MobHooks {
     pub mount: Option<vanilla::mounts::Kind>,
     pub item_use: Option<ItemUse>,
@@ -335,7 +340,15 @@ pub struct MobHooks {
     pub landed: Option<fn(&mut Mob, f64)>,
     pub interact: Option<InteractHook>,
     pub grazes: bool,
-    pub rabbit: bool,
+    pub(crate) goal: Option<GoalHook>,
+    pub(crate) prepare_step: Option<StepHook>,
+    pub summon_variant: Option<fn(u16, &mut Rng) -> u8>,
+    pub generated_litter: Option<LitterHook<FeatureRandom>>,
+    pub natural_litter: Option<LitterHook<glowberry_features::random::CarverRandom>>,
+    /// Pathfinding may finish one block from the requested visit.
+    pub adjacent_visits: bool,
+    pub airborne_waypoint: Option<fn(&Mob, BlockPos) -> bool>,
+    pub block_steps: bool,
     pub voice_volume: f32,
     pub sound: Option<fn(&Mob, MobSound) -> &'static str>,
     pub knockback_resistance: f64,
@@ -467,7 +480,14 @@ impl MobHooks {
         landed: None,
         interact: None,
         grazes: false,
-        rabbit: false,
+        goal: None,
+        prepare_step: None,
+        summon_variant: None,
+        generated_litter: None,
+        natural_litter: None,
+        adjacent_visits: false,
+        airborne_waypoint: None,
+        block_steps: false,
         voice_volume: 1.0,
         sound: None,
         knockback_resistance: 0.,
@@ -1686,11 +1706,18 @@ impl Mob {
             self.flags.0 ^= MobFlags::CLIMBING;
             self.sync.dirty = true;
         }
+        if self.on_ground || self.ty.hooks.block_steps {
+            self.step_distance += moved.delta[0].hypot(moved.delta[2]) as f32;
+        }
         if self.on_ground {
             self.land(terrain, moved.delta[1], in_lava, &mut result);
-            self.step_distance += moved.delta[0].hypot(moved.delta[2]) as f32;
-            if self.step_distance >= 1.65 {
-                self.step_distance -= 1.65;
+            let stride = if self.ty.hooks.block_steps {
+                1. / 0.6
+            } else {
+                1.65
+            };
+            if self.step_distance >= stride {
+                self.step_distance -= stride;
                 result.step = !wet && self.health > 0.0;
             }
         } else if moved.delta[1] < 0.0 && !web && !slow_falling && levitation == 0 {

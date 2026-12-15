@@ -8,10 +8,7 @@ use uuid::Uuid;
 
 use super::chunk::{Chunk, ChunkPos, HEIGHT, MIN_Y};
 use crate::entity::{
-    mob::{
-        Mob, MobRegistry,
-        vanilla::{mounts, rabbit},
-    },
+    mob::{Mob, MobRegistry, vanilla::mounts},
     physics::{self, Terrain},
     saved::StoredEntity,
 };
@@ -47,8 +44,8 @@ pub(super) fn populate(
             if ordinal == 0 {
                 coat = None;
             }
-            if id.name() == rabbit::NAME {
-                rabbit::litter(&mut mob, biome, &mut coat, random);
+            if let Some(litter) = mob.ty.hooks.generated_litter {
+                litter(&mut mob, biome, &mut coat, random);
                 mob.roll_spawn_traits(random);
             } else {
                 mob.set_generated(biome, ordinal, glowberry_anvil::Difficulty::Normal, random);
@@ -283,14 +280,14 @@ mod tests {
             .unwrap() as u16
     }
 
-    fn flat(stripes: bool) -> Chunk {
+    fn flat(stripes: bool, ground: glowberry_data::BlockState) -> Chunk {
         let mut chunk = Chunk::empty();
         for x in 0..16 {
             for z in 0..16 {
                 let state = if stripes && x % 2 == 0 {
                     block::STONE
                 } else {
-                    block::GRASS_BLOCK
+                    ground
                 };
                 chunk.set_block(x, 63, z, state);
             }
@@ -304,6 +301,7 @@ mod tests {
         pos: [f64; 3],
         yaw: f32,
         variant: Option<&'a str>,
+        rabbit_age: Option<i32>,
     }
 
     #[test]
@@ -333,7 +331,13 @@ mod tests {
                 ][..],
             ),
         ] {
-            let entries = populate(seed, EXAMPLE, &flat(stripes), &mobs, |_| biome);
+            let entries = populate(
+                seed,
+                EXAMPLE,
+                &flat(stripes, block::GRASS_BLOCK),
+                &mobs,
+                |_| biome,
+            );
             let actual = summaries(entries);
             assert_eq!(
                 actual
@@ -470,6 +474,8 @@ mod tests {
                                 pos,
                                 yaw,
                                 variant,
+                                rabbit_age: (kind == "minecraft:rabbit")
+                                    .then(|| fields.nth(1).unwrap().parse().unwrap()),
                             })
                         })
                         .collect::<Vec<_>>();
@@ -480,16 +486,23 @@ mod tests {
                         normal.entry(seed).or_default().insert(pos, expected);
                     }
                 } else {
-                    synthetic.push((seed, pos, biome, fields.next() == Some("striped"), expected));
+                    let mut fields = fields.peekable();
+                    let stripes = fields.next_if_eq(&"striped").is_some();
+                    let ground = fields.next().map_or(block::GRASS_BLOCK, |name| {
+                        glowberry_data::BlockId::from_name(name)
+                            .unwrap()
+                            .default_state()
+                    });
+                    synthetic.push((seed, pos, biome, stripes, ground, expected));
                 }
             }
         }
-        for (seed, pos, biome, stripes, expected) in synthetic {
+        for (seed, pos, biome, stripes, ground, expected) in synthetic {
             let biome = biome_id(&format!(
                 "minecraft:{}",
                 biome.trim_start_matches("minecraft:")
             ));
-            let chunk = flat(stripes);
+            let chunk = flat(stripes, ground);
             let entries = populate(seed, pos, &chunk, &mob_types, |_| biome);
             let actual = summaries(entries);
             check(&format!("flat {seed} {pos:?}"), &expected, &actual);
@@ -572,6 +585,7 @@ mod tests {
                     pos: mob.pos,
                     yaw: mob.yaw,
                     variant: mob.ty.variant_name(mob.variant, false),
+                    rabbit_age: (mob.type_id.name() == "minecraft:rabbit").then_some(mob.age),
                 })
             })
             .collect()

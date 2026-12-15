@@ -4,6 +4,15 @@ use glowberry_features::random::{Bits, Random};
 
 pub const NAME: &str = "minecraft:rabbit";
 
+pub fn delay(mob: &Mob) -> i32 {
+    let [a, b, c, d, _] = mob.goals.0;
+    i32::from_le_bytes([a, b, c, d])
+}
+
+pub fn set_delay(mob: &mut Mob, ticks: i32) {
+    mob.goals.0[..4].copy_from_slice(&ticks.to_le_bytes());
+}
+
 pub fn coat(biome: u16, roll: i32) -> u8 {
     if tags::worldgen_biome::SPAWNS_WHITE_RABBITS.contains(biome) {
         if roll < 80 { 1 } else { 3 }
@@ -58,7 +67,9 @@ pub(super) static RABBIT: MobType = MobType {
         baby_height: 0.4_f32 as f64,
         baby_eye_height: 0.39_f32 as f64,
         follow_speed: 1.,
-        offspring: inherit_appearance,
+        offspring: |child, first, second, biome, rng| {
+            child.variant = offspring(first, second, biome, rng)
+        },
         eating_sound: None,
     }),
     food: Some(tags::item::RABBIT_FOOD),
@@ -75,7 +86,19 @@ pub(super) static RABBIT: MobType = MobType {
         ..sounds!("rabbit")
     },
     hooks: MobHooks {
-        rabbit: true,
+        goal: Some(crate::game::Game::rabbit_goal),
+        prepare_step: Some(crate::game::Game::rabbit_jump),
+        summon_variant: Some(|biome, rng| coat(biome, rng.below(100) as i32)),
+        generated_litter: Some(litter),
+        natural_litter: Some(litter),
+        adjacent_visits: true,
+        // In flight a hop can clear the node from above. A low approach
+        // keeps accelerating until the feet touch the ground.
+        airborne_waypoint: Some(|mob, node| {
+            let [x, y, z] = mob.pos;
+            x.floor() as i32 == node.x && z.floor() as i32 == node.z && y >= f64::from(node.y) + 0.5
+        }),
+        block_steps: true,
         scaled_attributes: &[
             (
                 "minecraft:armor",
@@ -99,14 +122,14 @@ pub(super) static RABBIT: MobType = MobType {
                         _ => 0,
                     }
                 }
-                "MoreCarrotTicks" => mob.state[0] = n.clamp(0, 255) as u8,
+                "MoreCarrotTicks" => set_delay(mob, n),
                 _ => return false,
             }
             true
         }),
         write_fields: Some(|mob, data| {
             data.insert("RabbitType", i32::from(mob.variant));
-            data.insert("MoreCarrotTicks", i32::from(mob.state[0]));
+            data.insert("MoreCarrotTicks", delay(mob));
         }),
         ..MobHooks::DEFAULT
     },

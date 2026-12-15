@@ -48,7 +48,7 @@ pub fn tame(mob: &mut Mob, uuid: Uuid) {
     mob.sync.dirty = true;
 }
 
-fn offspring(child: &mut Mob, first: &Mob, second: &Mob, rng: &mut Rng) {
+fn offspring(child: &mut Mob, first: &Mob, second: &Mob, _: u16, rng: &mut Rng) {
     let parent = if rng.below(2) == 0 { first } else { second };
     child.variant = parent.variant;
     child.state[1] = if rng.below(2) == 0 { first } else { second }.state[1];

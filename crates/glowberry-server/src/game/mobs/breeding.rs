@@ -268,12 +268,8 @@ impl Game {
             .as_ref()
             .expect("registered breeding behaviour")
             .offspring;
-        if child.ty.hooks.rabbit {
-            let biome = self.world.biome(pos.map(|v| v.floor() as i32));
-            child.variant = vanilla::rabbit::offspring(parent, mate, biome, &mut self.rng);
-        } else {
-            initialise(&mut child, parent, mate, &mut self.rng);
-        }
+        let biome = self.world.biome(pos.map(|v| v.floor() as i32));
+        initialise(&mut child, parent, mate, biome, &mut self.rng);
         vanilla::mounts::start_pose(&mut child, self.world.game_time());
         let breeder = [parent, mate].into_iter().find_map(|adult| {
             let uuid = saved::read_uuid(adult.extra.as_deref()?, "LoveCause")?;

@@ -260,6 +260,8 @@ impl SearchScratch {
                 Some(pos) if distance(start, pos) >= range => Some(0),
                 Some(_) => None,
             }
+        } else if goal == Intent::Visit && mob.ty.hooks.adjacent_visits {
+            Some(1)
         } else if goal == Intent::Visit && mob.ty.hooks.partial_visits {
             // Even a nearby goal can need a detour longer than the follow range.
             Some(0)
@@ -890,7 +892,13 @@ impl Path {
         let evaluator = mob.ty.navigation;
         let mut node = BlockPos::from_packed(*self.nodes.get(usize::from(self.cursor))?);
         let mut point = evaluator.waypoint(terrain, mob, node);
-        let reached = mob.at_waypoint(point);
+        let reached = if !mob.on_ground
+            && let Some(passed) = mob.ty.hooks.airborne_waypoint
+        {
+            passed(mob, node)
+        } else {
+            mob.at_waypoint(point)
+        };
         // A wandering bee can aim ahead along a leg. A turn back or across an
         // opening needs the current waypoint first.
         let ahead = mob.ty.hooks.flight.is_some()

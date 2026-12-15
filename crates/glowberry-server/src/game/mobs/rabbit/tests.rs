@@ -37,7 +37,7 @@ fn rabbit_keeps_its_coat_and_waits_between_raids_across_reload() {
     let slot = game
         .summon(
             NAME,
-            [8.5, 80., 5.5],
+            [8.5, 80., 7.75],
             Compound::new().with("RabbitType", 3_i32),
         )
         .unwrap();
@@ -49,8 +49,8 @@ fn rabbit_keeps_its_coat_and_waits_between_raids_across_reload() {
     }
     assert_eq!(game.world.block(CROP).get(AGE), Some(6));
     let mob = game.entities.mob(slot);
-    let (uuid, delay) = (mob.uuid, mob.state[0]);
-    assert!((38..=40).contains(&delay));
+    let (uuid, saved_delay) = (mob.uuid, delay(mob));
+    assert!((38..=40).contains(&saved_delay));
     game.shutdown_entities();
     game.world.shutdown();
 
@@ -62,7 +62,7 @@ fn rabbit_keeps_its_coat_and_waits_between_raids_across_reload() {
         .find(|&s| game.entities.mob(s).uuid == uuid)
         .unwrap();
     let mob = game.entities.mob(slot);
-    assert_eq!((mob.variant, mob.state[0]), (3, delay));
+    assert_eq!((mob.variant, delay(mob)), (3, saved_delay));
     game.world
         .set_block(CROP, block::CARROTS.with(AGE, 7).unwrap());
     game.tick_mob(slot, 0);
@@ -70,7 +70,7 @@ fn rabbit_keeps_its_coat_and_waits_between_raids_across_reload() {
     game.world.shutdown();
 }
 
-fn sounds_and_events(rx: &mut crate::net::OutboundReceiver) -> Vec<String> {
+fn sounds_and_events(rx: &mut crate::net::OutboundReceiver) -> String {
     let mut events = Vec::new();
     while let Ok(body) = rx.try_recv() {
         let mut reader = Reader::new(&body);
@@ -79,16 +79,41 @@ fn sounds_and_events(rx: &mut crate::net::OutboundReceiver) -> Vec<String> {
                 let sound = SoundEventId((reader.varint().unwrap() - 1) as u16);
                 events.push(sound.name().trim_start_matches("minecraft:").to_owned());
             }
+            ids::ENTITY_EVENT => {
+                reader.bytes(4).unwrap();
+                events.push(format!("event:{}", reader.u8().unwrap()));
+            }
             ids::LEVEL_EVENT => {
                 let id = i32::from_be_bytes(reader.bytes(4).unwrap().try_into().unwrap());
-                assert_eq!(BlockPos::from_packed(reader.i64().unwrap()), CROP);
+                let pos = reader.i64().unwrap();
                 let data = i32::from_be_bytes(reader.bytes(4).unwrap().try_into().unwrap());
-                events.push(format!("level:{id}:{data}"));
+                events.push(format!("level:{id}:{data}:{pos}"));
             }
             _ => {}
         }
     }
-    events
+    if events.is_empty() {
+        "-".to_owned()
+    } else {
+        events.join("/")
+    }
+}
+
+fn check_motion(mob: &Mob, fields: &[&str], row: &str) {
+    for (value, expected) in mob.pos.into_iter().chain(mob.vel).zip(&fields[3..9]) {
+        assert!(
+            (value - expected.parse::<f64>().unwrap()).abs() < 1e-5,
+            "{row} {:?} {:?}",
+            mob.pos,
+            mob.vel
+        );
+    }
+    let yaw = fields[9].parse::<f32>().unwrap();
+    assert!(
+        crate::game::commands::wrap_degrees(mob.yaw - yaw).abs() < 0.001,
+        "{row} {}",
+        mob.yaw
+    );
 }
 
 #[test]
@@ -104,7 +129,7 @@ fn rabbit_plots_match_vanilla() {
     let mut feeds = 0;
     let mut coats = 0;
     let mut offspring = false;
-    let mut last = 40_u8;
+    let mut last = 40_i32;
     for line in std::fs::read_to_string(path).unwrap().lines() {
         let f = line.split_whitespace().collect::<Vec<_>>();
         match f[0] {
@@ -125,55 +150,32 @@ fn rabbit_plots_match_vanilla() {
                     let at = [8.5, 80., if approach { 3.5 } else { 7.75 }];
                     let new = game.spawn_from_id(test_type(NAME), at, 0.);
                     game.entities.mob_mut(new).on_ground = true;
+                    game.players[0].tracking.insert(game.entities.mob(new).id);
                     slot = Some(new);
                     sounds_and_events(&mut rx);
                 }
                 let slot = slot.unwrap();
+                game.entities.mob_mut(slot).hush();
                 game.tick_mob(slot, 0);
                 let mob = game.entities.mob(slot);
-                if approach {
-                    for (value, expected) in mob.pos.into_iter().chain(mob.vel).zip(&f[3..9]) {
-                        assert!(
-                            (value - expected.parse::<f64>().unwrap()).abs() < 1e-5,
-                            "{line}: {:?} {:?}",
-                            mob.pos,
-                            mob.vel
-                        );
-                    }
-                    assert!(
-                        crate::game::commands::wrap_degrees(mob.yaw - f[9].parse::<f32>().unwrap())
-                            .abs()
-                            < 0.001,
-                        "{line}"
-                    );
-                }
+                check_motion(mob, &f, line);
                 assert_eq!(
                     game.world.block(CROP).get(AGE),
                     Some(f[10].parse().unwrap()),
                     "{line}"
                 );
-                let delay = f[11].parse::<u8>().unwrap();
-                if delay == 0 {
-                    assert_eq!(mob.state[0], 0, "{line}");
+                let remaining = f[11].parse::<i32>().unwrap();
+                if remaining == 0 {
+                    assert_eq!(delay(mob), 0, "{line}");
                 } else {
                     // The shared stream picks a different decrement each tick.
                     assert!(
-                        (last.saturating_sub(2)..=last).contains(&mob.state[0]),
+                        (last.saturating_sub(2)..=last).contains(&delay(mob)),
                         "{line}"
                     );
-                    last = mob.state[0];
+                    last = delay(mob);
                 }
-                let events = sounds_and_events(&mut rx);
-                let relevant = |s: &&str| s.starts_with("level:") || *s == "entity.rabbit.jump";
-                assert_eq!(
-                    events
-                        .iter()
-                        .map(String::as_str)
-                        .filter(relevant)
-                        .collect::<Vec<_>>(),
-                    f[12].split('/').filter(relevant).collect::<Vec<_>>(),
-                    "{line}"
-                );
+                assert_eq!(sounds_and_events(&mut rx), f[12], "{line}");
                 frames += 1;
             }
             "loot" => {
@@ -215,11 +217,7 @@ fn rabbit_plots_match_vanilla() {
                     f[12] == "true",
                     "{line}"
                 );
-                assert_eq!(
-                    sounds_and_events(&mut rx).is_empty(),
-                    f[13] == "-",
-                    "{line}"
-                );
+                assert_eq!(sounds_and_events(&mut rx), f[13], "{line}");
                 feeds += 1;
             }
             "coat" => {
@@ -229,7 +227,14 @@ fn rabbit_plots_match_vanilla() {
                         [8.5, 80., 3.5],
                         Compound::new()
                             .with("RabbitType", f[1].parse::<i32>().unwrap())
-                            .with("MoreCarrotTicks", 33_i32),
+                            .with(
+                                "MoreCarrotTicks",
+                                match f[1] {
+                                    "42" => -12_i32,
+                                    "99" => 12345,
+                                    _ => 33,
+                                },
+                            ),
                     )
                     .unwrap();
                 let saved = game.entities.snapshot(slot).unwrap().into_nbt().unwrap();
@@ -274,7 +279,7 @@ fn rabbit_plots_match_vanilla() {
                     let expected = expected.parse::<i32>().unwrap();
                     assert_eq!(actual == 0, expected == 0);
                     assert!(
-                        actual.abs_diff(expected) <= if expected > 1000 { 160 } else { 45 },
+                        actual.abs_diff(expected) <= if expected > 1000 { 100 } else { 32 },
                         "{line}: {counts:?}"
                     );
                 }
@@ -303,5 +308,184 @@ fn rabbit_plots_match_vanilla() {
         }
         assert_eq!(actual, expected);
     }
+    game.world.shutdown();
+}
+
+#[test]
+fn rabbit_gardens_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_RABBIT_GARDENS") else {
+        return;
+    };
+    let (_dir, mut game) = garden();
+    let mut rx = join_probe(&mut game, [8.5, 80., 13.5]);
+    game.players[0].game_mode = GameMode::Creative;
+    let input = std::fs::read_to_string(path).unwrap();
+    let mut rows = input.lines().peekable();
+    let mut plots = 0;
+    let mut threats = 0;
+    game.world.set_block(CROP, block::AIR);
+    game.world
+        .set_block(BlockPos::new(8, 79, 8), block::GRASS_BLOCK);
+    load(&mut game, ChunkPos { x: 0, z: 1 });
+    while let Some(line) = rows.next_if(|s| s.starts_with("flee ")) {
+        check_flight(&mut game, &line.split_whitespace().collect::<Vec<_>>());
+        threats += 1;
+    }
+    assert_eq!(threats, 16);
+    game.players[0].game_mode = GameMode::Spectator;
+    game.players[0].position = [8.5, 80., 13.5];
+    while let Some(line) = rows.next() {
+        let f: Vec<_> = line.split_whitespace().collect();
+        assert_eq!(f[0], "garden");
+        game.entities.remove_where(|_, s| s.is_mob());
+        if f[1] == "step" {
+            for x in 0..16 {
+                for z in 6..16 {
+                    game.world
+                        .set_block(BlockPos::new(x, 80, z), block::GRASS_BLOCK);
+                }
+            }
+        }
+        let (positions, remainder) = f[6..].as_chunks::<3>();
+        assert!(remainder.is_empty(), "{line}");
+        let crops: Vec<_> = positions
+            .iter()
+            .map(|c| {
+                let p = BlockPos::new(
+                    c[0].parse().unwrap(),
+                    c[1].parse().unwrap(),
+                    c[2].parse().unwrap(),
+                );
+                if p.y == 78 {
+                    game.world
+                        .set_block(BlockPos::new(p.x, 79, p.z), block::AIR);
+                }
+                game.world
+                    .set_block(BlockPos::new(p.x, p.y - 1, p.z), block::FARMLAND);
+                game.world
+                    .set_block(p, block::CARROTS.with(AGE, 7).unwrap());
+                p
+            })
+            .collect();
+        let destination: Vec<_> = rows.next().unwrap().split_whitespace().collect();
+        assert_eq!(destination[0], "destination");
+        game.next_entity_id = destination[1].parse().unwrap();
+        let slot = game.spawn_from_id(
+            test_type(NAME),
+            [f[2].parse().unwrap(), 80., f[3].parse().unwrap()],
+            f[4].parse().unwrap(),
+        );
+        let mob = game.entities.mob_mut(slot);
+        mob.variant = if f[1] == "killer" { 99 } else { 0 };
+        mob.on_ground = true;
+        game.players[0].tracking.insert(mob.id);
+        sounds_and_events(&mut rx);
+        // Match the first search delay across the two random generators.
+        // Vanilla's first draw advances the ambient clock.
+        let mut random =
+            glowberry_features::random::CarverRandom::new(destination[2].parse().unwrap());
+        random.below(1000);
+        let roll = random.below(200) as u32;
+        game.rng = (0..10000)
+            .map(Rng::seeded)
+            .find(|rng| rng.clone().below(200) == roll)
+            .unwrap();
+        let mut bitten = false;
+        let mut frames = 0;
+        while let Some(row) = rows.next_if(|s| s.starts_with("rr ")) {
+            let r: Vec<_> = row.split_whitespace().collect();
+            game.entities.mob_mut(slot).hush();
+            game.tick_mob(slot, 0);
+            let mob = game.entities.mob(slot);
+            let ages: String = crops
+                .iter()
+                .map(|&p| game.world.block(p).get(AGE).unwrap().to_string())
+                .collect();
+            let ev = sounds_and_events(&mut rx);
+            assert_eq!(r[1], f[1]);
+            assert_eq!(frames, r[2].parse::<usize>().unwrap());
+            assert_eq!(ages, r[10], "{row}");
+            assert_eq!(ev, r[12], "{row}");
+            if frames == 0 {
+                if let Some(crop) = mob.path_target() {
+                    assert_eq!(crop.packed().to_string(), destination[3], "{line}");
+                } else if destination[3] != "-" {
+                    let crop = BlockPos::from_packed(destination[3].parse().unwrap());
+                    assert!(
+                        crops.contains(&crop)
+                            && (crop.x - block_at(mob.pos).x).abs()
+                                + (crop.z - block_at(mob.pos).z).abs()
+                                <= 1,
+                        "{line}"
+                    );
+                }
+            }
+            check_motion(mob, &r, row);
+            bitten = ages.contains('6');
+            assert_eq!(delay(mob) > 0, bitten, "{row}");
+            frames += 1;
+        }
+        assert!(bitten || frames == f[5].parse::<usize>().unwrap(), "{line}");
+        for crop in crops {
+            for (y, block) in [
+                (crop.y, block::AIR),
+                (crop.y - 1, block::AIR),
+                (78, block::DIRT),
+                (79, block::GRASS_BLOCK),
+            ] {
+                game.world
+                    .set_block(BlockPos::new(crop.x, y, crop.z), block);
+            }
+        }
+        plots += 1;
+    }
+    assert_eq!(plots, 23);
+    game.world.shutdown();
+}
+
+fn check_flight(game: &mut Game, fields: &[&str]) {
+    game.entities.remove_where(|_, s| s.is_mob());
+    let distance = fields[2].parse::<f64>().unwrap();
+    let player = fields[1] == "player";
+    game.players[0].game_mode = if player {
+        GameMode::Survival
+    } else {
+        GameMode::Creative
+    };
+    if !player {
+        let other = game.spawn_from_id(
+            test_type(&format!("minecraft:{}", fields[1])),
+            [8.5, 80., 8.5 + distance],
+            0.,
+        );
+        game.entities.mob_mut(other).no_ai = true;
+    }
+    let slot = game.spawn_from_id(test_type(NAME), [8.5, 80., 8.5], 0.);
+    game.entities.mob_mut(slot).on_ground = true;
+    // The random escape point differs. Check that the rabbit moves away
+    // from the threat, including the controls just outside each range.
+    game.rng = Rng::seeded(42);
+    for tick in 0..40 {
+        if player {
+            game.players[0].position = [8.5, 80., 8.5 + distance.max(12. - f64::from(tick) * 0.5)];
+        }
+        game.tick_mob(slot, 0);
+    }
+    let x = fields[3].parse::<f64>().unwrap();
+    let z = fields[4].parse::<f64>().unwrap();
+    assert_eq!(
+        game.entities.mob(slot).pos[2] < 8.5,
+        (x - 8.5).hypot(z - 8.5 - distance) > distance,
+        "{fields:?}"
+    );
+}
+
+#[test]
+fn rabbit_flees_the_nearer_player() {
+    let (_dir, mut game) = garden();
+    let _far = join_probe(&mut game, [8.5, 80., 2.5]);
+    let _near = join_probe(&mut game, [8.5, 80., 11.5]);
+    let slot = game.spawn_from_id(test_type(NAME), [8.5, 80., 8.5], 0.);
+    assert!(game.rabbit_goal(slot, None).unwrap().feet[2] < 8.5);
     game.world.shutdown();
 }

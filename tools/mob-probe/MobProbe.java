@@ -493,7 +493,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("rabbits", "rabbit-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
+            boolean live = List.of("rabbit-gardens", "rabbits", "rabbit-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -552,6 +552,7 @@ public final class MobProbe {
                         if (netherRules) netherSpawnGroups(level);
                     }
                     case "rabbits" -> rabbits(server.overworld());
+                    case "rabbit-gardens" -> gardens(server.overworld());
                     case "rabbit-spawns" -> rabbitSpawns(server.overworld());
                     case "bat-spawns" -> batSpawns(server.overworld());
                     case "bats" -> bats(server.overworld());
@@ -5507,19 +5508,144 @@ public final class MobProbe {
         }
     }
 
+    static class Farmer extends CombatClient {
+        @Override public void send(net.minecraft.network.protocol.Packet<?> packet,
+                io.netty.channel.ChannelFutureListener listener, boolean flush) {
+            if (packet instanceof net.minecraft.network.protocol.game.ClientboundLevelEventPacket e)
+                events.add("level:" + e.getType() + ":" + e.getData() + ":" + e.getPos().asLong());
+            else if (packet instanceof ClientboundSoundPacket || packet instanceof ClientboundEntityEventPacket)
+                super.send(packet, listener, flush);
+        }
+
+        ServerPlayer watch(ServerLevel world) {
+            var player = join(world, "Farmer");
+            player.setGameMode(GameType.CREATIVE);
+            player.setPos(8.5, 80, 13.5);
+            for (int i = 0; i < 5; i++) world.tick(() -> true);
+            player.connection.chunkSender.sendNextChunks(player);
+            world.getChunkSource().move(player);
+            return player;
+        }
+    }
+
+    static void rabbitFlight(ServerLevel world, ServerPlayer player) {
+        for (String threat : List.of("player", "wolf", "husk", "cow")) {
+            for (int distance : new int[]{3, 6, 9, 11}) {
+                player.setGameMode(threat.equals("player") ? GameType.SURVIVAL : GameType.CREATIVE);
+                player.setPos(8.5, 80, 20.5);
+                Mob other = switch (threat) {
+                    case "wolf" -> EntityTypes.WOLF.create(world, EntitySpawnReason.COMMAND);
+                    case "husk" -> EntityTypes.HUSK.create(world, EntitySpawnReason.COMMAND);
+                    case "cow" -> EntityTypes.COW.create(world, EntitySpawnReason.COMMAND);
+                    default -> null;
+                };
+                if (other != null) {
+                    other.setPos(8.5, 80, 8.5 + distance);
+                    other.setNoAi(true);
+                    world.addFreshEntity(other);
+                }
+                var mob = EntityTypes.RABBIT.create(world, EntitySpawnReason.NATURAL);
+                mob.setPos(8.5, 80, 8.5);
+                mob.setOnGround(true);
+                world.addFreshEntity(mob);
+                mob.getRandom().setSeed(42);
+                for (int t = 0; t < 40; t++) {
+                    if (other == null) player.setPos(8.5, 80, 8.5 + Math.max(distance, 12 - t * 0.5));
+                        world.tick(() -> true);
+                }
+                dump.printf("flee %s %d %s %s%n", threat, distance, mob.getX(), mob.getZ());
+                mob.discard();
+                if (other != null) other.discard();
+            }
+        }
+        player.setGameMode(GameType.CREATIVE);
+        player.setPos(8.5, 80, 13.5);
+    }
+
+    static void gardens(ServerLevel world) throws Exception {
+        flatGround(world);
+        var client = new Farmer();
+        var player = client.watch(world);
+        rabbitFlight(world, player);
+        // A spectator tracks jumps without keeping the idle stroll goal active.
+        player.setGameMode(GameType.SPECTATOR);
+        var centre = new BlockPos(8, 80, 8);
+        record Plot(String name, double x, double z, float yaw, int ticks, BlockPos... crops) {}
+        var plots = new ArrayList<Plot>();
+        plots.add(new Plot("diagonal", 3.5, 2.5, 180, 1200, centre));
+        for (double z : new double[]{7.75, 7.65, 7.6, 7.5, 7.25, 7, 6.5, 6, 5.5, 4.5, 3.5})
+            plots.add(new Plot("z" + z, 8.5, z, 0, 1200, centre));
+        plots.add(new Plot("killer", 8.5, 5.5, 0, 80, centre));
+        plots.add(new Plot("choice", 8.5, 8.5, 0, 1200, centre.north(4), centre.offset(3, 0, 3)));
+        plots.add(new Plot("south", 8.5, 8.5, 0, 100, centre.west(3), centre.east(3), centre.north(3), centre.south(3)));
+        plots.add(new Plot("north", 8.5, 8.5, 0, 100, centre.west(3), centre.east(3), centre.north(3)));
+        plots.add(new Plot("east", 8.5, 8.5, 0, 100, centre.west(3), centre.east(3)));
+        for (int seed : new int[]{0, 5})
+            plots.add(new Plot("seed" + seed, 7.5, 7.5, 0, 450, centre));
+        for (int dy : new int[]{-1, -2, 2})
+            plots.add(new Plot("height" + dy, 8.5, 3.5, 0, 3, centre.above(dy)));
+        plots.add(new Plot("step", 8.5, 3.8, 0, 90, centre.above()));
+        for (var plot : plots) {
+            if (plot.name().equals("step"))
+                for (int x = 0; x < 16; x++)
+                    for (int z = 6; z < 16; z++)
+                        world.setBlockAndUpdate(new BlockPos(x, 80, z), Blocks.GRASS_BLOCK.defaultBlockState());
+            dump.printf("garden %s %s %s %s %d", plot.name(), plot.x(), plot.z(), plot.yaw(), plot.ticks());
+            for (var crop : plot.crops()) {
+                dump.printf(" %d %d %d", crop.getX(), crop.getY(), crop.getZ());
+                if (crop.getY() == 78) world.setBlockAndUpdate(crop.above(), Blocks.AIR.defaultBlockState());
+                world.setBlockAndUpdate(crop.below(), Blocks.FARMLAND.defaultBlockState());
+                world.setBlockAndUpdate(crop, Blocks.CARROTS.defaultBlockState().setValue(BlockStateProperties.AGE_7, 7));
+            }
+            dump.println();
+            var mob = EntityTypes.RABBIT.create(world, EntitySpawnReason.NATURAL);
+            if (plot.name().equals("killer")) {
+                var saved = saveMob(world, mob);
+                saved.putInt("RabbitType", 99);
+                mob.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), saved));
+            }
+            mob.setPos(plot.x(), 80, plot.z());
+            mob.setYRot(plot.yaw());
+            mob.setYHeadRot(plot.yaw());
+            mob.setYBodyRot(plot.yaw());
+            mob.setOnGround(true);
+            world.addFreshEntity(mob);
+            int seed = plot.name().startsWith("seed") ? Integer.parseInt(plot.name().substring(4)) : 42;
+            mob.getRandom().setSeed(seed);
+            client.drain();
+            for (int t = 0; t < plot.ticks(); t++) {
+                // Silence only the random ambient clock on both sides of the replay.
+                mob.ambientSoundTime = -100;
+                world.tick(() -> true);
+                var path = mob.getNavigation().getPath();
+                if (t == 0) dump.printf("destination %d %d %s%n", mob.getId(), seed,
+                    path == null ? "-" : path.getTarget().asLong());
+                var v = mob.getDeltaMovement();
+                var ages = new StringBuilder();
+                for (var crop : plot.crops()) ages.append(world.getBlockState(crop).getValue(BlockStateProperties.AGE_7));
+                dump.printf("rr %s %d %s %s %s %s %s %s %s %s %d %s%n", plot.name(), t, mob.getX(), mob.getY(), mob.getZ(),
+                    v.x, v.y, v.z, mob.getYRot(), ages, saveMob(world, mob).getIntOr("MoreCarrotTicks", -1), client.drain());
+                if (ages.indexOf("6") >= 0) break;
+            }
+            mob.discard();
+            for (var crop : plot.crops()) {
+                world.setBlockAndUpdate(crop, Blocks.AIR.defaultBlockState());
+                world.setBlockAndUpdate(crop.below(), Blocks.AIR.defaultBlockState());
+                var floor = new BlockPos(crop.getX(), 79, crop.getZ());
+                world.setBlockAndUpdate(floor.below(), Blocks.DIRT.defaultBlockState());
+                world.setBlockAndUpdate(floor, Blocks.GRASS_BLOCK.defaultBlockState());
+            }
+        }
+        world.getServer().getPlayerList().remove(player);
+    }
+
     static void rabbits(ServerLevel world) throws Exception {
         flatGround(world);
         var crop = new BlockPos(8, 80, 8);
         world.setBlockAndUpdate(crop.below(), Blocks.FARMLAND.defaultBlockState());
-        var client = new CombatClient() {
-            @Override public void send(net.minecraft.network.protocol.Packet<?> packet,
-                    io.netty.channel.ChannelFutureListener listener, boolean flush) {
-                if (packet instanceof net.minecraft.network.protocol.game.ClientboundLevelEventPacket e)
-                    events.add("level:" + e.getType() + ":" + e.getData());
-                else super.send(packet, listener, flush);
-            }
-        };
-        var player = client.join(world, "Farmer");
+        var client = new Farmer();
+        var player = client.watch(world);
+        player.setGameMode(GameType.SURVIVAL);
         player.setPos(8.5, 80, 16.5);
         for (String plot : List.of("approach", "young", "protected", "ripe")) {
             int age = plot.equals("young") ? 6 : 7;
@@ -5533,6 +5659,9 @@ public final class MobProbe {
             mob.getRandom().setSeed(42);
             client.drain();
             for (int t = 0; t < (plot.equals("approach") ? 84 : 12); t++) {
+                mob.ambientSoundTime = -100;
+                // Isolate the approach from idle strolls in this single-mob plot.
+                mob.setNoActionTime(100);
                 mob.tick();
                 var v = mob.getDeltaMovement();
                 var tag = saveMob(world, mob);
@@ -5582,7 +5711,7 @@ public final class MobProbe {
             mob.setPos(8.5, 80, 8.5);
             var saved = saveMob(world, mob);
             saved.putInt("RabbitType", coat);
-            saved.putInt("MoreCarrotTicks", 33);
+            saved.putInt("MoreCarrotTicks", coat == 42 ? -12 : coat == 99 ? 12345 : 33);
             mob.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), saved));
             var tag = saveMob(world, mob);
             dump.printf("coat %d %d %d %s %s %s %d %d%n", coat, tag.getIntOr("RabbitType", -1),
@@ -5594,6 +5723,7 @@ public final class MobProbe {
         for (int seed = 0; seed < 4096; seed++) {
             var parent = parents.getFirst();
             parent.getRandom().setSeed(seed * 7919L);
+            world.getRandom().setSeed(seed * 3571L);
             var child = parent.getBreedOffspring(world, parents.get(1));
             counts[saveMob(world, child).getIntOr("RabbitType", -1)]++;
         }
@@ -9065,7 +9195,8 @@ public final class MobProbe {
             long seed = Long.parseLong(args[i]);
             var random = new WorldgenRandom(legacy ? new LegacyRandomSource(0) : new XoroshiroRandomSource(0));
             random.setDecorationSeed(seed, origin.getMinBlockX(), origin.getMinBlockZ());
-            dump.printf("flat %d %d %d %s%s%n", seed, origin.x(), origin.z(), args[1], stripes ? " striped" : "");
+            dump.printf("flat %d %d %d %s%s %s%n", seed, origin.x(), origin.z(), args[1],
+                stripes ? " striped" : "", BuiltInRegistries.BLOCK.getKey(ground));
             var observed = trace ? (RandomSource) Proxy.newProxyInstance(
                 RandomSource.class.getClassLoader(), new Class<?>[] {RandomSource.class},
                 (self, method, values) -> {
