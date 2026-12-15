@@ -607,6 +607,7 @@ impl SpawnWorld<'_> {
                 }
             }
             mounts::generate(self.entities.mob_mut(slot), coat, &mut attributes);
+            mounts::start_pose(self.entities.mob_mut(slot), self.terrain.game_time());
         }
         slot
     }

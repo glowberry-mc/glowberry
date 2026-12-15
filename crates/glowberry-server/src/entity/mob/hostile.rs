@@ -129,6 +129,11 @@ impl Mob {
     }
 
     pub fn base_attribute(&self, name: &str, fallback: f64) -> f64 {
+        if self.ty.hooks.mount.is_some()
+            && let Some(bases) = self.data::<super::vanilla::mounts::Bases>()
+        {
+            return bases.get(name).unwrap_or(fallback);
+        }
         self.ty
             .hooks
             .scaled_attributes

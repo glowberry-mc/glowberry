@@ -269,6 +269,7 @@ impl Game {
             .expect("registered breeding behaviour")
             .offspring;
         initialise(&mut child, parent, mate, &mut self.rng);
+        vanilla::mounts::start_pose(&mut child, self.world.game_time());
         let breeder = [parent, mate].into_iter().find_map(|adult| {
             let uuid = saved::read_uuid(adult.extra.as_deref()?, "LoveCause")?;
             self.players.iter().position(|p| p.uuid.as_u128() == uuid)

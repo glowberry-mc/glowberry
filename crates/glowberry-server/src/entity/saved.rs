@@ -17,7 +17,10 @@ use super::{
     falling_block::{self, FallingBlock},
     fireball::{self, Fireball},
     item::{DroppedItem, SyncState},
-    mob::{Mob, MobRegistry, RegisteredMob, vanilla::aquatic},
+    mob::{
+        Mob, MobRegistry, RegisteredMob,
+        vanilla::{aquatic, mounts::Bases},
+    },
     orb::Orb,
     projectile,
     tnt::{self, PrimedTnt},
@@ -1461,19 +1464,24 @@ fn write_mob(mob: Mob) -> Compound {
     {
         aquatic::write_memories(&mob, &mut nbt);
     }
-    // Derive ordinary size-based attributes only when saving. Preserve custom bases and modifiers.
+    // Build ordinary attribute lists only when saving. Preserve custom bases and modifiers.
     let scaled = mob.ty.hooks.scaled_attributes;
-    if !scaled.is_empty()
+    let rolled = mob.data::<Bases>();
+    if (!scaled.is_empty() || rolled.is_some())
         && let Some(Tag::List(entries)) = nbt.get_mut("attributes")
     {
         let mut attrs = std::mem::take(entries).into_vec();
-        for &(name, base) in scaled {
+        for (name, base) in scaled
+            .iter()
+            .map(|&(name, base)| (name, base(&mob)))
+            .chain(rolled.into_iter().flat_map(Bases::entries))
+        {
             if !attrs
                 .iter()
                 .any(|tag| tag.as_compound().and_then(|c| c.str("id")) == Some(name))
             {
                 attrs.push(Tag::compound(
-                    Compound::new().with("id", name).with("base", base(&mob)),
+                    Compound::new().with("id", name).with("base", base),
                 ));
             }
         }
@@ -1517,7 +1525,7 @@ fn mob_defaults() -> &'static Compound {
     &DEFAULTS
 }
 
-/// The size and follow bonus already fit in the mob. Retain other attribute
+/// Size, rolled bases and the follow bonus fit in the mob. Retain other attribute
 /// lists intact, including modifiers and modded attributes we don't simulate.
 fn inline_attributes(mob: &mut Mob, value: &Tag) -> bool {
     let Some(mut entries) = value.as_list() else {
@@ -1539,21 +1547,39 @@ fn inline_attributes(mob: &mut Mob, value: &Tag) -> bool {
     if entries.is_empty() {
         return true;
     }
-    let [entry] = entries else { return false };
-    let Some(amount) = entry
+    let mut bases = Bases::EMPTY;
+    let mut follow = None;
+    for entry in entries {
+        if let Some(amount) = follow_amount(entry, mob.ty.follow_range) {
+            if follow.replace(amount).is_some() {
+                return false;
+            }
+        } else if !mob.ty.hooks.mount.is_some_and(|kind| !kind.camel())
+            || entry
+                .as_compound()
+                .and_then(|attr| bases.read(attr))
+                .is_none()
+        {
+            return false;
+        }
+    }
+    if bases.entries().next().is_some() {
+        mob.data = Some(Box::new(bases));
+    }
+    if let Some(amount) = follow {
+        mob.follow_bonus = amount;
+    }
+    true
+}
+
+fn follow_amount(entry: &Tag, base: f64) -> Option<f64> {
+    let amount = entry
         .as_compound()
         .and_then(|attr| attr.list("modifiers"))
         .and_then(|list| list.first())
         .and_then(Tag::as_compound)
-        .and_then(|modifier| modifier.double("amount"))
-    else {
-        return false;
-    };
-    if *entry != follow_entry(mob.ty.follow_range, amount) {
-        return false;
-    }
-    mob.follow_bonus = amount;
-    true
+        .and_then(|modifier| modifier.double("amount"))?;
+    (*entry == follow_entry(base, amount)).then_some(amount)
 }
 
 fn follow_attribute(base: f64, amount: f64) -> Tag {
@@ -1605,6 +1631,57 @@ mod tests {
     use glowberry_anvil::{EntityChunk, RegionFile, entities::overworld_folder};
 
     use super::*;
+
+    #[test]
+    fn rolled_bases_round_trip_with_follow_bonus_and_custom_modifiers() {
+        let registry = MobRegistry::vanilla();
+        let mut horse = Mob::new(crate::entity::mob::test_type("horse"), 42, [0.; 3]);
+        horse.follow_bonus = 0.02;
+        crate::entity::mob::vanilla::mounts::generate(
+            &mut horse,
+            &mut None,
+            &mut glowberry_features::random::FeatureRandom::new(42),
+        );
+        let speed = horse.speed();
+        let mut nbt = write_mob(horse);
+        let load = |nbt: &Compound| {
+            let Some(StoredEntity::Mob(mob)) = StoredEntity::read_single(nbt, &registry) else {
+                panic!("expected horse");
+            };
+            mob
+        };
+        let loaded = load(&nbt);
+        assert_eq!(loaded.follow_bonus, 0.02);
+        assert_eq!(loaded.speed(), speed);
+        assert!(
+            !loaded
+                .extra
+                .as_ref()
+                .is_some_and(|extra| extra.contains("attributes"))
+        );
+        assert_eq!(write_mob(loaded).get("attributes"), nbt.get("attributes"));
+
+        let Tag::List(entries) = nbt.get_mut("attributes").unwrap() else {
+            unreachable!()
+        };
+        let movement = entries
+            .iter_mut()
+            .filter_map(Tag::as_compound_mut)
+            .find(|a| a.str("id") == Some("minecraft:movement_speed"))
+            .unwrap();
+        movement.insert(
+            "modifiers",
+            vec![Tag::compound(
+                Compound::new()
+                    .with("id", "test:haste")
+                    .with("amount", 0.125)
+                    .with("operation", "add_value"),
+            )],
+        );
+        let loaded = load(&nbt);
+        assert_eq!(loaded.speed(), speed + 0.125);
+        assert_eq!(write_mob(loaded).get("attributes"), nbt.get("attributes"));
+    }
 
     #[test]
     fn ghast_nbt_matches_vanilla_probe() {

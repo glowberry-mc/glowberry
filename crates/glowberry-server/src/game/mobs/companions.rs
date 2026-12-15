@@ -218,15 +218,34 @@ impl Game {
         if mob.state[0] & SIT != 0 {
             return Some(hold(pos));
         }
-        if kind == Wolf
-            && owner(mob).is_none()
-            && mob.goal_update()
-            && let Some(llama) = self.nearby_companion(pos, 24., |m| {
-                m.ty.hooks.mount.is_some_and(vanilla::mounts::Kind::llama)
-            })
-            && u32::from(self.entities.mob(llama).state[1]) >= self.rng.below(5)
-        {
-            return Some(flee(pos, self.entities.mob(llama).pos, 1.3));
+        if kind == Wolf && owner(mob).is_none() {
+            // Keep the same destination between goal updates, including for a weak llama.
+            if mob.state[4] != 0
+                && let Some(end) = mob.path_target()
+            {
+                return Some(Target {
+                    feet: [
+                        f64::from(end.x) + 0.5,
+                        f64::from(end.y),
+                        f64::from(end.z) + 0.5,
+                    ],
+                    eyes: None,
+                    pursuit: Some(Pursuit::Visit {
+                        speed: 1.3,
+                        close: 2.5,
+                    }),
+                });
+            }
+            if mob.goal_update()
+                && let Some(llama) = self.nearby_companion(pos, 24., |m| {
+                    m.ty.hooks.mount.is_some_and(vanilla::mounts::Kind::llama)
+                })
+                && u32::from(self.entities.mob(llama).state[1]) >= self.rng.below(5)
+            {
+                self.entities.mob_mut(slot).state[4] = 1;
+                return Some(flee(pos, self.entities.mob(llama).pos, 1.3));
+            }
+            self.entities.mob_mut(slot).state[4] = 0;
         }
         if kind == Wolf
             && let Some(goal) = self.wolf_target(slot)

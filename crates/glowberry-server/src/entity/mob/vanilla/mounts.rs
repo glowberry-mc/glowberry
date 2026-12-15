@@ -129,6 +129,72 @@ fn write(mob: &Mob, nbt: &mut Compound) {
     }
 }
 
+/// NaN marks a base the mount did not roll. Keep the original doubles for saves.
+#[derive(Clone)]
+pub(crate) struct Bases {
+    health: f64,
+    speed: f64,
+    jump: f64,
+}
+
+impl Bases {
+    pub const EMPTY: Self = Self {
+        health: f64::NAN,
+        speed: f64::NAN,
+        jump: f64::NAN,
+    };
+
+    pub fn entries(&self) -> impl Iterator<Item = (&'static str, f64)> {
+        [
+            ("minecraft:max_health", self.health),
+            ("minecraft:movement_speed", self.speed),
+            ("minecraft:jump_strength", self.jump),
+        ]
+        .into_iter()
+        .filter(|(_, value)| !value.is_nan())
+    }
+
+    pub fn get(&self, name: &str) -> Option<f64> {
+        let value = match name {
+            "minecraft:max_health" => self.health,
+            "minecraft:movement_speed" => self.speed,
+            "minecraft:jump_strength" => self.jump,
+            _ => return None,
+        };
+        (!value.is_nan()).then_some(value)
+    }
+
+    pub fn read(&mut self, attr: &Compound) -> Option<()> {
+        let field = match attr.str("id")? {
+            "minecraft:max_health" => &mut self.health,
+            "minecraft:movement_speed" => &mut self.speed,
+            "minecraft:jump_strength" => &mut self.jump,
+            _ => return None,
+        };
+        if attr.len() != 2 || !field.is_nan() {
+            return None;
+        }
+        let Tag::Double(value) = attr.get("base")? else {
+            return None;
+        };
+        *field = value.is_finite().then_some(*value)?;
+        Some(())
+    }
+}
+
+pub(crate) fn start_pose(mob: &mut Mob, now: i64) {
+    if mob.ty.hooks.mount.is_some_and(Kind::camel)
+        && !mob
+            .extra
+            .as_ref()
+            .is_some_and(|n| n.contains("LastPoseTick"))
+    {
+        // A negative clock denotes sitting, even in a world younger than 53 ticks.
+        std::sync::Arc::make_mut(mob.extra.get_or_insert_with(Default::default))
+            .insert("LastPoseTick", (now - 53).max(0));
+    }
+}
+
 /// A group shares a coat. Each member rolls its own markings and attributes.
 pub fn generate<B: glowberry_features::random::Bits>(
     mob: &mut Mob,
@@ -147,26 +213,28 @@ pub fn generate<B: glowberry_features::random::Bits>(
         mob.state[1] = 1 + rng.below(cap) as u8;
         mob.variant = *coat.get_or_insert_with(|| rng.below(4) as u8);
     }
+    if kind.camel() {
+        return;
+    }
+    let mut bases = Bases::EMPTY;
     if kind.pack() || kind == Horse {
-        mob.set_attribute(
-            "minecraft:max_health",
-            f64::from(15 + rng.below(8) + rng.below(9)),
-        );
+        bases.health = f64::from(15 + rng.below(8) + rng.below(9));
     }
     let mut sum = || rng.next_f64() + rng.next_f64() + rng.next_f64();
     match kind {
         Horse => {
-            mob.set_attribute("minecraft:movement_speed", 0.1125 + sum() * 0.075);
-            mob.set_attribute("minecraft:jump_strength", 0.4 + sum() * 0.2);
+            bases.speed = 0.1125 + sum() * 0.075;
+            bases.jump = 0.4 + sum() * 0.2;
         }
         Zombie => {
-            mob.set_attribute("minecraft:jump_strength", 0.5 + sum() / 15.);
+            bases.jump = 0.5 + sum() / 15.;
             // Fitted to the eight natural encounters in the spawn recording.
-            mob.set_attribute("minecraft:movement_speed", (9. + sum()) * 0.023719165171235);
+            bases.speed = (9. + sum()) * 0.023719165171235;
         }
-        Skeleton => mob.set_attribute("minecraft:jump_strength", 0.4 + sum() * 0.2),
+        Skeleton => bases.jump = 0.4 + sum() * 0.2,
         _ => {}
     }
+    mob.data = Some(Box::new(bases));
     mob.health = mob.max_health();
 }
 
@@ -200,10 +268,11 @@ fn offspring(child: &mut Mob, a: &Mob, b: &Mob, rng: &mut Rng) {
 }
 
 pub(crate) fn inherit(child: &mut Mob, a: &Mob, b: &Mob, mut draw: impl FnMut() -> f64) {
-    for (name, min, max) in [
-        ("minecraft:max_health", 15., 30.),
-        ("minecraft:jump_strength", 0.4, 1.),
-        ("minecraft:movement_speed", 0.1125, 0.3375),
+    let mut bases = Bases::EMPTY;
+    for (name, field, min, max) in [
+        ("minecraft:max_health", &mut bases.health, 15., 30.),
+        ("minecraft:jump_strength", &mut bases.jump, 0.4, 1.),
+        ("minecraft:movement_speed", &mut bases.speed, 0.1125, 0.3375),
     ] {
         let value = |m: &Mob| {
             match name {
@@ -217,17 +286,15 @@ pub(crate) fn inherit(child: &mut Mob, a: &Mob, b: &Mob, mut draw: impl FnMut() 
         let spread = (x - y).abs() + (max - min) * 0.3;
         let roll = (draw() + draw() + draw()) / 3. - 0.5;
         let v = (x + y) * 0.5 + spread * roll;
-        child.set_attribute(
-            name,
-            if v < min {
-                2. * min - v
-            } else if v > max {
-                2. * max - v
-            } else {
-                v
-            },
-        );
+        *field = if v < min {
+            2. * min - v
+        } else if v > max {
+            2. * max - v
+        } else {
+            v
+        };
     }
+    child.data = Some(Box::new(bases));
     child.health = child.max_health();
 }
 
