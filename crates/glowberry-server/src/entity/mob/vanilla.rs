@@ -33,6 +33,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(nether::BRUTE, &nether::BRUTE_TYPE);
     registry.register(crate::entity::mob::villager::NAME, &villager::VILLAGER);
     registry.register("minecraft:blaze", &blaze::BLAZE);
+    registry.register(bat::NAME, &bat::BAT);
     registry.register(ghast::NAME, &ghast::GHAST);
     registry.register(phantom::NAME, &phantom::PHANTOM);
     registry.register(creaking::NAME, &creaking::CREAKING);
@@ -68,6 +69,7 @@ macro_rules! sounds {
 }
 
 pub(crate) mod aquatic;
+pub(crate) mod bat;
 pub(crate) mod bee;
 pub(crate) mod blaze;
 pub(crate) mod companions;

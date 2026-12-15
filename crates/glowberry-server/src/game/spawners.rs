@@ -328,8 +328,9 @@ impl Game {
 
     /// Whether the mob may appear at `at` for a spawner: no hostile mobs on
     /// peaceful, and monsters that mind the light need it dark enough. The
-    /// ground doesn't matter to a spawner.
-    fn spawner_allows(
+    /// general ground check is skipped, but species such as bats still
+    /// require a particular floor.
+    pub(super) fn spawner_allows(
         &mut self,
         ty: RegisteredMob,
         at: [f64; 3],
@@ -377,6 +378,14 @@ impl Game {
             Some(NaturalSpawn::NetherMonster { .. }) => {
                 return self.world.block(BlockPos::new(pos.x, pos.y - 1, pos.z))
                     != block::NETHER_WART_BLOCK;
+            }
+            Some(NaturalSpawn::Bat) => {
+                return super::spawning::bat_spawn(
+                    &self.world,
+                    pos,
+                    current_shade(&self.world),
+                    &mut self.spawning.random,
+                );
             }
             Some(NaturalSpawn::Ghast) => {
                 return self.spawning.random.below(20) == 0

@@ -131,6 +131,7 @@ mod throw;
 mod timber;
 mod villager;
 mod villager_breed;
+mod wildlife;
 mod workstations;
 mod zombie;
 mod zombie_variants;
@@ -260,6 +261,7 @@ async fn main() -> AppExit {
             }
             "--spawning" => state.spawning = true,
             "--special-mobs" => state.special_mobs = true,
+            "--wildlife" => state.wildlife = true,
             "--slime" => state.slime = true,
             "--spider" => state.spider = true,
             "--enderman" => state.enderman = true,
@@ -360,6 +362,7 @@ pub struct State {
     book: recipe::Book,
     spawning: bool,
     special_mobs: bool,
+    wildlife: bool,
     slime: bool,
     spider: bool,
     enderman: bool,
@@ -438,6 +441,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.skeleton {
         return skeleton::handle(bot, event).await;
+    }
+    if state.wildlife {
+        return wildlife::handle(bot, event).await;
     }
     if state.special_mobs {
         return special_mobs::handle(bot, event).await;

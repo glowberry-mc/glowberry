@@ -199,6 +199,7 @@ pub struct MobType {
 
 #[derive(Clone, Copy)]
 pub enum NaturalSpawn {
+    Bat,
     Ocelot,
     Animal {
         ground_tag: TagKey,
@@ -344,7 +345,7 @@ pub struct MobHooks {
     pub fire_immune: bool,
     /// Hurt by 1 each tick spent in water or rain.
     pub water_sensitive: bool,
-    /// Flies without gravity, with the same drag along all three axes.
+    /// Airborne steering replaces ground navigation.
     pub flight: Option<FlightGoal>,
     /// Aquatic breathing, movement and interaction rules for this type.
     pub swimmer: Option<&'static Swimmer>,
@@ -396,6 +397,7 @@ pub struct Split {
 /// Flight goals supply their own steering before the shared movement tick.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum FlightGoal {
+    Roost,
     Charge,
     Drift,
     Swoop,
@@ -1274,6 +1276,9 @@ impl Mob {
             damage - self.last_damage
         };
         self.last_damage = damage;
+        if self.ty.hooks.flight == Some(FlightGoal::Roost) {
+            vanilla::bat::set_roosting(self, false);
+        }
         if self.ty.breeding.is_some() {
             self.goals.set_in_love(0);
         }
@@ -1522,7 +1527,14 @@ impl Mob {
         }
         self.sync.dirty |= self.air != before_air;
 
-        if self.vehicle != 0 || matches!(drive, Some(super::riding::Drive::Reported)) {
+        // A mounted bat still steers before returning to its seat. With AI
+        // disabled it keeps its velocity but skips travel and gravity.
+        let skip_travel = if self.ty.hooks.flight == Some(FlightGoal::Roost) {
+            self.no_ai
+        } else {
+            self.vehicle != 0
+        };
+        if skip_travel || matches!(drive, Some(super::riding::Drive::Reported)) {
             // Riders still age and take environmental damage. Their seat or
             // the controlling client supplied this tick's movement already.
             if result.damage.is_none() {
@@ -1538,17 +1550,14 @@ impl Mob {
                 .data()
                 .friction
         });
-        // Bees clear horizontal drift before steering so the smallest
-        // corrections towards a flower survive until the move.
+        // Bees and bats clear drift before steering. Keep their small corrections.
         if (fluid.is_none() || swimmer.is_some())
-            && self.ty.hooks.flight != Some(FlightGoal::Pollinate)
+            && !matches!(
+                self.ty.hooks.flight,
+                Some(FlightGoal::Pollinate | FlightGoal::Roost)
+            )
         {
-            // This also clears the small vertical pull of a nearly level lead.
-            for speed in &mut self.vel {
-                if speed.abs() < 0.003 {
-                    *speed = 0.0;
-                }
-            }
+            self.clear_small_motion();
         }
         if let Some(super::riding::Drive::Input {
             forward,
@@ -1680,6 +1689,7 @@ impl Mob {
         if self.pos[1] < f64::from(MIN_Y - 64) {
             result.damage = Some((Hazard::Void, f32::MAX));
         }
+        let airborne = !matches!(self.ty.hooks.flight, None | Some(FlightGoal::Roost));
         let friction = if wet
             && !self.no_ai
             && let Some(kind) = swimmer
@@ -1710,7 +1720,7 @@ impl Mob {
             };
             if levitation > 0 {
                 self.vel[1] += (0.05 * f64::from(levitation) - self.vel[1]) * 0.2;
-            } else if !self.flags.no_gravity() && self.ty.hooks.flight.is_none() {
+            } else if !self.flags.no_gravity() && !airborne {
                 self.vel[1] -= if wet {
                     0.02
                 } else if slow_falling {
@@ -1721,8 +1731,10 @@ impl Mob {
             }
             self.vel[1] *= if wet {
                 0.8
-            } else if self.ty.hooks.flight.is_some() {
+            } else if airborne {
                 friction
+            } else if self.ty.hooks.flight == Some(FlightGoal::Roost) {
+                f64::from(0.98_f32)
             } else {
                 0.98
             };
@@ -1765,6 +1777,14 @@ impl Mob {
             self.advance_life(rng, &mut result);
         }
         result
+    }
+
+    pub fn clear_small_motion(&mut self) {
+        for speed in &mut self.vel {
+            if speed.abs() < 0.003 {
+                *speed = 0.0;
+            }
+        }
     }
 
     /// Clear horizontal drift before adding this tick's steering.

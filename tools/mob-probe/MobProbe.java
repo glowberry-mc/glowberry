@@ -482,7 +482,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
+            boolean live = List.of("bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -540,6 +540,12 @@ public final class MobProbe {
                         rules(level);
                         if (netherRules) netherSpawnGroups(level);
                     }
+                    case "bat-spawns" -> batSpawns(server.overworld());
+                    case "bats" -> bats(server.overworld());
+                    case "bat-flight" -> batFlight(server.overworld());
+                    case "bat-night3" -> batNight3(server.overworld());
+                    case "bat-floor" -> batFloor(server.overworld());
+                    case "bat-dark" -> batDark(server.overworld());
                     case "slimes" -> slimes(server.overworld());
                     case "natural" -> natural(server.overworld(), args);
                     case "suffocation" -> suffocation(server.overworld());
@@ -778,14 +784,7 @@ public final class MobProbe {
             if (test.equals("roof")) {
                 for (int x = 6; x <= 10; x++) for (int z = 4; z <= 8; z++)
                     world.setBlockAndUpdate(new BlockPos(x, 106, z), Blocks.STONE.defaultBlockState());
-                var light = world.getChunkSource().getLightEngine();
-                var ready = light.waitForPendingTasks(0, 0);
-                for (int i = 0; i < 5000 && !ready.isDone(); i++) {
-                    light.tryScheduleUpdate();
-                    world.getChunkSource().pollTask();
-                    Thread.sleep(1);
-                }
-                if (!ready.isDone()) throw new IllegalStateException("Roof light did not settle");
+                awaitRoofLight(world);
             }
             player.doTick();
             player.setDeltaMovement(Vec3.ZERO);
@@ -5353,6 +5352,271 @@ public final class MobProbe {
         }
     }
 
+    static String batDraws(ServerLevel world, BlockPos pos, EntitySpawnReason reason) {
+        var rng = new LegacyRandomSource(1);
+        long bits = 0;
+        for (int i = 0; i < 64; i++)
+            if (SpawnPlacements.checkSpawnRules(EntityTypes.BAT, world, reason, pos, rng)) bits |= 1L << i;
+        return "bits=" + bits + " next=" + rng.nextInt();
+    }
+
+    static void batCase(ServerLevel world, String label, BlockPos pos) throws InterruptedException {
+        awaitRoofLight(world);
+        for (String time : List.of("noon", "midnight")) {
+            cmd(world, "time set " + time);
+            world.updateSkyBrightness();
+            dump.printf("case %s %s y=%d sea=%d ws=%d mb=%d below=%s sky=%d block=%d darken=%d maxlocal=%d %s%n", label, time, pos.getY(),
+                world.getSeaLevel(), world.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, pos.getX(), pos.getZ()),
+                world.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, pos.getX(), pos.getZ()),
+                world.getBlockState(pos.below()).getBlock(),
+                world.getBrightness(LightLayer.SKY, pos), world.getBrightness(LightLayer.BLOCK, pos), world.getSkyDarken(),
+                world.getMaxLocalRawBrightness(pos), batDraws(world, pos, EntitySpawnReason.NATURAL));
+        }
+    }
+
+    static void batFill(ServerLevel world, int x0, int y0, int z0, int x1, int y1, int z1, net.minecraft.world.level.block.state.BlockState state) {
+        for (int x = x0; x <= x1; x++) for (int y = y0; y <= y1; y++) for (int z = z0; z <= z1; z++)
+            world.setBlockAndUpdate(new BlockPos(x, y, z), state);
+    }
+
+    static void batRoom(ServerLevel world, String label, int cx, int floorY, net.minecraft.world.level.block.state.BlockState floor) throws InterruptedException {
+        var stone = Blocks.STONE.defaultBlockState();
+        var air = Blocks.AIR.defaultBlockState();
+        batFill(world, cx - 2, floorY, 6, cx + 2, floorY + 4, 10, stone);
+        batFill(world, cx - 1, floorY + 1, 7, cx + 1, floorY + 3, 9, air);
+        if (floor != null) world.setBlockAndUpdate(new BlockPos(cx, floorY, 8), floor);
+        batCase(world, label, new BlockPos(cx, floorY + 1, 8));
+    }
+
+    static void batDark(ServerLevel world) throws InterruptedException {
+        var stone = Blocks.STONE.defaultBlockState();
+        var air = Blocks.AIR.defaultBlockState();
+        world.setBlockAndUpdate(new BlockPos(8, -1, 8), stone);
+        for (int half : new int[] {3, 7, 8, 9, 10, 11}) {
+            batFill(world, 8 - half, 2, 8 - half, 8 + half, 2, 8 + half, stone);
+            awaitRoofLight(world);
+            var pos = new BlockPos(8, 0, 8);
+            for (String time : List.of("noon", "sunset", "midnight")) {
+                cmd(world, "time set " + (time.equals("sunset") ? "12500" : time));
+                world.updateSkyBrightness();
+                for (var reason : List.of(EntitySpawnReason.NATURAL, EntitySpawnReason.SPAWNER)) {
+                    dump.printf("dark %s %s sky=%d darken=%d maxlocal=%d %s%n", time, reason,
+                        world.getBrightness(LightLayer.SKY, pos), world.getSkyDarken(), world.getMaxLocalRawBrightness(pos), batDraws(world, pos, reason));
+                }
+            }
+            batFill(world, 8 - half, 2, 8 - half, 8 + half, 2, 8 + half, air);
+        }
+    }
+
+    static void batFloor(ServerLevel world) throws InterruptedException {
+        int cx = 40;
+        var stone = Blocks.STONE.defaultBlockState();
+        var air = Blocks.AIR.defaultBlockState();
+        for (var floor : List.of(Blocks.STONE, Blocks.DEEPSLATE, Blocks.TUFF, Blocks.GRANITE, Blocks.COBBLESTONE, Blocks.GRAVEL,
+                Blocks.GRASS_BLOCK, Blocks.DIRT, Blocks.NETHERRACK, Blocks.MOSS_BLOCK)) {
+            batFill(world, cx - 2, -1, 6, cx + 2, 3, 10, stone);
+            batFill(world, cx - 1, 0, 7, cx + 1, 2, 9, air);
+            world.setBlockAndUpdate(new BlockPos(cx, -1, 8), floor.defaultBlockState());
+            awaitRoofLight(world);
+            var pos = new BlockPos(cx, 0, 8);
+            for (var reason : List.of(EntitySpawnReason.NATURAL, EntitySpawnReason.SPAWNER)) {
+                dump.printf("floor %s %s light=%d %s%n", BuiltInRegistries.BLOCK.getKey(floor), reason,
+                    world.getMaxLocalRawBrightness(pos), batDraws(world, pos, reason));
+            }
+            cx += 16;
+        }
+    }
+
+    static void batNight3(ServerLevel world) throws InterruptedException {
+        batRoom(world, "y0-stone", 40, -1, null);
+        batRoom(world, "y0-grass", 56, -1, Blocks.GRASS_BLOCK.defaultBlockState());
+        batRoom(world, "y0-dirt", 72, -1, Blocks.DIRT.defaultBlockState());
+        batRoom(world, "ground-stone", 88, -61, null);
+        batRoom(world, "ground-grass", 104, -61, Blocks.GRASS_BLOCK.defaultBlockState());
+        batRoom(world, "y-50-stone", 120, -51, null);
+        batRoom(world, "y-56-stone", 136, -57, null);
+        batRoom(world, "y-60air-stone", 152, -61, null);
+        // overhang over a stone floor at ground level, sky 7 at the bat
+        var stone = Blocks.STONE.defaultBlockState();
+        batFill(world, 168 - 7, -58, 8 - 7, 168 + 7, -58, 8 + 7, stone);
+        world.setBlockAndUpdate(new BlockPos(168, -61, 8), stone);
+        batCase(world, "ground-roof7-stone", new BlockPos(168, -60, 8));
+        batFill(world, 200 - 7, 2, 8 - 7, 200 + 7, 2, 8 + 7, stone);
+        world.setBlockAndUpdate(new BlockPos(200, -1, 8), Blocks.GRASS_BLOCK.defaultBlockState());
+        batCase(world, "y0-roof7-grass", new BlockPos(200, 0, 8));
+    }
+
+    static void batFlight(ServerLevel world) {
+        for (int seed = 0; seed < 4; seed++) {
+            var bat = EntityTypes.BAT.create(world, EntitySpawnReason.NATURAL);
+            bat.setPos(8.5, 100, 8.5);
+            bat.setResting(false);
+            bat.setYRot(0);
+            world.addFreshEntity(bat);
+            bat.getRandom().setSeed(seed);
+            for (int t = 0; t < 300; t++) {
+                bat.tick();
+                var v = bat.getDeltaMovement();
+                dump.printf("fly %d %d %s %s %s %s %s %s %s%n", seed, t, bat.getX(), bat.getY(), bat.getZ(),
+                    v.x, v.y, v.z, bat.getYRot());
+            }
+            bat.discard();
+        }
+    }
+
+    static void bats(ServerLevel world) {
+        var ceiling = new BlockPos(8, 81, 8);
+        var slab = Blocks.STONE_SLAB.defaultBlockState();
+        for (var state : List.of(Blocks.STONE.defaultBlockState(), Blocks.GLASS.defaultBlockState(),
+                Blocks.ICE.defaultBlockState(), Blocks.OAK_LEAVES.defaultBlockState(), slab,
+                slab.setValue(BlockStateProperties.SLAB_TYPE, SlabType.TOP),
+                Blocks.REDSTONE_BLOCK.defaultBlockState(), Blocks.OBSERVER.defaultBlockState(), Blocks.HOPPER.defaultBlockState(),
+                Blocks.OAK_FENCE.defaultBlockState(), Blocks.WATER.defaultBlockState(), Blocks.SOUL_SAND.defaultBlockState(),
+                Blocks.SLIME_BLOCK.defaultBlockState(), Blocks.AIR.defaultBlockState())) {
+            world.setBlockAndUpdate(ceiling, state);
+            var bat = EntityTypes.BAT.create(world, EntitySpawnReason.NATURAL);
+            bat.setPos(8.5, 80, 8.5);
+            bat.setResting(true);
+            world.addFreshEntity(bat);
+            bat.tick();
+            dump.printf("ceiling %d %s%n", Block.getId(state), bat.isResting());
+            bat.discard();
+        }
+        for (String mode : List.of("noai", "dying", "riding")) for (double speed : new double[]{0, 0.002, 0.004}) {
+            var bat = EntityTypes.BAT.create(world, EntitySpawnReason.NATURAL);
+            bat.setPos(8.5, 80, 8.5);
+            bat.setResting(false);
+            world.addFreshEntity(bat);
+            var pig = EntityTypes.PIG.create(world, EntitySpawnReason.NATURAL);
+            if (mode.equals("noai")) bat.setNoAi(true);
+            if (mode.equals("dying")) bat.setHealth(0);
+            if (mode.equals("riding")) {
+                pig.setPos(8.5, 80, 8.5);
+                world.addFreshEntity(pig);
+                if (!bat.startRiding(pig, true, false)) throw new IllegalStateException(mode);
+            }
+            bat.getRandom().setSeed(42);
+            bat.setDeltaMovement(speed, -speed, speed);
+            if (bat.isPassenger()) bat.rideTick();
+            else bat.tick();
+            var v = bat.getDeltaMovement();
+            dump.printf("drift %s %s %s %s %s %s %s %s%n", mode, speed, bat.getX(), bat.getY(), bat.getZ(), v.x, v.y, v.z);
+            bat.discard();
+            pig.discard();
+        }
+
+        var client = new CombatClient() {
+            @Override public void send(net.minecraft.network.protocol.Packet<?> packet,
+                    io.netty.channel.ChannelFutureListener listener, boolean flush) {
+                if (packet instanceof net.minecraft.network.protocol.game.ClientboundLevelEventPacket e)
+                    events.add("event:" + e.getType() + ":" + e.getPos().getX() + ":" + e.getPos().getY()
+                        + ":" + e.getPos().getZ() + ":" + e.getData());
+                else if (packet instanceof ClientboundSoundPacket p)
+                    events.add(p.getSound().value().location().getPath());
+                else if (packet instanceof net.minecraft.network.protocol.game.ClientboundSoundEntityPacket p)
+                    events.add(p.getSound().value().location().getPath());
+                else if (packet instanceof ClientboundBundlePacket b) b.subPackets().forEach(this::send);
+            }
+        };
+        var player = client.join(world, "Listener");
+        var roof = new BlockPos(8, 81, 8);
+        for (String cause : List.of("roof", "player", "hit")) {
+            world.setBlockAndUpdate(roof, Blocks.STONE.defaultBlockState());
+            player.setPos(8.5, 80, 18.5);
+            var bat = EntityTypes.BAT.create(world, EntitySpawnReason.NATURAL);
+            bat.setPos(8.5, 80, 8.5);
+            bat.finalizeSpawn(world, world.getCurrentDifficultyAt(roof), EntitySpawnReason.NATURAL, null);
+            world.addFreshEntity(bat);
+            dump.printf("stats %s %s %s %s %s %s %s %s%n", bat.getBbWidth(), bat.getBbHeight(), bat.getEyeHeight(),
+                bat.getMaxSpawnClusterSize(), bat.isBaby(), bat.getHealth(), EntityTypes.BAT.clientTrackingRange(),
+                bat.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO).consumesAction());
+            bat.getRandom().setSeed(42);
+            for (int t = 0; t < 5; t++) {
+                client.events.clear();
+                if (t == 1) player.setPos(8.5, 80, 12.5);
+                if (t == 2) switch (cause) {
+                    case "player" -> player.setPos(8.5, 80, 11.5);
+                    case "roof" -> world.setBlockAndUpdate(roof, Blocks.AIR.defaultBlockState());
+                    case "hit" -> bat.hurtServer(world, bat.damageSources().generic(), 1);
+                }
+                bat.tick();
+                var nbt = saveMob(world, bat);
+                dump.printf("frame %s %d %s %s %s %s %s %s %s %s %s %s%n", cause, t, bat.getX(), bat.getY(), bat.getZ(),
+                    bat.getDeltaMovement().x, bat.getDeltaMovement().y, bat.getDeltaMovement().z,
+                    nbt.getByteOr("BatFlags", (byte)-1), waterData(bat), bat.getHealth(), client.drain());
+            }
+            bat.hurtServer(world, bat.damageSources().playerAttack(player), 40);
+            dump.printf("loot %d %d%n", world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, PLOT).size(),
+                world.getEntitiesOfClass(net.minecraft.world.entity.ExperienceOrb.class, PLOT).size());
+            bat.discard();
+        }
+        world.getServer().getPlayerList().remove(player);
+    }
+
+    static void awaitRoofLight(ServerLevel world) throws InterruptedException {
+        var light = world.getChunkSource().getLightEngine();
+        var ready = light.waitForPendingTasks(0, 0);
+        for (int i = 0; i < 30000 && !ready.isDone(); i++) {
+            light.tryScheduleUpdate();
+            world.getChunkSource().pollTask();
+            Thread.sleep(1);
+        }
+        if (!ready.isDone()) throw new IllegalStateException("Roof light did not settle");
+    }
+
+    static void batSpawns(ServerLevel world) throws InterruptedException {
+        dump.printf("date %s %s%n", net.minecraft.util.SpecialDates.dayNow(), net.minecraft.util.SpecialDates.isHalloween());
+        var attribute = net.minecraft.world.attribute.EnvironmentAttributes.NATURAL_MOB_SPAWNS;
+        for (var biome : world.registryAccess().lookupOrThrow(Registries.BIOME).listElements().toList()) {
+            var settings = biome.value().getAttributes().get(attribute);
+            dump.printf("pack %s", biome.getRegisteredName());
+            if (settings != null) {
+                var lists = settings.applyModifier(net.minecraft.world.level.biome.MobSpawnSettings.EMPTY);
+                for (var row : lists.getMobsToSpawn(MobCategory.AMBIENT).unwrap()) {
+                    var spawn = row.value();
+                    dump.printf(" %s %d %d %d", BuiltInRegistries.ENTITY_TYPE.getKey(spawn.type()), row.weight(),
+                        spawn.count().minInclusive(), spawn.count().maxInclusive());
+                }
+            }
+            dump.println();
+        }
+        for (int y : new int[]{-40, 0, 24, 58, 59, 60, 61, 62, 63, 64, 65}) for (int light = 0; light <= 8; light++) {
+            var point = new BlockPos(8, y, 8);
+            int brightness = light;
+            var level = (ServerLevelAccessor) Proxy.newProxyInstance(ServerLevelAccessor.class.getClassLoader(),
+                new Class<?>[]{ServerLevelAccessor.class}, (self, method, args) -> switch (method.getName()) {
+                    case "getBlockState" -> point.below().equals(args[0]) ? Blocks.STONE.defaultBlockState() : Blocks.AIR.defaultBlockState();
+                    case "getHeightmapPos" -> {
+                        if (!args[0].toString().equals("WORLD_SURFACE")) throw new AssertionError(args[0]);
+                        yield new BlockPos(8, 64, 8);
+                    }
+                    case "getMaxLocalRawBrightness", "getRawBrightness", "getBrightness" -> brightness;
+                    default -> method.invoke(world, args);
+                });
+            for (var reason : List.of(EntitySpawnReason.NATURAL, EntitySpawnReason.SPAWNER)) {
+                var rng = new LegacyRandomSource(1);
+                long bits = 0;
+                for (int i = 0; i < 64; i++)
+                    if (SpawnPlacements.checkSpawnRules(EntityTypes.BAT, level, reason, point, rng)) bits |= 1L << i;
+                dump.printf("roll %s %s %d %d %s %d %d%n", java.time.LocalDate.now(), reason, y, light,
+                    SpawnPlacements.isSpawnPositionOk(EntityTypes.BAT, level, point), bits, rng.nextInt());
+            }
+        }
+
+        cmd(world, "time set midnight");
+        world.updateSkyBrightness();
+        for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++)
+            world.setBlockAndUpdate(new BlockPos(x, -58, z), Blocks.STONE.defaultBlockState());
+        awaitRoofLight(world);
+        var pos = new BlockPos(8, -60, 8);
+        var rng = new LegacyRandomSource(1);
+        long bits = 0;
+        for (int i = 0; i < 64; i++)
+            if (SpawnPlacements.checkSpawnRules(EntityTypes.BAT, world, EntitySpawnReason.NATURAL, pos, rng))
+                bits |= 1L << i;
+        dump.printf("night %d %d %d %d%n", world.getBrightness(LightLayer.SKY, pos), world.getSkyDarken(), bits, rng.nextInt());
+    }
+
     static void slimes(ServerLevel world) {
         var server = world.getServer();
         server.setDifficulty(Difficulty.NORMAL, true);
@@ -6059,7 +6323,7 @@ public final class MobProbe {
     static void despawn(ServerLevel world, ServerPlayer player) throws Exception {
         var random = Entity.class.getDeclaredField("random");
         random.setAccessible(true);
-        for (var type : List.of(EntityTypes.ZOMBIE, EntityTypes.COD, EntityTypes.SQUID, EntityTypes.PILLAGER)) {
+        for (var type : List.of(EntityTypes.ZOMBIE, EntityTypes.COD, EntityTypes.SQUID, EntityTypes.PILLAGER, EntityTypes.BAT)) {
             for (int distance : new int[] {31, 32, 33, 64, 65, 128, 129}) {
                 for (int idle : new int[] {600, 601}) {
                     for (int roll : new int[] {0, 1}) {
@@ -6087,7 +6351,7 @@ public final class MobProbe {
             }
         }
         for (var type : List.of(EntityTypes.PIG, EntityTypes.COW, EntityTypes.SHEEP, EntityTypes.CHICKEN,
-            EntityTypes.ZOMBIE, EntityTypes.CREEPER, EntityTypes.SKELETON, EntityTypes.STRAY)) {
+            EntityTypes.ZOMBIE, EntityTypes.CREEPER, EntityTypes.SKELETON, EntityTypes.STRAY, EntityTypes.BAT)) {
             for (int distance : new int[] {32, 129}) {
                 var mob = type.create(world, EntitySpawnReason.COMMAND);
                 mob.setPos(player.position().add(distance, 0, 0));

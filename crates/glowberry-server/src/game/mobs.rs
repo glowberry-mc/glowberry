@@ -1,6 +1,7 @@
 //! Entity ticking, mob interactions and client tracking on the game thread.
 
 mod aquatic;
+mod bat;
 mod breeding;
 mod companions;
 pub(super) mod nether;
@@ -437,6 +438,7 @@ impl Game {
             }
         } else if !mob.no_ai
             && mob.health > 0.0
+            && mob.ty.hooks.flight != Some(FlightGoal::Roost)
             && mob
                 .ty
                 .hooks
@@ -485,6 +487,7 @@ impl Game {
         };
         let flight = self.entities.mob(slot).ty.hooks.flight;
         match flight {
+            Some(FlightGoal::Roost) => self.fly_bat(slot),
             Some(FlightGoal::Drift) => self.fly_ghast(slot),
             Some(FlightGoal::Swoop) => self.fly_phantom(slot),
             Some(FlightGoal::Perch) if self.fly_parrot(slot, target) => return,
@@ -525,6 +528,12 @@ impl Game {
             )
         };
         let mut result = mob.tick_motion(&self.world, target.as_ref(), step, drive, &mut self.rng);
+        if flight == Some(FlightGoal::Roost) {
+            bat::finish_motion(mob);
+            if mob.vehicle != 0 {
+                mob.pos = before;
+            }
+        }
         if result.horizontal_collision
             && mob.ty.hooks.attack == Some(AttackGoal::Raider(vanilla::illager::Role::Ravager))
         {
@@ -1524,6 +1533,7 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
     let name = if full { custom_name(mob) } else { None };
     let particles = mob.effects.particles();
     let ageable = mob.ty.hostile.is_none()
+        && mob.ty.hooks.flight != Some(FlightGoal::Roost)
         && mob.data::<Golem>().is_none()
         && !matches!(
             mob.type_id.name(),
