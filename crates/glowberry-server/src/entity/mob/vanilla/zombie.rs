@@ -1,4 +1,5 @@
 use super::*;
+use glowberry_features::random::CarverRandom;
 use hostile::{Baby, Despawn, Hostile, Melee, PlayerTargeting};
 
 pub(super) const ZOMBIE: MobType = MobType {
@@ -405,36 +406,101 @@ pub(super) static NAUTILUS: MobType = MobType {
     ..MOUNT
 };
 
-/// Keep the two common rolls out of the saved NBT allocation until snapshot time.
+// Conversion timers use bytes 0 to 3. Villager levels and frostbite flags
+// occupy the low bits of byte 4. Replay the UUID stream for exact doubles.
+const ROLLED: u8 = 0x40;
+const LEADER: u8 = 0x80;
+
 #[derive(Clone, Copy)]
 pub(crate) struct SpawnBonuses {
-    pub reinforcements: f64,
-    pub resistance: f64,
+    reinforcements: f64,
+    resistance: f64,
+    max_health: Option<f64>,
 }
 
 impl SpawnBonuses {
-    pub fn read(reinforcements: &Tag, resistance: &Tag) -> Option<Self> {
-        let base = |entry: &Tag, id: &str| {
-            let attr = entry.as_compound()?;
-            if attr.len() != 2 || attr.str("id")? != id {
-                return None;
-            }
-            let Tag::Double(value) = attr.get("base")? else {
-                return None;
-            };
-            value.is_finite().then_some(*value)
+    fn start(mob: &Mob) -> (Self, CarverRandom) {
+        let mut rng = CarverRandom::new(mob.uuid.as_u128() as i64);
+        let reinforcements = if mob.type_id.name() == nether::ZOMBIFIED {
+            0.
+        } else {
+            rng.next_f64() * 0.1
         };
-        Some(Self {
-            reinforcements: base(reinforcements, "minecraft:spawn_reinforcements")?,
-            resistance: base(resistance, "minecraft:knockback_resistance")?,
-        })
+        let resistance = rng.next_f64() * 0.05;
+        (
+            Self {
+                reinforcements,
+                resistance,
+                max_health: None,
+            },
+            rng,
+        )
     }
 
-    pub fn entries(self) -> [(&'static str, f64); 2] {
-        [
-            ("minecraft:spawn_reinforcements", self.reinforcements),
-            ("minecraft:knockback_resistance", self.resistance),
-        ]
+    pub fn apply(mob: &mut Mob, factor: f32) {
+        let (_, mut rng) = Self::start(mob);
+        let extra = rng.next_f64() * 1.5 * f64::from(factor);
+        if extra > 1. {
+            mob.follow_bonus += (1. + mob.follow_bonus) * extra;
+        }
+        mob.state[4] |= ROLLED;
+        if rng.next_f32() < 0.05 * factor {
+            mob.state[4] |= LEADER;
+            mob.flags.set_breaks_doors(true);
+            mob.health = mob.max_health();
+        }
+    }
+
+    pub fn get(mob: &Mob) -> Option<Self> {
+        if mob.state[4] & ROLLED == 0
+            || !(infects(mob.type_id.name()) || mob.type_id.name() == nether::ZOMBIFIED)
+        {
+            return None;
+        }
+        Some(Self::roll(mob, mob.state[4] & LEADER != 0))
+    }
+
+    fn roll(mob: &Mob, leader: bool) -> Self {
+        let (mut rolls, mut rng) = Self::start(mob);
+        if leader {
+            rng.next_f64(); // Follow range
+            rng.next_f32(); // Leader chance
+            rolls.reinforcements += 0.5 + 0.25 * rng.next_f64();
+            rolls.max_health = Some(f64::from(mob.ty.max_health) * (2. + 3. * rng.next_f64()));
+        }
+        rolls
+    }
+
+    // Only discard NBT if we can reproduce every entry bit for bit.
+    pub fn restore(mob: &mut Mob, entries: &[Tag]) -> bool {
+        let leader = entries.len() == 3;
+        if !matches!(entries.len(), 2 | 3) {
+            return false;
+        }
+        let expected = Self::roll(mob, leader);
+        for (entry, (id, base)) in entries.iter().zip(expected.entries()) {
+            let Some(attr) = entry.as_compound() else {
+                return false;
+            };
+            if attr.len() != 2
+                || attr.str("id") != Some(id)
+                || !matches!(attr.get("base"), Some(Tag::Double(value)) if value.to_bits() == base.to_bits())
+            {
+                return false;
+            }
+        }
+        mob.state[4] |= ROLLED | if leader { LEADER } else { 0 };
+        true
+    }
+
+    pub fn entries(self) -> impl Iterator<Item = (&'static str, f64)> {
+        self.max_health
+            .map(|value| ("minecraft:max_health", value))
+            .into_iter()
+            .chain([
+                ("minecraft:spawn_reinforcements", self.reinforcements),
+                ("minecraft:knockback_resistance", self.resistance),
+            ])
     }
 }
 
@@ -458,7 +524,9 @@ const FINALIZED: u8 = 8;
 pub(crate) fn set_infected(mob: &mut Mob, kind: u8, profession: u8, level: i32, finalized: bool) {
     mob.voice = kind;
     mob.variant = profession;
-    mob.state[4] = level.clamp(1, 5) as u8 | if finalized { FINALIZED } else { 0 };
+    mob.state[4] = (mob.state[4] & (ROLLED | LEADER))
+        | level.clamp(1, 5) as u8
+        | if finalized { FINALIZED } else { 0 };
 }
 
 pub(crate) fn infected_level(mob: &Mob) -> i32 {

@@ -1514,7 +1514,7 @@ fn write_mob(mob: Mob) -> Compound {
     // Build ordinary attribute lists only when saving. Preserve custom bases and modifiers.
     let scaled = mob.ty.hooks.scaled_attributes;
     let rolled = mob.data::<Bases>();
-    let bonuses = mob.data::<SpawnBonuses>().copied();
+    let bonuses = SpawnBonuses::get(&mob);
     if (!scaled.is_empty() || rolled.is_some() || bonuses.is_some())
         && let Some(Tag::List(entries)) = nbt.get_mut("attributes")
     {
@@ -1523,7 +1523,7 @@ fn write_mob(mob: Mob) -> Compound {
             .iter()
             .map(|&(name, base)| (name, base(&mob)))
             .chain(rolled.into_iter().flat_map(Bases::entries))
-            .chain(bonuses.into_iter().flat_map(|rolls| rolls.entries()))
+            .chain(bonuses.into_iter().flat_map(SpawnBonuses::entries))
         {
             if !attrs
                 .iter()
@@ -1595,16 +1595,14 @@ fn inline_attributes(mob: &mut Mob, value: &Tag) -> bool {
     if entries.is_empty() {
         return true;
     }
-    // Recognise only our exact common spawn layout. Leaders, changed bases
-    // and custom modifiers keep the full list.
-    if let [follow, reinforcements, resistance] = entries
+    // Changed bases and custom modifiers keep the full list.
+    if let [follow, bonuses @ ..] = entries
         && (zombie::infects(mob.type_id.name())
             || mob.type_id.name() == super::mob::nether::ZOMBIFIED)
         && let Some(amount) = follow_amount(follow, mob.ty.follow_range)
-        && let Some(bonuses) = SpawnBonuses::read(reinforcements, resistance)
+        && SpawnBonuses::restore(mob, bonuses)
     {
         mob.follow_bonus = amount;
-        mob.data = Some(Box::new(bonuses));
         return true;
     }
     let mut bases = Bases::EMPTY;
@@ -1695,26 +1693,32 @@ mod tests {
     #[test]
     fn spawn_flags_round_trip_without_extra_nbt() {
         let registry = MobRegistry::vanilla();
-        let mut zombie = Mob::new(crate::entity::mob::test_type("zombie"), 42, [0.; 3]);
-        zombie.follow_bonus = 0.03;
-        zombie.data = Some(Box::new(SpawnBonuses {
-            reinforcements: 0.08,
-            resistance: 0.04,
-        }));
-        zombie.flags.set_left_handed(true);
-        zombie.flags.set_breaks_doors(true);
-        zombie.flags.set_pickup(true);
-        let saved = write_mob(zombie);
-        let Some(StoredEntity::Mob(loaded)) = StoredEntity::read_single(&saved, &registry) else {
-            panic!("expected zombie");
-        };
-        assert!(
-            loaded.flags.left_handed() && loaded.flags.breaks_doors() && loaded.picks_up_loot()
-        );
-        assert_eq!(loaded.attribute("minecraft:spawn_reinforcements", 0.), 0.08);
-        assert_eq!(loaded.knockback_scale(), 0.96);
-        assert_eq!(loaded.follow_bonus, 0.03);
-        assert!(loaded.extra.is_none(), "{:?}", loaded.extra);
+        for factor in [0., 1.] {
+            let mut zombie = Mob::new(crate::entity::mob::test_type("zombie"), 16, [0.; 3]);
+            zombie.follow_bonus = 0.03;
+            SpawnBonuses::apply(&mut zombie, factor);
+            let expected = SpawnBonuses::get(&zombie).unwrap().entries();
+            zombie.flags.set_left_handed(true);
+            assert_eq!(zombie.flags.breaks_doors(), factor > 0.);
+            zombie.flags.set_pickup(true);
+            let saved = write_mob(zombie);
+            let Some(StoredEntity::Mob(loaded)) = StoredEntity::read_single(&saved, &registry)
+            else {
+                panic!("expected zombie");
+            };
+            assert!(
+                loaded.flags.left_handed()
+                    && loaded.flags.breaks_doors() == (factor > 0.)
+                    && loaded.picks_up_loot()
+            );
+            assert!(loaded.data.is_none());
+            for (id, value) in expected {
+                assert_eq!(loaded.attribute(id, 0.).to_bits(), value.to_bits());
+            }
+            assert_eq!(write_mob(loaded.clone()), saved);
+            assert_eq!(loaded.follow_bonus, 0.03);
+            assert!(loaded.extra.is_none(), "{:?}", loaded.extra);
+        }
     }
 
     #[test]

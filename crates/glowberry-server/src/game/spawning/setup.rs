@@ -393,32 +393,7 @@ impl Group {
                 partner = jockeys::roll(kind, true, rng);
             }
             undead_gear(mob, hard, factor, rng);
-            // The follow modifier uses the individual's stream, independently
-            // of the level draws for armour and the pack's baby roll.
-            let mut traits = CarverRandom::new(mob.uuid.as_u128() as i64);
-            let mut reinforcements = if name == nether::ZOMBIFIED {
-                0.
-            } else {
-                traits.next_f64() * 0.1
-            };
-            let resistance = traits.next_f64() * 0.05;
-            let extra = traits.next_f64() * 1.5 * f64::from(factor);
-            if extra > 1. {
-                mob.follow_bonus += (1. + mob.follow_bonus) * extra;
-            }
-            if traits.next_f32() < 0.05 * factor {
-                mob.flags.set_breaks_doors(true);
-                reinforcements += 0.5 + 0.25 * traits.next_f64();
-                mob.set_attribute(
-                    "minecraft:max_health",
-                    f64::from(mob.ty.max_health) * (2. + 3. * traits.next_f64()),
-                );
-                mob.health = mob.max_health();
-            }
-            mob.data = Some(Box::new(zombie::SpawnBonuses {
-                reinforcements,
-                resistance,
-            }));
+            zombie::SpawnBonuses::apply(mob, factor);
             if name == zombie::INFECTED {
                 zombie::settle_infected(mob, biome, |n| individual.below(n as i32) as usize);
             }
