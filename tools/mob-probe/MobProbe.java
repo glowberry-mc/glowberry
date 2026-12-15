@@ -5640,6 +5640,14 @@ public final class MobProbe {
                 }, (placed, original) -> {});
 
         }
+        for (int seed = 0; seed < 32; seed++) {
+            rng.setSeed(seed);
+            NaturalSpawner.spawnCategoryForChunk(MobCategory.AMBIENT, world, chunk,
+                (type, level, pos, original) -> false, (placed, original) -> {
+                    throw new AssertionError("Rejected ambient candidate was placed");
+                });
+            dump.printf("ambient-abort %d %d%n", seed, rng.nextInt());
+        }
         int[] floats = {0};
         var scripted = (RandomSource) Proxy.newProxyInstance(RandomSource.class.getClassLoader(),
             new Class<?>[] {RandomSource.class}, (self, method, values) -> {
@@ -5859,7 +5867,35 @@ public final class MobProbe {
         dump.printf("light %d %d %d %d/1000%n", sky, block, raw, allowed);
     }
 
-    static void despawn(ServerLevel world, ServerPlayer player) {
+    static void despawn(ServerLevel world, ServerPlayer player) throws Exception {
+        var random = Entity.class.getDeclaredField("random");
+        random.setAccessible(true);
+        for (var type : List.of(EntityTypes.ZOMBIE, EntityTypes.COD, EntityTypes.SQUID)) {
+            for (int distance : new int[] {31, 32, 33, 64, 65, 128, 129}) {
+                for (int idle : new int[] {600, 601}) {
+                    for (int roll : new int[] {0, 1}) {
+                        var mob = type.create(world, EntitySpawnReason.COMMAND);
+                        mob.setPos(player.position().add(distance, 0, 0));
+                        world.addFreshEntity(mob);
+                        mob.setNoActionTime(idle);
+                        int[] bound = {0};
+                        var original = mob.getRandom();
+                        random.set(mob, Proxy.newProxyInstance(RandomSource.class.getClassLoader(),
+                            new Class<?>[] {RandomSource.class}, (self, method, values) -> {
+                                if (method.getName().equals("nextInt") && values != null) {
+                                    bound[0] = (int) values[0];
+                                    return roll;
+                                }
+                                return method.invoke(original, values);
+                            }));
+                        mob.checkDespawn();
+                        dump.printf("idle-roll %s %d %d %d %d %s%n", BuiltInRegistries.ENTITY_TYPE.getKey(type),
+                            distance, idle, roll, bound[0], mob.isRemoved());
+                        mob.discard();
+                    }
+                }
+            }
+        }
         for (var type : List.of(EntityTypes.PIG, EntityTypes.COW, EntityTypes.SHEEP, EntityTypes.CHICKEN,
             EntityTypes.ZOMBIE, EntityTypes.CREEPER, EntityTypes.SKELETON, EntityTypes.STRAY)) {
             for (int distance : new int[] {32, 129}) {

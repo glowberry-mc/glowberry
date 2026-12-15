@@ -33,6 +33,7 @@ import net.minecraft.world.Difficulty;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
@@ -43,6 +44,8 @@ import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LocalMobCapCalculator;
+import net.minecraft.world.level.NaturalSpawner;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BedPart;
@@ -68,6 +71,10 @@ public final class RespawnProbe {
             var initialise = GameTestServer.class.getDeclaredMethod("initServer");
             initialise.setAccessible(true);
             initialise.invoke(server);
+            if (args.length != 0 && args[0].equals("categories")) {
+                categories(server.overworld());
+                System.exit(0);
+            }
             if (args.length != 0 && args[0].equals("cart")) {
                 cart(server.overworld());
                 System.exit(0);
@@ -416,6 +423,95 @@ public final class RespawnProbe {
         var v = player.getDeltaMovement();
         out.printf("%s %s %s %s %s %b %s %s %s %s%n", action, player.getX(), player.getY(), player.getZ(),
             player.getHealth(), pearl.isRemoved(), player.level().dimension().identifier(), v.x, v.y, v.z);
+    }
+
+    static void categories(ServerLevel world) throws Exception {
+        prepare(world);
+        var visitor = player(world, "Visitor", GameType.SURVIVAL);
+        visitor.setPos(8.5, 160, 5);
+        world.addNewPlayer(visitor);
+        var server = world.getServer();
+        server.setDifficulty(Difficulty.NORMAL, true);
+        var area = new net.minecraft.world.phys.AABB(SITE).inflate(12);
+        try (var out = new PrintWriter("categories.txt")) {
+            for (var category : MobCategory.values()) {
+                if (category == MobCategory.MISC) continue;
+                var local = new LocalMobCapCalculator(world.getChunkSource().chunkMap);
+                var chunk = world.getChunkAt(SITE).getPos();
+                for (int i = 0; i <= category.getMaxInstancesPerChunk(); i++) {
+                    if (i >= category.getMaxInstancesPerChunk() - 1)
+                        out.printf("cap %d %d %s%n", category.ordinal(), i, local.canSpawn(category, chunk));
+                    local.addMob(chunk, category);
+                }
+            }
+            // Find the first area large enough for one member of each category.
+            for (int areaSize = 1; areaSize <= 60; areaSize++) {
+                var state = NaturalSpawner.createState(areaSize, world, (key, accept) -> {},
+                    new LocalMobCapCalculator(world.getChunkSource().chunkMap));
+                var open = NaturalSpawner.getFilteredSpawningCategories(state, true, true);
+                for (var category : MobCategory.values()) {
+                    if (category != MobCategory.MISC)
+                        out.printf("global %d %d %s%n", category.ordinal(), areaSize, open.contains(category));
+                }
+            }
+            var attribute = net.minecraft.world.attribute.EnvironmentAttributes.NATURAL_MOB_SPAWNS;
+            for (var biome : world.registryAccess().lookupOrThrow(Registries.BIOME).listElements().toList()) {
+                var settings = biome.value().getAttributes().get(attribute);
+                if (settings == null) continue;
+                var lists = settings.applyModifier(net.minecraft.world.level.biome.MobSpawnSettings.EMPTY);
+                for (var category : MobCategory.values()) {
+                    int ticket = 0;
+                    for (var row : lists.getMobsToSpawn(category).unwrap()) {
+                        var spawn = row.value();
+                        out.printf("pack %s %d %d %s %d %d %d%n", biome.getRegisteredName(), category.ordinal(),
+                            ticket, BuiltInRegistries.ENTITY_TYPE.getKey(spawn.type()), row.weight(),
+                            spawn.count().minInclusive(), spawn.count().maxInclusive());
+                        ticket += row.weight();
+                    }
+                }
+                for (var type : BuiltInRegistries.ENTITY_TYPE) {
+                    var cost = lists.getMobSpawnCost(type);
+                    if (cost == null) continue;
+                    var field = new net.minecraft.world.level.PotentialCalculator();
+                    for (int n = 0; n < 3; n++) {
+                        for (int x = 0; x <= 20; x++) {
+                            double energy = field.getPotentialEnergyChange(SITE.east(x), cost.charge());
+                            out.printf("density %s %s %d %d %s%n", biome.getRegisteredName(),
+                                BuiltInRegistries.ENTITY_TYPE.getKey(type), n, x, energy <= cost.energyBudget());
+                        }
+                        field.addCharge(SITE.above(n), cost.charge());
+                    }
+                }
+            }
+            for (var scenario : List.of("day", "allow", "sky", "block", "solid", "near", "outside", "husk", "equipment", "table")) {
+                world.setBlock(SITE, Blocks.AIR.defaultBlockState(), 3);
+                world.setBlock(SITE.east(2), (scenario.equals("solid") ? Blocks.STONE : Blocks.AIR).defaultBlockState(), 3);
+                var rules = switch (scenario) {
+                    case "day" -> "";
+                    case "sky" -> ",custom_spawn_rules:{sky_light_limit:{min_inclusive:0,max_inclusive:14}}";
+                    case "block" -> ",custom_spawn_rules:{block_light_limit:{min_inclusive:1,max_inclusive:15}}";
+                    default -> ",custom_spawn_rules:{}";
+                };
+                var gear = scenario.equals("equipment") ? ",equipment:{mainhand:{id:'minecraft:diamond_sword',count:1}}" : "";
+                var commands = server.getCommands();
+                var source = server.createCommandSourceStack();
+                if (scenario.equals("near") || scenario.equals("outside"))
+                    commands.performPrefixedCommand(source, "summon zombie " + (scenario.equals("near") ? "13.2" : "13.4") + " 160 8.5");
+                if (scenario.equals("husk")) commands.performPrefixedCommand(source, "summon husk 12 160 8.5");
+                var table = scenario.equals("table") ? ",equipment:{loot_table:'minecraft:equipment/trial_chamber_ranged',slot_drop_chances:0.0f}" : "";
+                var nbt = "{Delay:0s,SpawnCount:1s,MaxNearbyEntities:1s,"
+                    + "MinSpawnDelay:3s,MaxSpawnDelay:3s,SpawnData:{entity:{id:'minecraft:zombie',Pos:[10.5d,160.0d,8.5d]"
+                    + gear + "}" + rules + table + "}}";
+                commands.performPrefixedCommand(source, "setblock 8 160 8 spawner" + nbt);
+                var block = (net.minecraft.world.level.block.entity.SpawnerBlockEntity)world.getBlockEntity(SITE);
+                net.minecraft.world.level.block.entity.SpawnerBlockEntity.serverTick(world, SITE, world.getBlockState(SITE), block);
+                var spawned = world.getEntities(visitor, area, e -> e.position().equals(new Vec3(10.5,160,8.5)));
+                boolean equipped = spawned.stream().anyMatch(e -> ((net.minecraft.world.entity.Mob)e).getMainHandItem().is(scenario.equals("table") ? Items.BOW : Items.DIAMOND_SWORD));
+                out.printf("spawner %s %d %s %d %s%n", scenario, spawned.size(), equipped,
+                    block.saveWithoutMetadata(world.registryAccess()).getIntOr("Delay", -1), nbt);
+                world.getEntities(visitor, area).forEach(Entity::discard);
+            }
+        }
     }
 
     static void cart(ServerLevel world) throws Exception {

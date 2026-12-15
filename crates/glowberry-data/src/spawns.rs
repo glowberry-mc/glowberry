@@ -76,6 +76,30 @@ pub fn category(entity: EntityTypeId) -> Option<Category> {
         .flatten()
 }
 
+/// Only species with a cost in the local biome contribute to spawn density.
+#[repr(C)]
+#[derive(Clone, Copy, glowberry_bake::Pod, glowberry_bake::Zeroable)]
+pub struct SpawnCost {
+    pub charge: f64,
+    pub budget: f64,
+    pub(crate) entity: EntityTypeId,
+    pub(crate) biome: u16,
+    pub(crate) padding: u32,
+}
+
+/// Avoid a biome lookup for species with no cost anywhere.
+pub fn cost(entity: EntityTypeId, biome: impl FnOnce() -> u16) -> Option<&'static SpawnCost> {
+    let mut costs = biome_data()
+        .costs
+        .iter()
+        .filter(|cost| cost.entity == entity);
+    let first = costs.next()?;
+    let biome = biome();
+    std::iter::once(first)
+        .chain(costs)
+        .find(|cost| cost.biome == biome)
+}
+
 pub struct SpawnList {
     pub weight: u32,
     pub entries: &'static [SpawnEntry],

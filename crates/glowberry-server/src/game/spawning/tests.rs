@@ -1660,3 +1660,198 @@ fn mount_groups_match_vanilla() {
     assert_eq!(groups, 9);
     game.shutdown();
 }
+
+#[test]
+fn categories_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_CATEGORY_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let biomes = glowberry_data::SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
+    let mut packs = 0;
+    let mut caps = 0;
+    let mut samples = 0;
+    for row in trace.lines() {
+        let fields = row.split_whitespace().collect::<Vec<_>>();
+        let number = |i: usize| fields[i].parse::<usize>().unwrap();
+        let biome = || biomes.id_of(fields[1]).unwrap() as u16;
+        match fields[0] {
+            "global" => {
+                let category = Category::ALL[number(1)];
+                assert_eq!(
+                    global_cap(category, number(2)) > 0,
+                    fields[3] == "true",
+                    "{row}"
+                );
+            }
+            "cap" => {
+                let category = Category::ALL[number(1)];
+                assert_eq!(
+                    number(2) < category.cap() as usize,
+                    fields[3] == "true",
+                    "{row}"
+                );
+                caps += 1;
+            }
+            "pack" => {
+                let list = spawns::natural(biome(), Category::ALL[number(2)]);
+                for ticket in number(3)..number(3) + number(5) {
+                    let entry = list.pick(ticket as u32).unwrap();
+                    assert_eq!(entry.entity.name(), fields[4], "{row}");
+                    assert_eq!(
+                        [entry.weight, entry.min, entry.max],
+                        [5, 6, 7].map(|i| number(i) as u8),
+                        "{row}"
+                    );
+                }
+                packs += 1;
+            }
+            "density" => {
+                let id = glowberry_data::EntityTypeId::from_name(fields[2]).unwrap();
+                let cost = spawns::cost(id, biome).unwrap();
+                let mut density = Density::default();
+                for y in 0..number(3) {
+                    density.add(BlockPos::new(0, y as i32, 0), cost);
+                }
+                assert_eq!(
+                    density.allows(BlockPos::new(number(4) as i32, 0, 0), cost),
+                    fields[5] == "true",
+                    "{row}"
+                );
+                samples += 1;
+            }
+            "spawner" => {}
+            _ => panic!("{row}"),
+        }
+    }
+    let total: usize = (0..biomes.entries.len())
+        .flat_map(|i| Category::ALL.map(|c| spawns::natural(i as u16, c).entries.len()))
+        .sum();
+    assert_eq!(packs, total);
+    assert_eq!(caps, Category::ALL.len() * 2);
+    assert!(samples > 0);
+}
+
+#[test]
+fn density_follows_counted_mobs_across_biomes() {
+    let (mut game, _dir) = flat_game();
+    let biomes = glowberry_data::SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
+    let valley = biomes.id_of("minecraft:soul_sand_valley").unwrap() as u16;
+    let forest = biomes.id_of("minecraft:warped_forest").unwrap() as u16;
+    game.world.add_test_chunk(ChunkPos { x: -1, z: 0 }, valley);
+    game.world.add_test_chunk(ChunkPos { x: 0, z: 0 }, forest);
+    for (x, persistent) in [(-0.5, false), (4.5, true), (5.5, false)] {
+        game.summon(
+            "minecraft:skeleton",
+            [x, 64., 0.5],
+            glowberry_nbt::Compound::new().with("PersistenceRequired", persistent),
+        )
+        .unwrap();
+    }
+    let enderman = glowberry_data::EntityTypeId::from_name("minecraft:enderman").unwrap();
+    let cost = spawns::cost(enderman, || forest).unwrap();
+    let world = SpawnWorld {
+        terrain: &game.world,
+        entities: &mut game.entities,
+        next_id: &mut game.next_entity_id,
+        entity_chunks: &game.entity_chunks,
+    };
+    let pass = &mut game.spawning;
+    assert_eq!(pass.count(&world)[Category::Monster as usize], 2);
+    // The valley skeleton is five blocks from the first cell and six from the second.
+    assert!(!pass.density.allows(BlockPos::new(4, 64, 0), cost));
+    assert!(pass.density.allows(BlockPos::new(5, 64, 0), cost));
+    world.entities.remove_where(|_, slot| slot.is_mob());
+    pass.count(&world);
+    assert!(pass.density.allows(BlockPos::new(4, 64, 0), cost));
+    game.world.shutdown();
+}
+
+#[test]
+fn idle_rolls_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_DESPAWN_TRACE") else {
+        return;
+    };
+    let (mut game, _dir) = flat_game();
+    game.world.set_difficulty(Difficulty::Normal);
+    join_probe(&mut game, [8., -60., 8.]);
+    let trace = std::fs::read_to_string(path).unwrap();
+    let mut cases = 0;
+    for row in trace
+        .lines()
+        .filter_map(|row| row.strip_prefix("idle-roll "))
+    {
+        let fields = row.split_whitespace().collect::<Vec<_>>();
+        let distance = fields[1].parse::<f64>().unwrap();
+        let slot = game
+            .summon(fields[0], [8. + distance, -60., 8.], Default::default())
+            .unwrap();
+        let mob = game.entities.mob_mut(slot);
+        let mut state = mob.goals.hostile();
+        state.idle_ticks = fields[2].parse().unwrap();
+        mob.goals.set_hostile(state);
+        let bound = fields[4].parse::<u32>().unwrap();
+        if bound > 0 {
+            let roll = fields[3].parse::<u32>().unwrap();
+            game.rng = (0..100_000)
+                .map(crate::rng::Rng::seeded)
+                .find(|rng| rng.clone().below(bound) == roll)
+                .unwrap();
+        }
+        let mut expected = game.rng.clone();
+        if bound > 0 {
+            expected.below(bound);
+        }
+        assert_eq!(game.check_despawn(slot, 11), fields[5] == "true", "{row}");
+        assert_eq!(game.rng.clone().next_u64(), expected.next_u64(), "{row}");
+        cases += 1;
+    }
+    assert!(cases > 0);
+    game.world.shutdown();
+}
+
+#[test]
+fn aborted_ambient_packs_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_AMBIENT_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (mut game, _dir) = flat_game();
+    join_probe(&mut game, [8., -60., 8.]);
+    game.spawning.collect_anchors(&game.players, true);
+    for x in 1..=7 {
+        for z in -3..=3 {
+            load(&mut game, ChunkPos { x, z });
+        }
+    }
+    let mut attempts = 0;
+    for row in trace
+        .lines()
+        .filter_map(|line| line.strip_prefix("ambient-abort "))
+    {
+        let (seed, next) = row.split_once(' ').unwrap();
+        game.spawning.random.reseed(seed.parse().unwrap());
+        let placed = game.spawning.try_chunk(
+            &mut SpawnWorld {
+                terrain: &game.world,
+                entities: &mut game.entities,
+                next_id: &mut game.next_entity_id,
+                entity_chunks: &game.entity_chunks,
+            },
+            ChunkPos { x: 4, z: 0 },
+            Category::Ambient,
+            11,
+            [-1024., -60., -1024.],
+            10,
+        );
+        assert_eq!(placed, 0);
+        assert_eq!(
+            game.spawning.random.next_i32(),
+            next.parse::<i32>().unwrap(),
+            "{row}"
+        );
+        attempts += 1;
+    }
+    assert!(attempts > 0);
+    game.world.shutdown();
+}

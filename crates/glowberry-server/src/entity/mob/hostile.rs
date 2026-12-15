@@ -243,6 +243,16 @@ const EQUIPMENT: [&str; 8] = [
 
 impl Mob {
     pub fn equip_loot(&mut self, name: &str, stack: &glowberry_protocol::item::ItemStack) {
+        self.set_equipment(name, stack, Some(2.0));
+        std::sync::Arc::make_mut(self.extra.as_mut().unwrap()).insert("PersistenceRequired", true);
+    }
+
+    pub(crate) fn set_equipment(
+        &mut self,
+        name: &str,
+        stack: &glowberry_protocol::item::ItemStack,
+        chance: Option<f32>,
+    ) {
         if name == "feet" {
             self.sync.flags |= super::MobSync::BOOTS_CHANGED;
         }
@@ -256,11 +266,12 @@ impl Mob {
             .compound_mut("equipment")
             .unwrap()
             .insert(name, stack.to_nbt(|_| {}).unwrap());
-        extra
-            .compound_mut("drop_chances")
-            .unwrap()
-            .insert(name, 2.0_f32);
-        extra.insert("PersistenceRequired", true);
+        if let Some(chance) = chance {
+            extra
+                .compound_mut("drop_chances")
+                .unwrap()
+                .insert(name, chance);
+        }
     }
 
     pub fn equipment(&self, slot: &str) -> glowberry_protocol::item::ItemStack {
