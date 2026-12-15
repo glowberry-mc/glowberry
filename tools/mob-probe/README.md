@@ -1240,6 +1240,9 @@ checks distances and idle rolls.
 ```sh
 tools/mob-probe/run.sh "$ref/rabbits" rabbits
 tools/mob-probe/run.sh "$ref/gardens" rabbit-gardens
+tools/mob-probe/run.sh "$ref/farms/spectator" rabbit-gardens spectator
+tools/mob-probe/run.sh "$ref/farms/creative" rabbit-gardens creative
+GLOWBERRY_RABBIT_FARMS="$ref/farms" \
 GLOWBERRY_RABBIT_TRACE="$ref/rabbits/mobs.txt" \
 GLOWBERRY_RABBIT_GARDENS="$ref/gardens/mobs.txt" cargo test -p glowberry-server --lib rabbit
 ```
@@ -1249,16 +1252,21 @@ carrots with `mob_griefing` disabled. A bite takes one stage and the break
 event carries the previous state and crop position. The saved delay falls
 by zero to two each tick. Individual draws differ on the shared game stream.
 
-The garden plots tick the level with a spectator watching. The probe
+The original 250 garden plots tick the level with a spectator watching. The probe
 silences random ambient sounds and records the bounds of the rabbit's
 private random draws (zero for a float). The replay regenerates them from
 the seed and supplies the search, stroll and hunger rolls to the usual
 mob tick. Live games use the shared game stream.
 
 The rabbit searches square rings at its level, then above, then below.
-Navigation can stop one block short. The rabbit checks reach against the
-crop centre when the raid starts. The two-carrot choice ends at (11.12,
-11.12) with a bite on the next search at tick 366.
+A raid checks reach on the search tick and again on the intervening tick
+before the next goal update. The target survives even if the rabbit was
+airborne and could not start a path. In the creative run, `seedq1050`
+searches at tick 478 and bites at 479. A bite within one block of the
+crop centre leaves navigation running. A diagonal neighbour can still
+need a hop, as in `patchF522` at tick 1333. A path can also stop one block
+short. The two-carrot choice ends at (11.12, 11.12) with a bite on the
+next search at tick 366.
 
 After a bite the rabbit waits ten goal updates. The next search rolls
 another 200 to 399 ticks even while the rabbit is full. In `patchThree`
@@ -1275,13 +1283,25 @@ The straight and diagonal approaches each run seeds 0 to 99 until the
 first bite or 1,200 ticks. On the straight approach 45 rabbits left the
 direct route and one bit. On the diagonal 43 left it and 73 bit.
 
+The farm runs repeat 368 plots with a spectator and with a creative player
+22 blocks from the centre. Each run covers three starts for seeds 1000 to
+1099, 38 patches with different spacings and heights, and 30 seeds on a
+5 by 5 field. The creative player keeps strolls active within 32 blocks.
+A stroll sample directly above farmland fails even if the soil is bare.
+A sample inside the soil can still rise to the surface. In `seedp1004`
+at tick 893 the only supported sample is above farmland.
+
 The replay compares crop ages, remaining delay, sounds and events exactly
 on every tick. It checks position and velocity to 0.00001 per axis and yaw
 to 0.001 degrees. After sampling a stroll, rounding the heading to 16 bits
 can accumulate small errors. The limits then rise to 0.0001 per axis and
-0.01 degrees. On three exact reversals the rabbit turns 90 degrees the
-other way for one tick. The replay accepts either turn and checks that the
-headings agree on the next tick.
+0.01 degrees in flight. On the ground the yaw limit after a stroll is
+0.02 degrees because a small position difference changes the bearing more
+as the rabbit slides past a waypoint. On exact reversals the replay accepts
+either 90 degree turn and checks that the headings agree on the next tick.
+The probe records when the watcher gains or loses sight of a rabbit from
+the add and remove packets. The replay uses those changes to check which
+jump events the watcher receives.
 
 The flight plots check whether the rabbit flees a player, wolf or husk
 within 40 ticks, with a cow as the control. They do not compare escape

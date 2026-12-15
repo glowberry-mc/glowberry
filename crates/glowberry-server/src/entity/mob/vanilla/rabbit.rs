@@ -16,7 +16,7 @@ pub fn set_delay(mob: &mut Mob, ticks: i32) {
 /// A spectator does not keep idle strolls active.
 pub fn tick_idle(mob: &mut Mob, active: bool) -> bool {
     let ticks = &mut mob.goals.0[4];
-    *ticks = if active { 0 } else { ticks.saturating_add(1) };
+    *ticks = if active { 1 } else { ticks.saturating_add(1) };
     *ticks < 100
 }
 

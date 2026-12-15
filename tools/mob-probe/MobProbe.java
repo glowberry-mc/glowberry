@@ -17,6 +17,8 @@ import net.minecraft.network.Connection;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.game.ClientboundAddEntityMotionPacket;
+import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
 import net.minecraft.network.protocol.game.ClientboundAnimatePacket;
 import net.minecraft.network.protocol.game.ClientboundExplodePacket;
 import net.minecraft.network.protocol.game.ClientboundBundlePacket;
@@ -552,7 +554,7 @@ public final class MobProbe {
                         if (netherRules) netherSpawnGroups(level);
                     }
                     case "rabbits" -> rabbits(server.overworld());
-                    case "rabbit-gardens" -> gardens(server.overworld());
+                    case "rabbit-gardens" -> gardens(server.overworld(), args);
                     case "rabbit-spawns" -> rabbitSpawns(server.overworld());
                     case "bat-spawns" -> batSpawns(server.overworld());
                     case "bats" -> bats(server.overworld());
@@ -5509,9 +5511,17 @@ public final class MobProbe {
     }
 
     static class Farmer extends CombatClient {
+        final HashSet<Integer> tracking = new HashSet<>();
+
         @Override public void send(net.minecraft.network.protocol.Packet<?> packet,
                 io.netty.channel.ChannelFutureListener listener, boolean flush) {
-            if (packet instanceof net.minecraft.network.protocol.game.ClientboundLevelEventPacket e)
+            if (packet instanceof ClientboundBundlePacket bundle)
+                bundle.subPackets().forEach(this::send);
+            else if (packet instanceof ClientboundAddEntityPacket add)
+                tracking.add(add.getId());
+            else if (packet instanceof ClientboundRemoveEntitiesPacket remove)
+                tracking.removeAll(remove.entityIds());
+            else if (packet instanceof net.minecraft.network.protocol.game.ClientboundLevelEventPacket e)
                 events.add("level:" + e.getType() + ":" + e.getData() + ":" + e.getPos().asLong());
             else if (packet instanceof ClientboundSoundPacket || packet instanceof ClientboundEntityEventPacket)
                 super.send(packet, listener, flush);
@@ -5562,19 +5572,13 @@ public final class MobProbe {
         player.setPos(8.5, 80, 13.5);
     }
 
-    static void gardens(ServerLevel world) throws Exception {
-        flatGround(world);
-        var client = new Farmer();
-        var player = client.watch(world);
-        rabbitFlight(world, player);
-        // A spectator tracks jumps without keeping the idle stroll goal active.
-        player.setGameMode(GameType.SPECTATOR);
-        var centre = new BlockPos(8, 80, 8);
-        record Plot(String name, double x, double z, float yaw, int ticks, int seed, BlockPos... crops) {
-            Plot(String name, double x, double z, float yaw, int ticks, BlockPos... crops) {
-                this(name, x, z, yaw, ticks, 42, crops);
-            }
+    record Plot(String name, double x, double z, float yaw, int ticks, int seed, BlockPos... crops) {
+        Plot(String name, double x, double z, float yaw, int ticks, BlockPos... crops) {
+            this(name, x, z, yaw, ticks, 42, crops);
         }
+    }
+
+    static List<Plot> gardenPlots(BlockPos centre) {
         var plots = new ArrayList<Plot>();
         plots.add(new Plot("diagonal", 3.5, 2.5, 180, 1200, centre));
         for (double z : new double[]{7.75, 7.65, 7.6, 7.5, 7.25, 7, 6.5, 6, 5.5, 4.5, 3.5})
@@ -5614,6 +5618,55 @@ public final class MobProbe {
         plots.add(new Plot("pairN", 8.5, 6.5, 0, 1200, centre, centre.east()));
         plots.add(new Plot("pairX", 8.5, 9.6, 180, 1200, centre, centre.north()));
         plots.add(new Plot("step", 8.5, 3.8, 0, 90, centre.above()));
+        return plots;
+    }
+
+    static List<Plot> farmPlots(BlockPos centre) {
+        var plots = new ArrayList<Plot>();
+        for (int seed = 1000; seed < 1100; seed++) {
+            plots.add(new Plot("seedp" + seed, 6.0, 3.5, 30, 1200, seed, centre));
+            plots.add(new Plot("seedq" + seed, 13.5, 9.5, 100, 1200, seed, centre));
+            plots.add(new Plot("seedr" + seed, 3.5, 12.0, 250, 1200, seed, centre));
+        }
+        plots.add(new Plot("patchFour", 7.5, 6.5, 0, 2400, 77, centre, centre.north(), centre.east(), centre.west()));
+        plots.add(new Plot("patchFive", 10.5, 10.5, 180, 2400, 123, centre, centre.offset(1, 0, 1), centre.offset(-1, 0, 1), centre.north(2), centre.east(2)));
+        plots.add(new Plot("patchSpread", 8.5, 8.5, 90, 2400, 9, centre.west(3), centre.east(4), centre.south(5)));
+        plots.add(new Plot("patchRow", 4.5, 8.5, 270, 2400, 31, centre, centre.east(), centre.east(2), centre.east(3), centre.east(4)));
+        plots.add(new Plot("patchFar", 2.5, 2.5, 0, 2400, 55, centre, centre.offset(5, 0, 5)));
+        plots.add(new Plot("patchSix", 9.5, 5.5, 45, 2400, 3, centre.offset(-1, 0, 0), centre, centre.offset(1, 0, 0), centre.offset(-1, 0, 1), centre.offset(0, 0, 1), centre.offset(1, 0, 1)));
+        plots.add(new Plot("patchLevels", 8.5, 4.5, 0, 2400, 88, centre, new BlockPos(9, 81, 8), new BlockPos(7, 79, 8)));
+        plots.add(new Plot("patchVprio", 3.5, 8.5, 270, 400, 5, new BlockPos(7, 79, 9), new BlockPos(9, 81, 8), new BlockPos(8, 80, 12)));
+        for (int seed = 300; seed < 330; seed++)
+            plots.add(new Plot("patchS" + seed, 8.0, 6.2, 0, 2400, seed, centre, centre.north(), centre.east()));
+
+        var field = new ArrayList<BlockPos>();
+        for (int dx = -2; dx <= 2; dx++)
+            for (int dz = -2; dz <= 2; dz++)
+                field.add(centre.offset(dx, 0, dz));
+        for (int seed = 500; seed < 530; seed++) {
+            double x = 8.5 + (seed % 5) * 0.37 - 0.7;
+            double z = 8.5 + (seed % 7) * 0.29 - 0.9;
+            plots.add(new Plot("patchF" + seed, x, z, seed * 37 % 360, 2400, seed, field.toArray(BlockPos[]::new)));
+        }
+        return plots;
+    }
+
+    static void gardens(ServerLevel world, String[] options) throws Exception {
+        flatGround(world);
+        var client = new Farmer();
+        var player = client.watch(world);
+        var centre = new BlockPos(8, 80, 8);
+        var plots = options.length == 1 ? gardenPlots(centre) : farmPlots(centre);
+        if (options.length == 1) rabbitFlight(world, player);
+        // A distant creative player keeps strolls active without scaring the rabbit.
+        if (options.length == 1 || options[1].equals("spectator")) {
+            player.setGameMode(GameType.SPECTATOR);
+        } else if (options[1].equals("creative")) {
+            player.setGameMode(GameType.CREATIVE);
+            player.setPos(8.5, 80, 30.5);
+        } else {
+            throw new IllegalArgumentException("Expected spectator or creative");
+        }
         for (var plot : plots) {
             if (plot.name().equals("step"))
                 for (int x = 0; x < 16; x++)
@@ -5656,6 +5709,7 @@ public final class MobProbe {
                     return method.invoke(rng, args);
                 }));
             client.drain();
+            boolean tracked = true;
             for (int t = 0; t < plot.ticks(); t++) {
                 draws.setLength(0);
                 if (plot.name().equals("patchRegrow") && t % 100 == 0)
@@ -5669,6 +5723,11 @@ public final class MobProbe {
                 var v = mob.getDeltaMovement();
                 var ages = new StringBuilder();
                 for (var crop : plot.crops()) ages.append(world.getBlockState(crop).getValue(BlockStateProperties.AGE_7));
+                // Strolls can take the rabbit outside the chunks sent to the watcher.
+                if (tracked != client.tracking.contains(mob.getId())) {
+                    tracked = !tracked;
+                    dump.println("tracking " + tracked);
+                }
                 dump.printf("rr %s %d %s %s %s %s %s %s %s %s %d %s%s%n", plot.name(), t, mob.getX(), mob.getY(), mob.getZ(),
                     v.x, v.y, v.z, mob.getYRot(), ages, saveMob(world, mob).getIntOr("MoreCarrotTicks", -1), client.drain(), draws);
                 if (!plot.name().startsWith("patch") && ages.indexOf("6") >= 0) break;

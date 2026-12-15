@@ -652,7 +652,7 @@ pub struct Mob {
     pub player_damage_ticks: u8,
     path: Option<Box<navigation::Path>>,
     nav_replan_at: i64,
-    nav_pending_target: i64,
+    nav_target: i64,
     nav_pending_goal: Option<navigation::Intent>,
     nav_delay: u8,
     tempt_ticks: u8,
@@ -1072,7 +1072,7 @@ impl Mob {
             player_damage_ticks: 0,
             path: None,
             nav_replan_at: 0,
-            nav_pending_target: 0,
+            nav_target: 0,
             nav_pending_goal: None,
             nav_delay: 0,
             tempt_ticks: 0,
@@ -1942,7 +1942,7 @@ impl Mob {
             if distance > 0.001 {
                 let steered = self.ty.hooks.prepare_step.is_some() && !wet;
                 let [x, z] = if steered {
-                    physics::heading(self.yaw).map(f64::from)
+                    physics::hop_heading(self.yaw).map(f64::from)
                 } else {
                     [dx / distance, dz / distance]
                 };
