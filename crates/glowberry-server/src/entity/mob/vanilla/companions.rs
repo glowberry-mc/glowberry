@@ -2,6 +2,18 @@
 //! the existing inline flags, collar colour and variant indices.
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Companion {
+    Cat,
+    Wolf,
+    Parrot,
+    Ocelot,
+}
+
+pub fn sitting(mob: &Mob) -> bool {
+    mob.ty.hooks.companion.is_some() && mob.state[0] & SIT != 0
+}
+
 pub const CAT: &str = "minecraft:cat";
 pub const WOLF: &str = "minecraft:wolf";
 pub const PARROT: &str = "minecraft:parrot";
@@ -23,11 +35,11 @@ pub fn owner(mob: &Mob) -> Option<Uuid> {
 pub fn tame(mob: &mut Mob, uuid: Uuid) {
     let extra = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
     extra.insert("Owner", saved::uuid_words(uuid.as_u128()));
-    match mob.type_id.name() {
-        CAT => {
+    match mob.ty.hooks.companion {
+        Some(Companion::Cat) => {
             extra.insert("PersistenceRequired", true);
         }
-        WOLF => {
+        Some(Companion::Wolf) => {
             mob.set_attribute("minecraft:max_health", 40.);
             mob.health = mob.max_health();
         }
@@ -39,23 +51,33 @@ pub fn tame(mob: &mut Mob, uuid: Uuid) {
 fn offspring(child: &mut Mob, first: &Mob, second: &Mob, rng: &mut Rng) {
     let parent = if rng.below(2) == 0 { first } else { second };
     child.variant = parent.variant;
-    child.state[1] = parent.state[1];
+    child.state[1] = if rng.below(2) == 0 { first } else { second }.state[1];
+    if child.ty.hooks.companion == Some(Companion::Wolf)
+        && let Some(voice) = &child.ty.voice
+        && let Some(registry) = SyncedRegistry::get(voice.registry)
+    {
+        child.voice = rng.below(registry.entries.len() as u32) as u8;
+    }
     if let Some(uuid) = owner(first) {
         tame(child, uuid);
-    } else if child.type_id.name() == OCELOT {
-        child.state[0] = first.state[0] & TRUST;
     }
 }
 
 fn read(mob: &mut Mob, key: &str, value: &Tag) -> bool {
-    match (mob.type_id.name(), key) {
-        (CAT | WOLF, "CollarColor") => mob.state[1] = value.as_byte().unwrap_or(14) as u8 & 15,
-        (OCELOT, "Trusting") => mob.state[0] = u8::from(value.as_bool() == Some(true)) * TRUST,
-        (CAT | WOLF | PARROT, "Sitting") => {
+    match (mob.ty.hooks.companion.expect("companion hooks"), key) {
+        (Companion::Cat | Companion::Wolf, "CollarColor") => {
+            mob.state[1] = value.as_byte().unwrap_or(14) as u8 & 15
+        }
+        (Companion::Ocelot, "Trusting") => {
+            mob.state[0] = u8::from(value.as_bool() == Some(true)) * TRUST
+        }
+        (Companion::Cat | Companion::Wolf | Companion::Parrot, "Sitting") => {
             mob.state[0] = u8::from(value.as_bool() == Some(true)) * SIT
         }
-        (PARROT, "Variant") => mob.variant = value.as_int().unwrap_or(0).clamp(0, 4) as u8,
-        (WOLF, "anger_end_time") => return *value == Tag::Long(-1),
+        (Companion::Parrot, "Variant") => {
+            mob.variant = value.as_int().unwrap_or(0).clamp(0, 4) as u8
+        }
+        (Companion::Wolf, "anger_end_time") => return *value == Tag::Long(-1),
         _ => return false,
     }
     true
@@ -69,25 +91,25 @@ pub fn anger_end(mob: &Mob) -> i64 {
 }
 
 fn write(mob: &Mob, nbt: &mut Compound) {
-    let kind = mob.type_id.name();
-    if kind == OCELOT {
+    let kind = mob.ty.hooks.companion.expect("companion hooks");
+    if kind == Companion::Ocelot {
         nbt.insert("Trusting", mob.state[0] & TRUST != 0);
         return;
     }
     nbt.insert("Sitting", mob.state[0] & SIT != 0);
-    if kind == PARROT {
+    if kind == Companion::Parrot {
         nbt.insert("Variant", i32::from(mob.variant));
     } else {
         nbt.insert("CollarColor", mob.state[1] as i8);
-        if kind == WOLF {
+        if kind == Companion::Wolf {
             nbt.insert("anger_end_time", anger_end(mob));
         }
     }
 }
 
 fn metadata(mob: &Mob, values: &mut Metadata<'_>) {
-    let kind = mob.type_id.name();
-    if kind == OCELOT {
+    let kind = mob.ty.hooks.companion.expect("companion hooks");
+    if kind == Companion::Ocelot {
         values.push((18, EntityData::Bool(mob.state[0] & TRUST != 0)));
         return;
     }
@@ -99,12 +121,12 @@ fn metadata(mob: &Mob, values: &mut Metadata<'_>) {
     values.push((19, EntityData::Owner(uuid)));
     let colour = EntityData::VarInt(i32::from(mob.state[1]));
     match kind {
-        CAT => values.extend([
+        Companion::Cat => values.extend([
             (20, EntityData::CatVariant(mob.variant)),
             (23, colour),
             (24, EntityData::CatSound(mob.voice)),
         ]),
-        WOLF => values.extend([
+        Companion::Wolf => values.extend([
             (21, colour),
             (22, EntityData::VarLong(anger_end(mob))),
             (23, EntityData::WolfVariant(mob.variant)),
@@ -139,7 +161,6 @@ const BASE: MobType = MobType {
     appearance: None,
     voice: None,
     initial_state: [0, 14, 0, 0, 0],
-    loot: None,
     sounds: &sounds!("ocelot"),
     hooks: MobHooks {
         metadata: Some(metadata),
@@ -161,7 +182,18 @@ const fn breed(baby_width: f64, baby_height: f64, baby_eye_height: f64) -> Breed
     }
 }
 
-static OCELOT_TYPE: MobType = BASE;
+static OCELOT_TYPE: MobType = MobType {
+    riding: &Riding {
+        despawn_when_far: Some(|m| m.ticks > 2400 && m.state[0] & TRUST == 0),
+        ..Riding::ANIMAL
+    },
+    hooks: MobHooks {
+        companion: Some(Companion::Ocelot),
+        prey: &["minecraft:chicken"],
+        ..BASE.hooks
+    },
+    ..BASE
+};
 static CAT_TYPE: MobType = MobType {
     translation: "entity.minecraft.cat",
     eye_height: 0.35,
@@ -180,6 +212,7 @@ static CAT_TYPE: MobType = MobType {
     }),
     sounds: &sounds!("cat"),
     hooks: MobHooks {
+        companion: Some(Companion::Cat),
         loot_table: Some("minecraft:entities/cat"),
         // The only biome-independent natural cat entry is the hut override.
         generated: Some(|mob, _, _, _| {
@@ -212,6 +245,11 @@ static WOLF_TYPE: MobType = MobType {
     sounds: &sounds!("wolf"),
     fall_damage: true,
     panic_speed: 0.,
+    hooks: MobHooks {
+        companion: Some(Companion::Wolf),
+        prey: &["minecraft:sheep", "minecraft:skeleton"],
+        ..BASE.hooks
+    },
     ..BASE
 };
 static PARROT_TYPE: MobType = MobType {
@@ -230,6 +268,7 @@ static PARROT_TYPE: MobType = MobType {
     descent_scale: Some(0.6),
     navigation: &bee::flight::Air,
     hooks: MobHooks {
+        companion: Some(Companion::Parrot),
         loot_table: Some("minecraft:entities/parrot"),
         flight: Some(FlightGoal::Perch),
         generated: Some(|mob, _, _, random| {

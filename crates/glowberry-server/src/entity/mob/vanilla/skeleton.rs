@@ -68,6 +68,7 @@ pub(super) const SKELETON: MobType = MobType {
     initial_state: [0; 5],
     sounds: &sounds!("skeleton"),
     hooks: MobHooks {
+        avoids: Some((6., &[companions::Companion::Wolf])),
         summoned: Some(equip_bow),
         generated: Some(|mob, _, _, _| equip_default_bow(mob)),
         ..MobHooks::DEFAULT

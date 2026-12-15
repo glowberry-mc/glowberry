@@ -1,15 +1,16 @@
 use super::*;
+use crate::effects::{Effect, EffectId};
 use crate::game::effects::Living;
+use Companion::{Cat, Ocelot, Parrot, Wolf};
 use std::sync::Arc;
 use vanilla::{companions::*, nether as neutral};
 
 impl Game {
     pub(super) fn use_companion(&mut self, index: usize, slot: Slot, hand: Hand) -> bool {
         let mob = self.entities.mob(slot);
-        let kind = mob.type_id.name();
-        if !matches!(kind, CAT | WOLF | PARROT | OCELOT) {
+        let Some(kind) = mob.ty.hooks.companion else {
             return false;
-        }
+        };
         let player = &self.players[index];
         let off = hand == Hand::Off;
         let stack = if off {
@@ -24,14 +25,27 @@ impl Game {
         let pos = mob.pos;
         let keeper = owner(mob);
         let mut consume = true;
-        if kind == PARROT && tags::item::PARROT_POISONOUS_FOOD.contains(item.0) {
-            self.damage_mob(slot, f32::MAX, "minecraft:generic", None, 0, true);
-        } else if keeper.is_none() && (kind != OCELOT || mob.state[0] & TRUST == 0) {
+        if kind == Parrot && tags::item::PARROT_POISONOUS_FOOD.contains(item.0) {
+            let attacker = (player.entity_id, player.position);
+            self.add_effect_from(
+                Living::Mob(slot),
+                Effect::new(EffectId::named("minecraft:poison").unwrap(), 900, 0, true),
+                Some(attacker.0),
+            );
+            self.damage_mob(
+                slot,
+                f32::MAX,
+                "minecraft:player_attack",
+                Some(attacker),
+                0,
+                true,
+            );
+        } else if keeper.is_none() && (kind != Ocelot || mob.state[0] & TRUST == 0) {
             let chance = match kind {
-                WOLF if item.name() == "minecraft:bone" && neutral::anger(mob).is_none() => 3,
-                PARROT if food => 10,
-                CAT if food && distance_squared(pos, player.position) < 9. => 3,
-                OCELOT
+                Wolf if item.name() == "minecraft:bone" && neutral::anger(mob).is_none() => 3,
+                Parrot if food => 10,
+                Cat if food => 3,
+                Ocelot
                     if food && distance_squared(pos, player.position) < 9. && mob.state[2] != 0 =>
                 {
                     3
@@ -41,11 +55,11 @@ impl Game {
             let success = self.rng.below(chance) == 0;
             if success {
                 let mob = self.entities.mob_mut(slot);
-                if kind == OCELOT {
+                if kind == Ocelot {
                     mob.state[0] |= TRUST;
                 } else {
                     tame(mob, uuid);
-                    if kind != PARROT {
+                    if kind != Parrot {
                         mob.state[0] |= SIT;
                     }
                 }
@@ -57,40 +71,41 @@ impl Game {
                 encode(&play::EntityEvent {
                     entity_id: id,
                     event: match (kind, success) {
-                        (OCELOT, true) => 41,
-                        (OCELOT, false) => 40,
+                        (Ocelot, true) => 41,
+                        (Ocelot, false) => 40,
                         (_, true) => 7,
                         (_, false) => 6,
                     },
                 }),
             );
-        } else if food && kind != PARROT {
-            if kind == OCELOT || mob.health >= mob.max_health() {
+        } else if food && kind != Parrot {
+            if kind == Ocelot || mob.health >= mob.max_health() {
                 return false;
             }
             let amount = super::super::food::meal(stack)
                 .and_then(|m| m.food)
                 .map_or(1, |f| f.nutrition);
             let mob = self.entities.mob_mut(slot);
-            mob.health = (mob.health + amount as f32).min(mob.max_health());
+            mob.health = (mob.health + amount as f32 * if kind == Wolf { 2. } else { 1. })
+                .min(mob.max_health());
             mob.sync.dirty = true;
         } else if keeper != Some(uuid) {
             return false;
-        } else if ((kind == CAT && tags::item::CAT_COLLAR_DYES.contains(item.0))
-            || (kind == WOLF && tags::item::WOLF_COLLAR_DYES.contains(item.0)))
+        } else if ((kind == Cat && tags::item::CAT_COLLAR_DYES.contains(item.0))
+            || (kind == Wolf && tags::item::WOLF_COLLAR_DYES.contains(item.0)))
             && let Some(colour) = crate::dyes::colour(stack)
             && colour as u8 != mob.state[1]
         {
             let mob = self.entities.mob_mut(slot);
             mob.state[1] = colour as u8;
             mob.sync.dirty = true;
-        } else if kind == WOLF
+        } else if kind == Wolf
             && item.name() == "minecraft:wolf_armor"
             && mob.age >= 0
             && mob.equipment("body").is_empty()
         {
             self.set_wolf_armour(slot, stack.with_count(1));
-        } else if kind == WOLF
+        } else if kind == Wolf
             && mob.state[0] & SIT != 0
             && tags::item::REPAIRS_WOLF_ARMOR.contains(item.0)
             && let armour = mob.equipment("body")
@@ -104,7 +119,7 @@ impl Game {
                 slot,
                 armour.with_component(key, Some(Component::Integer(remaining))),
             );
-        } else if kind == WOLF
+        } else if kind == Wolf
             && item.name() == "minecraft:shears"
             && !mob.equipment("body").is_empty()
         {
@@ -183,37 +198,62 @@ impl Game {
         if mob.no_ai || mob.health <= 0. || mob.vehicle != 0 {
             return target;
         }
-        let kind = mob.type_id.name();
-        if !matches!(
-            kind,
-            CAT | WOLF | PARROT | OCELOT | "minecraft:creeper" | "minecraft:phantom"
-        ) {
-            return target;
-        }
         let pos = mob.pos;
-        if matches!(kind, "minecraft:creeper" | "minecraft:phantom") {
-            let range = if kind == "minecraft:creeper" { 6. } else { 16. };
+        if let Some((range, threats)) = mob.ty.hooks.avoids {
             return self
-                .nearby_companion(pos, range, |m| matches!(m.type_id.name(), CAT | OCELOT))
+                .nearby_companion(pos, range, |m| {
+                    m.ty.hooks.companion.is_some_and(|c| threats.contains(&c))
+                })
                 .map(|s| flee(pos, self.entities.mob(s).pos))
                 .or(target);
         }
+        let Some(kind) = mob.ty.hooks.companion else {
+            return target;
+        };
         if mob.state[0] & SIT != 0 {
             return Some(hold(pos));
         }
-        if kind == WOLF
+        if kind == Wolf
             && let Some(goal) = self.wolf_target(slot)
         {
             return Some(goal);
         }
         let mob = self.entities.mob(slot);
         let Some(uuid) = owner(mob) else {
-            if matches!(kind, CAT | OCELOT) && mob.state[0] & TRUST == 0 {
+            if matches!(kind, Cat | Ocelot) && mob.state[0] & TRUST == 0 {
                 let tempted = target.is_some_and(|t| matches!(t.pursuit, Some(Pursuit::Tempt)));
                 self.entities.mob_mut(slot).state[2] = u8::from(tempted);
-                if !tempted && let Some(t) = target {
-                    return Some(flee(pos, t.feet));
+                if tempted {
+                    return target;
                 }
+                let range = 16.;
+                if let Some(p) = self
+                    .players
+                    .iter()
+                    .filter(|p| hostile::attackable(p))
+                    .filter(|p| distance_squared(pos, p.position) < range * range)
+                    .min_by(|a, b| {
+                        distance_squared(pos, a.position)
+                            .total_cmp(&distance_squared(pos, b.position))
+                    })
+                {
+                    return Some(flee(pos, p.position));
+                }
+            }
+            let mob = self.entities.mob(slot);
+            let prey = mob.ty.hooks.prey;
+            if !prey.is_empty()
+                && mob.age >= 0
+                && !mob.panicking()
+                && let Some(victim) = self.nearby_companion(pos, mob.follow_range(), |m| {
+                    prey.contains(&m.type_id.name())
+                })
+            {
+                return Some(self.companion_attack(
+                    slot,
+                    Living::Mob(victim),
+                    if kind == Wolf { 4. } else { 3. },
+                ));
             }
             return target;
         };
@@ -235,9 +275,10 @@ impl Game {
         };
         let to = player.position;
         let d = distance_squared(pos, to);
-        let bed = kind == CAT && player.sleep.bed.is_some();
-        let close = if bed || kind == PARROT { 0.5 } else { 2. };
-        let follow = d > close * close && (bed || kind == PARROT || mob.state[2] != 0 || d >= 100.);
+        let bed = kind == Cat && player.sleep.bed.is_some();
+        let close = if bed || kind == Parrot { 0.5 } else { 2. };
+        let follow = d > close * close
+            && (bed || mob.state[2] != 0 || d >= if kind == Parrot { 25. } else { 100. });
         let [width, height, _] = mob.dimensions();
         self.entities.mob_mut(slot).state[2] = u8::from(follow);
         if !follow {
@@ -259,7 +300,7 @@ impl Game {
                     candidate,
                     width,
                     height,
-                    (kind == CAT).then_some(tags::block::CAT_DOES_NOT_TELEPORT_TO),
+                    (kind == Cat).then_some(tags::block::CAT_DOES_NOT_TELEPORT_TO),
                 ) && (at[1] - to[1]).abs() <= 1.
                 {
                     let mob = self.entities.mob_mut(slot);
@@ -333,8 +374,9 @@ impl Game {
         let victim = self.entities.mob(slot);
         let pos = victim.pos;
         let player = &self.players[index];
-        let pack =
-            victim.type_id.name() == WOLF && owner(victim).is_none() && hostile::attackable(player);
+        let pack = victim.ty.hooks.companion == Some(Wolf)
+            && owner(victim).is_none()
+            && hostile::attackable(player);
         if matches!(
             victim.type_id.name(),
             "minecraft:creeper" | "minecraft:ghast"
@@ -354,10 +396,13 @@ impl Game {
                     return;
                 }
                 let mob = self.entities.mob(s);
-                if mob.type_id.name() != WOLF || mob.state[0] & SIT != 0 || mob.no_ai {
+                if mob.ty.hooks.companion != Some(Wolf) || mob.state[0] & SIT != 0 || mob.no_ai {
                     return;
                 }
                 match owner(mob) {
+                    _ if s == slot && hostile::attackable(player) => {
+                        nearby.push((s, player.uuid.as_u128()))
+                    }
                     None if pack => nearby.push((s, player.uuid.as_u128())),
                     Some(u) if u == player.uuid => nearby.push((s, uuid)),
                     _ => {}
@@ -381,6 +426,9 @@ impl Game {
             if end <= self.world.game_time() {
                 let mob = self.entities.mob_mut(slot);
                 neutral::clear_anger(mob);
+                if mob.extra.as_deref().is_some_and(Compound::is_empty) {
+                    mob.extra = None;
+                }
                 mob.sync.dirty = true;
                 return None;
             }
@@ -402,21 +450,33 @@ impl Game {
                 .players
                 .iter()
                 .find(|p| p.uuid == uuid && p.combat.credit > 0)?;
-            let s = self
-                .entities
-                .by_id(p.combat.last_attacker)
-                .filter(|s| s.is_mob())?;
-            let attacker = self.entities.mob(s);
-            if owner(attacker) == Some(uuid) || attacker.type_id.name() == "minecraft:creeper" {
-                return None;
+            if let Some(i) = self.players.iter().position(|attacker| {
+                attacker.entity_id == p.combat.last_attacker
+                    && attacker.uuid != uuid
+                    && hostile::attackable(attacker)
+            }) {
+                Living::Player(i)
+            } else {
+                let s = self
+                    .entities
+                    .by_id(p.combat.last_attacker)
+                    .filter(|s| s.is_mob())?;
+                let attacker = self.entities.mob(s);
+                if owner(attacker) == Some(uuid) || attacker.type_id.name() == "minecraft:creeper" {
+                    return None;
+                }
+                Living::Mob(s)
             }
-            Living::Mob(s)
         };
         if let Living::Mob(s) = victim
             && self.entities.mob(s).health <= 0.
         {
             return None;
         }
+        Some(self.companion_attack(slot, victim, 4.))
+    }
+
+    fn companion_attack(&mut self, slot: Slot, victim: Living, damage: f32) -> Target {
         let (mut target, _, bounds) = self.melee_target(victim);
         target.pursuit = Some(Pursuit::Visit {
             speed: 1.,
@@ -426,15 +486,15 @@ impl Game {
         mob.state[3] = mob.state[3].saturating_sub(1);
         if mob.state[3] == 0 && hostile::melee_reach(mob.bbox(), bounds, 0.8) {
             mob.state[3] = 20;
-            self.strike_living(slot, victim, 4.);
+            self.strike_living(slot, victim, damage);
         }
-        Some(target)
+        target
     }
 
     pub(in crate::game) fn cat_gift(&mut self, index: usize) {
         let player = &self.players[index];
         let Some(slot) = self.nearby_companion(player.position, 2.5, |m| {
-            m.type_id.name() == CAT
+            m.ty.hooks.companion == Some(Cat)
                 && !m.no_ai
                 && m.state[0] & SIT == 0
                 && owner(m) == Some(player.uuid)
@@ -448,8 +508,11 @@ impl Game {
                 .get_bool("minecraft:mob_drops", true)
         {
             let pos = self.entities.mob(slot).pos;
-            for stack in loot::advancement("minecraft:gameplay/cat_morning_gift", 0., &mut self.rng)
-            {
+            for stack in loot::entity_roll(
+                &mut self.world,
+                "minecraft:gameplay/cat_morning_gift",
+                self.entities.mob(slot),
+            ) {
                 self.mob_drop(pos, stack);
             }
         }
@@ -488,9 +551,34 @@ impl Game {
                 || player.sleep.bed.is_some()
                 || player.air < 300
                 || player.vitals.is_dead()
-                || player.known_movement[1] < -0.5
+                || player.vitals.fall_distance > 0.5
             {
                 self.release_parrots(index);
+                continue;
+            }
+            let pos = player.position;
+            for key in SHOULDERS {
+                if self.players[index]
+                    .data
+                    .as_ref()
+                    .and_then(|d| d.data.compound(key))
+                    .is_some_and(|bird| {
+                        bird.str("id") == Some(PARROT) && !bird.bool("Silent").unwrap_or(false)
+                    })
+                    && self.rng.below(200) == 0
+                {
+                    let sound = if self.rng.below(2) == 0 {
+                        self.imitation(pos)
+                    } else {
+                        None
+                    };
+                    self.entity_sound(
+                        sound.unwrap_or("minecraft:entity.parrot.ambient"),
+                        pos,
+                        1.,
+                        1.,
+                    );
+                }
             }
         }
     }
@@ -514,36 +602,63 @@ impl Game {
         }
     }
 
-    fn imitation(&self, pos: [f64; 3]) -> Option<String> {
-        let s = self.nearby_companion(pos, 20., |m| m.ty.hostile.is_some() && !m.flags.silent())?;
-        let name = self
-            .entities
-            .mob(s)
-            .type_id
-            .name()
-            .strip_prefix("minecraft:")?;
-        let sound = format!("minecraft:entity.parrot.imitate.{name}");
-        SoundEventId::from_name(&sound).map(|_| sound)
+    // Reservoir sampling keeps every possible voice equally likely without
+    // retaining a list of nearby entities.
+    fn imitation(&mut self, pos: [f64; 3]) -> Option<&'static str> {
+        let mut selected = None;
+        let mut count = 0;
+        self.entities.visit_sections(
+            &Aabb {
+                min: pos.map(|v| v - 20.),
+                max: pos.map(|v| v + 20.),
+            },
+            |slot| {
+                if !slot.is_mob() {
+                    return;
+                }
+                let mob = self.entities.mob(slot);
+                if mob.health <= 0. || mob.flags.silent() || distance_squared(pos, mob.pos) > 400. {
+                    return;
+                }
+                let Some(name) = mob.type_id.name().strip_prefix("minecraft:") else {
+                    return;
+                };
+                let mut key = SmallVec::<[u8; 64]>::from_slice(b"minecraft:entity.parrot.imitate.");
+                key.extend_from_slice(name.as_bytes());
+                if let Some(sound) = SoundEventId::from_name(std::str::from_utf8(&key).unwrap()) {
+                    count += 1;
+                    if self.rng.below(count) == 0 {
+                        selected = Some(sound.name());
+                    }
+                }
+            },
+        );
+        selected
     }
 
     pub(super) fn fly_parrot(&mut self, slot: Slot, target: Option<Target>) -> bool {
         let mob = self.entities.mob(slot);
-        if mob.no_ai || mob.health <= 0. || mob.vehicle != 0 || mob.state[0] & SIT != 0 {
+        if mob.no_ai || mob.health <= 0. || mob.vehicle != 0 {
             return false;
         }
         let pos = mob.pos;
         if !mob.flags.silent()
-            && self.rng.below(400) == 0
+            && self.rng.below(800) == 0
             && let Some(sound) = self.imitation(pos)
         {
-            self.entity_sound(&sound, pos, 0.7, 1.);
+            self.entity_sound(sound, pos, 0.7, 1.);
         }
         let mob = self.entities.mob(slot);
+        if sitting(mob) {
+            return false;
+        }
         if mob.ticks > 100
             && !mob.flags.leashed()
             && let Some(uuid) = owner(mob)
             && let Some(index) = self.players.iter().position(|p| {
                 p.uuid == uuid
+                    && p.on_ground
+                    && p.controls.vehicle == 0
                     && !p.flying
                     && p.sleep.bed.is_none()
                     && p.air == 300

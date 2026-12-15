@@ -940,13 +940,34 @@ taming food until the saved owner or trust flag changes. It records each
 interaction separately, including the collar dye, body slot, sit order and
 love timer. A move of 18 blocks checks whether the companion catches up.
 The wolf takes a fractional hit in armour and sees a zombie hit its keeper.
-Two wild wolves test retaliation. The ocelot may stay out of reach. The
-`approached` row records whether it came within three blocks for the offer.
-The parrot encounter checks the player's shoulder fields and the sound
-made beside a zombie. If the bird misses the shoulder during the flight,
-the probe calls the player's shoulder insertion directly to check the save
-format. The Azalea encounter checks boarding through ordinary movement.
+Two wild wolves test retaliation. The player holds cod and waits for the
+ocelot to approach. Check for `approached true` and a successful trust row.
+The player moves into the parrot's flight path after its landing delay.
+Only an AI landing can fill the shoulder field in this plot.
 
 The last plots put a creeper beside a stationary cat, then remove the keeper
-and reload the wolf. Joining with the same profile checks that the UUID,
-armour and ability to follow survived the reload.
+and reload the wolf. Joining with the same profile checks the UUID, armour
+and ability to follow. The Rust replay also shuts down the world, opens its
+saved chunks with the owner offline and takes the owner to the Nether and
+back before checking that the wolf follows.
+
+Run each extra plot in its own fresh directory. Set
+`GLOWBERRY_COMPANION_BEHAVIOUR` to that directory's `mobs.txt` and run the
+same Rust test command for each.
+
+* `companionBehaviour` records mixed litters, a sitting partner, cookie
+  damage, short falls, wild avoidance, hunting, player defence and retaliation,
+  a parrot three blocks from its owner and a cat fed from five blocks away.
+  Offspring checks compare possible combinations across many rolls.
+* `companionDetails` records healing after taming, trust in newborn ocelots,
+  a wolf helping its owner, morning gift items and distant ocelots at several
+  ages. Two 40,000 tick plots count shoulder sounds and sitting imitation
+  beside a shaded zombie. A second mob tests the choice of voice.
+* `catPlots` runs the stock cat spawner with zero to five claimed homes
+  and a swamp hut start. The replay compares local caps on a valid floor.
+  Glowberry uses distinct home memories on loaded villagers. A claim held
+  only by an unloaded villager is invisible to this check.
+
+The gift replay checks the table separately from the wake-up chance. Exact
+sleep positioning, path choices and random timings are outside these plots.
+Phantom deterrence needs a live phantom type. Track these limits in #24.

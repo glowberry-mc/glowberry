@@ -7,6 +7,7 @@ use crate::entity::{
     intersects,
     mob::{BABY_AGE, BREEDING_COOLDOWN},
 };
+use vanilla::companions::{Companion, sitting};
 
 const LOVE_TICKS: i32 = 600;
 const HEARTS: u8 = 18;
@@ -16,8 +17,8 @@ impl Game {
     pub(super) fn feed_mob(&mut self, player: usize, slot: Slot, off_hand: bool, item: ItemId) {
         let mob = self.entities.mob_mut(slot);
         if matches!(
-            mob.type_id.name(),
-            vanilla::companions::CAT | vanilla::companions::WOLF
+            mob.ty.hooks.companion,
+            Some(Companion::Cat | Companion::Wolf)
         ) && vanilla::companions::owner(mob).is_none()
         {
             return;
@@ -121,7 +122,7 @@ impl Game {
 
     pub(super) fn animal_goal(&mut self, slot: Slot, player: Option<Target>) -> Option<Target> {
         let mob = self.entities.mob(slot);
-        let courting = mob.age == 0 && mob.goals.in_love() > 0;
+        let courting = mob.age == 0 && mob.goals.in_love() > 0 && !sitting(mob);
         let following = mob.age < 0 && player.is_none_or(|target| target.pursuit.is_none());
         if mob.health <= 0.0 || mob.no_ai || mob.panicking() || !(courting || following) {
             let mob = self.entities.mob_mut(slot);
@@ -141,6 +142,7 @@ impl Game {
                 && if courting {
                     other.goals.in_love() > 0
                         && !other.panicking()
+                        && !sitting(other)
                         && mob.goals.courtship_ticks() < COURTSHIP_UPDATES * 2
                 } else {
                     other.age >= 0 && (9.0..=256.0).contains(&distance_squared(mob.pos, other.pos))
@@ -200,7 +202,8 @@ impl Game {
             let animal = self.entities.mob(other);
             if animal.health <= 0.0
                 || animal.age < 0
-                || (courting && (animal.goals.in_love() <= 0 || animal.panicking()))
+                || (courting
+                    && (animal.goals.in_love() <= 0 || animal.panicking() || sitting(animal)))
                 || !intersects(&area, &animal.bbox())
             {
                 return;
