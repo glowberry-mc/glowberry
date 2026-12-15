@@ -119,10 +119,6 @@ struct Throttle {
     burst: u32,
 }
 
-fn peer_address(ip: IpAddr) -> IpAddr {
-    ip.to_canonical()
-}
-
 fn limited_address(ip: IpAddr, connection_burst: u32) -> Option<IpAddr> {
     (connection_burst != 0 && !ip.is_loopback()).then_some(ip)
 }
@@ -234,7 +230,7 @@ pub async fn serve(
                 continue;
             }
         };
-        let ip = peer_address(peer.ip());
+        let ip = peer.ip().to_canonical();
         let Ok(global) = pending.clone().try_acquire_owned() else {
             continue;
         };
@@ -1618,7 +1614,10 @@ mod tests {
         for _ in 0..burst {
             assert!(throttle.allow(ip, now));
         }
-        assert!(!throttle.allow(peer_address("::ffff:192.0.2.1".parse().unwrap()), now));
+        assert!(!throttle.allow(
+            "::ffff:192.0.2.1".parse::<IpAddr>().unwrap().to_canonical(),
+            now
+        ));
         assert!(throttle.allow(ip, now + IP_REFILL));
         assert!(throttle.allow("192.0.2.2".parse().unwrap(), now + IP_REFILL * (burst + 1)));
         assert!(!throttle.ips.contains_key(&ip));
@@ -1633,7 +1632,7 @@ mod tests {
             burst: 1,
         };
         for addr in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
-            let ip = peer_address(addr.parse().unwrap());
+            let ip = addr.parse::<IpAddr>().unwrap().to_canonical();
             assert!(throttle.allow(ip, now));
             assert!(throttle.allow(ip, now));
         }
@@ -1651,7 +1650,7 @@ mod tests {
         lists
             .ban_ip("192.0.2.1".into(), "Server".into(), None)
             .unwrap();
-        let ip = peer_address("::ffff:192.0.2.1".parse().unwrap());
+        let ip = "::ffff:192.0.2.1".parse::<IpAddr>().unwrap().to_canonical();
         assert!(
             lists
                 .check_login(Uuid::nil(), ip)
@@ -1669,7 +1668,10 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(
             addresses
-                .acquire(peer_address("::ffff:192.0.2.1".parse().unwrap()), 8)
+                .acquire(
+                    "::ffff:192.0.2.1".parse::<IpAddr>().unwrap().to_canonical(),
+                    8
+                )
                 .is_err()
         );
         let _other = addresses
@@ -1684,7 +1686,7 @@ mod tests {
     fn pending_slots_skip_loopback_and_can_be_disabled() {
         let mut addresses = PendingAddresses::default();
         for addr in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
-            let ip = peer_address(addr.parse().unwrap());
+            let ip = addr.parse::<IpAddr>().unwrap().to_canonical();
             assert!(addresses.acquire(ip, 8).unwrap().is_none());
         }
         let ip = "192.0.2.1".parse().unwrap();

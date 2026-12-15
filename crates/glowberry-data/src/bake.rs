@@ -147,6 +147,8 @@ fn bake_names(source: &dyn Source, out: &mut Writer) -> Result<Span<[Str; 2]>, E
                         | "item"
                         | "block"
                         | "commands"
+                        | "options"
+                        | "advancements"
                         | "command"
                         | "argument"
                         | "permissions"

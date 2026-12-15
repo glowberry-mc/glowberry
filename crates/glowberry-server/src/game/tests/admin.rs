@@ -9,6 +9,27 @@ fn messages(rx: &mut OutboundReceiver, id: i32) -> Vec<bytes::Bytes> {
 }
 
 #[test]
+fn console_grant_logs_the_advancement_title() {
+    let (dir, mut game, _alice) = joined_game();
+    let path = dir.0.join("console.log");
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(std::fs::File::create(&path).unwrap())
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        commands::console(
+            &mut game,
+            "advancement grant alice only minecraft:story/mine_stone",
+        );
+    });
+    let log = std::fs::read_to_string(path).unwrap();
+    assert!(
+        log.contains("System chat: Granted the advancement [Stone Age] to alice"),
+        "{log}"
+    );
+    game.shutdown();
+}
+
+#[test]
 fn whitelist_enforcement_reaches_the_nether_and_kicks_unlisted_operators() {
     let (dir, mut game, mut alice) = joined_game();
     let config = &mut Arc::get_mut(&mut game.shared).unwrap().config;

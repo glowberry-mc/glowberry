@@ -204,26 +204,29 @@ fn dedicated_console_matches_admin_probe() {
     assert!(result.status.success(), "{log}");
     let reference = std::env::var_os("GLOWBERRY_ADMIN_PROBE").map(PathBuf::from);
     let messages = |log: &str| {
-        log.lines()
+        let mut lines = log
+            .lines()
             .filter_map(|line| {
-                let (_, message) = line.split_once("] ")?;
-                (message.starts_with("[Server thread/INFO]: System chat: ")
-                    || message.starts_with("[Server thread/INFO]: [Not Secure] "))
-                .then(|| message.to_owned())
+                let start = line
+                    .find("System chat: ")
+                    .or_else(|| line.find("[Not Secure] "))?;
+                Some(line[start..].to_owned())
             })
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        // Vanilla completes UUID lookups asynchronously, sometimes after stop.
+        lines
+            .sort_by_key(|line| line.starts_with("System chat: Failed to resolve profile for ID "));
+        lines
     };
     let actual = messages(&log);
-    assert!(
-        actual
-            .iter()
-            .any(|m| m == "[Server thread/INFO]: [Not Secure] [Server] hello"),
-        "{log}"
-    );
-    assert_eq!(
-        actual.last().unwrap(),
-        "[Server thread/INFO]: System chat: Stopping the server"
-    );
+    for expected in [
+        "System chat: The difficulty is Easy",
+        "System chat: Failed to resolve profile for ID 00000000-0000-0000-0000-000000000001",
+        "[Not Secure] [Server] hello",
+        "System chat: Stopping the server",
+    ] {
+        assert!(actual.iter().any(|m| m == expected), "{log}");
+    }
     if let Some(dir) = &reference {
         let recorded = fs::read_to_string(dir.join("console.log")).unwrap();
         assert_eq!(actual, messages(&recorded));
@@ -239,10 +242,10 @@ fn dedicated_console_matches_admin_probe() {
                 serde_json::from_slice(&fs::read(dir.join(file)).unwrap()).unwrap();
             assert_eq!(
                 rows.len(),
-                if file == "banned-players.json" { 2 } else { 1 }
+                if file == "banned-players.json" { 3 } else { 1 }
             );
             for row in &mut rows {
-                if row["name"] != "timed" {
+                if row["name"] != "timed" && row["name"] != "snow" {
                     row.as_object_mut().unwrap().remove("created");
                 }
             }
