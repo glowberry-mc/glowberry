@@ -80,7 +80,7 @@ impl Game {
             .remove("LootTableSeed")
             .and_then(|tag| tag.as_long())
             .unwrap_or_default();
-        let mut sequence = self.world.sequence(&table);
+        let mut sequence = loot::Draw::new(&self.world, &table);
         loot::fill_container(
             &table,
             seed,
@@ -99,7 +99,7 @@ impl Game {
             &mut Default::default(),
         );
         if seed == 0 {
-            self.world.store_sequence(&table, sequence);
+            sequence.commit(&mut self.world, &table);
         }
     }
 

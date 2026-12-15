@@ -1053,7 +1053,7 @@ pub struct Inventory {
     /// The saved list stays in the player file until the first open.
     pub(crate) ender: Option<Box<[ItemStack; crate::block_entity::STORAGE_SLOTS]>>,
     /// The stack on the cursor in container 0.
-    carried: ItemStack,
+    pub(crate) carried: ItemStack,
     sync: MenuSync<[Known; SLOT_COUNT]>,
 }
 

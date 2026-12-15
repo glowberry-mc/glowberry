@@ -65,6 +65,7 @@ mod cauldrons;
 mod combat;
 #[path = "commands/mod.rs"]
 mod commands;
+pub(crate) use commands::json_to_nbt;
 mod cooldowns;
 mod crystals;
 mod death_protection;

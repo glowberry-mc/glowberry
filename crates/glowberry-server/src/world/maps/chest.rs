@@ -112,8 +112,7 @@ impl World {
             .as_ref()
             .or_else(|| self.block_entity(pos)?.as_storage())?;
         let id = storage.extra.as_ref()?.str("LootTable")?.to_owned();
-        let mut sequence = self.sequence(&id);
-        let before = sequence.state();
+        let mut sequence = crate::loot::Draw::new(self, &id);
         let items = storage.roll_loot(
             &Breaking {
                 state: roll.state,
@@ -141,9 +140,7 @@ impl World {
             });
             return None;
         }
-        if sequence.state() != before {
-            self.store_sequence(&id, sequence);
-        }
+        sequence.commit(self, &id);
         if let Some(storage) = roll
             .removed
             .as_mut()

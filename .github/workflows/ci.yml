@@ -138,10 +138,14 @@ jobs:
           cargo build --locked --target wasm32-unknown-unknown -p glowberry-rtp
           cargo check --locked -p glowberry-server --no-default-features
 
+      - name: Record vanilla loot
+        run: tools/run-java.sh tools/loot-probe/LootProbe.java "$RUNNER_TEMP/loot"
+
       - name: Run tests
         # The integration tests already build the server. Use the same source
         # settings as the release workflow so the scan covers mod build inputs.
         env:
+          GLOWBERRY_LOOT_TRACE: ${{ runner.temp }}/loot
           GLOWBERRY_BUILD_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}.git
           GLOWBERRY_BUILD_SOURCE_REV: ${{ github.sha }}
         run: cargo test --locked --workspace --exclude glowberry-block-updates

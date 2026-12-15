@@ -401,7 +401,7 @@ pub(super) fn harvest(
     if !world.game_rules().get_bool("minecraft:block_drops", true) {
         return;
     }
-    let mut rng = world.sequence(table);
+    let mut rng = crate::loot::Draw::new(world, table);
     let stacks = crate::loot::interaction_drops(
         table,
         &crate::loot::Breaking {
@@ -416,7 +416,7 @@ pub(super) fn harvest(
         },
         &mut rng,
     );
-    world.store_sequence(table, rng);
+    rng.commit(world, table);
     level
         .effects
         .extend(stacks.into_iter().map(|stack| Effect::DropItem {

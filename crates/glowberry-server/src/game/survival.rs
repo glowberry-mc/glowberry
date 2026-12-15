@@ -670,8 +670,8 @@ impl Game {
                 self.spawn_block_drop(pos, stack);
                 return broke;
             }
-            let drops = state.block().loot_id().map_or_else(Vec::new, |id| {
-                loot::sequence(&mut self.world, id, |world, rng| {
+            let drops = state.block().loot_owner().map_or_else(Vec::new, |id| {
+                loot::block_sequence(&mut self.world, id, |world, rng| {
                     loot::block_drops(
                         &Breaking {
                             state,
@@ -841,8 +841,8 @@ impl Game {
                     {
                         continue;
                     }
-                    let drops = state.block().loot_id().map_or_else(Vec::new, |id| {
-                        loot::sequence(&mut self.world, id, |world, rng| {
+                    let drops = state.block().loot_owner().map_or_else(Vec::new, |id| {
+                        loot::block_sequence(&mut self.world, id, |world, rng| {
                             loot::block_drops(
                                 &Breaking {
                                     state,

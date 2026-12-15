@@ -51,11 +51,19 @@ pub(super) async fn handle(bot: Client, event: Event, visit: Visit) -> Result<()
 }
 
 pub(super) async fn open(bot: &Client, pos: BlockPos) -> Result<ContainerHandle> {
-    bot.look_at(pos.center());
-    let handle = bot
-        .open_container_at(pos)
-        .await?
-        .ok_or_else(|| eyre!("no menu at {pos:?}"))?;
+    // A teleport can still be awaiting acknowledgement after the chunk arrives.
+    let mut attempts = 0;
+    let handle = loop {
+        bot.look_at(pos.center());
+        if let Some(menu) = bot.open_container_at(pos).await? {
+            break menu;
+        }
+        attempts += 1;
+        if attempts == 3 {
+            return Err(eyre!("no menu at {pos:?}"));
+        }
+        bot.wait_ticks(5).await;
+    };
     wait_for(bot, "expected a 27 slot menu", || {
         Ok(handle.slots().is_some_and(|slots| slots.len() == 63))
     })

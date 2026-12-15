@@ -12,8 +12,10 @@ use super::book::ns;
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct LootRoot {
-    /// One-based index into named, zero for no table.
-    pub by_block: Span<u16>,
+    /// Standing block and one-based table index, zero for no table.
+    pub by_block: Span<[u16; 2]>,
+    pub blocks: Span<TableRecord>,
+    pub unnamed: Span<Str>,
     pub named: Span<NamedTable>,
     inline: Span<TableRecord>,
     destinations: Span<Span<Str>>,
@@ -113,6 +115,7 @@ impl EntryRecord {
     const TABLE: u8 = 2;
     const ALTERNATIVES: u8 = 3;
     const DYNAMIC: u8 = 4;
+    const TAG: u8 = 5;
 }
 
 impl LootRecord for EntryRecord {
@@ -121,6 +124,12 @@ impl LootRecord for EntryRecord {
     fn decode(&self, image: &'static Image) -> LootEntry {
         let conditions = || LootList::new(image, self.conditions);
         match self.kind {
+            Self::TAG => LootEntry::Tag {
+                tag: TagKey::lookup("minecraft:item", image.str(self.table))
+                    .expect("validated item tag"),
+                conditions: conditions(),
+                modifiers: LootList::new(image, self.modifiers),
+            },
             Self::ITEM => LootEntry::Item {
                 item: self.item,
                 weight: self.weight,
@@ -382,7 +391,10 @@ impl LootRecord for FunctionRecord {
         let kind = match self.kind {
             Self::LOOTING => LootFunctionKind::LootingIncrease(self.count.decode(), self.high),
             Self::TRIM => LootFunctionKind::Trim(image.str(self.name)),
-            Self::INSTRUMENT => LootFunctionKind::Instrument(LootList::new(image, self.properties)),
+            Self::INSTRUMENT => LootFunctionKind::Instrument(
+                TagKey::lookup("minecraft:instrument", image.str(self.name))
+                    .expect("validated instrument tag"),
+            ),
             Self::AMPLIFIER => LootFunctionKind::Amplifier(self.count.decode()),
             Self::ENCHANTMENTS => LootFunctionKind::Enchantments(LootList::new(image, self.values)),
             Self::STEW => LootFunctionKind::Stew(LootList::new(image, self.values)),
@@ -510,26 +522,37 @@ pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<LootRoot, Er
         unsupported: BTreeSet::new(),
         inline: Vec::new(),
     };
-    let mut named = Vec::with_capacity(tables.len());
+    let mut named = Vec::new();
+    let mut blocks = Vec::new();
+    let mut unnamed = Vec::new();
     let mut indices = HashMap::new();
     for file in tables {
         let table = source.json(&file.path)?;
-        // The stock sequence id is always the table id. Store it only once.
-        if table["random_sequence"] != file.id {
-            return Err(Error::new(format!(
-                "unexpected random sequence in {}",
-                file.id
-            )));
+        // Only exceptions need storage. Every stock table uses its own id.
+        match table.get("random_sequence") {
+            None => unnamed.push(baker.text(&file.id)),
+            Some(id) if id == &file.id => {}
+            _ => {
+                return Err(Error::new(format!(
+                    "unexpected random sequence in {}",
+                    file.id
+                )));
+            }
         }
-        named.push(NamedTable {
-            name: baker.text(&file.id),
-            table: baker.table(&table)?,
-        });
-        if let Some((namespace, path)) = file.id.split_once(":blocks/") {
+        let table = baker.table(&table)?;
+        if let Some((namespace, path)) = file.id.split_once(":blocks/")
+            && let Some(block) = BlockId::from_name(&format!("{namespace}:{path}"))
+        {
+            blocks.push(table);
             indices.insert(
-                format!("{namespace}:{path}"),
-                u16::try_from(named.len()).unwrap(),
+                block.name(),
+                [block.0, u16::try_from(blocks.len()).unwrap()],
             );
+        } else {
+            named.push(NamedTable {
+                name: baker.text(&file.id),
+                table,
+            });
         }
     }
     if !baker.unsupported.is_empty() {
@@ -545,13 +568,15 @@ pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<LootRoot, Er
         .map(|&id| {
             indices
                 .get(id)
-                .or_else(|| indices.get(&id.replacen("wall_", "", 1)))
+                .or_else(|| indices.get(id.replacen("wall_", "", 1).as_str()))
                 .copied()
                 .unwrap_or_default()
         })
         .collect();
     Ok(LootRoot {
         inline: baker.out.slice(&baker.inline),
+        blocks: baker.out.slice(&blocks),
+        unnamed: baker.out.slice(&unnamed),
         by_block: baker.out.slice(&by_block),
         named: baker.out.slice(&named),
         destinations: baker.out.slice(&baker.destinations),
@@ -579,6 +604,38 @@ struct Baker<'a> {
     inline: Vec<TableRecord>,
 }
 
+fn validate_entity_predicate(predicate: &Value) -> Result<(), Error> {
+    fn single(value: &Value) -> bool {
+        match value {
+            Value::Object(fields) => fields.len() == 1 && fields.values().all(single),
+            Value::Array(items) => items.len() == 1 && single(&items[0]),
+            _ => true,
+        }
+    }
+    if let Some(fields) = predicate.as_object()
+        && fields.values().all(single)
+        && (fields.len() <= 1
+            || (fields.len() == 2
+                && ((predicate["minecraft:components"]["minecraft:sheep/color"].is_string()
+                    && predicate["minecraft:type_specific/sheep"]["sheared"] == false)
+                    || (predicate["minecraft:vehicle"]["minecraft:entity_type"].is_string()
+                        && predicate["minecraft:flags"]["is_baby"] == true))))
+    {
+        return Ok(());
+    }
+    Err(Error::new(format!(
+        "unsupported entity predicate {predicate}"
+    )))
+}
+
+fn loot_tag(registry: &str, value: &Value) -> Result<TagKey, Error> {
+    value
+        .as_str()
+        .and_then(|s| s.strip_prefix('#'))
+        .and_then(|name| TagKey::lookup(registry, &ns(name)))
+        .ok_or_else(|| Error::new(format!("unknown {registry} tag {value}")))
+}
+
 impl Baker<'_> {
     fn text(&mut self, text: &str) -> Str {
         if let Some(&span) = self.strings.get(text) {
@@ -603,30 +660,9 @@ impl Baker<'_> {
                 .get("bonus_rolls")
                 .map_or_else(NumberRecord::zeroed, |v| self.number(v)),
             conditions: self.list(pool.get("condition"), Self::condition)?,
-            entries: self.entries(&pool["entries"])?,
+            entries: self.list(pool.get("entries"), Self::entry)?,
             modifiers: self.list(pool.get("modifier"), Self::modifier)?,
         })
-    }
-
-    fn entries(&mut self, entries: &Value) -> Result<Span<EntryRecord>, Error> {
-        let mut records = Vec::new();
-        for entry in many(Some(entries)) {
-            if entry["type"] == "minecraft:tag" && entry["expand"] == true {
-                let tag = entry["items"]
-                    .as_str()
-                    .and_then(|s| s.strip_prefix('#'))
-                    .ok_or_else(|| Error::new("invalid loot tag"))?;
-                for name in self.tags.entries(self.source, "item", tag)?.to_vec() {
-                    let mut item = entry.clone();
-                    item["type"] = "minecraft:item".into();
-                    item["name"] = name.into();
-                    records.push(self.entry(&item)?);
-                }
-            } else {
-                records.push(self.entry(entry)?);
-            }
-        }
-        Ok(self.out.slice_shared(&records))
     }
 
     fn list<T: Pod>(
@@ -671,6 +707,14 @@ impl Baker<'_> {
                     }
                     EntryRecord::TABLE
                 }
+            }
+            "minecraft:tag" if entry["expand"] == true => {
+                let tag = loot_tag("minecraft:item", &entry["items"])?;
+                raw.table = self.text(tag.name());
+                raw.weight = u32::try_from(entry["weight"].as_u64().unwrap_or(1)).unwrap();
+                raw.quality = i32::try_from(entry["quality"].as_i64().unwrap_or(0)).unwrap();
+                raw.modifiers = self.list(entry.get("modifier"), Self::modifier)?;
+                EntryRecord::TAG
             }
             "minecraft:alternatives" => {
                 raw.children = self.list(entry.get("children"), Self::entry)?;
@@ -800,6 +844,7 @@ impl Baker<'_> {
             }
             "minecraft:entity_properties" => {
                 let predicate = &condition["predicate"];
+                validate_entity_predicate(predicate)?;
                 let hook = &predicate["minecraft:type_specific/fishing_hook"];
                 let components = &predicate["minecraft:components"];
                 let cube = &predicate["minecraft:type_specific/cube_mob"]["size"];
@@ -829,7 +874,7 @@ impl Baker<'_> {
                 } else if let Some(id) = components["minecraft:mooshroom/variant"].as_str() {
                     raw.name = self.text(id);
                     ConditionRecord::MOOSHROOM
-                } else if cube == 1 || cube["min"] == 2 {
+                } else if cube == 1 || cube == &serde_json::json!({"min": 2}) {
                     raw.expected = u8::from(cube == 1);
                     ConditionRecord::CUBE
                 } else if predicate["minecraft:type_specific/raider"]["is_captain"] == true {
@@ -1167,18 +1212,8 @@ impl Baker<'_> {
                 FunctionRecord::AMPLIFIER
             }
             "minecraft:set_instrument" => {
-                let tag = modifier["options"]
-                    .as_str()
-                    .and_then(|s| s.strip_prefix('#'))
-                    .ok_or_else(|| Error::new("invalid instrument tag"))?;
-                let names: Vec<_> = self
-                    .tags
-                    .entries(self.source, "instrument", tag)?
-                    .to_vec()
-                    .iter()
-                    .map(|s| self.text(s))
-                    .collect();
-                raw.properties = self.out.slice_shared(&names);
+                let tag = loot_tag("minecraft:instrument", &modifier["options"])?;
+                raw.name = self.text(tag.name());
                 FunctionRecord::INSTRUMENT
             }
             "minecraft:set_enchantments" => {
@@ -1212,4 +1247,32 @@ impl Baker<'_> {
         };
         Ok(raw)
     }
+}
+
+#[test]
+fn mod_tables_can_omit_sequences_but_not_hide_unsupported_conditions() {
+    let bake_table = |json: &str| {
+        let source = glowberry_bake::MemorySource::new([
+            (
+                "data/minecraft/loot_table/base.json".into(),
+                br#"{"random_sequence":"minecraft:base"}"#.to_vec(),
+            ),
+            ("data/minecraft/predicate/base.json".into(), b"{}".to_vec()),
+            (
+                "data/example/loot_table/reward.json".into(),
+                json.as_bytes().to_vec(),
+            ),
+        ]);
+        bake(&source, &mut Writer::new())
+    };
+    let root = bake_table(r#"{"pools":[]}"#).unwrap();
+    assert_eq!(root.unnamed.len(), 1);
+    let invalid = r#"{"pools":[{"rolls":1,"entries":[],"condition":{
+        "type":"minecraft:entity_properties","entity":"this","predicate":{
+            "minecraft:entity_type":"minecraft:pig","minecraft:flags":{"is_on_fire":true}
+        }
+    }}]}"#;
+    assert!(
+        bake_table(invalid).is_err_and(|e| e.to_string().contains("unsupported entity predicate"))
+    );
 }

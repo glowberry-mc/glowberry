@@ -509,6 +509,16 @@ pub enum BlockEntityData {
 }
 
 impl BlockEntityData {
+    pub fn metadata(&self) -> Option<&Compound> {
+        match self {
+            BlockEntityData::Storage(storage) => storage.extra.as_deref(),
+            BlockEntityData::Furnace(furnace) => Some(&furnace.extra),
+            BlockEntityData::Hive(hive) => Some(&hive.data),
+            BlockEntityData::Unmodelled(nbt) => Some(nbt),
+            _ => None,
+        }
+    }
+
     pub fn ticks_in_order(&self) -> bool {
         matches!(
             self,
@@ -555,13 +565,7 @@ pub struct BlockEntity {
 
 impl BlockEntity {
     pub fn metadata(&self) -> Option<&Compound> {
-        match &self.data {
-            BlockEntityData::Storage(storage) => storage.extra.as_deref(),
-            BlockEntityData::Furnace(furnace) => Some(&furnace.extra),
-            BlockEntityData::Hive(hive) => Some(&hive.data),
-            BlockEntityData::Unmodelled(nbt) => Some(nbt),
-            _ => None,
-        }
+        self.data.metadata()
     }
 
     pub fn custom_name(&self) -> Option<glowberry_protocol::Text> {

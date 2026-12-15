@@ -942,8 +942,8 @@ unsafe extern "C" fn cb_get_block_drops(
             })
             .unwrap_or_default();
         let pos = BlockPos::new(x, y, z);
-        let drops = state.block().loot_id().map_or_else(Vec::new, |id| {
-            loot::sequence(&mut game.world, id, |world, rng| {
+        let drops = state.block().loot_owner().map_or_else(Vec::new, |id| {
+            loot::block_sequence(&mut game.world, id, |world, rng| {
                 loot::block_drops(
                     &Breaking {
                         state,

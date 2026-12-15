@@ -524,3 +524,104 @@ fn loot_unpacks_a_remote_chest_cart_before_replacing_a_slot() {
     assert!(items[1..].iter().any(|stack| !stack.is_empty()));
     game.world.shutdown();
 }
+
+#[test]
+fn replay_vanilla_loot_destinations() {
+    use glowberry_nbt::{Compound, Limits};
+    use glowberry_protocol::{Clientbound, Reader, packets::block::BlockPos};
+
+    fn translation(message: &Compound) -> &Compound {
+        if message.contains("translate") {
+            message
+        } else {
+            message.list("extra").unwrap()[0].as_compound().unwrap()
+        }
+    }
+
+    let Some(dir) = std::env::var_os("GLOWBERRY_LOOT_TRACE") else {
+        return;
+    };
+    let trace =
+        std::fs::read_to_string(std::path::PathBuf::from(dir).join("destinations.tsv")).unwrap();
+    let (_dir, mut game) = operator();
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    for row in trace.lines() {
+        let mut fields = row.split('\t');
+        let setup = fields.next().unwrap();
+        let command = fields.next().unwrap();
+        for step in [
+            "setblock 0 140 0 air",
+            "setblock 0 140 0 chest",
+            "setblock 1 140 0 air",
+            setup,
+        ] {
+            execute(&mut game, 0, step);
+        }
+        let (out, mut packets) = play_channel();
+        game.players[0].out = out;
+        execute(&mut game, 0, command);
+        let chest = game
+            .world
+            .block_entity(BlockPos::new(0, 140, 0))
+            .and_then(|e| e.as_storage());
+        let empty = [const { ItemStack::EMPTY }; 27];
+        let slots = chest.map_or(empty.as_slice(), |chest| &chest.items);
+        crate::loot::recording::check_slots(
+            slots,
+            fields.clone().take_while(|s| !s.starts_with("MSG ")),
+            row,
+        );
+        let msg = fields.find_map(|s| s.strip_prefix("MSG ")).unwrap();
+        // Vanilla throws on a range crossing the chest boundary and when
+        // synchronising a crafting grid without a connected client.
+        if msg.contains("\"command.failed\"") {
+            if command.contains("entity @s") {
+                let slot = if command.contains("crafting.3") { 4 } else { 1 };
+                assert_eq!(
+                    game.players[0].inventory.slot(slot).item().name(),
+                    "minecraft:zombie_head"
+                );
+            }
+            continue;
+        }
+        let expected = saved_compound(msg).unwrap_or_else(|| panic!("{msg}"));
+        let expected = translation(&expected);
+        let actual = std::iter::from_fn(|| packets.try_recv().ok())
+            .find_map(|packet| {
+                let mut reader = Reader::new(&packet);
+                if reader.varint().ok()? != play::SystemChat::ID {
+                    return None;
+                }
+                glowberry_nbt::read_network(
+                    reader.bytes(reader.remaining()).ok()?,
+                    Limits::network(),
+                )
+                .ok()?
+                .into_compound()
+            })
+            .unwrap_or_else(|| panic!("{row}"));
+        let actual = translation(&actual);
+        assert_eq!(
+            actual.str("translate"),
+            expected.str("translate"),
+            "{row}: {actual:?}"
+        );
+        let args = expected.list("with").unwrap_or_default();
+        let got = actual.list("with").unwrap_or_default();
+        assert_eq!(got.len(), args.len(), "{row}");
+        for (i, arg) in args.iter().enumerate() {
+            // The shared item display helper omits hover data and rarity.
+            if i == 1
+                && expected
+                    .str("translate")
+                    .unwrap()
+                    .starts_with("commands.drop.success.single")
+            {
+                continue;
+            }
+            assert_eq!(&got[i], arg, "{row}");
+        }
+    }
+    assert_eq!(trace.lines().count(), 51);
+    game.world.shutdown();
+}
