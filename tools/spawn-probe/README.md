@@ -265,5 +265,9 @@ The replay checks the light limit, captain frequency, group size, banner,
 drop chance and saved patrol destination. It spawns the group far from the
 origin to distinguish absolute targets from relative ones. A second plot
 records patrol speeds, follower waypoints and a captain reaching its goal,
-then checks survival over 4,000 ticks beyond the usual despawn range of 32 blocks. The [mob probe](../mob-probe/README.md#illagers-and-witches)
+then checks survival over 4,000 ticks beyond the usual despawn range of 32
+blocks. A captain six blocks from the target column changes destination
+when the target is at its feet, but keeps the same destination for 600
+ticks when the target is at y 0 and the captain is at y -60.
+The [mob probe](../mob-probe/README.md#illagers-and-witches)
 covers combat and saves.

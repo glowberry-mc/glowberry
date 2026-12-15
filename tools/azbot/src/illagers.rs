@@ -81,12 +81,16 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         "missing captain bottle"
     );
     println!("Captain charged, hit and dropped the ominous bottle");
+    bot.write_command_packet("tp @s 8.5 -60 8.5");
     bot.write_command_packet("effect give @s instant_health 1 3");
-    bot.wait_ticks(10).await;
+    wait_for(bot, "health did not recover", || Ok(bot.health()? >= 20.)).await?;
     let health = bot.health()?;
     bot.write_command_packet("summon vindicator 8.5 -60 15.5 {Health:4.0f}");
     wait_for(bot, "vindicator never reached the player", || {
-        Ok(bot.health()? < health)
+        Ok(bot.health()? < health
+            && bot
+                .nearest_entity_by::<(), With<Vindicator>>(|_| true)?
+                .is_some())
     })
     .await?;
     let guard = bot
@@ -101,9 +105,9 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     bot.write_command_packet("effect give @s resistance 30 4");
     bot.write_command_packet("tp @s 8.5 -60 4.5");
     bot.wait_ticks(10).await;
-    bot.write_command_packet("summon evoker 8.5 -60 14.5");
+    bot.write_command_packet("summon evoker 8.5 -60 7.5");
     let mut vex = false;
-    // Vex hits can knock the player out of spell range or into the evoker's flee radius.
+    // Vex hits can knock the player away between casts.
     for tick in 0..240 {
         if vex && tick % 15 == 0 {
             bot.write_command_packet("tp @s 8.5 -60 4.5");

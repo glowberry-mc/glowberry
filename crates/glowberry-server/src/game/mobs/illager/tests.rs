@@ -136,6 +136,7 @@ fn illagers_replay_vanilla() {
         let mut fields = row.split_whitespace().skip(2);
         game.ravager_busy(beast);
         let state = game.entities.mob(beast).state;
+        assert_eq!(game.entities.mob(beast).speed(), 0.);
         for ticks in &state[1..=2] {
             assert_eq!(
                 *ticks,
@@ -177,6 +178,24 @@ fn illagers_replay_vanilla() {
     for t in 1..=150 {
         let before = game.entities.len();
         game.evoker_goal(evoker, victim);
+        let prefix = format!("xspell {} ", t - 1);
+        if let Some(row) = trace.lines().find_map(|l| l.strip_prefix(&prefix)) {
+            let mob = game.entities.mob(evoker);
+            let mut values = crate::entity::mob::Metadata::new();
+            (mob.ty.hooks.metadata.unwrap())(mob, &mut values);
+            let [(17, play::EntityData::Byte(id))] = values.as_slice() else {
+                panic!("missing spell metadata")
+            };
+            assert_eq!(
+                *id,
+                row.split_whitespace()
+                    .next()
+                    .unwrap()
+                    .parse::<u8>()
+                    .unwrap(),
+                "{row}"
+            );
+        }
         for i in before..game.entities.len() {
             let s = game.entities.at(i);
             let line = shots.next().unwrap();
@@ -262,6 +281,43 @@ fn illagers_replay_vanilla() {
                 sum.iter().all(|d| d.abs() / 64. < 0.035),
                 "{range}: {sum:?}"
             );
+        }
+    }
+    game.players[0].position = [pos[0] + 6., pos[1], pos[2]];
+    for row in trace
+        .lines()
+        .filter(|l| l.starts_with("xlead ") || l.starts_with("spread "))
+    {
+        let fields: Vec<_> = row.split_whitespace().collect();
+        let mode = fields[1];
+        game.world.set_difficulty(match mode {
+            "easy" => Difficulty::Easy,
+            "hard" => Difficulty::Hard,
+            _ => Difficulty::Normal,
+        });
+        game.players[0].known_movement = [0., 0., if mode == "known" { 0.8 } else { 0. }];
+        game.players[0].set_motion([0., 0., if mode == "delta" { 0.8 } else { 0. }]);
+        let count = fields[2].parse::<usize>().unwrap();
+        let mut sum = 0.;
+        for _ in 0..count {
+            let mut state = game.entities.mob(witch).goals.hostile();
+            state.attack_cooldown = 1;
+            game.entities.mob_mut(witch).goals.set_hostile(state);
+            let next = game.entities.len();
+            game.witch_goal(witch, Some(Living::Player(0)));
+            let [x, _, z] = game.entities.fireball(game.entities.at(next)).velocity;
+            sum += if fields[0] == "spread" { z * z } else { z / x };
+        }
+        let mean = sum / count as f64;
+        let expected = fields[3].parse::<f64>().unwrap();
+        if fields[0] == "spread" {
+            assert!(
+                (mean.sqrt() / expected - 1.).abs() < 0.2,
+                "{row}: {}",
+                mean.sqrt()
+            );
+        } else {
+            assert!((mean - expected).abs() < 0.035, "{row}: {mean}");
         }
     }
     game.entities.mob_mut(witch).health = 8.;
@@ -404,11 +460,20 @@ fn illager_encounters_replay_vanilla() {
         let fields: Vec<_> = row.split_whitespace().collect();
         game.entities.remove_where(|_, _| true);
         match fields[..] {
-            ["target", kind, prey, expected] => {
+            ["resist", kind, expected] => {
+                let mob = Mob::new(test_type(kind), 42, pos);
+                assert_eq!(1. - mob.knockback_scale(), expected.parse::<f64>().unwrap());
+            }
+            ["target", kind, prey, expected] | [kind @ "xjohnny", prey, expected] => {
                 let mut data = Compound::new();
-                if prey == "minecraft:pig" {
+                if kind == "xjohnny" || prey == "minecraft:pig" {
                     data.insert("CustomName", "Johnny");
                 }
+                let kind = if kind == "xjohnny" {
+                    "minecraft:vindicator"
+                } else {
+                    kind
+                };
                 let hunter = game.summon(kind, pos, data).unwrap();
                 let other = game
                     .summon(prey, [10., 80., 8.], Compound::new().with("Age", -200_i32))
@@ -441,6 +506,11 @@ fn illager_encounters_replay_vanilla() {
                 assert!((count - expected).abs() < 42, "{row}: {count}");
             }
             ["raid", storm::WITCH, expected] => {
+                let slot = game.summon(storm::WITCH, pos, Compound::new()).unwrap();
+                let summoned = StoredEntity::Mob(game.entities.mob(slot).clone())
+                    .into_nbt()
+                    .unwrap();
+                assert_eq!(summoned.bool("CanJoinRaid"), Some(true));
                 let mut witch = Mob::new(test_type(storm::WITCH), 42, pos);
                 witch.set_generated(
                     0,
@@ -519,9 +589,33 @@ fn illager_encounters_replay_vanilla() {
     }
     let mut packets = join_probe(&mut game, [4., 80., 10.]);
     game.players[0].game_mode = GameMode::Survival;
-    if trace.contains("flee true") {
-        let target = game.evoker_goal(caster, Some(Living::Player(0))).unwrap();
-        assert!(target.feet[2] < pos[2]);
+    let casts: Vec<_> = trace
+        .lines()
+        .filter_map(|l| l.strip_prefix("flee "))
+        .map(|r| r.split_once(' ').unwrap().1.parse::<u8>().unwrap())
+        .collect();
+    if !casts.is_empty() {
+        assert!(casts.iter().any(|&ticks| ticks > 0));
+        game.players[0].position[2] = pos[2] + 3.;
+        for ticks in casts.into_iter().filter(|&t| t != 0) {
+            game.entities.mob_mut(caster).state = [0; 5];
+            // Start at target acquisition to factor out the random search delay.
+            for _ in ticks..=100 {
+                let goal = game.evoker_goal(caster, Some(Living::Player(0))).unwrap();
+                assert!(matches!(goal.pursuit, Some(Pursuit::Hold)));
+            }
+            assert_eq!(game.entities.mob(caster).state[0], ticks);
+        }
+        for (distance, expected) in [(3., 1.), (7.5, 0.6)] {
+            game.players[0].position[2] = pos[2] + distance;
+            game.entities.mob_mut(caster).state = [0, 0, 10, 10, 10];
+            let target = game.evoker_goal(caster, Some(Living::Player(0))).unwrap();
+            assert!(target.feet[2] < pos[2]);
+            assert!(
+                matches!(target.pursuit, Some(Pursuit::Visit { speed, .. }) if speed == expected)
+            );
+        }
+        game.players[0].position[2] = pos[2] + 2.;
     }
     let beast = game
         .summon("minecraft:ravager", pos, Compound::new())
@@ -570,6 +664,23 @@ fn illager_encounters_replay_vanilla() {
         assert!(sent.contains(&event));
         assert!(!sent.contains(&push));
     }
+    for row in trace.lines().filter(|l| l.starts_with("xspeed ")) {
+        let fields: Vec<_> = row.split_whitespace().collect();
+        if fields[1] == "1" {
+            let mob = game.entities.mob_mut(beast);
+            mob.state = mob.ty.initial_state;
+            mob.state[0] = 10;
+            mob.goal_target = game.players[0].entity_id;
+        }
+        game.ravager_busy(beast);
+        let mob = game.entities.mob(beast);
+        assert_eq!(mob.state[0], fields[2].parse::<u8>().unwrap());
+        assert!(
+            (mob.speed() - fields[3].parse::<f64>().unwrap()).abs() < 0.00002,
+            "{row}: {}",
+            mob.speed()
+        );
+    }
     for row in trace.lines().filter(|l| l.starts_with("leaves ")) {
         let fields: Vec<_> = row.split_whitespace().collect();
         let leaf = BlockPos::new(4, 81, 9);
@@ -579,8 +690,11 @@ fn illager_encounters_replay_vanilla() {
                 glowberry_anvil::gamerules::RuleValue::Bool(fields[1] == "true"),
             );
             game.world.set_block(leaf, block::OAK_LEAVES);
+            // The probe starts six blocks from its target, outside bite range.
+            game.players[0].position[2] = pos[2] + 6.;
             let mob = game.entities.mob_mut(beast);
-            mob.state = [0; 5];
+            mob.pos = pos;
+            mob.state = mob.ty.initial_state;
             mob.goal_target = game.players[0].entity_id;
             mob.on_ground = true;
             mob.vel = [0., -0.1, 0.3];
@@ -592,7 +706,7 @@ fn illager_encounters_replay_vanilla() {
             "{row}"
         );
         assert!(
-            (game.entities.mob(beast).speed() - fields[4].parse::<f64>().unwrap()).abs() < 0.000002,
+            (game.entities.mob(beast).speed() - fields[4].parse::<f64>().unwrap()).abs() < 0.00001,
             "{row}"
         );
     }

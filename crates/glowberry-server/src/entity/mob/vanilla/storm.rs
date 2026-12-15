@@ -90,6 +90,16 @@ pub(super) static WITCH_TYPE: MobType = MobType {
     },
     hooks: MobHooks {
         attack: Some(AttackGoal::Witch),
+        generated: Some(|mob, _, _, rng| {
+            if rng.next_f32() < 0.06 {
+                illager::banner(mob);
+            }
+        }),
+        summoned: Some(|mob, nbt, _| {
+            if !nbt.contains("CanJoinRaid") {
+                mob.state[2] = 1;
+            }
+        }),
         read_field: illager::RAIDER.read_field,
         write_fields: illager::RAIDER.write_fields,
         metadata: Some(|mob, values| values.push((17, EntityData::Bool(mob.state[0] != 0)))),

@@ -84,7 +84,7 @@ impl Game {
         mob.goals.set_hostile(state);
         if fire {
             let (velocity, effects) = match victim {
-                Living::Player(i) => (self.players[i].known_movement, &self.players[i].effects),
+                Living::Player(i) => (self.players[i].motion.velocity(), &self.players[i].effects),
                 Living::Mob(s) => (self.entities.mob(s).vel, &self.entities.mob(s).effects),
             };
             let [vx, _, vz] = velocity;
@@ -112,7 +112,8 @@ impl Game {
                     position,
                     direction: [dx, to[1] - 1.1 - y + range * 0.2, dz],
                     inherited: [0.; 3],
-                    speed: if distance < 4. { 0.45 } else { 0.75 },
+                    speed: if range <= 2. { 0.45 } else { 0.75 },
+                    // The measured sideways spread is the same on Easy, Normal and Hard.
                     spread: 8.,
                     base_damage: 0.,
                     critical: false,

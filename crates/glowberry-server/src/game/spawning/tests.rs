@@ -1409,7 +1409,16 @@ fn illager_patrols_match_vanilla() {
         set_target(&mut game, [x + 100, y, z]);
         let lead = game.patrol_goal(captain).unwrap();
         let follow = game.patrol_goal(follower).unwrap();
-        assert_eq!(lead.feet, follow.feet);
+        assert_eq!(
+            game.entities
+                .mob(follower)
+                .extra
+                .as_ref()
+                .unwrap()
+                .int_array("patrol_target")
+                .unwrap(),
+            lead.feet.map(|n| n.floor() as i32)
+        );
         let leg = trace.lines().find(|r| r.starts_with("leg 1 ")).unwrap();
         let [a, b] = [lead, follow].map(|t| match t.pursuit {
             Some(crate::entity::mob::Pursuit::Walk { speed }) => speed,
@@ -1447,6 +1456,73 @@ fn illager_patrols_match_vanilla() {
                 .bool("Patrolling"),
             Some(true)
         );
+    }
+    for ty in [0, -60] {
+        let prefix = format!("xorbit {ty} ");
+        if !trace.lines().any(|l| l.starts_with(&prefix)) {
+            continue;
+        }
+        game.entities.remove_where(|_, _| true);
+        let target = [2054, ty, 8];
+        let captain = game
+            .summon(
+                illager::PILLAGER,
+                [2048., -60., 8.],
+                glowberry_nbt::Compound::new()
+                    .with("Patrolling", true)
+                    .with("PatrolLeader", true)
+                    .with("patrol_target", glowberry_nbt::Tag::int_array(target)),
+            )
+            .unwrap();
+        let follower = game
+            .summon(
+                illager::PILLAGER,
+                [2049., -60., 8.],
+                glowberry_nbt::Compound::new(),
+            )
+            .unwrap();
+        if ty == 0 {
+            let feet = game.patrol_goal(captain).unwrap().feet;
+            assert!((feet[0] - 2048.).hypot(feet[2] - 8.) < 4.);
+            assert_eq!(
+                game.entities
+                    .mob(follower)
+                    .extra
+                    .as_ref()
+                    .unwrap()
+                    .bool("Patrolling"),
+                Some(true)
+            );
+        }
+        let mut elapsed = 0;
+        for row in trace.lines().filter_map(|l| l.strip_prefix(&prefix)) {
+            let (tick, rest) = row.split_once(' ').unwrap();
+            let tick = tick.parse::<usize>().unwrap();
+            for _ in elapsed..tick {
+                game.tick_entities();
+            }
+            elapsed = tick;
+            let mob = game.entities.mob(captain);
+            let kept = mob
+                .extra
+                .as_ref()
+                .unwrap()
+                .int_array("patrol_target")
+                .unwrap()
+                == target;
+            assert_eq!(
+                kept,
+                rest.starts_with(&format!("BlockPos{{x=46, y={ty}, z=0}}")),
+                "{row}"
+            );
+            if kept {
+                assert!(
+                    (mob.pos[0] - 2054.5).hypot(mob.pos[2] - 8.5) < 16.,
+                    "{row}: {:?}",
+                    mob.pos
+                );
+            }
+        }
     }
     game.world.shutdown();
 }

@@ -131,13 +131,7 @@ impl Living {
 
     fn resistance_scale(self, game: &Game) -> f64 {
         match self {
-            Self::Mob(slot) => {
-                1.0 - game
-                    .entities
-                    .mob(slot)
-                    .attribute("minecraft:knockback_resistance", 0.0)
-                    .clamp(0.0, 1.0)
-            }
+            Self::Mob(slot) => game.entities.mob(slot).knockback_scale(),
             Self::Player(index) => game.players[index].knockback_scale(),
         }
     }

@@ -1023,8 +1023,15 @@ stun, roar and life counters each tick, and checks spell timing, fang
 positions, fang victims and melee damage. The witch throws at a stationary
 golem, then at a moving one from two distances. Compare the first launch
 angle and the mean velocity over 64 throws per distance to allow for spread.
+A player runs across the line of fire with either client movement or server
+velocity. Only server velocity changes the lead. With both set to zero, the
+probe measures the root mean square sideways speed of 512 throws on each
+difficulty. The evoker plots record spell metadata, summons and the saved
+cast timer after 16 ticks with a survival player three blocks away.
+
 The other plots cover shield reactions, roar packets, leaf collisions,
-ravager speed, targeting, wool colour, captain equipment and enchantments.
+speed recovery after a bite, knockback resistance, Johnny's allies, wool
+colour, captain equipment and enchantments.
 Crossbow release times
 vary, so the replay checks the interval range for both runs. Use the
 [patrol probe](../spawn-probe/README.md#outposts-and-patrols) for captains.

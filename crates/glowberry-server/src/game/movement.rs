@@ -173,7 +173,7 @@ impl Motion {
         self.floating = 0;
     }
 
-    fn velocity(&self) -> [f64; 3] {
+    pub(super) fn velocity(&self) -> [f64; 3] {
         self.velocity.map(f64::from)
     }
 }

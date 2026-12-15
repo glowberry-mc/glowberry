@@ -44,11 +44,14 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         if !matches!(
             mob.ty.hooks.attack,
-            Some(AttackGoal::Raider(_) | AttackGoal::Vex)
+            Some(AttackGoal::Raider(_) | AttackGoal::Witch | AttackGoal::Vex)
         ) {
             return;
         }
-        if tags::entity_type::ILLAGER.contains(mob.type_id.0) && self.rng.next_f32() < 0.06 {
+        if (mob.ty.hooks.attack == Some(AttackGoal::Witch)
+            || tags::entity_type::ILLAGER.contains(mob.type_id.0))
+            && self.rng.next_f32() < 0.06
+        {
             illager::banner(mob);
         }
         let factor = self
@@ -207,11 +210,7 @@ impl Game {
         let mut flee = None;
         if lock == 0 {
             spell = 0;
-            if let Some(Living::Player(i)) = victim
-                && distance_squared(pos, self.players[i].position) < 64.
-            {
-                flee = Some(super::companions::flee(pos, self.players[i].position));
-            } else if victim.is_none()
+            if victim.is_none()
                 && wool_delay == 0
                 && let Some(id) = self.blue_sheep(pos)
             {
@@ -238,17 +237,30 @@ impl Game {
                     );
                 }
                 if summon == 0 && count <= self.rng.below(8) {
-                    spell = 2;
+                    spell = 1;
                     lock = 100;
                     summon = 340;
                 } else if fangs == 0 {
-                    spell = 1;
+                    spell = 2;
                     lock = 40;
                     fangs = 100;
                 }
+                if spell == 0
+                    && let Some(Living::Player(i)) = victim
+                {
+                    let from = self.players[i].position;
+                    let d = distance_squared(pos, from);
+                    if d < 64. {
+                        flee = Some(super::companions::flee(
+                            pos,
+                            from,
+                            if d < 49. { 1. } else { 0.6 },
+                        ));
+                    }
+                }
                 if spell != 0 && !silent {
                     self.entity_sound(
-                        if spell == 1 {
+                        if spell == 2 {
                             "minecraft:entity.evoker.prepare_attack"
                         } else {
                             "minecraft:entity.evoker.prepare_summon"
@@ -260,7 +272,7 @@ impl Game {
                 }
             }
         }
-        let cast = matches!((spell, lock), (1, 22) | (2, 82));
+        let cast = matches!((spell, lock), (2, 22) | (1, 82));
         let [a, b] = summon.to_ne_bytes();
         let mob = self.entities.mob_mut(slot);
         mob.sync.dirty |= mob.state[1] != spell;
@@ -299,7 +311,7 @@ impl Game {
             if !self.entities.mob(slot).flags.silent() {
                 self.entity_sound("minecraft:entity.evoker.cast_spell", pos, 1., 1.);
             }
-            if spell == 2 {
+            if spell == 1 {
                 for _ in 0..3 {
                     let [x, y, z] = pos.map(|n| n.floor() as i32);
                     let bound = [
@@ -320,7 +332,7 @@ impl Game {
                         self.finalise_raider(vex);
                     }
                 }
-            } else if spell == 1 {
+            } else if spell == 2 {
                 self.cast_fangs(owner, pos, target.feet);
             }
         }
@@ -509,10 +521,17 @@ impl Game {
     fn ravager_busy(&mut self, slot: Slot) -> bool {
         let mob = self.entities.mob_mut(slot);
         let [attack, stun, roar, ..] = mob.state;
-        // The speed increment fits in two spare bytes at millionth precision.
-        let bonus = u16::from_ne_bytes([mob.state[3], mob.state[4]]);
-        let goal = if mob.goal_target == 0 { 0 } else { 50_000 };
-        let eased = (9 * u32::from(bonus) + goal + 5) / 10;
+        let speed = u16::from_ne_bytes([mob.state[3], mob.state[4]]);
+        let goal = if mob.goal_target == 0 {
+            illager::RAVAGER_WALK
+        } else {
+            illager::RAVAGER_CHASE
+        };
+        let eased = if attack | stun | roar != 0 {
+            0
+        } else {
+            (9 * u32::from(speed) + u32::from(goal) + 5) / 10
+        };
         mob.state[3..].copy_from_slice(&(eased as u16).to_ne_bytes());
         mob.state[0] = attack.saturating_sub(1);
         mob.state[1] = stun.saturating_sub(1);
