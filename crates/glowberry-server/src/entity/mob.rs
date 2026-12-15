@@ -996,13 +996,7 @@ impl Mob {
         snapshot
     }
 
-    pub fn set_generated(
-        &mut self,
-        biome: u16,
-        group_index: u8,
-        difficulty: glowberry_anvil::Difficulty,
-        random: &mut FeatureRandom,
-    ) {
+    pub(crate) fn set_biome_variant(&mut self, biome: u16) {
         if let Some(appearance) = &self.ty.appearance
             && let Some(rule) = glowberry_data::spawns::variants(appearance.registry)
                 .iter()
@@ -1011,6 +1005,16 @@ impl Mob {
         {
             self.variant = rule.id;
         }
+    }
+
+    pub fn set_generated(
+        &mut self,
+        biome: u16,
+        group_index: u8,
+        difficulty: glowberry_anvil::Difficulty,
+        random: &mut FeatureRandom,
+    ) {
+        self.set_biome_variant(biome);
         if let Some(voice) = &self.ty.voice
             && let Some(registry) = SyncedRegistry::get(voice.registry)
             && !registry.entries.is_empty()

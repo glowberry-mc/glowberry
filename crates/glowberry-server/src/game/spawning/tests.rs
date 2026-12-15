@@ -1006,7 +1006,7 @@ fn variant_spawns_install_the_recorded_jockeys() {
     };
     let trace = std::fs::read_to_string(path).unwrap();
     let (mut game, _dir) = flat_game();
-    let mut random = FeatureRandom::new(42);
+    let mut random = CarverRandom::new(42);
     for (kind, mount, weapon) in [
         (
             "minecraft:husk",
@@ -1026,19 +1026,19 @@ fn variant_spawns_install_the_recorded_jockeys() {
         assert!(recorded.contains(weapon));
         let mut found = false;
         for _ in 0..512 {
-            let slot = game
-                .summon(kind, [8.5, 50., 8.5], glowberry_nbt::Compound::new())
-                .unwrap();
-            game.entities
-                .mob_mut(slot)
-                .set_generated(0, 0, game.world.difficulty(), &mut random);
-            SpawnWorld {
-                terrain: &game.world,
-                entities: &mut game.entities,
-                next_id: &mut game.next_entity_id,
-                entity_chunks: &game.entity_chunks,
-            }
-            .jockey(slot, 0, &mut random);
+            let mut mob = Mob::new(
+                crate::entity::mob::test_type(kind),
+                crate::host::uuid().as_u128(),
+                [8.5, 50., 8.5],
+            );
+            mob.id = game.next_entity_id;
+            let slot = setup::Group::default().place(
+                &mut replay_world(&mut game).1,
+                mob,
+                0,
+                0,
+                &mut random,
+            );
             let root = game.entities.root(slot);
             if root == slot {
                 continue;
@@ -1077,7 +1077,7 @@ fn variant_spawns_equipment_and_mount_rates() {
         return;
     };
     let (mut game, _dir) = flat_game();
-    let mut random = FeatureRandom::new(42);
+    let mut random = CarverRandom::new(42);
     let mut split = [[0_i32; 3]; 2];
     let mut rows = 0;
     for line in std::fs::read_to_string(path)
@@ -1093,35 +1093,33 @@ fn variant_spawns_equipment_and_mount_rates() {
         };
         game.world.set_difficulty(difficulty);
         let name = fields.next().unwrap();
+        // Pool rare chicken riders across hands. The two large mounted
+        // groups always carry their own weapon.
+        let group = |key: &str| match (name, key) {
+            ("minecraft:husk", "iron_spear+mounted") | ("minecraft:drowned", "trident+mounted") => {
+                key.to_owned()
+            }
+            (_, key) if key.ends_with("+mounted") => "chicken".to_owned(),
+            _ => key.to_owned(),
+        };
         let mut expected = std::collections::BTreeMap::new();
         for pair in fields.next().unwrap().trim_matches(['{', '}']).split(", ") {
             let (key, count) = pair.split_once('=').unwrap();
             let key = key.trim_end_matches("+armour");
-            if !key.contains("+mounted")
-                || matches!(
-                    (name, key),
-                    ("minecraft:husk", "iron_spear+mounted")
-                        | ("minecraft:drowned", "trident+mounted")
-                )
-            {
-                *expected.entry(key).or_insert(0) += count.parse::<i32>().unwrap();
-            }
+            *expected.entry(group(key)).or_insert(0) += count.parse::<i32>().unwrap();
         }
         let mut observed = std::collections::BTreeMap::new();
         let ty = crate::entity::mob::test_type(name);
         for id in 1..=4096 {
             let mut mob = Mob::new(ty, id, [8.5, 50., 8.5]);
             mob.id = game.next_entity_id;
-            game.next_entity_id += 1;
-            mob.set_generated(0, 0, difficulty, &mut random);
-            let slot = game.entities.add_mob(mob, game.world.mob_registry());
-            SpawnWorld {
-                terrain: &game.world,
-                entities: &mut game.entities,
-                next_id: &mut game.next_entity_id,
-                entity_chunks: &game.entity_chunks,
-            }
-            .jockey(slot, 0, &mut random);
+            let slot = setup::Group::default().place(
+                &mut replay_world(&mut game).1,
+                mob,
+                0,
+                0,
+                &mut random,
+            );
             let mob = game.entities.mob(slot);
             let hand = mob
                 .equipment("mainhand")
@@ -1133,7 +1131,7 @@ fn variant_spawns_equipment_and_mount_rates() {
             } else {
                 hand.to_owned()
             };
-            *observed.entry(key).or_insert(0) += 1_i32;
+            *observed.entry(group(&key)).or_insert(0) += 1_i32;
         }
         for (i, hand) in ["iron_shovel", "iron_sword", "iron_spear"]
             .into_iter()
@@ -1152,7 +1150,7 @@ fn variant_spawns_equipment_and_mount_rates() {
             if key == "air" {
                 continue;
             }
-            let got = observed.get(key).copied().unwrap_or(0);
+            let got = observed.get(&key).copied().unwrap_or(0);
             // Independent spawn samples. Compare each hand and mounted group separately.
             assert!(
                 got > 0 && f64::from((count - got).abs()) < 4. * f64::from(count + got).sqrt(),
@@ -1596,7 +1594,7 @@ fn mount_groups_match_vanilla() {
     };
     let trace = std::fs::read_to_string(path).unwrap();
     let (mut game, _dir) = flat_game();
-    let mut coat = None;
+    let mut group = setup::Group::default();
     let mut groups = 0;
     for line in trace.lines() {
         let row: Vec<_> = line.split_whitespace().collect();
@@ -1605,7 +1603,7 @@ fn mount_groups_match_vanilla() {
         };
         let index = ordinal.parse::<i64>().unwrap();
         if index == 0 {
-            coat = None;
+            group = setup::Group::default();
             groups += 1;
         }
         let id = format!("minecraft:{name}");
@@ -1616,15 +1614,13 @@ fn mount_groups_match_vanilla() {
             .unwrap();
         let mut mob = Mob::new(ty, crate::host::uuid().as_u128(), [8.5, 50., 8.5]);
         mob.id = game.next_entity_id;
-        let mut individual = FeatureRandom::new(700 + index);
-        mob.set_generated(0, index as u8, game.world.difficulty(), &mut individual);
-        let slot = SpawnWorld {
-            terrain: &game.world,
-            entities: &mut game.entities,
-            next_id: &mut game.next_entity_id,
-            entity_chunks: &game.entity_chunks,
-        }
-        .finish_spawn(mob, 0, &mut individual, &mut coat, 800 + index);
+        let slot = group.place(
+            &mut replay_world(&mut game).1,
+            mob,
+            0,
+            index as u8,
+            &mut CarverRandom::new(800 + index),
+        );
         let mob = game.entities.mob(slot);
         for (actual, expected) in [
             (f64::from(mob.max_health()), health),
@@ -1669,30 +1665,12 @@ fn categories_match_vanilla() {
     let trace = std::fs::read_to_string(path).unwrap();
     let biomes = glowberry_data::SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
     let mut packs = 0;
-    let mut caps = 0;
     let mut samples = 0;
     for row in trace.lines() {
         let fields = row.split_whitespace().collect::<Vec<_>>();
         let number = |i: usize| fields[i].parse::<usize>().unwrap();
         let biome = || biomes.id_of(fields[1]).unwrap() as u16;
         match fields[0] {
-            "global" => {
-                let category = Category::ALL[number(1)];
-                assert_eq!(
-                    global_cap(category, number(2)) > 0,
-                    fields[3] == "true",
-                    "{row}"
-                );
-            }
-            "cap" => {
-                let category = Category::ALL[number(1)];
-                assert_eq!(
-                    number(2) < category.cap() as usize,
-                    fields[3] == "true",
-                    "{row}"
-                );
-                caps += 1;
-            }
             "pack" => {
                 let list = spawns::natural(biome(), Category::ALL[number(2)]);
                 for ticket in number(3)..number(3) + number(5) {
@@ -1720,7 +1698,7 @@ fn categories_match_vanilla() {
                 );
                 samples += 1;
             }
-            "spawner" => {}
+            "spawner" | "trial" => {}
             _ => panic!("{row}"),
         }
     }
@@ -1728,13 +1706,13 @@ fn categories_match_vanilla() {
         .flat_map(|i| Category::ALL.map(|c| spawns::natural(i as u16, c).entries.len()))
         .sum();
     assert_eq!(packs, total);
-    assert_eq!(caps, Category::ALL.len() * 2);
     assert!(samples > 0);
 }
 
 #[test]
 fn density_follows_counted_mobs_across_biomes() {
     let (mut game, _dir) = flat_game();
+    game.enter(crate::world::Dimension::Nether);
     let biomes = glowberry_data::SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
     let valley = biomes.id_of("minecraft:soul_sand_valley").unwrap() as u16;
     let forest = biomes.id_of("minecraft:warped_forest").unwrap() as u16;
@@ -1784,7 +1762,12 @@ fn idle_rolls_match_vanilla() {
         let fields = row.split_whitespace().collect::<Vec<_>>();
         let distance = fields[1].parse::<f64>().unwrap();
         let slot = game
-            .summon(fields[0], [8. + distance, -60., 8.], Default::default())
+            .summon(
+                fields[0],
+                [8. + distance, -60., 8.],
+                glowberry_nbt::Compound::new()
+                    .with("Patrolling", fields[0] == "minecraft:pillager"),
+            )
             .unwrap();
         let mob = game.entities.mob_mut(slot);
         let mut state = mob.goals.hostile();
@@ -1853,5 +1836,230 @@ fn aborted_ambient_packs_match_vanilla() {
         attempts += 1;
     }
     assert!(attempts > 0);
+    game.world.shutdown();
+}
+
+fn replay_world(game: &mut Game) -> (&mut Cycle, SpawnWorld<'_>) {
+    (
+        &mut game.spawning,
+        SpawnWorld {
+            terrain: &game.world,
+            entities: &mut game.entities,
+            next_id: &mut game.next_entity_id,
+            entity_chunks: &game.entity_chunks,
+        },
+    )
+}
+
+#[test]
+fn live_passes_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_PASS_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (mut game, _dir) = flat_game();
+    game.world.set_difficulty(Difficulty::Normal);
+    join_probe(&mut game, [8., -60., 8.]);
+    game.spawning.collect_anchors(&game.players, true);
+    let biomes = glowberry_data::SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
+    for x in 1..=7 {
+        for z in -3..=3 {
+            load(&mut game, ChunkPos { x, z });
+        }
+    }
+    let mut passes = 0;
+    let mut failures = 0;
+    for plot in trace.split("\nplot ").skip(1) {
+        let (name, rows) = plot.split_once('\n').unwrap();
+        let biome = biomes.id_of(name).unwrap() as u16;
+        for x in 1..=7 {
+            for z in -3..=3 {
+                game.world.fill_test_biome(ChunkPos { x, z }, biome);
+            }
+        }
+        if name == "minecraft:river" {
+            for x in 16..128 {
+                for z in -48..64 {
+                    for (y, state) in [(-61, block::CLAY), (-60, block::WATER), (-59, block::WATER)]
+                    {
+                        game.world.set_block(BlockPos::new(x, y, z), state);
+                    }
+                }
+            }
+        }
+        let (cycle, mut world) = replay_world(&mut game);
+        for pass in rows.split("pass ").skip(1) {
+            let (header, events) = pass.split_once('\n').unwrap();
+            let (cat, seed) = header.split_once(' ').unwrap();
+            let (expected, next) = events.split_once("next ").unwrap();
+            world.entities.remove_where(|_, slot| slot.is_mob());
+            cycle.count(&world);
+            cycle.random.reseed(seed.parse().unwrap());
+            cycle.trace = Some(Vec::new());
+            cycle.try_chunk(
+                &mut world,
+                ChunkPos { x: 4, z: 0 },
+                Category::ALL[cat.parse::<usize>().unwrap()],
+                11,
+                [-1024., -60., -1024.],
+                10,
+            );
+            let actual = cycle.trace.take().unwrap();
+            let draw = cycle.random.next_i32();
+            if !actual.iter().eq(expected.lines()) || draw != next.trim().parse::<i32>().unwrap() {
+                failures += 1;
+                eprintln!("{name} {header}: {actual:?} {draw} expected {events:?}");
+            }
+            passes += 1;
+        }
+    }
+    assert!(passes > 0);
+    assert_eq!(failures, 0, "of {passes}");
+    game.world.shutdown();
+}
+
+#[test]
+fn live_setup_matches_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_PASS_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (mut game, _dir) = flat_game();
+    load(&mut game, ChunkPos { x: 4, z: 0 });
+    let mut group = setup::Group::default();
+    let mut failures = 0;
+    let mut cases = 0;
+    for row in trace.lines().filter(|row| row.starts_with("setup ")) {
+        let f = row.split_whitespace().collect::<Vec<_>>();
+        let Some(ty) = game
+            .world
+            .mob_registry()
+            .get(glowberry_data::EntityTypeId::from_name(f[2]).unwrap())
+        else {
+            continue;
+        };
+        let difficulty = match f[1] {
+            "EASY" => Difficulty::Easy,
+            "NORMAL" => Difficulty::Normal,
+            "HARD" => Difficulty::Hard,
+            _ => panic!("{row}"),
+        };
+        if game.world.difficulty() != difficulty {
+            game.world.set_difficulty(difficulty);
+        }
+        let index = f[4].parse().unwrap();
+        if index == 0 {
+            group = setup::Group::default();
+        }
+        let individual = 100 + f[3].parse::<u128>().unwrap() / 7919;
+        let mut mob = Mob::new(ty, individual, [70.5, -60., 7.5]);
+        mob.id = game.next_entity_id;
+        let biome = game.world.biome([70, -60, 7]);
+        let (cycle, mut world) = replay_world(&mut game);
+        world.entities.remove_where(|_, slot| slot.is_mob());
+        cycle.random.reseed(f[3].parse().unwrap());
+        let slot = group.place(&mut world, mob, biome, index, &mut cycle.random);
+        let mob = world.entities.mob(slot);
+        let left = mob
+            .extra
+            .as_deref()
+            .and_then(|n| n.bool("LeftHanded"))
+            .unwrap_or(false);
+        let draw = cycle.random.next_i32();
+        let pickup = if mob.ty.hooks.preferred_weapons.is_some() {
+            frostbite::picks_up_loot(mob)
+        } else {
+            mob.extra
+                .as_deref()
+                .and_then(|n| n.bool("CanPickUpLoot"))
+                .unwrap_or(mob.ty.hooks.picks_up_loot)
+        };
+        let hand = mob.equipment("mainhand").item().name();
+        let bonus = if mob.follow_bonus.is_finite() {
+            mob.follow_bonus
+        } else {
+            0.
+        };
+        if (bonus - f[10].parse::<f64>().unwrap()).abs() > 1e-10
+            || pickup != (f[7] == "true")
+            || hand != f[8]
+            || draw != f[9].parse::<i32>().unwrap()
+            || left != (f[6] == "true")
+            || (mob.age < 0) != (f[5] == "true")
+        {
+            failures += 1;
+            eprintln!(
+                "{row} got {draw} left {left} pickup {pickup} {hand} {bonus} baby {}",
+                mob.age < 0
+            );
+        }
+        cases += 1;
+    }
+    assert!(cases > 0);
+    assert_eq!(failures, 0, "of {cases}");
+    game.world.shutdown();
+}
+
+#[test]
+fn cap_layouts_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_CAP_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (mut game, _dir) = flat_game();
+    game.world.set_difficulty(Difficulty::Normal);
+    game.world.set_day_time(18000);
+    join_probe(&mut game, [8., -60., 8.]);
+    join_probe(&mut game, [168., -60., 8.]);
+    for x in 0..=11 {
+        for z in -3..=3 {
+            load(&mut game, ChunkPos { x, z });
+        }
+    }
+    let mut cases = 0;
+    for row in trace.lines().filter(|row| row.starts_with("layout ")) {
+        let f = row.split_whitespace().collect::<Vec<_>>();
+        let n = |i: usize| f[i].parse::<usize>().unwrap();
+        game.players[1].position[0] = 8. + n(1) as f64;
+        game.spawning.collect_anchors(&game.players, true);
+        let category = Category::ALL[n(4)];
+        let target = ChunkPos {
+            x: n(6) as i32,
+            z: 0,
+        };
+        game.entities.remove_where(|_, slot| slot.is_mob());
+        let origin = ChunkPos { x: 0, z: 0 };
+        game.entity_chunks.entry(origin).or_default().raw_counts = None;
+        if f[3] == "minecraft:bat" {
+            let mut counts = [0; Category::ALL.len()];
+            counts[n(4)] = n(5) as u32;
+            game.entity_chunks.get_mut(&origin).unwrap().raw_counts = Some(Box::new(counts));
+        } else {
+            for _ in 0..n(5) {
+                game.summon(f[3], [8., -60., 8.], Default::default())
+                    .unwrap();
+            }
+        }
+        let (cycle, mut world) = replay_world(&mut game);
+        let mut total = cycle.count(&world);
+        let caps = cycle.limits(1 << n(4));
+        assert_eq!(cycle.cap_chunks.len(), n(2), "{row}");
+        let global = total[n(4)] < caps[n(4)];
+        let local = cycle.local_open(target, category);
+        assert_eq!((global, local), (f[7] == "true", f[8] == "true"), "{row}");
+        cycle.random.reseed(0);
+        cycle.candidates.clear();
+        cycle.candidates.push(target);
+        cycle.run_candidates(&mut world, 10, &mut total, caps);
+        let added = total[n(4)] - n(5) as u32;
+        assert_eq!(added as usize, n(9), "{row}");
+        assert_eq!(
+            cycle.random.next_i32(),
+            f[10].parse::<i32>().unwrap(),
+            "{row}"
+        );
+        cases += 1;
+    }
+    assert!(cases > 0);
     game.world.shutdown();
 }

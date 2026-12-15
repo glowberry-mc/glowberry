@@ -69,7 +69,7 @@ pub(super) static FROSTBITE: MobType = MobType {
     ..ZOMBIE
 };
 
-fn equip_default(mob: &mut Mob) {
+pub(crate) fn equip_default(mob: &mut Mob) {
     static EQUIPMENT: OnceLock<Arc<Compound>> = OnceLock::new();
     let data = EQUIPMENT.get_or_init(|| {
         Arc::new(Compound::new().with(

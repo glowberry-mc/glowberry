@@ -5489,6 +5489,14 @@ public final class MobProbe {
             powder(world, new BlockPos(70, y, 7));
             return;
         }
+        if (scenario.equals("passes")) {
+            passes(world, new BlockPos(70, y, 7));
+            return;
+        }
+        if (scenario.equals("caps")) {
+            capLayouts(world, spacing);
+            return;
+        }
         if (scenario.equals("placement")) {
             placementTrace(world, first);
             return;
@@ -5558,6 +5566,139 @@ public final class MobProbe {
                 world.getBrightness(LightLayer.SKY, point), world.getBrightness(LightLayer.SKY, point.above()),
                 world.canSeeSky(point), world.canSeeSky(point.above()), accepted);
             world.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+        }
+    }
+
+    static void discardPlotEntities(ServerLevel world) {
+        var old = new ArrayList<Entity>();
+        for (var entity : world.getAllEntities()) if (!(entity instanceof ServerPlayer)) old.add(entity);
+        old.forEach(Entity::discard);
+    }
+
+    static void passes(ServerLevel world, BlockPos point) throws Exception {
+        var field = Level.class.getDeclaredField("random");
+        field.setAccessible(true);
+        var rng = new LegacyRandomSource(0);
+        var draws = new StringBuilder();
+        var trace = (RandomSource) Proxy.newProxyInstance(RandomSource.class.getClassLoader(),
+            new Class<?>[] {RandomSource.class}, (self, method, values) -> {
+                if (method.isDefault()) return java.lang.reflect.InvocationHandler.invokeDefault(self, method, values);
+                draws.append(method.getName().substring(4, 5));
+                if (values != null) draws.append(values[0]);
+                return method.invoke(rng, values);
+            });
+        field.set(world, trace);
+        var species = new java.util.LinkedHashSet<net.minecraft.world.entity.EntityType<?>>();
+        for (var biome : world.registryAccess().lookupOrThrow(Registries.BIOME).listElements().toList()) {
+            var settings = biome.value().getAttributes().get(net.minecraft.world.attribute.EnvironmentAttributes.NATURAL_MOB_SPAWNS);
+            if (settings == null) continue;
+            var lists = settings.applyModifier(net.minecraft.world.level.biome.MobSpawnSettings.EMPTY);
+            for (var category : MobCategory.values())
+                for (var row : lists.getMobsToSpawn(category).unwrap()) species.add(row.value().type());
+        }
+        species.addAll(List.of(EntityTypes.PILLAGER, EntityTypes.BLAZE, EntityTypes.WITHER_SKELETON));
+        for (var difficulty : List.of(Difficulty.EASY, Difficulty.HARD, Difficulty.NORMAL)) {
+            world.getServer().setDifficulty(difficulty, true);
+            for (var type : species) for (int seed = 0; seed < 8; seed++) {
+                net.minecraft.world.entity.SpawnGroupData group = null;
+                for (int member = 0; member < 2; member++) {
+                    var sample = (Mob)type.create(world, EntitySpawnReason.NATURAL);
+                    sample.setPos(Vec3.atBottomCenterOf(point));
+                    sample.getRandom().setSeed(100 + seed);
+                    rng.setSeed(seed * 7919L);
+                    draws.setLength(0);
+                    group = sample.finalizeSpawn(world, world.getCurrentDifficultyAt(point), EntitySpawnReason.NATURAL, group);
+                    dump.printf("setup %s %s %d %d %s %s %s %s %d %s %s%n", difficulty, BuiltInRegistries.ENTITY_TYPE.getKey(type),
+                        seed * 7919L, member, sample.isBaby(), sample.isLeftHanded(), sample.canPickUpLoot(),
+                        BuiltInRegistries.ITEM.getKey(sample.getMainHandItem().getItem()), rng.nextInt(),
+                        sample.getAttributeValue(Attributes.FOLLOW_RANGE) / sample.getAttributeBaseValue(Attributes.FOLLOW_RANGE) - 1, draws);
+                    sample.discard();
+                }
+            }
+        }
+        field.set(world, rng);
+        var src = world.getServer().createCommandSourceStack().withSuppressedOutput();
+        var chunk = world.getChunk(4, 0);
+        var stateClass = Class.forName("net.minecraft.world.level.NaturalSpawner$SpawnState");
+        var can = stateClass.getDeclaredMethod("canSpawn", net.minecraft.world.entity.EntityType.class, Level.class, BlockPos.class,
+            net.minecraft.world.level.chunk.ChunkAccess.class);
+        can.setAccessible(true);
+        var after = stateClass.getDeclaredMethod("afterSpawn", Mob.class, net.minecraft.world.level.chunk.ChunkAccess.class);
+        after.setAccessible(true);
+        NaturalSpawner.ChunkGetter all = (pos, consume) -> {
+            var c = world.getChunkSource().getChunkNow(ChunkPos.getX(pos), ChunkPos.getZ(pos));
+            if (c != null) consume.accept(c);
+        };
+        for (var biome : List.of("plains", "birch_forest", "soul_sand_valley", "warped_forest", "river", "lush_caves")) {
+            for (int cx = 1; cx <= 7; cx++) for (int cz = -3; cz <= 3; cz++)
+                world.getServer().getCommands().performPrefixedCommand(src, "fillbiome " + (cx * 16) + " -64 " + (cz * 16)
+                    + " " + (cx * 16 + 15) + " -33 " + (cz * 16 + 15) + " " + biome);
+            if (biome.equals("river")) {
+                world.getServer().getCommands().performPrefixedCommand(src, "fill 16 -61 -48 127 -61 63 clay");
+                world.getServer().getCommands().performPrefixedCommand(src, "fill 16 -60 -48 127 -59 63 water");
+            }
+            dump.printf("plot %s%n", world.getBiome(point).getRegisteredName());
+            for (var category : MobCategory.values()) {
+                if (category == MobCategory.MISC) continue;
+                int trials = category == MobCategory.MONSTER && !biome.equals("river") && !biome.equals("lush_caves") ? 400 : 64;
+                for (int seed = 0; seed < trials; seed++) {
+                    discardPlotEntities(world);
+                    var state = NaturalSpawner.createState(289, world, all,
+                        new LocalMobCapCalculator(world.getChunkSource().chunkMap));
+                    rng.setSeed(seed);
+                    dump.printf("pass %d %d%n", category.ordinal(), seed);
+                    NaturalSpawner.spawnCategoryForChunk(category, world, chunk,
+                        (type, level, pos, c) -> {
+                            try {
+                                boolean ok = (boolean) can.invoke(state, type, level, pos, c);
+                                dump.printf("candidate %s %d %d %d %s%n", BuiltInRegistries.ENTITY_TYPE.getKey(type),
+                                    pos.getX(), pos.getY(), pos.getZ(), ok);
+                                return ok;
+                            } catch (Exception ex) { throw new RuntimeException(ex); }
+                        }, (spawned, c) -> {
+                            try { after.invoke(state, spawned, c); } catch (Exception ex) { throw new RuntimeException(ex); }
+                            dump.printf("placed %s %s %s %s%n", BuiltInRegistries.ENTITY_TYPE.getKey(spawned.getType()),
+                                spawned.getX(), spawned.getY(), spawned.getZ());
+                        });
+                    dump.printf("next %d%n", rng.nextInt());
+                }
+            }
+        }
+    }
+
+    static void capLayouts(ServerLevel world, int spacing) throws Exception {
+        var chunks = world.getChunkSource();
+        int area = chunks.getLastSpawnState().getSpawnableChunkCount();
+        var rng = new LegacyRandomSource(0);
+        var field = Level.class.getDeclaredField("random");
+        field.setAccessible(true);
+        field.set(world, rng);
+        for (var type : List.of(EntityTypes.ZOMBIE, EntityTypes.PIG, EntityTypes.BAT, EntityTypes.AXOLOTL,
+                EntityTypes.GLOW_SQUID, EntityTypes.SQUID, EntityTypes.COD)) {
+            var category = type.getCategory();
+            int local = category.getMaxInstancesPerChunk();
+            int global = local * area / 289;
+            for (int count : new int[] {local - 1, local, global - 1, global}) {
+                for (int target : new int[] {2, 5, 8}) {
+                    discardPlotEntities(world);
+                    for (int i = 0; i < count; i++) {
+                        var existing = type.create(world, EntitySpawnReason.COMMAND);
+                        existing.setPos(8, -60, 8);
+                        world.addFreshEntity(existing);
+                    }
+                    var caps = new LocalMobCapCalculator(chunks.chunkMap);
+                    var state = NaturalSpawner.createState(area, world, (key, accept) ->
+                        accept.accept(world.getChunk(ChunkPos.getX(key), ChunkPos.getZ(key))), caps);
+                    var chunk = world.getChunk(target, 0);
+                    boolean open = NaturalSpawner.getFilteredSpawningCategories(state, true, true).contains(category);
+                    boolean near = caps.canSpawn(category, chunk.getPos());
+                    rng.setSeed(0);
+                    if (open) NaturalSpawner.spawnForChunk(world, chunk, state, List.of(category));
+                    dump.printf("layout %d %d %s %d %d %d %s %s %d %d%n", spacing, area,
+                        BuiltInRegistries.ENTITY_TYPE.getKey(type), category.ordinal(), count, target, open, near,
+                        state.getMobCategoryCounts().getInt(category) - count, rng.nextInt());
+                }
+            }
         }
     }
 
@@ -5870,13 +6011,14 @@ public final class MobProbe {
     static void despawn(ServerLevel world, ServerPlayer player) throws Exception {
         var random = Entity.class.getDeclaredField("random");
         random.setAccessible(true);
-        for (var type : List.of(EntityTypes.ZOMBIE, EntityTypes.COD, EntityTypes.SQUID)) {
+        for (var type : List.of(EntityTypes.ZOMBIE, EntityTypes.COD, EntityTypes.SQUID, EntityTypes.PILLAGER)) {
             for (int distance : new int[] {31, 32, 33, 64, 65, 128, 129}) {
                 for (int idle : new int[] {600, 601}) {
                     for (int roll : new int[] {0, 1}) {
                         var mob = type.create(world, EntitySpawnReason.COMMAND);
                         mob.setPos(player.position().add(distance, 0, 0));
                         world.addFreshEntity(mob);
+                        if (type == EntityTypes.PILLAGER) ((net.minecraft.world.entity.monster.illager.Pillager)mob).setPatrolTarget(player.blockPosition());
                         mob.setNoActionTime(idle);
                         int[] bound = {0};
                         var original = mob.getRandom();

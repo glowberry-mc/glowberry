@@ -227,9 +227,13 @@ impl Game {
             _ => None,
         });
         let at = named.unwrap_or_else(|| {
-            let x = f64::from(pos.x) + (self.rng.next_f64() - self.rng.next_f64()) * spread + 0.5;
-            let y = f64::from(pos.y + self.rng.below(3) as i32 - 1);
-            let z = f64::from(pos.z) + (self.rng.next_f64() - self.rng.next_f64()) * spread + 0.5;
+            let x = f64::from(pos.x)
+                + (self.spawning.random.next_f64() - self.spawning.random.next_f64()) * spread
+                + 0.5;
+            let y = f64::from(pos.y + self.spawning.random.below(3) - 1);
+            let z = f64::from(pos.z)
+                + (self.spawning.random.next_f64() - self.spawning.random.next_f64()) * spread
+                + 0.5;
             [x, y, z]
         });
         let (width, height) = ty.dimensions();
@@ -259,11 +263,16 @@ impl Game {
             return Attempt::Crowded;
         }
 
-        let mut entity = entity.clone();
-        let yaw = self.rng.next_f32() * 360.0;
-        entity.insert("Rotation", vec![Tag::Float(yaw), Tag::Float(0.0)]);
-        let Ok(slot) = self.summon(type_id.name(), at, entity) else {
-            return Attempt::Crowded;
+        let yaw = self.spawning.random.next_f32() * 360.0;
+        let slot = if entity.len() == 1 {
+            self.spawn_from_id(ty, at, yaw)
+        } else {
+            let mut entity = entity.clone();
+            entity.insert("Rotation", vec![Tag::Float(yaw), Tag::Float(0.0)]);
+            let Ok(slot) = self.summon(type_id.name(), at, entity) else {
+                return Attempt::Crowded;
+            };
+            slot
         };
         if let Some(gear) = data.compound("equipment")
             && let Some(table) = gear.str("loot_table")
@@ -337,6 +346,11 @@ impl Game {
                     pos.y,
                     (pos.z & 15) as usize,
                 ));
+                let level = if matches!(channel, Channel::Sky) {
+                    (level - i32::from(self.world.sky_darken())).max(0)
+                } else {
+                    level
+                };
                 if let Some(limit) = rules.int(key) {
                     return level == limit;
                 }
@@ -355,7 +369,7 @@ impl Game {
                     != block::NETHER_WART_BLOCK;
             }
             Some(NaturalSpawn::Ghast) => {
-                return self.rng.below(20) == 0
+                return self.spawning.random.below(20) == 0
                     && ty.has_spawn_ground(self.world.block(BlockPos::new(
                         pos.x,
                         pos.y - 1,
@@ -390,7 +404,7 @@ impl Game {
             level(Channel::Sky),
             || level(Channel::Block),
             shade,
-            &mut self.rng,
+            &mut self.spawning.random,
             rule,
         )
     }
@@ -413,38 +427,29 @@ impl Game {
         } else {
             settings.min_delay
                 + self
-                    .rng
-                    .below((settings.max_delay - settings.min_delay) as u32)
-                    as i32
+                    .spawning
+                    .random
+                    .below(settings.max_delay - settings.min_delay)
         };
         nbt.insert("Delay", delay as i16);
-        let weights: Vec<u32> = nbt
-            .list("SpawnPotentials")
-            .into_iter()
-            .flatten()
-            .map(|entry| {
-                let weight = entry
-                    .as_compound()
-                    .and_then(|entry| entry.int("weight"))
-                    .unwrap_or(1);
-                weight.max(0) as u32
-            })
-            .collect();
-        let total: u32 = weights.iter().sum();
-        if total > 0 {
-            let mut roll = self.rng.below(total);
-            let chosen = weights
-                .iter()
-                .position(|&weight| {
-                    let hit = roll < weight;
-                    roll = roll.saturating_sub(weight);
-                    hit
-                })
-                .unwrap_or(0);
-            if let Some(data) = nbt
-                .list("SpawnPotentials")
-                .and_then(|list| list.get(chosen))
-                .and_then(Tag::as_compound)
+        let potentials = nbt.list("SpawnPotentials").unwrap_or_default();
+        let mut weights = potentials.iter().map(|entry| {
+            entry
+                .as_compound()
+                .and_then(|entry| entry.int("weight"))
+                .unwrap_or(1)
+                .max(0)
+        });
+        // Keep the current spawn data if the list has no valid draw.
+        if let Some(total) = weights.clone().try_fold(0, i32::checked_add)
+            && total > 0
+        {
+            let mut roll = self.spawning.random.below(total);
+            if let Some(chosen) = weights.position(|weight| {
+                roll -= weight;
+                roll < 0
+            }) && let Some(data) = potentials[chosen]
+                .as_compound()
                 .and_then(|entry| entry.get("data"))
                 .cloned()
             {
@@ -481,6 +486,100 @@ mod tests {
     use super::*;
 
     #[test]
+    fn spawner_trials_match_vanilla() {
+        use crate::game::commands::probe_tag;
+        use crate::{
+            block_entity::BlockEntityData,
+            game::entity_chunks::tests::{TestWorld, join_probe, load, open_game},
+        };
+        let Some(path) = std::env::var_os("GLOWBERRY_CATEGORY_TRACE") else {
+            return;
+        };
+        let trace = std::fs::read_to_string(path).unwrap();
+        let dir = TestWorld(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+        let mut game = open_game(&dir.0);
+        let pos = BlockPos::new(8, 160, 8);
+        load(&mut game, ChunkPos::of_block(pos));
+        join_probe(&mut game, [8.5, 160., 5.]);
+        for x in 5..=11 {
+            for z in 5..=11 {
+                game.world.set_block(BlockPos::new(x, 159, z), block::STONE);
+            }
+        }
+        game.world.set_block(pos, block::SPAWNER);
+        let mut cases = 0;
+        let mut failures = 0;
+        for row in trace.lines().filter(|row| row.starts_with("trial ")) {
+            let f = row.split_whitespace().collect::<Vec<_>>();
+            game.entities.remove_where(|_, slot| slot.is_mob());
+            let difficulty = if f[1] == "hard" {
+                glowberry_anvil::Difficulty::Hard
+            } else {
+                glowberry_anvil::Difficulty::Normal
+            };
+            if game.world.difficulty() != difficulty {
+                game.world.set_difficulty(difficulty);
+            }
+            let mut nbt = probe_tag(f[3]);
+            nbt.insert("id", "minecraft:mob_spawner");
+            game.world
+                .set_block_entity(pos, BlockEntityData::from_nbt(Box::new(nbt)));
+            game.spawning.random.reseed(f[2].parse().unwrap());
+            game.tick_spawners();
+            let delay = game.world.spawner_nbt(pos).unwrap().int("Delay").unwrap();
+            let next = game.spawning.random.next_i32();
+            let actual = game
+                .entities
+                .mob_slots()
+                .filter_map(|slot| {
+                    let mob = game.entities.mob(slot);
+                    if mob.type_id.name() != "minecraft:zombie" {
+                        return None;
+                    }
+                    let data = |key: &str| {
+                        mob.extra
+                            .as_deref()
+                            .and_then(|n| n.compound(key))
+                            .cloned()
+                            .unwrap_or_default()
+                    };
+                    Some((
+                        mob.pos,
+                        mob.age < 0,
+                        data("equipment"),
+                        data("drop_chances"),
+                    ))
+                })
+                .collect::<Vec<_>>();
+            let expected = f[6..]
+                .chunks(6)
+                .map(|fields| {
+                    (
+                        [0, 1, 2].map(|i| fields[i].parse::<f64>().unwrap()),
+                        fields[3] == "true",
+                        probe_tag(fields[4]),
+                        probe_tag(fields[5]),
+                    )
+                })
+                .collect::<Vec<_>>();
+            if actual != expected
+                || delay != f[4].parse::<i32>().unwrap()
+                || next != f[5].parse::<i32>().unwrap()
+            {
+                failures += 1;
+                eprintln!(
+                    "{} {} got {delay} {next} {actual:?} expected {row}",
+                    f[1], f[2]
+                );
+            }
+            cases += 1;
+        }
+        assert!(cases > 0);
+        assert_eq!(failures, 0, "of {cases}");
+        game.world.shutdown();
+    }
+
+    #[test]
     fn ordinary_spawners_match_vanilla() {
         use crate::{
             block_entity::BlockEntityData,
@@ -503,9 +602,20 @@ mod tests {
             let mut game = open_game(&dir.0);
             let pos = BlockPos::new(8, 160, 8);
             load(&mut game, ChunkPos::of_block(pos));
-            game.world.set_day_time(6000);
             game.world
-                .set_difficulty(glowberry_anvil::Difficulty::Normal);
+                .set_day_time(if scenario == "midnight" { 18000 } else { 6000 });
+            game.world.step_time_and_weather();
+            if scenario == "storm" {
+                game.world.set_weather(0, 1200, true, true);
+                for _ in 0..100 {
+                    game.world.step_time_and_weather();
+                }
+            }
+            game.world.set_difficulty(if scenario == "peaceful" {
+                glowberry_anvil::Difficulty::Peaceful
+            } else {
+                glowberry_anvil::Difficulty::Normal
+            });
             join_probe(&mut game, [8.5, 160., 5.]);
             match scenario {
                 "solid" => {
@@ -535,11 +645,7 @@ mod tests {
                 .filter(|mob| mob.pos == [10.5, 160., 8.5])
                 .collect::<Vec<_>>();
             assert_eq!(spawned.len(), fields[1].parse::<usize>().unwrap(), "{row}");
-            let item = if scenario == "table" {
-                "minecraft:bow"
-            } else {
-                "minecraft:diamond_sword"
-            };
+            let item = "minecraft:diamond_sword";
             assert_eq!(
                 spawned
                     .iter()

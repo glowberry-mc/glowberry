@@ -1,6 +1,7 @@
 //! Natural spawning runs after scheduled ticks and before random block ticks.
 mod jockeys;
 mod patrol;
+mod setup;
 mod trader;
 
 use std::collections::{HashMap, HashSet};
@@ -23,7 +24,7 @@ use crate::{
     entity::{
         intersects,
         mob::{
-            AttackGoal, BABY_AGE, Mob, NaturalSpawn, RegisteredMob, Swimmer,
+            BABY_AGE, Mob, NaturalSpawn, RegisteredMob, Swimmer,
             vanilla::{aquatic, cube, frostbite},
         },
         physics,
@@ -90,19 +91,23 @@ impl Density {
 
 pub(super) struct Cycle {
     density: Density,
+    #[cfg(test)]
+    trace: Option<Vec<String>>,
     patrol_delay: u16,
     phantom_wait: u16,
     anchors: Vec<Anchor>,
     centres: Vec<ChunkPos>,
     cap_chunks: HashSet<ChunkPos, BuildHasherDefault<ChunkHasher>>,
     candidates: Vec<ChunkPos>,
-    random: CarverRandom,
+    pub(super) random: CarverRandom,
 }
 
 impl Cycle {
     pub(super) fn new() -> Self {
         Self {
             density: Density::default(),
+            #[cfg(test)]
+            trace: None,
             patrol_delay: 0,
             phantom_wait: 0,
             anchors: Vec::new(),
@@ -143,6 +148,12 @@ impl Cycle {
         }
     }
 
+    fn local_open(&self, chunk: ChunkPos, category: Category) -> bool {
+        self.anchors.iter().any(|anchor| {
+            anchor.in_range(chunk) && anchor.counts[category as usize] < category.cap()
+        })
+    }
+
     fn count_local(&mut self, chunk: ChunkPos, category: usize, count: u32) {
         for anchor in &mut self.anchors {
             if anchor.in_range(chunk) {
@@ -153,6 +164,7 @@ impl Cycle {
 
     fn count(&mut self, world: &SpawnWorld<'_>) -> Counts {
         self.density.0.clear();
+        let charged = world.terrain.dimension() == crate::world::Dimension::Nether;
         let mut total = [0; Category::ALL.len()];
         for slot in world.entities.mob_slots() {
             let mob = world.entities.mob(slot);
@@ -166,8 +178,12 @@ impl Cycle {
             {
                 continue;
             }
-            let [x, y, z] = mob.pos.map(|v| v.floor() as i32);
-            if let Some(cost) = spawns::cost(mob.type_id, || world.terrain.biome([x, y, z])) {
+            if charged
+                && let Some(cost) = spawns::cost(mob.type_id, || {
+                    world.terrain.biome(mob.pos.map(|v| v.floor() as i32))
+                })
+            {
+                let [x, y, z] = mob.pos.map(|v| v.floor() as i32);
                 self.density.add(BlockPos::new(x, y, z), cost);
             }
             total[category as usize] += 1;
@@ -182,11 +198,39 @@ impl Cycle {
                 }
             }
         }
+        if self.density.0.is_empty() {
+            self.density.0.shrink_to_fit();
+        }
         total
     }
 }
 
 impl Game {
+    pub(super) fn spawn_from_id(
+        &mut self,
+        ty: RegisteredMob,
+        at: [f64; 3],
+        yaw: f32,
+    ) -> crate::entity::Slot {
+        let mut mob = Mob::new(ty, crate::host::uuid().as_u128(), at);
+        mob.id = self.next_entity_id;
+        mob.yaw = yaw;
+        mob.head_yaw = yaw;
+        let biome = self.world.biome(at.map(|v| v.floor() as i32));
+        setup::Group::default().place(
+            &mut SpawnWorld {
+                terrain: &self.world,
+                entities: &mut self.entities,
+                next_id: &mut self.next_entity_id,
+                entity_chunks: &self.entity_chunks,
+            },
+            mob,
+            biome,
+            0,
+            &mut self.spawning.random,
+        )
+    }
+
     // The special cat pass is independent of biome packs and their caps.
     fn try_cat(&mut self) {
         if self.world.dimension() != crate::world::Dimension::Overworld
@@ -369,15 +413,8 @@ impl Cycle {
             return;
         }
         let mut total = self.count(world);
-        let cap = Category::ALL.map(|category| global_cap(category, self.cap_chunks.len()));
-        let category_open = |total: &Counts, category: Category| {
-            let index = category as usize;
-            categories & (1 << index) != 0 && total[index] < cap[index]
-        };
-        if !Category::ALL
-            .iter()
-            .any(|&category| category_open(&total, category))
-        {
+        let caps = self.limits(categories);
+        if total.iter().zip(caps).all(|(&count, limit)| count >= limit) {
             return;
         }
 
@@ -394,17 +431,33 @@ impl Cycle {
             self.candidates.swap(i, j);
         }
 
+        self.run_candidates(world, simulation, &mut total, caps);
+    }
+
+    fn limits(&self, categories: u8) -> Counts {
+        Category::ALL.map(|category| {
+            if categories & (1 << category as usize) == 0 {
+                0
+            } else {
+                global_cap(category, self.cap_chunks.len())
+            }
+        })
+    }
+
+    fn run_candidates(
+        &mut self,
+        world: &mut SpawnWorld<'_>,
+        simulation: u32,
+        total: &mut Counts,
+        caps: Counts,
+    ) {
         let shade = current_shade(world.terrain);
         let spawn = world.terrain.spawn().pos.map(|axis| f64::from(axis) + 0.5);
         for i in 0..self.candidates.len() {
             let chunk = self.candidates[i];
             for category in Category::ALL {
                 let index = category as usize;
-                if !category_open(&total, category)
-                    || !self.anchors.iter().any(|anchor| {
-                        anchor.in_range(chunk) && anchor.counts[index] < category.cap()
-                    })
-                {
+                if total[index] >= caps[index] || !self.local_open(chunk, category) {
                     continue;
                 }
                 let added = self.try_chunk(world, chunk, category, shade, spawn, simulation);
@@ -441,10 +494,8 @@ impl Cycle {
             let mut attempts = (self.random.next_f32() * 4.0).ceil() as u8;
             let mut step = 0;
             let mut group = None;
-            let mut coat = None;
+            let mut group_setup = setup::Group::default();
             let mut placed = 0;
-            let mut baby_group = false;
-            let mut school = aquatic::Group::default();
             while step < attempts {
                 step += 1;
                 let [dx, dz] = walk_step(&mut self.random);
@@ -479,7 +530,12 @@ impl Cycle {
                 let (entry, ty, kind) = match group {
                     Some(group) => group,
                     None => {
-                        if list.weight == 0 {
+                        if list.weight == 0
+                            || (category == Category::WaterAmbient
+                                && tags::worldgen_biome::REDUCE_WATER_AMBIENT_SPAWNS
+                                    .contains(biome)
+                                && self.random.next_f32() < 0.98)
+                        {
                             break;
                         }
                         let entry = list
@@ -533,80 +589,42 @@ impl Cycle {
                     min: [at[0] - radius, at[1], at[2] - radius],
                     max: [at[0] + radius, at[1] + f64::from(height), at[2] + radius],
                 };
-                if physics::is_stuck(world.terrain, &area) || world.mob_obstructs(&area) {
+                if physics::is_stuck(world.terrain, &area) {
                     continue;
                 }
 
                 let cost = spawns::cost(entry.entity, || biome);
-                if cost.is_some_and(|cost| !self.density.allows(pos, cost)) {
+                let allowed = cost.is_none_or(|cost| self.density.allows(pos, cost));
+                #[cfg(test)]
+                if let Some(trace) = &mut self.trace {
+                    trace.push(format!(
+                        "candidate {} {x} {y} {z} {allowed}",
+                        entry.entity.name()
+                    ));
+                }
+                if !allowed {
+                    continue;
+                }
+                let yaw = self.random.next_f32() * 360.;
+                if world.mob_obstructs(&area) {
                     continue;
                 }
                 let uuid = crate::host::uuid().as_u128();
                 let mut mob = Mob::new(ty, uuid, at);
                 mob.id = *world.next_id;
-                mob.yaw = self.random.next_f32() * 360.0;
+                mob.yaw = yaw;
                 mob.head_yaw = mob.yaw;
-                let mut individual = FeatureRandom::new(uuid as i64);
-                match kind {
-                    NaturalSpawn::Water(species) => {
-                        mob.set_generated(
-                            biome,
-                            if species.jet { placed } else { 0 },
-                            world.terrain.difficulty(),
-                            &mut individual,
-                        );
-                        school.join(&mut mob, placed, &mut individual);
-                    }
-                    NaturalSpawn::Animal { .. } | NaturalSpawn::Ocelot => mob.set_generated(
-                        biome,
-                        placed,
-                        world.terrain.difficulty(),
-                        &mut individual,
-                    ),
-                    NaturalSpawn::Outpost
-                    | NaturalSpawn::AnyLightMonster
-                    | NaturalSpawn::Slime
-                    | NaturalSpawn::Ghast
-                    | NaturalSpawn::LavaCreature => {
-                        mob.set_generated(biome, 0, world.terrain.difficulty(), &mut individual)
-                    }
-                    NaturalSpawn::Monster { baby_chance, .. }
-                    | NaturalSpawn::Exposed { baby_chance }
-                    | NaturalSpawn::Submerged { baby_chance }
-                    | NaturalSpawn::NetherMonster {
-                        baby_group_chance: baby_chance,
-                    } => {
-                        if placed == 0 && baby_chance > 0.0 {
-                            baby_group = self.random.next_f32() < baby_chance;
-                        }
-                        mob.set_generated(biome, 0, world.terrain.difficulty(), &mut individual);
-                        if baby_group {
-                            mob.set_age(BABY_AGE);
-                        }
-                    }
+                group_setup.place(world, mob, biome, placed, &mut self.random);
+                #[cfg(test)]
+                if let Some(trace) = &mut self.trace {
+                    trace.push(format!(
+                        "placed {} {:?} {:?} {:?}",
+                        entry.entity.name(),
+                        at[0],
+                        at[1],
+                        at[2]
+                    ));
                 }
-                if matches!(mob.ty.hooks.attack, Some(AttackGoal::Hop(_))) {
-                    cube::roll_size(
-                        &mut mob,
-                        world.terrain.spawn_equipment_factor(destination),
-                        &mut individual,
-                    );
-                }
-                if matches!(kind, NaturalSpawn::Outpost) {
-                    super::mobs::illager::enchant_weapon(
-                        &mut mob,
-                        world.terrain.spawn_equipment_factor(destination),
-                        &mut self.random,
-                    );
-                }
-                if mob.ty.hooks.preferred_weapons.is_some() {
-                    let chance = 0.55
-                        * world
-                            .terrain
-                            .spawn_equipment_factor(ChunkPos::of_block(pos));
-                    frostbite::set_pickup(&mut mob, individual.next_f32() < chance);
-                }
-                world.finish_spawn(mob, biome, &mut individual, &mut coat, (uuid >> 64) as i64);
                 if let Some(cost) = cost {
                     self.density.add(pos, cost);
                 }
@@ -628,34 +646,6 @@ impl Cycle {
 }
 
 impl SpawnWorld<'_> {
-    fn finish_spawn(
-        &mut self,
-        mob: Mob,
-        biome: u16,
-        individual: &mut FeatureRandom,
-        coat: &mut Option<u8>,
-        attribute_seed: i64,
-    ) -> crate::entity::Slot {
-        use crate::entity::mob::vanilla::mounts;
-        let kind = mob.ty.hooks.mount;
-        *self.next_id += 1;
-        let slot = self.entities.add_mob(mob, self.terrain.mob_registry());
-        self.jockey(slot, biome, individual);
-        if let Some(kind) = kind {
-            // The probe seeds the level and the individual separately. The zombie
-            // rider consumes ten level draws before the horse rolls its attributes.
-            let mut attributes = CarverRandom::new(attribute_seed);
-            if kind == mounts::Kind::Zombie {
-                for _ in 0..10 {
-                    attributes.next_i32();
-                }
-            }
-            mounts::generate(self.entities.mob_mut(slot), coat, &mut attributes);
-            mounts::start_pose(self.entities.mob_mut(slot), self.terrain.game_time());
-        }
-        slot
-    }
-
     fn can_spawn_in(&self, pos: ChunkPos) -> bool {
         self.terrain.has_entity_chunk(pos)
             && !self

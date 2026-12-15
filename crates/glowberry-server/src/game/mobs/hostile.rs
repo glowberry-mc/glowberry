@@ -63,11 +63,11 @@ impl Game {
             if let Some(distance) = nearest {
                 // An idle mob rolls even at the near boundary or beyond the hard limit.
                 let idle = state.idle_ticks > 600
+                    && self.rng.below(800) == 0
                     && !mob
                         .extra
                         .as_ref()
-                        .is_some_and(|n| n.bool("Patrolling") == Some(true))
-                    && self.rng.below(800) == 0;
+                        .is_some_and(|n| n.bool("Patrolling") == Some(true));
                 if distance < rules.near * rules.near {
                     state.idle_ticks = 0;
                 }

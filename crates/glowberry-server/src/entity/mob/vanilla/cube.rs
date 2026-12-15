@@ -177,7 +177,11 @@ pub(crate) fn set_size(mob: &mut Mob, new_size: i32) {
 }
 
 /// Each of 1, 2 and 4 has one ticket. Regional difficulty can promote a roll by one step.
-pub fn roll_size(mob: &mut Mob, difficulty: f32, random: &mut FeatureRandom) {
+pub fn roll_size(
+    mob: &mut Mob,
+    difficulty: f32,
+    random: &mut glowberry_features::random::Random<impl glowberry_features::random::Bits>,
+) {
     let mut exponent = random.below(3);
     if exponent < 2 && random.next_f32() < 0.5 * difficulty {
         exponent += 1;

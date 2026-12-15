@@ -112,7 +112,7 @@ pub(crate) fn equip_zombified(mob: &mut Mob) {
     equip_mainhand(mob, &SWORD, "minecraft:golden_sword");
 }
 
-fn equip_spear(mob: &mut Mob) {
+pub(crate) fn equip_spear(mob: &mut Mob) {
     static SPEAR: OnceLock<Arc<Compound>> = OnceLock::new();
     equip_mainhand(mob, &SPEAR, "minecraft:golden_spear");
 }

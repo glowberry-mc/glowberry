@@ -338,18 +338,41 @@ populations before their first entity tick.
 ```sh
 tools/spawn-probe/run.sh categories "$ref/live"
 tools/mob-probe/run.sh "$ref/draw" natural 1 0 1 10 placement
+tools/mob-probe/run.sh "$ref/passes" natural 1 0 1 10 passes
+for spacing in 160 224; do
+    tools/mob-probe/run.sh "$ref/caps$spacing" natural 2 "$spacing" 1 10 caps
+done
+cat "$ref/caps160/mobs.txt" "$ref/caps224/mobs.txt" > "$ref/caps.txt"
 tools/mob-probe/run.sh "$ref/idle" natural 1 0 1 10 despawn
 tools/mob-probe/run.sh "$ref/new" flat plains 1 -3 legacy $(seq 1 256)
 GLOWBERRY_CATEGORY_TRACE="$ref/live/categories.txt" \
+GLOWBERRY_PASS_TRACE="$ref/passes/mobs.txt" \
+GLOWBERRY_CAP_TRACE="$ref/caps.txt" \
 GLOWBERRY_AMBIENT_TRACE="$ref/draw/mobs.txt" \
 GLOWBERRY_DESPAWN_TRACE="$ref/idle/mobs.txt" \
 GLOWBERRY_MOB_TRACE="$ref/new/mobs.txt" \
-cargo test -p glowberry-server --lib -- categories_match_vanilla aborted_ambient_packs_match_vanilla ordinary_spawners_match_vanilla idle_rolls_match_vanilla population_matches_vanilla_probe
+cargo test -p glowberry-server --lib -- categories_match_vanilla \
+    live_setup_matches_vanilla live_passes_match_vanilla cap_layouts_match_vanilla \
+    aborted_ambient_packs_match_vanilla ordinary_spawners_match_vanilla \
+    spawner_trials_match_vanilla idle_rolls_match_vanilla population_matches_vanilla_probe
 ```
 
 The live recording covers every weighted interval, including entries with
-no simulated species, the first global cap opening and the last two local
-counts for each category. The density plots add zero, one or two charges
-and walk a candidate out of range. The block spawner plots record the input
-NBT, the mob at the requested position, its held item and the next delay.
+no simulated species. The density plots add zero, one or two charges and
+walk a candidate out of range. The pass recording follows the level random
+through two members of each group on Easy, Normal and Hard. It also records
+every density decision, placement and next draw across six biomes and all
+seven categories. The river and lush cave plots use shallow water over clay.
+
+The cap plots fill the first player's neighbourhood, then try chunks beside
+each player and between them. The two spacings change which chunks both
+players can reach. The recording includes the server's spawnable area,
+both cap decisions, the number placed and the next draw.
+
+The spawner plots cover light at noon, midnight and in a storm, Peaceful,
+nearby mobs, random positions, bare zombie ids and explicit entity data.
+Each equipment table starts with a named sequence seeded with 42 and its
+own id. Reseeding the level before each attempt leaves that sequence alone.
+The replay compares complete equipment and drop chance compounds, including
+trims and enchantments, as well as positions, ages, delays and the next draw.
 A blocked attempt retries on the next tick. A full nearby cap resets the delay.
