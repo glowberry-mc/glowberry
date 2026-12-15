@@ -64,7 +64,7 @@ impl Ray {
             let edge = if step > 0. { hi } else { lo };
             if step != 0. && (edge - start).abs() < (step * until).abs() {
                 until = (edge - start) / step;
-                exit = Some((axis, edge - step.signum() * 1e-5));
+                exit = Some((axis, if step > 0. { hi - 1e-5 } else { lo }));
             }
         }
         exit.map(|(axis, edge)| {

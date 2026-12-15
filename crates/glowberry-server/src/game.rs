@@ -2388,6 +2388,7 @@ impl Game {
         for dimension in Dimension::ALL {
             if dimension != Dimension::Overworld {
                 if !self.is_open(dimension) {
+                    self.world.tick_border(dimension, time);
                     continue;
                 }
                 self.enter(dimension);

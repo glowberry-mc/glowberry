@@ -689,6 +689,9 @@ struct Worker {
     copies: Copies,
     /// Chunks written since the heap was last trimmed.
     written: usize,
+    /// At most one failed border snapshot per dimension, retried on the next save.
+    #[cfg(not(target_arch = "wasm32"))]
+    retry_borders: Vec<LevelFile>,
     /// Sticky through flush and shutdown, including writes of unloaded chunks.
     failed: bool,
     loaded: Sender<Loaded>,
@@ -732,6 +735,8 @@ impl Worker {
             compressor: Compressor::new(compression),
             copies,
             written: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            retry_borders: Vec::new(),
             failed: false,
             loaded,
         }
@@ -1112,7 +1117,23 @@ impl Worker {
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Request::File(file) => self.failed |= !file.write(&self.world),
+            Request::File(file) => {
+                if matches!(file, LevelFile::Level(_)) {
+                    self.retry_borders
+                        .retain(|pending| !pending.write(&self.world));
+                }
+                if let LevelFile::SavedData(path, _) = &file {
+                    self.retry_borders.retain(
+                        |pending| !matches!(pending, LevelFile::SavedData(old, _) if old == path),
+                    );
+                }
+                if !file.write(&self.world) {
+                    self.failed = true;
+                    if matches!(file, LevelFile::SavedData(..)) {
+                        self.retry_borders.push(file);
+                    }
+                }
+            }
             #[cfg(not(target_arch = "wasm32"))]
             Request::SaveDimensionData(file, data) => {
                 let path = self.dimension.folder(&self.world).join(file);

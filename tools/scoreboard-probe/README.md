@@ -89,13 +89,14 @@ the Nether from the overworld is nearby after the dimension change.
 
 ## World borders
 
-Choose four fresh absolute paths outside the checkout for `ref`, `extra`, `spawn` and
+Choose five fresh absolute paths outside the checkout for `ref`, `extra`, `shots`, `spawn` and
 `portal`. Keep the worlds and packet recordings outside version control.
 
 ```sh
 tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref" border
 tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$extra" border-extra
-GLOWBERRY_BORDER_TRACE="$ref" GLOWBERRY_BORDER_EXTRA="$extra/extra.tsv" cargo test -p glowberry-server --lib border
+tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$shots" border-shots
+GLOWBERRY_BORDER_TRACE="$ref" GLOWBERRY_BORDER_EXTRA="$extra/extra.tsv" GLOWBERRY_BORDER_SHOTS="$shots/shots.tsv" cargo test -p glowberry-server --lib border
 GLOWBERRY_BORDER_PLOT=1 tools/spawn-probe/run.sh respawn "$spawn"
 GLOWBERRY_RESPAWN_TRACE="$spawn" cargo test -p glowberry-server --lib world_spawn_radius_matches_vanilla
 GLOWBERRY_BORDER_PLOT=1 tools/block-probe/run.sh "$portal" portals
@@ -116,8 +117,15 @@ both saved compounds, then opens the saved world again.
 The second recording tests fractional edges, placement across a face, item
 movement, arrows and thrown items. The push on an item just outside the
 edge is random, so the replay checks the first push against its range.
-It compares the size and command result in both dimensions every tick of
-a second shrink, including the tick after it ends.
+It also records where a pearl leaves its owner. Two command blocks start a
+shrink during the overworld tick. The Nether takes its first step that tick,
+the overworld on the next. The replay checks both sizes and command results
+through the end of the shrink.
+
+The third recording follows arrows and snowballs across fractional edges
+and back in from outside. The replay checks positions, velocity along the
+shot axis and removal, including the ticks after an arrow bounces. The
+remaining projectile and explosion rows are for manual comparison.
 
 The optional spawn plot repeats the dry and flooded columns inside a four
 block border. The portal plot moves the Nether border so the usual exit is

@@ -464,7 +464,7 @@ impl World {
             board: super::scoreboard::Board::load(|path| {
                 self.io.files().expect("inline IO").data(path)
             }),
-            border_time: self.time,
+            border_time: [self.time; 3],
             borders: super::border::Border::load(self.time, max_world_size, |path| {
                 self.io.files().expect("inline IO").data(path)
             }),

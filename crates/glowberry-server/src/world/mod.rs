@@ -219,7 +219,7 @@ struct LevelState {
     board: scoreboard::Board,
     storage: command_storage::Storage,
     borders: [border::Border; 3],
-    border_time: i64,
+    border_time: [i64; 3],
     trader: trader::TraderClock,
     rain_level: f32,
     thunder_level: f32,
@@ -613,7 +613,7 @@ impl World {
                 glowberry_anvil::world_state::read_saved_data(&dir.join(path))
                     .map(|data| data.map(|(n, _)| n))
             }),
-            border_time: level.time(),
+            border_time: [level.time(); 3],
             borders: border::Border::load(level.time(), config.max_world_size, |path| {
                 glowberry_anvil::world_state::read_saved_data(&dir.join(path))
                     .map(|d| d.map(|(n, _)| n))
@@ -686,7 +686,7 @@ impl World {
             board: Default::default(),
             storage: Default::default(),
             borders: Default::default(),
-            border_time: 0,
+            border_time: [0; 3],
             trader: Default::default(),
             rain_level: 0.0,
             thunder_level: 0.0,
@@ -1099,7 +1099,7 @@ impl World {
         self.time = time;
         // Commands can enter a parked dimension before its own tick.
         if let Some(state) = self.state.as_mut() {
-            state.border_time = time;
+            state.border_time[self.dimension as usize] = time;
         }
         self.handling_tick = true;
         self.inventories_pending = true;
