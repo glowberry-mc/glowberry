@@ -153,7 +153,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
+            boolean live = List.of("tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -213,6 +213,8 @@ public final class MobProbe {
                     case "companion-spawns" -> companionSpawns(server.overworld());
                     case "companions" -> companions(server.overworld());
                     case "catPlots" -> catPlots(server.overworld());
+                    case "skelFamily" -> skelFamily(server.overworld());
+                    case "tamePack" -> tamePack(server.overworld());
                     case "companionBehaviour" -> companionBehaviour(server.overworld());
                     case "companionDetails" -> companionDetails(server.overworld());
                     case "zombie-variants" -> zombieVariants(server.overworld());
@@ -5646,6 +5648,93 @@ public final class MobProbe {
 
     static void clearMobs(ServerLevel world) { cmd(world, "kill @e[type=!player]"); cmd(world, "kill @e[type=item]"); tickN(world, 25); }
 
+    static void skelFamily(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        forceArea(world, 2);
+        server.setDifficulty(Difficulty.NORMAL, true);
+        cmd(world, "fill -20 79 -20 40 79 30 stone");
+        cmd(world, "fill -20 80 -20 40 89 30 air");
+        cmd(world, "time set midnight");
+        var player = new CombatClient().join(world, "Keeper");
+        player.setGameMode(GameType.CREATIVE);
+        player.teleportTo(30.5, 80, 25.5);
+        for (String prey : List.of("skeleton", "stray", "bogged", "wither_skeleton", "parched")) {
+            clearMobs(world);
+            cmd(world, "summon wolf 4.5 80 4.5 {Tags:[\"a\"]}");
+            cmd(world, "summon " + prey + " 9.5 80 4.5 {Tags:[\"b\"],PersistenceRequired:1b,NoAI:1b}");
+            Mob a = only(world, EntityTypes.WOLF, "a");
+            String target = "none";
+            for (int i = 0; i < 600 && target.equals("none"); i++) {
+                world.tick(() -> true);
+                if (a.getTarget() != null) target = BuiltInRegistries.ENTITY_TYPE.getKey(a.getTarget().getType()).toString();
+            }
+            dump.printf("family hunt %s target %s%n", prey, target);
+            clearMobs(world);
+            cmd(world, "summon wolf 4.5 80 4.5 {NoAI:1b,Tags:[\"a\"]}");
+            cmd(world, "summon " + prey + " 7.5 80 4.5 {Tags:[\"b\"],PersistenceRequired:1b}");
+            var type = (net.minecraft.world.entity.EntityType<Mob>) BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse(prey));
+            Mob sk = only(world, type, "b");
+            double start = sk.position().x;
+            tickN(world, 60);
+            dump.printf("family flee %s %.2f -> %.2f%n", prey, start, sk.position().x);
+        }
+        server.getPlayerList().remove(player);
+    }
+
+    static void tamePack(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        forceArea(world, 2);
+        server.setDifficulty(Difficulty.NORMAL, true);
+        cmd(world, "fill -20 79 -20 40 79 30 stone");
+        cmd(world, "fill -20 80 -20 40 89 30 air");
+        var player = new CombatClient().join(world, "Keeper");
+        player.teleportTo(8.5, 80, 14.5);
+        player.setGameMode(GameType.SURVIVAL);
+        var other = new CombatClient().join(world, "Stranger");
+        other.teleportTo(10.5, 80, 8.5);
+        other.setGameMode(GameType.SURVIVAL);
+        String own = ownerNbt(player);
+        for (int trial = 0; trial < 3; trial++) {
+            clearMobs(world);
+            cmd(world, "summon wolf 6.5 80 8.5 {" + own + ",Tags:[\"a\"]}");
+            cmd(world, "summon wolf 4.5 80 8.5 {" + own + ",Tags:[\"b\"]}");
+            cmd(world, "summon wolf 2.5 80 8.5 {Tags:[\"c\"]}");
+            Mob a = only(world, EntityTypes.WOLF, "a");
+            Mob b = only(world, EntityTypes.WOLF, "b");
+            Mob c = only(world, EntityTypes.WOLF, "c");
+            tickN(world, 5);
+            a.hurtServer(world, world.damageSources().playerAttack(other), 1);
+            String tb = "none", tc = "none";
+            for (int i = 0; i < 40; i++) {
+                world.tick(() -> true);
+                if (b.getTarget() != null) tb = b.getTarget().getName().getString();
+                if (c.getTarget() != null) tc = c.getTarget().getName().getString();
+            }
+            dump.println("tamepack sibling " + tb + " wild " + tc + " angerB " + saveMob(world, b).getLongOr("anger_end_time", -1));
+            // A stranger hits the wild wolf: does a tame wolf join?
+            clearMobs(world);
+            cmd(world, "summon wolf 6.5 80 8.5 {Tags:[\"c\"]}");
+            cmd(world, "summon wolf 4.5 80 8.5 {" + own + ",Tags:[\"b\"]}");
+            cmd(world, "summon wolf 2.5 80 8.5 {Tags:[\"d\"]}");
+            c = only(world, EntityTypes.WOLF, "c");
+            b = only(world, EntityTypes.WOLF, "b");
+            Mob d = only(world, EntityTypes.WOLF, "d");
+            tickN(world, 5);
+            c.hurtServer(world, world.damageSources().playerAttack(other), 1);
+            tb = "none"; String td = "none";
+            for (int i = 0; i < 40; i++) {
+                world.tick(() -> true);
+                if (b.getTarget() != null) tb = b.getTarget().getName().getString();
+                if (d.getTarget() != null) td = d.getTarget().getName().getString();
+            }
+            dump.println("wildpack tame " + tb + " wild " + td);
+        }
+        server.getPlayerList().remove(player);
+        server.getPlayerList().remove(other);
+    }
+
     static void catPlots(ServerLevel world) throws Exception {
         forceArea(world, 3);
         var player = new CombatClient().join(world, "Keeper");
@@ -5666,6 +5755,8 @@ public final class MobProbe {
             dump.println("village " + beds + " cats " + cats.size());
             cats.forEach(Entity::discard);
         }
+        for (int beds = 1; beds <= 5; beds++) poi.remove(new BlockPos(18 + beds, 80, 20));
+        world.getEntities(EntityTypes.CAT, area, e -> true).forEach(Entity::discard);
         var hut = world.registryAccess().lookupOrThrow(Registries.STRUCTURE).get(Identifier.parse("swamp_hut")).orElseThrow().value();
         var piece = new net.minecraft.world.level.levelgen.structure.structures.SwampHutPiece(world.getRandom(), -24, -24);
         piece.move(0, 79 - piece.getBoundingBox().minY(), 0);
@@ -5677,6 +5768,19 @@ public final class MobProbe {
         for (int i = 0; i < 500; i++) new net.minecraft.world.entity.npc.CatSpawner().tick(world, true);
         var cats = world.getEntities(EntityTypes.CAT, area, e -> e.getX() < 0 && e.getZ() < 0);
         dump.println("hut cats " + cats.size());
+        for (long day : new long[]{0, 1}) {
+            cmd(world, "time set " + (day * 24000 + 18000));
+            var hist = new java.util.TreeMap<String, Integer>();
+            for (int n = 0; n < 40; n++) {
+                world.getEntities(EntityTypes.CAT, area, e -> true).forEach(Entity::discard);
+                tickN(world, 1);
+                for (int i = 0; i < 2000 && world.getEntities(EntityTypes.CAT, area, e -> true).isEmpty(); i++)
+                    new net.minecraft.world.entity.npc.CatSpawner().tick(world, true);
+                for (var c : world.getEntities(EntityTypes.CAT, area, e -> true))
+                    hist.merge(saveMob(world, c).getStringOr("variant", "?") + (c.getX() < 0 && c.getZ() < 0 ? "@hut" : "@out"), 1, Integer::sum);
+            }
+            dump.println("hutcoat day " + day + " " + hist);
+        }
         world.getServer().getPlayerList().remove(player);
     }
 

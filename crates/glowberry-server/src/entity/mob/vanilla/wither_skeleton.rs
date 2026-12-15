@@ -52,6 +52,7 @@ pub(super) static WITHER_SKELETON: MobType = MobType {
     initial_state: [0; 5],
     sounds: &sounds!("wither_skeleton"),
     hooks: MobHooks {
+        avoids: skeleton::SKELETON.hooks.avoids,
         summoned: Some(|mob, nbt, _| {
             if !nbt.contains("equipment") {
                 arm(mob);

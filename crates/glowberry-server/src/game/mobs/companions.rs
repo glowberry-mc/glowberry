@@ -374,9 +374,7 @@ impl Game {
         let victim = self.entities.mob(slot);
         let pos = victim.pos;
         let player = &self.players[index];
-        let pack = victim.ty.hooks.companion == Some(Wolf)
-            && owner(victim).is_none()
-            && hostile::attackable(player);
+        let pack = victim.ty.hooks.companion == Some(Wolf) && hostile::attackable(player);
         if matches!(
             victim.type_id.name(),
             "minecraft:creeper" | "minecraft:ghast"
@@ -400,10 +398,7 @@ impl Game {
                     return;
                 }
                 match owner(mob) {
-                    _ if s == slot && hostile::attackable(player) => {
-                        nearby.push((s, player.uuid.as_u128()))
-                    }
-                    None if pack => nearby.push((s, player.uuid.as_u128())),
+                    u if pack && u == owner(victim) => nearby.push((s, player.uuid.as_u128())),
                     Some(u) if u == player.uuid => nearby.push((s, uuid)),
                     _ => {}
                 }

@@ -359,9 +359,16 @@ fn companion_behaviour_matches_vanilla() {
                     "{row}"
                 );
             }
-            ["skeleton", "flees", from, _, to] => {
+            ["family", "hunt", prey, "target", expected] => {
+                let wolf = summon(&mut game, "wolf", at);
+                let victim = summon(&mut game, prey, other);
+                assert_eq!(game.companion_goal(wolf, None).unwrap().feet, other);
+                assert_eq!(game.entities.mob(victim).type_id.name(), expected);
+            }
+            [kind @ "skeleton", "flees", from, _, to]
+            | ["family", "flee", kind, from, "->", to] => {
                 summon(&mut game, "wolf", at);
-                let s = summon(&mut game, "skeleton", other);
+                let s = summon(&mut game, kind, other);
                 assert_eq!(
                     game.companion_goal(s, None).unwrap().feet[0] > other[0],
                     to.parse::<f64>().unwrap() > from.parse::<f64>().unwrap()
@@ -465,6 +472,54 @@ fn companion_behaviour_matches_vanilla() {
                 } else {
                     assert_eq!(kids[0].state[0] & TRUST != 0, expected == "true");
                 }
+            }
+            [
+                "tamepack",
+                "sibling",
+                tame_target,
+                "wild",
+                wild_target,
+                "angerB",
+                _,
+            ]
+            | ["wildpack", "tame", tame_target, "wild", wild_target] => {
+                let victim = summon(&mut game, "wolf", at);
+                let sibling = summon(&mut game, "wolf", [6.5, 80., 8.5]);
+                let wild = summon(&mut game, "wolf", [4.5, 80., 8.5]);
+                if f[0] == "tamepack" {
+                    tame(game.entities.mob_mut(victim), keeper);
+                }
+                tame(game.entities.mob_mut(sibling), keeper);
+                game.players[1].position = other;
+                let attacker = Some((game.players[1].entity_id, other));
+                assert!(game.damage_mob(victim, 1., "minecraft:player_attack", attacker, 0, false));
+                for (wolf, expected) in [(sibling, tame_target), (wild, wild_target)] {
+                    assert_eq!(
+                        game.wolf_target(wolf).map(|t| t.feet),
+                        (expected == "Stranger").then_some(other),
+                        "{row}"
+                    );
+                }
+            }
+            ["hutcoat", "day", day, ..] => {
+                use std::collections::BTreeSet;
+                game.world
+                    .set_day_time(day.parse::<i64>().unwrap() * 24000 + 18000);
+                let expected: BTreeSet<_> = row
+                    .split_once('{')
+                    .unwrap()
+                    .1
+                    .split(", ")
+                    .map(|entry| entry.split_once("@hut=").unwrap().0)
+                    .collect();
+                let mut coats = BTreeSet::new();
+                for _ in 0..256 {
+                    game.entities = Entities::new(game.world.mob_registry());
+                    game.spawn_local_cat(BlockPos::new(8, 80, 8), true);
+                    let cat = game.entities.mob(game.entities.mob_slots().next().unwrap());
+                    coats.insert(cat.ty.variant_name(cat.variant, false).unwrap());
+                }
+                assert_eq!(coats, expected, "{row}");
             }
             ["pvp", "defence", "Stranger"] | ["tame", "retaliate", "Stranger", ..] => {
                 let s = summon(&mut game, "wolf", at);
