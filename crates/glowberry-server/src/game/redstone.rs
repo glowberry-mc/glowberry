@@ -26,6 +26,24 @@ pub struct Present<'a> {
     pub(super) players: &'a [Player],
 }
 
+fn ejection(
+    pos: BlockPos,
+    facing: Direction,
+    mut draw: impl FnMut() -> f64,
+) -> ([f64; 3], [f64; 3]) {
+    let mut position = dispense_slot(pos, facing);
+    position[1] -= if facing.is_horizontal() {
+        0.15625
+    } else {
+        0.125
+    };
+    let step = facing.step().map(f64::from);
+    let speed = draw() * 0.1 + 0.2;
+    let velocity =
+        [step[0] * speed, 0.2, step[2] * speed].map(|centre| centre + 0.103365 * (draw() - draw()));
+    (position, velocity)
+}
+
 impl EntityView for Present<'_> {
     fn cart_signal(&self, area: &Aabb) -> Option<u8> {
         let mut signal = None;
@@ -188,7 +206,6 @@ impl super::Game {
     /// Sends what a dispenser or dropper let go of on its way.
     pub(super) fn dispense(&mut self, pos: BlockPos, facing: Direction, item: Dispense) {
         let step = facing.step().map(f64::from);
-        let mut position = dispense_slot(pos, facing);
         match item {
             Dispense::Finish(slot, pending) => {
                 let pulse = crate::block::dispenser::Pulse { pos, facing, slot };
@@ -235,27 +252,14 @@ impl super::Game {
                 }
             }
             Dispense::Drop(stack) => {
-                position[1] -= if facing.is_horizontal() {
-                    0.15625
-                } else {
-                    0.125
-                };
-                let speed = self.rng.next_f64() * 0.1 + 0.2;
-                let rng = &mut self.rng;
-                let mut spread =
-                    |centre: f64| centre + 0.103365 * (rng.next_f64() - rng.next_f64());
-                let velocity = [
-                    spread(step[0] * speed),
-                    spread(0.2),
-                    spread(step[2] * speed),
-                ];
+                let (position, velocity) = ejection(pos, facing, || self.rng.next_f64());
                 self.spawn_item(position, velocity, stack, 0, None);
             }
             Dispense::Shoot(ammunition) => {
                 let Some(launch) = crate::block::dispenser::launch(&ammunition) else {
                     return;
                 };
-                position = std::array::from_fn(|i| {
+                let position = std::array::from_fn(|i| {
                     f64::from([pos.x, pos.y, pos.z][i])
                         + 0.5
                         + step[i] * launch.scale

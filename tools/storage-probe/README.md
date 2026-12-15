@@ -194,3 +194,19 @@ work="$(mktemp -d)"
 tools/run-java.sh tools/storage-probe/StorageProbe.java "$work" brew "$PWD/data/generated/data/minecraft/structure/igloo/bottom.nbt"
 GLOWBERRY_BREW_TRACE="$work/vanilla.tsv" cargo test -p glowberry-server --lib stand_totals_match_vanilla
 ```
+
+## Crafter
+
+Run in a fresh directory outside the checkout:
+
+```sh
+tools/run-java.sh tools/storage-probe/StorageProbe.java "$work" crafter
+GLOWBERRY_CRAFTER_MENU="$work/vanilla.tsv" cargo test -p glowberry-server --lib crafter_menu_matches_vanilla
+```
+
+The player disables the first slot, shift clicks four logs into the grid
+and tries to disable the occupied slot. The replay compares the open packet,
+slot count, ten properties and slot changes including the preview after the
+hotbar. The recording also shows the saved grid over ten ticks of power.
+The [redstone probe](../redstone-probe/README.md#crafters) compares saved
+values and the order of block changes through a reload.

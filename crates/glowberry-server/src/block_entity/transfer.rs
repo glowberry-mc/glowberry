@@ -120,6 +120,10 @@ static DISPENSER: ContainerRules = ContainerRules {
     slot_count: 9,
     ..STORAGE
 };
+static CRAFTER: ContainerRules = ContainerRules {
+    slot_count: 9,
+    ..STORAGE
+};
 static HOPPER: ContainerRules = ContainerRules {
     slot_count: 5,
     ..STORAGE
@@ -205,7 +209,6 @@ static JUKEBOX: ContainerRules = ContainerRules {
     accepts: |_, _, current, item| current.is_empty() && super::display::song(item).is_some(),
     ..DISPLAY
 };
-static OPAQUE: ContainerRules = ContainerRules::OPAQUE;
 
 pub fn register_vanilla(rules: &mut Rules, block: BlockId) {
     let definition = match block.data().block_entity_type().map(|ty| ty.name()) {
@@ -218,7 +221,7 @@ pub fn register_vanilla(rules: &mut Rules, block: BlockId) {
         Some("minecraft:blast_furnace") => &BLAST_FURNACE,
         Some("minecraft:smoker") => &SMOKER,
         Some("minecraft:brewing_stand") => &STAND,
-        Some("minecraft:crafter") => &OPAQUE,
+        Some("minecraft:crafter") => &CRAFTER,
         Some(super::display::POT) => &POT,
         Some("minecraft:shelf") => &SHELF,
         Some("minecraft:chiseled_bookshelf") => &BOOKS,
@@ -353,6 +356,41 @@ impl Container {
         incoming: &ItemStack,
         from_hopper: Option<u16>,
     ) -> i32 {
+        if std::ptr::eq(self.rules, &CRAFTER) {
+            let mut added = 0;
+            while added < incoming.count() {
+                let slot = match world.block_entity(self.first).and_then(|e| e.as_storage()) {
+                    None => 0,
+                    Some(storage) => {
+                        let super::StorageItems::Crafter {
+                            slots, disabled, ..
+                        } = &*storage.items
+                        else {
+                            break;
+                        };
+                        let Some((slot, _)) = slots
+                            .iter()
+                            .enumerate()
+                            .filter(|(i, s)| {
+                                disabled & (1 << i) == 0
+                                    && (s.is_empty()
+                                        || same_kind(s, incoming) && s.count() < max_size(incoming))
+                            })
+                            .min_by_key(|(_, s)| s.count())
+                        else {
+                            break;
+                        };
+                        slot
+                    }
+                };
+                let count = self.get(world, slot).count();
+                if !self.set(world, slot, incoming.with_count(count + 1)) {
+                    break;
+                }
+                added += 1;
+            }
+            return added;
+        }
         let mut remaining = incoming.count();
         let slots = self.slots(face);
         for &slot in slots {

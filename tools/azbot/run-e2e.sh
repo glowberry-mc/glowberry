@@ -27,7 +27,7 @@ case "$mode" in
     walk-seed-42) level=normal; args=() ;;
     nether|portal-entities) level=normal; structures=false ;;
     piglin|ghast|strider|spawning) level=normal ;;
-    wildlife|special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|beacon|brew|smelt|bucket|aquatic|hopper|brush|shelves|loot|bundles|storage|copper|cauldron|plants|bees|farm|transform|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|hostiles|skeleton|slime|spider|enderman|piston-entities|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
+    wildlife|special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|beacon|brew|smelt|bucket|aquatic|hopper|brush|crafter|shelves|loot|bundles|storage|copper|cauldron|plants|bees|farm|transform|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|hostiles|skeleton|slime|spider|enderman|piston-entities|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
     *) echo "Unknown bot mode: $mode" >&2; exit 2 ;;
 esac
 
@@ -239,6 +239,7 @@ case "$mode" in
     bundles) grep -Fq "Bundles and equipment survived restart" bot.txt ;;
     loot) grep -Fq "Unopened loot matched all 27 slots after restart" bot.txt ;;
     brush) grep -Fq "Checked brush, decay, pot crafting, transfers and sherds" bot.txt ;;
+    crafter) grep -Fq "Checked crafter slots, comparator and output" bot.txt ;;
     shelves) grep -Fq "Checked targeted shelves, comparators and two song starts" bot.txt ;;
     storage)
         if [[ $(grep -Fc 'found 7 diamonds in the Nether ender chest' bot.txt) != 2 ]]; then

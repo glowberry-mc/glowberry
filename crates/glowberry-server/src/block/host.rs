@@ -85,6 +85,22 @@ impl Blocks<World> for World {
         {
             self.set_block_entity(pos, BlockEntityData::Campfire(Box::default()));
         }
+        if state.block() == block::CRAFTER.block() {
+            use crate::block_entity::{StorageBlockEntity, StorageItems};
+            use glowberry_data::property::TRIGGERED;
+            if old.block() != state.block() {
+                self.set_block_entity(
+                    pos,
+                    BlockEntityData::Storage(StorageBlockEntity::new(StorageKind::Crafter)),
+                );
+            }
+            if old.get(TRIGGERED) != state.get(TRIGGERED)
+                && let Some(storage) = self.block_entity_mut(pos).and_then(|e| e.as_storage_mut())
+                && let StorageItems::Crafter { triggered, .. } = &mut *storage.items
+            {
+                *triggered = state.get(TRIGGERED) == Some(true);
+            }
+        }
         if old.block() != state.block() && state.block() == block::BREWING_STAND.block() {
             use crate::block_entity::{StorageBlockEntity, StorageKind};
             self.set_block_entity(
@@ -146,15 +162,16 @@ impl BlockEntities for World {
             else {
                 return 0;
             };
-            let disabled = storage
-                .extra
-                .as_ref()
-                .and_then(|data| data.int_array("disabled_slots"))
-                .unwrap_or_default();
-            return storage.items[..StorageKind::Crafter.slots()]
+            let crate::block_entity::StorageItems::Crafter {
+                slots, disabled, ..
+            } = &*storage.items
+            else {
+                return 0;
+            };
+            return slots
                 .iter()
                 .enumerate()
-                .filter(|(slot, item)| !item.is_empty() || disabled.contains(&(*slot as i32)))
+                .filter(|(slot, item)| !item.is_empty() || disabled & (1 << slot) != 0)
                 .count() as u8;
         }
         let mut fill = Fill::default();
@@ -249,7 +266,11 @@ impl Policy for World {
         matches!(item, Dispense::Target(..) | Dispense::Finish(..))
     }
     fn dispense(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
-        dispenser::fire(level, pos, state)
+        if state.block() == block::CRAFTER.block() {
+            vanilla::redstone::crafter::craft(level, pos, state);
+        } else {
+            dispenser::fire(level, pos, state);
+        }
     }
     fn piston_drop(&self, pos: BlockPos, state: BlockState) -> Option<Effect> {
         let Some(storage) = self

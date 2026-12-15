@@ -2010,3 +2010,115 @@ case stroke_resave 96 6 -1 4 7680 0 7695 15
 1 7681 0 4 redstone_block
 3 reload 7684 0 4
 3 reload 7684 0 4
+
+case craft_pulse 96 17 -1 2 7696 0 7711 15
+0 7698 -1 4 7706 -1 4 stone
+0 7700 0 4 crafter[orientation=east_up]
+0 7701 0 4 chest
+0 7699 0 4 comparator[facing=east]
+0 place 7698 0 4 redstone_wire
+0 data 7700 0 4 {id:"minecraft:crafter",disabled_slots:[I;2,3]}
+0 items 7700 0 4 0 oak_log 2
+2 7700 0 3 redstone_block
+7 reload 7700 0 4
+12 7700 0 3 air
+13 7700 0 3 redstone_block
+14 7700 0 3 air
+
+case craft_blocked 96 5 -1 2 7712 0 7727 15
+0 7716 0 4 crafter[orientation=east_up]
+0 7717 0 4 stone
+0 items 7716 0 4 0 oak_log 1
+2 7716 0 3 redstone_block
+
+case craft_full 96 5 -1 2 7728 0 7743 15
+0 7732 0 4 crafter[orientation=east_up]
+0 7733 0 4 hopper
+0 items 7732 0 4 0 oak_log 1
+0 items 7733 0 4 0 oak_planks 63
+0 items 7733 0 4 1 stone 64
+0 items 7733 0 4 2 stone 64
+0 items 7733 0 4 3 stone 64
+0 items 7733 0 4 4 stone 64
+2 7732 0 3 redstone_block
+
+case craft_fail 96 7 -1 2 7744 0 7759 15
+0 7748 0 4 crafter[orientation=east_up]
+0 items 7748 0 4 0 dirt 1
+2 7748 0 3 redstone_block
+
+case craft_bottles 96 6 -1 2 7760 0 7775 15
+0 7764 0 4 crafter[orientation=east_up]
+0 7765 0 4 barrel
+0 items 7764 0 4 0 honey_bottle 2
+0 items 7764 0 4 1 honey_bottle 1
+0 items 7764 0 4 3 honey_bottle 1
+0 items 7764 0 4 4 honey_bottle 1
+2 7764 0 3 redstone_block
+
+case craft_mirror 96 6 -1 2 7776 0 7791 15
+0 7780 0 4 crafter[orientation=east_up]
+0 7781 0 4 chest
+0 items 7780 0 4 1 oak_planks 1
+0 items 7780 0 4 2 oak_planks 1
+0 items 7780 0 4 4 stick 1
+0 items 7780 0 4 5 oak_planks 1
+0 items 7780 0 4 7 stick 1
+2 7780 0 3 redstone_block
+
+case craft_feed 96 42 -1 2 7792 0 7807 15
+0 7796 0 4 crafter[orientation=east_up]
+0 data 7796 0 4 {id:"minecraft:crafter",disabled_slots:[I;0,2,3,5,6,7,8]}
+0 7796 1 4 hopper
+0 items 7796 1 4 0 oak_planks 5
+0 7795 0 4 dropper[facing=east]
+0 items 7795 0 4 0 oak_planks 1
+0 7797 0 4 chest
+34 7794 0 4 redstone_block
+38 7796 0 3 redstone_block
+
+case craft_cake 96 5 -1 2 7808 0 7823 15
+0 7812 0 4 crafter[orientation=east_up]
+0 items 7812 0 4 0 milk_bucket 1
+0 items 7812 0 4 1 milk_bucket 1
+0 items 7812 0 4 2 milk_bucket 1
+0 items 7812 0 4 3 sugar 1
+0 items 7812 0 4 4 egg 1
+0 items 7812 0 4 5 sugar 1
+0 items 7812 0 4 6 wheat 1
+0 items 7812 0 4 7 wheat 1
+0 items 7812 0 4 8 wheat 1
+2 7812 0 3 redstone_block
+
+case craft_special 96 5 -1 2 7824 0 7839 15
+0 7828 0 4 crafter[orientation=up_south]
+0 items 7828 0 4 0 paper 1
+0 items 7828 0 4 1 gunpowder 1
+2 7828 0 3 redstone_block
+
+case craft_refused 96 5 -1 2 7840 0 7855 15
+0 7844 0 4 crafter[orientation=east_up]
+0 items 7844 0 4 0 white_banner 1
+0 items 7844 0 4 1 white_banner 1
+2 7844 0 3 redstone_block
+
+case craft_no_space 96 5 -1 2 7856 0 7871 15
+0 7860 0 4 crafter[orientation=east_up]
+0 7861 0 4 hopper
+0 items 7860 0 4 0 oak_log 1
+0 items 7861 0 4 0 oak_planks 64
+0 items 7861 0 4 1 stone 64
+0 items 7861 0 4 2 stone 64
+0 items 7861 0 4 3 stone 64
+0 items 7861 0 4 4 stone 64
+2 7860 0 3 redstone_block
+
+case craft_chain 96 12 -1 2 7872 0 7887 15
+0 7876 0 4 crafter[orientation=east_up]
+0 7877 0 4 crafter[orientation=east_up]
+0 data 7877 0 4 {id:"minecraft:crafter",disabled_slots:[I;0,1,2,4,5,7,8]}
+0 items 7876 0 4 0 oak_log 2
+2 7876 0 3 redstone_block
+6 7876 0 3 air
+7 7876 0 3 redstone_block
+8 reload 7876 0 4

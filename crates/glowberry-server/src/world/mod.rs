@@ -182,6 +182,12 @@ pub(crate) enum Traced {
     // The vanilla probe observes requests, even those that never run.
     Event(scheduled::BlockEvent),
     Queued(usize),
+    Eject(
+        BlockPos,
+        glowberry_data::property::Direction,
+        glowberry_data::ItemId,
+        i32,
+    ),
     Sound(glowberry_protocol::packets::block::Sound),
     Level(glowberry_protocol::packets::block::LevelEvent),
     Explosion([f64; 3], f32),
@@ -245,6 +251,7 @@ pub enum InventoryTick {
     SongEnded,
     Campfire([glowberry_protocol::item::ItemStack; 4]),
     Brewing,
+    CraftEnded,
     Hopper(HopperTick),
     Hive,
     Beacon(BeaconTick),
@@ -2013,7 +2020,7 @@ impl World {
         self.chunks.get_mut(&at)?.spawner_nbt_mut(local)
     }
 
-    pub(crate) fn start_record(&mut self, pos: BlockPos) {
+    pub(crate) fn wake_inventory_at(&mut self, pos: BlockPos) {
         Self::wake_inventory(&mut self.inventory_tickers, pos);
     }
 
@@ -2161,6 +2168,25 @@ impl World {
                     unreachable!()
                 };
                 return Some(InventoryTick::Campfire(fire.tick(lit)));
+            }
+            BlockEntityData::Storage(storage) if storage.kind == StorageKind::Crafter => {
+                use crate::block_entity::StorageItems;
+                if !matches!(
+                    &*storage.items,
+                    StorageItems::Crafter { remaining: 1.., .. }
+                ) {
+                    return None;
+                }
+                let storage = self.block_entity_mut(pos)?.as_storage_mut()?;
+                let StorageItems::Crafter { remaining, .. } = &mut *storage.items else {
+                    unreachable!()
+                };
+                *remaining -= 1;
+                return Some(if *remaining == 0 {
+                    InventoryTick::CraftEnded
+                } else {
+                    InventoryTick::Idle
+                });
             }
             BlockEntityData::Storage(stand) if stand.kind == StorageKind::BrewingStand => {
                 return Some(InventoryTick::Brewing);

@@ -794,6 +794,11 @@ impl Game {
             if let Some(trace) = &mut self.world.trace {
                 use crate::world::Traced;
                 let sent = match &effect {
+                    block::Effect::Dispense {
+                        pos,
+                        facing,
+                        item: block::Dispense::Drop(stack),
+                    } => Some(Traced::Eject(*pos, *facing, stack.item(), stack.count())),
                     block::Effect::Event { event, .. } => Some(Traced::Level(*event)),
                     block::Effect::Sound { sound, .. } => Some(Traced::Sound(*sound)),
                     _ => None,

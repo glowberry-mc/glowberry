@@ -1,0 +1,25 @@
+diff --git a/azalea-inventory/src/menu.rs b/azalea-inventory/src/menu.rs
+index fb5b967..af5845a 100644
+--- a/azalea-inventory/src/menu.rs
++++ b/azalea-inventory/src/menu.rs
+@@ -116,6 +116,8 @@ declare_menus! {
+     },
+     Crafter3x3 {
+         contents: 9,
++        player: 36,
++        preview: 1,
+     },
+     Jukebox {
+         contents: 1,
+diff --git a/azalea-inventory/src/operations.rs b/azalea-inventory/src/operations.rs
+index de04db8..ac2be43 100644
+--- a/azalea-inventory/src/operations.rs
++++ b/azalea-inventory/src/operations.rs
+@@ -381,6 +381,7 @@ impl Menu {
+             },
+             MenuLocation::Crafter3x3(l) => match l {
+                 Crafter3x3MenuLocation::Contents => to_player_slots(),
++                Crafter3x3MenuLocation::Preview => false,
+                 Crafter3x3MenuLocation::Player => self.try_move_item_to_slots_or_toggle_hotbar(
+                     slot_index,
+                     Menu::GENERIC3X3_CONTENTS_SLOTS,

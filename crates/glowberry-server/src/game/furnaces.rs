@@ -106,6 +106,20 @@ impl Game {
                 Some(InventoryTick::Conduit(tick)) => self.tick_conduit(pos, tick),
                 Some(InventoryTick::Hive) => self.tick_hive(pos),
                 Some(InventoryTick::Idle) => {}
+                Some(InventoryTick::CraftEnded) => {
+                    self.world.skip_inventory_ticker(index);
+                    if let Some(state) = self
+                        .world
+                        .block(pos)
+                        .with(glowberry_data::property::CRAFTING, false)
+                    {
+                        let mut level =
+                            BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                        level.set_block(pos, state, flags::SEND);
+                        let effects = level.effects;
+                        self.apply_effects(effects);
+                    }
+                }
                 None => self.world.skip_inventory_ticker(index),
             }
         }

@@ -39,6 +39,7 @@ families! {
     Hook => HOOK,
     Plate => PLATE,
     Dispenser => DISPENSER,
+    Crafter => CRAFTER,
     NoteBlock => NOTE_BLOCK,
     Piston => PISTON,
     Observer => OBSERVER,
@@ -205,6 +206,7 @@ pub fn family(name: &str, block: BlockId) -> Option<Family> {
         "tripwire_hook" => Family::Hook,
         _ if name.ends_with("_pressure_plate") => Family::Plate,
         "dispenser" | "dropper" => Family::Dispenser,
+        "crafter" => Family::Crafter,
         "note_block" => Family::NoteBlock,
         "piston" | "sticky_piston" => Family::Piston,
 

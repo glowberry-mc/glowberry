@@ -60,7 +60,7 @@ pub fn write(world: &mut World, pos: BlockPos, slot: usize, stack: ItemStack) ->
             let position = *position;
             d.contents = d.contents.with_disc(stack, position, now);
             if d.contents.playing() {
-                world.start_record(pos);
+                world.wake_inventory_at(pos);
             }
         }
     }
@@ -384,7 +384,7 @@ pub static JUKEBOX: Behaviour = Behaviour {
             && old.get(PLAYLIST_MODE) != Some(true)
             && let Some(w) = level.world_mut()
         {
-            w.start_record(pos);
+            w.wake_inventory_at(pos);
         }
     },
     after_replacement: |level, pos, old, _| interrupt(level, pos, old),
@@ -608,7 +608,7 @@ pub fn chest_changed(world: &mut World, chest: BlockPos) {
     if tags::block::JUKEBOX_CONTAINERS.contains(world.block(chest).block().0) {
         let pos = relative(chest, Direction::Down);
         if is_playlist(world, pos) {
-            world.start_record(pos);
+            world.wake_inventory_at(pos);
         }
     }
 }

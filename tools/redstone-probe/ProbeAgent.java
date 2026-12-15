@@ -56,6 +56,9 @@ public final class ProbeAgent {
                                 code -> code.dload(2).dload(4).dload(6).aload(8).fload(10).fload(11)
                                     .invokestatic(recorder, "sound",
                                         MethodTypeDesc.ofDescriptor("(DDD" + OBJECT + "FF)V")));
+                            next = hook(loader, next, "addFreshEntity", "(Lnet/minecraft/world/entity/Entity;)Z",
+                                code -> code.aload(1).invokestatic(recorder, "spawn",
+                                    MethodTypeDesc.ofDescriptor("(" + OBJECT + ")V")));
                             yield hook(loader, next, "explode",
                                 "(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/damagesource/DamageSource;"
                                     + "Lnet/minecraft/world/level/ExplosionDamageCalculator;DDDFZ"
