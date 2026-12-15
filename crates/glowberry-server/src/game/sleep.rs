@@ -482,6 +482,9 @@ impl Game {
             self.broadcast_time();
         }
         for index in 0..self.players.len() {
+            if self.players[index].sleep.ticks >= DEEP_SLEEP {
+                self.cat_gift(index);
+            }
             self.wake_without_progress(index);
         }
         if self.world.game_rules().advance_weather() && self.world.is_raining() {

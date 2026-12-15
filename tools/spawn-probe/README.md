@@ -217,3 +217,12 @@ using 1,024 draws from seed 1 for each legal placement. It also finalises
 passenger tree for each mount. The replay checks placement counts and the
 weapons and seat order of the mounted groups. The frequency samples vary
 with the mobs' individual random streams.
+
+## Companion spawns
+
+Run `tools/spawn-probe/run.sh companion-spawns > "$ref/packs.txt"`.
+Set `GLOWBERRY_COMPANION_SPAWNS` to the resulting file for
+`cargo test -p glowberry-server --lib companion_spawns_match_vanilla`.
+The replay compares the complete set of biome names, spawn categories,
+weights and group sizes for wolves, parrots, ocelots and cats, plus the
+swamp hut's creature override. Ocelots occur in the monster list.

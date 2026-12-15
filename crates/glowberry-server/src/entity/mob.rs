@@ -377,6 +377,7 @@ pub struct Split {
 pub enum FlightGoal {
     Drift,
     Pollinate,
+    Perch,
 }
 
 /// Attack goals that need the game thread: they fire projectiles or jump.

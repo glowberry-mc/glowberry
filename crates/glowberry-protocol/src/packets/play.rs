@@ -1413,6 +1413,11 @@ pub enum EntityData<'a> {
     MainHand(MainHand),
     CopperGolemState(u8),
     CopperWeather(u8),
+    Owner(Option<Uuid>),
+    CatVariant(u8),
+    CatSound(u8),
+    WolfVariant(u8),
+    WolfSound(u8),
     CowVariant(u8),
     CowSound(u8),
     PigVariant(u8),
@@ -1528,6 +1533,17 @@ impl Clientbound for SetEntityData<'_> {
                 }
                 EntityData::CopperGolemState(id) => write_variant(out, 37, id),
                 EntityData::CopperWeather(id) => write_variant(out, 38, id),
+                EntityData::Owner(owner) => {
+                    out.put_varint(13);
+                    out.put_bool(owner.is_some());
+                    if let Some(uuid) = owner {
+                        out.put_uuid(uuid);
+                    }
+                }
+                EntityData::CatVariant(id) => write_variant(out, 21, id),
+                EntityData::CatSound(id) => write_variant(out, 22, id),
+                EntityData::WolfVariant(id) => write_variant(out, 25, id),
+                EntityData::WolfSound(id) => write_variant(out, 26, id),
                 EntityData::CowVariant(id) => write_variant(out, 23, id),
                 EntityData::CowSound(id) => write_variant(out, 24, id),
                 EntityData::PigVariant(id) => write_variant(out, 28, id),

@@ -48,6 +48,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(copper::NAME, &copper::GOLEM);
     registry.register(bee::NAME, &bee::BEE);
     aquatic::register(registry);
+    companions::register(registry);
 }
 
 macro_rules! sounds {
@@ -64,6 +65,7 @@ macro_rules! sounds {
 pub(crate) mod aquatic;
 pub(crate) mod bee;
 pub(crate) mod blaze;
+pub(crate) mod companions;
 pub(crate) mod copper;
 pub(crate) mod creeper;
 pub(crate) mod cube;

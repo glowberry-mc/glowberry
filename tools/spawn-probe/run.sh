@@ -52,7 +52,7 @@ PYTHON
     fi
     exec "$here/../run-java.sh" "$here/SurfaceScan.java" "$work" "${@:3}"
 fi
-if [ "${1:-}" = variant-spawns ] || [ "${1:-}" = water-spawns ] || [ "${1:-}" = jockeys ] || [ "${1:-}" = bee-spawns ] || [ "${1:-}" = throw-spawns ] || [ "${1:-}" = placements ] || [ "${1:-}" = winter-data ] || [ "${1:-}" = slimes ]; then
+if [ "${1:-}" = companion-spawns ] || [ "${1:-}" = variant-spawns ] || [ "${1:-}" = water-spawns ] || [ "${1:-}" = jockeys ] || [ "${1:-}" = bee-spawns ] || [ "${1:-}" = throw-spawns ] || [ "${1:-}" = placements ] || [ "${1:-}" = winter-data ] || [ "${1:-}" = slimes ]; then
     work="$(mktemp -d)"
     trap 'rm -rf -- "$work"' EXIT
     "$here/../mob-probe/run.sh" "$work" "$@" >&2

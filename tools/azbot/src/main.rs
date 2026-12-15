@@ -78,6 +78,7 @@ mod brew;
 mod buckets;
 mod cauldrons;
 mod combat;
+mod companions;
 mod consume;
 mod copper;
 mod creeper;
@@ -221,6 +222,7 @@ async fn main() -> AppExit {
             "--boat-restart" => state.boat = Some(boat::Role::Restart),
             "--minecart" => state.minecart = true,
             "--ride" => state.ride = true,
+            "--companions" => state.companions = true,
             "--strider" => state.strider = true,
             "--recipe" => state.recipe = true,
             "--timber" => state.timber = true,
@@ -315,6 +317,7 @@ pub struct State {
     boat: Option<boat::Role>,
     minecart: bool,
     ride: bool,
+    companions: bool,
     strider: bool,
     recipe: bool,
     timber: bool,
@@ -480,6 +483,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.minecart {
         return minecart::handle(bot, event).await;
+    }
+    if state.companions {
+        return companions::handle(bot, event).await;
     }
     if state.ride {
         return ride::handle(bot, event).await;

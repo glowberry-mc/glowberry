@@ -15,6 +15,13 @@ const COURTSHIP_UPDATES: u8 = 30;
 impl Game {
     pub(super) fn feed_mob(&mut self, player: usize, slot: Slot, off_hand: bool, item: ItemId) {
         let mob = self.entities.mob_mut(slot);
+        if matches!(
+            mob.type_id.name(),
+            vanilla::companions::CAT | vanilla::companions::WOLF
+        ) && vanilla::companions::owner(mob).is_none()
+        {
+            return;
+        }
         let Some(breeding) = &mob.ty.breeding else {
             return;
         };
