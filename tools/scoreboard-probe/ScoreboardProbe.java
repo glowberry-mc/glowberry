@@ -59,7 +59,7 @@ public final class ScoreboardProbe {
             initialise.invoke(server);
             try (var out = new PrintWriter("vanilla.tsv")) {
                 var probe = new ScoreboardProbe(out, server.overworld());
-                probe.run(args.length > 0 && args[0].equals("execute"));
+                probe.run(args.length > 0 ? args[0] : "");
             }
             server.close();
         } catch (Exception failure) {
@@ -90,6 +90,12 @@ public final class ScoreboardProbe {
             @Override public boolean isConnected() { return true; }
             @Override public void send(Packet<?> packet, io.netty.channel.ChannelFutureListener listener, boolean flush) {
                 buffer.clear();
+                if (packet instanceof ClientboundInitializeBorderPacket value) ClientboundInitializeBorderPacket.STREAM_CODEC.encode(buffer, value);
+                if (packet instanceof ClientboundSetBorderCenterPacket value) ClientboundSetBorderCenterPacket.STREAM_CODEC.encode(buffer, value);
+                if (packet instanceof ClientboundSetBorderSizePacket value) ClientboundSetBorderSizePacket.STREAM_CODEC.encode(buffer, value);
+                if (packet instanceof ClientboundSetBorderLerpSizePacket value) ClientboundSetBorderLerpSizePacket.STREAM_CODEC.encode(buffer, value);
+                if (packet instanceof ClientboundSetBorderWarningDelayPacket value) ClientboundSetBorderWarningDelayPacket.STREAM_CODEC.encode(buffer, value);
+                if (packet instanceof ClientboundSetBorderWarningDistancePacket value) ClientboundSetBorderWarningDistancePacket.STREAM_CODEC.encode(buffer, value);
                 if (packet instanceof ClientboundSetObjectivePacket value) ClientboundSetObjectivePacket.STREAM_CODEC.encode(buffer, value);
                 if (packet instanceof ClientboundSetDisplayObjectivePacket value) ClientboundSetDisplayObjectivePacket.STREAM_CODEC.encode(buffer, value);
                 if (packet instanceof ClientboundSetScorePacket value) ClientboundSetScorePacket.STREAM_CODEC.encode(buffer, value);
@@ -462,7 +468,8 @@ public final class ScoreboardProbe {
         out.println("block\t" + world.getBlockState(new net.minecraft.core.BlockPos(1, 140, 3)));
     }
 
-    private void run(boolean execution) throws Exception {
+    private void run(String mode) throws Exception {
+        boolean execution = mode.equals("execute");
         if (execution) awaitChunk();
         var alice = reader("alice");
         var bob = reader("witness");
@@ -493,6 +500,70 @@ public final class ScoreboardProbe {
                 return !((CommandNode<CommandSourceStack>) node).canUse(bob.createCommandSourceStack());
             }
         };
+        if (mode.equals("border")) {
+            var border = new RootCommandNode<CommandSourceStack>();
+            border.addChild(dispatcher.getRoot().getChild("worldborder"));
+            buffer.clear();
+            ClientboundCommandsPacket.STREAM_CODEC.encode(buffer, new ClientboundCommandsPacket(border, inspector));
+            out.println("tree\t" + ByteBufUtil.hexDump(buffer));
+            var sender = source.withPosition(alice.position()).withCallback((ok, value) -> out.println("outcome\t" + ok + "\t" + value));
+            for (String tail : List.of("get", "set 0", "set 59999969", "set 100", "set 100",
+                    "set 2.5", "get", "set 3.25", "set 100",
+                    "center 0 0", "center 0 0", "center 24.1 -12.2", "center 30000000 1", "center 0.0 0.0",
+                    "damage amount 0.2", "damage amount 1.5", "damage amount 1.5", "damage buffer 2.5", "damage buffer 2.5",
+                    "warning distance 8", "warning distance 8", "warning time 20", "warning time 20",
+                    "add 59999968", "set 50 20", "add 10", "set 99.75", "get", "set 100", "add -40", "get", "set 20 10", "add 10 2", "get", "set 15 5s")) {
+                out.println("command\tworldborder " + tail);
+                server.getCommands().performPrefixedCommand(sender, "worldborder " + tail);
+            }
+            out.println("plot");
+            var edge = world.getWorldBorder();
+            for (int input : new int[]{-3, 0, 1, 12, 30000000}) {
+                var settings = new java.util.Properties();
+                settings.setProperty("max-world-size", Integer.toString(input));
+                var limit = new net.minecraft.server.dedicated.DedicatedServerProperties(settings).maxWorldSize;
+                edge.setAbsoluteMaxSize(limit);
+                out.printf("limit\t%d\t%d\t%s%n", input, limit, edge.getDistanceToBorder(0, 0));
+            }
+            for (double x : new double[]{-32, -30, -29.9, 29, 29.9, 30, 32}) {
+                out.printf("clamp\t%s\t%d%n", x, edge.clampToBounds(x, 140, 0).getX());
+            }
+            alice.setGameMode(GameType.CREATIVE);
+            alice.setPos(29.5, 140, 0.5);
+            for (int x : new int[]{29, 30}) {
+                var pos = new net.minecraft.core.BlockPos(x, 140, 1);
+                world.setBlockAndUpdate(pos, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+                alice.connection.handlePlayerAction(new ServerboundPlayerActionPacket(
+                    ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK, pos, net.minecraft.core.Direction.UP));
+                out.printf("dig\t%d\t%b%n", x, world.getBlockState(pos).isAir());
+            }
+            alice.setGameMode(GameType.SURVIVAL);
+            for (double x : new double[]{29.5, 30.5, 32.5, 32.6, 34.5}) {
+                alice.setPos(x, 140, 0);
+                alice.setHealth(20);
+                alice.setInvulnerableTime(0);
+                alice.getFoodData().setFoodLevel(10);
+                for (int tick = 0; tick < 12; tick++) {
+                    world.tickNonPassenger(alice);
+                    alice.doTick();
+                    out.println("health\t" + x + "\t" + tick + "\t" + alice.getHealth());
+                }
+                alice.move(net.minecraft.world.entity.MoverType.SELF, new net.minecraft.world.phys.Vec3(0.9, 0, 0));
+                out.println("move\t" + x + "\t" + alice.getX());
+            }
+            for (int tick = 0; tick < 25; tick++) world.getWorldBorder().tick();
+            out.println("elapsed\t25");
+            for (String command : List.of("execute in minecraft:the_nether run worldborder get",
+                    "execute in minecraft:the_nether run worldborder set 42", "worldborder get",
+                    "execute in minecraft:the_nether run tp @s 0 100 0",
+                    "execute in minecraft:overworld run tp @s 0 140 0")) {
+                out.println("extra\t" + command);
+                server.getCommands().performPrefixedCommand(sender, command);
+            }
+            server.getPlayerList().remove(bob);
+            server.getPlayerList().remove(alice);
+            return;
+        }
         if (execution) {
             execute(alice, source.withPosition(alice.position()), dispatcher, inspector);
             server.getPlayerList().remove(bob);

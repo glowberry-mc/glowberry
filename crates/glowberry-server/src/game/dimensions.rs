@@ -483,6 +483,7 @@ impl Game {
             yaw: spawn.yaw,
             pitch: spawn.pitch,
         });
+        player.send(&self.world.border().packet);
         self.send_weather(player);
         player.send(&play::GameEvent {
             kind: play::GameEventKind::LevelChunksLoadStart,

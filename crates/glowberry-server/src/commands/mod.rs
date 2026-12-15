@@ -4,6 +4,7 @@
 mod admin;
 mod advancement;
 mod arguments;
+mod border;
 mod chain;
 mod data;
 mod effects;
@@ -1135,6 +1136,7 @@ enum Argument<'a> {
     Uuid(Uuid),
     Position(Coordinates<3>),
     Rotation(Coordinates<2>),
+    Horizontal(Coordinates<2>),
     BlockState(BlockState, Option<Box<glowberry_nbt::Compound>>),
     BlockPredicate(BlockPredicate),
     Particle(i32, String),
@@ -1251,6 +1253,24 @@ fn parse_arg<'a>(
             Argument::String(Cow::Borrowed(axes))
         }
         CommandArgument::Double => Argument::Double(reader.number()?),
+        CommandArgument::Vec2 => Argument::Horizontal(Coordinates::parse(reader, true)?),
+        CommandArgument::BoundedDouble { min, max } => {
+            let start = reader.pos;
+            let n = reader.number()?;
+            if !(min..=max).contains(&n) {
+                let (key, limit) = if n < min {
+                    ("argument.double.low", min)
+                } else {
+                    ("argument.double.big", max)
+                };
+                return Err(CommandError::with_args(
+                    key,
+                    [format!("{limit:E}").into(), format!("{n:E}").into()],
+                    Some(start),
+                ));
+            }
+            Argument::Double(n)
+        }
         CommandArgument::NbtPath => Argument::NbtPath(chain::nbt::Path::parse(reader)?),
         CommandArgument::LootPredicate if reader.peek() == Some('{') => {
             Argument::NbtCompound(arguments::parse_compound(reader)?)

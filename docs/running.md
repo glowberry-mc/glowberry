@@ -59,6 +59,7 @@ On first start, Glowberry writes `server.properties` in its working directory wi
 | `enforce-whitelist` | `false` | `GLOWBERRY_ENFORCE_WHITELIST` |
 | `broadcast-console-to-ops` | `true` | `GLOWBERRY_BROADCAST_CONSOLE_TO_OPS` |
 | `max-players` | `20` | |
+| `max-world-size` | `29999984` blocks from zero on each horizontal axis, clamped to 1 through 29999984. Each dimension has its own `/worldborder` inside this limit | |
 | `spawn-protection` | `16` blocks around Overworld spawn with operators present. `0` disables it | |
 | `network-compression-threshold` | `256` bytes. A negative value disables compression | |
 | `connection-burst` | `8` connections per address before throttling. `0` disables the per-address throttle and pending connection cap | `GLOWBERRY_CONNECTION_BURST` |

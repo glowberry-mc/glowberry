@@ -22,7 +22,7 @@ structures=true
 args=("--$mode")
 case "$mode" in
     scoreboard|chat|sleep|damage|glide|throw|projectiles|enchant-effects|fish|combat|ride|minecart|boat) ;;
-    execute|admin|storm|mounts|village-mobs) structures=false ;;
+    border|execute|admin|storm|mounts|village-mobs) structures=false ;;
     walk-flat) args=() ;;
     walk-seed-42) level=normal; args=() ;;
     nether|portal-entities) level=normal; structures=false ;;
@@ -170,7 +170,7 @@ settings.write_bytes(gzip.compress(data.replace(old, string(b"minecraft:snowy_pl
 PYTHON
     fi
     run_visit "${args[@]}"
-    if [[ ( $mode == scoreboard || $mode == advancements || $mode == loot || $mode == bundles || $mode == storage || $mode == village || $mode == boat || $mode == mounts ) && $status == 0 ]]; then
+    if [[ ( $mode == border || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == bundles || $mode == storage || $mode == village || $mode == boat || $mode == mounts ) && $status == 0 ]]; then
         mv server.log first-server.log
         run_visit "--$mode-restart"
     fi
@@ -224,6 +224,7 @@ case "$mode" in
         grep -Fq 'unloaded claim survived and map points to the village' bot.txt
         ;;
     scoreboard) grep -Fq "Sidebar, team and bossbar survived restart" bot.txt ;;
+    border) grep -Fq "Moving border survived restart" bot.txt ;;
     execute) grep -Fq "Execute forks, tags, scores and Nether verified" bot.txt ;;
     admin) grep -Fq "Permission changes and whitelist disconnect verified" bot.txt ;;
     chat) grep -Fq "Chat spam disconnect" bot.txt ;;

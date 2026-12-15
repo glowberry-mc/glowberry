@@ -18,7 +18,7 @@ mod end;
 mod entities;
 pub(super) use entities::{Crossing, pane};
 
-use super::{ConnId, Game, WORLD_BORDER};
+use super::{ConnId, Game};
 use crate::{
     block::{BlockWorld, portal},
     world::{Dimension, World, chunk::ChunkPos},
@@ -88,10 +88,15 @@ pub(super) fn load_exit(
     loaded
 }
 
-fn scaled_exit([x, y, z]: [f64; 3], from: Dimension, to: Dimension) -> BlockPos {
+fn scaled_exit(
+    [x, y, z]: [f64; 3],
+    from: Dimension,
+    to: Dimension,
+    border: crate::world::border::Border,
+) -> BlockPos {
     let scale = from.coordinate_scale() / to.coordinate_scale();
-    let scaled = |v: f64| (v * scale).clamp(-WORLD_BORDER, WORLD_BORDER - 1.).floor() as i32;
-    BlockPos::new(scaled(x), y.floor() as i32, scaled(z))
+    let [x, z] = border.clamp_column([x * scale, z * scale]);
+    BlockPos::new(x, y.floor() as i32, z)
 }
 
 impl Game {
@@ -181,7 +186,7 @@ impl Game {
         let from = self.dimension();
         let player = &mut self.players[index];
         player.portal_cooldown = COOLDOWN;
-        let exit = scaled_exit(player.position, from, to);
+        let exit = scaled_exit(player.position, from, to, self.world.border_in(to));
         let here = ChunkPos::of_block(exit);
         // Anything alive comes out in the middle of the portal's depth,
         // however far through they had walked.
@@ -305,7 +310,7 @@ impl Game {
                     axis,
                     (bottom, top),
                     surface,
-                    WORLD_BORDER as i32,
+                    world.border().columns(),
                 );
                 site.map(|site| {
                     let mut level =

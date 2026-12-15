@@ -148,6 +148,8 @@ fn play_packets_commands_and_anvil_round_trip() {
     assert!(broken.contains(&encode(&BlockChangedAck(8))));
     host.command(player, "summon pig 2 -60 2 {NoAI:1b}")
         .unwrap();
+    host.command(player, "worldborder set 80").unwrap();
+    host.command(player, "worldborder set 40 10s").unwrap();
     host.command(player, "save-all flush").unwrap();
     for _ in 0..100 {
         assert!(host.tick());
@@ -169,6 +171,18 @@ fn play_packets_commands_and_anvil_round_trip() {
     // first see the pig on the tick after receiving its chunk.
     reopened.tick();
     let packets_after_save = reopened.drain(player).unwrap();
+    // Five seconds of the ten second shrink elapsed before the save.
+    assert!(packets_after_save.contains(&encode(
+        &glowberry_protocol::packets::play::InitializeBorder {
+            center: [0.; 2],
+            size: 60.,
+            target: 40.,
+            ticks: 100,
+            limit: 29_999_984,
+            warning_blocks: 5,
+            warning_time: 300,
+        }
+    )));
     assert!(
         packets(&packets_after_save, clientbound::ADD_ENTITY)
             .next()

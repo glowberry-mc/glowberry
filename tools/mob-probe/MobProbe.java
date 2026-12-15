@@ -152,6 +152,17 @@ public final class MobProbe {
         var nether = server.getLevel(Level.NETHER);
         forceArea(world, 0);
         var source = server.createCommandSourceStack();
+        if (System.getenv("GLOWBERRY_BORDER_PLOT") != null) {
+            var commands = server.getCommands();
+            commands.performPrefixedCommand(source, "execute in minecraft:the_nether run worldborder center 6 6");
+            commands.performPrefixedCommand(source, "execute in minecraft:the_nether run worldborder set 8");
+            dump.println("border");
+            var border = nether.getWorldBorder();
+            dump.println("clamp " + border.clampToBounds(0.95, 100, 1.05));
+            for (int x = 1; x <= 11; x++) {
+                dump.printf("inside %d %b%n", x, border.isWithinBounds(new BlockPos(x, 64, 5)));
+            }
+        }
         for (String command : List.of("fill 6 99 8 9 103 8 obsidian", "fill 7 100 8 8 102 8 air",
                 "setblock 7 100 8 fire", "summon pig 7.6 100 8.4 {NoAI:1b}"))
             server.getCommands().performPrefixedCommand(source, command);

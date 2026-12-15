@@ -49,6 +49,7 @@ pub struct Config {
     pub enforce_whitelist: bool,
     pub broadcast_console_to_ops: bool,
     pub op_permission_level: u8,
+    pub max_world_size: i32,
     pub spawn_protection: u32,
     pub difficulty: Difficulty,
     /// Where `hasJoined` lives. Not a setting: tests point it at a fake.
@@ -319,6 +320,11 @@ impl Config {
             broadcast_console_to_ops,
             op_permission_level,
             whitelist_enabled: whitelist.eq_ignore_ascii_case("true"),
+            max_world_size: parse::<i32>(
+                "max-world-size",
+                &file.take("max-world-size", "29999984"),
+            )?
+            .clamp(1, crate::world::border::LIMIT),
             spawn_protection: parse::<i32>(
                 "spawn-protection",
                 &file.take("spawn-protection", "16"),
@@ -591,6 +597,28 @@ mod tests {
     }
 
     #[test]
+    fn border_limits_match_vanilla() {
+        let Some(dir) = std::env::var_os("GLOWBERRY_BORDER_TRACE") else {
+            return;
+        };
+        let trace = fs::read_to_string(Path::new(&dir).join("vanilla.tsv")).unwrap();
+        let dir = TestDir::new();
+        let path = dir.0.join(FILE);
+        for row in trace.lines().filter_map(|l| l.strip_prefix("limit\t")) {
+            let mut fields = row.split('\t');
+            let input = fields.next().unwrap();
+            let limit = fields.next().unwrap().parse::<i32>().unwrap();
+            fs::write(&path, format!("max-world-size={input}\n")).unwrap();
+            assert_eq!(
+                Config::load_at(&path, false, |_| None)
+                    .unwrap()
+                    .max_world_size,
+                limit
+            );
+        }
+    }
+
+    #[test]
     fn first_start_writes_supported_vanilla_defaults() {
         let dir = TestDir::new();
         let path = dir.0.join(FILE);
@@ -604,6 +632,7 @@ mod tests {
         assert_eq!(config.compression_threshold, Some(256));
         assert!(config.online_mode);
         assert!(config.whitelist_enabled);
+        assert_eq!(config.max_world_size, 29_999_984);
         assert_eq!(config.spawn_protection, 16);
         assert_eq!(config.difficulty, Difficulty::Easy);
         assert_eq!(config.world, Path::new("world"));

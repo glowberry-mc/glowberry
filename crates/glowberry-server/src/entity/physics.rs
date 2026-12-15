@@ -142,6 +142,11 @@ impl ChangeLog {
 
 /// Read access to blocks, so physics runs against the world or a test grid.
 pub trait Terrain {
+    fn border_bounds(&self) -> [[f64; 2]; 2] {
+        let limit = f64::from(crate::world::border::LIMIT);
+        [[-limit, limit]; 2]
+    }
+
     fn bright_outside(&self) -> bool {
         true
     }
@@ -202,6 +207,10 @@ pub trait Terrain {
 }
 
 impl Terrain for crate::world::World {
+    fn border_bounds(&self) -> [[f64; 2]; 2] {
+        self.border().bounds()
+    }
+
     fn bright_outside(&self) -> bool {
         self.sky_darken() < 4
     }
@@ -601,7 +610,31 @@ pub fn collide_with_support<const LAVA: bool, const POWDER: bool>(
             }
         }
     }
-    clip_move(&boxes, bbox, delta)
+    clip_with_border(terrain, bbox, delta, |moving, axis, distance| {
+        clip(&boxes, moving, axis, distance)
+    })
+}
+
+// Collision follows whole block faces. A shrinking edge can overtake a
+// traveller, who must still be able to walk back in.
+fn clip_with_border(
+    terrain: &dyn Terrain,
+    bbox: &Aabb,
+    delta: [f64; 3],
+    clip: impl Fn(&Aabb, usize, f64) -> f64,
+) -> Moved {
+    let bounds = terrain.border_bounds();
+    clip_by(bbox, delta, |moving, axis, mut distance| {
+        if axis != 1 {
+            let [lo, hi] = bounds[axis / 2];
+            let left = lo.floor() - moving.min[axis];
+            let right = hi.ceil() - moving.max[axis];
+            if left <= EPSILON && right >= -EPSILON {
+                distance = distance.clamp(left.min(0.), right.max(0.));
+            }
+        }
+        clip(moving, axis, distance)
+    })
 }
 
 pub(crate) fn clip_move(boxes: &[Aabb], bbox: &Aabb, delta: [f64; 3]) -> Moved {
@@ -613,7 +646,7 @@ pub(crate) fn clip_move(boxes: &[Aabb], bbox: &Aabb, delta: [f64; 3]) -> Moved {
 /// Stream each narrow sweep. A long diagonal packet never builds a list
 /// of every collision shape in the box between the two positions.
 pub(crate) fn sweep(terrain: &dyn Terrain, bbox: &Aabb, delta: [f64; 3]) -> Moved {
-    clip_by(bbox, delta, |moving, axis, distance| {
+    clip_with_border(terrain, bbox, delta, |moving, axis, distance| {
         let mut area = *moving;
         area.min[axis] += distance.min(0.);
         area.max[axis] += distance.max(0.);

@@ -1273,7 +1273,7 @@ fn build_portal(store: &mut Scratch, origin: BlockPos, layers: (i32, i32)) -> po
         Axis::X,
         layers,
         |_, _| 64,
-        i32::MAX,
+        [[-i32::MAX, i32::MAX]; 2],
     )
     .expect("room for a portal");
     let mut changes = Changes::default();
@@ -1357,7 +1357,7 @@ fn exit_at_the_positive_border_keeps_both_columns_inside() {
         Axis::Z,
         (-64, 319),
         |_, _| -60,
-        8,
+        [[-8, 8]; 2],
     )
     .unwrap();
     let mut store = Scratch::default();
