@@ -153,7 +153,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("companion-spawns", "companions", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
+            boolean live = List.of("catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -212,6 +212,9 @@ public final class MobProbe {
                     case "variant-spawns" -> variantSpawns(server.overworld());
                     case "companion-spawns" -> companionSpawns(server.overworld());
                     case "companions" -> companions(server.overworld());
+                    case "catPlots" -> catPlots(server.overworld());
+                    case "companionBehaviour" -> companionBehaviour(server.overworld());
+                    case "companionDetails" -> companionDetails(server.overworld());
                     case "zombie-variants" -> zombieVariants(server.overworld());
                     case "variant-groups" -> variantGroups(server.overworld());
                     case "frostbite" -> frostbite(server.overworld());
@@ -5520,19 +5523,9 @@ public final class MobProbe {
             mob.setNoGravity(false);
             player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(food, 64));
             if (type == EntityTypes.OCELOT) {
-                // Start outside feeding reach. A startled ocelot can run off
-                // the plot, so try another wild animal after a missed approach.
-                for (int attempt = 0; attempt < 8; attempt++) {
-                    mob.setPos(8.5, 80, 3.5);
-                    for (int i = 0; i < 160 && mob.distanceTo(player) > 2.8; i++) {
-                        player.setPos(8.5, 80, 8.5);
-                        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(food));
-                        world.tickNonPassenger(mob);
-                    }
-                    if (mob.distanceTo(player) < 3 || attempt == 7) break;
-                    mob.discard();
-                    mob = placeMob(world, EntityTypes.OCELOT.create(world, EntitySpawnReason.COMMAND), 8.5, 80, 3.5);
-                    mob.setNoGravity(false);
+                player.teleportTo(8.5, 80, 12.5);
+                for (int i = 0; i < 200 && mob.distanceTo(player) > 2.8; i++) {
+                    world.tick(() -> true);
                 }
                 dump.println("approached " + (mob.distanceTo(player) < 3));
             }
@@ -5576,13 +5569,11 @@ public final class MobProbe {
             }
             dump.printf("near %s %s%n", name, mob.distanceTo(player) < 6 || mob.isRemoved());
             if (type == EntityTypes.PARROT) {
-                for (int i = 0; i < 120 && !mob.isRemoved(); i++) {
-                    mob.setPos(player.position());
-                    world.tick(() -> true);
-                }
-                if (!mob.isRemoved()) {
+                player.teleportTo(26.5, 80, 8.5);
+                for (int i = 0; i < 400 && !mob.isRemoved(); i++) {
                     player.setOnGround(true);
-                    player.setEntityOnShoulder(saveMob(world, mob));
+                    if (i >= 110) player.setPos(mob.position());
+                    world.tick(() -> true);
                 }
                 var out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
                 player.saveWithoutId(out);
@@ -5633,6 +5624,389 @@ public final class MobProbe {
         dump.printf("reload %s %s %s%n", offline.get("Owner").equals(savedWolf.get("Owner")),
             !restored.getItemBySlot(EquipmentSlot.BODY).isEmpty(), restored.distanceTo(keeper) < 6);
         server.getPlayerList().remove(keeper);
+    }
+
+
+    static void cmd(ServerLevel world, String c) {
+        var server = world.getServer();
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), c);
+    }
+
+    static String ownerNbt(ServerPlayer p) {
+        int[] a = net.minecraft.core.UUIDUtil.uuidToIntArray(p.getUUID());
+        return "Owner:[I;" + a[0] + "," + a[1] + "," + a[2] + "," + a[3] + "]";
+    }
+
+    static <T extends Mob> T only(ServerLevel world, net.minecraft.world.entity.EntityType<T> type, String tag) {
+        var list = world.getEntities(type, new net.minecraft.world.phys.AABB(-64, 60, -64, 64, 120, 64), e -> e.entityTags().contains(tag));
+        return list.get(0);
+    }
+
+    static void tickN(ServerLevel world, int n) { for (int i = 0; i < n; i++) world.tick(() -> true); }
+
+    static void clearMobs(ServerLevel world) { cmd(world, "kill @e[type=!player]"); cmd(world, "kill @e[type=item]"); tickN(world, 25); }
+
+    static void catPlots(ServerLevel world) throws Exception {
+        forceArea(world, 3);
+        var player = new CombatClient().join(world, "Keeper");
+        player.teleportTo(0.5, 80, 0.5);
+        cmd(world, "fill -32 79 -32 32 79 32 stone");
+        var area = new net.minecraft.world.phys.AABB(-32, 78, -32, 32, 84, 32);
+        var poi = world.getPoiManager();
+        var home = net.minecraft.world.entity.ai.village.poi.PoiTypes.HOME;
+        for (int beds = 0; beds <= 5; beds++) {
+            if (beds > 0) {
+                var pos = new BlockPos(18 + beds, 80, 20);
+                poi.add(pos, home);
+                poi.take(h -> h.equals(home), (h,p) -> p.equals(pos), pos, 1).orElseThrow();
+                poi.tick(() -> true);
+            }
+            for (int i = 0; i < 500; i++) new net.minecraft.world.entity.npc.CatSpawner().tick(world, true);
+            var cats = world.getEntities(EntityTypes.CAT, area, e -> true);
+            dump.println("village " + beds + " cats " + cats.size());
+            cats.forEach(Entity::discard);
+        }
+        var hut = world.registryAccess().lookupOrThrow(Registries.STRUCTURE).get(Identifier.parse("swamp_hut")).orElseThrow().value();
+        var piece = new net.minecraft.world.level.levelgen.structure.structures.SwampHutPiece(world.getRandom(), -24, -24);
+        piece.move(0, 79 - piece.getBoundingBox().minY(), 0);
+        var chunk = world.getChunk(-2, -2);
+        var start = new net.minecraft.world.level.levelgen.structure.StructureStart(hut, chunk.getPos(), 0,
+            new net.minecraft.world.level.levelgen.structure.pieces.PiecesContainer(List.of(piece)));
+        world.structureManager().setStartForStructure(hut, start, chunk);
+        world.structureManager().addReferenceForStructure(hut, (-2L << 32) | 0xfffffffeL, chunk);
+        for (int i = 0; i < 500; i++) new net.minecraft.world.entity.npc.CatSpawner().tick(world, true);
+        var cats = world.getEntities(EntityTypes.CAT, area, e -> e.getX() < 0 && e.getZ() < 0);
+        dump.println("hut cats " + cats.size());
+        world.getServer().getPlayerList().remove(player);
+    }
+
+    static void companionBehaviour(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        forceArea(world, 2);
+        server.setDifficulty(Difficulty.NORMAL, true);
+        cmd(world, "fill -20 79 -20 40 79 30 stone");
+        cmd(world, "fill -20 80 -20 40 89 30 air");
+        cmd(world, "time set midnight");
+        var client = new CombatClient();
+        var player = client.join(world, "Keeper");
+        player.setPos(8.5, 80, 8.5);
+        player.setOnGround(true);
+        String own = ownerNbt(player);
+        // Breeding offspring: tamed wolves and cats, trusting ocelots.
+        String[][] species = {
+            {"wolf", "variant:\"minecraft:ashen\",CollarColor:1b", "variant:\"minecraft:rusty\",CollarColor:2b", "beef"},
+            {"cat", "variant:\"minecraft:tabby\",CollarColor:1b", "variant:\"minecraft:black\",CollarColor:2b", "cod"},
+            {"ocelot", "Trusting:1b", "Trusting:1b", "cod"},
+        };
+        for (var sp : species) {
+            for (int trial = 0; trial < 8; trial++) {
+                clearMobs(world);
+                String o = sp[0].equals("ocelot") ? "" : own + ",";
+                cmd(world, "summon " + sp[0] + " 7.5 80 9.5 {" + o + sp[1] + ",Tags:[\"a\"]}");
+                cmd(world, "summon " + sp[0] + " 9.5 80 9.5 {" + o + sp[2] + ",Tags:[\"b\"]}");
+                var type = (net.minecraft.world.entity.EntityType<Mob>) BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse(sp[0]));
+                Mob a = only(world, type, "a"), b = only(world, type, "b");
+                for (Mob m : List.of(a, b)) {
+                    player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.parse(sp[3])), 4));
+                    var r = m.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+                    dump.printf("breedfeed %s %s %s%n", sp[0], r, saveMob(world, m).getIntOr("InLove", 0));
+                }
+                Mob child = null;
+                for (int i = 0; i < 600 && child == null; i++) {
+                    world.tick(() -> true);
+                    var kids = world.getEntities(type, new net.minecraft.world.phys.AABB(-64, 60, -64, 64, 120, 64), e -> e.isBaby());
+                    if (!kids.isEmpty()) child = kids.get(0);
+                }
+                if (child == null) { dump.println("breed " + sp[0] + " none"); continue; }
+                var t = saveMob(world, child);
+                t.remove("UUID"); t.remove("Pos"); t.remove("Motion"); t.remove("Rotation"); t.remove("Brain"); t.remove("attributes"); t.remove("FallDistance"); t.remove("Air");
+                dump.printf("breed %s child %s%n", sp[0], t);
+                dump.printf("breed %s parents %d %d hp %s%n", sp[0], saveMob(world, a).getIntOr("Age", 0), saveMob(world, b).getIntOr("Age", 0), child.getMaxHealth());
+            }
+        }
+        // A sitting partner.
+        clearMobs(world);
+        cmd(world, "summon wolf 7.5 80 9.5 {" + own + ",Tags:[\"a\"]}");
+        cmd(world, "summon wolf 9.5 80 9.5 {" + own + ",Sitting:1b,Tags:[\"b\"]}");
+        {
+            Mob a = only(world, EntityTypes.WOLF, "a"), b = only(world, EntityTypes.WOLF, "b");
+            for (Mob m : List.of(a, b)) {
+                player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.BEEF, 4));
+                m.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+            }
+            dump.printf("sitbreed love %d %d sit %s%n", saveMob(world, a).getIntOr("InLove", 0), saveMob(world, b).getIntOr("InLove", 0), saveMob(world, b).getBooleanOr("Sitting", false));
+            tickN(world, 400);
+            dump.println("sitbreed babies " + world.getEntities(EntityTypes.WOLF, new net.minecraft.world.phys.AABB(-64, 60, -64, 64, 120, 64), e -> e.isBaby()).size());
+        }
+        // Healing.
+        for (var sp : List.of(new String[]{"wolf", "beef"}, new String[]{"wolf", "cooked_beef"}, new String[]{"wolf", "bone"}, new String[]{"cat", "cod"}, new String[]{"cat", "cooked_cod"})) {
+            clearMobs(world);
+            cmd(world, "summon " + sp[0] + " 7.5 80 9.5 {" + own + ",Tags:[\"a\"]}");
+            var type = (net.minecraft.world.entity.EntityType<Mob>) BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse(sp[0]));
+            Mob a = only(world, type, "a");
+            a.setHealth(4);
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.parse(sp[1])), 4));
+            var r = a.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+            dump.printf("heal %s %s %s health %s count %d sit %s%n", sp[0], sp[1], r, a.getHealth(), player.getMainHandItem().getCount(), saveMob(world, a).getBooleanOr("Sitting", false));
+        }
+        // A cookie.
+        clearMobs(world);
+        cmd(world, "summon parrot 7.5 80 9.5 {Tags:[\"a\"]}");
+        {
+            Mob a = only(world, EntityTypes.PARROT, "a");
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.COOKIE, 4));
+            a.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+            var src = a.getLastDamageSource();
+            dump.printf("cookie dead %s source %s by %s poison %s count %d%n", a.isDeadOrDying(), src == null ? "none" : src.typeHolder().getRegisteredName(),
+                src == null || src.getEntity() == null ? "none" : src.getEntity().getName().getString(), a.hasEffect(MobEffects.POISON), player.getMainHandItem().getCount());
+        }
+        // Shoulder release.
+        String[] cases = {"still", "fall03", "fall06", "feetwater", "hurt", "sneak"};
+        for (var c : cases) {
+            clearMobs(world);
+            cmd(world, "fill 6 80 6 10 82 10 air");
+            player.teleportTo(8.5, 80, 8.5);
+            player.setOnGround(true);
+            player.fallDistance = 0;
+            cmd(world, "summon parrot 8.5 80 8.5 {" + own + ",Variant:3,Tags:[\"a\"]}");
+            Mob a = only(world, EntityTypes.PARROT, "a");
+            var bird = saveMob(world, a);
+            boolean set = player.setEntityOnShoulder(bird);
+            a.discard();
+            switch (c) {
+                case "fall03" -> { player.setOnGround(false); player.fallDistance = 0.3; }
+                case "fall06" -> { player.setOnGround(false); player.fallDistance = 0.6; }
+                case "feetwater" -> cmd(world, "setblock 8 80 8 water");
+                case "hurt" -> { player.hurtServer(world, world.damageSources().generic(), 1); }
+                case "sneak" -> player.setShiftKeyDown(true);
+                default -> {}
+            }
+            for (int i = 0; i < 2; i++) { player.doTick(); }
+            var out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+            player.saveWithoutId(out);
+            var tag = out.buildResult();
+            dump.printf("shoulder %s set %s kept %s parrots %d%n", c, set, tag.contains("ShoulderEntityLeft"),
+                world.getEntities(EntityTypes.PARROT, new net.minecraft.world.phys.AABB(-64, 60, -64, 64, 120, 64), e -> true).size());
+            player.setShiftKeyDown(false);
+            cmd(world, "setblock 8 80 8 air");
+        }
+        // Wild avoidance of a still player.
+        for (var sp : List.of("cat", "ocelot")) {
+            clearMobs(world);
+            player.teleportTo(8.5, 80, 8.5);
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            cmd(world, "summon " + sp + " 8.5 80 16.5 {Tags:[\"a\"]}");
+            var type = (net.minecraft.world.entity.EntityType<Mob>) BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse(sp));
+            Mob a = only(world, type, "a");
+            double start = a.distanceTo(player), max = start, min = start;
+            for (int i = 0; i < 200; i++) { world.tick(() -> true); max = Math.max(max, a.distanceTo(player)); min = Math.min(min, a.distanceTo(player)); }
+            dump.printf("avoid %s start %.2f min %.2f max %.2f%n", sp, start, min, max);
+        }
+        // Hunting.
+        String[][] hunts = {{"wolf", "", "sheep"}, {"wolf", "", "skeleton"}, {"wolf", own, "skeleton"}, {"wolf", own, "sheep"}, {"ocelot", "", "chicken"}, {"cat", "", "chicken"}};
+        for (var h : hunts) {
+            clearMobs(world);
+            player.teleportTo(30.5, 80, 25.5);
+            cmd(world, "summon " + h[0] + " 4.5 80 4.5 {" + h[1] + (h[1].isEmpty() ? "" : ",") + "Tags:[\"a\"]}");
+            cmd(world, "summon " + h[2] + " 9.5 80 4.5 {Tags:[\"b\"],PersistenceRequired:1b}");
+            var type = (net.minecraft.world.entity.EntityType<Mob>) BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse(h[0]));
+            Mob a = only(world, type, "a");
+            String target = "none";
+            for (int i = 0; i < 600 && target.equals("none"); i++) {
+                world.tick(() -> true);
+                if (a.getTarget() != null) target = BuiltInRegistries.ENTITY_TYPE.getKey(a.getTarget().getType()).toString();
+            }
+            dump.printf("hunt %s owned %s prey %s target %s%n", h[0], !h[1].isEmpty(), h[2], target);
+        }
+        // Skeleton near a wolf.
+        clearMobs(world);
+        cmd(world, "summon wolf 4.5 80 4.5 {NoAI:1b,Tags:[\"a\"]}");
+        cmd(world, "summon skeleton 7.5 80 4.5 {Tags:[\"b\"],PersistenceRequired:1b}");
+        {
+            Mob s = only(world, EntityTypes.SKELETON, "b");
+            double start = s.position().x;
+            tickN(world, 60);
+            dump.printf("skeleton flees %.2f -> %.2f%n", start, s.position().x);
+        }
+        // Defence against another player and retaliation by a tame wolf.
+        clearMobs(world);
+        player.teleportTo(8.5, 80, 8.5);
+        var other = new CombatClient().join(world, "Stranger");
+        other.teleportTo(10.5, 80, 8.5);
+        other.setGameMode(GameType.SURVIVAL);
+        player.setGameMode(GameType.SURVIVAL);
+        cmd(world, "summon wolf 6.5 80 8.5 {" + own + ",Tags:[\"a\"]}");
+        {
+            Mob a = only(world, EntityTypes.WOLF, "a");
+            player.tickCount += 40;
+            player.hurtServer(world, world.damageSources().playerAttack(other), 1);
+            String target = "none";
+            for (int i = 0; i < 40 && target.equals("none"); i++) { world.tick(() -> true); if (a.getTarget() != null) target = a.getTarget().getName().getString(); }
+            dump.println("pvp defence " + target);
+            a.setTarget(null);
+            tickN(world, 5);
+            a.hurtServer(world, world.damageSources().playerAttack(other), 1);
+            target = "none";
+            for (int i = 0; i < 40 && target.equals("none"); i++) { world.tick(() -> true); if (a.getTarget() != null) target = a.getTarget().getName().getString(); }
+            dump.println("tame retaliate " + target + " angry " + saveMob(world, a).getLongOr("anger_end_time", -1));
+        }
+        // Owner attack: does the tame wolf's grudge show as anger?
+        clearMobs(world);
+        cmd(world, "summon wolf 6.5 80 8.5 {" + own + ",Tags:[\"a\"]}");
+        cmd(world, "summon pig 10.5 80 8.5 {Tags:[\"b\"],NoAI:1b}");
+        {
+            Mob a = only(world, EntityTypes.WOLF, "a");
+            Mob pig = only(world, EntityTypes.PIG, "b");
+            player.teleportTo(9.5, 80, 8.5);
+            player.attack(pig);
+            String target = "none";
+            for (int i = 0; i < 40 && target.equals("none"); i++) { world.tick(() -> true); if (a.getTarget() != null) target = BuiltInRegistries.ENTITY_TYPE.getKey(a.getTarget().getType()).toString(); }
+            var t = saveMob(world, a);
+            dump.println("owner attack " + target + " anger " + t.getLongOr("anger_end_time", -1) + " angry_at " + t.contains("angry_at"));
+        }
+        // Parrot follow distance.
+        clearMobs(world);
+        player.teleportTo(8.5, 80, 8.5);
+        cmd(world, "summon parrot 11.5 80 8.5 {" + own + ",Tags:[\"a\"]}");
+        {
+            Mob a = only(world, EntityTypes.PARROT, "a");
+            double min = 99;
+            for (int i = 0; i < 100; i++) { world.tick(() -> true); min = Math.min(min, a.distanceTo(player)); }
+            dump.printf("parrot follow min %.2f%n", min);
+        }
+        // Taming a cat from five blocks.
+        clearMobs(world);
+        cmd(world, "summon cat 8.5 80 13.5 {NoAI:1b,Tags:[\"a\"]}");
+        {
+            Mob a = only(world, EntityTypes.CAT, "a");
+            boolean tamed = false;
+            for (int i = 0; i < 64 && !tamed; i++) {
+                player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.COD, 4));
+                a.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+                tamed = saveMob(world, a).contains("Owner");
+            }
+            dump.println("cat far tame " + tamed);
+        }
+        server.getPlayerList().remove(other);
+        server.getPlayerList().remove(player);
+    }
+
+
+    static void companionDetails(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        forceArea(world, 2);
+        server.setDifficulty(Difficulty.NORMAL, true);
+        cmd(world, "fill -20 79 -20 40 79 30 stone");
+        cmd(world, "fill -20 80 -20 40 89 30 air");
+        cmd(world, "time set midnight");
+        var client = new CombatClient();
+        var player = client.join(world, "Keeper");
+        player.setPos(8.5, 80, 8.5);
+        player.setOnGround(true);
+        String own = ownerNbt(player);
+        for (var food : List.of(Items.BEEF, Items.COOKED_BEEF, Items.ROTTEN_FLESH)) {
+            clearMobs(world);
+            cmd(world, "summon wolf 7.5 80 9.5 {NoAI:1b,Tags:[\"a\"]}");
+            Mob a = only(world, EntityTypes.WOLF, "a");
+            for (int i = 0; i < 64 && !saveMob(world, a).contains("Owner"); i++) {
+                player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.BONE));
+                a.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+            }
+            a.setHealth(10);
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(food, 4));
+            a.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+            dump.printf("wolfheal %s max %s health %s%n", food, a.getMaxHealth(), a.getHealth());
+        }
+        // Ocelot offspring with an empty hand afterwards.
+        for (int trial = 0; trial < 3; trial++) {
+            clearMobs(world);
+            cmd(world, "summon ocelot 7.5 80 9.5 {Trusting:1b,Tags:[\"a\"]}");
+            cmd(world, "summon ocelot 9.5 80 9.5 {Trusting:1b,Tags:[\"b\"]}");
+            Mob a = only(world, EntityTypes.OCELOT, "a"), b = only(world, EntityTypes.OCELOT, "b");
+            for (Mob m : List.of(a, b)) {
+                player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.COD, 1));
+                m.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+            }
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            Mob child = null;
+            for (int i = 0; i < 900 && child == null; i++) {
+                world.tick(() -> true);
+                var kids = world.getEntities(EntityTypes.OCELOT, new net.minecraft.world.phys.AABB(-64, 60, -64, 64, 120, 64), e -> e.isBaby());
+                if (!kids.isEmpty()) child = kids.get(0);
+            }
+            dump.println("ocelot child " + (child == null ? "none" : saveMob(world, child).getBooleanOr("Trusting", false)));
+        }
+        // Owner hurts a pig with no one else about.
+        clearMobs(world);
+        player.teleportTo(9.5, 80, 8.5);
+        cmd(world, "summon wolf 6.5 80 8.5 {" + own + ",Tags:[\"a\"]}");
+        cmd(world, "summon pig 10.5 80 8.5 {Tags:[\"b\"],NoAI:1b}");
+        {
+            Mob a = only(world, EntityTypes.WOLF, "a");
+            Mob pig = only(world, EntityTypes.PIG, "b");
+            tickN(world, 120);
+            player.attack(pig);
+            String target = "none";
+            for (int i = 0; i < 40 && target.equals("none"); i++) { world.tick(() -> true); if (a.getTarget() != null) target = BuiltInRegistries.ENTITY_TYPE.getKey(a.getTarget().getType()).toString(); }
+            var t = saveMob(world, a);
+            dump.println("owner attack " + target + " anger " + t.getLongOr("anger_end_time", -1) + " angry_at " + t.contains("angry_at"));
+        }
+        // Sample the gift table through command loot, independent of the sleep roll.
+        var gifts = new java.util.TreeSet<String>();
+        for (int i = 0; i < 512; i++) {
+            server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(),
+                "loot replace entity Keeper hotbar.0 loot minecraft:gameplay/cat_morning_gift");
+            gifts.add(player.getInventory().getItem(0).getItem().toString());
+        }
+        dump.println("gifts " + String.join(" ", gifts));
+        // Keep the zombie out of direct sun for the whole sample.
+        cmd(world, "fill 9 84 5 18 84 12 stone");
+        // Imitation from the shoulder.
+        clearMobs(world);
+        player.teleportTo(8.5, 80, 8.5);
+        player.setOnGround(true);
+        cmd(world, "summon parrot 8.5 80 8.5 {" + own + ",Tags:[\"a\"]}");
+        {
+            Mob a = only(world, EntityTypes.PARROT, "a");
+            tickN(world, 30);
+            boolean set = player.setEntityOnShoulder(saveMob(world, a));
+            a.discard();
+            placeMob(world, EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND), 12.5, 80, 8.5).setNoAi(true);
+            client.events.clear();
+            for (int i = 0; i < 40000; i++) { player.doTick(); world.tick(() -> true); }
+            long imitate = client.events.stream().filter(e -> e.contains("parrot.imitate")).count();
+            long ambient = client.events.stream().filter(e -> e.contains("parrot.ambient")).count();
+            dump.println("shoulder sounds set " + set + " imitate " + imitate + " ambient " + ambient + " ticks 40000");
+        }
+        // A sitting parrot beside a zombie.
+        clearMobs(world);
+        cmd(world, "summon parrot 8.5 80 8.5 {" + own + ",Sitting:1b,Tags:[\"a\"]}");
+        placeMob(world, EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND), 12.5, 80, 8.5).setNoAi(true);
+        client.events.clear();
+        for (int i = 0; i < 40000; i++) world.tick(() -> true);
+        dump.println("sitting sounds imitate " + client.events.stream().filter(e -> e.contains("parrot.imitate")).count() + " ticks 40000");
+        var skeleton = placeMob(world, EntityTypes.SKELETON.create(world, EntitySpawnReason.COMMAND), 16.5, 80, 8.5);
+        skeleton.setNoAi(true);
+        client.events.clear();
+        for (int i = 0; i < 2000; i++)
+            net.minecraft.world.entity.animal.parrot.Parrot.imitateNearbyMobs(world, player);
+        for (String kind : List.of("skeleton", "zombie"))
+            dump.println("choice " + kind + " " + client.events.stream().filter(e -> e.contains("imitate." + kind)).count());
+        clearMobs(world);
+        player.teleportTo(160.5, 80, 8.5);
+        player.setGameMode(GameType.SURVIVAL);
+        for (int age : new int[]{0, 600, 601, 2400, 2401, 4800}) for (boolean trust : List.of(false, true)) {
+            cmd(world, "summon ocelot 8.5 80 8.5 {Trusting:" + trust + ",Tags:[\"far\"]}");
+            Mob o = only(world, EntityTypes.OCELOT, "far");
+            o.tickCount = age;
+            o.setNoActionTime(0);
+            o.checkDespawn();
+            dump.println("despawn ocelot " + age + " " + trust + " " + o.isRemoved());
+            o.discard();
+        }
+        server.getPlayerList().remove(player);
     }
 
     static void zombieVariants(ServerLevel world) {

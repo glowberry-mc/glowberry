@@ -143,6 +143,126 @@ impl Cycle {
 }
 
 impl Game {
+    // The special cat pass is independent of biome packs and their caps.
+    fn try_cat(&mut self) {
+        if self.world.dimension() != crate::world::Dimension::Overworld
+            || self.world.game_time().rem_euclid(1200) != 0
+        {
+            return;
+        }
+        let mut active = self
+            .players
+            .iter()
+            .filter(|p| p.game_mode != GameMode::Spectator && !p.credits_pending);
+        let count = active.clone().count();
+        if count == 0 {
+            return;
+        }
+        let [x, y, z] = active
+            .nth(self.rng.below(count as u32) as usize)
+            .unwrap()
+            .position;
+        let mut offset =
+            || self.rng.between(8, 31) as i32 * if self.rng.below(2) == 0 { -1 } else { 1 };
+        let pos = BlockPos::new(
+            x.floor() as i32 + offset(),
+            y.floor() as i32,
+            z.floor() as i32 + offset(),
+        );
+        if self.world.has_entity_chunk(ChunkPos::of_block(pos)) {
+            let hut = self.world.inside_structure(pos, "minecraft:swamp_hut");
+            self.spawn_local_cat(pos, hut);
+        }
+    }
+
+    pub(super) fn spawn_local_cat(&mut self, pos: BlockPos, hut: bool) {
+        use crate::entity::mob::vanilla::companions::CAT;
+        use glowberry_data::{EntityTypeId, SyncedRegistry};
+        let Some(ty) = self
+            .world
+            .mob_registry()
+            .get(EntityTypeId::from_name(CAT).unwrap())
+        else {
+            return;
+        };
+        let BlockPos { x, y, z } = pos;
+        if !ty.has_spawn_ground(self.world.block(BlockPos::new(x, y - 1, z)))
+            || !self.world.block(pos).allows_spawn_inside()
+            || !self
+                .world
+                .block(BlockPos::new(x, y + 1, z))
+                .allows_spawn_inside()
+        {
+            return;
+        }
+        // Village claims live on loaded villagers. Count each home once.
+        let mut homes = smallvec::SmallVec::<[BlockPos; 5]>::new();
+        let mut cats = 0;
+        let at = [x as f64 + 0.5, y as f64, z as f64 + 0.5];
+        for slot in self.entities.mob_slots() {
+            let mob = self.entities.mob(slot);
+            if mob.health <= 0. {
+                continue;
+            }
+            if mob.type_id.name() == CAT {
+                let radius = if hut { 16. } else { 48. };
+                if (mob.pos[0] - at[0]).abs() <= radius
+                    && (mob.pos[1] - at[1]).abs() <= 8.
+                    && (mob.pos[2] - at[2]).abs() <= radius
+                {
+                    cats += 1;
+                    if hut || cats >= 5 {
+                        return;
+                    }
+                }
+            } else if !hut
+                && homes.len() < 5
+                && let Some(home) = mob.villager().and_then(|v| v.memories.home)
+                && home.dimension == 0
+                && distance_squared(
+                    at,
+                    [
+                        home.pos.x as f64 + 0.5,
+                        home.pos.y as f64,
+                        home.pos.z as f64 + 0.5,
+                    ],
+                ) <= 48. * 48.
+                && !homes.contains(&home.pos)
+            {
+                homes.push(home.pos);
+            }
+        }
+        if !hut && homes.len() < 5 {
+            return;
+        }
+        let uuid = crate::host::uuid().as_u128();
+        let mut cat = Mob::new(ty, uuid, at);
+        if physics::is_stuck(&self.world, &cat.bbox()) {
+            return;
+        }
+        cat.set_generated(
+            self.world.biome([x, y, z]),
+            0,
+            self.world.difficulty(),
+            &mut FeatureRandom::new(uuid as i64),
+        );
+        if !hut && let Some(variants) = SyncedRegistry::get("minecraft:cat_variant") {
+            let full_moon = self.world.day_time().div_euclid(24000).rem_euclid(8) == 0;
+            let mut seen = 0;
+            for (i, name) in variants.entries.iter().enumerate() {
+                if full_moon || *name != "minecraft:all_black" {
+                    seen += 1;
+                    if self.rng.below(seen) == 0 {
+                        cat.variant = i as u8;
+                    }
+                }
+            }
+        }
+        cat.id = self.next_entity_id;
+        self.next_entity_id += 1;
+        self.entities.add_mob(cat, self.world.mob_registry());
+    }
+
     pub(super) fn spawn_natural_mobs(&mut self) {
         if self.players.is_empty()
             || !self
@@ -152,6 +272,7 @@ impl Game {
         {
             return;
         }
+        self.try_cat();
         // The buffers survive every pass, including ticks with no attempts.
         self.spawning.run(
             &mut SpawnWorld {

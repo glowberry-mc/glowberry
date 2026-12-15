@@ -170,7 +170,7 @@ fn companion_encounters_match_vanilla() {
                     .unwrap();
                 assert_eq!(
                     game.imitation(game.players[0].position),
-                    Some(format!("minecraft:{sound}"))
+                    Some(format!("minecraft:{sound}").as_str())
                 );
                 game.entities.mob_mut(s).health = 0.;
                 assert!(game.imitation(game.players[0].position).is_none());
@@ -249,18 +249,25 @@ fn reload_wolf() -> [bool; 3] {
     let mob = game.entities.mob_mut(s);
     tame(mob, player.uuid);
     mob.equip_loot("body", &loot::farm_stack("wolf_armor", 1));
-    let nbt = StoredEntity::Mob(mob.clone()).into_nbt().unwrap();
-    let StoredEntity::Mob(mut restored) =
-        StoredEntity::read_counting(nbt, game.world.mob_registry(), &mut Default::default())
-            .unwrap()
-    else {
-        panic!()
-    };
-    restored.id = game.entities.mob(s).id;
-    *game.entities.mob_mut(s) = restored;
+    let uuid = mob.uuid;
+    game.shutdown_entities();
+    game.world.shutdown();
+    let mut game = open_game(&_dir.0);
+    for x in 0..2 {
+        load(&mut game, ChunkPos { x, z: 0 });
+    }
+    let s = game.entities.find_mob_by_uuid(uuid.as_u128()).unwrap();
     assert!(game.companion_goal(s, None).is_none());
     assert_eq!(game.entities.mob(s).pos, pos);
-    game.players.push(player);
+    use crate::world::Dimension;
+    let destination = player.position;
+    game.add_player(player);
+    game.change_dimension(0, Dimension::Nether, destination, None, false);
+    game.enter(Dimension::Overworld);
+    assert!(game.companion_goal(s, None).is_none());
+    assert_eq!(game.entities.mob(s).pos, pos);
+    game.enter(Dimension::Nether);
+    game.change_dimension(0, Dimension::Overworld, destination, None, false);
     game.companion_goal(s, None);
     let m = game.entities.mob(s);
     assert_eq!(m.health, 40.);
@@ -299,4 +306,423 @@ fn structure_cat_and_trusting_ocelot_stay_live_without_an_owner() {
             );
         }
     }
+}
+
+#[test]
+fn companion_behaviour_matches_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_COMPANION_BEHAVIOUR") else {
+        return;
+    };
+    let (_dir, mut game) = plot();
+    let at = [8.5, 80., 8.5];
+    let other = [13.5, 80., 8.5];
+    let mut packets = join_probe(&mut game, [28.5, 80., 8.5]);
+    let _stranger = join_probe(&mut game, other);
+    game.world
+        .set_difficulty(glowberry_anvil::Difficulty::Normal);
+    game.rng = crate::rng::Rng::seeded(24);
+    let keeper = game.players[0].uuid;
+    let trace = std::fs::read_to_string(path).unwrap();
+    let mut checked = 0;
+    for row in trace.lines() {
+        let f: Vec<_> = row.split_whitespace().collect();
+        game.entities = Entities::new(game.world.mob_registry());
+        game.players[0].position = [28.5, 80., 8.5];
+        game.players[1].position = [29.5, 80., 8.5];
+        for p in &mut game.players {
+            p.game_mode = GameMode::Survival;
+        }
+        let summon = |game: &mut Game, name: &str, pos| {
+            game.summon(&format!("minecraft:{name}"), pos, Compound::new())
+                .unwrap()
+        };
+        match f[..] {
+            [
+                "hunt",
+                hunter,
+                "owned",
+                owned,
+                "prey",
+                prey,
+                "target",
+                expected,
+            ] => {
+                let s = summon(&mut game, hunter, at);
+                if owned == "true" {
+                    tame(game.entities.mob_mut(s), keeper);
+                }
+                let victim = summon(&mut game, prey, other);
+                let goal = game.companion_goal(s, None);
+                assert_eq!(
+                    goal.is_some_and(|t| t.feet == game.entities.mob(victim).pos),
+                    expected != "none",
+                    "{row}"
+                );
+            }
+            ["skeleton", "flees", from, _, to] => {
+                summon(&mut game, "wolf", at);
+                let s = summon(&mut game, "skeleton", other);
+                assert_eq!(
+                    game.companion_goal(s, None).unwrap().feet[0] > other[0],
+                    to.parse::<f64>().unwrap() > from.parse::<f64>().unwrap()
+                );
+            }
+            ["avoid", kind, "start", d, _, _, "max", max] => {
+                let s = summon(&mut game, kind, at);
+                let d = d.parse::<f64>().unwrap();
+                game.players[0].position[0] = at[0] + d;
+                assert_eq!(
+                    game.companion_goal(s, None).unwrap().feet[0] < at[0],
+                    max.parse::<f64>().unwrap() > d
+                );
+            }
+            ["wolfheal", food, "max", max, "health", health] => {
+                let s = summon(&mut game, "wolf", at);
+                tame(game.entities.mob_mut(s), keeper);
+                game.entities.mob_mut(s).health = 10.;
+                game.players[0].inventory.set_slot(
+                    HOTBAR.start,
+                    loot::farm_stack(food.trim_start_matches("minecraft:"), 4),
+                );
+                assert!(game.use_companion(0, s, Hand::Main));
+                assert_eq!(
+                    game.entities.mob(s).max_health(),
+                    max.parse::<f32>().unwrap()
+                );
+                assert_eq!(game.entities.mob(s).health, health.parse::<f32>().unwrap());
+            }
+            ["cat", "far", "tame", expected] => {
+                game.players[0].position = other;
+                let s = summon(&mut game, "cat", at);
+                game.players[0]
+                    .inventory
+                    .set_slot(HOTBAR.start, loot::farm_stack("cod", 64));
+                for _ in 0..64 {
+                    game.use_companion(0, s, Hand::Main);
+                    if owner(game.entities.mob(s)).is_some() {
+                        break;
+                    }
+                }
+                assert_eq!(
+                    owner(game.entities.mob(s)) == Some(keeper),
+                    expected == "true"
+                );
+            }
+            [
+                "cookie",
+                "dead",
+                dead,
+                "source",
+                source,
+                "by",
+                "Keeper",
+                "poison",
+                poison,
+                ..,
+            ] => {
+                let s = summon(&mut game, "parrot", at);
+                game.players[0]
+                    .inventory
+                    .set_slot(HOTBAR.start, loot::farm_stack("cookie", 4));
+                assert!(game.use_companion(0, s, Hand::Main));
+                let bird = game.entities.mob(s);
+                assert_eq!(bird.health <= 0., dead == "true");
+                assert_eq!(
+                    bird.player_damage_ticks > 0,
+                    source == "minecraft:player_attack"
+                );
+                assert_eq!(bird.effects.level("minecraft:poison") > 0, poison == "true");
+            }
+            ["sitbreed", "babies", expected] | ["ocelot", "child", expected] => {
+                let wolf = f[0] == "sitbreed";
+                let kind = if wolf { "wolf" } else { "ocelot" };
+                let a = summon(&mut game, kind, at);
+                let b = summon(&mut game, kind, [9.5, 80., 8.5]);
+                for s in [a, b] {
+                    let mob = game.entities.mob_mut(s);
+                    if wolf {
+                        tame(mob, keeper);
+                    } else {
+                        mob.state[0] |= TRUST;
+                    }
+                    mob.goals.set_in_love(600);
+                }
+                if wolf {
+                    game.entities.mob_mut(b).state[0] |= SIT;
+                }
+                for _ in 0..60 {
+                    game.animal_goal(a, None);
+                    game.animal_goal(b, None);
+                }
+                let kids: Vec<_> = game
+                    .entities
+                    .mob_slots()
+                    .map(|s| game.entities.mob(s))
+                    .filter(|m| m.age < 0)
+                    .collect();
+                if wolf {
+                    assert_eq!(kids.len().to_string(), expected);
+                } else {
+                    assert_eq!(kids[0].state[0] & TRUST != 0, expected == "true");
+                }
+            }
+            ["pvp", "defence", "Stranger"] | ["tame", "retaliate", "Stranger", ..] => {
+                let s = summon(&mut game, "wolf", at);
+                tame(game.entities.mob_mut(s), keeper);
+                game.players[1].position = other;
+                let attacker = Some((game.players[1].entity_id, other));
+                if f[0] == "pvp" {
+                    game.players[0].spawn_protection = 0;
+                    assert!(game.hurt_from(
+                        0,
+                        crate::vitals::DamageKind::named("minecraft:player_attack").unwrap(),
+                        1.,
+                        attacker
+                    ));
+                } else {
+                    assert!(game.damage_mob(s, 1., "minecraft:player_attack", attacker, 0, false));
+                    assert_eq!(
+                        neutral::anger(game.entities.mob(s)).unwrap().0,
+                        game.players[1].uuid.as_u128()
+                    );
+                }
+                assert_eq!(game.wolf_target(s).unwrap().feet, other);
+            }
+            ["parrot", "follow", "min", d] => {
+                let s = summon(&mut game, "parrot", at);
+                tame(game.entities.mob_mut(s), keeper);
+                game.players[0].position[0] = at[0] + d.parse::<f64>().unwrap();
+                assert!(game.companion_goal(s, None).is_none());
+            }
+            ["breed", kind @ ("wolf" | "cat"), "child", nbt] => {
+                check_inheritance(&mut game, kind, nbt)
+            }
+            ["village", _, "cats", count] | ["hut", "cats", count, ..] => {
+                let hut = f[0] == "hut";
+                if !hut {
+                    for x in 0..f[1].parse::<i32>().unwrap() {
+                        let s = summon(&mut game, "villager", other);
+                        game.entities
+                            .mob_mut(s)
+                            .villager_mut()
+                            .unwrap()
+                            .memories
+                            .home = Some(crate::entity::mob::villager::Place {
+                            dimension: 0,
+                            pos: BlockPos::new(x, 80, 4),
+                        });
+                    }
+                }
+                for x in 1..10 {
+                    game.spawn_local_cat(BlockPos::new(x, 80, 8), hut);
+                }
+                assert_eq!(
+                    game.entities
+                        .mob_slots()
+                        .filter(|&s| game.entities.mob(s).type_id.name() == CAT)
+                        .count()
+                        .to_string(),
+                    count
+                );
+            }
+            ["gifts", ref items @ ..] => {
+                let s = summon(&mut game, "cat", at);
+                let mut found = std::collections::BTreeSet::new();
+                for _ in 0..512 {
+                    let drops = loot::entity_roll(
+                        &mut game.world,
+                        "minecraft:gameplay/cat_morning_gift",
+                        game.entities.mob(s),
+                    );
+                    assert_eq!(drops.len(), 1);
+                    found.insert(drops[0].item().name());
+                }
+                assert_eq!(found.into_iter().collect::<Vec<_>>(), items);
+            }
+            [
+                "shoulder",
+                "sounds",
+                "set",
+                "true",
+                "imitate",
+                _,
+                "ambient",
+                expected,
+                ..,
+            ]
+            | ["sitting", "sounds", "imitate", expected, ..] => {
+                use glowberry_data::packets::play::clientbound as ids;
+                use glowberry_protocol::Reader;
+                game.players[0].position = at;
+                game.players[0].vitals.fall_distance = 0.;
+                let s = summon(&mut game, "parrot", at);
+                let bird = game.entities.mob_mut(s);
+                tame(bird, keeper);
+                bird.ticks = 120;
+                let perched = f[0] == "shoulder";
+                if perched {
+                    assert!(game.fly_parrot(s, None));
+                    game.sweep_entities();
+                } else {
+                    bird.state[0] |= SIT;
+                }
+                summon(&mut game, "zombie", other);
+                let ambient = SoundEventId::from_name("minecraft:entity.parrot.ambient").unwrap();
+                let imitate =
+                    SoundEventId::from_name("minecraft:entity.parrot.imitate.zombie").unwrap();
+                while packets.try_recv().is_ok() {}
+                let mut calls = 0_i32;
+                let mut copies = 0_i32;
+                // The short plots did not record how long the zombie survived.
+                // Only compare rates for the full plot with a roof.
+                let duration = f
+                    .iter()
+                    .position(|&word| word == "ticks")
+                    .map(|i| f[i + 1].parse::<usize>().unwrap());
+                for _ in 0..duration.unwrap_or(4000) {
+                    if perched {
+                        game.tick_shoulders();
+                    } else {
+                        game.fly_parrot(s, None);
+                    }
+                    while let Ok(body) = packets.try_recv() {
+                        let mut r = Reader::new(&body);
+                        if r.varint().unwrap() == ids::SOUND {
+                            let id = r.varint().unwrap() - 1;
+                            calls += i32::from(id == i32::from(ambient.0));
+                            copies += i32::from(id == i32::from(imitate.0));
+                        }
+                    }
+                }
+                let expected = expected.parse::<i32>().unwrap();
+                let heard = if perched { calls } else { copies };
+                if expected > 0 {
+                    assert!(heard > 0, "{row}");
+                }
+                if duration.is_some() {
+                    assert!(
+                        (heard - expected).abs() <= if perched { 45 } else { 25 },
+                        "{row}: {heard}"
+                    );
+                    if perched {
+                        assert!(
+                            (copies - f[5].parse::<i32>().unwrap()).abs() < 45,
+                            "{row}: {copies}"
+                        );
+                    }
+                }
+                game.release_parrots(0);
+            }
+            ["choice", kind, count] => {
+                summon(&mut game, "zombie", other);
+                summon(&mut game, "skeleton", [16.5, 80., 8.5]);
+                let selected = (0..128).any(|_| game.imitation(at).unwrap().ends_with(kind));
+                assert_eq!(selected, count != "0");
+            }
+            [
+                "owner",
+                "attack",
+                "minecraft:pig",
+                "anger",
+                _,
+                "angry_at",
+                "true",
+            ] => {
+                let s = summon(&mut game, "wolf", at);
+                tame(game.entities.mob_mut(s), keeper);
+                let pig = summon(&mut game, "pig", other);
+                game.alert_wolves(pig, 0);
+                assert_eq!(game.wolf_target(s).unwrap().feet, other);
+            }
+            ["despawn", "ocelot", age, trust, removed] => {
+                let s = summon(&mut game, "ocelot", at);
+                game.entities.mob_mut(s).ticks = age.parse().unwrap();
+                if trust == "true" {
+                    game.entities.mob_mut(s).state[0] |= TRUST;
+                }
+                for p in &mut game.players {
+                    p.position[0] = 160.5;
+                }
+                assert_eq!(game.check_despawn(s, 0), removed == "true");
+            }
+            [
+                "shoulder",
+                case @ ("fall03" | "fall06" | "still" | "feetwater"),
+                "set",
+                _,
+                "kept",
+                kept,
+                ..,
+            ] => {
+                game.players[0].position = at;
+                if case == "feetwater" {
+                    game.world.set_block(BlockPos::new(8, 80, 8), block::WATER);
+                }
+                let s = summon(&mut game, "parrot", at);
+                let bird = game.entities.mob_mut(s);
+                tame(bird, keeper);
+                bird.ticks = 120;
+                assert!(game.fly_parrot(s, None));
+                game.sweep_entities();
+                game.players[0].vitals.fall_distance = match case {
+                    "fall03" => 0.3,
+                    "fall06" => 0.6,
+                    _ => 0.,
+                };
+                game.tick_shoulders();
+                assert_eq!(
+                    game.players[0]
+                        .data
+                        .as_ref()
+                        .unwrap()
+                        .data
+                        .contains(SHOULDERS[0]),
+                    kept == "true"
+                );
+                game.release_parrots(0);
+                game.world.set_block(BlockPos::new(8, 80, 8), block::AIR);
+            }
+            _ => continue,
+        }
+        checked += 1;
+    }
+    assert!(checked >= 6);
+}
+
+fn check_inheritance(game: &mut Game, kind: &str, nbt: &str) {
+    let (a, b) = if kind == "wolf" {
+        ("ashen", "rusty")
+    } else {
+        ("tabby", "black")
+    };
+    let make = |variant: &str, colour: i8| {
+        Compound::new()
+            .with("variant", format!("minecraft:{variant}"))
+            .with("CollarColor", colour)
+    };
+    let name = format!("minecraft:{kind}");
+    let x = game.summon(&name, [8.5, 80., 8.5], make(a, 1)).unwrap();
+    let y = game.summon(&name, [9.5, 80., 8.5], make(b, 2)).unwrap();
+    for s in [x, y] {
+        tame(game.entities.mob_mut(s), game.players[0].uuid);
+    }
+    let first = game.entities.mob(x);
+    let second = game.entities.mob(y);
+    let mut child = Mob::new(test_type(&name), 1, first.pos);
+    let offspring = child.ty.breeding.as_ref().unwrap().offspring;
+    // Every observed combination must be reachable, including mixed parents.
+    for _ in 0..512 {
+        offspring(&mut child, first, second, &mut game.rng);
+        let variant = child.ty.variant_name(child.variant, false).unwrap();
+        let voice = child.ty.variant_name(child.voice, true).unwrap();
+        if nbt.contains(&format!(",variant:\"{variant}\""))
+            && nbt.contains(&format!("CollarColor:{}b", child.state[1]))
+            && nbt.contains(&format!("sound_variant:\"{voice}\""))
+        {
+            assert_eq!(owner(&child), owner(first));
+            assert_eq!(child.health, child.max_health());
+            return;
+        }
+    }
+    panic!("unreachable child {nbt}");
 }

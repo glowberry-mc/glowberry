@@ -289,6 +289,9 @@ type HitEffect = fn(&Mob, glowberry_anvil::Difficulty, f32) -> Option<(&'static 
 type ScaledAttribute = (&'static str, fn(&Mob) -> f64);
 
 pub struct MobHooks {
+    pub companion: Option<vanilla::companions::Companion>,
+    pub avoids: Option<(f64, &'static [vanilla::companions::Companion])>,
+    pub prey: &'static [&'static str],
     /// Attribute bases derived from inline state unless explicitly overridden.
     pub scaled_attributes: &'static [ScaledAttribute],
 
@@ -410,6 +413,9 @@ pub struct Hop {
 impl MobHooks {
     pub const DEFAULT: Self = Self {
         scaled_attributes: &[],
+        companion: None,
+        avoids: None,
+        prey: &[],
 
         data: None,
         baby_dimensions: None,

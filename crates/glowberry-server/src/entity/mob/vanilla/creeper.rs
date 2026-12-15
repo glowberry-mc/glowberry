@@ -54,6 +54,10 @@ pub(super) static CREEPER: MobType = MobType {
         step: "minecraft:entity.creeper.step",
     },
     hooks: MobHooks {
+        avoids: Some((
+            6.,
+            &[companions::Companion::Cat, companions::Companion::Ocelot],
+        )),
         metadata: Some(metadata),
         read_field: Some(read),
         write_fields: Some(write),

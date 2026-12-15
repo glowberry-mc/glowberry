@@ -692,7 +692,7 @@ impl Game {
             }
         }
         let previous_absorption = mob.effects.absorption();
-        let protected = victim == vanilla::companions::WOLF
+        let protected = mob.ty.hooks.companion == Some(vanilla::companions::Companion::Wolf)
             && !kind.has(tags::damage_type::BYPASSES_WOLF_ARMOR)
             && mob.equipment("body").item().name() == "minecraft:wolf_armor";
         let mut absorbed = 0_f32;
