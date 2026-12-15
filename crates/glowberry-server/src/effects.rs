@@ -56,6 +56,13 @@ impl Effect {
         }
     }
 
+    pub fn area(id: EffectId, duration: i32, amplifier: u8) -> Self {
+        Self {
+            flags: AMBIENT | PARTICLES | ICON,
+            ..Self::new(id, duration, amplifier, true)
+        }
+    }
+
     pub fn bad_omen(level: u8) -> Self {
         Self {
             flags: ICON,

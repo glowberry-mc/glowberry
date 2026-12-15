@@ -71,3 +71,37 @@ an explicit component removal. An apple and a shield with the same
 equippable patch check hand use order. A stone with bundle contents checks
 ordinary clicks and bound boots check failed insertion. Slots 9 to 20 hold
 saved component samples, including typed and presence predicates.
+
+## Beacons and conduits
+
+Use a fresh work directory for the flat test world. The range checks wait
+until vanilla ticks entities in every chunk along the test strip.
+
+```sh
+work="$(mktemp -d)"
+tools/run-java.sh tools/storage-probe/StorageProbe.java "$work" beacon
+GLOWBERRY_BEACON_TRACE="$work/vanilla.tsv" cargo test -p glowberry-server --lib game::beacons
+```
+
+The player opens each tier, inserts a diamond and selects Speed, then
+Speed II at level four. The replay checks the menu, property values, payment
+tag, selection packet, legal combinations, effect flags, reach and saved
+powers. Loading the beacon resets its level until the next scan.
+
+The beam rows give ARGB and height for each section. Red glass followed
+by a blue pane gives `ff763968` above the pane. Bedrock transmits the
+beam. Tinted glass and stone stop it without changing the saved level.
+Glowberry checks transmission and sends the blocks. The client computes
+the colours, so the replay checks whether the beam is present.
+
+The conduit plot grows from 15 to 42 blocks, reloads with a target and
+shrinks again. A wet player and a zombie stay nearby. The replay checks
+the radius in rain, loss of water in the core, air recovery, the effect
+used for underwater vision, damage and the saved target. Only the block
+entity ticks between attacks, so the zombie still has damage immunity on
+the second strike. The replay compares activation, deactivation and attack sounds in order.
+The remaining sound, level event and comparator rows are for manual
+comparison. Random short ambient sounds vary between recordings.
+
+Run `tools/azbot/run-e2e.sh beacon <server> <bot>` to exercise both
+effects over the network on a fresh flat survival world.

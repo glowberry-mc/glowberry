@@ -54,6 +54,7 @@ use crate::{
 };
 
 mod advancements;
+mod beacons;
 mod boats;
 mod bows;
 mod bubbles;
@@ -1723,6 +1724,7 @@ impl Game {
             play::Serverbound::RenameItem(name) => {
                 self.rename_item(index, &name);
             }
+            play::Serverbound::SetBeacon(powers) => self.select_beacon(index, powers),
             play::Serverbound::SelectTrade(trade) => self.select_trade(index, trade),
             play::Serverbound::ContainerButtonClick {
                 container_id,

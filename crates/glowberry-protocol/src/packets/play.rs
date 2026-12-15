@@ -74,6 +74,7 @@ pub enum Serverbound {
         title: Option<String>,
     },
     /// The player picked a trade in a merchant menu.
+    SetBeacon([Option<i32>; 2]),
     SelectTrade(i32),
     /// The client changed its selected hotbar slot.
     SetCarriedItem(i16),
@@ -224,6 +225,10 @@ impl Serverbound {
                 button: r.varint()?,
             },
             serverbound::RENAME_ITEM => Self::RenameItem(r.string(32767)?.to_owned()),
+            serverbound::SET_BEACON => Self::SetBeacon([
+                r.bool()?.then(|| r.varint()).transpose()?,
+                r.bool()?.then(|| r.varint()).transpose()?,
+            ]),
             serverbound::SELECT_TRADE => Self::SelectTrade(r.varint()?),
             serverbound::BUNDLE_ITEM_SELECTED => Self::SelectBundle {
                 slot: r.varint()?,

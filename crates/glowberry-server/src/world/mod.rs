@@ -235,6 +235,8 @@ pub enum InventoryTick {
     Brewing,
     Hopper(HopperTick),
     Hive,
+    Beacon,
+    Conduit,
     Idle,
 }
 
@@ -1727,6 +1729,15 @@ impl World {
                             chunk
                                 .set_block_entity(local, BlockEntityData::from_nbt(Box::new(data)));
                         }
+                        "minecraft:beacon" | "minecraft:conduit" => {
+                            let data = glowberry_nbt::Compound::new()
+                                .with("id", kind.name())
+                                .with("x", pos.x)
+                                .with("y", pos.y)
+                                .with("z", pos.z);
+                            chunk
+                                .set_block_entity(local, BlockEntityData::from_nbt(Box::new(data)));
+                        }
                         "minecraft:lectern" => {
                             chunk.set_block_entity(local, BlockEntityData::Lectern(Box::default()))
                         }
@@ -1748,11 +1759,16 @@ impl World {
                     .is_some_and(BlockEntityData::ticks_in_order)
                     || (old.block().data().block_entity_type().is_some()
                         && (old.block() == block::HOPPER.block()
+                            || old == block::BEACON
+                            || old.block() == block::CONDUIT.block()
                             || glowberry_data::tags::block::CAMPFIRES.contains(old.block().0)
                             || glowberry_data::tags::block::BEEHIVES.contains(old.block().0)
                             || FurnaceKind::from_id(old.block().name()).is_some()))
                 {
                     self.remove_inventory_ticker(pos);
+                }
+                if state == block::BEACON || state.block() == block::CONDUIT.block() {
+                    self.inventory_tickers.push(pos);
                 }
                 // Player breaks and explosions take their contents before
                 // this point. A plain replacement still returns the food.
@@ -1957,6 +1973,8 @@ impl World {
         let chunk = self.chunks.get(&at)?;
         let entry = chunk.block_entity(local)?;
         let hopper = match &entry.data {
+            BlockEntityData::Beacon(..) => return Some(InventoryTick::Beacon),
+            BlockEntityData::Conduit(..) => return Some(InventoryTick::Conduit),
             BlockEntityData::Furnace(furnace) => {
                 return if furnace.is_at_rest() {
                     Some(InventoryTick::Furnace(FurnaceTick::default()))

@@ -150,7 +150,9 @@ impl Budget {
                 sign.faces.iter().try_for_each(|face| self.fields(face, 1))
             }
             BlockEntityData::Hive(hive) => self.fields(&hive.data, 0),
-            BlockEntityData::Unmodelled(data) => self.fields(data, 0),
+            BlockEntityData::Beacon(data, _)
+            | BlockEntityData::Conduit(data, _)
+            | BlockEntityData::Unmodelled(data) => self.fields(data, 0),
             BlockEntityData::Comparator(_)
             | BlockEntityData::Moving(_)
             | BlockEntityData::EndPortal => Ok(()),

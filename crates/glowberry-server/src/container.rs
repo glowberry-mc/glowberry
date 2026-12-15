@@ -448,6 +448,7 @@ impl OpenContainer {
             ContainerKind::Workstation(station) => {
                 self.sync
                     .send_all(&station.view(inventory), &self.carried, send);
+                station.sync_beacon(self.sync.container_id, store, true, send);
             }
             ContainerKind::Merchant(merchant) => {
                 let view = merchant::ReadView {
@@ -542,6 +543,7 @@ impl OpenContainer {
             ContainerKind::Workstation(station) => {
                 self.sync
                     .send_changes(&station.view(inventory), &self.carried, send);
+                station.sync_beacon(self.sync.container_id, store, false, send);
             }
             ContainerKind::Merchant(merchant) => {
                 let view = merchant::ReadView {

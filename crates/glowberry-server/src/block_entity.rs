@@ -130,12 +130,12 @@ impl StorageKind {
     }
 }
 
-/// Scratch transfer-tick slot that keeps [`StorageBlockEntity`] `Sync` so
-/// saved chunks can be shared read-only with save encoding workers.
+/// Unsaved tick state. Atomic so the IO worker can share a chunk snapshot
+/// while the game thread advances a timer without a copy or dirty mark.
 #[derive(Debug)]
-pub struct TransferTick(std::sync::atomic::AtomicU16);
+pub struct TickScratch(std::sync::atomic::AtomicU16);
 
-impl TransferTick {
+impl TickScratch {
     pub fn new(value: u16) -> Self {
         Self(std::sync::atomic::AtomicU16::new(value))
     }
@@ -149,7 +149,7 @@ impl TransferTick {
     }
 }
 
-impl Clone for TransferTick {
+impl Clone for TickScratch {
     fn clone(&self) -> Self {
         Self::new(self.get())
     }
@@ -160,7 +160,7 @@ pub struct StorageBlockEntity {
     pub kind: StorageKind,
     cooldown: Cooldown,
     /// Tick order for hopper transfers. This scratch value is never saved.
-    pub last_transfer_tick: TransferTick,
+    pub last_transfer_tick: TickScratch,
     pub items: Box<StorageItems>,
     /// Unmodelled keys (CustomName, lock, LootTable, components, ...) kept for lossless saving.
     pub extra: Option<Box<Compound>>,
@@ -227,7 +227,7 @@ impl StorageBlockEntity {
             }),
             extra: None,
             cooldown: Cooldown::Saved,
-            last_transfer_tick: TransferTick::new(0),
+            last_transfer_tick: TickScratch::new(0),
         }
     }
 
@@ -439,6 +439,8 @@ pub enum BlockEntityData {
     Furnace(Box<Furnace>),
     Campfire(Box<campfire::Campfire>),
     Hive(Box<Hive>),
+    Beacon(Box<Compound>, TickScratch),
+    Conduit(Box<Compound>, TickScratch),
     /// A comparator's output level, which vanilla keeps beside the block.
     Comparator(u8),
     Moving(MovingBlock),
@@ -455,15 +457,36 @@ impl BlockEntityData {
             BlockEntityData::Storage(storage) => storage.extra.as_deref(),
             BlockEntityData::Furnace(furnace) => Some(&furnace.extra),
             BlockEntityData::Hive(hive) => Some(&hive.data),
-            BlockEntityData::Unmodelled(nbt) => Some(nbt),
+            Self::Beacon(nbt, _) | Self::Conduit(nbt, _) | Self::Unmodelled(nbt) => Some(nbt),
             _ => None,
         }
+    }
+
+    pub fn power_update(&self) -> Option<(&'static str, Tag)> {
+        let (id, data, keys): (_, _, &[&str]) = match self {
+            Self::Beacon(data, _) => (
+                "minecraft:beacon",
+                data,
+                &["Levels", "primary_effect", "secondary_effect"],
+            ),
+            Self::Conduit(data, _) => ("minecraft:conduit", data, &["Target"]),
+            _ => return None,
+        };
+        let mut tag = Compound::new();
+        for &key in keys {
+            if let Some(value) = data.get(key) {
+                tag.insert(key, value.clone());
+            }
+        }
+        Some((id, Tag::compound(tag)))
     }
 
     pub fn ticks_in_order(&self) -> bool {
         matches!(
             self,
             Self::Furnace(_)
+                | Self::Beacon(..)
+                | Self::Conduit(..)
                 | Self::Campfire(_)
                 | Self::Storage(StorageBlockEntity {
                     kind: StorageKind::Hopper | StorageKind::BrewingStand,
@@ -472,7 +495,7 @@ impl BlockEntityData {
         ) || matches!(self, Self::Hive(hive) if !hive.occupants().is_empty())
     }
 
-    pub fn from_nbt(nbt: Box<Compound>) -> Self {
+    pub fn from_nbt(mut nbt: Box<Compound>) -> Self {
         let id = nbt.str("id").unwrap_or_default();
         if let Some(kind) = StorageKind::from_id(id) {
             Self::Storage(parse_storage(kind, *nbt))
@@ -482,6 +505,12 @@ impl BlockEntityData {
             Self::Sign(Box::new(Sign::load(*nbt)))
         } else if id == campfire::ID {
             Self::Campfire(Box::new(campfire::Campfire::load(*nbt)))
+        } else if id == "minecraft:beacon" {
+            // Vanilla saves the level but starts each visit with a fresh scan.
+            nbt.insert("Levels", 0);
+            Self::Beacon(nbt, TickScratch::new(0))
+        } else if id == "minecraft:conduit" {
+            Self::Conduit(nbt, TickScratch::new(0))
         } else if id == "minecraft:beehive" {
             Self::Hive(Box::new(Hive::new(*nbt)))
         } else if id == "minecraft:lectern" {
@@ -699,7 +728,7 @@ impl BlockEntityData {
             Self::Lectern(desk) => desk.save(base("minecraft:lectern")),
             Self::EndPortal => base("minecraft:end_portal"),
             Self::Hive(hive) => hive.snapshot(time),
-            Self::Unmodelled(nbt) => (**nbt).clone(),
+            Self::Beacon(nbt, _) | Self::Conduit(nbt, _) | Self::Unmodelled(nbt) => (**nbt).clone(),
         }
     }
 }
@@ -750,7 +779,9 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
             BlockEntityData::EndPortal => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of("minecraft:end_portal"))
                 .map(|id| id as i32),
-            BlockEntityData::Unmodelled(nbt) => nbt.str("id").and_then(|id| {
+            BlockEntityData::Beacon(nbt, _)
+            | BlockEntityData::Conduit(nbt, _)
+            | BlockEntityData::Unmodelled(nbt) => nbt.str("id").and_then(|id| {
                 StaticRegistry::get("minecraft:block_entity_type")
                     .and_then(|r| r.id_of(id))
                     .map(|i| i as i32)
@@ -786,6 +817,8 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
                 }
             }
             Tag::compound(update).write_network(out);
+        } else if let Some((_, update)) = be.data.power_update() {
+            update.write_network(out);
         } else if let BlockEntityData::Sign(sign) = &be.data {
             sign.update().write_network(out);
         } else if let BlockEntityData::Campfire(fire) = &be.data {
