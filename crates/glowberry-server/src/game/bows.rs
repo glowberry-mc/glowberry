@@ -19,11 +19,21 @@ use crate::{
         mob::block_at,
         physics, projectile,
     },
-    inventory::{OFF_HAND, bundle, same_kind, same_stack},
+    inventory::{OFF_HAND, bundle, equipment, same_kind, same_stack},
     vitals::DamageKind,
 };
 
 type Contacts = smallvec::SmallVec<[(i32, u16); 4]>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum UseAction {
+    Eat(u16),
+    Bundle,
+    Block,
+    Spear,
+    Spyglass,
+    Shoot,
+}
 
 pub(super) struct Draw {
     pub(super) hand: Hand,
@@ -32,7 +42,7 @@ pub(super) struct Draw {
     pub(super) stack: ItemStack,
     /// Only allocated while a charging spear has recent contacts.
     pub(super) contacts: Option<Box<Contacts>>,
-    eat_ticks: Option<u16>,
+    pub(super) action: UseAction,
 }
 
 impl Draw {
@@ -275,58 +285,63 @@ impl Game {
             self.use_throwable(index, packet, slot, kind);
             return;
         }
-        let is_bundle = bundle::contents(bow).is_some_and(|items| !items.is_empty());
-        let shield = super::combat::can_block(bow);
-        let spear = bow.item().spear();
         let held = bow.item();
         let item = held.name();
-        let spyglass = item == "minecraft:spyglass";
+        let can_start = player.draw.is_none()
+            && player.game_mode != GameMode::Spectator
+            && !player.vitals.is_dead()
+            && player.awaiting_teleport.is_none()
+            && packet.yaw.is_finite()
+            && packet.pitch.is_finite();
+        let action = if bundle::contents(bow).is_some() {
+            UseAction::Bundle
+        } else if item == "minecraft:spyglass" {
+            UseAction::Spyglass
+        } else if matches!(item, "minecraft:bow" | CROSSBOW | TRIDENT) {
+            UseAction::Shoot
+        } else {
+            if self.start_eating(index, packet.hand, slot) {
+                self.acknowledge(index, packet.sequence);
+                return;
+            }
+            let player = &mut self.players[index];
+            let stack = player.inventory.slot(slot);
+            if let Some(wearable) = equipment::player_wearable(stack).filter(|w| w.swappable) {
+                if can_start && player.inventory.equip(slot) {
+                    player.statistics.used(held);
+                    // Equipment changes are silent until the player's first tick.
+                    if player.age != 0
+                        && let Some(sound) = wearable.sound
+                    {
+                        let pos = player.position;
+                        self.entity_sound_from(sound.name(), pos, 1., 1., 7);
+                    }
+                    self.throw_from_inventory(index);
+                }
+                self.acknowledge(index, packet.sequence);
+                return;
+            }
+            if super::combat::can_block(stack) {
+                UseAction::Block
+            } else if held.spear().is_some() {
+                UseAction::Spear
+            } else {
+                self.use_raycast_item(index, packet);
+                return;
+            }
+        };
+        self.acknowledge(index, packet.sequence);
+        let bow = self.players[index].inventory.slot(slot);
         let loaded = item == CROSSBOW && !charged(bow).is_empty();
         let trident = item == TRIDENT;
         let usable = !trident || self.can_use_trident(index, bow);
-        if !is_bundle
-            && !shield
-            && !spyglass
-            && spear.is_none()
-            && !matches!(item, "minecraft:bow" | CROSSBOW | TRIDENT)
-        {
-            if player.draw.is_none()
-                && player.game_mode != GameMode::Spectator
-                && !player.vitals.is_dead()
-                && player.awaiting_teleport.is_none()
-                && packet.yaw.is_finite()
-                && packet.pitch.is_finite()
-                && let Some(wearable) = self.players[index].inventory.equip(slot)
-            {
-                self.acknowledge(index, packet.sequence);
-                self.players[index].statistics.used(held);
-                self.throw_from_inventory(index);
-                if let Some(sound) = wearable.sound {
-                    self.combat_sound_except(index, sound.name());
-                }
-            } else if self.start_eating(index, packet.hand, slot) {
-                self.acknowledge(index, packet.sequence);
-            } else {
-                self.use_raycast_item(index, packet);
-            }
-            return;
-        }
-        self.acknowledge(index, packet.sequence);
         let player = &mut self.players[index];
-        if player.draw.is_some()
-            || player.game_mode == GameMode::Spectator
-            || player.vitals.is_dead()
-            || player.awaiting_teleport.is_some()
-            || !packet.yaw.is_finite()
-            || !packet.pitch.is_finite()
-            || spear.is_some() && packet.hand != Hand::Main
+        if !can_start
+            || action == UseAction::Spear && packet.hand != Hand::Main
             || !usable
-            || !is_bundle
-                && !shield
-                && !spyglass
+            || action == UseAction::Shoot
                 && !trident
                 && !loaded
-                && spear.is_none()
                 && player.game_mode != GameMode::Creative
                 && ammo_slot(player, item == CROSSBOW).is_none()
         {
@@ -344,9 +359,11 @@ impl Game {
             start: self.ticks,
             contacts: None,
             stack: player.inventory.slot(slot).clone(),
-            eat_ticks: None,
+            action,
         });
-        if let Some(spear) = spear {
+        if action == UseAction::Spear
+            && let Some(spear) = held.spear()
+        {
             self.combat_sound_except(index, spear.charge_sound);
         }
         self.sync_hands(index);
@@ -366,7 +383,7 @@ impl Game {
         self.sync_player_use(index);
         let ticks = self.ticks.saturating_sub(draw.start);
         let player = &mut self.players[index];
-        if draw.eat_ticks.is_some()
+        if draw.action != UseAction::Shoot
             || !draw.still_held(player)
             || player.awaiting_teleport.is_some()
         {
@@ -600,10 +617,10 @@ impl Game {
         });
         player.last_tick_position = player.position;
         if player.draw.as_ref().is_some_and(|draw| {
-            let limit = if draw.stack.item().name() == "minecraft:spyglass" {
-                1_200
-            } else {
-                72_000
+            let limit = match draw.action {
+                UseAction::Bundle => 200,
+                UseAction::Spyglass => 1_200,
+                _ => 72_000,
             };
             !draw.still_held(player) || self.ticks.saturating_sub(draw.start) >= limit
         }) {
@@ -613,7 +630,7 @@ impl Game {
             self.using_item_criteria(index);
         }
         if let Some(draw) = &self.players[index].draw
-            && let Some(ticks) = draw.eat_ticks
+            && let UseAction::Eat(ticks) = draw.action
         {
             let elapsed = self.ticks.saturating_sub(draw.start);
             let left = u64::from(ticks).saturating_sub(elapsed);
@@ -626,19 +643,19 @@ impl Game {
             }
         }
         if let Some(draw) = &mut self.players[index].draw
-            && bundle::contents(&draw.stack).is_some()
+            && draw.action == UseAction::Bundle
         {
             let elapsed = self.ticks.saturating_sub(draw.start);
-            if elapsed == 1 || elapsed >= 13 && (elapsed - 13).is_multiple_of(2) {
-                if let Some(drop) = bundle::remove(&mut draw.stack, 0, ItemStack::count) {
-                    let (slot, stack) = (draw.slot, draw.stack.clone());
-                    self.players[index].inventory.set_slot(slot, stack);
-                    self.drop_from_player(index, drop, false);
-                    self.combat_sound_except(index, "minecraft:item.bundle.remove_one");
-                    self.combat_sound_except(index, "minecraft:item.bundle.drop_contents");
-                } else {
-                    self.cancel_bow(index);
-                }
+            if (elapsed == 1 || elapsed >= 13 && (elapsed - 13).is_multiple_of(2))
+                && let Some(drop) = bundle::remove(&mut draw.stack, 0, ItemStack::count)
+            {
+                let (slot, stack) = (draw.slot, draw.stack.clone());
+                let player = &mut self.players[index];
+                player.statistics.used(stack.item());
+                player.inventory.set_slot(slot, stack);
+                self.drop_from_player(index, drop, false);
+                self.bundle_sound(index, "minecraft:item.bundle.remove_one");
+                self.bundle_sound(index, "minecraft:item.bundle.drop_contents");
             }
         }
         self.players[index].tick_cooldowns();
@@ -675,7 +692,7 @@ impl Game {
                 start: self.ticks,
                 contacts: None,
                 stack: stack.clone(),
-                eat_ticks: Some(meal.ticks),
+                action: UseAction::Eat(meal.ticks),
             });
             self.sync_player_use(index);
         }

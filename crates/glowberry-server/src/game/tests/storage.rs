@@ -696,13 +696,25 @@ fn bundles_match_vanilla() {
             .unwrap()
             .unwrap();
     let trace = std::fs::read_to_string(path).unwrap();
-    let (_dir, mut game, _packets) = plot();
+    fn next_sound(receiver: &mut OutboundReceiver) -> Option<i32> {
+        std::iter::from_fn(|| receiver.try_recv().ok()).find_map(|body| {
+            let mut reader = Reader::new(&body);
+            (reader.varint().ok()? == Sound::ID).then(|| reader.varint().unwrap() - 1)
+        })
+    }
+    let (_dir, mut game, mut actor) = plot();
     let mut viewer = second_player(&mut game);
+    let bundle = ItemId::from_name("minecraft:bundle").unwrap();
     let mut step = "";
     let mut setup = None;
-    for line in trace.lines() {
+    for line in trace.lines().chain(["end"]) {
         let fields: Vec<_> = line.split('\t').collect();
+        if matches!(fields[0], "step" | "end") {
+            assert_eq!(next_sound(&mut actor), None, "{step}: extra actor sound");
+            assert_eq!(next_sound(&mut viewer), None, "{step}: extra witness sound");
+        }
         match fields.as_slice() {
+            ["end"] => break,
             ["step", action] => {
                 step = action;
                 let parts: Vec<_> = action.split_whitespace().collect();
@@ -735,21 +747,40 @@ fn bundles_match_vanilla() {
                     "creative" => {
                         game.set_game_mode(0, GameMode::Creative);
                     }
+                    "hungry" => game.players[0].vitals.food = 10,
                     "tick" => {
-                        game.ticks += 1;
-                        game.tick_player_use(0);
+                        for _ in 0..parts.get(2).map_or(1, |n| n.parse().unwrap()) {
+                            game.ticks += 1;
+                            game.tick_player_use(0);
+                        }
                     }
                     "stop" => game.release_bow(0),
                     _ => setup = Some(slot),
                 }
             }
-            ["heard", name] => {
-                let sound = std::iter::from_fn(|| viewer.try_recv().ok()).find_map(|body| {
-                    let mut reader = Reader::new(&body);
-                    (reader.varint().ok()? == Sound::ID).then(|| reader.varint().unwrap() - 1)
-                });
+            ["use", active, count] => {
+                let player = &game.players[0];
                 assert_eq!(
-                    sound,
+                    player.draw.is_some(),
+                    active.parse::<bool>().unwrap(),
+                    "{step}"
+                );
+                assert_eq!(
+                    player
+                        .statistics
+                        .get(glowberry_data::stat_type::USED, bundle.0),
+                    count.parse::<i32>().unwrap(),
+                    "{step}"
+                );
+            }
+            [who @ ("heard" | "self"), name] => {
+                let receiver = if *who == "self" {
+                    &mut actor
+                } else {
+                    &mut viewer
+                };
+                assert_eq!(
+                    next_sound(receiver),
                     Some(i32::from(
                         glowberry_data::SoundEventId::from_name(name).unwrap().0
                     )),
@@ -766,7 +797,7 @@ fn bundles_match_vanilla() {
                         StackCodec::Trusted,
                     )
                     .unwrap();
-                    if (9..=17).contains(&slot) {
+                    if (9..=20).contains(&slot) {
                         let (_, saved) = player
                             .inventory()
                             .find(|(id, _)| i16::from(*id) == slot)

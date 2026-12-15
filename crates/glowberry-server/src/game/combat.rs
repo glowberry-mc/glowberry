@@ -660,7 +660,21 @@ impl Game {
         }
     }
 
+    pub(super) fn bundle_sound(&mut self, index: usize, sound: &str) {
+        let pos = self.players[index].position;
+        let pitch = 0.8 + self.rng.next_f32() * 0.4;
+        if sound == "minecraft:item.bundle.drop_contents" {
+            self.entity_sound_from(sound, pos.map(|x| x.floor() + 0.5), 0.8, pitch, 7);
+        } else {
+            self.player_sound_except(index, sound, 0.8, pitch);
+        }
+    }
+
     pub(super) fn combat_sound_except(&mut self, index: usize, sound: &str) {
+        self.player_sound_except(index, sound, 1., 1.);
+    }
+
+    fn player_sound_except(&mut self, index: usize, sound: &str, volume: f32, pitch: f32) {
         let pos = self.players[index].position;
         let Some(sound) = SoundEventId::from_name(sound) else {
             return;
@@ -670,8 +684,8 @@ impl Game {
                 sound,
                 source: 7,
                 position: pos,
-                volume: 1.,
-                pitch: 1.,
+                volume,
+                pitch,
                 seed,
             })
         });

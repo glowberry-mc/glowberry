@@ -8,13 +8,13 @@ use glowberry_data::tags;
 const CONTENTS: &str = "minecraft:bundle_contents";
 
 pub(crate) fn contents(stack: &ItemStack) -> Option<&[Value]> {
+    stack.item().default_component(CONTENTS)?;
     match component(stack, CONTENTS) {
         Some(Some(Component::Other(Value::List(items)))) => Some(items),
         // Never cover an unreadable saved list with a new, empty one.
-        None if tags::item::BUNDLES.contains(stack.item().0)
-            && stack
-                .patch()
-                .is_none_or(|p| p.kept().get(CONTENTS).is_none()) =>
+        None if stack
+            .patch()
+            .is_none_or(|p| p.kept().get(CONTENTS).is_none()) =>
         {
             Some(&[])
         }
@@ -23,8 +23,12 @@ pub(crate) fn contents(stack: &ItemStack) -> Option<&[Value]> {
 }
 
 fn weight(stack: &ItemStack) -> f64 {
-    if let Some(items) = contents(stack) {
+    // A patched list contributes nested weight even on an ordinary item.
+    if let Some(Some(Component::Other(Value::List(items)))) = component(stack, CONTENTS) {
         return 1. / 16. + used(items);
+    }
+    if contents(stack).is_some() {
+        return 1. / 16.;
     }
     if matches!(component(stack, "minecraft:bees"), Some(Some(Component::Other(Value::List(bees)))) if !bees.is_empty())
     {
@@ -44,8 +48,7 @@ fn used(items: &[Value]) -> f64 {
 }
 
 fn replace(bundle: &mut ItemStack, items: Vec<Value>) -> bool {
-    let value = (!items.is_empty() || !tags::item::BUNDLES.contains(bundle.item().0))
-        .then(|| Component::Other(Value::List(items.into())));
+    let value = (!items.is_empty()).then(|| Component::Other(Value::List(items.into())));
     let next = bundle.with_component(ComponentType::from_name(CONTENTS).unwrap(), value);
     // A deeply nested creative stack can exceed the protocol limits.
     if same_kind(&next, bundle) {

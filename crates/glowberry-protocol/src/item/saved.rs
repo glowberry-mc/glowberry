@@ -923,9 +923,12 @@ fn block_predicate(tag: &Tag) -> Option<ComponentValue> {
     let mut predicates = Vec::new();
     if let Some(entries) = data.compound("predicates") {
         for (key, value) in entries.iter() {
-            let ty = ComponentType::from_name(key)?;
-            let presence = V::Record([V::VarInt(ty.0.into()), V::Nbt(value.clone())].into());
-            predicates.push(V::Record([V::Bool(false), presence].into()));
+            let (typed, id) = match registry_id("minecraft:data_component_predicate_type", key) {
+                Some(id) => (true, id),
+                None => (false, ComponentType::from_name(key)?.0.into()),
+            };
+            let predicate = V::Record([V::VarInt(id), V::Nbt(value.clone())].into());
+            predicates.push(V::Record([V::Bool(typed), predicate].into()));
         }
     }
     Some(V::Record(
