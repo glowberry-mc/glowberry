@@ -781,12 +781,16 @@ impl Game {
                     {
                         return self.queue_text(index, packet, _permit);
                     }
-                    self.handle_packet(index, packet);
-                    if self.guest.is_some() {
-                        self.finish_guest_transfers();
-                    }
+                    self.apply_packet(index, packet);
                 }
             }
+        }
+    }
+
+    fn apply_packet(&mut self, index: usize, packet: play::Serverbound) {
+        self.handle_packet(index, packet);
+        if self.guest.is_some() {
+            self.finish_guest_transfers();
         }
     }
 

@@ -99,7 +99,6 @@ pub enum Visibility {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClientInformation {
     pub visibility: Visibility,
-    pub colours: bool,
     pub view_distance: u8,
     /// Which skin layers to show, one bit per part: cape, jacket, left and
     /// right sleeve, left and right trouser leg, hat.
@@ -119,7 +118,6 @@ impl Default for ClientInformation {
     fn default() -> Self {
         Self {
             visibility: Visibility::Full,
-            colours: true,
             view_distance: 2,
             model_customisation: 0,
             main_hand: MainHand::Right,
@@ -137,7 +135,7 @@ impl ClientInformation {
             2 => Visibility::Hidden,
             _ => Visibility::Full,
         };
-        let colours = r.bool()?;
+        let _colours = r.bool()?;
         let model_customisation = r.u8()?;
         let main_hand = match r.varint()? {
             0 => MainHand::Left,
@@ -148,7 +146,6 @@ impl ClientInformation {
         let _particles = r.varint()?;
         Ok(Self {
             visibility,
-            colours,
             view_distance,
             model_customisation,
             main_hand,

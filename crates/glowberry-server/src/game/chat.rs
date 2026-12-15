@@ -121,6 +121,11 @@ fn trusted(keys: &[Vec<u8>], uuid: Uuid, s: &Session) -> bool {
     })
 }
 
+#[cfg(target_arch = "wasm32")]
+fn trusted(_: &[Vec<u8>], _: Uuid, _: &Session) -> bool {
+    false
+}
+
 impl Chain {
     fn verify(
         &mut self,
@@ -183,7 +188,7 @@ impl Game {
     pub(super) fn session_update(&mut self, index: usize, session: Session) {
         let p = &mut self.players[index];
         let config = &self.shared.config;
-        if !config.online_mode || config.certificate_keys.is_empty() {
+        if !config.online_mode {
             return;
         }
         if let Some(old) = p.chat.session() {
@@ -197,7 +202,9 @@ impl Game {
                 return self.chat_disconnect(index, "multiplayer.disconnect.expired_public_key");
             }
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        if config.certificate_keys.is_empty() {
+            return;
+        }
         if !trusted(&config.certificate_keys, p.uuid, &session) {
             return self
                 .chat_disconnect(index, "multiplayer.disconnect.invalid_public_key_signature");
@@ -273,16 +280,6 @@ impl Game {
             },
             _ => Ok(None),
         };
-        let signed = match result {
-            Ok(s) => s,
-            Err(key) => {
-                p.send(&play::SystemChat {
-                    text: &Text::translate(key, []).color("red"),
-                    overlay: false,
-                });
-                return;
-            }
-        };
         let conn = p.conn;
         let config = &self.shared.config;
         let (debt, limit) = if command {
@@ -291,7 +288,8 @@ impl Game {
             (&mut p.chat_spam, config.chat_spam_threshold_seconds)
         };
         let mut kick = false;
-        if limit > 0
+        if (command || result.is_ok())
+            && limit > 0
             && !self
                 .shared
                 .admin
@@ -302,22 +300,32 @@ impl Game {
             *debt = debt.saturating_add(20);
             kick = *debt >= limit.saturating_mul(20);
         }
-        self.signed = signed.map(|s| (input.unwrap().timestamp, s));
-        if command {
-            commands::execute(self, index, text)
-        } else {
-            #[cfg(feature = "plugins")]
-            let plugin = self.plugin_events & plugins::CHAT != 0;
-            #[cfg(not(feature = "plugins"))]
-            let plugin = false;
-            if plugin {
-                #[cfg(feature = "plugins")]
-                self.plugin_chat(index, text);
-            } else {
-                self.relay_chat(index, text);
+        match result {
+            Err(key) => {
+                p.send(&play::SystemChat {
+                    text: &Text::translate(key, []).color("red"),
+                    overlay: false,
+                });
+            }
+            Ok(signed) => {
+                self.signed = signed.map(|s| (input.unwrap().timestamp, s));
+                if command {
+                    commands::execute(self, index, text)
+                } else {
+                    #[cfg(feature = "plugins")]
+                    let plugin = self.plugin_events & plugins::CHAT != 0;
+                    #[cfg(not(feature = "plugins"))]
+                    let plugin = false;
+                    if plugin {
+                        #[cfg(feature = "plugins")]
+                        self.plugin_chat(index, text);
+                    } else {
+                        self.relay_chat(index, text);
+                    }
+                }
+                self.signed = None;
             }
         }
-        self.signed = None;
         if kick && let Some(i) = self.locate(conn) {
             self.chat_disconnect(i, "disconnect.spam")
         }
@@ -325,7 +333,12 @@ impl Game {
 
     pub(super) fn relay_chat(&mut self, index: usize, text: &str) {
         let sender = &self.players[index];
-        info!("<{}> {text}", sender.name);
+        let prefix = if self.signed.is_some() {
+            ""
+        } else {
+            "[Not Secure] "
+        };
+        info!("{prefix}<{}> {text}", sender.name);
         self.deliver(index, text, None, self.chat_type, None);
     }
 
@@ -346,7 +359,7 @@ impl Game {
         let mut hidden = false;
         let signed = self.signed.take();
         let timestamp = signed.as_ref().map_or_else(now, |s| s.0);
-        // Most recipients share an index. Cache one body for each mask,
+        // Cache one body for each mask,
         // excluding outgoing whispers whose target name changes each time.
         let mut bodies: [Option<(i32, Bytes)>; 2] = [None, None];
         let mut overflow = Vec::new();

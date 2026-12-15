@@ -50,15 +50,29 @@ mod native {
     use serde_json::{Value, json};
     use std::sync::mpsc::{SyncSender, sync_channel};
 
+    const CAPACITY: usize = 32;
+
     struct Job {
-        event: Event,
+        deadline: std::time::Instant,
+        reply: SyncSender<Vec<Mask>>,
         uuid: Uuid,
         name: String,
         lines: Vec<String>,
     }
+    // The game retains the packet and its admission permit. Dropping the
+    // receiver on timeout makes a late response harmless.
+    struct Pending {
+        conn: ConnId,
+        event: Event,
+        deadline: std::time::Instant,
+        reply: Option<Receiver<Vec<Mask>>>,
+        lines: usize,
+    }
+
     pub(in crate::game) struct Worker {
         tx: SyncSender<Job>,
-        rx: Receiver<(Event, Vec<Mask>)>,
+        pending: std::collections::VecDeque<Pending>,
+        timeout: Duration,
     }
 
     impl Worker {
@@ -74,26 +88,35 @@ mod native {
                 {
                     None
                 }
-                1 if data["apiServer"].is_string() => match certificate::Certificate::load(&data) {
-                    Some(cert) => Some(cert),
-                    None => {
-                        warn!(
-                            "Could not load text filter credentials. Check the certificate configuration and OpenSSL installation"
-                        );
-                        return None;
+                1 if data["apiServer"].is_string() && data["fullyFilteredEvents"].is_array() => {
+                    match certificate::Certificate::load(&data) {
+                        Some(cert) => Some(cert),
+                        None => {
+                            warn!(
+                                "Could not load text filter credentials. Check the certificate configuration and OpenSSL installation"
+                            );
+                            return None;
+                        }
                     }
-                },
+                }
                 _ => {
                     warn!("Invalid or unsupported text filtering configuration");
                     return None;
                 }
             };
-            let (tx, requests) = sync_channel::<Job>(32);
-            let (results, rx) = sync_channel(32);
+            let timeout = if certificate.is_some() {
+                Duration::from_millis(data["connectionReadTimeoutMs"].as_u64().unwrap_or(2000))
+            } else {
+                Duration::from_secs(5)
+            };
+            let (tx, requests) = sync_channel::<Job>(CAPACITY);
             std::thread::Builder::new()
                 .name("text filter".into())
                 .spawn(move || {
                     for job in requests {
+                        if std::time::Instant::now() >= job.deadline {
+                            continue;
+                        }
                         let masks = job
                             .lines
                             .iter()
@@ -101,18 +124,27 @@ mod native {
                                 if line.is_empty() {
                                     Mask::Pass
                                 } else {
-                                    request(&data, certificate.as_mut(), job.uuid, &job.name, line)
-                                        .unwrap_or(Mask::Hide)
+                                    request(
+                                        &data,
+                                        certificate.as_mut(),
+                                        job.uuid,
+                                        &job.name,
+                                        line,
+                                        job.deadline,
+                                    )
+                                    .unwrap_or(Mask::Hide)
                                 }
                             })
                             .collect();
-                        if results.send((job.event, masks)).is_err() {
-                            break;
-                        }
+                        let _ = job.reply.send(masks);
                     }
                 })
                 .expect("start text filter");
-            Some(Box::new(Self { tx, rx }))
+            Some(Box::new(Self {
+                tx,
+                pending: Default::default(),
+                timeout,
+            }))
         }
     }
 
@@ -123,7 +155,6 @@ mod native {
             packet: Packet,
             permit: InboundPermit,
         ) {
-            let filter = self.filter.as_ref().unwrap();
             let p = &self.players[index];
             let lines = match &packet {
                 Packet::Chat(i) => vec![i.text.clone()],
@@ -143,31 +174,68 @@ mod native {
                 _ => unreachable!(),
             };
             let conn = p.conn;
-            let job = Job {
+            let filter = self.filter.as_mut().unwrap();
+            // Only wait for an earlier packet from this connection. Acks,
+            // session changes and ordinary commands never visit the worker.
+            if lines.is_empty() && !filter.pending.iter().any(|item| item.conn == conn) {
+                self.apply_packet(index, packet);
+                return;
+            }
+            let now = std::time::Instant::now();
+            let deadline = now.checked_add(filter.timeout).unwrap_or(now);
+            let count = lines.len();
+            let reply = if lines.is_empty() {
+                None
+            } else {
+                let (reply, rx) = sync_channel(1);
+                // A full or closed channel drops the sender, giving the same
+                // result as a failed request.
+                let _ = filter.tx.try_send(Job {
+                    deadline,
+                    reply,
+                    uuid: p.uuid,
+                    name: p.name.clone(),
+                    lines,
+                });
+                Some(rx)
+            };
+            filter.pending.push_back(Pending {
+                conn,
                 event: Event::Packet {
                     conn,
                     packet,
                     permit,
                 },
-                uuid: p.uuid,
-                name: p.name.clone(),
-                lines,
-            };
-            if filter.tx.try_send(job).is_err() {
-                self.leave(conn, Some("Text filter overloaded"))
+                deadline,
+                reply,
+                lines: count,
+            });
+            if filter.pending.len() > CAPACITY {
+                self.filtered();
             }
         }
+
         pub(in crate::game) fn filtered(&mut self) {
-            for _ in 0..32 {
-                let Some((event, masks)) = self
-                    .filter
-                    .as_ref()
-                    .and_then(|worker| worker.rx.try_recv().ok())
-                else {
+            while let Some(worker) = self.filter.as_mut() {
+                let Some(item) = worker.pending.front() else {
                     break;
                 };
+                let masks = match &item.reply {
+                    None => Vec::new(),
+                    Some(rx) => match rx.try_recv() {
+                        Ok(masks) => masks,
+                        Err(TryRecvError::Empty)
+                            if worker.pending.len() <= CAPACITY
+                                && std::time::Instant::now() < item.deadline =>
+                        {
+                            break;
+                        }
+                        Err(_) => (0..item.lines).map(|_| Mask::Hide).collect(),
+                    },
+                };
+                let item = worker.pending.pop_front().unwrap();
                 self.masks = Some(masks);
-                self.handle(event);
+                self.handle(item.event);
                 self.masks = None;
             }
         }
@@ -179,15 +247,18 @@ mod native {
         uuid: Uuid,
         name: &str,
         text: &str,
+        deadline: std::time::Instant,
     ) -> Option<Mask> {
-        let host = config["apiServer"].as_str()?.trim_end_matches('/');
+        deadline.checked_duration_since(std::time::Instant::now())?;
+        let (scheme, base) = config["apiServer"].as_str()?.split_once("://")?;
+        let authority = base.split(['/', '?', '#']).next()?;
         let modern = certificate.is_some();
         let path = if modern {
             config["apiPath"].as_str()?
         } else {
             config["endpoints"]["chat"].as_str().unwrap_or("v1/chat")
         };
-        let url = format!("{host}/{}", path.trim_start_matches('/'));
+        let url = format!("{scheme}://{authority}/{}", path.trim_start_matches('/'));
         let rule = config["ruleId"].as_i64().unwrap_or(1);
         let server = config["serverId"].as_str().unwrap_or("");
         let room = config["roomId"].as_str().unwrap_or("Java:Chat");
@@ -205,11 +276,7 @@ mod native {
                 BASE64_STANDARD.encode(config["apiKey"].as_str()?)
             ),
         };
-        let timeout = if modern {
-            Duration::from_millis(config["connectionReadTimeoutMs"].as_u64().unwrap_or(2000))
-        } else {
-            Duration::from_secs(5)
-        };
+        let timeout = deadline.checked_duration_since(std::time::Instant::now())?;
         let mut reply = crate::auth::agent(&url, timeout)
             .post(&url)
             .header("Content-Type", "application/json; charset=utf-8")
@@ -297,7 +364,7 @@ mod native {
         for index in indices {
             let i = usize::try_from(index.as_u64()?).ok()?;
             if i >= len {
-                return None;
+                continue;
             }
             if words.len() <= i / 64 {
                 words.resize(i / 64 + 1, 0);
