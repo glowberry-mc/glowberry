@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use super::*;
 use crate::world::{
     chunks::SAVE_BACKLOG,
-    embedded::{Files, jobs::Loans},
+    embedded::{Files, WorldgenJob, jobs::Loans},
     generation::{Job, Staged},
 };
 use glowberry_terrain::Scratch;
@@ -37,8 +37,10 @@ impl Io {
             dimension,
             entities,
         };
-        let loans = (generator.is_some() && files.external_worldgen())
-            .then(|| Box::new(Loans::new(dimension, &terrain)));
+        let loans = files
+            .external_worldgen()
+            .filter(|_| generator.is_some())
+            .map(|base| Box::new(Loans::new(dimension, &terrain, base)));
         let mut generation = Generation::new(terrain, 0, requests.clone());
         if let Generation::Staged(pipeline) = &mut generation {
             pipeline.prelight = loans.is_some();
@@ -127,7 +129,7 @@ impl Io {
         }
     }
 
-    pub(in crate::world) fn take_job(&mut self, peaceful: bool) -> Option<Vec<u8>> {
+    pub(in crate::world) fn take_job(&mut self, peaceful: bool) -> Option<WorldgenJob> {
         let driver = self.inline()?;
         driver.loans.as_ref()?;
         loop {

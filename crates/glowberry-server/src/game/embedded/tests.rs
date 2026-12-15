@@ -231,7 +231,7 @@ fn worker_loans_complete_out_of_order_and_checkpoint_before_promotion() {
     server.complete_worldgen_job(&worker.run(first)).unwrap();
     let mut stages = [0; 3];
     while let Some(job) = server.take_worldgen_job() {
-        stages[usize::from(job[8])] += 1;
+        stages[usize::from(job.stage())] += 1;
         server.complete_worldgen_job(&worker.run(job)).unwrap();
     }
     assert_eq!(stages, [23, 9, 1]);
@@ -285,14 +285,14 @@ fn worldgen_host_benchmark() {
         let mut threads = Vec::new();
         let mut inputs = Vec::new();
         for index in 0..workers {
-            let (tx, jobs) = channel::<Vec<u8>>();
+            let (tx, jobs) = channel::<WorldgenJob>();
             inputs.push(tx);
             idle.push(index);
             let results = results.clone();
             threads.push(std::thread::spawn(move || {
                 let mut worker = WorldgenWorker::new(Content(()));
                 while let Ok(job) = jobs.recv() {
-                    let stage = job[8];
+                    let stage = job.stage();
                     let result = worker.run(job);
                     results.send((index, stage, result)).unwrap();
                 }
@@ -308,18 +308,18 @@ fn worldgen_host_benchmark() {
                 let Some(job) = server.take_worldgen_job() else {
                     break;
                 };
-                let row = &mut stats[job[8] as usize];
+                let row = &mut stats[job.stage() as usize];
                 row[0] += 1;
-                row[1] += job.len();
-                row[3] = row[3].max(job.len());
+                row[1] += job.as_ref().len();
+                row[3] = row[3].max(job.as_ref().len());
                 inputs[idle.pop().unwrap()].send(job).unwrap();
                 active += 1;
             }
             if active > 0 {
                 let (index, stage, reply) = replies.recv_timeout(Duration::from_secs(60)).unwrap();
                 let row = &mut stats[usize::from(stage)];
-                row[2] += reply.len();
-                row[4] = row[4].max(reply.len());
+                row[2] += reply.as_ref().len();
+                row[4] = row[4].max(reply.as_ref().len());
                 server.complete_worldgen_job(&reply).unwrap();
                 idle.push(index);
                 active -= 1;
@@ -344,4 +344,92 @@ fn worldgen_host_benchmark() {
             thread.join().unwrap();
         }
     }
+}
+
+#[test]
+fn lost_light_reply_can_be_reissued_after_failed_shutdown() {
+    let mut settings = flat();
+    settings.generate_structures = true;
+    let mut server = scheduled(settings);
+    let mut worker = WorldgenWorker::new(Content(()));
+    request_square(&mut server, 0);
+    let light = loop {
+        let job = server.take_worldgen_job().unwrap();
+        if job.stage() == 2 {
+            break job;
+        }
+        server.complete_worldgen_job(&worker.run(job)).unwrap();
+    };
+    assert!(WorldgenReply::from_bytes(light.as_ref().to_vec()).is_err());
+    let damaged = worker.run(light.clone()).into_bytes();
+    assert!(WorldgenJob::from_bytes(damaged.clone()).is_err());
+    for len in [0, damaged.len() - 1, damaged.len() + 1] {
+        let mut bytes = damaged.clone();
+        bytes.resize(len, 0);
+        assert!(WorldgenReply::from_bytes(bytes).is_err());
+    }
+    let mut corrupt = damaged;
+    corrupt[32] ^= 1;
+    assert!(WorldgenReply::from_bytes(corrupt).is_err());
+    assert!(server.snapshot().is_err());
+    let Err(FinishError::Outstanding(mut server)) = server.finish() else {
+        panic!("lost running server")
+    };
+    assert!(server.worldgen_in_flight());
+    let mut replacement = WorldgenWorker::new(Content(()));
+    let job = WorldgenJob::from_bytes(light.into_bytes()).unwrap();
+    let reply = WorldgenReply::from_bytes(replacement.run(job).into_bytes()).unwrap();
+    server.complete_worldgen_job(&reply).unwrap();
+    assert!(!server.worldgen_in_flight());
+    server.host.run(|| server.game.world.tick());
+    assert_eq!(server.game.world.sky_light(BlockPos::new(0, 300, 0)), 15);
+    server.finish().unwrap();
+}
+
+#[test]
+fn serial_workers_match_inline_saved_chunks_including_storage_fallback() {
+    let settings = || Settings::new(42, 123, || Duration::ZERO);
+    let mut inline = Embedded::open(Content(()), settings()).unwrap();
+    let mut external = scheduled(settings());
+    let mut worker = WorldgenWorker::new(Content(()));
+    let deadline = std::time::Instant::now() + Duration::from_secs(180);
+    let mut forced = false;
+    for server in [&mut inline, &mut external] {
+        request_square(server, 4);
+        // The inline driver admits 64 requests per pass. Admit the rest
+        // of the 81 tickets before draining the external priority queue.
+        server.host.run(|| server.game.world.tick_at(1));
+        while server.game.world.waiting_chunks() != 0 {
+            assert!(std::time::Instant::now() < deadline);
+            while let Some(job) = server.take_worldgen_job() {
+                worker.force_storage = !forced && job.stage() == 1;
+                forced |= worker.force_storage;
+                server.complete_worldgen_job(&worker.run(job)).unwrap();
+            }
+            // Install at the same game time so relative tick delays become
+            // identical deadlines regardless of the number of scheduler passes.
+            server.host.run(|| server.game.world.tick_at(1));
+        }
+    }
+    assert!(forced);
+    for z in -4..=4 {
+        for x in -4..=4 {
+            let pos = ChunkPos { x, z };
+            let saved = |server: &Embedded| {
+                let mut bytes = Vec::new();
+                crate::world::embedded::save_bytes(
+                    pos,
+                    server.game.world.loaded(pos).unwrap(),
+                    None,
+                    1,
+                    &mut bytes,
+                )
+                .unwrap();
+                bytes
+            };
+            assert!(saved(&inline) == saved(&external), "saved chunk {pos:?}");
+        }
+    }
+    inline.finish().unwrap();
+    external.finish().unwrap();
 }

@@ -25,7 +25,7 @@ use glowberry_protocol::{WriteExt, frame::MAX_UNCOMPRESSED_LEN};
 
 pub use crate::{
     config::LevelType,
-    world::embedded::{WorldFiles, WorldgenWorker},
+    world::embedded::{WorldFiles, WorldgenJob, WorldgenReply, WorldgenWorker},
 };
 pub use bytes::Bytes;
 pub use glowberry_anvil::{Difficulty, RuleValue};
@@ -155,6 +155,29 @@ pub struct Embedded {
     events: Receiver<Event>,
 }
 
+/// An outstanding loan leaves the server running. A save error occurs after shutdown.
+pub enum FinishError {
+    Outstanding(Box<Embedded>),
+    Save(String),
+}
+
+impl std::fmt::Display for FinishError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Outstanding(_) => f.write_str("return outstanding worldgen jobs before saving"),
+            Self::Save(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::fmt::Debug for FinishError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
+    }
+}
+
+impl std::error::Error for FinishError {}
+
 impl Embedded {
     pub fn open(content: Content, settings: Settings) -> Result<Self, String> {
         Self::restore(content, settings, WorldFiles::new())
@@ -165,7 +188,10 @@ impl Embedded {
     pub fn restore(_: Content, settings: Settings, files: WorldFiles) -> Result<Self, String> {
         let (config, rules) = settings.config()?;
         let host = Host::new(settings.clock, settings.entropy_seed);
-        let files = Files::new(files, settings.external_worldgen);
+        let files = Files::new(
+            files,
+            settings.external_worldgen.then_some(settings.entropy_seed),
+        );
         let game = host.run(|| {
             let world = World::embedded(&config, files.clone(), rules)?;
             Ok::<_, String>(Game::new(Shared::local(config), world))
@@ -297,7 +323,7 @@ impl Embedded {
 
     /// Take one ready job when [Settings::external_worldgen] is enabled.
     /// Each loan must be returned once before a checkpoint or shutdown.
-    pub fn take_worldgen_job(&mut self) -> Option<Vec<u8>> {
+    pub fn take_worldgen_job(&mut self) -> Option<WorldgenJob> {
         self.host.run(|| {
             let peaceful = self.game.world.difficulty() == Difficulty::Peaceful;
             self.game
@@ -308,23 +334,22 @@ impl Embedded {
 
     /// Accept a trusted reply from [WorldgenWorker::run]. Jobs may finish
     /// in any order. Reject stale, duplicate and foreign replies.
-    pub fn complete_worldgen_job(&mut self, reply: &[u8]) -> Result<(), String> {
+    pub fn complete_worldgen_job(&mut self, reply: &WorldgenReply) -> Result<(), String> {
         self.host.run(|| {
             self.game
                 .open_worlds()
-                .any(|world| world.complete_worldgen_job(reply))
+                .any(|world| world.complete_worldgen_job(reply.payload()))
                 .then_some(())
-                .ok_or_else(|| "unknown worldgen job".into())
+                .ok_or_else(|| "invalid or unknown worldgen reply".into())
         })
     }
 
-    pub fn worldgen_in_flight(&mut self) -> bool {
-        self.game
-            .open_worlds()
-            .any(|world| world.has_worldgen_loans())
+    /// Whether any open dimension is waiting for a worker reply.
+    pub fn worldgen_in_flight(&self) -> bool {
+        self.game.has_worldgen_loans()
     }
 
-    fn check_loans(&mut self) -> Result<(), String> {
+    fn check_loans(&self) -> Result<(), String> {
         if self.worldgen_in_flight() {
             Err("return outstanding worldgen jobs before saving".into())
         } else {
@@ -356,7 +381,7 @@ impl Embedded {
         self.check_loans()?;
         self.host.run(|| {
             self.game.save_and_flush();
-            let copy = Files::new(self.files.snapshot()?, false);
+            let copy = Files::new(self.files.snapshot()?, None);
             for world in self.game.open_worlds() {
                 world.snapshot_partials(&copy)?;
             }
@@ -365,14 +390,18 @@ impl Embedded {
     }
 
     /// Shut down and take the world folder, including partial terrain.
-    pub fn finish(mut self) -> Result<WorldFiles, String> {
-        self.check_loans()?;
+    /// Recover the running server from [FinishError::Outstanding] and retry
+    /// once all worker replies have been accepted.
+    pub fn finish(mut self) -> Result<WorldFiles, FinishError> {
+        if self.worldgen_in_flight() {
+            return Err(FinishError::Outstanding(Box::new(self)));
+        }
         self.host.run(|| {
             drop(self.send);
             while self.game.handle_queued(&self.events) {}
             self.game.shutdown();
         });
-        self.files.finish()
+        self.files.finish().map_err(FinishError::Save)
     }
 }
 

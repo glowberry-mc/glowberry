@@ -1480,8 +1480,10 @@ impl Pool {
     #[cfg(feature = "embedded")]
     pub(super) fn visit_pending(&self, mut visit: impl FnMut(&Job)) {
         self.jobs.dispatch(|state| {
-            for queued in &state.jobs.as_ref().unwrap().heap {
-                visit(&queued.job);
+            if let Some(jobs) = &state.jobs {
+                for queued in &jobs.heap {
+                    visit(&queued.job);
+                }
             }
         });
     }

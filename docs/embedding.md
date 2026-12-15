@@ -102,26 +102,41 @@ while let Some(job) = host.receive() {
 }
 ```
 
-The queues in this example belong to the host. Both messages are
-`Vec<u8>`. In a browser, transfer the message's own `ArrayBuffer` with
-`postMessage`. Copy only the message range out of Wasm memory. The bytes
-are trusted, private to one build and unsuitable for clients or storage.
-Route each reply back to its originating server exactly once. Keep at most
-one job outstanding per available worker. A missing reply leaves its chunks
-unavailable. Stop dispatching and drain replies until
-`server.worldgen_in_flight()` is false before `snapshot` or `finish`.
-Both return an error with outstanding loans and `finish` consumes the
-server. Queued jobs can stay queued.
+The queues belong to the host. Use `WorldgenJob::into_bytes` and
+`WorldgenJob::from_bytes` across the worker boundary, and the corresponding
+`WorldgenReply` methods on the way back. In a browser, copy only the message
+range out of Wasm memory and transfer its own `ArrayBuffer` with
+`postMessage`. These messages are trusted and private to one build. Keep
+them away from clients and persistent storage. Give every server a fresh
+random entropy seed, including on restore. It distinguishes jobs from
+separate Wasm instances whose local counters can start at the same value.
 
-The scheduler uses the native distance, stage and submission priorities.
+Keep one job per worker. To recover from a worker crash, retain the job
+until its reply is accepted. Send a clone or copy from `job.as_ref()` and
+resend the same input to a replacement worker if necessary. The job already
+contains its random input. Only the first valid reply counts. A damaged
+reply fails decoding and a mismatched or duplicate reply fails completion.
+Neither releases an outstanding loan. The scheduler keeps no backup of the
+lent sections, so losing both the job and its reply prevents a save.
+
+Stop dispatching and drain replies until `server.worldgen_in_flight()`
+is false before calling `snapshot` or `finish`. Queued jobs can stay queued.
+With outstanding jobs, `snapshot` leaves the server running and `finish`
+returns `Err(FinishError::Outstanding(server))`. Return the replies to that
+server and retry. A `FinishError::Save` reports an error after shutdown.
+
+The scheduler checks the current dimension first, then the other open
+dimensions. Within each it uses the native distance, stage and submission
+priorities.
 A decoration job takes exclusive ownership of the centre and up to eight
 neighbours. The host keeps their noise biomes and saved metadata while
 the worker has their packed sections. A light job reads just the blocks
 and returns provisional light. The game thread handles shape updates,
 lighting across shared faces and population when it installs the chunk.
 A mineshaft that needs a spawner check outside the loan returns its
-original inputs for local execution. Map searches, saved early starts
-and simple flat chunks without villages also run locally.
+original inputs for a synchronous rerun inside `complete_worldgen_job`.
+Map searches and saved early starts can also stall the host inside
+`take_worldgen_job`. Simple flat chunks without villages run locally.
 
 Workers may finish in any order. As with native generation, timing can
 change the order of overlapping decorations. See
