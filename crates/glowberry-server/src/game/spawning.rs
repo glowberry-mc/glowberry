@@ -546,6 +546,13 @@ impl Cycle {
                         &mut individual,
                     );
                 }
+                if matches!(kind, NaturalSpawn::Outpost) {
+                    super::mobs::illager::enchant_weapon(
+                        &mut mob,
+                        world.terrain.spawn_equipment_factor(destination),
+                        &mut self.random,
+                    );
+                }
                 if mob.ty.hooks.preferred_weapons.is_some() {
                     let chance = 0.55
                         * world

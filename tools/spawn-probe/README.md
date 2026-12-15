@@ -262,5 +262,8 @@ full skylight, and counts captains among 2,000 natural pillagers. On a
 flat world at noon on day five it tries fresh patrol spawners with
 `spawn_patrols` off and on, recording the first group and its saved equipment.
 The replay checks the light limit, captain frequency, group size, banner,
-drop chance and saved patrol destination. The [mob probe](../mob-probe/README.md#illagers-and-witches)
+drop chance and saved patrol destination. It spawns the group far from the
+origin to distinguish absolute targets from relative ones. A second plot
+records patrol speeds, follower waypoints and a captain reaching its goal,
+then checks survival over 4,000 ticks beyond the usual despawn range of 32 blocks. The [mob probe](../mob-probe/README.md#illagers-and-witches)
 covers combat and saves.

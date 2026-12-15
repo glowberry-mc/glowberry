@@ -11,6 +11,7 @@ use crate::{
     },
 };
 
+const PATROLS: &str = "minecraft:gameplay/can_pillager_patrol_spawn";
 const BIOMES: &str = "minecraft:worldgen/biome";
 const CATEGORIES: [&str; Category::ALL.len()] = [
     "monster",
@@ -48,7 +49,7 @@ struct Climate {
     frozen: u8,
     precipitation: u8,
     increased_fire_burnout: u8,
-    padding: u8,
+    patrols: u8,
 }
 
 #[repr(C)]
@@ -106,6 +107,7 @@ struct Rule {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct LightRoot {
+    patrol_start: i32,
     sky: Span<SkyFrame>,
     surface_slime: [f32; 8],
     monster: [[u8; 3]; 3],
@@ -142,6 +144,7 @@ pub(crate) struct Biomes {
 type Variants = [(&'static str, &'static [VariantRule])];
 
 pub(crate) struct Light {
+    pub patrol_start: i32,
     pub sky: &'static [(i64, f32)],
     pub surface_slime: [f32; 8],
     pub monster: [[u8; 3]; 3],
@@ -178,6 +181,7 @@ pub(crate) fn biome_data() -> &'static Biomes {
                     temperature: r.temperature,
                     frozen: r.frozen != 0,
                     precipitation: r.precipitation != 0,
+                    patrols: r.patrols != 0,
                     increased_fire_burnout: r.increased_fire_burnout != 0,
                 })
                 .collect::<Vec<_>>()
@@ -261,6 +265,7 @@ pub(crate) fn light_data() -> &'static Light {
         let data = crate::bake::section_data(|root| root.spawning.light);
         let root = data.root();
         Light {
+            patrol_start: root.patrol_start,
             sky: data
                 .slice(root.sky)
                 .iter()
@@ -304,7 +309,7 @@ fn biomes(source: &dyn Source, out: &mut Writer, entries: &mut Writer) -> Result
             increased_fire_burnout: u8::from(
                 doc["attributes"]["minecraft:gameplay/increased_fire_burnout"] == true,
             ),
-            padding: 0,
+            patrols: u8::from(doc["attributes"][PATROLS] != false),
         });
         let attrs = &doc["attributes"];
         let probability = attrs
@@ -510,7 +515,17 @@ fn light(source: &dyn Source, out: &mut Writer) -> Result<LightRoot, Error> {
         }
         surface_slime[day] = file.float(&frame["value"], "surface slime chance")?;
     }
+    let file = File::resource("timeline", "early_game");
+    let doc = file.read(source)?;
+    let frames = file.array(&doc["tracks"][PATROLS]["keyframes"], "patrol keyframes")?;
+    let [before, after] = frames else {
+        return Err(file.invalid("expected two patrol keyframes"));
+    };
+    if before["ticks"] != 0 || before["value"] != false || after["value"] != true {
+        return Err(file.invalid("expected patrols to switch on once"));
+    }
     Ok(LightRoot {
+        patrol_start: file.integer(&after["ticks"], "ticks")?,
         sky: out.slice(&sky),
         surface_slime,
         monster,

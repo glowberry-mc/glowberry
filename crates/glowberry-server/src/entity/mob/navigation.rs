@@ -427,6 +427,10 @@ impl Mob {
             && (self.pos[1] - point[1]).abs() < vertical
     }
 
+    pub fn path_target(&self) -> Option<BlockPos> {
+        self.path.as_ref().map(|path| path.target)
+    }
+
     pub fn has_path(&self) -> bool {
         self.path.is_some()
     }

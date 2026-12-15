@@ -6,6 +6,18 @@ use crate::{
 use glowberry_anvil::Difficulty;
 use glowberry_data::block;
 
+fn vector(s: &str) -> [f64; 3] {
+    let mut fields = s.split(',');
+    std::array::from_fn(|_| {
+        fields
+            .next()
+            .unwrap()
+            .trim_end_matches('d')
+            .parse()
+            .unwrap()
+    })
+}
+
 fn arena() -> (TestWorld, Game) {
     let dir = TestWorld(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
     let mut game = open_game(&dir.0);
@@ -190,31 +202,68 @@ fn illagers_replay_vanilla() {
         }
     }
     assert!(shots.next().is_none());
+    game.entities.remove_where(|_, _| true);
     let witch = game.summon(storm::WITCH, pos, Compound::new()).unwrap();
-    game.players[0].position[0] = 9.5;
-    for t in 1..=61 {
-        let before = game.entities.len();
+    let golem = game
+        .summon("minecraft:iron_golem", [9.5, 80., 8.5], Compound::new())
+        .unwrap();
+    let victim = Some(Living::Mob(golem));
+    game.rng = crate::rng::Rng::seeded(42);
+    for _ in 0..61 {
         game.witch_goal(witch, victim);
-        if game.entities.len() > before {
-            let s = game.entities.at(before);
-            assert_eq!(s.pool(), SPLASH_POTIONS);
-            let stack = game.entities.fireball(s).stack(projectile::Thrown::Splash);
-            let name = crate::potion::name(&stack).unwrap();
+    }
+    assert_eq!(game.entities.len(), 3);
+    let slot = game.entities.at(2);
+    assert_eq!(slot.pool(), SPLASH_POTIONS);
+    let shot = game.entities.fireball(slot);
+    let stack = shot.stack(projectile::Thrown::Splash);
+    let name = crate::potion::name(&stack).unwrap();
+    let row = trace
+        .lines()
+        .find(|l| l.starts_with("shot minecraft:witch 61 ") && l.contains(name))
+        .unwrap();
+    let motion = row
+        .split_once("Motion:[")
+        .unwrap()
+        .1
+        .split_once(']')
+        .unwrap()
+        .0;
+    let [vx, vy, vz] = vector(motion);
+    let [x, y, z] = shot.velocity;
+    assert!(
+        (y / x.hypot(z) - vy / vx.hypot(vz)).abs() < 0.19,
+        "{row} {:?}",
+        shot.velocity
+    );
+    for range in [1.5, 6.] {
+        let rows = trace
+            .lines()
+            .filter_map(|l| l.strip_prefix(&format!("aim {range:.1} ")));
+        let mut sum = [0.; 3];
+        let mut count = 0;
+        game.entities.mob_mut(golem).pos[0] = pos[0] + range;
+        game.entities.mob_mut(golem).vel = [0., 0., 0.8];
+        for row in rows {
+            let mut state = game.entities.mob(witch).goals.hostile();
+            state.attack_cooldown = 1;
+            game.entities.mob_mut(witch).goals.set_hostile(state);
+            let next = game.entities.len();
+            game.witch_goal(witch, victim);
+            let velocity = game.entities.fireball(game.entities.at(next)).velocity;
+            for ((s, v), reference) in sum.iter_mut().zip(velocity).zip(vector(row)) {
+                *s += v - reference;
+            }
+            count += 1;
+        }
+        if count > 0 {
+            assert_eq!(count, 64);
             assert!(
-                trace
-                    .lines()
-                    .any(|l| l.starts_with(&format!("shot minecraft:witch {t} "))
-                        && l.contains(name))
+                sum.iter().all(|d| d.abs() / 64. < 0.035),
+                "{range}: {sum:?}"
             );
         }
     }
-    assert_eq!(
-        game.entities
-            .all_slots()
-            .filter(|s| s.pool() == SPLASH_POTIONS)
-            .count(),
-        1
-    );
     game.entities.mob_mut(witch).health = 8.;
     for _ in 0..400 {
         game.witch_goal(witch, None);
@@ -339,5 +388,213 @@ fn mansion_occupants_promote_without_motion_and_fangs_survive_reload() {
         game.tick_fangs(slot);
     }
     assert!(game.entities.removed(slot));
+    game.world.shutdown();
+}
+
+#[test]
+fn illager_encounters_replay_vanilla() {
+    let Ok(path) = std::env::var("GLOWBERRY_ILLAGER_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game) = arena();
+    game.rng = crate::rng::Rng::seeded(17);
+    let pos = [4., 80., 8.];
+    for row in trace.lines() {
+        let fields: Vec<_> = row.split_whitespace().collect();
+        game.entities.remove_where(|_, _| true);
+        match fields[..] {
+            ["target", kind, prey, expected] => {
+                let mut data = Compound::new();
+                if prey == "minecraft:pig" {
+                    data.insert("CustomName", "Johnny");
+                }
+                let hunter = game.summon(kind, pos, data).unwrap();
+                let other = game
+                    .summon(prey, [10., 80., 8.], Compound::new().with("Age", -200_i32))
+                    .unwrap();
+                let hostile = game.entities.mob(hunter).ty.hostile.as_ref().unwrap();
+                for _ in 0..100 {
+                    game.hostile_goal(hunter, hostile);
+                    if game.entities.mob(hunter).goal_target != 0 {
+                        break;
+                    }
+                }
+                assert_eq!(
+                    game.entities.mob(hunter).goal_target == game.entities.mob(other).id,
+                    expected == "true",
+                    "{row}"
+                );
+            }
+            ["gear", kind, expected] => {
+                let s = game.summon(kind, pos, Compound::new()).unwrap();
+                let base = game.entities.mob(s);
+                let mut count = 0_i32;
+                for _ in 0..300 {
+                    let mut mob = base.clone();
+                    enchant_weapon(&mut mob, 1., &mut game.rng);
+                    count +=
+                        i32::from(!enchanting::list(&mob.equipment("mainhand"), false).is_empty());
+                }
+                let expected = expected.parse::<i32>().unwrap();
+                assert_eq!(count == 0, expected == 0, "{row}");
+                assert!((count - expected).abs() < 42, "{row}: {count}");
+            }
+            ["raid", storm::WITCH, expected] => {
+                let mut witch = Mob::new(test_type(storm::WITCH), 42, pos);
+                witch.set_generated(
+                    0,
+                    0,
+                    Difficulty::Normal,
+                    &mut glowberry_features::random::FeatureRandom::new(42),
+                );
+                let nbt = StoredEntity::Mob(witch).into_nbt().unwrap();
+                assert_eq!(nbt.bool("CanJoinRaid"), Some(expected == "true"));
+            }
+            ["captain", leader, empty] => {
+                let s = game
+                    .summon(
+                        illager::PILLAGER,
+                        pos,
+                        Compound::new().with("PatrolLeader", true),
+                    )
+                    .unwrap();
+                let mob = game.entities.mob(s);
+                assert_eq!(mob.equipment("head").is_empty(), empty == "true");
+                assert_eq!(
+                    mob.extra.as_ref().unwrap().bool("PatrolLeader"),
+                    Some(leader == "true")
+                );
+            }
+            ["fang", kind, expected] => {
+                let caster = game
+                    .summon("minecraft:evoker", pos, Compound::new())
+                    .unwrap();
+                let victim = game.summon(kind, [5.25, 80., 8.], Compound::new()).unwrap();
+                game.cast_fangs(
+                    game.entities.mob(caster).uuid.as_u128(),
+                    pos,
+                    [12., 80., 8.],
+                );
+                let fang = game.entities.at(2);
+                for _ in 0..8 {
+                    game.tick_fangs(fang);
+                }
+                assert_eq!(
+                    game.entities.mob(victim).health,
+                    expected.parse::<f32>().unwrap(),
+                    "{row}"
+                );
+            }
+            _ => {}
+        }
+    }
+    game.entities.remove_where(|_, _| true);
+    let caster = game
+        .summon("minecraft:evoker", pos, Compound::new())
+        .unwrap();
+    let sheep = game
+        .summon(
+            "minecraft:sheep",
+            [7., 80., 8.],
+            Compound::new().with("Color", 11_i8),
+        )
+        .unwrap();
+    for row in trace.lines().filter(|l| l.starts_with("wool ")) {
+        game.evoker_goal(caster, None);
+        let fields: Vec<_> = row.split_whitespace().collect();
+        assert_eq!(
+            game.entities.mob(caster).state[0],
+            fields[2].parse::<u8>().unwrap(),
+            "{row}"
+        );
+        // Alternate goal updates put the colour change on tick 38 or 39.
+        if fields[1] != "38" {
+            assert_eq!(
+                game.entities.mob(sheep).state[0],
+                if fields[3] == "red" { 14 } else { 11 },
+                "{row}"
+            );
+        }
+    }
+    let mut packets = join_probe(&mut game, [4., 80., 10.]);
+    game.players[0].game_mode = GameMode::Survival;
+    if trace.contains("flee true") {
+        let target = game.evoker_goal(caster, Some(Living::Player(0))).unwrap();
+        assert!(target.feet[2] < pos[2]);
+    }
+    let beast = game
+        .summon("minecraft:ravager", pos, Compound::new())
+        .unwrap();
+    let id = game.entities.mob(beast).id;
+    game.players[0].tracking.insert(id);
+    for row in trace.lines().filter(|l| l.starts_with("block ")) {
+        let fields: Vec<_> = row.split_whitespace().collect();
+        let stun = fields[1].parse::<u8>().unwrap();
+        let expected = encode(&play::AddEntityMotion {
+            entity_id: game.players[0].entity_id,
+            impulse: vector(fields[2]),
+        });
+        for _ in 0..64 {
+            while packets.try_recv().is_ok() {}
+            game.entities.mob_mut(beast).state[1] = 0;
+            game.ravager_blocked(id, 0);
+            if game.entities.mob(beast).state[1] == stun {
+                break;
+            }
+        }
+        assert_eq!(game.entities.mob(beast).state[1], stun);
+        assert!(
+            std::iter::from_fn(|| packets.try_recv().ok()).any(|p| p == expected),
+            "{row}"
+        );
+    }
+    if trace
+        .lines()
+        .any(|l| l.starts_with("roar ") && l.contains("event:69"))
+    {
+        while packets.try_recv().is_ok() {}
+        game.entities.mob_mut(beast).state = [0, 0, 11, 0, 0];
+        game.ravager_blocked(id, 0);
+        assert!(packets.try_recv().is_err());
+        game.ravager_busy(beast);
+        let event = encode(&play::EntityEvent {
+            entity_id: id,
+            event: 69,
+        });
+        let push = encode(&play::AddEntityMotion {
+            entity_id: game.players[0].entity_id,
+            impulse: strong_push(0., 2.),
+        });
+        let sent: Vec<_> = std::iter::from_fn(|| packets.try_recv().ok()).collect();
+        assert!(sent.contains(&event));
+        assert!(!sent.contains(&push));
+    }
+    for row in trace.lines().filter(|l| l.starts_with("leaves ")) {
+        let fields: Vec<_> = row.split_whitespace().collect();
+        let leaf = BlockPos::new(4, 81, 9);
+        if fields[2] == "1" {
+            game.world.set_game_rule(
+                glowberry_anvil::gamerules::find_rule("mob_griefing").unwrap(),
+                glowberry_anvil::gamerules::RuleValue::Bool(fields[1] == "true"),
+            );
+            game.world.set_block(leaf, block::OAK_LEAVES);
+            let mob = game.entities.mob_mut(beast);
+            mob.state = [0; 5];
+            mob.goal_target = game.players[0].entity_id;
+            mob.on_ground = true;
+            mob.vel = [0., -0.1, 0.3];
+        }
+        game.tick_mob(beast, 0);
+        assert_eq!(
+            game.world.block(leaf).data().is_air(),
+            fields[3] == "true",
+            "{row}"
+        );
+        assert!(
+            (game.entities.mob(beast).speed() - fields[4].parse::<f64>().unwrap()).abs() < 0.000002,
+            "{row}"
+        );
+    }
     game.world.shutdown();
 }

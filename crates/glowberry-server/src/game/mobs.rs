@@ -434,7 +434,12 @@ impl Game {
             )
         };
         let mut result = mob.tick_motion(&self.world, target.as_ref(), step, drive, &mut self.rng);
-        if mob.health <= 0.0 && mob.death_ticks == 20 {
+        if result.horizontal_collision
+            && mob.ty.hooks.attack == Some(AttackGoal::Raider(vanilla::illager::Role::Ravager))
+        {
+            self.ravager_collision(slot);
+        }
+        if self.entities.mob(slot).health <= 0.0 && self.entities.mob(slot).death_ticks == 20 {
             self.release_effects(super::effects::Living::Mob(slot));
         }
         let mob = self.entities.mob(slot);

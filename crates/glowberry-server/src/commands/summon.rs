@@ -72,6 +72,9 @@ fn summon(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
                 SummonError::DuplicateUuid => "commands.summon.failed.uuid",
             })
         })?;
+        if context.get("nbt").is_none() {
+            game.finalise_raider(slot);
+        }
         entity_display_name(&game.entities, slot)
     };
     feedback(

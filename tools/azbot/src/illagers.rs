@@ -1,8 +1,11 @@
 use super::buckets::{select, wait_for, wait_for_spawn};
 use azalea::{
     ecs::query::With,
-    entity::metadata::{EvokerFangs, Pillager, PillagerIsChargingCrossbow, Vex, Vindicator},
+    entity::metadata::{
+        EvokerFangs, Item, ItemItem, Pillager, PillagerIsChargingCrossbow, Vex, Vindicator,
+    },
     prelude::*,
+    registry::builtin::ItemKind,
 };
 
 pub async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
@@ -53,15 +56,31 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     }
     eyre::ensure!(charged && bot.health()? < health, "no crossbow hit");
     bot.wait_ticks(15).await;
-    bot.write_command_packet("tp @s 8.5 -60 10.5");
-    wait_for(bot, "missing captain drops", || {
-        let slots = bot.menu()?.slots();
-        Ok(["minecraft:white_banner", "minecraft:ominous_bottle"]
+    for _ in 0..12 {
+        if bot
+            .menu()?
+            .slots()
             .iter()
-            .all(|id| slots.iter().any(|stack| stack.kind().to_string() == *id)))
-    })
-    .await?;
-    println!("Captain charged, hit and dropped the banner and ominous bottle");
+            .any(|stack| stack.kind() == ItemKind::OminousBottle)
+        {
+            break;
+        }
+        if let Some(drop) = bot.nearest_entity_by::<&ItemItem, With<Item>>(|item: &ItemItem| {
+            item.0.kind() == ItemKind::OminousBottle
+        })? {
+            let at = drop.position()?;
+            bot.write_command_packet(&format!("tp @s {} -60 {}", at.x, at.z));
+        }
+        bot.wait_ticks(6).await;
+    }
+    eyre::ensure!(
+        bot.menu()?
+            .slots()
+            .iter()
+            .any(|stack| stack.kind() == ItemKind::OminousBottle),
+        "missing captain bottle"
+    );
+    println!("Captain charged, hit and dropped the ominous bottle");
     bot.write_command_packet("effect give @s instant_health 1 3");
     bot.wait_ticks(10).await;
     let health = bot.health()?;
@@ -80,11 +99,15 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     })
     .await?;
     bot.write_command_packet("effect give @s resistance 30 4");
-    bot.write_command_packet("tp @s 8.5 -60 5.5");
+    bot.write_command_packet("tp @s 8.5 -60 4.5");
     bot.wait_ticks(10).await;
     bot.write_command_packet("summon evoker 8.5 -60 14.5");
     let mut vex = false;
-    for _ in 0..240 {
+    // Vex hits can knock the player out of spell range or into the evoker's flee radius.
+    for tick in 0..240 {
+        if vex && tick % 15 == 0 {
+            bot.write_command_packet("tp @s 8.5 -60 4.5");
+        }
         vex |= bot.nearest_entity_by::<(), With<Vex>>(|_| true)?.is_some();
         if vex
             && bot

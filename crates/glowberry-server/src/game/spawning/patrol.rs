@@ -27,8 +27,8 @@ impl Game {
             return;
         }
         self.spawning.patrol_delay = 12000 + self.rng.below(1200) as u16;
-        if self.world.day_time() < 5 * 24000
-            || current_shade(&self.world) > 4
+        if self.world.day_time() < spawns::patrol_start()
+            || current_shade(&self.world) >= 4
             || self.rng.below(5) != 0
         {
             return;
@@ -65,6 +65,10 @@ impl Game {
         else {
             return;
         };
+        let biome = self.world.biome([x, player.position[1].floor() as i32, z]);
+        if !glowberry_data::BiomeClimate::get(biome).is_some_and(|b| b.patrols) {
+            return;
+        }
         let count = self
             .world
             .regional_difficulty(ChunkPos::of_block(BlockPos::new(x, 0, z)))
@@ -92,6 +96,11 @@ impl Game {
                     [x as f64, y as f64, z as f64],
                 );
                 illager::equip(&mut mob);
+                crate::game::mobs::illager::enchant_weapon(
+                    &mut mob,
+                    self.world.spawn_equipment_factor(chunk),
+                    &mut self.rng,
+                );
                 if i == 0 {
                     illager::banner(&mut mob);
                 }
@@ -101,9 +110,9 @@ impl Game {
                     data.insert(
                         "patrol_target",
                         Tag::int_array([
-                            x + self.rng.below(1000) as i32 - 500,
+                            self.rng.below(1000) as i32 - 500,
                             0,
-                            z + self.rng.below(1000) as i32 - 500,
+                            self.rng.below(1000) as i32 - 500,
                         ]),
                     );
                 }
@@ -120,48 +129,85 @@ impl Game {
 
     pub(in crate::game) fn patrol_goal(&mut self, slot: Slot) -> Option<Target> {
         let mob = self.entities.mob(slot);
-        if !mob.extra.as_ref()?.bool("Patrolling")? {
+        let data = mob.extra.as_ref()?;
+        if data.bool("Patrolling") != Some(true) {
             return None;
         }
         let pos = mob.pos;
-        let mut goal = mob.extra.as_ref()?.int_array("patrol_target");
-        if goal.is_none() {
-            let bounds = Aabb {
-                min: pos.map(|x| x - 16.),
-                max: pos.map(|x| x + 16.),
-            };
-            let mut leader = None;
-            self.entities.visit_sections(&bounds, |s| {
-                if s.is_mob()
-                    && self.entities.mob(s).extra.as_ref().is_some_and(|n| {
-                        n.bool("PatrolLeader") == Some(true) && n.contains("patrol_target")
-                    })
-                {
-                    leader = Some(s);
-                }
-            });
-            goal = self
-                .entities
-                .mob(leader?)
-                .extra
-                .as_ref()?
-                .int_array("patrol_target");
+        let leader = data.bool("PatrolLeader") == Some(true);
+        let walk = |p: BlockPos| Target {
+            feet: [p.x as f64 + 0.5, p.y as f64, p.z as f64 + 0.5],
+            eyes: None,
+            pursuit: Some(Pursuit::Walk {
+                speed: if leader { 0.595 } else { 0.7 },
+            }),
+        };
+        if let Some(leg) = mob.path_target() {
+            return Some(walk(leg));
         }
-        let &[x, _, z] = goal? else { return None };
-        let dx = x as f64 - pos[0];
-        let dz = z as f64 - pos[2];
-        let scale = (10. / dx.hypot(dz)).min(1.);
+        let mut pack = smallvec::SmallVec::<[Slot; 8]>::new();
+        self.entities.visit_sections(
+            &Aabb {
+                min: pos.map(|n| n - 16.),
+                max: pos.map(|n| n + 16.),
+            },
+            |s| {
+                if s != slot && s.is_mob() {
+                    let other = self.entities.mob(s);
+                    if other.health > 0.
+                        && other
+                            .extra
+                            .as_ref()
+                            .is_some_and(|n| n.bool("Patrolling") == Some(true))
+                    {
+                        pack.push(s);
+                    }
+                }
+            },
+        );
+        if pack.is_empty() {
+            Arc::make_mut(self.entities.mob_mut(slot).extra.as_mut()?).remove("Patrolling");
+            return None;
+        }
+        let &[x, y, z] = data.int_array("patrol_target")? else {
+            return None;
+        };
+        if !leader {
+            return Some(walk(BlockPos::new(x, y, z)));
+        }
+        let (dx, dz) = (x as f64 + 0.5 - pos[0], z as f64 + 0.5 - pos[2]);
+        if dx.hypot(dz) < 10. {
+            let [x, y, z] = pos.map(|n| n.floor() as i32);
+            let next = [
+                x + self.rng.below(1000) as i32 - 500,
+                y,
+                z + self.rng.below(1000) as i32 - 500,
+            ];
+            Arc::make_mut(self.entities.mob_mut(slot).extra.as_mut()?)
+                .insert("patrol_target", Tag::int_array(next));
+            return None;
+        }
+        // The recorded legs turn about 17 degrees to the side. The bend
+        // uses 40% of the offset rotated by 90 radians, not a quarter turn.
+        let (sin, cos) = 90_f64.sin_cos();
+        let (dx, dz) = (
+            dx - 0.4 * (cos * dx + sin * dz),
+            dz + 0.4 * (sin * dx - cos * dz),
+        );
+        let scale = 10. / dx.hypot(dz);
         let x = (pos[0] + dx * scale).floor() as i32;
         let z = (pos[2] + dz * scale).floor() as i32;
         let chunk = self
             .world
             .loaded(ChunkPos::of_block(BlockPos::new(x, 0, z)))?;
         let y = chunk.height(3, (x & 15) as usize, (z & 15) as usize);
-        Some(Target {
-            feet: [x as f64 + 0.5, y as f64, z as f64 + 0.5],
-            eyes: None,
-            pursuit: Some(Pursuit::Walk { speed: 0.7 }),
-        })
+        for s in pack {
+            let data = self.entities.mob_mut(s).extra.as_mut()?;
+            if data.bool("PatrolLeader") != Some(true) {
+                Arc::make_mut(data).insert("patrol_target", Tag::int_array([x, y, z]));
+            }
+        }
+        Some(walk(BlockPos::new(x, y, z)))
     }
 }
 
