@@ -1094,18 +1094,75 @@ fn registered_enchantment_effects_match_vanilla() {
                 assert_eq!(modifier.amount as f32, number(2));
                 assert_eq!((modifier.operation, fields[3]), (0, "ADD_VALUE"));
             }
-            "stationary" => {
-                game.world.set_block(
-                    glowberry_protocol::packets::block::BlockPos::new(8, 99, 4),
-                    glowberry_data::block::STONE,
+            "wear-roll" | "stationary" | "worn-still" => {
+                let floor = glowberry_protocol::packets::block::BlockPos::new(8, 99, 4);
+                game.world
+                    .set_block(floor, glowberry_data::block::SOUL_SAND);
+                let pos = game.players[0].position;
+                let slot = game.summon("minecraft:pig", pos, Compound::new()).unwrap();
+                let boots = gear("iron_boots", &["soul_speed"], 3);
+                let mob = game.entities.mob_mut(slot);
+                mob.on_ground = true;
+                mob.equip_loot("feet", &boots);
+                game.mob_boots(slot, pos);
+                let damage = |game: &Game| {
+                    super::super::survival::tool_damage(&game.entities.mob(slot).equipment("feet"))
+                        .unwrap()
+                        .0
+                };
+                if fields[0] == "wear-roll" {
+                    let trials = fields[1].parse::<i32>().unwrap();
+                    let mut extra = 0;
+                    for _ in 0..trials {
+                        if damage(&game) >= 100 {
+                            game.entities.mob_mut(slot).equip_loot("feet", &boots);
+                            game.mob_boots(slot, pos);
+                        }
+                        let before = damage(&game);
+                        assert!(!game.wear_mob_armour(slot, 2, "feet", 1));
+                        game.mob_boots(slot, pos);
+                        extra += damage(&game) - before - 1;
+                    }
+                    // Independent 4% rolls in the two runs.
+                    assert!(
+                        (extra as f32 - number(2)).abs() < 0.025 * trials as f32,
+                        "{line}: {extra}"
+                    );
+                    continue;
+                }
+                game.players[0].inventory.set_slot(8, boots);
+                game.players[0].last_tick_position[0] -= 1.;
+                game.tick_player_use(0);
+                // Settle any wear caused by activating Soul Speed itself.
+                while !crate::inventory::same_stack(
+                    game.players[0].inventory.slot(8),
+                    &game.players[0].sent_equipment[2],
+                ) {
+                    game.tick_player_use(0);
+                }
+                loop {
+                    let before = damage(&game);
+                    game.mob_boots(slot, pos);
+                    if damage(&game) == before {
+                        break;
+                    }
+                }
+                game.world.set_block(floor, glowberry_data::block::STONE);
+                if fields[0] == "worn-still" {
+                    game.wear_equipment(0, 8, 1, 52);
+                    assert!(!game.wear_mob_armour(slot, 2, "feet", 1));
+                }
+                game.tick_player_use(0);
+                game.mob_boots(slot, pos);
+                assert_eq!(
+                    game.entities.mob(slot).effects.location_efficiency(),
+                    number(1)
                 );
-                game.tick_boots(0, false);
                 assert_eq!(
                     game.players[0]
                         .location_modifiers("minecraft:movement_efficiency")
-                        .next()
-                        .unwrap()
-                        .amount as f32,
+                        .map(|m| m.amount as f32)
+                        .sum::<f32>(),
                     number(1)
                 );
             }

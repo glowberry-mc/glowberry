@@ -46,8 +46,10 @@ cargo test -p glowberry-data every_vanilla_enchantment_bakes
 
 The effects recording follows Soul Speed III from stone to soul sand,
 through the air, back to stone and onto soul soil. It compares both movement
-attributes and their slot-qualified modifier ids. A stationary tick after a
-floor replacement checks when the boost expires. A pig supplies the sound
+attributes and their slot-qualified modifier ids. A stationary pig ticks
+once after the floor changes to stone and again
+after its boots take damage. Another 4,000 durability changes on soul sand
+measure how often Soul Speed adds wear. A pig supplies the sound
 source and particle bounds, and its horizontal velocity on soul sand with
 and without the boots. Frost Walker runs mounted and on foot. Lunge uses a 30 degree pitch at six and seven food points for
 each level. The replay checks the motion packet, exhaustion and wear.

@@ -256,9 +256,34 @@ public final class EnchantmentProbe {
                 player.getAttribute(Attributes.MOVEMENT_SPEED).getModifiers().stream().map(m -> m.id().toString()).findFirst().orElse("-"),
                 player.getAttribute(Attributes.MOVEMENT_EFFICIENCY).getModifiers().stream().map(m -> m.id().toString()).findFirst().orElse("-"));
         }
+        var still = EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND);
+        still.setNoAi(true);
+        still.setPos(8.5, 99.875, 4.5);
+        var worn = boots.copy();
+        still.setItemSlot(EquipmentSlot.FEET, worn);
+        world.setBlockAndUpdate(floor, Blocks.SOUL_SAND.defaultBlockState());
+        int extra = 0;
+        int trials = 4000;
+        for (int i = 0; i <= trials; i++) {
+            int damage = (worn.getDamageValue() + 1) % 100;
+            worn.setDamageValue(damage);
+            still.setOnGround(true);
+            still.tick();
+            if (i > 0) extra += worn.getDamageValue() - damage;
+        }
+        out.printf("wear-roll\t%d\t%d%n", trials, extra);
+        // Let any wear from the last roll settle before replacing the floor.
+        int beforeWear;
+        do {
+            beforeWear = worn.getDamageValue();
+            still.tick();
+        } while (worn.getDamageValue() != beforeWear);
         world.setBlockAndUpdate(floor, Blocks.STONE.defaultBlockState());
-        player.tick();
-        out.printf("stationary\t%s%n", player.getAttributeValue(Attributes.MOVEMENT_EFFICIENCY));
+        still.tick();
+        out.printf("stationary\t%s%n", still.getAttributeValue(Attributes.MOVEMENT_EFFICIENCY));
+        worn.setDamageValue(worn.getDamageValue() + 1);
+        still.tick();
+        out.printf("worn-still\t%s%n", still.getAttributeValue(Attributes.MOVEMENT_EFFICIENCY));
         EnchantmentHelper.stopLocationBasedEffects(player);
         pig.setPos(8.5, 100, 4.5);
         pig.setOnGround(true);

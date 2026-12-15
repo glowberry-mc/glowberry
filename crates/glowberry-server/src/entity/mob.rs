@@ -1539,7 +1539,7 @@ impl Mob {
             };
             friction
         };
-        if !wet && !in_lava {
+        if !wet {
             let [x, y, z] = self.pos;
             let factor = terrain
                 .block(block_at([x, y - 0.500001, z]))
