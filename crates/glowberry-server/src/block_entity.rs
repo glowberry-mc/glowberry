@@ -463,6 +463,8 @@ pub struct MovingBlock {
     pub source: bool,
     /// Half blocks travelled so far. At two it arrives on its next tick.
     pub steps: u8,
+    /// Progress at load or at the start of the most recent advance.
+    pub saved_steps: u8,
     /// The game tick it last advanced on, as far as the low bits tell.
     pub ticked: u32,
 }
@@ -470,12 +472,14 @@ pub struct MovingBlock {
 impl MovingBlock {
     fn from_nbt(nbt: &Compound) -> Option<Self> {
         let entry = glowberry_anvil::BlockStateEntry::from_tag(nbt.get("blockState")?.clone());
+        let steps = (nbt.float("progress").unwrap_or(0.0) * 2.0).clamp(0.0, 2.0) as u8;
         Some(Self {
             state: crate::world::block_state(&entry.ok()?).ok()?,
             facing: *DIRECTION_IDS.get(usize::try_from(nbt.int("facing")?).ok()?)?,
             extending: nbt.bool("extending").unwrap_or(false),
             source: nbt.bool("source").unwrap_or(false),
-            steps: (nbt.float("progress").unwrap_or(0.0) * 2.0).clamp(0.0, 2.0) as u8,
+            steps,
+            saved_steps: steps,
             ticked: 0,
         })
     }
@@ -488,7 +492,7 @@ impl MovingBlock {
         );
         nbt.insert("facing", facing.unwrap_or(0) as i32);
         // Vanilla resumes at the start of the last half step.
-        nbt.insert("progress", f32::from(self.steps.saturating_sub(1)) / 2.0);
+        nbt.insert("progress", f32::from(self.saved_steps) / 2.0);
         nbt.insert("extending", i8::from(self.extending));
         nbt.insert("source", i8::from(self.source));
     }

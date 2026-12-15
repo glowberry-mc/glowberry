@@ -568,6 +568,8 @@ public final class RedstoneProbe {
         for (Entity entity : world.getAllEntities()) {
             if (layout.name().startsWith("stroke_")) {
                 var v = entity.getDeltaMovement();
+                if (entity instanceof Player) lines.add("g " + entity.onGround());
+                if (entity instanceof PrimedTnt tnt) lines.add("f " + tnt.getFuse());
                 lines.add("v " + BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).getPath()
                     + " " + entity.getX() + " " + (entity.getY() - layout.y()) + " " + entity.getZ()
                     + " " + v.x + " " + v.y + " " + v.z);

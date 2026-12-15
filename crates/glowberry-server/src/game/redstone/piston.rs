@@ -1,13 +1,13 @@
 //! A stroke advances after entity travel. Only the leading faces push.
 //! Honey also carries grounded feet above its inset top.
-use glowberry_data::{Aabb, SoundEventId, block};
+use glowberry_data::{Aabb, block};
 use glowberry_protocol::packets::block::BlockPos;
 use smallvec::SmallVec;
 
 use super::{BlockWorld, Entities, GameMode, Player, intersects};
 use crate::{
     block_entity::MovingBlock,
-    entity::{ITEMS, Slot, physics},
+    entity::{CLOUDS, Slot, physics},
     world::World,
 };
 
@@ -109,6 +109,9 @@ impl Pushes {
         };
         let slime = moving.state == block::SLIME_BLOCK;
         let frames = entities.displace(&area, |pool, slot, body| {
+            if slot.pool() == CLOUDS {
+                return None;
+            }
             let moved = push(
                 level.world().unwrap(),
                 pool.identity(slot).0,
@@ -120,20 +123,15 @@ impl Pushes {
             } else {
                 slime.then_some(sign)
             };
-            if slot.pool() == ITEMS {
-                let item = pool.item_mut(slot);
-                if let Some(speed) = speed {
-                    item.vel[axis] = speed;
-                    item.sync.urgent = true;
-                }
+            if let Some(speed) = speed {
+                pool.set_piston_velocity(slot, axis, speed);
+            }
+            let grounded = moved.collided[1] && sign < 0.;
+            if slot.pool() == crate::entity::ITEMS {
                 // Even a horizontal move wakes the resting item's physics.
-                item.on_ground = moved.collided[1] && sign < 0.;
+                pool.item_mut(slot).on_ground = grounded;
             } else if slot.is_mob() {
-                let mob = pool.mob_mut(slot);
-                if let Some(speed) = speed {
-                    mob.vel[axis] = speed;
-                }
-                mob.on_ground = moved.collided[1] && sign < 0.;
+                pool.mob_mut(slot).on_ground = grounded;
             }
             Some(moved.delta)
         });
@@ -157,21 +155,9 @@ impl Pushes {
                 }
                 player.position[axis] += moved.delta[axis];
                 player.moved = true;
-                if honey && body.min[1] >= top - 1e-7 {
-                    // A moving carrier sounds like stone underfoot. Vanilla
-                    // counts 0.6 steps per horizontal block across strokes.
-                    let next = player.piston_steps.ceil().max(1.);
-                    player.piston_steps += moved.delta[axis].abs() as f32 * 0.6;
-                    if player.piston_steps > next {
-                        level.play_sound_at(
-                            Some(player.entity_id),
-                            player.position,
-                            SoundEventId::from_name("minecraft:block.stone.step").unwrap(),
-                            7,
-                            0.15,
-                            1.,
-                        );
-                    }
+                // The player recordings retain ground contact on sideways pushes.
+                if axis == 1 {
+                    player.on_ground = moved.collided[1] && sign < 0.;
                 }
             }
         }

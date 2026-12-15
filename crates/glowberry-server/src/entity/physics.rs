@@ -502,15 +502,17 @@ pub(crate) fn block_collisions<'a>(
                 }),
         )
         // The carrier lives at the destination, up to one cell outside
-        // the sweep. Look only in that neighbourhood, even on piston walls.
+        // the sweep. Reject distant carriers before looking up their shapes.
         .chain(terrain.piston_world().into_iter().flat_map(move |world| {
-            (lo[0] - 1..=hi[0] + 1)
-                .flat_map(move |x| {
-                    (lo[2] - 1..=hi[2] + 1).flat_map(move |z| {
-                        (lo[1] - 2..=hi[1] + 1).map(move |y| BlockPos::new(x, y, z))
-                    })
+            world
+                .moving_blocks
+                .iter()
+                .copied()
+                .filter(move |p| {
+                    (lo[0] - 1..=hi[0] + 1).contains(&p.x)
+                        && (lo[2] - 1..=hi[2] + 1).contains(&p.z)
+                        && (lo[1] - 2..=hi[1] + 1).contains(&p.y)
                 })
-                .filter(move |&p| world.block(p).block() == block::MOVING_PISTON.block())
                 .filter_map(move |p| Some((p, world.moving_block(p)?)))
                 .flat_map(|(p, moving)| moving.collision(p))
         }))

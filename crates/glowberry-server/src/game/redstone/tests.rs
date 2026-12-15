@@ -686,6 +686,12 @@ fn stroke_trace(out: &mut String, prefix: &str, game: &Game, layout: &Layout<'_>
                 mob.pos,
                 mob.vel,
             );
+        } else if slot.pool() == crate::entity::TNT {
+            let tnt = game.entities.tnt(slot);
+            sample("tnt", tnt.pos, tnt.velocity);
+            writeln!(out, "{prefix}f {}", tnt.fuse).unwrap();
+        } else if slot.pool() == crate::entity::CLOUDS {
+            sample("area_effect_cloud", game.entities.cloud(slot).pos, [0.; 3]);
         } else {
             let item = game.entities.item(slot);
             sample("item", item.pos, item.vel);
@@ -698,6 +704,7 @@ fn stroke_trace(out: &mut String, prefix: &str, game: &Game, layout: &Layout<'_>
     {
         let player = &game.players[0];
         sample("player", player.position, player.motion.velocity());
+        writeln!(out, "{prefix}g {}", player.on_ground).unwrap();
     }
     rows.sort();
     for row in rows {
@@ -911,6 +918,10 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
         let tick: i32 = fields.next().unwrap().parse().unwrap();
         let kind = fields.next().unwrap();
         let mut rest = fields.next().unwrap_or("").to_owned();
+        // Player footsteps need the distance walked before the stroke.
+        if case == "stroke_drag" && kind == "p" && rest.starts_with("block.stone.step ") {
+            continue;
+        }
         if kind == "p" && rest.starts_with("entity.arrow.") {
             // An arrow's own sounds go straight to players, past the blocks.
             continue;

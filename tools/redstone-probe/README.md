@@ -101,13 +101,19 @@ slime, honey on both strokes, a launch and a chicken riding a pig. The
 mount moves after its turn in the entity list, so the passenger catches up
 on the next tick. Resting items use the same phase of their four-tick clock
 in both runs. `stand x y z` places a survival player on the surface with no
-client movement reports. The player receives no position or velocity
-correction for the stroke.
+client movement reports. In this probe the player receives no position or
+velocity correction for the stroke. Lifts clear ground contact, while horizontal
+pushes and honey keep it. The comparison skips the footstep in
+`stroke_drag` because the server does not track player walking distance.
+`stroke_tnt_slime` checks all three velocity and position components as
+well as the fuse. The cloud beside the slime in `stroke_cloud` stays put.
 
 `stroke_save` saves and reloads a carried block halfway through each stroke.
-The saved progress trails the live progress by half a block. The collision
-comparison hashes the occupied sixteenths of a block in coordinate order,
-so different ways to divide the same shape into boxes compare equal.
+The saved progress trails the live progress by half a block after a tick.
+`stroke_resave` reloads twice before the next tick, keeping the progress
+from the first save. The collision comparison hashes occupied sixteenths
+of a block in coordinate order, so different ways to divide the same shape
+into boxes compare equal.
 
 `tools/azbot/run-e2e.sh piston-entities <server> <bot>` runs the flat survival
 check. Azalea lacks moving piston physics, so the bot predicts the slime
@@ -185,6 +191,8 @@ Each line starts with the case name and the tick.
 | `p sound x y z volume pitch` | A sound. The test leaves the pitch out, since many are random. |
 | `x X Y Z power` | An explosion. |
 | `=` | Every sampled block that differs from the tick before. |
+| `g grounded` | Player ground contact after a stroke tick. |
+| `f fuse` | Ticks left on the primed TNT in the slime layout. |
 | `v type x y z vx vy vz` | Position and velocity in a piston layout. |
 | `b x,y,z progress hash` | Saved progress and live collision shape. |
 | `m x,y,z state direction extending source progress` | A moving piston block. |

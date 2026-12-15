@@ -18,7 +18,6 @@ use super::buckets::{select, wait_for, wait_for_spawn};
 
 static EXTENDED: AtomicI32 = AtomicI32::new(0);
 static ITEM: AtomicI32 = AtomicI32::new(-1);
-static AIRBORNE: AtomicBool = AtomicBool::new(false);
 static LAUNCHED: AtomicBool = AtomicBool::new(false);
 
 pub(super) async fn handle(bot: Client, event: Event) -> Result<()> {
@@ -56,11 +55,6 @@ pub(super) async fn handle(bot: Client, event: Event) -> Result<()> {
             }
             _ => {}
         },
-        // The two clients of the block event (local physics and the
-        // server's item tracker) can be several ticks apart under load.
-        Event::Tick if EXTENDED.load(Relaxed) == 72 && bot.position()?.y > -55. => {
-            AIRBORNE.store(true, Relaxed);
-        }
         Event::Death(_) | Event::Disconnect(_) | Event::ConnectionFailed(_) => {
             eprintln!("Piston test failed: {event:?}");
             std::process::exit(1);
@@ -123,10 +117,8 @@ async fn check(bot: &Client) -> Result<()> {
         })
         .await?;
         if base == 72 {
-            wait_for(bot, "player did not rise after slime extension", || {
-                Ok(AIRBORNE.load(Relaxed) || bot.position()?.y > -55.)
-            })
-            .await?;
+            // Azalea predicts our own impulse above. Only the tracked item
+            // can tell us whether the server applied the launch.
             wait_for(bot, "server did not launch the item", || {
                 Ok(LAUNCHED.load(Relaxed))
             })
