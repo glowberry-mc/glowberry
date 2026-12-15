@@ -50,6 +50,11 @@ pub(super) struct Parked {
 
 impl Game {
     #[cfg(feature = "embedded")]
+    pub(super) fn has_worldgen_loans(&self) -> bool {
+        self.world.has_worldgen_loans() || self.parked.iter().any(|p| p.world.has_worldgen_loans())
+    }
+
+    #[cfg(feature = "embedded")]
     pub(super) fn open_worlds(&mut self) -> impl Iterator<Item = &mut World> {
         std::iter::once(&mut self.world).chain(self.parked.iter_mut().map(|p| &mut p.world))
     }

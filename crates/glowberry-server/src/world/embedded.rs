@@ -1,13 +1,15 @@
 //! A world folder owned entirely by the host. Only the IO workers see the
 //! working copy. The host can export a checkpoint or take the final save.
 
+#[cfg(test)]
+pub(crate) use super::storage::save_bytes;
 use super::*;
 pub(super) mod jobs;
 mod transfer;
 use crate::player_data::Statistics;
 use glowberry_anvil::region::MemoryRegion;
 use glowberry_nbt::{Compound, Limits, Tag};
-pub use jobs::WorldgenWorker;
+pub use jobs::{WorldgenJob, WorldgenReply, WorldgenWorker};
 use std::sync::{Mutex, MutexGuard};
 
 /// World-relative file names use forward slashes on every platform.
@@ -31,7 +33,7 @@ impl Bounds {
 
 #[derive(Default)]
 struct Store {
-    external_worldgen: bool,
+    external_worldgen: Option<u64>,
     files: WorldFiles,
     regions: HashMap<String, MemoryRegion>,
     error: Option<String>,
@@ -57,11 +59,11 @@ fn player_path(uuid: u128) -> String {
 }
 
 impl Files {
-    pub(super) fn external_worldgen(&self) -> bool {
+    pub(super) fn external_worldgen(&self) -> Option<u64> {
         self.store().external_worldgen
     }
 
-    pub(crate) fn new(files: WorldFiles, external_worldgen: bool) -> Self {
+    pub(crate) fn new(files: WorldFiles, external_worldgen: Option<u64>) -> Self {
         Self(Arc::new(Mutex::new(Store {
             files,
             external_worldgen,
@@ -322,7 +324,7 @@ impl Store {
 }
 
 impl World {
-    pub(crate) fn take_worldgen_job(&mut self, peaceful: bool) -> Option<Vec<u8>> {
+    pub(crate) fn take_worldgen_job(&mut self, peaceful: bool) -> Option<WorldgenJob> {
         self.io.take_job(peaceful)
     }
 

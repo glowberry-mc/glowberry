@@ -135,7 +135,7 @@ impl ChunkLight {
     }
 
     /// Restore trusted bytes produced by [Self::write_prelit] at this height.
-    pub fn read_prelit(height: Height, mut input: &[u8]) -> Self {
+    pub fn read_prelit(height: Height, input: &mut &[u8]) -> Self {
         use bytes::Buf;
         let mut light = Self::new(height);
         light.tops = std::array::from_fn(|_| input.get_u64());

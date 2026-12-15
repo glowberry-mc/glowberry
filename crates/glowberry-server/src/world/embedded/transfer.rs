@@ -99,6 +99,12 @@ pub(super) fn read(input: &mut &[u8], at: ChunkPos, chunk: &mut Chunk, terrain: 
         post_processing,
         noise_biomes,
     }));
+    // A retry replaces the previous decode, including an empty payload.
+    chunk.block_entities.clear();
+    chunk.ticks = None;
+    if let Some(retained) = &mut chunk.retained {
+        retained.extra = Default::default();
+    }
     if input.get_u8() != 0 {
         let mut extra =
             glowberry_nbt::read_disk_compound_slice(input, Limits::unlimited()).unwrap();
