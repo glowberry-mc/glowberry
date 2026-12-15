@@ -6,7 +6,7 @@ use crate::{
 };
 use glowberry_data::ItemId;
 
-fn bottle(item: &str, contents: &str) -> ItemStack {
+pub(super) fn bottle(item: &str, contents: &str) -> ItemStack {
     let id = StaticRegistry::get("minecraft:potion")
         .unwrap()
         .id_of(contents)

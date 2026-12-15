@@ -402,3 +402,62 @@ pub(super) static NAUTILUS: MobType = MobType {
     },
     ..MOUNT
 };
+
+pub const INFECTED: &str = "minecraft:zombie_villager";
+
+pub fn infects(name: &str) -> bool {
+    matches!(
+        name,
+        "minecraft:zombie"
+            | "minecraft:husk"
+            | "minecraft:drowned"
+            | INFECTED
+            | "minecraft:frostbite"
+    )
+}
+
+pub(super) const ZOMBIE_VILLAGER: MobType = MobType {
+    translation: "entity.minecraft.zombie_villager",
+    sounds: &sounds!("zombie_villager"),
+    hooks: MobHooks {
+        water_conversion: None,
+        metadata: Some(|mob, values| {
+            ZOMBIE.hooks.metadata.unwrap()(mob, values);
+            let nbt = mob.extra.as_deref();
+            let data = nbt.and_then(|n| n.compound("VillagerData"));
+            values.push((
+                22,
+                EntityData::Bool(
+                    nbt.and_then(|n| n.bool("VillagerDataFinalized"))
+                        .unwrap_or(data.is_some()),
+                ),
+            ));
+            let id = |registry, field: &str, default| {
+                glowberry_data::StaticRegistry::get(registry)
+                    .and_then(|r| r.id_of(data.and_then(|d| d.str(field)).unwrap_or(default)))
+                    .unwrap_or(0) as u8
+            };
+            values.push((
+                20,
+                EntityData::Bool(
+                    nbt.and_then(|n| n.int("ConversionTime"))
+                        .is_some_and(|t| t >= 0),
+                ),
+            ));
+            values.push((
+                21,
+                EntityData::VillagerData {
+                    kind: id("minecraft:villager_type", "type", "minecraft:plains"),
+                    profession: id(
+                        "minecraft:villager_profession",
+                        "profession",
+                        "minecraft:none",
+                    ),
+                    level: data.and_then(|d| d.int("level")).unwrap_or(1),
+                },
+            ));
+        }),
+        ..ZOMBIE.hooks
+    },
+    ..ZOMBIE
+};

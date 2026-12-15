@@ -1099,3 +1099,28 @@ and the delay in each pose, including the minimum of 400 ticks.
 tools/mob-probe/run.sh "$ref/idle" camel-idle
 GLOWBERRY_CAMEL_IDLE="$ref/idle/mobs.txt" cargo test -p glowberry-server --lib idle_mounts_match_vanilla
 ```
+
+## Village mobs
+
+Use a fresh directory for the flat world. The probe creates each attacker on
+Hard, then changes the difficulty before the lethal hit. This lets it test
+Peaceful even though a summon on Peaceful would fail.
+
+```sh
+tools/mob-probe/run.sh "$ref/village-mobs" village-mobs
+GLOWBERRY_VILLAGE_MOBS_TRACE="$ref/village-mobs/mobs.txt" cargo test -p glowberry-server --lib mobs::village
+```
+
+Each difficulty gets 32 attacks. The first Hard conversion records the farmer,
+its offers and gossip before and after the apple. Give the zombie an iron
+helmet and a guaranteed shovel drop, then check the recovered farmer and
+loose items. A fresh entity loads the
+saved state with three ticks left. The Rust conversion test also saves and
+reloads the actual infected farmer and compares both reputation scores.
+
+The gathering plots hold villagers near one another after sleep. A visible
+zombie tests the panic threshold at two and three villagers. Without it,
+the plots test gossip at four and five. The first successful gossip tick
+varies. The remaining rows cover an iron repair, shearing, snowballs, the
+trader's drink at night and by day, offers and a four tick despawn. Drink
+times start when the item appears in hand.

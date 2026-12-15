@@ -34,6 +34,7 @@ pub(super) type Wire = Arc<Mutex<Packets>>;
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Visit {
     Trade,
+    Mobs,
     Claim,
     Return,
 }
@@ -48,6 +49,7 @@ pub(super) async fn handle(
         Event::Spawn => {
             let result = match visit {
                 Visit::Trade => check(&bot, &wire).await,
+                Visit::Mobs => village_mobs(&bot, &wire).await,
                 Visit::Claim => claim(&bot).await,
                 Visit::Return => return_visit(&bot, &wire).await,
             };
@@ -452,5 +454,131 @@ async fn return_visit(bot: &Client, wire: &Wire) -> eyre::Result<()> {
         "[{}] unloaded claim survived and map points to the village",
         bot.username()
     );
+    Ok(())
+}
+
+async fn village_mobs(bot: &Client, wire: &Wire) -> eyre::Result<()> {
+    use super::buckets::{select, wait_for};
+    use azalea::entity::metadata::{
+        Converting, IronGolem, Item, ItemItem, SnowGolem, TraderLlama, WanderingTrader,
+        ZombieVillager,
+    };
+    for command in [
+        "gamerule spawn_mobs false",
+        "difficulty hard",
+        "time set midnight",
+        "tp @s 8.5 -60 8.5",
+        "setblock 11 -60 8 iron_block",
+        "setblock 11 -59 8 iron_block",
+        "setblock 10 -59 8 iron_block",
+        "setblock 12 -59 8 iron_block",
+        "setblock 11 -58 8 carved_pumpkin",
+        "setblock 5 -60 8 snow_block",
+        "setblock 5 -59 8 snow_block",
+        "setblock 5 -58 8 carved_pumpkin",
+    ] {
+        bot.write_command_packet(command);
+    }
+    wait_for(bot, "missing built defenders", || {
+        Ok(bot
+            .nearest_entity_by::<(), With<IronGolem>>(|_| true)?
+            .is_some()
+            && bot
+                .nearest_entity_by::<(), With<SnowGolem>>(|_| true)?
+                .is_some())
+    })
+    .await?;
+    bot.write_command_packet("kill @e[type=iron_golem]");
+    bot.write_command_packet("kill @e[type=snow_golem]");
+    for kind in [ItemKind::IronIngot, ItemKind::Snowball] {
+        wait_for(bot, "missing golem loot", || {
+            Ok(count(bot, kind)? > 0
+                || bot
+                    .nearest_entity_by::<&ItemItem, With<Item>>(|i: &ItemItem| i.0.kind() == kind)?
+                    .is_some())
+        })
+        .await?;
+    }
+    println!("Both defenders formed and dropped their loot");
+    for cmd in [
+        "give @s golden_apple",
+        "gamemode creative",
+        "summon villager 8.5 -60 10.5 {NoAI:1b,Health:1f,VillagerData:{profession:\"minecraft:farmer\",level:2,type:\"minecraft:plains\"}}",
+        "summon zombie 9.5 -60 10.5",
+    ] {
+        bot.write_command_packet(cmd);
+    }
+    wait_for(bot, "no infection", || {
+        Ok(bot
+            .nearest_entity_by::<(), With<ZombieVillager>>(|_| true)?
+            .is_some())
+    })
+    .await?;
+    bot.write_command_packet("kill @e[type=zombie]");
+    bot.write_command_packet("gamemode survival");
+    bot.write_command_packet("effect give @e[type=zombie_villager] weakness 60");
+    bot.wait_ticks(6).await;
+    select(bot, "minecraft:golden_apple").await?;
+    let zombie = bot
+        .nearest_entity_by::<(), With<ZombieVillager>>(|_| true)?
+        .unwrap();
+    interact(bot, zombie.minecraft_id()?.0);
+    wait_for(bot, "apple did not start conversion", || {
+        Ok(zombie.component::<Converting>()?.0)
+    })
+    .await?;
+    // Resume from a saved last second so CI needn't idle for three to five minutes.
+    bot.write_command_packet("kill @e[type=zombie_villager]");
+    bot.write_command_packet(r#"summon zombie_villager 8.5 -60 10.5 {NoAI:1b,ConversionTime:12,ConversionPlayer:[I;1089854291,-1535495186,-1309222130,551476948],VillagerData:{profession:"minecraft:farmer",type:"minecraft:plains",level:1}}"#);
+    bot.wait_ticks(22).await;
+    let farmer = bot
+        .nearest_entity_by::<(), With<Villager>>(|_| true)?
+        .ok_or_else(|| eyre::eyre!("missing cured farmer"))?;
+    let offers = open(bot, wire, farmer.minecraft_id()?.0).await?;
+    eyre::ensure!(
+        offers.villager_level == 1
+            && offers.offers.len() == 2
+            && offers.offers.iter().all(|o| o.special_price_diff == -6),
+        "wrong cure discount {offers:?}"
+    );
+    bot.get_inventory()?.close();
+    println!("The cured farmer discounted both trades by six");
+    for cmd in [
+        "time set noon",
+        "summon wandering_trader 9.5 -60 8.5 {NoAI:1b,UUID:[I;0,0,0,42],DespawnDelay:60}",
+        "summon trader_llama 10.5 -60 9.5 {leash:{UUID:[I;0,0,0,42]}}",
+        "summon trader_llama 10.5 -60 7.5 {leash:{UUID:[I;0,0,0,42]}}",
+    ] {
+        bot.write_command_packet(cmd);
+    }
+    wait_for(bot, "missing caravan", || {
+        Ok(bot
+            .nearest_entity_by::<(), With<TraderLlama>>(|_| true)?
+            .is_some()
+            && bot
+                .nearest_entity_by::<(), With<WanderingTrader>>(|_| true)?
+                .is_some())
+    })
+    .await?;
+    let merchant = bot
+        .nearest_entity_by::<(), With<WanderingTrader>>(|_| true)?
+        .unwrap();
+    let offers = open(bot, wire, merchant.minecraft_id()?.0).await?;
+    eyre::ensure!(
+        offers.offers.len() == 9 && !offers.show_progress && !offers.can_restock,
+        "wrong trader offers"
+    );
+    bot.get_inventory()?.close();
+    bot.wait_ticks(65).await;
+    wait_for(bot, "caravan remained", || {
+        Ok(bot
+            .nearest_entity_by::<(), With<TraderLlama>>(|_| true)?
+            .is_none()
+            && bot
+                .nearest_entity_by::<(), With<WanderingTrader>>(|_| true)?
+                .is_none())
+    })
+    .await?;
+    println!("The trader offered nine trades and the caravan despawned");
     Ok(())
 }

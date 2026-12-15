@@ -65,6 +65,14 @@ impl Game {
             crate::entity::mob::vanilla::bee::NAME => {
                 self.anger_bees(self.entities.mob(slot).pos, player, 16.0)
             }
+            "minecraft:iron_golem" if self.entities.mob(slot).state[0] == 0 => {
+                let until = anger_expiry(self.world.game_time(), &mut self.rng);
+                set_anger(
+                    self.entities.mob_mut(slot),
+                    self.players[player].uuid.as_u128(),
+                    until,
+                );
+            }
             ZOMBIFIED => {
                 self.start_zombified_anger(slot, player);
                 self.alert_zombified_neighbours(slot, player);
@@ -312,10 +320,18 @@ impl Game {
             replacement.health = mob.health;
             replacement.age = mob.age;
         }
-        if matches!(mob.type_id.name(), "minecraft:pig" | "minecraft:villager") {
+        if matches!(mob.type_id.name(), "minecraft:pig" | "minecraft:villager")
+            && kind != crate::entity::mob::vanilla::zombie::INFECTED
+        {
             replacement.no_ai = mob.no_ai;
             std::sync::Arc::make_mut(replacement.extra.get_or_insert_with(Default::default))
                 .insert("PersistenceRequired", true);
+        }
+        if matches!(
+            kind,
+            "minecraft:villager" | crate::entity::mob::vanilla::zombie::INFECTED
+        ) {
+            super::village::transfer(mob, &mut replacement);
         }
         if mob.type_id.name() == "minecraft:pig" && kind == ZOMBIFIED {
             crate::entity::mob::nether::equip_zombified(&mut replacement);

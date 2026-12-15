@@ -22,7 +22,7 @@ structures=true
 args=("--$mode")
 case "$mode" in
     sleep|damage|glide|throw|projectiles|enchant-effects|fish|combat|ride|minecart|boat) ;;
-    storm|mounts) structures=false ;;
+    storm|mounts|village-mobs) structures=false ;;
     walk-flat) args=() ;;
     walk-seed-42) level=normal; args=() ;;
     nether) level=normal; structures=false ;;

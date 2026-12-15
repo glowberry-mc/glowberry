@@ -201,7 +201,7 @@ impl OpenContainer {
             level: progress.level,
             xp: progress.xp,
             show_progress: progress.show,
-            can_restock: true,
+            can_restock: progress.show,
         }));
     }
 

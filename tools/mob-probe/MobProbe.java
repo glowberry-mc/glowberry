@@ -153,7 +153,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("hearts", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
+            boolean live = List.of("hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -232,6 +232,8 @@ public final class MobProbe {
                     case "winter-review" -> winterReview(server.overworld());
                     case "village-work" -> villageWork(server.overworld());
                     case "trade-progress" -> tradeProgress(server.overworld());
+                    case "trader-spawns" -> traderSpawns(server.overworld());
+                    case "village-mobs" -> villageMobs(server.overworld());
                     case "village" -> village(server.overworld());
                     case "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat" -> trades(server.overworld(), mapsEnabled);
                     case "villager-restock" -> villagerRestock(server.overworld());
@@ -2055,6 +2057,182 @@ public final class MobProbe {
             var type = marker.type().unwrapKey().orElseThrow().identifier();
             dump.printf("marker %d %d %s %d %d %d%n", id.id(), map.scale, type,
                 marker.x(), marker.y(), marker.rot());
+        }
+    }
+
+    static void traderSpawns(ServerLevel world) throws Exception {
+        forceArea(world, 4);
+        var server = world.getServer();
+        var player = anchor(world, 1, 0, -60, 0, false);
+        var store = server.getDataStorage();
+        var data = store.computeIfAbsent(net.minecraft.world.level.saveddata.WanderingTraderData.TYPE);
+        var spawner = new net.minecraft.world.entity.npc.wanderingtrader.WanderingTraderSpawner(store);
+        dump.printf("initial %d %d%n", data.spawnDelay(), data.spawnChance());
+        for (boolean enabled : List.of(false, true)) {
+            world.getGameRules().set(GameRules.SPAWN_WANDERING_TRADERS, enabled, server);
+            for (int tick = 1; tick <= (enabled ? 2400000 : 2400); tick++) {
+                int previous = data.spawnDelay();
+                spawner.tick(world, true);
+                if (previous != data.spawnDelay() || tick == 2400) {
+                    var group = world.getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(80),
+                        m -> m.getType() == EntityTypes.WANDERING_TRADER || m.getType() == EntityTypes.TRADER_LLAMA);
+                    dump.printf("clock %s %d %d %d %d%n", enabled, tick, data.spawnDelay(), data.spawnChance(), group.size());
+                    for (var m : group) {
+                        dump.println("member " + saveMob(world, m));
+                        m.discard();
+                    }
+                    if (!group.isEmpty() && tick >= 144000) break;
+                }
+            }
+        }
+    }
+
+    static void villageMobs(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        var player = anchor(world, 700, 8.5, -60, 8.5, false);
+        player.setGameMode(GameType.SURVIVAL);
+        var hand = InteractionHand.MAIN_HAND;
+        var area = player.getBoundingBox().inflate(16);
+        for (var difficulty : Difficulty.values()) {
+            world.getServer().setDifficulty(Difficulty.HARD, true);
+            var zombie = placeMob(world, EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND), 9.5, -60, 8.5);
+            world.getServer().setDifficulty(difficulty, true);
+            int infected = 0;
+            for (int i = 0; i < 32; i++) {
+                var v = placeMob(world, villager(world, "farmer", 2, new CompoundTag()), 10.5, -60, 8.5);
+                v.getOffers();
+                v.setHealth(1);
+                zombie.doHurtTarget(world, v);
+                v.discard();
+                for (var other : world.getEntitiesOfClass(Mob.class, area, m -> m.getType() == EntityTypes.ZOMBIE_VILLAGER)) {
+                    infected++;
+                    if (difficulty == Difficulty.HARD && i == 0) {
+                        dump.println("infected " + saveMob(world, other));
+                        other.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+                        other.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SHOVEL));
+                        other.setGuaranteedDrop(EquipmentSlot.MAINHAND);
+                        other.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, 100));
+                        player.setItemInHand(hand, new ItemStack(Items.GOLDEN_APPLE));
+                        player.interactOn(other, hand, Vec3.ZERO);
+                        var saved = saveMob(world, other);
+                        dump.println("curing " + saved);
+                        saved.putInt("ConversionTime", 3);
+                        other.discard();
+                        var copy = EntityTypes.ZOMBIE_VILLAGER.create(world, EntitySpawnReason.LOAD);
+                        copy.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), saved));
+                        world.addFreshEntity(copy);
+                        for (int t = 1; t <= 4 && !copy.isRemoved(); t++) {
+                            copy.tick();
+                            dump.printf("cure %d %d%n", t, saveMob(world, copy).getIntOr("ConversionTime", -1));
+                        }
+                        for (var cured : world.getEntitiesOfClass(Villager.class, area, Entity::isAlive)) {
+                            dump.println("cured " + saveMob(world, cured));
+                            for (var item : world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, area)) {
+                                dump.println("cure_drop " + item.getItem().getItem());
+                                item.discard();
+                            }
+                            cured.discard();
+                        }
+                        copy.discard();
+                    }
+                    other.discard();
+                }
+            }
+            zombie.discard();
+            dump.printf("infection %s %d%n", difficulty, infected);
+        }
+        var time = world.getServer().getWorldData().overworldData();
+        for (boolean panic : List.of(true, false)) {
+            int threshold = panic ? 3 : 5;
+            for (int count = threshold - 1; count <= threshold; count++) {
+                var group = new ArrayList<Villager>();
+                for (int i = 0; i < count; i++) {
+                    var tag = new CompoundTag();
+                    var memories = new CompoundTag();
+                    var slept = new CompoundTag();
+                    slept.putLong("value", 2999);
+                    memories.put("minecraft:last_slept", slept);
+                    var brain = new CompoundTag();
+                    brain.put("memories", memories);
+                    tag.put("Brain", brain);
+                    group.add(placeMob(world, villager(world, "none", 1, tag), 8.5 + i * 0.5, -60, 8.5));
+                }
+                var threat = placeMob(world, EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND), 6.5, -60, 8.5);
+                if (!panic) threat.discard();
+                restockClock(world, "gather", 3000, 9500);
+                int first = -1;
+                for (int t = 1; t <= 1200; t++) {
+                    time.setGameTime(3000 + t);
+                    for (int i = 0; i < count; i++) {
+                        var v = group.get(i);
+                        v.setPos(8.5 + i * 0.5, -60, 8.5);
+                        v.setOnGround(true);
+                        world.tickNonPassenger(v);
+                    }
+                    var golems = world.getEntitiesOfClass(Mob.class, area.inflate(8), m -> m.getType() == EntityTypes.IRON_GOLEM);
+                    if (!golems.isEmpty()) {
+                        first = t;
+                        dump.println("guard " + saveMob(world, golems.getFirst()));
+                        golems.forEach(Entity::discard);
+                        break;
+                    }
+                }
+                dump.printf("gather %b %d %d%n", panic, count, first);
+                threat.discard();
+                group.forEach(Entity::discard);
+            }
+        }
+        var iron = placeMob(world, EntityTypes.IRON_GOLEM.create(world, EntitySpawnReason.COMMAND), 10.5, -60, 8.5);
+        iron.setHealth(40);
+        player.setItemInHand(hand, new ItemStack(Items.IRON_INGOT, 2));
+        player.interactOn(iron, hand, Vec3.ZERO);
+        dump.printf("repair %.0f %d%n", iron.getHealth(), player.getItemInHand(hand).getCount());
+        iron.discard();
+        var snow = placeMob(world, EntityTypes.SNOW_GOLEM.create(world, EntitySpawnReason.COMMAND), 10.5, -60, 8.5);
+        player.setItemInHand(hand, new ItemStack(Items.SHEARS));
+        player.interactOn(snow, hand, Vec3.ZERO);
+        snow.tick();
+        dump.println("snow " + saveMob(world, snow));
+        var target = placeMob(world, EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND), 13.5, -60, 8.5);
+        target.setNoAi(true);
+        for (int t = 1; t <= 100; t++) {
+            snow.setPos(10.5, -60, 8.5);
+            world.tickNonPassenger(snow);
+            var balls = world.getEntities(snow, area, e -> e.getType() == EntityTypes.SNOWBALL);
+            if (!balls.isEmpty()) {
+                dump.printf("snowball %d %b%n", t, world.getBlockState(snow.blockPosition()).is(Blocks.SNOW));
+                balls.forEach(Entity::discard);
+            }
+        }
+        target.discard();
+        snow.discard();
+        var visitor = placeMob(world, EntityTypes.WANDERING_TRADER.create(world, EntitySpawnReason.COMMAND), 10.5, -60, 8.5);
+        for (int hour : new int[]{18000, 6000}) {
+            restockClock(world, "visitor", 0, hour);
+            world.updateSkyBrightness();
+            boolean hidden = visitor.isInvisible();
+            int start = 0;
+            for (int t = 1; t <= 120; t++) {
+                visitor.setOnGround(true);
+                visitor.setPos(10.5, -60, 8.5);
+                world.tick(() -> true);
+                if (start == 0 && !visitor.getMainHandItem().isEmpty()) start = t;
+                if (visitor.isInvisible() != hidden) {
+                    dump.printf("drink %d %d %b%n", hour, t - start, visitor.isInvisible());
+                    break;
+                }
+            }
+        }
+        visitor.discard();
+        var trader = EntityTypes.WANDERING_TRADER.create(world, EntitySpawnReason.COMMAND);
+        var tag = new CompoundTag();
+        tag.putInt("DespawnDelay", 4);
+        trader.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), tag));
+        placeMob(world, trader, 10.5, -60, 8.5);
+        dump.println("offers " + trader.getOffers().size());
+        for (int t = 1; t <= 4; t++) {
+            trader.tick();
+            dump.printf("trader %d %d%n", t, saveMob(world, trader).getIntOr("DespawnDelay", -1));
         }
     }
 

@@ -380,13 +380,31 @@ const LLAMA: MobType = MobType {
 };
 pub const WANDERER: &str = "minecraft:wandering_trader";
 
-/// The trader keeps its original offers and inventory as unmodelled NBT.
-/// Only its lead and lifetime are needed for a loaded caravan.
+use crate::entity::mob::villager::Villager;
 static WANDERING_TRADER: MobType = MobType {
     translation: "entity.minecraft.wandering_trader",
     sounds: &sounds!("wandering_trader"),
     hooks: MobHooks {
+        read_field: Some(|mob, key, value| {
+            if key != "Offers" {
+                return false;
+            }
+            let mut v = Villager::new();
+            if !v.read(key, value) {
+                return false;
+            }
+            mob.data = Some(Box::new(v));
+            true
+        }),
+        write_fields: Some(|mob, n| {
+            if let Some(v) = mob.data::<Villager>() {
+                v.write_offers(n);
+            }
+        }),
         tick: Some(|mob, _| {
+            if mob.data::<Villager>().is_some_and(|v| v.customer.is_some()) {
+                return None;
+            }
             if let Some(nbt) = mob.extra.as_mut()
                 && let Some(delay) = nbt.int("DespawnDelay").filter(|d| *d > 0)
             {

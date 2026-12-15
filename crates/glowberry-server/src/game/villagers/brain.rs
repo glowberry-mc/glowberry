@@ -141,6 +141,9 @@ impl Game {
             return Some(hold);
         }
         if let Some(threat) = self.nearest_threat(slot) {
+            if now.rem_euclid(100) == 0 {
+                self.summon_defender(slot, 3);
+            }
             self.end_courtship(slot);
             self.wake_villager(slot, now);
             // Run directly away from it.
@@ -377,6 +380,12 @@ impl Game {
             }
         }
         None
+    }
+
+    pub(in crate::game) fn caravan_centre(&self, origin: BlockPos) -> BlockPos {
+        self.places_near(origin, Kind::Bell)
+            .first()
+            .map_or(origin, |&(_, pos)| pos)
     }
 
     fn places_near(&self, origin: BlockPos, kind: Kind) -> Vec<(i64, BlockPos)> {

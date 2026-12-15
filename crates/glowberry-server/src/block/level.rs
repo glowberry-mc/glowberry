@@ -274,6 +274,9 @@ pub enum Effect {
         pos: BlockPos,
         hand: Hand,
     },
+    BuildDefender {
+        pos: BlockPos,
+    },
     /// Check the pumpkin or statue again before replacing it with a mob.
     CopperGolem {
         pos: BlockPos,

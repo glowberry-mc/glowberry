@@ -308,6 +308,7 @@ impl Game {
                 .mob_mut(other)
                 .villager_mut()?
                 .hear(&outgoing, now);
+            self.summon_defender(slot, 5);
         }
         for stack in stacks {
             self.spawn_item(

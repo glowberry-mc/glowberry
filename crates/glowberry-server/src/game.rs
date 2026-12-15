@@ -2769,6 +2769,7 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
             | Effect::PutBook { .. }
             | Effect::UseSign { .. }
             | Effect::CopperGolem { .. }
+            | Effect::BuildDefender { .. }
             | Effect::UseRespawnBlock { .. }
             | Effect::AwardStat { .. }
             | Effect::EatCake { .. }

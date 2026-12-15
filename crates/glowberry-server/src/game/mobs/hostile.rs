@@ -184,7 +184,9 @@ impl Game {
             })
             .flatten();
         let frostbite = mob.ty.hooks.attack == Some(AttackGoal::IceBalls);
-        let hunts_mobs = frostbite || matches!(mob.ty.hooks.attack, Some(AttackGoal::Raider(_)));
+        let hunts_mobs = frostbite
+            || crate::entity::mob::vanilla::zombie::infects(mob.type_id.name())
+            || matches!(mob.ty.hooks.attack, Some(AttackGoal::Raider(_)));
         let mut prey = if hunts_mobs && mob.goal_target != 0 && target.is_none() {
             self.entities
                 .by_id(mob.goal_target)
@@ -358,6 +360,11 @@ impl Game {
                 return self.hop_goal(slot, target, hop);
             }
             _ => {}
+        }
+        if let Some(victim) = prey
+            && let Some(melee) = &hostile.melee
+        {
+            return Some(self.melee_goal(slot, Living::Mob(victim), melee, state, None));
         }
         let Some(index) = target else {
             mob.goals.set_hostile(state);
@@ -573,6 +580,12 @@ fn nearest_prey(entities: &Entities, mob: &Mob, range: f64) -> Option<Slot> {
 fn can_hunt(hunter: &Mob, prey: &Mob) -> bool {
     if prey.health <= 0. || prey.id == hunter.id {
         return false;
+    }
+    if crate::entity::mob::vanilla::zombie::infects(hunter.type_id.name()) {
+        return matches!(
+            prey.type_id.name(),
+            "minecraft:villager" | "minecraft:iron_golem" | "minecraft:wandering_trader"
+        );
     }
     if hunter.ty.hooks.attack == Some(AttackGoal::IceBalls) {
         return prey.villager().is_some();

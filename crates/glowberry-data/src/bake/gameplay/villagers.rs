@@ -40,7 +40,8 @@ struct SetRecord {
 struct TradeRecord {
     counts: [i32; 3],
     items: [ItemId; 3],
-    has_additional: u8,
+    // Bit 0 adds a second cost. Bit 1 requires water in the first bottle.
+    cost_flags: u8,
     double_price: u8,
     max_uses: i32,
     xp: i32,
@@ -109,6 +110,7 @@ pub(crate) fn trade_data() -> &'static TradeSets {
             .map(|r| {
                 let cost = |i: usize| Cost {
                     item: r.items[i],
+                    water: i == 0 && r.cost_flags & 2 != 0,
                     count: r.counts[i],
                 };
                 let m = &r.modifier;
@@ -116,7 +118,7 @@ pub(crate) fn trade_data() -> &'static TradeSets {
                 let extra_cost = m.extra_cost != 0;
                 Trade {
                     wants: cost(0),
-                    additional: (r.has_additional != 0).then(|| cost(1)),
+                    additional: (r.cost_flags & 1 != 0).then(|| cost(1)),
                     gives: cost(2),
                     max_uses: r.max_uses,
                     xp: r.xp,
@@ -145,6 +147,7 @@ pub(crate) fn trade_data() -> &'static TradeSets {
                             data.slice(m.effects),
                             |effect| (values.str(effect.name), effect.duration),
                         )),
+                        7 => Modifier::Potion(values.str(data.slice(m.names)[0])),
                         5 => Modifier::RandomPotion(names.get(
                             m.names,
                             data.slice(m.names),
@@ -238,10 +241,23 @@ pub(in crate::bake) fn bake_trades(
             matches!(level, "1" | "2" | "3" | "4" | "5").then_some(profession)
         })
         .collect();
-    for profession in profession_names {
+    for profession in profession_names
+        .into_iter()
+        .chain(["minecraft:wandering_trader"])
+    {
         let mut sets = [SetRecord::zeroed(); 5];
         for (level, set) in sets.iter_mut().enumerate() {
-            let file = File::resource("trade_set", &format!("{profession}/level_{}", level + 1));
+            let suffix = if profession == "minecraft:wandering_trader" {
+                let Some(name) = ["buying", "uncommon", "common"].get(level).copied() else {
+                    set.sequence = values.str_shared("");
+                    set.trades = out.slice_shared(&[] as &[u32]);
+                    continue;
+                };
+                name.to_owned()
+            } else {
+                format!("level_{}", level + 1)
+            };
+            let file = File::resource("trade_set", &format!("{profession}/{suffix}"));
             let doc = file.read(source)?;
             let tag = tag_name(&file, &doc["trades"], "trades")?;
             let mut members = Vec::new();
@@ -305,7 +321,14 @@ fn trade(
             None if index == 1 => continue,
             None => return Err(file.invalid("trade needs wants and gives")),
         };
-        if cost.get("components").is_some() {
+        if index == 0
+            && cost.get("components")
+                == Some(
+                    &serde_json::json!({"minecraft:potion_contents":{"potion":"minecraft:water"}}),
+                )
+        {
+            record.cost_flags |= 2;
+        } else if cost.get("components").is_some() {
             return Err(file.invalid("trade costs and results with components are unsupported"));
         }
         let name = file.text(&cost["id"], "item id")?;
@@ -315,7 +338,7 @@ fn trade(
             .get("count")
             .map_or(Ok(1), |n| file.integer(n, "item count"))?;
     }
-    record.has_additional = u8::from(costs[1].is_some());
+    record.cost_flags |= u8::from(costs[1].is_some());
     if let Some(predicate) = json.get("merchant_predicate") {
         let kinds = &predicate["predicate"]["minecraft:predicates"]["minecraft:villager/variant"];
         let names = match kinds.as_array() {
@@ -424,6 +447,10 @@ fn modifier(
                 .collect::<Result<Vec<_>, _>>()?;
             raw.effects = out.slice_shared(&effects);
             4
+        }
+        "minecraft:set_potion" => {
+            raw.names = out.slice_shared(&[values.str_shared(file.text(&entry["id"], "potion")?)]);
+            7
         }
         "minecraft:set_random_potion" => {
             let tag = tag_name(file, &entry["options"], "potion options")?;
