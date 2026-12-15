@@ -221,6 +221,7 @@ pub enum Effect<D> {
     },
     /// A bucket of water went up in smoke.
     Evaporation(BlockPos),
+    /// Dust particles released when a decorated pot accepts an item.
     PotInsert(BlockPos),
     /// The block at `pos` wants its scheduled tick in `delay` ticks.
     ScheduleTick {

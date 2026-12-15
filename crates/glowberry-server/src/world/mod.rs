@@ -412,6 +412,8 @@ pub struct World {
     pub(crate) removed_beacons: Vec<BlockPos>,
     /// Containers whose contents changed, for the comparators reading them.
     pub(crate) container_changes: Vec<BlockPos>,
+    /// Strokes whose dust and item preview go out next tick.
+    pub(crate) brush_previews: Vec<BlockPos>,
     /// Chance in what blocks do by themselves, such as which slot a
     /// dispenser fires.
     pub(crate) rng: crate::rng::Rng,
@@ -794,6 +796,7 @@ impl World {
             sign_editors: HashMap::new(),
             removed_beacons: Vec::new(),
             container_changes: Vec::new(),
+            brush_previews: Vec::new(),
             rng: crate::rng::new(),
             block_random: glowberry_terrain::random::Legacy::new(
                 crate::host::entropy().unwrap_or(0) as i64,

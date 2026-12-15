@@ -494,7 +494,7 @@ impl Game {
         self.after_attack(index, target, &weapon, health);
     }
 
-    fn nearby(&self, index: usize, area: Aabb) -> SmallVec<[Living; 8]> {
+    pub(super) fn nearby(&self, index: usize, area: Aabb) -> SmallVec<[Living; 8]> {
         let mut targets = SmallVec::new();
         for (other, player) in self.players.iter().enumerate() {
             if other != index

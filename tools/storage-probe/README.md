@@ -144,15 +144,37 @@ player can brush it from a fixed angle.
 work="$(mktemp -d)"
 GLOWBERRY_PROBE_WORK="$work/structures" tools/structure-probe/places.sh "$work" ruin_warm_large_8
 tools/run-java.sh tools/storage-probe/StorageProbe.java "$work/brush" archaeology "$work/place/ruin_warm_large_8.txt"
-GLOWBERRY_BRUSH_TRACE="$work/brush/vanilla.tsv" cargo test -p glowberry-server --lib game::tests::archaeology
+tools/run-java.sh tools/storage-probe/StorageProbe.java "$work/extra" archextra
+tools/run-java.sh tools/storage-probe/StorageProbe.java "$work/pots" potproj
+GLOWBERRY_STRUCTURE_PROBE="$work" cargo test -p glowberry-structures --test place
+GLOWBERRY_BRUSH_TRACE="$work/brush/vanilla.tsv" GLOWBERRY_BRUSH_EXTRA="$work/extra/vanilla.tsv" \
+  GLOWBERRY_POT_TRACE="$work/pots/vanilla.tsv" cargo test -p glowberry-server --lib game::tests::archaeology
 ```
 
-The two players record sounds and completion events. Each tick records
+The structure placement replay checks the generated loot table and seed
+against the same ruin dump. The brushing replay checks what happens to
+that saved data on the clear plot.
+
+The witness receives the chunk before brushing begins. Its block entity
+packets show the preview after a stroke on the next world tick, and
+during decay on the tick that changes the dust level. Each tick records
 the hand, wear, block, saved data and client preview. Sand and gravel use
 different faces. Two more runs turn away or switch items at tick 68. The
 last two reload the block entity at that tick, including the ruin sample.
 The first stroke consumes the table and seed. The rolled item survives
 the reload, while the face and stroke count are transient.
+
+The extra plots check eight seeds for each of the six archaeology tables,
+a cow blocking the view, walking out of reach and two players brushing
+different faces. Removing support after tick 29 or 30 gives the same
+fall on tick 31. The falling entity carries no loot.
+
+The projectile plot fires every supported type at a fresh pot with
+`projectiles_can_break_blocks` on and off. The large fireball has zero
+blast power to isolate the impact. A blaze owns the next two shots with
+`mob_griefing` on and off. A player throws snowballs in survival and
+adventure with mob griefing disabled. The last plots place a filled pot from item
+components, explode it and check a comparator beside an unopened loot pot.
 
 A seeded trial chamber pot reveals its contents on first use. The other
 pots get empty, compatible and incompatible clicks before breaking by hand,

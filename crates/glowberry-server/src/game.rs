@@ -2265,7 +2265,13 @@ impl Game {
         for pos in std::mem::take(&mut self.world.removed_beacons) {
             self.power_sound(pos, "minecraft:block.beacon.deactivate");
         }
-        for (pos, changed) in std::mem::take(&mut self.changes.chunks) {
+        // Vanilla flushes block changes before player use. A stroke appears
+        // in the next batch, whereas scheduled decay appears in this one.
+        let batch = std::mem::take(&mut self.changes.chunks);
+        for pos in self.world.brush_previews.drain(..) {
+            self.changes.record(pos, true);
+        }
+        for (pos, changed) in batch {
             if self.world.loaded(pos).is_none() {
                 continue;
             }

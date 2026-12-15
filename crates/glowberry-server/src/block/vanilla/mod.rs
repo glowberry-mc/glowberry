@@ -17,7 +17,7 @@ mod fire;
 pub(crate) mod interactions;
 pub(crate) mod lectern;
 pub use fire::burning_at;
-pub(crate) mod gravity;
+pub(crate) mod brushable;
 pub(crate) mod ice;
 mod plants;
 pub(crate) use plants::bee_growth;
@@ -62,7 +62,7 @@ impl Rules {
             let name = name.strip_prefix("minecraft:").unwrap();
             match name {
                 "suspicious_sand" | "suspicious_gravel" => {
-                    rules.register(block, &gravity::SUSPICIOUS)
+                    rules.register(block, &brushable::SUSPICIOUS)
                 }
                 "decorated_pot" => rules.register(block, &display::POT),
                 "jukebox" => rules.register(block, &display::JUKEBOX),

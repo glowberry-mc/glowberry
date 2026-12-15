@@ -52,7 +52,10 @@ fn brushing_matches_vanilla() {
         return;
     };
     let trace = std::fs::read_to_string(path).unwrap();
-    let (_dir, mut game, _packets) = fixture();
+    let (_dir, mut game, mut packets) = fixture();
+    game.players[0].chunks.sent.insert(ChunkPos::of_block(POS));
+    let mut preview = None;
+    let mut previews = 0;
     let mut sound = None;
     let mut completion = None;
     let mut rows = 0;
@@ -61,6 +64,13 @@ fn brushing_matches_vanilla() {
         let fields: Vec<_> = row.split_whitespace().collect();
         let plot = fields[0];
         match plot {
+            "preview" => {
+                // The initial setblock may flush before or after use starts.
+                if fields[1] != "{}" {
+                    assert!(preview.replace(probe_tag(fields[1])).is_none());
+                }
+                continue;
+            }
             "position" => {
                 let slot = game.entities.slots().nth(drops).unwrap();
                 let [x, y, z] = [1, 2, 3].map(|i| fields[i].parse::<f64>().unwrap());
@@ -100,7 +110,7 @@ fn brushing_matches_vanilla() {
                 blocks::SUSPICIOUS_SAND
             };
             game.world.set_block(POS, state);
-            let data = probe_tag(fields[5]).with("id", block::gravity::ID);
+            let data = probe_tag(fields[5]).with("id", block::brushable::ID);
             game.world
                 .set_block_entity(POS, BlockEntityData::from_nbt(Box::new(data)));
             click(&mut game, item("brush", 1));
@@ -127,6 +137,22 @@ fn brushing_matches_vanilla() {
             game.world.tick();
             game.run_scheduled_ticks();
             game.tick_player_use(0);
+            game.send_block_changes();
+            let mut updates = std::iter::from_fn(|| packets.try_recv().ok()).filter(|body| {
+                glowberry_protocol::Reader::new(body).varint().unwrap()
+                    == glowberry_data::packets::play::clientbound::BLOCK_ENTITY_DATA
+            });
+            let expected = preview.take().map(|tag| {
+                previews += 1;
+                let BlockEntityData::Brush(brush) = &game.world.block_entity(POS).unwrap().data
+                else {
+                    panic!("{row}")
+                };
+                assert_eq!(brush.update(), Tag::compound(tag), "{row}");
+                game.block_entity_packet(POS).unwrap()
+            });
+            assert_eq!(updates.next(), expected, "{row}");
+            assert!(updates.next().is_none(), "{row}");
         }
         let player = &game.players[0];
         assert_eq!(player.draw.is_some(), fields[2] == "true", "{row}");
@@ -171,6 +197,7 @@ fn brushing_matches_vanilla() {
         events.clear();
         rows += 1;
     }
+    assert_eq!(previews, 30);
     assert_eq!(rows, 6 * 176);
     assert_eq!(drops, 4);
     game.shutdown();
@@ -260,7 +287,13 @@ fn pot_breaks_match_vanilla() {
         game.world
             .set_block_entity(POS, BlockEntityData::from_nbt(Box::new(saved)));
         if tool == "arrow" {
-            game.hit_target_block(POS, [0.5, 140.5, 1.], 20, false);
+            game.hit_target_block(
+                POS,
+                [0.5, 140.5, 1.],
+                20,
+                false,
+                (crate::entity::arrow::NAME, 0),
+            );
         } else {
             let stack = if tool == "silk" {
                 bows::tests::enchanted("iron_pickaxe", "silk_touch", 1)
@@ -296,5 +329,328 @@ fn pot_breaks_match_vanilla() {
         cases += 1;
     }
     assert_eq!(cases, 4);
+    game.shutdown();
+}
+
+#[test]
+fn archaeology_seeds_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_BRUSH_EXTRA") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game, _packets) = fixture();
+    let mut checked = 0;
+    for plot in trace.split("seed ").skip(1) {
+        let (table, seed) = plot.lines().next().unwrap().split_once(' ').unwrap();
+        let drop = plot.lines().find_map(|s| s.strip_prefix("drop\t")).unwrap();
+        let wanted =
+            crate::loot::recording::decode(&format!("drop:{}", drop.split_once('\t').unwrap().0));
+        let got = crate::loot::single_stack(
+            &mut game.world,
+            &format!("minecraft:archaeology/{table}"),
+            seed.parse().unwrap(),
+            0.,
+        );
+        assert!(
+            crate::inventory::same_stack(&got, &wanted),
+            "{table} {seed}: {got:?} != {wanted:?}"
+        );
+        checked += 1;
+    }
+    assert_eq!(checked, 48);
+    game.shutdown();
+}
+
+#[test]
+fn brush_interruptions_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_BRUSH_EXTRA") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let mut lines = trace
+        .lines()
+        .filter(|s| {
+            matches!(
+                s.split_whitespace().next(),
+                Some("blockpre" | "blocked" | "fallpre" | "fall" | "two" | "distance" | "dist")
+            )
+        })
+        .peekable();
+    for plot in ["blockpre", "fallpre", "fallpre", "two", "distance"] {
+        let (_dir, mut game, _packets) = fixture();
+        let (state, loot) = if plot == "distance" {
+            (
+                blocks::SUSPICIOUS_GRAVEL,
+                "{LootTable:'minecraft:archaeology/trail_ruins_common',LootTableSeed:5L}",
+            )
+        } else {
+            (
+                blocks::SUSPICIOUS_SAND,
+                "{LootTable:'minecraft:archaeology/ocean_ruin_warm',LootTableSeed:42L}",
+            )
+        };
+        game.world.set_block(POS, state);
+        game.world.set_block_entity(
+            POS,
+            BlockEntityData::from_nbt(Box::new(probe_tag(loot).with("id", block::brushable::ID))),
+        );
+        let _second = (plot == "two").then(|| {
+            let packets = join_reader(&mut game, 2, "Bob");
+            let p = &mut game.players[1];
+            p.position = [3.5, 140., 0.5];
+            p.yaw = 90.;
+            p.pitch = 20.;
+            p.awaiting_teleport = None;
+            p.game_mode = GameMode::Survival;
+            p.inventory.set_slot(36, item("brush", 1));
+            packets
+        });
+        click(&mut game, item("brush", 1));
+        let mut ticks = 0;
+        while let Some(&row) = lines.peek() {
+            let f: Vec<_> = row.split_whitespace().collect();
+            if ticks > 0 && f[0] == "fallpre" && f[1] == "1" {
+                break;
+            }
+            if f[0] != plot
+                && !matches!(
+                    (plot, f[0]),
+                    ("blockpre", "blocked") | ("fallpre", "fall") | ("distance", "dist")
+                )
+            {
+                break;
+            }
+            lines.next();
+            match (f[0], f[1]) {
+                ("distance", _) => {
+                    game.players[0].position[2] = f[1][2..].parse().unwrap();
+                    game.players[0].pitch = f[2][6..].parse().unwrap();
+                    continue;
+                }
+                ("blocked", "1") => {
+                    game.summon(
+                        "minecraft:cow",
+                        [0.5, 140., 2.],
+                        probe_tag("{NoAI:1b,NoGravity:1b}"),
+                    )
+                    .unwrap();
+                }
+                ("fall", "1") => {
+                    let mut level =
+                        BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+                    level.set_block(
+                        BlockPos::new(0, 139, 0),
+                        blocks::AIR,
+                        crate::block::flags::DEFAULT,
+                    );
+                    let effects = level.effects;
+                    game.apply_effects(effects);
+                }
+                ("two", _) if ticks == 3 => game.start_brush(1, Hand::Main, 36),
+                _ => {}
+            }
+            ticks += 1;
+            game.ticks += 1;
+            game.world.tick();
+            game.run_scheduled_ticks();
+            for i in 0..game.players.len() {
+                game.tick_player_use(i);
+                assert_eq!(game.players[i].draw.is_some(), f[2 + i] == "true", "{row}");
+            }
+            let block = game.world.block(POS);
+            if f[4] == "Block{minecraft:air}" {
+                assert_eq!(block, blocks::AIR);
+            } else {
+                assert_eq!(
+                    format!(
+                        "Block{{{}}}[dusted={}]",
+                        block.block().name(),
+                        block.get(DUSTED).unwrap()
+                    ),
+                    f[4],
+                    "{row}"
+                );
+                let BlockEntityData::Brush(b) = &game.world.block_entity(POS).unwrap().data else {
+                    panic!("{row}")
+                };
+                assert_eq!(b.update(), Tag::compound(probe_tag(f[7])), "{row}");
+            }
+            let mut falling = game
+                .entities
+                .all_slots()
+                .filter(|s| s.pool() == crate::entity::FALLING_BLOCKS);
+            assert_eq!(
+                falling
+                    .next()
+                    .map(|s| game.entities.falling_block(s).block_entity.is_none()),
+                (f[6] == "falling=1").then_some(true),
+                "{row}"
+            );
+            assert!(falling.next().is_none());
+        }
+        assert!(ticks > 0, "{plot}");
+        game.shutdown();
+    }
+    assert!(lines.next().is_none());
+}
+
+#[test]
+fn pot_projectiles_match_vanilla() {
+    use glowberry_anvil::{RuleValue, gamerules::find_rule};
+    let Some(path) = std::env::var_os("GLOWBERRY_POT_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game, _packets) = fixture();
+    game.players[0].position = [8., 140., 8.];
+    let mut shots = std::collections::BTreeSet::new();
+    for row in trace
+        .lines()
+        .filter(|r| r.starts_with("proj ") || r.starts_with("mob ") || r.starts_with("owner "))
+    {
+        let fields: Vec<_> = row.split_whitespace().collect();
+        let kind = match fields[0] {
+            "mob" => "small_fireball",
+            "owner" => "snowball",
+            _ => fields[2],
+        };
+        let enabled = fields[1] != "rule=false";
+        assert!(shots.insert((fields[0], fields[1], kind)), "{row}");
+        game.world.set_game_rule(
+            find_rule("projectiles_can_break_blocks").unwrap(),
+            RuleValue::Bool(enabled),
+        );
+        game.world.set_game_rule(
+            find_rule("mob_griefing").unwrap(),
+            RuleValue::Bool(fields[0] == "proj" || fields[1] == "true"),
+        );
+        game.world.set_block(POS, blocks::AIR);
+        game.world.set_block(POS, blocks::DECORATED_POT);
+        // Suppress the ghast blast so only the direct impact can break the pot.
+        let nbt = probe_tag("{Motion:[0d,0d,-1.5d],ExplosionPower:0b}");
+        let slot = game
+            .summon(&format!("minecraft:{kind}"), [0.5, 140.5, 2.5], nbt)
+            .unwrap_or_else(|_| panic!("{row}"));
+        if fields[0] == "owner" {
+            game.players[0].game_mode = if fields[1] == "adventure" {
+                GameMode::Adventure
+            } else {
+                GameMode::Survival
+            };
+            game.entities.fireball_mut(slot).owner = game.players[0].uuid.as_u128();
+        } else if fields[0] == "mob" {
+            let owner = game
+                .summon("minecraft:blaze", [0.5, 140., 5.], probe_tag("{NoAI:1b}"))
+                .unwrap();
+            game.entities.fireball_mut(slot).owner = game.entities.mob(owner).uuid.as_u128();
+        }
+        for _ in 0..6 {
+            game.ticks += 1;
+            game.world.tick();
+            game.run_scheduled_ticks();
+            game.tick_entities();
+            game.sweep_entities();
+        }
+        assert_eq!(
+            game.world.block(POS).block(),
+            if row.ends_with("Block{minecraft:air}") {
+                blocks::AIR
+            } else {
+                blocks::DECORATED_POT
+            }
+            .block(),
+            "{row}"
+        );
+        game.discard_entities_for_trace();
+    }
+    for ty in crate::entity::projectile::TYPES {
+        for rule in ["rule=true", "rule=false"] {
+            assert!(
+                shots.remove(&("proj", rule, ty.name.trim_start_matches("minecraft:"))),
+                "{} {rule}",
+                ty.name
+            );
+        }
+    }
+    assert_eq!(shots.len(), 4);
+    game.shutdown();
+}
+
+#[test]
+fn pot_components_and_blast_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_POT_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let line = |prefix: &str| trace.lines().find_map(|r| r.strip_prefix(prefix)).unwrap();
+    let (_dir, mut game, _packets) = fixture();
+    let pot = crate::loot::recording::decode(&format!(
+        "drop:{}",
+        line("placeitem\t").split_once('\t').unwrap().0
+    ));
+    game.world.set_block(POS, blocks::DECORATED_POT);
+    game.place_container(POS, Some(&pot));
+    let saved = |game: &Game| {
+        let BlockEntityData::Display(d) = &game.world.block_entity(POS).unwrap().data else {
+            panic!()
+        };
+        d.save(glowberry_nbt::Compound::new(), 0)
+    };
+    assert_eq!(
+        saved(&game),
+        probe_tag(line("placed ").split_whitespace().last().unwrap())
+    );
+    game.players[0].position = [0.5, 140., 15.];
+    game.explode(explosion::Explosion {
+        centre: [0.5, 140., 1.5],
+        power: 4.,
+        fire: false,
+        interaction: explosion::Interaction::Tnt,
+        source: None,
+    });
+    assert_eq!(line("exploded "), "Block{minecraft:air}");
+    assert_eq!(game.world.block(POS), blocks::AIR);
+    let mut drops: Vec<_> = game
+        .entities
+        .slots()
+        .map(|s| &game.entities.item(s).stack)
+        .collect();
+    for drop in trace.lines().filter_map(|r| r.strip_prefix("blastdrop\t")) {
+        let expected =
+            crate::loot::recording::decode(&format!("drop:{}", drop.split_once('\t').unwrap().0));
+        let index = drops
+            .iter()
+            .position(|s| crate::inventory::same_stack(s, &expected))
+            .unwrap_or_else(|| panic!("missing {drop} in {drops:?}"));
+        drops.swap_remove(index);
+    }
+    assert!(drops.is_empty());
+    let (comparator, tag) = line("lootpot comparator ").split_once(' ').unwrap();
+    let data = probe_tag(tag);
+    game.world.set_block(POS, blocks::DECORATED_POT);
+    game.world.set_block_entity(
+        POS,
+        BlockEntityData::from_nbt(Box::new(data.clone().with("id", "minecraft:decorated_pot"))),
+    );
+    let at = BlockPos::new(1, 140, 0);
+    game.world
+        .set_block(BlockPos::new(1, 139, 0), blocks::STONE);
+    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    level.set_block(
+        at,
+        blocks::COMPARATOR.with_str("facing", "west").unwrap(),
+        crate::block::flags::DEFAULT,
+    );
+    let effects = level.effects;
+    game.apply_effects(effects);
+    for _ in 0..4 {
+        game.world.tick();
+        game.run_scheduled_ticks();
+    }
+    assert_eq!(
+        game.world.block(at).get(glowberry_data::property::POWERED),
+        Some(comparator.contains("powered=true"))
+    );
+    assert_eq!(saved(&game), data);
     game.shutdown();
 }

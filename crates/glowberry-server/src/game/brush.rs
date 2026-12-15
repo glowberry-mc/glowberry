@@ -18,7 +18,7 @@ impl Game {
     fn brush_target(&self, index: usize) -> Option<(BlockPos, Direction)> {
         let player = &self.players[index];
         Ray::from_actor(&player.actor())
-            .target(&self.world, false)
+            .aimed_block(self, index)
             .filter(|(pos, _)| !self.spawn_protects(index, *pos))
     }
 
@@ -104,14 +104,14 @@ impl Game {
         if brush.strokes < 10 {
             let next = brush.state(state);
             let reveal = brush.strokes == 1;
+            if reveal || next != state {
+                self.world.brush_previews.push(pos);
+            }
             let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
             if next != state {
-                level.set_block(pos, next, flags::DEFAULT);
+                level.set_block(pos, next, flags::NOTIFY);
             }
-            if reveal || next != state {
-                level.sync_block_entity(pos);
-            }
-            level.schedule_tick(pos, 40);
+            level.schedule_tick(pos, 2);
             let effects = level.effects;
             self.apply_effects(effects);
             return;

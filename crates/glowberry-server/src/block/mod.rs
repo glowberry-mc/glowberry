@@ -7,6 +7,7 @@
 
 mod behaviour;
 pub(crate) use engine::bubble;
+pub(crate) use engine::vanilla::gravity;
 mod host;
 mod interact;
 #[cfg(test)]
@@ -33,7 +34,7 @@ pub type Interact = engine::Interact<World>;
 pub use behaviour::Rules;
 pub use engine::{ItemPlacement, NeighbourChange, Precipitation};
 pub(crate) use vanilla::{
-    bee_growth, composter, copper, display, gravity, hive, interactions, lectern,
+    bee_growth, brushable, composter, copper, display, hive, interactions, lectern,
 };
 
 pub use interact::{Actor, UseResult, bounding_box, place_on_water, player_break, use_item_on};

@@ -512,7 +512,13 @@ fn touch(game: &mut Game, pos: BlockPos, action: &str, out: &mut String, prefix:
         "attack" => (level.behaviour(state).attack)(&mut level, pos, state),
         "arrow" | "flame" => {
             let point = [pos.x, pos.y, pos.z].map(|c| c as f64 + 0.5);
-            game.hit_target_block(pos, point, 20, action == "flame");
+            game.hit_target_block(
+                pos,
+                point,
+                20,
+                action == "flame",
+                (crate::entity::arrow::NAME, 0),
+            );
             return;
         }
         "stand" | "stand:sneak" => {

@@ -492,7 +492,7 @@ pub enum BlockEntityData {
     Storage(StorageBlockEntity),
     Furnace(Box<Furnace>),
     Display(Box<display::Display>),
-    Brush(Box<crate::block::gravity::Brush>),
+    Brush(Box<crate::block::brushable::Brush>),
     Campfire(Box<campfire::Campfire>),
     Hive(Box<Hive>),
     Beacon(Beacon),
@@ -565,8 +565,8 @@ impl BlockEntityData {
             Self::Sign(Box::new(Sign::load(*nbt)))
         } else if let Some(contents) = display::Contents::empty(id) {
             Self::Display(Box::new(display::Display::load(contents, *nbt)))
-        } else if id == crate::block::gravity::ID {
-            Self::Brush(Box::new(crate::block::gravity::Brush {
+        } else if id == crate::block::brushable::ID {
+            Self::Brush(Box::new(crate::block::brushable::Brush {
                 data: *nbt,
                 ..Default::default()
             }))
@@ -832,7 +832,7 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
         let type_id = match &be.data {
             BlockEntityData::Storage(s) => s.kind.network_type_id(),
             BlockEntityData::Brush(_) => StaticRegistry::get("minecraft:block_entity_type")
-                .and_then(|r| r.id_of(crate::block::gravity::ID))
+                .and_then(|r| r.id_of(crate::block::brushable::ID))
                 .map(|id| id as i32),
             BlockEntityData::Display(d) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of(d.contents.id()))
