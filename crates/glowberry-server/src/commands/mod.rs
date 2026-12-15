@@ -369,6 +369,26 @@ impl Commands {
     }
 }
 
+pub(super) fn signable<'a>(
+    game: &Game,
+    source: usize,
+    input: &'a str,
+) -> Option<(&'static str, &'a str)> {
+    let level = game
+        .commands
+        .permission(&game.shared, game.players[source].uuid);
+    game.commands
+        .dispatcher
+        .parse(input, 0, level)
+        .context
+        .args
+        .into_iter()
+        .find_map(|(name, arg)| match arg {
+            Argument::Message(m) => Some((name, m.raw)),
+            _ => None,
+        })
+}
+
 pub(super) fn execute(game: &mut Game, source: usize, input: &str) {
     let level = game
         .commands
@@ -569,8 +589,7 @@ fn suggestion(text: &str) -> Suggestion {
 fn suggest_entities(game: &Game, source: usize, prefix: &str) -> Vec<Suggestion> {
     let prefix = prefix.to_ascii_lowercase();
     let mut suggestions: Vec<_> = game
-        .players
-        .iter()
+        .all_players()
         .filter(|player| player.name.to_ascii_lowercase().starts_with(&prefix))
         .map(|player| suggestion(&player.name))
         .collect();
@@ -1037,9 +1056,9 @@ impl<'a> Message<'a> {
         let names = |selector: &Selector| {
             list_text(
                 selector
-                    .select(game, source)
+                    .select_entities(game, Origin::Player(&game.players[source]))
                     .into_iter()
-                    .map(|index| display_name(&game.players[index])),
+                    .filter_map(|target| target_name(game, target)),
             )
         };
         let mut text = Text::plain(self.raw[..first.start].to_owned()).append(names(selector));
@@ -1187,6 +1206,20 @@ pub(super) fn display_name(player: &Player) -> Text {
         .suggest_command(format!("/tell {} ", player.name))
         .hover_entity("minecraft:player", player.uuid, name)
         .insertion(player.name.clone())
+}
+
+fn target_name(game: &Game, target: arguments::Target) -> Option<Text> {
+    use arguments::Target;
+    match target {
+        Target::Player(conn) => game
+            .all_players()
+            .find(|p| p.conn == conn)
+            .map(display_name),
+        Target::Entity(dim, slot) => game
+            .entity_sets()
+            .find(|(id, _, _)| *id == dim)
+            .map(|(_, _, entities)| entity_display_name(entities, slot)),
+    }
 }
 
 fn list_text(mut names: impl Iterator<Item = Text>) -> Text {

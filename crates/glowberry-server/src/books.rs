@@ -27,8 +27,20 @@ pub fn pages(stack: &ItemStack) -> usize {
     }
 }
 
-fn plain(raw: V) -> V {
-    V::Record([raw, V::Optional(None)].into())
+fn page(raw: String, filtered: Option<String>, only_filtered: bool, signed: bool) -> V {
+    let value = |s: String| {
+        if signed {
+            V::Nbt(Tag::string(s))
+        } else {
+            V::String(s.into())
+        }
+    };
+    let (raw, filtered) = if only_filtered {
+        (filtered.unwrap_or(raw), None)
+    } else {
+        (raw, filtered)
+    };
+    V::Record([value(raw), V::Optional(filtered.map(value).map(Box::new))].into())
 }
 
 /// An edit always supplies plain strings, even when a page looks like SNBT.
@@ -37,26 +49,26 @@ pub fn edit(
     pages: Vec<String>,
     title: Option<String>,
     author: &str,
+    mut filter: impl FnMut(&str) -> Option<String>,
+    only_filtered: bool,
 ) -> ItemStack {
     let draft = ComponentType::from_name(DRAFT).unwrap();
     let pages = V::List(
         pages
             .into_iter()
             .map(|s| {
-                plain(if title.is_some() {
-                    V::Nbt(Tag::string(s))
-                } else {
-                    V::String(s.into())
-                })
+                let clean = filter(&s);
+                page(s, clean, only_filtered, title.is_some())
             })
             .collect(),
     );
     let Some(title) = title else {
         return stack.with_component(draft, Some(Component::Other(pages)));
     };
+    let clean = filter(&title);
     let signed = V::Record(
         [
-            plain(V::String(title.into())),
+            page(title, clean, only_filtered, false),
             V::String(author.into()),
             V::VarInt(0),
             pages,

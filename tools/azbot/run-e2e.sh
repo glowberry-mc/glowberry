@@ -21,7 +21,7 @@ level=flat
 structures=true
 args=("--$mode")
 case "$mode" in
-    sleep|damage|glide|throw|projectiles|enchant-effects|fish|combat|ride|minecart|boat) ;;
+    chat|sleep|damage|glide|throw|projectiles|enchant-effects|fish|combat|ride|minecart|boat) ;;
     storm|mounts|village-mobs) structures=false ;;
     walk-flat) args=() ;;
     walk-seed-42) level=normal; args=() ;;
@@ -89,10 +89,11 @@ JSON
             sleep 1
         done
 
-        if [[ $mode == glide || $mode == fish || $mode == combat || ${1:-} == --boat ]]; then
+        if [[ $mode == chat || $mode == glide || $mode == fish || $mode == combat || ${1:-} == --boat ]]; then
             local ready='Watching for a fishing line'
             if [[ $mode == glide ]]; then ready='Watching for a glider'; fi
             if [[ $mode == combat ]]; then ready='Ready for combat'; fi
+            if [[ $mode == chat ]]; then ready="Ready for chat"; fi
             if [[ $mode == boat ]]; then ready='Watching for a boat'; fi
             timeout 90 "$bot" observer "$address" "--$mode-watch" > observer.log 2>&1 &
             observer=$!
@@ -127,6 +128,7 @@ JSON
     # A slime can spawn before the first game rule command arrives.
     case "$mode" in
         special-mobs|maps|village|villager|villager-breed) echo 'difficulty=peaceful' > server.properties ;;
+        chat) echo "chat-spam-threshold-seconds=4" > server.properties ;;
     esac
     if [[ $mode == special-mobs ]]; then
         mkdir -p world/players/stats
@@ -208,6 +210,7 @@ case "$mode" in
         grep -Fq 'one farmer claimed the composter' bot.txt
         grep -Fq 'unloaded claim survived and map points to the village' bot.txt
         ;;
+    chat) grep -Fq "Chat spam disconnect" bot.txt ;;
     stats) grep -Fq "Checked mining, pickup and experience" bot.txt ;;
     advancements)
         grep -Fq 'advancement granted and revoked' bot.txt

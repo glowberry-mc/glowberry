@@ -202,16 +202,9 @@ impl<'a> Resolver<'a> {
 
     fn names(&mut self, targets: Vec<Target>, mut separator: Option<Tag>) -> Resolved<Tag> {
         let game = self.game;
-        let names = targets.into_iter().filter_map(|target| match target {
-            Target::Player(conn) => game
-                .all_players()
-                .find(|p| p.conn == conn)
-                .map(display_name),
-            Target::Entity(dim, slot) => game
-                .entity_sets()
-                .find(|(id, _, _)| *id == dim)
-                .map(|(_, _, entities)| entity_display_name(entities, slot)),
-        });
+        let names = targets
+            .into_iter()
+            .filter_map(|target| target_name(game, target));
         let mut parts = Vec::new();
         for name in names {
             if !parts.is_empty() {

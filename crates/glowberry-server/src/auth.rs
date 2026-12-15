@@ -44,29 +44,7 @@ pub fn has_joined(
     if budget.is_zero() {
         return Err(Unavailable);
     }
-    // ring is deprecated in rustls for lacking post-quantum key exchange, but
-    // it's 2 MB smaller than aws-lc-rs, and a session check carries nothing
-    // that needs to stay secret for years.
-    #[allow(deprecated)]
-    let crypto = rustls::crypto::ring::default_provider();
-    let tls = ureq::tls::TlsConfig::builder()
-        .unversioned_rustls_crypto_provider(Arc::new(crypto))
-        .build();
-    // A short-lived agent: logins are rare, and an idle pooled TLS connection
-    // would cost memory the rest of the time.
-    let agent = ureq::Agent::config_builder()
-        .tls_config(tls)
-        .http_status_as_error(false)
-        // Java follows redirects but never from HTTPS to HTTP, which would
-        // let anyone on the path rewrite the profile.
-        .https_only(is_https(session_server))
-        // Vanilla ignores proxy settings unless told otherwise; so do we.
-        .proxy(None)
-        .timeout_connect(Some(CONNECT_TIMEOUT))
-        .timeout_per_read(Some(READ_TIMEOUT))
-        .timeout_global(Some(budget))
-        .build()
-        .new_agent();
+    let agent = agent(session_server, budget);
     let mut response = agent
         .get(format!("{session_server}/session/minecraft/hasJoined"))
         .query("username", name)
@@ -87,6 +65,52 @@ pub fn has_joined(
         .read_to_string()
         .map_err(|_| Unavailable)?;
     Ok(parse_profile(&body))
+}
+
+pub(crate) fn agent(session_server: &str, budget: Duration) -> ureq::Agent {
+    // ring is deprecated in rustls for lacking post-quantum key exchange, but
+    // it's 2 MB smaller than aws-lc-rs, and a session check carries nothing
+    // that needs to stay secret for years.
+    #[allow(deprecated)]
+    let crypto = rustls::crypto::ring::default_provider();
+    let tls = ureq::tls::TlsConfig::builder()
+        .unversioned_rustls_crypto_provider(Arc::new(crypto))
+        .build();
+    // A short-lived agent: logins are rare, and an idle pooled TLS connection
+    // would cost memory the rest of the time.
+    ureq::Agent::config_builder()
+        .tls_config(tls)
+        .http_status_as_error(false)
+        // Java follows redirects but never from HTTPS to HTTP, which would
+        // let anyone on the path rewrite the profile.
+        .https_only(is_https(session_server))
+        // Vanilla ignores proxy settings unless told otherwise; so do we.
+        .proxy(None)
+        .timeout_connect(Some(CONNECT_TIMEOUT))
+        .timeout_per_read(Some(READ_TIMEOUT))
+        .timeout_global(Some(budget))
+        .build()
+        .new_agent()
+}
+
+pub fn certificate_keys(url: &str) -> Option<Vec<Vec<u8>>> {
+    use base64::prelude::*;
+    let mut response = agent(url, CONNECT_TIMEOUT).get(url).call().ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let body = response
+        .body_mut()
+        .with_config()
+        .limit(64 * 1024)
+        .read_to_string()
+        .ok()?;
+    let data: Value = serde_json::from_str(&body).ok()?;
+    data["playerCertificateKeys"]
+        .as_array()?
+        .iter()
+        .map(|entry| BASE64_STANDARD.decode(entry["publicKey"].as_str()?).ok())
+        .collect()
 }
 
 fn is_https(url: &str) -> bool {

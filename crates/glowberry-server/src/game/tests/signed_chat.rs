@@ -1,0 +1,301 @@
+use super::*;
+use glowberry_data::packets::play::{clientbound as out, serverbound as input};
+use glowberry_protocol::{
+    Reader, WriteExt,
+    packets::config::{ResetChat, Visibility},
+};
+
+fn capture(label: &str) -> Vec<u8> {
+    // The default inputs are synthetic RSA test vectors, signed with OpenSSL.
+    // An external recording replaces the whole conversation, including its authority.
+    let recorded =
+        std::env::var_os("GLOWBERRY_CHAT_PROBE").map(|path| std::fs::read_to_string(path).unwrap());
+    let data = recorded
+        .as_deref()
+        .unwrap_or(include_str!("chat-inputs.tsv"))
+        .lines()
+        .find(|line| line.split('\t').next() == Some(label))
+        .unwrap();
+    let hex = data.split_once('\t').map_or("", |(_, s)| s);
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+fn packet(id: i32, label: &str) -> play::Serverbound {
+    let mut buf = Vec::new();
+    buf.put_varint(id);
+    buf.extend(capture(label));
+    play::Serverbound::decode(&buf).unwrap()
+}
+
+fn next(rx: &mut OutboundReceiver, id: i32) -> Vec<u8> {
+    while let Ok(body) = rx.try_recv() {
+        let mut r = Reader::new(&body);
+        if r.varint().unwrap() == id {
+            return r.bytes(r.remaining()).unwrap().to_vec();
+        }
+    }
+    panic!("missing packet {id}")
+}
+
+fn online() -> (TestWorld, Game, OutboundReceiver, OutboundReceiver) {
+    let (dir, mut game, mut alice) = joined_game();
+    game.players[0].uuid = Uuid::from_u128(1);
+    let mut bob = join_reader(&mut game, 2, "bob");
+    let config = &mut Arc::get_mut(&mut game.shared).unwrap().config;
+    config.online_mode = true;
+    config.certificate_keys = vec![capture("authority")];
+    assert!(config.secure_chat());
+    while alice.try_recv().is_ok() {}
+    while bob.try_recv().is_ok() {}
+    (dir, game, alice, bob)
+}
+
+#[test]
+fn two_clients_replay_signed_chat_and_command() {
+    if std::env::var_os("GLOWBERRY_CHAT_PROBE").is_none() {
+        return;
+    }
+    let (_dir, mut game, mut alice, mut bob) = online();
+    game.handle_packet(0, packet(input::CHAT_SESSION_UPDATE, "session"));
+    for rx in [&mut alice, &mut bob] {
+        assert_eq!(next(rx, out::PLAYER_INFO_UPDATE), capture("update"));
+    }
+    let chat = packet(input::CHAT, "chat");
+    let play::Serverbound::Chat(data) = &chat else {
+        unreachable!()
+    };
+    let mut buf = bytes::BytesMut::new();
+    play::DeleteChat(&data.signatures[0].1).write(&mut buf);
+    assert_eq!(buf.as_ref(), capture("delete"));
+    buf.clear();
+    ResetChat.write(&mut buf);
+    assert_eq!(buf.as_ref(), capture("reset"));
+    game.handle_packet(0, chat);
+    game.handle_packet(0, packet(input::CHAT_COMMAND_SIGNED, "command"));
+    for rx in [&mut alice, &mut bob] {
+        for label in ["relay0", "relay1"] {
+            let expected = capture(label);
+            let actual = next(rx, out::PLAYER_CHAT);
+            // The final name compound uses Java hash map order. Compare the
+            // entire signed prefix as bytes and the name as network NBT.
+            let mut name = Vec::new();
+            commands::display_name(&game.players[0])
+                .to_nbt()
+                .write_network(&mut name);
+            let start = expected.len() - name.len() - 1;
+            assert_eq!(actual[..start], expected[..start]);
+            let decode = |bytes: &[u8]| {
+                let mut tail = &bytes[start..];
+                let tag =
+                    glowberry_nbt::read_network_slice(&mut tail, glowberry_nbt::Limits::network())
+                        .unwrap();
+                assert_eq!(tail, [0]);
+                tag
+            };
+            assert_eq!(decode(&actual), decode(&expected));
+        }
+    }
+    game.handle_packet(1, packet(input::CHAT_ACK, "ack"));
+    assert_eq!(game.online(), 2);
+    game.handle_packet(1, packet(input::CHAT_ACK, "ack"));
+    assert_eq!(game.online(), 1);
+    assert!(
+        String::from_utf8_lossy(&next(&mut bob, out::DISCONNECT))
+            .contains("chat_validation_failed")
+    );
+}
+
+#[test]
+fn keys_bind_the_account_and_replays_break_the_chain() {
+    let (_dir, mut game, mut alice, mut bob) = online();
+    game.handle_packet(1, packet(input::CHAT_SESSION_UPDATE, "session"));
+    assert!(
+        String::from_utf8_lossy(&next(&mut bob, out::DISCONNECT))
+            .contains("invalid_public_key_signature")
+    );
+    while alice.try_recv().is_ok() {}
+    game.handle_packet(0, packet(input::CHAT, "chat"));
+    game.handle_packet(0, play::Serverbound::ChatCommand("me waves".into()));
+    game.handle_packet(0, packet(input::CHAT_SESSION_UPDATE, "session"));
+    game.handle_packet(0, packet(input::CHAT, "chat"));
+    game.handle_packet(0, packet(input::CHAT, "chat"));
+    game.handle_packet(0, packet(input::CHAT_SESSION_UPDATE, "session"));
+    game.handle_packet(0, packet(input::CHAT, "chat"));
+    for key in [
+        "missingProfileKey",
+        "invalid_command_signature",
+        "invalid_signature",
+        "chain_broken",
+    ] {
+        assert!(
+            String::from_utf8_lossy(&next(&mut alice, out::SYSTEM_CHAT)).contains(key),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn hidden_chat_does_not_silence_the_options_warning() {
+    let (_dir, mut game, mut alice) = joined_game();
+    while alice.try_recv().is_ok() {}
+    game.players[0].client.visibility = Visibility::Hidden;
+    game.handle_packet(0, packet(input::CHAT, "chat"));
+    assert!(
+        String::from_utf8_lossy(&next(&mut alice, out::SYSTEM_CHAT))
+            .contains("chat.disabled.options")
+    );
+    game.handle_packet(0, play::Serverbound::ChatCommand("list".into()));
+    assert!(alice.try_recv().is_err());
+}
+
+#[test]
+fn suggestions_selectors_and_whispers_reach_the_other_dimension() {
+    let (_dir, mut game, mut alice) = joined_game();
+    let mut bob = join_reader(&mut game, 2, "bob");
+    game.shared
+        .admin
+        .write()
+        .unwrap()
+        .op(game.players[0].uuid, "alice".into());
+    game.change_dimension(1, Dimension::Nether, [0.5, 70.0, 0.5], None, false);
+    game.enter(Dimension::Overworld);
+    while alice.try_recv().is_ok() {}
+    while bob.try_recv().is_ok() {}
+    game.handle_packet(
+        0,
+        play::Serverbound::CommandSuggestion {
+            id: 1,
+            command: "/msg bo".into(),
+        },
+    );
+    assert!(
+        next(&mut alice, out::COMMAND_SUGGESTIONS)
+            .windows(3)
+            .any(|w| w == b"bob")
+    );
+    for command in ["say @a", "me @a", "msg bob @a", "tell bob @a", "w bob @a"] {
+        game.handle_packet(0, play::Serverbound::ChatCommand(command.into()));
+        for rx in [&mut alice, &mut bob] {
+            let body = next(rx, out::PLAYER_CHAT);
+            assert!(body.windows(3).any(|w| w == b"bob"), "{command}");
+        }
+    }
+}
+
+#[test]
+fn zero_limits_allow_bursts_and_filters_only_hide_other_players_messages() {
+    let (_dir, mut game, mut alice) = joined_game();
+    let mut bob = join_reader(&mut game, 2, "bob");
+    let config = &mut Arc::get_mut(&mut game.shared).unwrap().config;
+    config.chat_spam_threshold_seconds = 0;
+    config.command_spam_threshold_seconds = 0;
+    game.players[1].client.text_filtering = true;
+    while bob.try_recv().is_ok() {}
+    while alice.try_recv().is_ok() {}
+    for _ in 0..12 {
+        game.masks = Some(vec![filter::Mask::Hide]);
+        game.handle_packet(0, packet(input::CHAT, "chat"));
+        game.handle_packet(0, play::Serverbound::ChatCommand("list".into()));
+        next(&mut alice, out::PLAYER_CHAT);
+        assert!(
+            String::from_utf8_lossy(&next(&mut alice, out::SYSTEM_CHAT))
+                .contains("chat.filtered_full")
+        );
+    }
+    assert!(bob.try_recv().is_err());
+    assert_eq!(game.online(), 2);
+}
+
+#[test]
+fn renewal_resets_the_chain_but_keeps_recipient_indices_and_pending_messages() {
+    let (_dir, mut game, _alice, mut bob) = online();
+    for (session, message) in [("session", "chat"), ("renewal", "renewed")] {
+        game.handle_packet(0, packet(input::CHAT_SESSION_UPDATE, session));
+        game.handle_packet(0, packet(input::CHAT, message));
+        let body = next(&mut bob, out::PLAYER_CHAT);
+        let mut reader = Reader::new(&body);
+        assert_eq!(reader.varint().unwrap(), i32::from(session == "renewal"));
+        assert_eq!(reader.uuid().unwrap(), Uuid::from_u128(1));
+        assert_eq!(reader.varint().unwrap(), 0);
+    }
+    game.handle_packet(1, play::Serverbound::ChatAck(2));
+    assert_eq!(game.online(), 2);
+    game.handle_packet(0, packet(input::CHAT_SESSION_UPDATE, "session"));
+    assert_eq!(game.online(), 1);
+}
+
+#[test]
+fn filter_worker_preserves_sender_echo_and_hides_the_message_from_a_filtered_reader() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let (_dir, mut game, mut alice) = joined_game();
+    let mut bob = join_reader(&mut game, 2, "bob");
+    game.players[1].client.text_filtering = true;
+    let service = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let config = &mut Arc::get_mut(&mut game.shared).unwrap().config;
+    config.text_filtering_config = serde_json::json!({
+        "apiServer": format!("http://{}", service.local_addr().unwrap()),
+        "apiKey": "test"
+    })
+    .to_string();
+    game.filter = filter::Worker::new(config);
+    while alice.try_recv().is_ok() {}
+    while bob.try_recv().is_ok() {}
+    game.handle(Event::Packet {
+        conn: 1,
+        packet: packet(input::CHAT, "chat"),
+        permit: alice.try_admit(300).unwrap(),
+    });
+    service.set_nonblocking(true).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let mut socket = loop {
+        match service.accept() {
+            Ok((stream, _)) => {
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                break BufReader::new(stream);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(1))
+            }
+            Err(e) => panic!("{e}"),
+        }
+    };
+    let mut headers = String::new();
+    while !headers.ends_with("\r\n\r\n") {
+        assert_ne!(socket.read_line(&mut headers).unwrap(), 0);
+    }
+    assert!(headers.starts_with("POST /v1/chat "));
+    let headers = headers.to_ascii_lowercase();
+    let len = headers
+        .lines()
+        .find_map(|line| line.strip_prefix("content-length: "))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let mut body = vec![0; len];
+    socket.read_exact(&mut body).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap()["text"],
+        "hello"
+    );
+    socket
+        .get_mut()
+        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+        .unwrap();
+
+    while game.players[0].chat_index == 0 {
+        assert!(std::time::Instant::now() < deadline);
+        game.filtered();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    next(&mut alice, out::PLAYER_CHAT);
+    assert!(
+        String::from_utf8_lossy(&next(&mut alice, out::SYSTEM_CHAT)).contains("chat.filtered_full")
+    );
+    assert!(bob.try_recv().is_err());
+}

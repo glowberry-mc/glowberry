@@ -257,7 +257,14 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
         }
         Kind::Book([x, y, z], pages) => {
             let book = ItemStack::new(ItemId::from_name("writable_book").unwrap(), 1, None);
-            let stack = crate::books::edit(&book, vec!["a".to_string(); pages], None, "");
+            let stack = crate::books::edit(
+                &book,
+                vec!["a".to_string(); pages],
+                None,
+                "",
+                |_| None,
+                false,
+            );
             assert!(crate::block::lectern::insert(
                 &mut level,
                 BlockPos::new(x, layout.y + y, z),

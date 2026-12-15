@@ -1,5 +1,3 @@
-use std::time::SystemTime;
-
 use glowberry_data::{SoundEventId, SyncedRegistry};
 use glowberry_protocol::packets::block::Sound;
 
@@ -448,27 +446,34 @@ fn broadcast_command(
     let Some(Argument::Message(message)) = context.get(argument) else {
         unreachable!()
     };
-    let chat = CommandChat::new(game, source, message);
-    let kind = chat_type(kind);
-    for player in &mut game.players {
-        chat.send(player, kind, None);
-    }
+    game.deliver(
+        source,
+        message.raw,
+        message.decorated(game, source),
+        chat_type(kind),
+        None,
+    );
     Ok(())
 }
 
 fn message(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
-    let targets = select(game, source, context, "targets")?;
+    let Some(Argument::Entity(selector, _)) = context.get("targets") else {
+        unreachable!()
+    };
+    let targets = selector.select_players(game, source);
+    if targets.is_empty() {
+        return Err(CommandError::new("argument.entity.notfound.player"));
+    }
     let Some(Argument::Message(message)) = context.get("message") else {
         unreachable!()
     };
-    let chat = CommandChat::new(game, source, message);
-    let incoming = chat_type("minecraft:msg_command_incoming");
-    let outgoing = chat_type("minecraft:msg_command_outgoing");
-    for index in targets {
-        let name = display_name(&game.players[index]);
-        chat.send(&mut game.players[source], outgoing, Some(&name));
-        chat.send(&mut game.players[index], incoming, None);
-    }
+    game.deliver(
+        source,
+        message.raw,
+        message.decorated(game, source),
+        chat_type("minecraft:msg_command_incoming"),
+        Some((targets, chat_type("minecraft:msg_command_outgoing"))),
+    );
     Ok(())
 }
 
@@ -476,43 +481,6 @@ fn chat_type(kind: &str) -> i32 {
     SyncedRegistry::get("minecraft:chat_type")
         .and_then(|registry| registry.id_of(kind))
         .expect("vanilla command chat type") as i32
-}
-
-struct CommandChat<'a> {
-    uuid: Uuid,
-    name: Text,
-    raw: &'a str,
-    decorated: Option<Text>,
-    timestamp: i64,
-}
-
-impl<'a> CommandChat<'a> {
-    fn new(game: &Game, source: usize, message: &Message<'a>) -> Self {
-        let player = &game.players[source];
-        Self {
-            uuid: player.uuid,
-            name: display_name(player),
-            raw: message.raw,
-            decorated: message.decorated(game, source),
-            timestamp: crate::host::system_time()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .map_or(0, |d| d.as_millis() as i64),
-        }
-    }
-
-    fn send(&self, player: &mut Player, chat_type: i32, target_name: Option<&Text>) {
-        player.send(&play::PlayerChat {
-            global_index: player.chat_index,
-            sender: self.uuid,
-            timestamp: self.timestamp,
-            chat_type,
-            content: self.raw,
-            sender_name: &self.name,
-            target_name,
-            decorated_content: self.decorated.as_ref(),
-        });
-        player.chat_index += 1;
-    }
 }
 
 fn kick(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {

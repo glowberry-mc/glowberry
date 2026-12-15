@@ -53,6 +53,7 @@ getrandom = { version = "0.4", features = ["sys_rng"] }
 uuid = { workspace = true, features = ["v4"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util", "macros", "time", "signal"] }
 ring = "=0.17.14"
+base64 = "0.23"
 rustix = { version = "1", features = ["fs", "process"] }
 # ring rather than ureq's default aws-lc-rs: much smaller.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

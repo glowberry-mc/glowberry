@@ -410,3 +410,50 @@ fn loading_a_chunk_does_not_evaluate_saved_text() {
 
 mod probe;
 mod resolution;
+
+#[test]
+fn edits_keep_filtered_sign_lines_book_pages_and_titles() {
+    use filter::Mask;
+    let (_dir, mut game, _) = readers();
+    game.use_sign(0, POS, Hand::Main);
+    game.masks = Some(vec![
+        Mask::Replace(vec![0b110]),
+        Mask::Pass,
+        Mask::Pass,
+        Mask::Pass,
+    ]);
+    submit(&mut game, 0, true, "abcd");
+    let saved = round_trip(&game);
+    let face = saved.compound("front_text").unwrap();
+    assert_eq!(face.list("messages").unwrap()[0].as_str(), Some("abcd"));
+    assert_eq!(
+        face.list("filtered_messages").unwrap()[0].as_str(),
+        Some("a##d")
+    );
+    for filtered in [true, false] {
+        game.players[0].client.text_filtering = filtered;
+        game.players[0]
+            .inventory
+            .set_slot(HOTBAR.start, stack("writable_book"));
+        game.masks = Some(vec![Mask::Replace(vec![6]), Mask::Hide]);
+        game.edit_book(0, 0, vec!["abcd".into()], Some("title".into()));
+        let book = game.players[0].inventory.main_hand();
+        let nbt = book.to_nbt(|_| panic!()).unwrap();
+        let content = nbt
+            .compound("components")
+            .unwrap()
+            .compound("minecraft:written_book_content")
+            .unwrap();
+        let title = content.compound("title").unwrap();
+        let page = content.list("pages").unwrap()[0].as_compound().unwrap();
+        if filtered {
+            assert_eq!(page.str("raw"), Some("a##d"));
+            assert_eq!(title.str("raw"), Some(""));
+            assert!(!page.contains("filtered"));
+        } else {
+            assert_eq!(page.str("raw"), Some("abcd"));
+            assert_eq!(page.str("filtered"), Some("a##d"));
+            assert_eq!(title.str("filtered"), Some(""));
+        }
+    }
+}

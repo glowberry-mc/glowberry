@@ -881,6 +881,7 @@ dependencies = [
 name = "glowberry-server"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "bytes",
  "crc32fast",
  "flate2",

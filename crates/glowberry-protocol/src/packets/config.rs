@@ -90,7 +90,16 @@ impl Serverbound {
 
 /// Client settings. Only the fields the server uses so far are kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Visibility {
+    Full,
+    Commands,
+    Hidden,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClientInformation {
+    pub visibility: Visibility,
+    pub colours: bool,
     pub view_distance: u8,
     /// Which skin layers to show, one bit per part: cape, jacket, left and
     /// right sleeve, left and right trouser leg, hat.
@@ -109,6 +118,8 @@ impl Default for ClientInformation {
     /// What vanilla assumes until the client says otherwise: no skin layers.
     fn default() -> Self {
         Self {
+            visibility: Visibility::Full,
+            colours: true,
             view_distance: 2,
             model_customisation: 0,
             main_hand: MainHand::Right,
@@ -121,8 +132,12 @@ impl ClientInformation {
     pub(crate) fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
         let _language = r.string(16)?;
         let view_distance = (r.u8()? as i8).max(0) as u8;
-        let _chat_visibility = r.varint()?;
-        let _chat_colours = r.bool()?;
+        let visibility = match r.varint()? {
+            1 => Visibility::Commands,
+            2 => Visibility::Hidden,
+            _ => Visibility::Full,
+        };
+        let colours = r.bool()?;
         let model_customisation = r.u8()?;
         let main_hand = match r.varint()? {
             0 => MainHand::Left,
@@ -132,6 +147,8 @@ impl ClientInformation {
         let _allows_listing = r.bool()?;
         let _particles = r.varint()?;
         Ok(Self {
+            visibility,
+            colours,
             view_distance,
             model_customisation,
             main_hand,
@@ -209,6 +226,12 @@ impl Clientbound for Brand<'_> {
         out.put_string("minecraft:brand");
         out.put_string(self.0);
     }
+}
+
+pub struct ResetChat;
+impl Clientbound for ResetChat {
+    const ID: i32 = clientbound::RESET_CHAT;
+    fn write(&self, _: &mut BytesMut) {}
 }
 
 pub struct FinishConfiguration;

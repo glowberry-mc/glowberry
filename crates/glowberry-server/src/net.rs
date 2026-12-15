@@ -70,9 +70,7 @@ const IP_REFILL: Duration = Duration::from_secs(2);
 const PACKET_COST: Duration = Duration::from_micros(6_250);
 const PACKET_BURST: u32 = 256;
 const PLAY_RATE_GRACE: Duration = Duration::from_secs(5);
-// Vanilla refills one chat message per second, with a burst of ten.
-const CHAT_COST: Duration = Duration::from_secs(1);
-const CHAT_BURST: Duration = Duration::from_secs(10);
+
 const COMPLETION_COST: Duration = Duration::from_millis(50);
 const COMPLETION_BURST: Duration = Duration::from_secs(2);
 const BYTE_COST_NS: u64 = 477; // about 2 MiB per second
@@ -481,7 +479,7 @@ async fn status(conn: &mut Conn, shared: &Shared) -> Result<(), ConnError> {
                         "sample": [],
                     },
                     "description": { "text": shared.config.motd },
-                    "enforcesSecureChat": false,
+                    "enforcesSecureChat": shared.config.secure_chat(),
                 });
                 if let Some(contact) = &shared.config.contact {
                     json["contact"] = contact.as_str().into();
@@ -874,7 +872,6 @@ async fn read_play(
 ) -> Result<(), ConnError> {
     let mut packets = Instant::now();
     let mut bytes = packets;
-    let mut chat = packets;
     let mut completions = packets;
     let mut overloaded_since = None;
     let packet_burst = PACKET_COST * PACKET_BURST;
@@ -913,7 +910,6 @@ async fn read_play(
             continue;
         }
         let allowed = match &packet {
-            play::Serverbound::Chat(_) => charge(&mut chat, now, CHAT_COST, CHAT_BURST),
             play::Serverbound::CommandSuggestion { .. } => {
                 charge(&mut completions, now, COMPLETION_COST, COMPLETION_BURST)
             }
@@ -1022,6 +1018,16 @@ mod tests {
         let body = body.to_owned();
         let handle = thread::spawn(move || answer(listener.accept().unwrap().0, status, &body));
         (url, handle)
+    }
+
+    #[test]
+    fn service_authorities_only_accept_player_certificate_keys() {
+        let (url, server) = fake_session_server(
+            200,
+            r#"{"profilePropertyKeys":[{"publicKey":"Ag=="}],"playerCertificateKeys":[{"publicKey":"AQ=="}]}"#,
+        );
+        assert_eq!(crate::auth::certificate_keys(&url), Some(vec![vec![1]]));
+        assert_eq!(server.join().unwrap(), "GET / HTTP/1.1");
     }
 
     /// The client half of a connection, using the same codec as the server.
@@ -1507,7 +1513,7 @@ mod tests {
         };
         // Valid but unused packets also count against the connection's rate.
         for _ in 0..PACKET_BURST * 5 {
-            client.send(inbound::CHAT_ACK, |out| out.put_varint(1));
+            client.send(inbound::CLIENT_TICK_END, |_| {});
         }
         client.flush().await;
         assert_eq!(

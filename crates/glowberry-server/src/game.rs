@@ -62,9 +62,11 @@ mod bubbles;
 mod buckets;
 mod carts;
 mod cauldrons;
+mod chat;
 mod combat;
 #[path = "commands/mod.rs"]
 mod commands;
+mod filter;
 pub(crate) use commands::json_to_nbt;
 mod cooldowns;
 mod crystals;
@@ -155,7 +157,7 @@ const TICK: Duration = Duration::from_millis(50);
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
 const MAX_EVENTS_BEFORE_TICK: usize = 4096;
 const SPAM_COST: u16 = 20;
-const COMMAND_SPAM_LIMIT: u16 = 200;
+
 const CREATIVE_DROP_SPAM_LIMIT: u16 = 74 * SPAM_COST;
 
 /// Vanilla stops sending chunks while this many batches are unacknowledged.
@@ -259,7 +261,11 @@ struct Game {
     overworld_clock_id: i32,
     end_clock_id: i32,
     player_entity_type: i32,
+    #[cfg(not(target_arch = "wasm32"))]
+    filter: Option<Box<filter::Worker>>,
+    masks: Option<Vec<filter::Mask>>,
     chat_type: i32,
+    signed: Option<(i64, play::Signed)>,
     commands: commands::Commands,
     #[cfg(feature = "plugins")]
     plugins: Option<Box<plugins::Host>>,
@@ -322,7 +328,9 @@ struct Player {
     statistics: player_data::Statistics,
     keep_alive_sent: Instant,
     keep_alive_pending: Option<i64>,
-    command_spam: u16,
+    command_spam: i32,
+    chat_spam: i32,
+    chat: chat::State,
     creative_drop_spam: u16,
     inventory: Inventory,
     /// Open container screen (crafting table, chest, barrel), if any.
@@ -382,7 +390,7 @@ struct Player {
 
 impl Player {
     fn send<P: Clientbound>(&self, packet: &P) {
-        self.out.send(encode(packet));
+        self.send_bytes(encode(packet));
     }
 
     fn send_teleport(&mut self, position: [f64; 3], [yaw, pitch]: [f32; 2], relative_flags: i32) {
@@ -462,6 +470,14 @@ impl Player {
     }
 
     fn send_bytes(&self, body: Bytes) {
+        // This includes pre-encoded broadcasts. The final flag distinguishes
+        // action bar overlays, which remain visible with chat hidden.
+        if self.client.visibility == glowberry_protocol::packets::config::Visibility::Hidden
+            && body.last() == Some(&0)
+            && glowberry_protocol::Reader::new(&body).varint().ok() == Some(play::SystemChat::ID)
+        {
+            return;
+        }
         self.out.send(body);
     }
 
@@ -472,6 +488,7 @@ impl Player {
             properties: &self.properties,
             game_mode: self.game_mode,
             latency_ms: 0,
+            session: self.chat.session(),
         }
     }
 
@@ -652,6 +669,9 @@ impl Game {
         let entities = Entities::new(world.mob_registry());
         let rules = world.block_rules.clone();
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            filter: filter::Worker::new(&shared.config),
+            masks: None,
             shared,
             world,
             players: Vec::new(),
@@ -674,6 +694,7 @@ impl Game {
             end_clock_id: clock_id("minecraft:the_end"),
             player_entity_type,
             chat_type,
+            signed: None,
             commands,
             #[cfg(feature = "plugins")]
             plugins: None,
@@ -744,6 +765,22 @@ impl Game {
                 permit: _permit,
             } => {
                 if let Some(index) = self.locate(conn) {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if self.filter.is_some()
+                        && self.masks.is_none()
+                        && matches!(
+                            &packet,
+                            play::Serverbound::Chat(_)
+                                | play::Serverbound::SignedCommand(_)
+                                | play::Serverbound::ChatCommand(_)
+                                | play::Serverbound::ChatSession(_)
+                                | play::Serverbound::ChatAck(_)
+                                | play::Serverbound::EditBook { .. }
+                                | play::Serverbound::SignUpdate { .. }
+                        )
+                    {
+                        return self.queue_text(index, packet, _permit);
+                    }
                     self.handle_packet(index, packet);
                     if self.guest.is_some() {
                         self.finish_guest_transfers();
@@ -924,6 +961,7 @@ impl Game {
             client: joining.client,
             out: joining.out,
             chat_index: 0,
+            chat: chat::State::default(),
             position,
             yaw,
             pitch,
@@ -943,6 +981,7 @@ impl Game {
             keep_alive_sent: Instant::now(),
             keep_alive_pending: None,
             command_spam: 0,
+            chat_spam: 0,
             creative_drop_spam: 0,
             inventory,
             data,
@@ -1010,7 +1049,7 @@ impl Game {
             limited_crafting: game_rules.limited_crafting(),
             spawn: self.spawn_info_for(&player),
             online_mode: config.online_mode,
-            enforces_secure_chat: false,
+            enforces_secure_chat: self.shared.config.secure_chat(),
         });
         player.send(&play::Brand("glowberry"));
         player.send(&play::ChangeDifficulty {
@@ -1470,33 +1509,6 @@ impl Game {
         self.players = players;
     }
 
-    /// Relays a player's chat message the way vanilla does with secure chat
-    /// off and no chat session: an unsigned `player_chat`. Each receiver
-    /// counts these packets, so the body differs per player.
-    #[inline]
-    fn relay_chat(&mut self, sender: usize, message: &str) {
-        let sender = &self.players[sender];
-        info!("<{}> {message}", sender.name);
-        let (uuid, name) = (sender.uuid, Text::plain(sender.name.clone()));
-        let timestamp = crate::host::system_time()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as i64);
-        let chat_type = self.chat_type;
-        for player in self.all_players_mut() {
-            player.send(&play::PlayerChat {
-                global_index: player.chat_index,
-                sender: uuid,
-                content: message,
-                timestamp,
-                chat_type,
-                sender_name: &name,
-                target_name: None,
-                decorated_content: None,
-            });
-            player.chat_index += 1;
-        }
-    }
-
     /// Sends a packet to everyone online, in every dimension.
     fn broadcast<P: Clientbound>(&self, packet: &P) {
         let body = encode(packet);
@@ -1607,48 +1619,15 @@ impl Game {
                 let view = self.view_for(center, info.view_distance);
                 self.set_view(index, view);
             }
-            play::Serverbound::Chat(message) => {
-                if message.chars().any(|c| c.is_control()) {
-                    let conn = player.conn;
-                    self.leave(conn, Some("Illegal characters in chat"));
-                    return;
-                }
-                #[cfg(feature = "plugins")]
-                if self.plugin_events & plugins::CHAT != 0 {
-                    self.plugin_chat(index, &message);
-                    return;
-                }
-                self.relay_chat(index, &message);
+            play::Serverbound::Chat(input) => {
+                self.chat_input(index, &input.text, false, Some(&input))
             }
-            play::Serverbound::ChatCommand(command) => {
-                if command
-                    .chars()
-                    .any(|c| matches!(c, '\0'..='\u{1f}' | '\u{7f}' | '§'))
-                {
-                    let conn = player.conn;
-                    player.send(&play::Disconnect(&Text::translate(
-                        "multiplayer.disconnect.illegal_characters",
-                        [],
-                    )));
-                    self.leave(conn, None);
-                    return;
-                }
-                let operator = self
-                    .shared
-                    .admin
-                    .read()
-                    .expect("admin lists")
-                    .is_operator(player.uuid);
-                if !operator {
-                    player.command_spam += SPAM_COST;
-                    if player.command_spam > COMMAND_SPAM_LIMIT {
-                        let conn = player.conn;
-                        self.leave(conn, Some("too many packets"));
-                        return;
-                    }
-                }
-                commands::execute(self, index, &command);
+            play::Serverbound::ChatCommand(command) => self.chat_input(index, &command, true, None),
+            play::Serverbound::SignedCommand(input) => {
+                self.chat_input(index, &input.text, true, Some(&input))
             }
+            play::Serverbound::ChatSession(session) => self.session_update(index, *session),
+            play::Serverbound::ChatAck(offset) => self.chat_ack(index, offset),
             play::Serverbound::CommandSuggestion { id, command } => {
                 commands::complete(self, index, id, &command);
             }
@@ -2343,6 +2322,8 @@ impl Game {
     }
 
     fn tick(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.filtered();
         #[cfg(feature = "plugins")]
         if self.plugin_reload.is_some() {
             self.finish_plugin_reload();
@@ -2584,7 +2565,8 @@ impl Game {
         let now = Instant::now();
         let mut timed_out = Vec::new();
         for player in &mut self.players {
-            player.command_spam = player.command_spam.saturating_sub(1);
+            player.command_spam = (player.command_spam - 1).max(0);
+            player.chat_spam = (player.chat_spam - 1).max(0);
             player.creative_drop_spam = player.creative_drop_spam.saturating_sub(1);
             if player.floating_too_long(self.shared.config.allow_flight) {
                 timed_out.push((player.conn, "Flying is not enabled on this server"));
@@ -2818,6 +2800,8 @@ fn is_placement_attempt(item: &ItemStack, mobs: &crate::entity::mob::MobRegistry
 #[cfg(test)]
 mod tests {
     mod fluids;
+    #[cfg(not(target_arch = "wasm32"))]
+    mod signed_chat;
     pub(super) mod storage;
     mod workstations;
     mod writing;
@@ -2874,7 +2858,7 @@ mod tests {
         assert_eq!(game.players.len(), 1);
 
         game.shared.admin.write().unwrap().deop(uuid);
-        for _ in 0..10 {
+        for _ in 0..9 {
             game.handle_packet(0, play::Serverbound::ChatCommand("list".into()));
         }
         assert_eq!(game.players.len(), 1);
