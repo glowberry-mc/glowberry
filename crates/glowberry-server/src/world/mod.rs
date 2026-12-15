@@ -1100,8 +1100,11 @@ impl World {
                                     .set((self.time as u16).wrapping_sub(2));
                                 running_clock |=
                                     storage.activate_cooldown(self.time.saturating_sub(1));
+                            } else if let BlockEntityData::Display(d) = &mut entry.data {
+                                d.contents.activate(self.inventory_clock());
+                                running_clock |= d.contents.playing();
                             } else if let BlockEntityData::Hive(hive) = &mut entry.data {
-                                hive.activate(self.hive_clock());
+                                hive.activate(self.inventory_clock());
                                 running_clock |= !hive.occupants().is_empty();
                             }
                         }
@@ -1777,6 +1780,7 @@ impl World {
                     .is_some_and(BlockEntityData::ticks_in_order)
                     || (old.block().data().block_entity_type().is_some()
                         && (old.block() == block::HOPPER.block()
+                            || old.block() == block::JUKEBOX.block()
                             || old == block::BEACON
                             || old.block() == block::CONDUIT.block()
                             || glowberry_data::tags::block::CAMPFIRES.contains(old.block().0)
@@ -1844,7 +1848,9 @@ impl World {
             return;
         };
         if let BlockEntityData::Hive(hive) = &mut data {
-            hive.activate(self.hive_clock());
+            hive.activate(self.inventory_clock());
+        } else if let BlockEntityData::Display(d) = &mut data {
+            d.contents.activate(self.inventory_clock());
         }
         if let Some(chunk) = self.chunks.get_mut(&ChunkPos::of_block(pos)) {
             if data.ticks_in_order() && !self.inventory_tickers.contains(&pos) {
@@ -1901,14 +1907,16 @@ impl World {
         self.sign_editors.remove(&pos);
         let mut data = self.chunks.get_mut(&at)?.remove_block_entity(local)?;
         if let BlockEntityData::Hive(hive) = &mut data {
-            hive.freeze(self.hive_clock());
+            hive.freeze(self.inventory_clock());
+        } else if let BlockEntityData::Display(d) = &mut data {
+            d.contents.freeze(self.inventory_clock());
         }
         Some(data)
     }
 
     /// Entry and eviction before the block entity phase use the previous
     /// tick's clock. A bee entering this tick counts it as its first.
-    pub(crate) fn hive_clock(&self) -> i64 {
+    pub(crate) fn inventory_clock(&self) -> i64 {
         self.time
             .saturating_sub(i64::from(self.inventories_pending))
     }
@@ -2007,26 +2015,26 @@ impl World {
         let hopper = match &entry.data {
             BlockEntityData::Display(d) if d.contents.playing() => {
                 use crate::block_entity::display::Contents;
+                let Contents::Disc {
+                    clock: Some(clock),
+                    song: Some(song),
+                    ..
+                } = &d.contents
+                else {
+                    unreachable!()
+                };
+                if clock.elapsed(self.inventory_clock()) < song.duration {
+                    return Some(InventoryTick::Idle);
+                }
                 let BlockEntityData::Display(d) =
                     &mut self.chunks.get_mut(&at)?.block_entity_mut(local)?.data
                 else {
                     unreachable!()
                 };
-                let Contents::Disc {
-                    elapsed,
-                    song: Some(song),
-                    ..
-                } = &mut d.contents
-                else {
-                    unreachable!()
-                };
-                let ticks = elapsed.as_mut()?;
-                if *ticks >= song.duration {
-                    *elapsed = None;
-                    return Some(InventoryTick::SongEnded);
+                if let Contents::Disc { clock, .. } = &mut d.contents {
+                    *clock = None;
                 }
-                *ticks += 1;
-                return Some(InventoryTick::Idle);
+                return Some(InventoryTick::SongEnded);
             }
             BlockEntityData::Display(_) if crate::block::display::is_playlist(self, pos) => {
                 return Some(InventoryTick::Playlist);
@@ -2077,7 +2085,7 @@ impl World {
                 return Some(InventoryTick::Brewing);
             }
             BlockEntityData::Hive(hive) => {
-                return Some(if hive.ready_at()? <= self.hive_clock() {
+                return Some(if hive.ready_at()? <= self.inventory_clock() {
                     InventoryTick::Hive
                 } else {
                     InventoryTick::Idle

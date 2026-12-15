@@ -256,7 +256,7 @@ pub struct Chunk {
     /// The save under way has yet to copy this chunk, which is still as the
     /// save's tick left it (see `chunks.rs`).
     pub(super) awaits_save: bool,
-    /// The last save needs another write if it stored a running hopper or hive clock.
+    /// The last save needs another write if it stored a running hopper, jukebox or hive clock.
     pub(super) saved_block_clocks_at: Option<i64>,
 }
 
@@ -455,6 +455,7 @@ impl Chunk {
                         store.kind == block_entity::StorageKind::Hopper
                             && store.cooldown_running(time)
                     }
+                    BlockEntityData::Display(d) => d.contents.playing(),
                     BlockEntityData::Hive(hive) => !hive.occupants().is_empty(),
                     _ => false,
                 })

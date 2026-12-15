@@ -1,0 +1,14 @@
+case interact_shelves 200 14 -1 3 1808 0 1823 15
+0 1808 -1 0 1823 -1 15 stone
+0 1812 0 4 oak_shelf[facing=north]
+0 1812 0 6 chiseled_bookshelf[facing=north]
+0 1812 0 8 jukebox
+0 1811 0 4 piston[facing=east]
+0 1811 0 6 piston[facing=east]
+0 1811 0 8 piston[facing=east]
+2 touch 1812 0 4 diamond:north
+3 touch 1812 0 6 book:north
+4 touch 1812 0 8 music_disc_cat
+6 1810 0 4 redstone_block
+7 1810 0 6 redstone_block
+8 1810 0 8 redstone_block

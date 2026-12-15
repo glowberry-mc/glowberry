@@ -145,7 +145,7 @@ impl Game {
 
     fn release_bees(&mut self, pos: BlockPos, exit: Exit) {
         let hive = self.world.block(pos);
-        let now = self.world.hive_clock();
+        let now = self.world.inventory_clock();
         let Some(be) = self.world.block_entity_mut(pos) else {
             return;
         };

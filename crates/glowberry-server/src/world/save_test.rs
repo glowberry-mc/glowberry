@@ -593,7 +593,7 @@ fn a_furnace_at_rest_leaves_its_chunk_for_the_saves_turn() {
 }
 
 #[test]
-fn occupied_hives_wait_for_a_paced_save_and_keep_its_clock() {
+fn occupied_hives_and_playing_jukeboxes_keep_the_paced_save_clock() {
     use glowberry_nbt::{Compound, Tag};
     let dir = temp_world("save-hives");
     let mut world = World::open(&flat(&dir)).unwrap();
@@ -611,6 +611,16 @@ fn occupied_hives_wait_for_a_paced_save_and_keep_its_clock() {
             .with("z", pos.z)
             .with("bees", vec![Tag::compound(resident)]);
         world.set_block_entity(pos, BlockEntityData::from_nbt(Box::new(nbt)));
+        let player = there(at);
+        world.set_block(player, block::JUKEBOX);
+        let record = Compound::new()
+            .with("id", "minecraft:music_disc_cat")
+            .with("count", 1);
+        let jukebox = Compound::new()
+            .with("id", "minecraft:jukebox")
+            .with("RecordItem", record)
+            .with("ticks_since_song_started", 24i64);
+        world.set_block_entity(player, BlockEntityData::from_nbt(Box::new(jukebox)));
     }
     world.tick();
     world.finish_inventory_ticks();
@@ -618,7 +628,7 @@ fn occupied_hives_wait_for_a_paced_save_and_keep_its_clock() {
     for _ in 0..8 {
         world.tick();
         let count = world.begin_inventory_ticks();
-        assert_eq!(count, positions.len());
+        assert_eq!(count, 2 * positions.len());
         for i in 0..count {
             let pos = world.inventory_ticker(i);
             assert!(matches!(
@@ -629,25 +639,31 @@ fn occupied_hives_wait_for_a_paced_save_and_keep_its_clock() {
         world.finish_inventory_ticks();
     }
     assert_eq!(world.chunks.early_copies(), 0);
-    let clock = || {
-        stored_chunk(&dir, ORIGIN)
-            .extra
-            .list("block_entities")
-            .unwrap()[0]
-            .as_compound()
-            .unwrap()
-            .list("bees")
-            .unwrap()[0]
+    let clocks = || {
+        let chunk = stored_chunk(&dir, ORIGIN);
+        let entities = chunk.extra.list("block_entities").unwrap();
+        let entity = |id| {
+            entities
+                .iter()
+                .filter_map(Tag::as_compound)
+                .find(|data| data.str("id") == Some(id))
+                .unwrap()
+        };
+        let bee = entity("minecraft:beehive").list("bees").unwrap()[0]
             .as_compound()
             .unwrap()
             .int("ticks_in_hive")
-            .unwrap()
+            .unwrap();
+        let song = entity("minecraft:jukebox")
+            .long("ticks_since_song_started")
+            .unwrap();
+        (bee, song)
     };
     finish_save(&mut world);
-    assert_eq!(clock(), 51);
+    assert_eq!(clocks(), (51, 25));
     world.begin_save();
     finish_save(&mut world);
-    assert_eq!(clock(), 59);
+    assert_eq!(clocks(), (59, 33));
     world.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }

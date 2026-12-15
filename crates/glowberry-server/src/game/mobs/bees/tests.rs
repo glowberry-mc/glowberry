@@ -71,7 +71,7 @@ fn saved(game: &Game, pos: BlockPos) -> Compound {
         .block_entity(pos)
         .unwrap()
         .data
-        .save_nbt(pos, game.world.hive_clock())
+        .save_nbt(pos, game.world.inventory_clock())
 }
 
 fn tick(game: &mut Game) {

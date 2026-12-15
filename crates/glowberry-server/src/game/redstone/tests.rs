@@ -497,6 +497,12 @@ fn touch(game: &mut Game, pos: BlockPos, action: &str, out: &mut String, prefix:
 
     game.world.block_random = glowberry_terrain::random::Legacy::new(42);
     let player = &mut game.players[0];
+    use glowberry_protocol::packets::play::GameMode;
+    player.game_mode = if action.contains(":creative") {
+        GameMode::Creative
+    } else {
+        GameMode::Survival
+    };
     player.sneaking = action == "sneak" || action.ends_with(":sneak");
     let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
     let state = level.block(pos);
@@ -599,6 +605,19 @@ fn touch(game: &mut Game, pos: BlockPos, action: &str, out: &mut String, prefix:
             }
             game.apply_effects(effects);
             let player = &game.players[0];
+            if state.block() == glowberry_data::block::JUKEBOX.block() {
+                for slot in game
+                    .entities
+                    .all_slots()
+                    .filter(|s| s.pool() == crate::entity::ITEMS)
+                {
+                    let item = game.entities.item(slot);
+                    if item.ticks == 0 {
+                        let [x, y, z] = item.pos.map(|v| v.floor() as i32);
+                        writeln!(out, "{prefix}eject {x} {y} {z}").unwrap();
+                    }
+                }
+            }
             let after = player.inventory.main_hand();
             let used = !matches!(result, UseResult::Ignored | UseResult::Refused);
             writeln!(
@@ -823,7 +842,7 @@ fn run(layouts: &[Layout<'_>]) -> String {
             let snapshot = layout.snapshot(&mut previous, |pos| game.world.block(pos).id().into());
             writeln!(out, "{prefix}={snapshot}").unwrap();
             if layout.name == "interact_shelves" {
-                for z in [4, 6, 8, 10, 12] {
+                for z in 2..=12 {
                     let pos = BlockPos::new(1812, layout.y, z);
                     let Some(entity) = game.world.block_entity(pos) else {
                         continue;
@@ -831,9 +850,10 @@ fn run(layouts: &[Layout<'_>]) -> String {
                     let data = entity.data.save_nbt(pos, game.world.game_time());
                     write!(
                         out,
-                        "{prefix}display {z} {} {}",
+                        "{prefix}display {z} {} {} {}",
                         data.int("last_interacted_slot").unwrap_or(-1),
-                        data.long("ticks_since_song_started").unwrap_or(-1)
+                        data.long("ticks_since_song_started").unwrap_or(-1),
+                        data.int("playlist_position").unwrap_or(-1)
                     )
                     .unwrap();
                     for item in data
@@ -852,6 +872,21 @@ fn run(layouts: &[Layout<'_>]) -> String {
                     }
                     if let Some(record) = data.compound("RecordItem") {
                         write!(out, " 0={}", record.str("id").unwrap()).unwrap();
+                    }
+                    if data.contains("playlist_position")
+                        && let Some(chest) = game
+                            .world
+                            .block_entity(BlockPos::new(pos.x, pos.y + 1, pos.z))
+                            .and_then(|e| e.as_storage())
+                    {
+                        for (slot, stack) in chest
+                            .items
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, s)| !s.is_empty())
+                        {
+                            write!(out, " chest{slot}={}", stack.item().name()).unwrap();
+                        }
                     }
                     out.push('\n');
                 }
@@ -1136,7 +1171,8 @@ fn differences(expected: &str, actual: &str) -> Vec<String> {
             .find(|(want, got)| want != got)
             .map(|(want, got)| {
                 let kind = [
-                    "s", "e", "l", "p", "x", "=", "m", "b", "v", "n", "u", "c", "d", "ordered",
+                    "s", "e", "l", "p", "x", "=", "m", "b", "v", "n", "u", "c", "d", "display",
+                    "eject", "ordered",
                 ]
                 .into_iter()
                 .find(|kind| want.1.get(kind) != got.1.get(kind))
@@ -1576,70 +1612,87 @@ fn jukebox_listeners_match_storage_probe() {
     ];
     game.set_game_mode(0, glowberry_protocol::packets::play::GameMode::Survival);
     let pos = BlockPos::new(0, 140, 0);
-    game.world.set_block(pos, glowberry_data::block::JUKEBOX);
-    for action in ["air", "music_disc_13", "music_disc_cat", "air"] {
-        touch(&mut game, pos, action, &mut String::new(), "");
-    }
-    for (name, rx) in ["listener", "witness"].into_iter().zip(&mut listeners) {
-        let expected: Vec<_> = reference
-            .lines()
-            .skip_while(|line| *line != "cover air")
-            .skip(1)
-            .take_while(|line| !line.starts_with("cover "))
-            .filter(|line| line.starts_with(name))
-            .collect();
-        assert!(!expected.is_empty());
-        let mut actual = vec![];
-        while let Ok(bytes) = rx.try_recv() {
-            let mut reader = Reader::new(&bytes);
-            if reader.varint().unwrap() != LevelEvent::ID {
-                continue;
-            }
-            let event = i32::from_be_bytes(reader.bytes(4).unwrap().try_into().unwrap());
-            assert_eq!(reader.i64().unwrap(), pos.packed());
-            let data = i32::from_be_bytes(reader.bytes(4).unwrap().try_into().unwrap());
-            actual.push(format!("{name} {event} {data}"));
-        }
-        assert_eq!(actual, expected);
-    }
-
     use glowberry_protocol::packets::inventory::{ContainerSetData, OpenScreen};
     let above = BlockPos::new(0, 141, 0);
-    let mut menus = Vec::new();
-    for name in ["barrel", "chest", "copper_chest"] {
-        let cover = state(name);
+    for cover in ["air", "barrel", "chest", "copper_chest"] {
         let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
-        level.set_block(above, cover, flags::DEFAULT);
+        level.set_block(above, BlockState::AIR, flags::DEFAULT);
+        level.set_block(pos, glowberry_data::block::JUKEBOX, flags::DEFAULT);
+        let block = state(cover);
+        if cover != "air" {
+            level.set_block(above, block, flags::DEFAULT);
+            let mut storage =
+                StorageBlockEntity::new(StorageKind::for_block(block.block()).unwrap());
+            for (slot, disc) in [(2, "music_disc_cat"), (6, "music_disc_13")] {
+                storage.items[slot] = crate::game::commands::probe_item(disc);
+            }
+            level
+                .world_mut()
+                .unwrap()
+                .set_block_entity(above, BlockEntityData::Storage(storage));
+        }
         let effects = level.effects;
         game.apply_effects(effects);
-        game.open_storage(0, above, cover);
-        while let Ok(bytes) = listeners[0].try_recv() {
-            let mut reader = Reader::new(&bytes);
-            match reader.varint().unwrap() {
-                OpenScreen::ID => {
-                    let payload = reader.bytes(reader.remaining()).unwrap();
-                    let mut row = String::from("menu\t");
-                    for byte in payload {
-                        write!(row, "{byte:02x}").unwrap();
-                    }
-                    menus.push(row);
-                }
-                ContainerSetData::ID => {
-                    reader.varint().unwrap();
-                    menus.push(format!(
-                        "property {} {}",
-                        reader.u16().unwrap(),
-                        reader.u16().unwrap() as i16
-                    ));
-                }
-                _ => {}
+        if cover != "air" {
+            game.open_storage(0, above, block);
+            for _ in 0..3 {
+                step(&mut game);
+                let player = &mut game.players[0];
+                player.open_container.as_mut().unwrap().send_changes(
+                    &player.inventory,
+                    &game.world,
+                    &mut crate::game::Player::sink(&player.out),
+                );
             }
+            game.close_open_container(0, false);
         }
-        game.close_open_container(0, false);
+        for action in ["air", "music_disc_13", "music_disc_cat", "air"] {
+            touch(&mut game, pos, action, &mut String::new(), "");
+        }
+        for (name, rx) in ["listener", "witness"].into_iter().zip(&mut listeners) {
+            let expected: Vec<_> = reference
+                .lines()
+                .skip_while(|line| *line != format!("cover {cover}"))
+                .skip(1)
+                .take_while(|line| !line.starts_with("cover "))
+                .filter(|line| {
+                    line.starts_with(name)
+                        || (name == "listener"
+                            && (line.starts_with("menu\t") || line.starts_with("property ")))
+                })
+                .collect();
+            assert!(!expected.is_empty());
+            let mut actual = vec![];
+            while let Ok(bytes) = rx.try_recv() {
+                let mut reader = Reader::new(&bytes);
+                match reader.varint().unwrap() {
+                    LevelEvent::ID => {
+                        let event =
+                            i32::from_be_bytes(reader.bytes(4).unwrap().try_into().unwrap());
+                        assert_eq!(reader.i64().unwrap(), pos.packed());
+                        let data = i32::from_be_bytes(reader.bytes(4).unwrap().try_into().unwrap());
+                        actual.push(format!("{name} {event} {data}"));
+                    }
+                    OpenScreen::ID => {
+                        let payload = reader.bytes(reader.remaining()).unwrap();
+                        let mut row = String::from("menu\t");
+                        for byte in payload {
+                            write!(row, "{byte:02x}").unwrap();
+                        }
+                        actual.push(row);
+                    }
+                    ContainerSetData::ID => {
+                        reader.varint().unwrap();
+                        actual.push(format!(
+                            "property {} {}",
+                            reader.u16().unwrap(),
+                            reader.u16().unwrap() as i16
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(actual, expected, "{cover} {name}");
+        }
     }
-    let expected: Vec<_> = reference
-        .lines()
-        .filter(|row| row.starts_with("menu\t") || row.starts_with("property "))
-        .collect();
-    assert_eq!(menus, expected);
 }

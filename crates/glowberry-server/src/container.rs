@@ -101,10 +101,10 @@ impl BlockEntityStore for World {
         if !crate::block::display::is_playlist(self, below) {
             return None;
         }
-        let next = crate::block::display::read(self, below)
-            .filter(|contents| contents.playing())
-            .and_then(|_| crate::block::display::next(self, pos));
-        Some(next.map_or(-1, |slot| slot as i16))
+        match crate::block::display::read(self, below)? {
+            crate::block_entity::display::Contents::Disc { position, .. } => Some(*position as i16),
+            _ => None,
+        }
     }
 
     fn brewing(&self, pos: BlockPos) -> Option<[i16; 4]> {

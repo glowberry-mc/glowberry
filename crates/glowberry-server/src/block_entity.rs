@@ -768,7 +768,7 @@ impl BlockEntityData {
                 }
                 nbt
             }
-            Self::Display(d) => d.save(base(d.contents.id())),
+            Self::Display(d) => d.save(base(d.contents.id()), time),
             Self::Campfire(fire) => fire.save(base(campfire::ID)),
             Self::Furnace(furnace) => {
                 let mut nbt = base(furnace.kind.id());

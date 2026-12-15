@@ -495,7 +495,7 @@ public final class StorageProbe {
         world.getServer().getPlayerList().remove(player);
     }
 
-    private void boats() throws Exception {
+    private void awaitTickingChunk() throws Exception {
         world.setChunkForced(0, 0, true);
         var tasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
         tasks.setAccessible(true);
@@ -512,7 +512,10 @@ public final class StorageProbe {
             world.tick(() -> true);
             if (System.nanoTime() >= deadline) throw new IllegalStateException("Chunk never started ticking");
         }
+    }
 
+    private void boats() throws Exception {
+        awaitTickingChunk();
         var player = reader("Sailor");
         player.setPos(5.5, 141, 6.5);
         var hopperPos = new BlockPos(5, 140, 8);
@@ -546,7 +549,8 @@ public final class StorageProbe {
         world.getServer().getPlayerList().remove(player);
     }
 
-    private void jukebox() {
+    private void jukebox() throws Exception {
+        awaitTickingChunk();
         var player = reader("listener");
         var witness = reader("witness");
         var source = world.getServer().createCommandSourceStack().withSuppressedOutput();
