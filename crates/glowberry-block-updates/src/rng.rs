@@ -1,15 +1,11 @@
 //! Fast gameplay randomness for item motion and other unseeded draws.
 //! Named loot rolls use the save's random sequences instead.
 
-/// xoshiro256++, seeded by the operating system or the embedded host.
+/// xoshiro256++ with a host-supplied seed.
 #[derive(Clone, Debug)]
 pub struct Rng([u64; 4]);
 
 impl Rng {
-    pub fn new() -> Self {
-        Self::seeded(crate::host::entropy().unwrap_or(0x9E37_79B9_7F4A_7C15))
-    }
-
     /// The same seed gives the same sequence, for tests.
     pub fn seeded(seed: u64) -> Self {
         // SplitMix64 spreads the seed over the state, which mustn't be all zero.
@@ -24,6 +20,7 @@ impl Rng {
         Self([next(), next(), next(), next()])
     }
 
+    #[inline]
     pub fn next_u64(&mut self) -> u64 {
         let s = &mut self.0;
         let result = s[0].wrapping_add(s[3]).rotate_left(23).wrapping_add(s[0]);
@@ -38,16 +35,19 @@ impl Rng {
     }
 
     /// Uniform in [0, 1), with a float's 24 bits of precision.
+    #[inline]
     pub fn next_f32(&mut self) -> f32 {
         (self.next_u64() >> 40) as f32 / (1u64 << 24) as f32
     }
 
     /// Uniform in [0, 1).
+    #[inline]
     pub fn next_f64(&mut self) -> f64 {
         (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
     }
 
     /// Uniform in [0, bound). `bound` must be positive.
+    #[inline]
     pub fn below(&mut self, bound: u32) -> u32 {
         debug_assert!(bound > 0);
         // Lemire's multiply and shift; the bias is negligible for game use.
@@ -55,6 +55,7 @@ impl Rng {
     }
 
     /// Uniform in [min, max], or `min` if the range is empty.
+    #[inline]
     pub fn between(&mut self, min: i64, max: i64) -> i64 {
         if max <= min {
             return min;
@@ -64,6 +65,7 @@ impl Rng {
     }
 
     /// Uniform in [min, max).
+    #[inline]
     pub fn between_f64(&mut self, min: f64, max: f64) -> f64 {
         min + self.next_f64() * (max - min)
     }

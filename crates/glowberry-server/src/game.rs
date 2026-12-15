@@ -711,7 +711,7 @@ impl Game {
             bolts: Vec::new(),
             pathfinder: Default::default(),
             explosion: Default::default(),
-            rng: Rng::new(),
+            rng: crate::rng::new(),
             spawning,
             item_entity_type,
             orb_entity_type,

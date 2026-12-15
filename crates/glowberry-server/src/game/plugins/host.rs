@@ -52,7 +52,7 @@ impl State {
             commands: Vec::new(),
             player: None,
             actions: Vec::new(),
-            rng: Rng::new(),
+            rng: crate::rng::new(),
         }
     }
 

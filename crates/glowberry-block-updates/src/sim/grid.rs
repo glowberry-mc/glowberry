@@ -3,6 +3,7 @@ use super::Pos;
 use crate::{
     MovingBlock,
     block::{BlockEntities, Blocks, Bounds, Host, Policy, Sky, fluid, vanilla::redstone},
+    rng::Rng,
     scheduled::{BlockEvents, ChunkPos, ChunkTicks, Kind, MIN_Y, TickRun, TickStorage},
     sky,
 };
@@ -108,10 +109,14 @@ pub(super) struct Grid {
     pub moving: Vec<Pos>,
     pub detectors: Vec<Pos>,
     pub writes: Vec<(u64, Pos, BlockState)>,
-    random: u64,
+    random: Rng,
+    block_random: u64,
 }
 impl Grid {
     pub(super) fn new(bounds: Bounds) -> Self {
+        // Preserve the embedded world's seed order. The gameplay stream
+        // drives coral and dripleaf, the 48-bit stream drives block actions.
+        let mut seeds = Rng::seeded(42);
         Self {
             bounds,
             columns: Columns::default(),
@@ -128,7 +133,8 @@ impl Grid {
             moving: Vec::new(),
             detectors: Vec::new(),
             writes: Vec::new(),
-            random: 42,
+            random: Rng::seeded(seeds.next_u64()),
+            block_random: seeds.next_u64() ^ 0x5_deec_e66d,
         }
     }
     fn local_brightness(&self, pos: Pos, darken: u8) -> u8 {
@@ -303,29 +309,44 @@ impl Host for Grid {
     type Random = ();
     type BlockRandom = u64;
     fn tip_age() -> u8 {
-        thread_local! {static SEED:std::cell::Cell<u64>=const {std::cell::Cell::new(42)};}
-        SEED.with(|cell| {
-            let mut seed = cell.get();
-            let age = Self::block_roll(&mut seed, 25);
-            cell.set(seed);
-            age as u8
-        })
+        thread_local! {
+            static GROWTH: std::cell::RefCell<Rng> = {
+                let mut seeds = Rng::seeded(42);
+                // The world takes two seeds and the game takes one.
+                for _ in 0..3 {
+                    seeds.next_u64();
+                }
+                std::cell::RefCell::new(Rng::seeded(seeds.next_u64()))
+            };
+        }
+        GROWTH.with_borrow_mut(|random| random.below(25) as u8)
     }
     fn block_roll(rng: &mut u64, n: i32) -> i32 {
-        *rng = rng.wrapping_mul(0x5deece66d).wrapping_add(11) & ((1 << 48) - 1);
-        ((*rng >> 17) % n as u64) as i32
+        // The world's legacy generator takes high bits for powers of two
+        // and rejects an incomplete final range for all other bounds.
+        let bound = n as u64;
+        loop {
+            *rng = rng.wrapping_mul(0x5_deec_e66d).wrapping_add(11) & ((1 << 48) - 1);
+            let bits = *rng >> 17;
+            if bound.is_power_of_two() {
+                return ((bits * bound) >> 31) as i32;
+            }
+            if bits < (1_u64 << 31) / bound * bound {
+                return (bits % bound) as i32;
+            }
+        }
     }
     fn block_pitch_draw(rng: &mut u64) -> f32 {
         Self::block_roll(rng, 1 << 24) as f32 / (1 << 24) as f32
     }
     fn sound_pitch_draw(&mut self) -> f32 {
-        Self::block_pitch_draw(&mut self.random)
+        self.random.next_f32()
     }
     fn coral_delay(&mut self) -> u32 {
-        Self::block_roll(&mut self.random, 40) as u32
+        self.random.below(40)
     }
     fn block_random(&mut self) -> &mut u64 {
-        &mut self.random
+        &mut self.block_random
     }
     fn torch_toggles(&mut self) -> &mut Vec<(Pos, i64)> {
         &mut self.toggles

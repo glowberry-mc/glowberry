@@ -17,7 +17,6 @@ use crate::{
     block::{DirectionExt, Effect, HeldItemChange, horizontal_facing},
     block_entity::BlockEntityData,
     entity::mob::{MobRegistry, vanilla::aquatic},
-    rng::Rng,
 };
 
 fn consume(level: &mut BlockWorld<'_>, actor: &Actor<'_>, hand: Hand, item: &ItemStack) {
@@ -522,7 +521,7 @@ pub(crate) fn pour_at(
         };
         if let Some(sound) = SoundEventId::from_name(name) {
             // Ambient pitch belongs to the animal, independent of block ticks.
-            let mut rng = Rng::new();
+            let mut rng = crate::rng::new();
             let pitch = 1. + (rng.next_f32() - rng.next_f32()) * 0.2;
             let feet = [
                 f64::from(pos.x) + 0.5,
