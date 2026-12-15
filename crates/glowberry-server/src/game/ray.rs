@@ -51,6 +51,29 @@ impl Ray {
         }
     }
 
+    /// First exit from the border before a block hit. Shots from outside
+    /// can travel back in, just like other entities.
+    pub(super) fn border_exit(&self, bounds: [[f64; 2]; 2], mut until: f64) -> Option<[f64; 3]> {
+        let mut exit = None;
+        for (axis, [lo, hi]) in [0, 2].into_iter().zip(bounds) {
+            let start = self.origin[axis];
+            if start < lo || start > hi {
+                return None;
+            }
+            let step = self.direction[axis];
+            let edge = if step > 0. { hi } else { lo };
+            if step != 0. && (edge - start).abs() < (step * until).abs() {
+                until = (edge - start) / step;
+                exit = Some((axis, edge - step.signum() * 1e-5));
+            }
+        }
+        exit.map(|(axis, edge)| {
+            let mut point = self.point(until);
+            point[axis] = edge;
+            point
+        })
+    }
+
     pub(super) fn hits_collision(&self, world: &block::BlockView<'_>) -> bool {
         self.trace(world, Fluids::Ignore, Shape::Collision)
             .is_some()

@@ -147,9 +147,16 @@ impl DroppedItem {
             None => {}
         }
 
-        // Inside a block: drift towards the nearest open side instead of colliding.
-        let stuck = physics::is_stuck(terrain, &self.bbox());
-        if stuck {
+        let bounds = terrain.border_bounds();
+        let bbox = self.bbox();
+        // The border acts like a solid block only within one block of its edge.
+        let near_edge = [0, 2]
+            .into_iter()
+            .zip(bounds)
+            .all(|(axis, [lo, hi])| self.pos[axis] > lo - 1. && self.pos[axis] < hi + 1.);
+        let stuck = physics::is_stuck(terrain, &bbox);
+        // A push from the border still lets the item land on the floor.
+        if stuck || (near_edge && !physics::inside_border(bounds, &bbox, 1e-7)) {
             self.push_out(terrain, rng);
         }
 

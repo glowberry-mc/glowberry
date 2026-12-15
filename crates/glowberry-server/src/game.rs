@@ -1082,6 +1082,8 @@ impl Game {
             difficulty: self.world.difficulty() as u8,
             locked: self.world.difficulty_locked(),
         });
+        player.send(&self.world.border().packet);
+        self.send_time(&player);
         let world_spawn = self.world.spawn();
         player.send(&play::SetDefaultSpawnPosition {
             dimension: player_data::OVERWORLD,
@@ -1089,8 +1091,6 @@ impl Game {
             yaw: world_spawn.yaw,
             pitch: world_spawn.pitch,
         });
-        self.send_time(&player);
-        player.send(&self.world.border().packet);
         self.send_weather(&player);
         player.send(&player.abilities());
         player.send_effects_on_join();
@@ -2853,6 +2853,7 @@ fn is_placement_attempt(item: &ItemStack, mobs: &crate::entity::mob::MobRegistry
 #[cfg(test)]
 mod tests {
     mod admin;
+    mod border;
     mod fluids;
     mod scoreboard;
     #[cfg(not(target_arch = "wasm32"))]

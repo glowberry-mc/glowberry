@@ -17,7 +17,15 @@ pub(crate) struct Border {
     pub damage: f64,
     pub buffer: f64,
     start: i64,
-    writable: bool,
+    save: Save,
+}
+
+#[derive(Clone, Copy)]
+enum Save {
+    Unreadable,
+    Changed,
+    Clean,
+    Moving(i64),
 }
 
 impl Default for Border {
@@ -35,7 +43,7 @@ impl Default for Border {
             damage: 0.2,
             buffer: 5.,
             start: 0,
-            writable: true,
+            save: Save::Changed,
         }
     }
 }
@@ -55,6 +63,7 @@ impl Border {
             p.limit = limit;
             match read(path) {
                 Ok(Some(data)) => {
+                    b.save = Save::Clean;
                     let number = |key, default| {
                         data.double(key)
                             .filter(|n| n.is_finite())
@@ -64,6 +73,9 @@ impl Border {
                         .map(|key| number(key, 0.).clamp(-MAX_SIZE / 2., MAX_SIZE / 2.));
                     p.size = number("size", MAX_SIZE).clamp(1., MAX_SIZE);
                     p.ticks = data.long("lerp_time").unwrap_or(0).max(0);
+                    if p.ticks > 0 {
+                        b.save = Save::Moving(time);
+                    }
                     p.target = number("lerp_target", p.size).clamp(1., MAX_SIZE);
                     p.warning_time = data.int("warning_time").unwrap_or(p.warning_time);
                     p.warning_blocks = data.int("warning_blocks").unwrap_or(p.warning_blocks);
@@ -73,7 +85,7 @@ impl Border {
                 Ok(None) => {}
                 Err(error) => {
                     tracing::warn!(%path,%error,"leaving unreadable border untouched");
-                    b.writable = false;
+                    b.save = Save::Unreadable;
                 }
             }
             b
@@ -149,24 +161,39 @@ impl Border {
 
 impl World {
     pub(crate) fn border_in(&self, dimension: Dimension) -> Border {
-        self.state().borders[dimension as usize].at(self.time)
+        self.state().borders[dimension as usize].at(self.state().border_time)
     }
     pub(crate) fn border(&self) -> Border {
         self.border_in(self.dimension)
     }
-    pub(crate) fn set_border(&mut self, border: Border) {
+    pub(crate) fn set_border(&mut self, mut border: Border) {
         let index = self.dimension as usize;
+        if matches!(border.save, Save::Unreadable) {
+            tracing::warn!(
+                path = FILES[index],
+                "border change will not be saved this session"
+            );
+        } else {
+            border.save = Save::Changed;
+        }
         self.state_mut().borders[index] = border;
     }
 
-    pub(super) fn save_borders(&self) {
-        for (path, border) in FILES.into_iter().zip(self.state().borders) {
-            if border.writable {
-                self.save_file(super::LevelFile::SavedData(
-                    path,
-                    border.at(self.time).snapshot(),
-                ));
+    pub(super) fn save_borders(&mut self) {
+        for (index, path) in FILES.into_iter().enumerate() {
+            let border = self.state().borders[index];
+            match border.save {
+                Save::Unreadable | Save::Clean => continue,
+                Save::Moving(time) if time == self.state().border_time => continue,
+                _ => {}
             }
+            let current = border.at(self.state().border_time);
+            self.save_file(super::LevelFile::SavedData(path, current.snapshot()));
+            self.state_mut().borders[index].save = if current.packet.ticks > 0 {
+                Save::Moving(self.state().border_time)
+            } else {
+                Save::Clean
+            };
         }
     }
 }

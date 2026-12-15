@@ -330,7 +330,11 @@ impl Game {
 
         let ray = Ray::between(before, end);
         let block = ray.collision_face(&self.world);
-        let stop = block.map_or(end, |(_, _, time)| ray.point(time));
+        let border = ray.border_exit(
+            self.world.border().bounds(),
+            block.map_or(1., |(_, _, time)| time),
+        );
+        let stop = border.unwrap_or_else(|| block.map_or(end, |(_, _, time)| ray.point(time)));
         let path = Ray::between(before, stop);
         let bounds = fireball.hitbox();
         let area = Aabb {
@@ -416,6 +420,16 @@ impl Game {
                 self.break_throwable(slot, kind, Impact::Direct(victim), before);
             } else {
                 self.fireball_hits(slot, victim);
+            }
+        } else if border.is_some() {
+            fireball.pos = stop;
+            if let Some(kind) = thrown {
+                self.break_throwable(slot, kind, Impact::Air, before);
+            } else if large {
+                let cause = self.fireball_shooter(owner).map(|(id, _)| id);
+                self.explode_fireball(slot, cause);
+            } else {
+                fireball.removed = true;
             }
         } else if let Some((pos, face, _)) = block {
             fireball.pos = stop;

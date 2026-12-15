@@ -212,3 +212,70 @@ fn border_matches_vanilla() {
     assert_eq!((p.size, p.target, p.ticks), (48.75, 15., 75));
     assert_eq!(game.world.border_in(Dimension::Nether).packet.size, 42.);
 }
+
+#[test]
+fn border_sizes_match_each_tick() {
+    let Some(file) = std::env::var_os("GLOWBERRY_BORDER_EXTRA") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(file).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut game = open_game(tmp.path());
+    let run = |game: &mut Game, cmd: &str| {
+        let parsed = game.commands.dispatcher.parse(cmd, 0, 4);
+        let mut result = None;
+        chain::run(
+            game,
+            Sender::Console,
+            cmd,
+            &parsed.context,
+            parsed.execute.unwrap(),
+            |n| result = n,
+        );
+        result.unwrap()
+    };
+    run(&mut game, "worldborder set 60");
+    run(
+        &mut game,
+        "execute in minecraft:the_nether run worldborder set 60",
+    );
+    // Start the resize between the overworld and Nether ticks.
+    game.world.tick();
+    let start = game.world.game_time();
+    run(&mut game, "worldborder set 15 5s");
+    run(
+        &mut game,
+        "execute in minecraft:the_nether run worldborder set 15 5s",
+    );
+    let mut rows = trace.lines();
+    let mut count = 0;
+    while let Some(row) = rows.next() {
+        let Some(size) = row.strip_prefix("size\t") else {
+            continue;
+        };
+        let mut fields = size.split('\t');
+        let tick = fields.next().unwrap().parse::<i64>().unwrap();
+        let (dimension, cmd) = match fields.next().unwrap() {
+            "overworld" => {
+                if tick > 0 {
+                    game.world.tick_at(start + tick);
+                }
+                (Dimension::Overworld, "worldborder get")
+            }
+            "nether" => (
+                Dimension::Nether,
+                "execute in minecraft:the_nether run worldborder get",
+            ),
+            _ => panic!("{row}"),
+        };
+        let expected = fields.next().unwrap().parse::<f64>().unwrap();
+        assert!(
+            (game.world.border_in(dimension).packet.size - expected).abs() < 1e-10,
+            "{row}"
+        );
+        let result = rows.next().unwrap().strip_prefix("result\ttrue\t").unwrap();
+        assert_eq!(run(&mut game, cmd), result.parse::<i32>().unwrap(), "{row}");
+        count += 1;
+    }
+    assert_eq!(count, 204);
+}

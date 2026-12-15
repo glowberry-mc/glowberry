@@ -414,8 +414,8 @@ impl World {
             seed,
             generate_structures,
             game_rules,
-            clocks,
-            weather,
+            (clocks, weather),
+            config.max_world_size,
         )
     }
 
@@ -425,8 +425,8 @@ impl World {
         seed: i64,
         generate_structures: bool,
         game_rules: GameRules,
-        clocks: WorldClocks,
-        weather: WeatherData,
+        (clocks, weather): (WorldClocks, WeatherData),
+        max_world_size: i32,
     ) -> Result<Self, String> {
         let spawn = level.spawn().ok_or("missing spawn")?;
         let rain_level = if weather.raining { 1.0 } else { 0.0 };
@@ -464,7 +464,8 @@ impl World {
             board: super::scoreboard::Board::load(|path| {
                 self.io.files().expect("inline IO").data(path)
             }),
-            borders: super::border::Border::load(self.time, super::border::LIMIT, |path| {
+            border_time: self.time,
+            borders: super::border::Border::load(self.time, max_world_size, |path| {
                 self.io.files().expect("inline IO").data(path)
             }),
             trader: super::trader::TraderClock::load(

@@ -63,6 +63,7 @@ pub struct Settings {
     pub difficulty: Difficulty,
     pub game_mode: GameMode,
     pub max_players: u16,
+    pub max_world_size: i32,
     pub spawn_protection: u32,
     pub view_distance: u8,
     pub simulation_distance: u8,
@@ -85,6 +86,7 @@ impl Settings {
             difficulty: Difficulty::Easy,
             game_mode: GameMode::Survival,
             max_players: 20,
+            max_world_size: crate::world::border::LIMIT,
             spawn_protection: 16,
             view_distance: 10,
             simulation_distance: 10,
@@ -110,6 +112,7 @@ impl Settings {
         }
         let config = Config {
             seed: Some(self.seed),
+            max_world_size: self.max_world_size.clamp(1, crate::world::border::LIMIT),
             level_type: self.level_type,
             generate_structures: self.generate_structures,
             view_distance: self.view_distance,
