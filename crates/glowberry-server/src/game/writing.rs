@@ -192,12 +192,27 @@ impl Game {
         let side = usize::from(front);
         let face = &sign.faces[side];
         let old = messages(face, player.client.text_filtering);
-        let updated: Vec<Tag> = old
+        let filtered = self.masks.as_ref().map(|masks| {
+            old.iter()
+                .zip(&lines)
+                .zip(masks)
+                .map(|((old, line), mask)| {
+                    styled_line(old, mask.apply(line).unwrap_or_else(|| line.clone()))
+                })
+                .collect::<Vec<_>>()
+        });
+        let mut updated: Vec<Tag> = old
             .iter()
             .zip(lines)
             .map(|(old, line)| styled_line(old, line))
             .collect();
-        if !face.contains("filtered_messages") && old == updated {
+        let mut filtered = filtered.filter(|f| *f != updated);
+        if player.client.text_filtering
+            && let Some(clean) = filtered.take()
+        {
+            updated = clean
+        }
+        if filtered.is_none() && !face.contains("filtered_messages") && old == updated {
             return;
         }
         let Some(entity) = self.world.block_entity_mut(pos) else {
@@ -208,8 +223,11 @@ impl Game {
         };
         let face = &mut sign.faces[side];
         face.insert("messages", updated);
-        // Both versions now contain the same player-supplied, unfiltered text.
-        face.remove("filtered_messages");
+        if let Some(clean) = filtered {
+            face.insert("filtered_messages", clean);
+        } else {
+            face.remove("filtered_messages");
+        }
         self.send_sign(pos);
     }
 
@@ -365,7 +383,15 @@ impl Game {
         {
             return;
         }
-        let stack = books::edit(stack, pages, title, &player.name);
+        let mut masks = self.masks.as_deref().unwrap_or_default().iter();
+        let stack = books::edit(
+            stack,
+            pages,
+            title,
+            &player.name,
+            |line| masks.next()?.apply(line),
+            player.client.text_filtering,
+        );
         player.inventory.set_slot(slot, stack);
     }
 

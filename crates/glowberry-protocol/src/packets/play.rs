@@ -31,7 +31,10 @@ pub enum Serverbound {
     AcceptTeleportation(i32),
     MovePlayer(MovePlayer),
     MoveVehicle(VehiclePosition, bool),
-    Chat(String),
+    Chat(Box<ChatInput>),
+    ChatAck(i32),
+    ChatSession(Box<Session>),
+    SignedCommand(Box<ChatInput>),
     ChatCommand(String),
     CommandSuggestion {
         id: i32,
@@ -178,28 +181,24 @@ impl Serverbound {
                 rotation: None,
                 on_ground: r.u8()? & 1 != 0,
             }),
-            // Glowberry relays unsigned chat. Check the signing fields before discarding them.
-            serverbound::CHAT => {
-                let message = r.string(256)?;
-                r.bytes(16)?; // timestamp and salt
-                if r.bool()? {
-                    r.bytes(256)?;
-                }
-                read_last_seen(&mut r)?;
-                Self::Chat(message.to_owned())
+            serverbound::CHAT_ACK => Self::ChatAck(r.varint()?),
+            serverbound::CHAT_SESSION_UPDATE => {
+                let id = r.uuid()?;
+                let expires = r.i64()?;
+                let mut blob = |limit| {
+                    let len = crate::item::read_len(&mut r, limit)?;
+                    r.bytes(len).map(Box::from)
+                };
+                Self::ChatSession(Box::new(Session {
+                    id,
+                    expires,
+                    key: blob(512)?,
+                    proof: blob(4096)?,
+                }))
             }
+            serverbound::CHAT => Self::Chat(ChatInput::read(&mut r, false)?),
             serverbound::CHAT_COMMAND => Self::ChatCommand(r.string(32_767)?.to_owned()),
-            serverbound::CHAT_COMMAND_SIGNED => {
-                let command = r.string(32_767)?;
-                r.bytes(16)?;
-                let count = crate::item::read_len(&mut r, 8)?;
-                for _ in 0..count {
-                    r.string(16)?; // argument name
-                    r.bytes(256)?;
-                }
-                read_last_seen(&mut r)?;
-                Self::ChatCommand(command.to_owned())
-            }
+            serverbound::CHAT_COMMAND_SIGNED => Self::SignedCommand(ChatInput::read(&mut r, true)?),
             serverbound::COMMAND_SUGGESTION => Self::CommandSuggestion {
                 id: r.varint()?,
                 command: r.string(32500)?.to_owned(),
@@ -351,11 +350,8 @@ impl Serverbound {
     }
 }
 
-fn read_last_seen(r: &mut crate::Reader<'_>) -> Result<(), DecodeError> {
-    r.varint()?; // offset
-    r.bytes(4)?; // 20 acknowledgement bits and a checksum
-    Ok(())
-}
+mod chat;
+pub use chat::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlayerCommand {
@@ -871,6 +867,7 @@ pub struct PlayerListEntry<'a> {
     pub properties: &'a [ProfileProperty],
     pub game_mode: GameMode,
     pub latency_ms: i32,
+    pub session: Option<&'a Session>,
 }
 
 /// Adds players to the tab list. The client needs this before it can render a player entity.
@@ -880,12 +877,16 @@ impl Clientbound for PlayerInfoAdd<'_> {
     const ID: i32 = clientbound::PLAYER_INFO_UPDATE;
     fn write(&self, out: &mut BytesMut) {
         // Actions as a bit set: add player (0), game mode (2), listed (3), latency (4).
-        out.put_u8(0b0001_1101);
+        let sessions = self.0.iter().any(|entry| entry.session.is_some());
+        out.put_u8(0b0001_1101 | ((sessions as u8) << 1));
         out.put_varint(self.0.len() as i32);
         for entry in self.0 {
             out.put_uuid(entry.uuid);
             out.put_string(entry.name);
             write_properties(out, entry.properties);
+            if sessions {
+                write_session(out, entry.session);
+            }
             out.put_varint(entry.game_mode as i32);
             out.put_bool(true);
             out.put_varint(entry.latency_ms);
@@ -1369,9 +1370,9 @@ impl Clientbound for Explode<'_> {
     }
 }
 
-/// A player's chat message, as vanilla relays it from a player without a
-/// chat session: unsigned, unfiltered and without decoration.
 pub struct PlayerChat<'a> {
+    pub signed: Option<&'a Signed>,
+    pub mask: &'a [u64],
     /// Counts every `player_chat` this receiver has had; the client
     /// disconnects if one is skipped.
     pub global_index: i32,
@@ -1392,17 +1393,34 @@ impl Clientbound for PlayerChat<'_> {
     fn write(&self, out: &mut BytesMut) {
         out.put_varint(self.global_index);
         out.put_uuid(self.sender);
-        out.put_varint(0); // the sender's chain index: unsigned chat has no chain
-        out.put_bool(false); // no signature
+        out.put_varint(self.signed.map_or(0, |s| s.index));
+        out.put_bool(self.signed.is_some());
+        if let Some(s) = self.signed {
+            out.extend_from_slice(&*s.signature);
+        }
         out.put_string(self.content);
         out.put_i64(self.timestamp);
-        out.put_i64(0); // salt
-        out.put_varint(0); // no last seen messages
+        out.put_i64(self.signed.map_or(0, |s| s.salt));
+        let seen = self.signed.map_or(&[][..], |s| s.seen.as_slice());
+        out.put_varint(seen.len() as i32);
+        for signature in seen {
+            // A zero reference carries the full signature, independent of the recipient cache.
+            out.put_varint(0);
+            out.extend_from_slice(&**signature);
+        }
         out.put_bool(self.decorated_content.is_some());
         if let Some(content) = self.decorated_content {
             content.to_nbt().write_network(out);
         }
-        out.put_varint(0); // filter mask: pass through
+        if self.mask.is_empty() {
+            out.put_varint(0);
+        } else {
+            out.put_varint(2);
+            out.put_varint(self.mask.len() as i32);
+            for word in self.mask {
+                out.put_u64(*word);
+            }
+        }
         out.put_varint(self.chat_type + 1); // a registry reference, not an inline chat type
         self.sender_name.to_nbt().write_network(out);
         out.put_bool(self.target_name.is_some());
@@ -1857,7 +1875,7 @@ mod tests {
         let packet = hex("08086d652068656c6c6f0000018bcfe56800000000000000002a000705000009");
         assert!(matches!(
             Serverbound::decode(&packet).unwrap(),
-            Serverbound::ChatCommand(command) if command == "me hello"
+            Serverbound::SignedCommand(command) if command.text == "me hello" && command.offset == 7 && command.bits == 5 && command.checksum == 9
         ));
     }
 
@@ -1865,6 +1883,8 @@ mod tests {
     fn unsigned_player_chat_matches_vanilla() {
         let name = Text::plain("Alice");
         let packet = PlayerChat {
+            signed: None,
+            mask: &[],
             global_index: 3,
             sender: Uuid::from_u128(0xa0b1c2d3_e4f5_0617_2839_4a5b6c7d8e9f),
             content: "hello",

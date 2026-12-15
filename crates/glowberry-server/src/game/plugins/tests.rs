@@ -158,14 +158,26 @@ fn a_chat_handler_can_cancel_the_relay_and_send_feedback() {
     let mut bob = join(&mut game, "bob", false);
     drain(&mut alice);
 
-    game.handle_packet(0, play::Serverbound::Chat("mute".into()));
+    game.handle_packet(
+        0,
+        play::Serverbound::Chat(Box::new(play::ChatInput {
+            text: "mute".into(),
+            ..Default::default()
+        })),
+    );
     let packets = drain(&mut alice);
     assert_eq!(packets.len(), 1);
     assert_eq!(packets[0].0, clientbound::SYSTEM_CHAT);
     assert!(packets[0].1.windows(8).any(|bytes| bytes == b"Filtered"));
     assert!(drain(&mut bob).is_empty());
 
-    game.handle_packet(0, play::Serverbound::Chat("hello".into()));
+    game.handle_packet(
+        0,
+        play::Serverbound::Chat(Box::new(play::ChatInput {
+            text: "hello".into(),
+            ..Default::default()
+        })),
+    );
     assert_eq!(drain(&mut alice)[0].0, clientbound::PLAYER_CHAT);
     assert_eq!(drain(&mut bob)[0].0, clientbound::PLAYER_CHAT);
 }

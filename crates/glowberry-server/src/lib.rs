@@ -145,7 +145,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
         };
     }
     let pregen = command.as_deref().is_some_and(|arg| arg == "pregen");
-    let config = match Config::load(!pregen) {
+    let mut config = match Config::load(!pregen) {
         Ok(config) => config,
         Err(message) => {
             error!("{message}");
@@ -180,6 +180,14 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     };
     if !config.online_mode {
         warn!("Online mode is off: players are not authenticated and anyone can join as anyone");
+    }
+    if config.online_mode {
+        config.certificate_keys =
+            auth::certificate_keys("https://api.minecraftservices.com/publickeys")
+                .unwrap_or_default();
+        if config.certificate_keys.is_empty() {
+            tracing::warn!("No player certificate keys available, secure chat is disabled");
+        }
     }
     let admin = admin::AdminLists::load(".", config.whitelist_enabled);
     let shared = Arc::new(Shared {

@@ -38,6 +38,12 @@ pub struct Config {
     /// Encrypt connections and check players with Mojang's session server, as
     /// vanilla's `online-mode` does. Off, players get offline UUIDs and no skins.
     pub online_mode: bool,
+    pub enforce_secure_profile: bool,
+    pub(crate) certificate_keys: Vec<Vec<u8>>,
+    pub chat_spam_threshold_seconds: i32,
+    pub command_spam_threshold_seconds: i32,
+    pub text_filtering_config: String,
+    pub text_filtering_version: i32,
     pub allow_flight: bool,
     pub whitelist_enabled: bool,
     pub spawn_protection: u32,
@@ -151,6 +157,10 @@ fn default_worldgen_threads() -> usize {
 }
 
 impl Config {
+    pub(crate) fn secure_chat(&self) -> bool {
+        self.online_mode && self.enforce_secure_profile && !self.certificate_keys.is_empty()
+    }
+
     /// No host environment, address lookup or CPU count probe.
     #[cfg(feature = "embedded")]
     pub fn local_defaults() -> Self {
@@ -273,6 +283,24 @@ impl Config {
             )?,
             compression_threshold,
             online_mode,
+            enforce_secure_profile: boolean(
+                "enforce-secure-profile",
+                &file.take("enforce-secure-profile", "true"),
+            )?,
+            certificate_keys: Vec::new(),
+            chat_spam_threshold_seconds: parse(
+                "chat-spam-threshold-seconds",
+                &file.take("chat-spam-threshold-seconds", "10"),
+            )?,
+            command_spam_threshold_seconds: parse(
+                "command-spam-threshold-seconds",
+                &file.take("command-spam-threshold-seconds", "10"),
+            )?,
+            text_filtering_config: file.take("text-filtering-config", ""),
+            text_filtering_version: parse(
+                "text-filtering-version",
+                &file.take("text-filtering-version", "0"),
+            )?,
             allow_flight,
             whitelist_enabled: whitelist.eq_ignore_ascii_case("true"),
             spawn_protection: parse::<i32>(

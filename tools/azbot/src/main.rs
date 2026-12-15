@@ -79,6 +79,7 @@ mod brew;
 mod buckets;
 mod bundles;
 mod cauldrons;
+mod chat;
 mod combat;
 mod companions;
 mod consume;
@@ -200,6 +201,8 @@ async fn main() -> AppExit {
             "--redstone" => state.redstone = true,
             "--glide" => state.glide = Some(glide::Role::Pilot),
             "--glide-watch" => state.glide = Some(glide::Role::Viewer),
+            "--chat" => state.chat = Some(false),
+            "--chat-watch" => state.chat = Some(true),
             "--combat" => state.combat = Some(combat::Role::Attacker),
             "--combat-watch" => state.combat = Some(combat::Role::Defender),
             "--mob" => state.mob = true,
@@ -309,6 +312,7 @@ pub struct State {
     signs: Option<signs::Wire>,
     mob: bool,
     glide: Option<glide::Role>,
+    chat: Option<bool>,
     combat: Option<combat::Role>,
     breed: bool,
     farm_animals: bool,
@@ -443,6 +447,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if let Some(role) = state.glide {
         return glide::handle(bot, event, role).await;
+    }
+    if let Some(observer) = state.chat {
+        return chat::handle(bot, event, observer).await;
     }
     if let Some(role) = state.combat {
         return combat::handle(bot, event, role).await;
