@@ -89,12 +89,13 @@ the Nether from the overworld is nearby after the dimension change.
 
 ## World borders
 
-Choose three fresh absolute paths outside the checkout for `ref`, `spawn` and
+Choose four fresh absolute paths outside the checkout for `ref`, `extra`, `spawn` and
 `portal`. Keep the worlds and packet recordings outside version control.
 
 ```sh
 tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref" border
-GLOWBERRY_BORDER_TRACE="$ref" cargo test -p glowberry-server --lib border
+tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$extra" border-extra
+GLOWBERRY_BORDER_TRACE="$ref" GLOWBERRY_BORDER_EXTRA="$extra/extra.tsv" cargo test -p glowberry-server --lib border
 GLOWBERRY_BORDER_PLOT=1 tools/spawn-probe/run.sh respawn "$spawn"
 GLOWBERRY_RESPAWN_TRACE="$spawn" cargo test -p glowberry-server --lib world_spawn_radius_matches_vanilla
 GLOWBERRY_BORDER_PLOT=1 tools/block-probe/run.sh "$portal" portals
@@ -111,6 +112,12 @@ After 25 ticks of a 100 tick shrink, alice visits the Nether and comes back.
 The Nether has a fixed diameter of 42. The overworld has 75 ticks left to
 shrink from 48.75 to 15. The replay compares the initialisation packets and
 both saved compounds, then opens the saved world again.
+
+The second recording tests fractional edges, placement across a face, item
+movement, arrows and thrown items. The push on an item just outside the
+edge is random, so the replay checks the first push against its range.
+It compares the size and command result in both dimensions every tick of
+a second shrink, including the tick after it ends.
 
 The optional spawn plot repeats the dry and flooded columns inside a four
 block border. The portal plot moves the Nether border so the usual exit is

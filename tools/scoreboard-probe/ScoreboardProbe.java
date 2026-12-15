@@ -468,6 +468,90 @@ public final class ScoreboardProbe {
         out.println("block\t" + world.getBlockState(new net.minecraft.core.BlockPos(1, 140, 3)));
     }
 
+    private void borderEdges(ServerPlayer alice) throws Exception {
+        var server = world.getServer();
+        try (var x = new PrintWriter("extra.tsv")) {
+            var b = new net.minecraft.world.level.border.WorldBorder();
+            b.setCenter(0.25, 0.25);
+            b.setSize(5);
+            for (int i = -4; i <= 4; i++) x.printf("within\t%d\t%b%n", i, b.isWithinBounds(new net.minecraft.core.BlockPos(i, 64, 0)));
+            for (double d : new double[]{-2.3, -2.25, -2.2, 2.7, 2.75, 2.8}) x.printf("clampf\t%s\t%s%n", d, b.clampToBounds(d, 64, 0).getX());
+            for (double d : new double[]{-2.3, 0, 2.7, 2.8}) x.printf("dist\t%s\t%s%n", d, b.getDistanceToBorder(d, 0));
+            var cmds = server.getCommands();
+            var src = server.createCommandSourceStack().withCallback((ok, value) -> x.println("result\t" + ok + "\t" + value));
+            for (String c : List.of("worldborder set 60", "forceload add 16 0 63 31", "fill 20 139 0 40 139 20 stone", "fill 20 140 0 40 145 20 air")) cmds.performPrefixedCommand(src, c);
+            alice.setGameMode(GameType.CREATIVE);
+            alice.setPos(28.5, 140, 0.5);
+            alice.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE, 64));
+            var pending = alice.connection.getClass().getDeclaredField("awaitingPositionFromClient");
+            pending.setAccessible(true);
+            pending.set(alice.connection, null);
+            int seq = 10;
+            int[][] cases = {{28, 7, 1}, {29, 1, 1}, {30, 3, 0}, {30, 5, 2}};
+            for (int[] c : cases) {
+                var at = new net.minecraft.core.BlockPos(c[0], 140, c[1]);
+                world.setBlockAndUpdate(at, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+                var face = c[2] == 1 ? net.minecraft.core.Direction.EAST : c[2] == 0 ? net.minecraft.core.Direction.WEST : net.minecraft.core.Direction.UP;
+                var hit = new net.minecraft.world.phys.BlockHitResult(net.minecraft.world.phys.Vec3.atCenterOf(at).relative(face, 0.5), face, at, false);
+                alice.connection.handleUseItemOn(new ServerboundUseItemOnPacket(net.minecraft.world.InteractionHand.MAIN_HAND, hit, seq++));
+                var target = at.relative(face);
+                x.printf("place\t%d\t%d\t%s\t%s%n", c[0], c[1], face, world.getBlockState(target));
+            }
+            alice.setPos(28.5, 140, 12.5);
+            alice.setGameMode(GameType.SURVIVAL);
+            var ents = new java.util.ArrayList<net.minecraft.world.entity.Entity>();
+            record Shot(net.minecraft.world.entity.EntityType<?> type, double x, double y, double z, double speed, boolean floating) {}
+            Shot[] specs = {
+                new Shot(net.minecraft.world.entity.EntityTypes.ITEM, 29.0, 140.0, 6.5, 0.6, false),
+                new Shot(net.minecraft.world.entity.EntityTypes.ARROW, 26.5, 141.5, 8.5, 1.5, true),
+                new Shot(net.minecraft.world.entity.EntityTypes.PIG, 29.5, 140.0, 10.5, 0.8, false),
+                new Shot(net.minecraft.world.entity.EntityTypes.SNOWBALL, 26.5, 141.5, 4.5, 1.5, true),
+                new Shot(net.minecraft.world.entity.EntityTypes.ENDER_PEARL, 26.5, 141.5, 18.5, 1.5, true),
+                new Shot(net.minecraft.world.entity.EntityTypes.ITEM, 31.5, 140.0, 14.5, -0.6, false),
+                new Shot(net.minecraft.world.entity.EntityTypes.FALLING_BLOCK, 29.5, 141.0, 16.5, 0.9, false),
+            };
+            for (var spec : specs) {
+                var e = spec.type().create(world, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+                if (e instanceof net.minecraft.world.entity.item.ItemEntity item) { item.setItem(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE)); item.setPickUpDelay(100); }
+                e.setPos(spec.x(), spec.y(), spec.z());
+                e.setDeltaMovement(spec.speed(), 0, 0);
+                e.setNoGravity(spec.floating());
+                ents.add(e);
+            }
+            for (String c : List.of("worldborder center 0.25 0.25", "worldborder set 5", "fill -6 139 -1 6 139 6 stone", "fill -6 140 -1 6 142 6 air")) cmds.performPrefixedCommand(src, c);
+            double[][] frac = {{1.5, 2.5, 0.6}, {-1.0, 1.5, -0.6}, {1.5, 4.5, 0.6}};
+            for (var f : frac) {
+                var e = net.minecraft.world.entity.EntityTypes.ITEM.create(world, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+                ((net.minecraft.world.entity.item.ItemEntity) e).setItem(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE));
+                e.setPos(f[0], 140, f[1]);
+                for (int t = 0; t < 6; t++) {
+                    if (t == 0) e.setDeltaMovement(f[2], 0, f[2] * (f[1] == 4.5 ? 1 : 0));
+                    world.tickNonPassenger(e);
+                    x.printf("frac\t%s\t%s\t%d\t%.12f\t%.12f%n", f[0], f[1], t, e.getX(), e.getZ());
+                }
+            }
+            for (String c : List.of("worldborder center 0.0 0.0", "worldborder set 60")) cmds.performPrefixedCommand(src, c);
+            for (int t = 0; t < 8; t++) {
+                for (var e : ents) {
+                    if (e.isRemoved()) continue;
+                    world.tickNonPassenger(e);
+                    x.printf("ent\t%s\t%d\t%.12f\t%.12f\t%.12f%n", e.getType().builtInRegistryHolder().key().identifier(), t, e.getX(), e.getZ(), e.getDeltaMovement().x);
+                }
+            }
+            cmds.performPrefixedCommand(src, "worldborder set 15 5s");
+            cmds.performPrefixedCommand(src, "execute in minecraft:the_nether run worldborder set 60");
+            cmds.performPrefixedCommand(src, "execute in minecraft:the_nether run worldborder set 15 5s");
+            for (int tick = 0; tick <= 101; tick++) {
+                for (var level : List.of(world, server.getLevel(net.minecraft.world.level.Level.NETHER))) {
+                    var edge = level.getWorldBorder();
+                    if (tick > 0) edge.tick();
+                    x.printf("size\t%d\t%s\t%s%n", tick, level == world ? "overworld" : "nether", edge.getSize());
+                    cmds.performPrefixedCommand(src.withLevel(level), "worldborder get");
+                }
+            }
+        }
+    }
+
     private void run(String mode) throws Exception {
         boolean execution = mode.equals("execute");
         if (execution) awaitChunk();
@@ -500,6 +584,12 @@ public final class ScoreboardProbe {
                 return !((CommandNode<CommandSourceStack>) node).canUse(bob.createCommandSourceStack());
             }
         };
+        if (mode.equals("border-extra")) {
+            borderEdges(alice);
+            server.getPlayerList().remove(bob);
+            server.getPlayerList().remove(alice);
+            return;
+        }
         if (mode.equals("border")) {
             var border = new RootCommandNode<CommandSourceStack>();
             border.addChild(dispatcher.getRoot().getChild("worldborder"));
@@ -507,7 +597,9 @@ public final class ScoreboardProbe {
             ClientboundCommandsPacket.STREAM_CODEC.encode(buffer, new ClientboundCommandsPacket(border, inspector));
             out.println("tree\t" + ByteBufUtil.hexDump(buffer));
             var sender = source.withPosition(alice.position()).withCallback((ok, value) -> out.println("outcome\t" + ok + "\t" + value));
-            for (String tail : List.of("get", "set 0", "set 59999969", "set 100", "set 100",
+            for (String tail : List.of("get", "center ~ ~", "center 29999984.0 -29999984.0",
+                    "center 29999984.1 0", "center 0 -29999984.1", "damage amount -1",
+                    "damage buffer -1", "warning distance -1", "warning time -1", "set 10 -1", "set 0", "set 59999969", "set 100", "set 100",
                     "set 2.5", "get", "set 3.25", "set 100",
                     "center 0 0", "center 0 0", "center 24.1 -12.2", "center 30000000 1", "center 0.0 0.0",
                     "damage amount 0.2", "damage amount 1.5", "damage amount 1.5", "damage buffer 2.5", "damage buffer 2.5",

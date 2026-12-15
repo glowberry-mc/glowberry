@@ -390,7 +390,11 @@ impl Game {
         let origin = arrow.pos;
         let ray = Ray::between(origin, end);
         let block = ray.collision(&self.world);
-        let stop = block.map_or(end, |(_, time)| ray.point(time));
+        let border = ray.border_exit(
+            self.world.border().bounds(),
+            block.map_or(1., |(_, time)| time),
+        );
+        let stop = border.unwrap_or_else(|| block.map_or(end, |(_, time)| ray.point(time)));
         let path = Ray::between(origin, stop);
         let bounds = arrow.hitbox();
         let area = Aabb {
@@ -487,6 +491,10 @@ impl Game {
         if let Some((target, time, _)) = hit {
             arrow.pos = path.point(time);
             return self.arrow_hit_entity(slot, target, owner);
+        } else if border.is_some() {
+            arrow.pos = stop;
+            arrow.velocity = arrow.velocity.map(|v| -0.1 * v);
+            arrow.changed = true;
         } else if let Some((pos, _)) = block {
             let velocity_sign = |v: f64| if v == 0.0 { 0.0 } else { v.signum() };
             arrow.pos = std::array::from_fn(|axis| {

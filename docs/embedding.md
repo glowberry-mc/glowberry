@@ -44,6 +44,10 @@ for body in server.drain(player)? {
 }
 ```
 
+`Settings::max_world_size` limits each horizontal axis in every dimension,
+including on restore. It uses the same range and default as
+[`max-world-size`](running.md).
+
 The first seed controls terrain. Supply a fresh `u64` entropy seed on each
 start for gameplay randomness and UUIDs. The clock is a non-decreasing
 `Fn() -> Duration` since the Unix epoch. Call `tick()` 20 times a second.

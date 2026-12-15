@@ -615,6 +615,12 @@ pub fn collide_with_support<const LAVA: bool, const POWDER: bool>(
     })
 }
 
+pub(crate) fn inside_border(bounds: [[f64; 2]; 2], bbox: &Aabb, tolerance: f64) -> bool {
+    [0, 2].into_iter().zip(bounds).all(|(axis, [lo, hi])| {
+        bbox.min[axis] >= lo.floor() - tolerance && bbox.max[axis] <= hi.ceil() + tolerance
+    })
+}
+
 // Collision follows whole block faces. A shrinking edge can overtake a
 // traveller, who must still be able to walk back in.
 fn clip_with_border(
@@ -624,14 +630,13 @@ fn clip_with_border(
     clip: impl Fn(&Aabb, usize, f64) -> f64,
 ) -> Moved {
     let bounds = terrain.border_bounds();
+    let inside = inside_border(bounds, bbox, EPSILON);
     clip_by(bbox, delta, |moving, axis, mut distance| {
-        if axis != 1 {
+        if inside && axis != 1 {
             let [lo, hi] = bounds[axis / 2];
             let left = lo.floor() - moving.min[axis];
             let right = hi.ceil() - moving.max[axis];
-            if left <= EPSILON && right >= -EPSILON {
-                distance = distance.clamp(left.min(0.), right.max(0.));
-            }
+            distance = distance.clamp(left.min(0.), right.max(0.));
         }
         clip(moving, axis, distance)
     })

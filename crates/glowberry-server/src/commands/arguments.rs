@@ -985,7 +985,7 @@ pub(super) fn parse_float(
     {
         return Err(CommandError::with_args(
             "argument.float.low",
-            [format!("{min}").into(), format!("{value}").into()],
+            [format!("{min:?}").into(), format!("{value:?}").into()],
             Some(start),
         ));
     }
@@ -994,7 +994,7 @@ pub(super) fn parse_float(
     {
         return Err(CommandError::with_args(
             "argument.float.big",
-            [format!("{max}").into(), format!("{value}").into()],
+            [format!("{max:?}").into(), format!("{value:?}").into()],
             Some(start),
         ));
     }
@@ -1022,7 +1022,7 @@ pub(super) fn parse_time(reader: &mut Cursor<'_>, min: i32) -> Result<i32, Comma
         return Err(CommandError::with_args(
             "argument.time.tick_count_too_low",
             [min.into(), ticks.into()],
-            Some(start),
+            Some(reader.pos),
         ));
     }
     Ok(ticks)

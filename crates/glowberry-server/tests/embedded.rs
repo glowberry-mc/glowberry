@@ -163,7 +163,9 @@ fn play_packets_commands_and_anvil_round_trip() {
     assert_eq!(data.long("LastPlayed"), Some(100_000));
     assert!(files.contains_key("dimensions/minecraft/overworld/region/r.0.0.mca"));
     assert!(files.contains_key("dimensions/minecraft/overworld/entities/r.0.0.mca"));
-    let mut reopened = Embedded::restore(content, settings(), files).unwrap();
+    let mut restored = settings();
+    restored.max_world_size = 128;
+    let mut reopened = Embedded::restore(content, restored, files).unwrap();
     let player = reopened.join("Builder", true).unwrap();
     reopened.tick();
     reopened.tick();
@@ -178,7 +180,7 @@ fn play_packets_commands_and_anvil_round_trip() {
             size: 60.,
             target: 40.,
             ticks: 100,
-            limit: 29_999_984,
+            limit: 128,
             warning_blocks: 5,
             warning_time: 300,
         }
