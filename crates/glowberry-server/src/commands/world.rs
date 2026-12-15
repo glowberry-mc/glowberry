@@ -253,7 +253,7 @@ fn setblock(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
             writing::resolve_block(game, pos, &mut entity);
             game.world.set_block_entity(pos, entity);
             if !changed {
-                game.send_sign(pos);
+                game.send_block_entity(pos);
             }
             true
         }

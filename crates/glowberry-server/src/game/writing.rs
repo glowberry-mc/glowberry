@@ -228,14 +228,14 @@ impl Game {
         } else {
             face.remove("filtered_messages");
         }
-        self.send_sign(pos);
+        self.send_block_entity(pos);
     }
 
     pub(super) fn block_entity_packet(&self, pos: BlockPos) -> Option<Bytes> {
         let (id, tag) = match &self.world.block_entity(pos)?.data {
             BlockEntityData::Sign(sign) => (sign.id(), sign.update()),
             BlockEntityData::Campfire(fire) => (crate::block_entity::campfire::ID, fire.update()),
-            _ => return None,
+            data => data.power_update()?,
         };
         let kind = StaticRegistry::get("minecraft:block_entity_type")
             .unwrap()
@@ -248,7 +248,7 @@ impl Game {
         }))
     }
 
-    pub(super) fn send_sign(&self, pos: BlockPos) {
+    pub(super) fn send_block_entity(&self, pos: BlockPos) {
         let Some(body) = self.block_entity_packet(pos) else {
             return;
         };
@@ -314,7 +314,7 @@ impl Game {
                 }
                 let effects = level.effects;
                 self.apply_effects(effects);
-                self.send_sign(pos);
+                self.send_block_entity(pos);
                 self.run_sign_commands(index, pos, actions, allowed);
                 return;
             }

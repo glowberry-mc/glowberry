@@ -26,6 +26,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.packs.repository.ServerPacksSource;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.item.ItemStack;
@@ -51,6 +52,7 @@ public final class StorageProbe {
                 var probe = new StorageProbe(out, server.overworld());
                 if (args.length > 0 && args[0].equals("boats")) probe.boats();
                 else if (args.length > 0 && args[0].equals("bundles")) probe.bundles();
+                else if (args.length > 0 && args[0].equals("beacon")) probe.beacon();
                 else probe.run();
             }
             server.close();
@@ -83,6 +85,14 @@ public final class StorageProbe {
             @Override public boolean isConnected() { return true; }
             @Override public void send(Packet<?> packet, io.netty.channel.ChannelFutureListener listener, boolean flush) {
                 buffer.clear();
+                if (recording && name.equals("beacon")) {
+                    if (packet instanceof ClientboundContainerSetDataPacket data) out.println("data " + data.getId() + " " + data.getValue());
+                    if (packet instanceof ClientboundContainerSetSlotPacket slot) out.println("slot " + slot.getSlot() + " " + slot.getItem());
+                    if (packet instanceof ClientboundUpdateMobEffectPacket effect)
+                        out.println("effect " + effect.getEffect().getRegisteredName() + " " + effect.getEffectAmplifier() + " " + effect.getEffectDurationTicks());
+                    if (packet instanceof ClientboundSoundPacket sound) out.println("sound " + sound.getSound().value().location());
+                    if (packet instanceof ClientboundLevelEventPacket event) out.println("event " + event);
+                }
                 if (packet instanceof ClientboundOpenScreenPacket screen) {
                     ClientboundOpenScreenPacket.STREAM_CODEC.encode(buffer, screen);
                     out.println("menu\t" + ByteBufUtil.hexDump(buffer));
@@ -121,6 +131,170 @@ public final class StorageProbe {
         var stack = ItemStack.CODEC.parse(ops, net.minecraft.nbt.TagParser.parseCompoundFully(item)).getOrThrow();
         out.println("key\t" + codec.encodeStart(ops, predicate).getOrThrow() + "\t" +
             ItemStack.CODEC.encodeStart(ops, stack).getOrThrow() + "\t" + predicate.test(stack));
+    }
+
+    private BlockEntity reload(BlockEntity entity) {
+        var saved = entity.saveWithFullMetadata(world.registryAccess());
+        world.removeBlockEntity(pos);
+        var loaded = BlockEntity.loadStatic(pos, world.getBlockState(pos), saved, world.registryAccess());
+        world.setBlockEntity(loaded);
+        return loaded;
+    }
+
+    private void beacon() throws Exception {
+        var player = reader("beacon");
+        world.getServer().setDifficulty(net.minecraft.world.Difficulty.NORMAL, true);
+        var chunks = new java.util.ArrayList<net.minecraft.world.level.ChunkPos>();
+        for (int x = 0; x <= 3; x++) {
+            world.setChunkForced(x, 0, true);
+            chunks.add(new net.minecraft.world.level.ChunkPos(x, 0));
+        }
+        var server = world.getServer();
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+            "fillbiome 0 132 0 63 147 15 minecraft:plains");
+        var tasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
+        tasks.setAccessible(true);
+        var clock = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
+        clock.setAccessible(true);
+        var poll = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
+        poll.setAccessible(true);
+        long deadline = System.nanoTime() + 90_000_000_000L;
+        while (!chunks.stream().allMatch(world::areEntitiesActuallyLoadedAndTicking)) {
+            tasks.invoke(world.getServer());
+            clock.setInt(world.getServer(), clock.getInt(world.getServer()) + 1);
+            for (int i = 0; i < 256 && (boolean)poll.invoke(world.getServer()); i++) {}
+            for (int task = 0; task < 64 && world.getChunkSource().pollTask(); task++) {}
+            world.tick(() -> true);
+            if (System.nanoTime() >= deadline) throw new IllegalStateException("Fixture chunk never started ticking");
+        }
+        player.setPos(0.5, 140, 2.5);
+        var time = world.getServer().getWorldData().overworldData();
+        recording = true;
+        world.setBlockAndUpdate(pos, Blocks.BEACON.defaultBlockState());
+        var beacon = (BeaconBlockEntity)world.getBlockEntity(pos);
+        var effects = BeaconBlockEntity.BEACON_EFFECTS.stream().flatMap(List::stream).toList();
+        out.println("powers " + effects.stream().map(e -> e.getRegisteredName()).toList());
+        time.setGameTime(1);
+        BeaconBlockEntity.tick(world, pos, beacon.getBlockState(), beacon);
+        for (int level = 1; level <= 4; level++) {
+            for (int x = -level; x <= level; x++) for (int z = -level; z <= level; z++)
+                world.setBlockAndUpdate(pos.offset(x, -level, z), Blocks.IRON_BLOCK.defaultBlockState());
+            for (var primary : effects) {
+                for (var second : effects) {
+                    if (BeaconBlockEntity.validateEffects(primary, second, level))
+                        out.println("valid " + level + " " + effects.indexOf(primary) + " " + effects.indexOf(second));
+                }
+                if (BeaconBlockEntity.validateEffects(primary, null, level))
+                    out.println("valid " + level + " " + effects.indexOf(primary) + " -1");
+            }
+            time.setGameTime(level * 160);
+            BeaconBlockEntity.tick(world, pos, beacon.getBlockState(), beacon);
+            out.println("base " + beacon.saveWithoutMetadata(world.registryAccess()));
+            out.println("comparator " + beacon.getBlockState().hasAnalogOutputSignal());
+            player.openMenu(beacon);
+            var slot = player.containerMenu.getSlot(0);
+            for (var item : BuiltInRegistries.ITEM)
+                if (slot.mayPlace(new ItemStack(item))) out.println("pay " + BuiltInRegistries.ITEM.getKey(item));
+            slot.set(new ItemStack(Items.DIAMOND));
+            player.containerMenu.broadcastChanges();
+            var request = new ServerboundSetBeaconPacket(Optional.of(MobEffects.SPEED),
+                level == 4 ? Optional.of(MobEffects.SPEED) : Optional.empty());
+            buffer.clear();
+            ServerboundSetBeaconPacket.STREAM_CODEC.encode(buffer, request);
+            out.println("request " + ByteBufUtil.hexDump(buffer));
+            player.connection.handleSetBeaconPacket(request);
+            player.containerMenu.broadcastChanges();
+            player.closeContainer();
+            time.setGameTime(level * 160 + 80);
+            BeaconBlockEntity.tick(world, pos, beacon.getBlockState(), beacon);
+            var speed = player.getEffect(MobEffects.SPEED);
+            out.println("speed " + speed.getAmplifier() + " " + speed.getDuration() + " " + speed.isAmbient() + " " + speed.isVisible());
+            out.println("chosen " + beacon.saveWithoutMetadata(world.registryAccess()) + " " + beacon.getUpdateTag(world.registryAccess()));
+            player.removeAllEffects();
+        }
+        beacon = (BeaconBlockEntity)reload(beacon);
+        out.println("reload " + beacon.saveWithoutMetadata(world.registryAccess()));
+        for (int x : new int[]{49, 50, 51, 0}) {
+            player.setPos(x + 0.5, x == 0 ? 240 : 140, 0.5);
+            for (int t = 0; t < 2; t++) {
+                time.setGameTime(time.getGameTime() + 80);
+                BeaconBlockEntity.tick(world, pos, beacon.getBlockState(), beacon);
+            }
+            out.println("reach " + x + " " + player.hasEffect(MobEffects.SPEED));
+            player.removeAllEffects();
+        }
+        player.setPos(0.5, 140, 2.5);
+        world.setBlockAndUpdate(pos.above(), BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.parse("red_stained_glass")).defaultBlockState());
+        for (var block : List.of(BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.parse("blue_stained_glass_pane")), Blocks.BEDROCK, Blocks.TINTED_GLASS, Blocks.STONE, Blocks.AIR)) {
+            world.setBlockAndUpdate(pos.above(3), block.defaultBlockState());
+            for (int i = 0; i < 2; i++) {
+                time.setGameTime(time.getGameTime() + 80);
+                BeaconBlockEntity.tick(world, pos, beacon.getBlockState(), beacon);
+                out.println("beam " + BuiltInRegistries.BLOCK.getKey(block) + " " +
+                    beacon.getBeamSections().stream().map(s -> Integer.toHexString(s.getColor()) + "/" + s.getHeight()).toList()
+                    + " " + beacon.saveWithoutMetadata(world.registryAccess()));
+            }
+        }
+        for (var p : BlockPos.betweenClosed(pos.offset(-1,-1,-1), pos.offset(1,1,1)))
+            world.setBlockAndUpdate(p, Blocks.WATER.defaultBlockState());
+        world.setBlockAndUpdate(pos, Blocks.CONDUIT.defaultBlockState());
+        var conduit = (ConduitBlockEntity)world.getBlockEntity(pos);
+        out.println("comparator " + conduit.getBlockState().hasAnalogOutputSignal());
+        var mob = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
+        world.setBlockAndUpdate(pos.east(4), Blocks.WATER.defaultBlockState());
+        mob.setPos(4.5, 140, 0.5);
+        world.addFreshEntity(mob);
+        mob.setNoAi(true);
+        out.println("tracked " + (world.getEntity(mob.getUUID()) != null));
+        world.tickNonPassenger(mob);
+        player.setPos(1.5, 140, 0.5);
+        player.doTick();
+        out.println("wet " + player.isInWater() + " " + mob.isInWater());
+        var frame = new java.util.ArrayList<BlockPos>();
+        for (int x = -2; x <= 2; x++) for (int y = -2; y <= 2; y++) for (int z = -2; z <= 2; z++)
+            if (x*y*z == 0 && Math.max(Math.abs(x), Math.max(Math.abs(y), Math.abs(z))) == 2)
+                frame.add(pos.offset(x,y,z));
+        boolean restored = false;
+        for (int count : new int[]{15,16,21,28,35,41,42,42,16,0}) {
+            for (int i = 0; i < frame.size(); i++)
+                world.setBlockAndUpdate(frame.get(i), (i < count ? Blocks.PRISMARINE : Blocks.AIR).defaultBlockState());
+            time.setGameTime(time.getGameTime() + 40);
+            ConduitBlockEntity.serverTick(world, pos, conduit.getBlockState(), conduit);
+            var power = player.getEffect(MobEffects.CONDUIT_POWER);
+            if (power != null) {
+                player.setAirSupply(200);
+                player.doTick();
+                out.println("underwater " + player.getAirSupply() + " " + player.hasEffect(MobEffects.NIGHT_VISION)
+                    + " " + power.isAmbient() + " " + power.isVisible());
+                player.setPos(1.5, 140, 0.5);
+            }
+            out.println("frame " + count + " " + conduit.isActive() + " " + conduit.isHunting() + " " +
+                mob.getHealth() + " " + mob.isAlive() + " " + conduit.saveWithoutMetadata(world.registryAccess()) + " " + conduit.getUpdateTag(world.registryAccess()));
+            player.removeAllEffects();
+            if (count == 42 && !restored) {
+                conduit = (ConduitBlockEntity)reload(conduit);
+                restored = true;
+            }
+            if (count == 21) {
+                for (int x : new int[]{7, 47, 48, 49, 6}) {
+                    player.setPos(x + 0.5, 140, 0.5);
+                    player.doTick();
+                    world.setRainLevel(x == 6 ? 0 : 1);
+                    time.setGameTime(time.getGameTime() + 40);
+                    ConduitBlockEntity.serverTick(world, pos, conduit.getBlockState(), conduit);
+                    out.println("rain " + x + " " + player.isInWaterOrRain() + " " + player.hasEffect(MobEffects.CONDUIT_POWER));
+                    player.removeAllEffects();
+                }
+                player.setPos(1.5, 140, 0.5);
+                player.doTick();
+                world.setBlockAndUpdate(pos.below(), Blocks.GLASS.defaultBlockState());
+                time.setGameTime(time.getGameTime() + 40);
+                ConduitBlockEntity.serverTick(world, pos, conduit.getBlockState(), conduit);
+                out.println("dry " + conduit.isActive());
+                world.setBlockAndUpdate(pos.below(), Blocks.WATER.defaultBlockState());
+            }
+        }
+        world.getServer().getPlayerList().remove(player);
     }
 
     private boolean recording;

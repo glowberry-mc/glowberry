@@ -75,6 +75,7 @@ use azalea::{ClientInformation, WalkDirection, core::position::ChunkPos, prelude
 mod admin;
 mod advancements;
 mod aquatic;
+mod beacon;
 mod boat;
 mod brew;
 mod buckets;
@@ -168,6 +169,7 @@ async fn main() -> AppExit {
             "--craft" => state.craft = true,
             "--special-crafting" => state.special_crafting = true,
             "--maps" => state.maps = true,
+            "--beacon" => state.beacon = true,
             "--brew" => state.brew = true,
             "--effects" => state.effects = true,
             "--smelt" => state.smelt = true,
@@ -295,6 +297,8 @@ pub struct State {
     special_crafting: bool,
     maps: bool,
     map_wire: maps::Wire,
+    beacon: bool,
+    powers: Arc<AtomicU32>,
     brew: bool,
     effects: bool,
     drank: Arc<AtomicBool>,
@@ -477,6 +481,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.effects {
         return effects::handle(bot, event).await;
+    }
+    if state.beacon {
+        return beacon::handle(bot, event, state.powers).await;
     }
     if state.brew {
         return brew::handle(bot, event, state.drank).await;

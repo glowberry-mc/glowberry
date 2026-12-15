@@ -100,6 +100,38 @@ impl Workstation {
         }
     }
 
+    pub(super) fn sync_beacon(
+        &mut self,
+        id: i32,
+        store: &impl super::BlockEntityStore,
+        full: bool,
+        send: &mut impl FnMut(Bytes),
+    ) {
+        if self.kind != StationKind::Beacon {
+            return;
+        }
+        let Some(data) = store.metadata(self.pos) else {
+            return;
+        };
+        let power = |key| {
+            data.str(key)
+                .and_then(crate::effects::EffectId::named)
+                .map_or(0, |id| i16::from(id.0) + 1)
+        };
+        let values = [
+            data.int("Levels").unwrap_or_default() as i16,
+            power("primary_effect"),
+            power("secondary_effect"),
+        ];
+        sync_properties(
+            id,
+            (&mut self.properties[..3]).try_into().unwrap(),
+            values,
+            full,
+            send,
+        );
+    }
+
     fn get<'a>(&'a self, slot: usize, inventory: &'a Inventory) -> &'a ItemStack {
         match slot {
             _ if slot < self.kind.inputs() => &self.inputs[slot],

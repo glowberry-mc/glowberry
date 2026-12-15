@@ -78,6 +78,8 @@ impl Game {
                 }
                 Some(InventoryTick::Brewing) => self.tick_stand(pos),
                 Some(InventoryTick::Hopper(hopper)) => self.tick_hopper(pos, hopper),
+                Some(InventoryTick::Beacon) => self.tick_beacon(pos),
+                Some(InventoryTick::Conduit) => self.tick_conduit(pos),
                 Some(InventoryTick::Hive) => self.tick_hive(pos),
                 Some(InventoryTick::Idle) => {}
                 None => self.world.skip_inventory_ticker(index),

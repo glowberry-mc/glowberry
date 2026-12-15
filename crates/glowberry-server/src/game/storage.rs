@@ -79,7 +79,7 @@ impl Game {
             metadata.insert("x", pos.x);
             metadata.insert("y", pos.y);
             metadata.insert("z", pos.z);
-            BlockEntityData::Unmodelled(Box::new(metadata))
+            BlockEntityData::from_nbt(Box::new(metadata))
         } else {
             return;
         };
