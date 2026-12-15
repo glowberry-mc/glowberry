@@ -53,6 +53,7 @@ public final class StorageProbe {
                 if (args.length > 0 && args[0].equals("boats")) probe.boats();
                 else if (args.length > 0 && args[0].equals("bundles")) probe.bundles();
                 else if (args.length > 0 && args[0].equals("beacon")) probe.beacon();
+                else if (args.length > 0 && args[0].equals("jukebox")) probe.jukebox();
                 else probe.run();
             }
             server.close();
@@ -85,6 +86,11 @@ public final class StorageProbe {
             @Override public boolean isConnected() { return true; }
             @Override public void send(Packet<?> packet, io.netty.channel.ChannelFutureListener listener, boolean flush) {
                 buffer.clear();
+                if (recording && name.equals("listener") && packet instanceof ClientboundContainerSetDataPacket data)
+                    out.println("property " + data.getId() + " " + data.getValue());
+                if (recording && packet instanceof ClientboundLevelEventPacket event
+                        && (name.equals("listener") || name.equals("witness")))
+                    out.println(name + " " + event.getType() + " " + event.getData());
                 if (recording && name.equals("beacon")) {
                     if (packet instanceof ClientboundContainerSetDataPacket data) out.println("data " + data.getId() + " " + data.getValue());
                     if (packet instanceof ClientboundContainerSetSlotPacket slot) out.println("slot " + slot.getSlot() + " " + slot.getItem());
@@ -537,6 +543,44 @@ public final class StorageProbe {
             hopper.clearContent();
             world.setBlockAndUpdate(hopperPos, Blocks.AIR.defaultBlockState());
         }
+        world.getServer().getPlayerList().remove(player);
+    }
+
+    private void jukebox() {
+        var player = reader("listener");
+        var witness = reader("witness");
+        var source = world.getServer().createCommandSourceStack().withSuppressedOutput();
+        var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
+        recording = true;
+        for (String cover : List.of("air", "barrel", "chest", "copper_chest")) {
+            world.setBlockAndUpdate(pos.above(), Blocks.AIR.defaultBlockState());
+            world.setBlockAndUpdate(pos, Blocks.JUKEBOX.defaultBlockState());
+            out.println("cover " + cover);
+            if (!cover.equals("air")) {
+                world.getServer().getCommands().performPrefixedCommand(source,
+                    "setblock 0 141 0 " + cover + "{Items:[{Slot:2b,id:'minecraft:music_disc_cat',count:1},{Slot:6b,id:'minecraft:music_disc_13',count:1}]}");
+                world.getBlockState(pos.above()).useWithoutItem(world, player,
+                    new BlockHitResult(Vec3.atCenterOf(pos.above()), Direction.UP, pos.above(), false));
+                out.println("slots " + player.containerMenu.slots.size());
+                for (int tick = 1; tick <= 3; tick++) {
+                    world.tick(() -> true);
+                    player.containerMenu.broadcastChanges();
+                    out.println("tick " + tick + " " + world.getBlockEntity(pos).saveWithoutMetadata(world.registryAccess())
+                        + " " + world.getBlockEntity(pos.above()).saveWithoutMetadata(world.registryAccess()));
+                }
+                player.closeContainer();
+            }
+            var box = world.getBlockEntity(pos);
+            for (var item : List.of(Items.AIR, Items.MUSIC_DISC_13, Items.MUSIC_DISC_CAT, Items.AIR)) {
+                var held = item == Items.AIR ? ItemStack.EMPTY : new ItemStack(item);
+                player.setItemInHand(InteractionHand.MAIN_HAND, held);
+                var result = player.gameMode.useItemOn(player, world, held, InteractionHand.MAIN_HAND, hit);
+                out.println("click " + item + " " + result.consumesAction() + " "
+                    + world.getBlockState(pos) + " " + box.saveWithoutMetadata(world.registryAccess()));
+                if (player.containerMenu != player.inventoryMenu) player.closeContainer();
+            }
+        }
+        world.getServer().getPlayerList().remove(witness);
         world.getServer().getPlayerList().remove(player);
     }
 

@@ -235,6 +235,8 @@ struct LevelState {
 
 pub enum InventoryTick {
     Furnace(FurnaceTick),
+    Playlist,
+    SongEnded,
     Campfire([glowberry_protocol::item::ItemStack; 4]),
     Brewing,
     Hopper(HopperTick),
@@ -1736,7 +1738,11 @@ impl World {
                 let removed = chunk.remove_block_entity(local);
                 if let Some(kind) = state.block().data().block_entity_type() {
                     match kind.name() {
-                        "minecraft:sign" | "minecraft:hanging_sign" => {
+                        "minecraft:shelf"
+                        | "minecraft:chiseled_bookshelf"
+                        | "minecraft:jukebox"
+                        | "minecraft:sign"
+                        | "minecraft:hanging_sign" => {
                             let data = glowberry_nbt::Compound::new().with("id", kind.name());
                             chunk
                                 .set_block_entity(local, BlockEntityData::from_nbt(Box::new(data)));
@@ -1784,7 +1790,11 @@ impl World {
                 }
                 // Player breaks and explosions take their contents before
                 // this point. A plain replacement still returns the food.
-                if let Some(BlockEntityData::Campfire(fire)) = removed {
+                if let Some(BlockEntityData::Display(d)) = removed {
+                    for stack in d.contents.into_items() {
+                        drop_item(stack);
+                    }
+                } else if let Some(BlockEntityData::Campfire(fire)) = removed {
                     for stack in fire.items.into_iter().filter(|s| !s.is_empty()) {
                         drop_item(stack);
                     }
@@ -1933,6 +1943,12 @@ impl World {
         self.chunks.get_mut(&at)?.spawner_nbt_mut(local)
     }
 
+    pub(crate) fn start_record(&mut self, pos: BlockPos) {
+        if !self.inventory_tickers.contains(&pos) {
+            self.inventory_tickers.push(pos);
+        }
+    }
+
     pub fn has_inventory_tickers(&self) -> bool {
         !self.inventory_tickers.is_empty()
     }
@@ -1989,6 +2005,32 @@ impl World {
         let chunk = self.chunks.get(&at)?;
         let entry = chunk.block_entity(local)?;
         let hopper = match &entry.data {
+            BlockEntityData::Display(d) if d.contents.playing() => {
+                use crate::block_entity::display::Contents;
+                let BlockEntityData::Display(d) =
+                    &mut self.chunks.get_mut(&at)?.block_entity_mut(local)?.data
+                else {
+                    unreachable!()
+                };
+                let Contents::Disc {
+                    elapsed,
+                    song: Some(song),
+                    ..
+                } = &mut d.contents
+                else {
+                    unreachable!()
+                };
+                let ticks = elapsed.as_mut()?;
+                if *ticks >= song.duration {
+                    *elapsed = None;
+                    return Some(InventoryTick::SongEnded);
+                }
+                *ticks += 1;
+                return Some(InventoryTick::Idle);
+            }
+            BlockEntityData::Display(_) if crate::block::display::is_playlist(self, pos) => {
+                return Some(InventoryTick::Playlist);
+            }
             BlockEntityData::Beacon(data) => {
                 let tick = powers::beacon(self, chunk, pos, data);
                 if let InventoryTick::Beacon(change) = &tick

@@ -3,10 +3,7 @@
 //! behaviour isn't built yet still take the click, so the held block isn't
 //! placed against them, as in vanilla.
 
-use glowberry_data::{
-    BlockId, BlockState,
-    property::{CHARGES, HAS_RECORD},
-};
+use glowberry_data::{BlockId, BlockState, property::CHARGES};
 use glowberry_protocol::packets::block::{BlockHit, BlockPos, Hand};
 
 use crate::block::{Effect, HeldItemChange};
@@ -86,18 +83,12 @@ pub(super) fn sign(
     true
 }
 
-/// Jukeboxes only react with something in them.
-fn when_filled(_: &mut BlockWorld<'_>, _: BlockPos, state: BlockState, _: &Actor<'_>) -> bool {
-    state.get(HAS_RECORD) == Some(true)
-}
-
 pub use super::redstone::{press_button, pull_lever};
 
 /// Gives every vanilla block that reacts to a click its reaction.
 pub fn register(rules: &mut Rules, block: BlockId, name: &str) {
     let ends = |suffix: &str| name.ends_with(suffix);
     let interact: super::super::Interact = match name {
-        "jukebox" => when_filled,
         "crafting_table" | "chest" | "trapped_chest" | "barrel" | "furnace" | "blast_furnace"
         | "smoker" | "enchanting_table" | "anvil" | "chipped_anvil" | "damaged_anvil"
         | "grindstone" | "stonecutter" | "loom" | "cartography_table" | "smithing_table"

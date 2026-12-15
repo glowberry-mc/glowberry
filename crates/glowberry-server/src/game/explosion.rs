@@ -483,6 +483,9 @@ impl Game {
                     self.drop_removed_block_entity(pos, state, BlockEntityData::Storage(storage));
                 }
                 Some(BlockEntityData::Lectern(desk)) => self.spawn_block_drop(pos, desk.book),
+                Some(data @ BlockEntityData::Display(_)) => {
+                    self.drop_removed_block_entity(pos, state, data)
+                }
                 Some(BlockEntityData::Campfire(fire)) => {
                     for stack in fire.items {
                         self.spawn_block_drop(pos, stack);
@@ -998,6 +1001,60 @@ mod tests {
         );
         assert!(!reached.contains(&BlockPos::new(8, 240, 8)));
         assert!(reached.contains(&BlockPos::new(9, 240, 8)));
+    }
+
+    #[test]
+    fn saved_display_contents_drop_once_on_blast_or_replacement() {
+        use crate::game::entity_chunks::tests::{TestWorld, load, open_game};
+        use crate::world::chunk::ChunkPos;
+        let dir = TestWorld(
+            std::env::temp_dir().join(format!("glowberry-display-{}", uuid::Uuid::new_v4())),
+        );
+        let mut game = open_game(&dir.0);
+        load(&mut game, ChunkPos { x: 0, z: 0 });
+        let pos = BlockPos::new(8, 80, 8);
+        for (state, slot, name, count) in [
+            (block::OAK_SHELF, 2, "diamond", 17),
+            (block::CHISELED_BOOKSHELF, 5, "book", 1),
+            (block::JUKEBOX, 0, "music_disc_cat", 1),
+        ] {
+            let item = glowberry_data::ItemId::from_name(name).unwrap();
+            for blast in [false, true] {
+                game.world.set_block(pos, state);
+                assert!(crate::block::display::write(
+                    &mut game.world,
+                    pos,
+                    slot,
+                    ItemStack::new(item, count, None)
+                ));
+                let saved = game
+                    .world
+                    .block_entity(pos)
+                    .unwrap()
+                    .data
+                    .save_nbt(pos, game.world.game_time());
+                game.world
+                    .set_block_entity(pos, BlockEntityData::from_nbt(Box::new(saved)));
+                if blast {
+                    game.blast_block(pos, None, true, None, &mut Vec::new(), &mut Vec::new());
+                    let dropped = (0..game.entities.len())
+                        .map(|i| &game.entities.item(game.entities.at(i)).stack)
+                        .filter(|stack| stack.item() == item)
+                        .map(ItemStack::count)
+                        .sum::<i32>();
+                    assert_eq!(dropped, count);
+                } else {
+                    let mut dropped = 0;
+                    game.world.set_block_with_drops(pos, block::AIR, |stack| {
+                        assert_eq!(stack.item(), item);
+                        dropped += stack.count();
+                    });
+                    assert_eq!(dropped, count);
+                }
+                assert!(game.world.block_entity(pos).is_none());
+            }
+        }
+        game.world.shutdown();
     }
 
     #[test]

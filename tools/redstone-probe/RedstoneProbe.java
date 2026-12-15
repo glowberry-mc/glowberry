@@ -252,6 +252,26 @@ public final class RedstoneProbe {
                     trace.write(states.toString());
                     trace.newLine();
                     Recorder.out = trace;
+                    if (layout.name().equals("interact_shelves")) {
+                        for (int z : new int[]{4, 6, 8, 10, 12}) {
+                            var pos = new BlockPos(1812, layout.y(), z);
+                            var entity = world.getBlockEntity(pos);
+                            if (entity == null) continue;
+                            var saved = entity.saveWithoutMetadata(world.registryAccess());
+                            var row = new StringBuilder("display ").append(z).append(" ")
+                                .append(saved.getIntOr("last_interacted_slot", -1)).append(" ")
+                                .append(saved.getLongOr("ticks_since_song_started", -1));
+                            var items = saved.getListOrEmpty("Items");
+                            for (int i = 0; i < items.size(); i++) {
+                                var slot = items.getCompoundOrEmpty(i);
+                                row.append(" ").append(slot.getByteOr("Slot", (byte)-1)).append("=")
+                                    .append(slot.getStringOr("id", "?"));
+                            }
+                            if (saved.contains("RecordItem"))
+                                row.append(" 0=").append(saved.getCompoundOrEmpty("RecordItem").getStringOr("id", "?"));
+                            Recorder.line(row.toString());
+                        }
+                    }
                     if (layout.name().startsWith("brew_")) {
                         brewing(world, viewers[0], new BlockPos(bounds[0] + 3, layout.y(), 4), tick);
                     }
@@ -401,11 +421,13 @@ public final class RedstoneProbe {
                 food.setSaturation(0);
                 var face = switch (args.length > 1 ? args[1] : "") {
                     case "east" -> Direction.EAST;
+                    case "north" -> Direction.NORTH;
                     case "down" -> Direction.DOWN;
                     default -> Direction.UP;
                 };
                 double height = action.contains(":low") ? .25 : .75;
-                var hit = new BlockHitResult(Vec3.atBottomCenterOf(pos).add(0, height, 0), face, pos, false);
+                double offset = action.contains(":edge") ? -.375 : 0;
+                var hit = new BlockHitResult(Vec3.atBottomCenterOf(pos).add(offset, height, 0), face, pos, false);
                 var result = player.gameMode.useItemOn(player, world, held, hand, hit);
                 var after = player.getItemInHand(hand);
                 Recorder.line("u " + result.consumesAction() + " " + food.getFoodLevel() + " "

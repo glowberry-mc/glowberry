@@ -1,0 +1,183 @@
+//! Inventories whose contents are visible or audible without opening a container.
+use super::{load_items, save_items};
+use glowberry_data::SyncedRegistry;
+use glowberry_nbt::{Compound, Limits, Tag, read_network};
+use glowberry_protocol::item::ItemStack;
+
+pub const SHELF: &str = "minecraft:shelf";
+pub const BOOKS: &str = "minecraft:chiseled_bookshelf";
+pub const JUKEBOX: &str = "minecraft:jukebox";
+
+#[derive(Clone, Debug)]
+pub struct Display {
+    pub contents: Contents,
+    pub extra: Compound,
+}
+
+#[derive(Clone, Debug)]
+pub enum Contents {
+    Shelf([ItemStack; 3]),
+    Books {
+        items: [ItemStack; 6],
+        last: i32,
+    },
+    Disc {
+        item: ItemStack,
+        song: Option<Song>,
+        elapsed: Option<i64>,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Song {
+    pub id: i32,
+    pub duration: i64,
+    pub signal: u8,
+}
+
+pub fn song(stack: &ItemStack) -> Option<Song> {
+    if stack.is_empty() {
+        return None;
+    }
+    let registry = SyncedRegistry::get("minecraft:jukebox_song")?;
+    let key = "minecraft:jukebox_playable";
+    let id = if let Some(change) = crate::enchantments::component(stack, key) {
+        change?;
+        let data = stack.to_nbt(|_| {})?;
+        registry.id_of(data.compound("components")?.str(key)?)?
+    } else {
+        registry.id_of(stack.item().default_component(key)?.as_str()?)?
+    };
+    let tag = read_network(registry.entry_nbt(id as usize), Limits::network()).ok()?;
+    let fields = tag.as_compound()?;
+    Some(Song {
+        id: id as i32,
+        duration: (fields.float("length_in_seconds")? * 20.) as i64 + 20,
+        signal: fields.int("comparator_output")?.clamp(0, 15) as u8,
+    })
+}
+
+impl Contents {
+    pub fn empty(id: &str) -> Option<Self> {
+        Some(match id {
+            SHELF => Self::Shelf(Default::default()),
+            BOOKS => Self::Books {
+                items: Default::default(),
+                last: -1,
+            },
+            JUKEBOX => Self::Disc {
+                item: ItemStack::EMPTY,
+                song: None,
+                elapsed: None,
+            },
+            _ => return None,
+        })
+    }
+    pub fn id(&self) -> &'static str {
+        match self {
+            Self::Shelf(_) => SHELF,
+            Self::Books { .. } => BOOKS,
+            Self::Disc { .. } => JUKEBOX,
+        }
+    }
+    pub fn items(&self) -> &[ItemStack] {
+        match self {
+            Self::Shelf(items) => items,
+            Self::Books { items, .. } => items,
+            Self::Disc { item, .. } => std::slice::from_ref(item),
+        }
+    }
+    pub fn into_items(mut self) -> impl Iterator<Item = ItemStack> {
+        (0..self.items().len())
+            .map(move |i| {
+                std::mem::take(match &mut self {
+                    Self::Shelf(items) => &mut items[i],
+                    Self::Books { items, .. } => &mut items[i],
+                    Self::Disc { item, .. } => item,
+                })
+            })
+            .filter(|stack| !stack.is_empty())
+    }
+    pub fn playing(&self) -> bool {
+        matches!(
+            self,
+            Self::Disc {
+                elapsed: Some(_),
+                ..
+            }
+        )
+    }
+}
+
+impl Display {
+    pub fn load(mut contents: Contents, mut extra: Compound) -> Self {
+        for key in ["id", "x", "y", "z", "keepPacked"] {
+            extra.remove(key);
+        }
+        match &mut contents {
+            Contents::Shelf(items) => load_items(extra.remove("Items"), items),
+            Contents::Books { items, last } => {
+                load_items(extra.remove("Items"), items);
+                *last = extra
+                    .remove("last_interacted_slot")
+                    .and_then(|v| v.as_int())
+                    .unwrap_or(-1)
+                    .clamp(-1, 5);
+            }
+            Contents::Disc {
+                item,
+                song: track,
+                elapsed,
+            } => {
+                if let Some(Tag::Compound(data)) = extra.remove("RecordItem") {
+                    *item = ItemStack::from_nbt(&data).unwrap_or_default();
+                    *track = song(item);
+                }
+                *elapsed = extra
+                    .long("ticks_since_song_started")
+                    .filter(|_| track.is_some());
+                extra.remove("ticks_since_song_started");
+            }
+        }
+        Self { contents, extra }
+    }
+    pub fn save(&self, mut data: Compound) -> Compound {
+        data.insert("components", Compound::new());
+        for (key, value) in self.extra.iter() {
+            data.insert(key, value.clone());
+        }
+        match &self.contents {
+            Contents::Disc { item, elapsed, .. } => {
+                if let Some(record) = item.to_nbt(|_| {}) {
+                    data.insert("RecordItem", record);
+                }
+                if let Some(ticks) = elapsed {
+                    data.insert("ticks_since_song_started", *ticks);
+                }
+            }
+            slots => {
+                save_items(&mut data, slots.items());
+                if !data.contains("Items") {
+                    data.insert("Items", Tag::list(Vec::new()));
+                }
+                if let Contents::Books { last, .. } = slots {
+                    data.insert("last_interacted_slot", *last);
+                } else if !data.contains("align_items_to_bottom") {
+                    data.insert("align_items_to_bottom", 0i8);
+                }
+            }
+        }
+        data
+    }
+    pub fn update(&self) -> Tag {
+        let mut data = Compound::new();
+        if let Contents::Shelf(items) = &self.contents {
+            save_items(&mut data, items);
+            data.insert(
+                "align_items_to_bottom",
+                self.extra.byte("align_items_to_bottom").unwrap_or_default(),
+            );
+        }
+        Tag::compound(data)
+    }
+}

@@ -117,3 +117,17 @@ comparison.
 
 Run `tools/azbot/run-e2e.sh beacon <server> <bot>` to exercise both
 effects over the network on a fresh flat survival world.
+
+## Jukeboxes
+
+```sh
+work="$(mktemp -d)"
+tools/run-java.sh tools/storage-probe/StorageProbe.java "$work" jukebox
+GLOWBERRY_JUKEBOX_TRACE="$work/vanilla.tsv" cargo test -p glowberry-server --lib jukebox_listeners
+```
+
+The player clicks the block above the jukebox, then the jukebox itself.
+Compare an uncovered jukebox, a barrel, a chest and a copper chest. The
+recording includes menu bytes, slot count, properties, saved disc and
+elapsed ticks. The Rust listener test compares start and stop event ids
+and payloads at two connections for the uncovered case.

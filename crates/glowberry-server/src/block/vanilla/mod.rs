@@ -10,6 +10,7 @@ pub(crate) mod composter;
 
 pub(crate) mod copper;
 
+pub(crate) mod display;
 mod dripstone;
 mod end_portal;
 mod fire;
@@ -59,6 +60,12 @@ impl Rules {
         for (index, name) in blocks.entries.iter().enumerate() {
             let block = BlockId(index as u16);
             let name = name.strip_prefix("minecraft:").unwrap();
+            match name {
+                "jukebox" => rules.register(block, &display::JUKEBOX),
+                "chiseled_bookshelf" => rules.register(block, &display::BOOKS),
+                _ if name.ends_with("_shelf") => rules.register(block, &display::SHELF),
+                _ => {}
+            }
             usable::register(&mut rules, block, name);
             crate::block_entity::transfer::register_vanilla(&mut rules, block);
         }

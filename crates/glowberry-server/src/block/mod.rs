@@ -31,7 +31,9 @@ pub type InsideEffect = engine::InsideEffect<World>;
 pub type Interact = engine::Interact<World>;
 pub use behaviour::Rules;
 pub use engine::{ItemPlacement, NeighbourChange, Precipitation};
-pub(crate) use vanilla::{bee_growth, composter, copper, gravity, hive, interactions, lectern};
+pub(crate) use vanilla::{
+    bee_growth, composter, copper, display, gravity, hive, interactions, lectern,
+};
 
 pub use interact::{Actor, UseResult, bounding_box, place_on_water, player_break, use_item_on};
 pub(crate) use shape::is_full_block;
