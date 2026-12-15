@@ -85,7 +85,11 @@ fn ammo_slot(player: &Player, crossbow: bool) -> Option<usize> {
         })
 }
 
-fn take_ammo(player: &mut Player, weapon: &ItemStack) -> Option<(ItemStack, bool)> {
+fn take_ammo(
+    player: &mut Player,
+    weapon: &ItemStack,
+    context: EnchantContext,
+) -> Option<(ItemStack, bool)> {
     let creative = player.game_mode == GameMode::Creative;
     let Some(slot) = ammo_slot(player, weapon.item().name() == CROSSBOW) else {
         return creative.then(|| (plain_arrow(), true));
@@ -99,7 +103,7 @@ fn take_ammo(player: &mut Player, weapon: &ItemStack) -> Option<(ItemStack, bool
         1.0,
         EnchantContext {
             item: Some(ammo.item()),
-            ..Default::default()
+            ..context
         },
         None,
     ) as i32;
@@ -358,7 +362,8 @@ impl Game {
                 if power < 0.1 {
                     return;
                 }
-                let Some((ammo, free)) = take_ammo(player, &draw.stack) else {
+                let context = player.enchantment_context(&self.world);
+                let Some((ammo, free)) = take_ammo(player, &draw.stack, context) else {
                     return;
                 };
                 player.statistics.used(draw.stack.item());
@@ -378,11 +383,19 @@ impl Game {
 
     fn load_crossbow(&mut self, index: usize, draw: Draw) {
         let player = &mut self.players[index];
-        let Some((ammo, free)) = take_ammo(player, &draw.stack) else {
+        let context = player.enchantment_context(&self.world);
+        let Some((ammo, free)) = take_ammo(player, &draw.stack, context) else {
             return;
         };
-        let count = enchanting::projectile_value(&draw.stack, ValueKind::ProjectileCount, 1.0)
-            .clamp(1.0, 1024.0) as usize;
+        let count = enchanting::modify(
+            &draw.stack,
+            enchanting::ANY,
+            ValueKind::ProjectileCount,
+            1.0,
+            context,
+            None,
+        )
+        .clamp(1.0, 1024.0) as usize;
         let copy = (count > 1 || free).then(|| copy_ammo(&ammo));
         let shots = (0..count)
             .map(|i| {
@@ -414,7 +427,14 @@ impl Game {
         let loaded = player.inventory.slot(slot).clone();
         let shots = charged(&loaded);
         let weapon = loaded.with_component(ComponentType::from_name(CHARGED).unwrap(), None);
-        let spread = enchanting::projectile_value(&weapon, ValueKind::ProjectileSpread, 0.0);
+        let spread = enchanting::modify(
+            &weapon,
+            enchanting::ANY,
+            ValueKind::ProjectileSpread,
+            0.0,
+            player.enchantment_context(&self.world),
+            None,
+        );
         let step = 2.0 * spread / (shots.len().saturating_sub(1).max(1) as f32);
         let offset = if shots.len().is_multiple_of(2) {
             0.5
@@ -554,6 +574,7 @@ impl Game {
 
     pub(super) fn tick_player_use(&mut self, index: usize) {
         let player = &mut self.players[index];
+        player.age = player.age.wrapping_add(1);
         let changed = crate::entity::mob::block_at(player.last_tick_position)
             != crate::entity::mob::block_at(player.position);
         player.known_movement = std::array::from_fn(|axis| {
@@ -633,6 +654,12 @@ impl Game {
         for (slot, stack) in player.equipment() {
             let previous = &player.sent_equipment[usize::from(slot)];
             if !same_stack(&stack, previous) {
+                if slot == 2
+                    && (stack.item() != previous.item()
+                        || enchanting::list(previous, false) != enchanting::list(&stack, false))
+                {
+                    player.boots_changed = true;
+                }
                 player.sync_enchantment_attributes(slot, previous, &stack);
                 player.sent_equipment[usize::from(slot)] = stack.clone();
                 equipment.push((slot, stack));

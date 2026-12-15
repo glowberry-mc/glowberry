@@ -587,6 +587,7 @@ impl Game {
                     .by_id(id)
                     .is_some_and(|slot| slot.pool() == crate::entity::LARGE_FIREBALLS)
             });
+        let living = super::effects::Living::Mob(slot).enchantment_context(self);
         let context = if arrow {
             EnchantContext {
                 damage: Some(source),
@@ -594,10 +595,14 @@ impl Game {
                     .direct
                     .and_then(|id| self.entities.by_id(id))
                     .map(|slot| self.entities.description(slot).0),
+                event: living.event,
                 ..EnchantContext::arrow(victim, attacker.map(|_| "minecraft:player"))
             }
         } else if melee {
-            EnchantContext::melee(victim)
+            EnchantContext {
+                event: living.event,
+                ..EnchantContext::melee(victim)
+            }
         } else if thrown {
             EnchantContext {
                 target: Some(victim),
@@ -607,12 +612,12 @@ impl Game {
                     .and_then(|id| self.entities.by_id(id))
                     .map(|slot| self.entities.description(slot).0),
                 damage: Some(source),
-                item: None,
+                ..living
             }
         } else {
             EnchantContext {
                 damage: Some(source),
-                ..EnchantContext::default()
+                ..living
             }
         };
         let weapon = if arrow {
@@ -723,7 +728,7 @@ impl Game {
         if player_attack {
             for (index, name, stack) in mob.equipped() {
                 thorns.extend(
-                    enchanting::retaliation(&stack, 1 << index, &mut self.rng)
+                    enchanting::retaliation(&stack, 1 << index, context, &mut self.rng)
                         .into_iter()
                         .map(|(damage, wear)| (index, name, damage, wear)),
                 );

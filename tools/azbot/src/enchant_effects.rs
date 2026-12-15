@@ -2,13 +2,11 @@ use super::buckets::{select, wait_for, wait_for_spawn};
 use azalea::{
     core::direction::Direction,
     ecs::query::With,
-    entity::{
-        Position,
-        metadata::{AutoSpinAttack, Pig},
-    },
+    entity::{EntityDataValue, Position, metadata::Pig},
     prelude::*,
     protocol::packets::game::{
         ClientboundGamePacket,
+        c_game_event::EventType,
         s_interact::InteractionHand,
         s_player_action::{Action, ServerboundPlayerAction},
         s_use_item::ServerboundUseItem,
@@ -18,6 +16,8 @@ use azalea::{
 use azalea_inventory::operations::{ClickOperation, QuickMoveClick};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
+static RAIN: AtomicBool = AtomicBool::new(false);
+static SPIN: AtomicBool = AtomicBool::new(false);
 static BOOST: AtomicBool = AtomicBool::new(false);
 
 pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
@@ -30,17 +30,34 @@ pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
             std::process::exit(0);
         }
         Event::Packet(packet) => {
-            if let ClientboundGamePacket::UpdateAttributes(update) = &*packet {
-                for value in &update.values {
-                    if value.attribute == Attribute::MovementSpeed
-                        && value
-                            .modifiers
-                            .iter()
-                            .any(|m| (m.amount - 0.0615).abs() < 0.00001)
-                    {
-                        BOOST.store(true, Relaxed);
+            match &*packet {
+                ClientboundGamePacket::GameEvent(event)
+                    if event.event == EventType::RainLevelChange =>
+                {
+                    RAIN.store(event.param > 0.2, Relaxed);
+                }
+                // A short spin can start and finish between two client ticks.
+                ClientboundGamePacket::SetEntityData(data) if data.id == bot.minecraft_id()? => {
+                    if data.packed_items.0.iter().any(|item| {
+                        item.index == 8
+                            && matches!(item.value, EntityDataValue::Byte(flags) if flags & 4 != 0)
+                    }) {
+                        SPIN.store(true, Relaxed);
                     }
                 }
+                ClientboundGamePacket::UpdateAttributes(update) => {
+                    for value in &update.values {
+                        if value.attribute == Attribute::MovementSpeed
+                            && value
+                                .modifiers
+                                .iter()
+                                .any(|m| (m.amount - 0.0615).abs() < 0.00001)
+                        {
+                            BOOST.store(true, Relaxed);
+                        }
+                    }
+                }
+                _ => (),
             }
         }
         Event::Chat(message) => println!("{}", message.message()),
@@ -98,10 +115,16 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     bot.write_command_packet("kill @e[type=pig]");
     bot.write_command_packet(r#"give @s mace[enchantments={"minecraft:breach":4}]"#);
     select(bot, "minecraft:mace").await?;
-    bot.wait_ticks(30).await;
+    bot.wait_ticks(40).await;
     let armoured = super::spider::summoned::<Pig>(
         bot,
         r#"summon pig 8.5 -60 10.5 {NoAI:1b,attributes:[{id:"minecraft:armor",base:20d}]}"#,
+    )
+    .await?;
+    wait_for(
+        bot,
+        "mace still charging",
+        || Ok(!bot.has_attack_cooldown()),
     )
     .await?;
     armoured.look_at()?;
@@ -109,12 +132,16 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     wait_for(bot, "incorrect Breach damage", || {
         Ok((armoured.health()? - 4.48).abs() < 0.001)
     })
-    .await?;
+    .await
+    .map_err(|error| eyre::eyre!("{error}, pig health {:?}", armoured.health()))?;
     println!("Breach IV against 20 armour");
     bot.write_command_packet("weather rain");
     bot.write_command_packet(r#"give @s trident[enchantments={"minecraft:riptide":3}]"#);
     select(bot, "minecraft:trident").await?;
-    bot.wait_ticks(45).await;
+    wait_for(bot, "rain never reached the player", || {
+        Ok(RAIN.load(Relaxed))
+    })
+    .await?;
     bot.write_packet(ServerboundUseItem {
         hand: InteractionHand::MainHand,
         seq: 1,
@@ -128,10 +155,7 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         direction: Direction::Down,
         seq: 0,
     });
-    wait_for(bot, "no Riptide spin in rain", || {
-        Ok(bot.component::<AutoSpinAttack>()?.0)
-    })
-    .await?;
+    wait_for(bot, "no Riptide spin in rain", || Ok(SPIN.load(Relaxed))).await?;
     println!("Riptide III in rain");
     Ok(())
 }

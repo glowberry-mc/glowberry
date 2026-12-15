@@ -1071,12 +1071,94 @@ fn registered_enchantment_effects_match_vanilla() {
                     ("minecraft:movement_speed", p.walk_speed, 2),
                     ("minecraft:movement_efficiency", 0., 3),
                 ] {
+                    if let Some(id) = fields.get(i + 2) {
+                        assert_eq!(
+                            p.location_modifiers(name).next().map_or("-", |m| m.id),
+                            *id,
+                            "{line}"
+                        );
+                    }
                     let value = base
                         + p.location_modifiers(name)
                             .map(|m| m.amount as f32)
                             .sum::<f32>();
                     assert!((value - number(i)).abs() < 1e-6, "{line}");
                 }
+            }
+            "stepmod" => {
+                let modifier = game.players[0]
+                    .location_modifiers("minecraft:movement_speed")
+                    .next()
+                    .unwrap();
+                assert_eq!(modifier.id, fields[1]);
+                assert_eq!(modifier.amount as f32, number(2));
+                assert_eq!((modifier.operation, fields[3]), (0, "ADD_VALUE"));
+            }
+            "stationary" => {
+                game.world.set_block(
+                    glowberry_protocol::packets::block::BlockPos::new(8, 99, 4),
+                    glowberry_data::block::STONE,
+                );
+                game.tick_boots(0, false);
+                assert_eq!(
+                    game.players[0]
+                        .location_modifiers("minecraft:movement_efficiency")
+                        .next()
+                        .unwrap()
+                        .amount as f32,
+                    number(1)
+                );
+            }
+            "wearer" => {
+                game.world.set_block(
+                    glowberry_protocol::packets::block::BlockPos::new(8, 99, 4),
+                    glowberry_data::block::SOUL_SAND,
+                );
+                let pos = game.players[0].position;
+                let slot = game.summon("minecraft:pig", pos, Compound::new()).unwrap();
+                let mob = game.entities.mob_mut(slot);
+                mob.on_ground = true;
+                mob.equip_loot("feet", &gear("iron_boots", &["soul_speed"], 3));
+                game.mob_boots(slot, pos);
+                let wearer = Living::Mob(slot);
+                assert_eq!(
+                    game.entities.mob(slot).effects.location_efficiency(),
+                    number(1)
+                );
+                let bounds = wearer.bounds(&game);
+                assert_eq!((bounds.max[0] - bounds.min[0]) as f32, number(2));
+                assert_eq!(wearer.sound_source(&game), number(3) as i32);
+            }
+            "drift" => {
+                let pos = [8.5, 99.875, 4.5];
+                let slot = game.summon("minecraft:pig", pos, Compound::new()).unwrap();
+                let mob = game.entities.mob_mut(slot);
+                mob.on_ground = true;
+                mob.vel = [0.1, -0.08, 0.];
+                if fields[1] == "true" {
+                    mob.equip_loot("feet", &gear("iron_boots", &["soul_speed"], 3));
+                }
+                game.mob_boots(slot, pos);
+                let mob = game.entities.mob_mut(slot);
+                mob.tick(&game.world, None, None, &mut game.rng);
+                assert!(
+                    (mob.vel[0] as f32 - number(2)).abs() < 1e-7,
+                    "{line}: {:?}",
+                    mob.vel
+                );
+            }
+            "frost" => {
+                let floor = glowberry_protocol::packets::block::BlockPos::new(8, 99, 4);
+                game.world.set_block(floor, glowberry_data::block::WATER);
+                game.players[0]
+                    .inventory
+                    .set_slot(8, gear("iron_boots", &["frost_walker"], 2));
+                game.players[0].controls.vehicle = i32::from(fields[1] == "true");
+                game.player_frost(0);
+                assert_eq!(
+                    game.world.block(floor).block() == glowberry_data::block::FROSTED_ICE.block(),
+                    fields[2] == "true"
+                );
             }
             "items" => {
                 counts[4] += 1;
@@ -1126,8 +1208,8 @@ fn registered_enchantment_effects_match_vanilla() {
                 let mask = match fields[2] {
                     "mainhand" => MAIN,
                     "head" => enchantments::HEAD,
-                    "chest" => 16,
-                    "legs" => 8,
+                    "chest" => enchantments::CHEST,
+                    "legs" => enchantments::LEGS,
                     "feet" => enchantments::FEET,
                     _ => panic!("unexpected slot {line}"),
                 };
@@ -1196,7 +1278,13 @@ fn registered_enchantment_effects_match_vanilla() {
                 counts[8] += 1;
                 let chest = gear("iron_chestplate", &["thorns"], 10);
                 assert_eq!(
-                    enchantments::retaliation(&chest, 16, &mut game.rng)[0].1,
+                    enchantments::retaliation(
+                        &chest,
+                        enchantments::CHEST,
+                        Context::default(),
+                        &mut game.rng
+                    )[0]
+                    .1,
                     number(1) as u16
                 );
             }
@@ -1225,7 +1313,7 @@ fn soul_speed_follows_the_wearer_and_stops_on_unequip() {
     game.mob_boots(pig, pos);
     assert!((game.entities.mob(pig).speed() - speed - 0.0615).abs() < 1e-6);
     game.entities.mob_mut(pig).vehicle = 1;
-    game.mob_boots(pig, pos);
+    game.mob_boots(pig, [7., 100., 4.]);
     assert_eq!(game.entities.mob(pig).speed(), speed);
 
     game.players[0].inventory.set_slot(8, boots);
@@ -1235,7 +1323,7 @@ fn soul_speed_follows_the_wearer_and_stops_on_unequip() {
         .unwrap() as i32;
     while rx.try_recv().is_ok() {}
     for (tick, dx, expected) in [(4, 0.2, false), (5, 0.2, true), (10, 0., false)] {
-        game.ticks = tick;
+        game.players[0].age = tick;
         game.players[0].known_movement = [dx, 0., 0.];
         game.tick_boots(0, false);
         let mut emitted = false;
@@ -1251,5 +1339,5 @@ fn soul_speed_follows_the_wearer_and_stops_on_unequip() {
     game.players[0].on_ground = false;
     game.players[0].inventory.set_slot(8, ItemStack::EMPTY);
     game.tick_boots(0, false);
-    assert_eq!(game.players[0].location_level, 0);
+    assert_eq!(game.players[0].location_groups, 0);
 }

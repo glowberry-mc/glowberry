@@ -319,9 +319,41 @@ struct Active {
     effects: SmallVec<[Effect; 2]>,
     absorption: f32,
     death_ticks: u8,
+    location_groups: u8,
+    location_speed: f32,
+    location_efficiency: f32,
 }
 
 impl Effects {
+    // Transient equipment attributes share the optional status storage.
+    // Milk and status expiry must leave an active location group alone.
+    pub fn location_groups(&self) -> u8 {
+        self.0.as_ref().map_or(0, |active| active.location_groups)
+    }
+
+    pub fn location_speed(&self) -> f32 {
+        self.0.as_ref().map_or(0., |active| active.location_speed)
+    }
+
+    pub fn location_efficiency(&self) -> f32 {
+        self.0
+            .as_ref()
+            .map_or(0., |active| active.location_efficiency)
+    }
+
+    pub fn set_location(&mut self, groups: u8, speed: f32, efficiency: f32) {
+        if groups == 0 && self.location_groups() == 0 {
+            return;
+        }
+        let active = self.0.get_or_insert_with(Default::default);
+        active.location_groups = groups;
+        active.location_speed = speed;
+        active.location_efficiency = efficiency;
+        if groups == 0 && active.effects.is_empty() && active.absorption == 0. {
+            self.0 = None;
+        }
+    }
+
     pub fn death_tick(&mut self) -> bool {
         let Some(active) = &mut self.0 else {
             return false;
@@ -479,7 +511,7 @@ impl Effects {
         let cap = self.absorption_cap();
         if let Some(active) = &mut self.0 {
             active.absorption = active.absorption.min(cap);
-            if active.effects.is_empty() {
+            if active.effects.is_empty() && active.location_groups == 0 {
                 self.0 = None;
             }
         }
@@ -495,7 +527,8 @@ impl Effects {
             && let Some(active) = &mut self.0
         {
             active.absorption -= absorbed;
-            if active.absorption == 0.0 && active.effects.is_empty() {
+            if active.absorption == 0.0 && active.effects.is_empty() && active.location_groups == 0
+            {
                 self.0 = None;
             }
         }

@@ -12,6 +12,8 @@ use crate::rng::Rng;
 pub const MAIN: u8 = 1;
 pub const OFF: u8 = 2;
 pub const FEET: u8 = 4;
+pub const LEGS: u8 = 8;
+pub const CHEST: u8 = 16;
 pub const HEAD: u8 = 32;
 pub const ANY: u8 = u8::MAX;
 
@@ -83,6 +85,7 @@ pub fn effects(
 
 #[derive(Clone, Copy, Default)]
 pub struct Context {
+    pub event: Event,
     pub target: Option<&'static str>,
     pub attacker: Option<&'static str>,
     pub direct: Option<&'static str>,
@@ -91,7 +94,7 @@ pub struct Context {
 }
 
 /// Transient inputs for location, tick, impact and jab conditions.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct Event {
     pub surface: Option<glowberry_data::BlockState>,
     pub active: bool,
@@ -114,10 +117,12 @@ pub fn level_sound(names: &'static [&'static str], level: u8) -> &'static str {
 
 pub fn sound(stack: &ItemStack, kind: Sound, fallback: &'static str) -> Option<&'static str> {
     let name = effects(stack, ANY)
-        .find_map(|(level, effect)| match effect.action {
-            Action::Sounds(event, names) if event == kind => Some(level_sound(names, level)),
+        .filter_map(|(level, effect)| match effect.action {
+            Action::Sounds(event, names) if event == kind => Some((level, names)),
             _ => None,
         })
+        .max_by_key(|&(level, _)| level)
+        .map(|(level, names)| level_sound(names, level))
         .unwrap_or(fallback);
     (!name.is_empty()).then_some(name)
 }
@@ -129,7 +134,7 @@ impl Context {
             attacker: Some("minecraft:player"),
             direct: Some("minecraft:player"),
             damage: Some("minecraft:player_attack"),
-            item: None,
+            ..Default::default()
         }
     }
 
@@ -139,21 +144,12 @@ impl Context {
             attacker,
             direct: Some("minecraft:arrow"),
             damage: Some("minecraft:arrow"),
-            item: None,
+            ..Default::default()
         }
     }
 
-    fn matches(self, condition: Condition, level: u8, rng: &mut Option<&mut Rng>) -> bool {
-        self.test(condition, level, &Event::default(), rng)
-    }
-
-    pub fn test(
-        self,
-        condition: Condition,
-        level: u8,
-        event: &Event,
-        rng: &mut Option<&mut Rng>,
-    ) -> bool {
+    pub fn matches(&self, condition: Condition, level: u8, rng: &mut Option<&mut Rng>) -> bool {
+        let event = &self.event;
         match condition {
             Condition::Always => true,
             Condition::Flag(flag, expected) => {
@@ -177,7 +173,7 @@ impl Context {
             Condition::MinSpeed(min) => event.speed >= f64::from(min),
             Condition::Period(period) => event.tick.is_multiple_of(u64::from(period)),
             Condition::Food(min) => event.food >= min,
-            Condition::Any(terms) => terms.iter().any(|&term| self.test(term, level, event, rng)),
+            Condition::Any(terms) => terms.iter().any(|&term| self.matches(term, level, rng)),
             Condition::Entity(target, set) => {
                 let name = match target {
                     Target::Victim => self.target,
@@ -203,8 +199,8 @@ impl Context {
             Condition::Tool(set) => self.item.is_some_and(|item| set.contains_item(item)),
             Condition::All(conditions) => conditions
                 .iter()
-                .all(|&condition| self.test(condition, level, event, rng)),
-            Condition::Not(condition) => !self.test(*condition, level, event, rng),
+                .all(|&condition| self.matches(condition, level, rng)),
+            Condition::Not(condition) => !self.matches(*condition, level, rng),
             Condition::Chance(chance) => rng
                 .as_mut()
                 .is_some_and(|rng| rng.next_f32() < chance.value(level)),
@@ -370,13 +366,18 @@ pub fn inflicted(
         .collect()
 }
 
-pub fn retaliation(stack: &ItemStack, slot: u8, rng: &mut Rng) -> SmallVec<[(f32, u16); 1]> {
+pub fn retaliation(
+    stack: &ItemStack,
+    slot: u8,
+    context: Context,
+    rng: &mut Rng,
+) -> SmallVec<[(f32, u16); 1]> {
     effects(stack, slot)
         .filter_map(|(level, effect)| {
             let Action::Retaliate(min, max, cost) = effect.action else {
                 return None;
             };
-            if !Context::default().matches(effect.condition, level, &mut Some(rng)) {
+            if !context.matches(effect.condition, level, &mut Some(rng)) {
                 return None;
             }
             let min = min.value(level);
@@ -384,27 +385,6 @@ pub fn retaliation(stack: &ItemStack, slot: u8, rng: &mut Rng) -> SmallVec<[(f32
             Some((damage, cost.value(level) as u16))
         })
         .collect()
-}
-
-pub fn frost_radius(stack: &ItemStack) -> f32 {
-    effects(stack, FEET)
-        .filter_map(|(level, effect)| match effect.action {
-            Action::Frost(radius)
-                if Context::default().test(
-                    effect.condition,
-                    level,
-                    &Event {
-                        ground: true,
-                        ..Default::default()
-                    },
-                    &mut None,
-                ) =>
-            {
-                Some(radius.value(level))
-            }
-            _ => None,
-        })
-        .fold(0.0, f32::max)
 }
 
 /// Whether the damage type called `name` is in `tag`.

@@ -115,6 +115,13 @@ impl Living {
         }
     }
 
+    fn melee_context(self, game: &Game) -> Context {
+        Context {
+            event: self.enchantment_context(game).event,
+            ..Context::melee(self.entity_type(game).name())
+        }
+    }
+
     fn grounded(self, game: &Game) -> bool {
         match self {
             Self::Mob(slot) => game.entities.mob(slot).on_ground,
@@ -355,7 +362,7 @@ impl Game {
             && tags::item::SWORDS.contains(weapon.item().0);
         let pos = player.position;
         let facing = player.forward();
-        let context = Context::melee(target.entity_type(self).name());
+        let context = target.melee_context(self);
         let base = if spinning {
             8.0
         } else {
@@ -548,7 +555,7 @@ impl Game {
     }
 
     fn after_attack(&mut self, index: usize, target: Living, weapon: &ItemStack, previous: f32) {
-        let context = Context::melee(target.entity_type(self).name());
+        let context = target.melee_context(self);
         let flame = (enchantments::burn_seconds(weapon, context) * 20.0) as i16;
         if flame > 0 && target.health(self) > 0.0 {
             match target {
