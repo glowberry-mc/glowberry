@@ -1,6 +1,7 @@
 //! Note blocks: the block underneath picks the instrument, and a rising
 //! edge of power plays the note through a block event.
 
+use crate::block::Host;
 use glowberry_data::{
     BlockState, Instrument,
     property::{Direction, NOTE, POWERED},
@@ -10,47 +11,51 @@ use glowberry_protocol::packets::block::{BlockPos, Sound};
 use super::super::set;
 use crate::block::{Behaviour, BlockWorld, DirectionExt, flags, interact::Actor, relative};
 
-pub static NOTE_BLOCK: Behaviour = Behaviour {
-    placement: |context, block| {
-        Some(with_instrument(
-            context.level,
-            context.pos(),
-            block.default_state(),
-        ))
-    },
-    reshape: |level, change| {
-        if change.direction.is_horizontal() {
-            change.state
-        } else {
-            with_instrument(level, change.pos, change.state)
-        }
-    },
-    neighbour_changed: |level, pos, state| {
-        let powered = level.is_powered(pos);
-        if state.get(POWERED) == Some(powered) {
-            return;
-        }
-        if powered {
-            play(level, pos, state);
-        }
-        level.set_block(pos, set(state, POWERED, powered), flags::DEFAULT);
-    },
-    interact: tune,
-    attack: play,
-    block_event: |level, pos, state, _, _| {
-        let instrument = instrument(state);
-        let pitch = match state.get(NOTE) {
-            Some(note) if instrument.tunable => 2f64.powf((f64::from(note) - 12.0) / 12.0) as f32,
-            _ => 1.0,
-        };
-        // A player's head has no sound of its own.
-        if instrument.name != "custom_head" {
-            level.play_sound_as(pos, instrument.sound, Sound::RECORDS, 3.0, pitch);
-        }
-        true
-    },
-    ..Behaviour::DEFAULT
-};
+impl<W: Host> Behaviour<W> {
+    pub const NOTE_BLOCK: Self = Behaviour {
+        placement: |context, block| {
+            Some(with_instrument(
+                context.level,
+                context.pos(),
+                block.default_state(),
+            ))
+        },
+        reshape: |level, change| {
+            if change.direction.is_horizontal() {
+                change.state
+            } else {
+                with_instrument(level, change.pos, change.state)
+            }
+        },
+        neighbour_changed: |level, pos, state| {
+            let powered = level.is_powered(pos);
+            if state.get(POWERED) == Some(powered) {
+                return;
+            }
+            if powered {
+                play(level, pos, state);
+            }
+            level.set_block(pos, set(state, POWERED, powered), flags::DEFAULT);
+        },
+        interact: tune,
+        attack: play,
+        block_event: |level, pos, state, _, _| {
+            let instrument = instrument(state);
+            let pitch = match state.get(NOTE) {
+                Some(note) if instrument.tunable => {
+                    2f64.powf((f64::from(note) - 12.0) / 12.0) as f32
+                }
+                _ => 1.0,
+            };
+            // A player's head has no sound of its own.
+            if instrument.name != "custom_head" {
+                level.play_sound_as(pos, instrument.sound, Sound::RECORDS, 3.0, pitch);
+            }
+            true
+        },
+        ..Behaviour::DEFAULT
+    };
+}
 
 fn harp() -> &'static Instrument {
     Instrument::from_name("harp").expect("vanilla has a harp")
@@ -64,7 +69,11 @@ fn instrument(state: BlockState) -> &'static Instrument {
 }
 
 /// A mob head on top wins; otherwise the block underneath decides.
-fn with_instrument(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> BlockState {
+fn with_instrument<W: Host>(
+    level: &BlockWorld<'_, W>,
+    pos: BlockPos,
+    state: BlockState,
+) -> BlockState {
     let above = level
         .block(relative(pos, Direction::Up))
         .block()
@@ -87,14 +96,19 @@ fn with_instrument(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> 
 }
 
 /// Plays the note, unless something sits on the block and muffles it.
-fn play(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+fn play<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     let open = level.block(relative(pos, Direction::Up)).data().is_air();
     if open || instrument(state).works_above {
         level.queue_block_event(pos, 0, 0);
     }
 }
 
-fn tune(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, actor: &Actor<'_>) -> bool {
+fn tune<W: Host>(
+    level: &mut BlockWorld<'_, W>,
+    pos: BlockPos,
+    state: BlockState,
+    actor: &Actor<'_>,
+) -> bool {
     let Some(note) = state.get(NOTE) else {
         return false;
     };

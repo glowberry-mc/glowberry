@@ -1,4 +1,5 @@
 //! Ordered replay of the block phase in tools/fire-probe.
+use glowberry_block_updates::scheduled::TickStorage;
 use std::{
     fmt::Write,
     path::Path,

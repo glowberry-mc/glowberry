@@ -2,13 +2,13 @@
 //! hook to its south or west, which works out the whole line: whether it
 //! reaches a facing hook, and whether any wire in it is pressed.
 
+use crate::block::Host;
 use glowberry_data::{
     Aabb, BlockState, Property, block,
     property::{ATTACHED, DISARMED, Direction, FACING, POWERED},
 };
 use glowberry_protocol::packets::block::BlockPos;
 
-use super::super::attachments::{TRIPWIRE as WIRE_SHAPE, WALL_ATTACHMENT as HOOK_SHAPE};
 use crate::block::{Behaviour, BlockWorld, DirectionExt, flags, relative};
 
 /// How far a hook looks for its partner, in blocks.
@@ -17,55 +17,57 @@ const REACH: usize = 42;
 /// How long a pressed wire or a tripped hook waits before looking again.
 const RECHECK: u32 = 10;
 
-pub static TRIPWIRE: Behaviour = Behaviour {
-    on_write: |level, pos, state, old| {
-        if old.block() != state.block() {
-            tell_hooks(level, pos, state);
-        }
-    },
-    // A wire that goes trips the line, as if something had walked into it.
-    after_replacement: |level, pos, state, moved| {
-        if !moved {
-            tell_hooks(level, pos, state.with(POWERED, true).unwrap_or(state));
-        }
-    },
-    // Shears cut the wire without setting the hooks off.
-    before_break: |level, pos, state, actor| {
-        let hand = actor.main_hand;
-        if !hand.is_empty() && hand.item().name() == "minecraft:shears" {
-            let cut = state.with(DISARMED, true).unwrap_or(state);
-            level.set_block(pos, cut, 0);
-        }
-    },
-    scheduled_tick: |level, pos, state| {
-        if is(state, POWERED) {
-            check(level, pos, state);
-        }
-    },
-    ..WIRE_SHAPE
-};
+impl<W: Host> Behaviour<W> {
+    pub const TRIPWIRE: Self = Behaviour {
+        on_write: |level, pos, state, old| {
+            if old.block() != state.block() {
+                tell_hooks(level, pos, state);
+            }
+        },
+        // A wire that goes trips the line, as if something had walked into it.
+        after_replacement: |level, pos, state, moved| {
+            if !moved {
+                tell_hooks(level, pos, state.with(POWERED, true).unwrap_or(state));
+            }
+        },
+        // Shears cut the wire without setting the hooks off.
+        before_break: |level, pos, state, actor| {
+            let hand = actor.main_hand;
+            if !hand.is_empty() && hand.item().name() == "minecraft:shears" {
+                let cut = state.with(DISARMED, true).unwrap_or(state);
+                level.set_block(pos, cut, 0);
+            }
+        },
+        scheduled_tick: |level, pos, state| {
+            if is(state, POWERED) {
+                check(level, pos, state);
+            }
+        },
+        ..Self::TRIPWIRE_SHAPE
+    };
 
-pub static HOOK: Behaviour = Behaviour {
-    after_place: |level, pos, state| line_changed(level, pos, state, None, false),
-    scheduled_tick: |level, pos, state| line_changed(level, pos, state, None, false),
-    after_replacement: |level, pos, state, moved| {
-        if moved {
-            return;
-        }
-        if is(state, ATTACHED) || is(state, POWERED) {
-            line_changed(level, pos, state, None, true);
-        }
-        if is(state, POWERED) {
-            notify(level, pos, state);
-        }
-    },
-    power: |_, _, state, _| 15 * u8::from(is(state, POWERED)),
-    strong_power: |_, _, state, towards| {
-        let into_holder = state.get(FACING).map(Direction::opposite) == Some(towards);
-        15 * u8::from(into_holder && is(state, POWERED))
-    },
-    ..HOOK_SHAPE
-};
+    pub const HOOK: Self = Behaviour {
+        after_place: |level, pos, state| line_changed(level, pos, state, None, false),
+        scheduled_tick: |level, pos, state| line_changed(level, pos, state, None, false),
+        after_replacement: |level, pos, state, moved| {
+            if moved {
+                return;
+            }
+            if is(state, ATTACHED) || is(state, POWERED) {
+                line_changed(level, pos, state, None, true);
+            }
+            if is(state, POWERED) {
+                notify(level, pos, state);
+            }
+        },
+        power: |_, _, state, _| 15 * u8::from(is(state, POWERED)),
+        strong_power: |_, _, state, towards| {
+            let into_holder = state.get(FACING).map(Direction::opposite) == Some(towards);
+            15 * u8::from(into_holder && is(state, POWERED))
+        },
+        ..Self::WALL_ATTACHMENT
+    };
+}
 
 pub fn is_tripwire(state: BlockState) -> bool {
     state.block() == block::TRIPWIRE.block()
@@ -76,7 +78,7 @@ fn is(state: BlockState, property: Property<bool>) -> bool {
 }
 
 /// Something is inside the wire's block: a slack wire looks at once.
-pub fn entered(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+pub fn entered<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     if !is(state, POWERED) {
         check(level, pos, state);
     }
@@ -96,7 +98,7 @@ fn reach(pos: BlockPos, state: BlockState) -> Aabb {
     }
 }
 
-fn check(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+fn check<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     let pressed = level.entities_in(&reach(pos, state), false) > 0;
     if pressed != is(state, POWERED) {
         let next = state.with(POWERED, pressed).unwrap_or(state);
@@ -110,7 +112,7 @@ fn check(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
 
 /// Finds the hook that ends this wire's line to the south and to the west,
 /// and has each work its line out with the wire as `state`.
-fn tell_hooks(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+fn tell_hooks<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     for direction in [Direction::South, Direction::West] {
         let mut at = pos;
         for distance in 1..REACH {
@@ -129,7 +131,7 @@ fn tell_hooks(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
     }
 }
 
-fn notify(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+fn notify<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     level.notify_neighbours(pos, state.block());
     if let Some(facing) = state.get(FACING) {
         level.notify_neighbours(relative(pos, facing.opposite()), state.block());
@@ -137,7 +139,12 @@ fn notify(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
 }
 
 /// The click a hook makes for its change, if any. Power speaks first.
-fn click(level: &mut BlockWorld<'_>, pos: BlockPos, was: (bool, bool), now: (bool, bool)) {
+fn click<W: Host>(
+    level: &mut BlockWorld<'_, W>,
+    pos: BlockPos,
+    was: (bool, bool),
+    now: (bool, bool),
+) {
     let (sound, pitch) = match (was, now) {
         ((_, false), (_, true)) => ("click_on", 0.6),
         ((_, true), (_, false)) => ("click_off", 0.5),
@@ -154,8 +161,8 @@ fn click(level: &mut BlockWorld<'_>, pos: BlockPos, was: (bool, bool), now: (boo
 /// took hold or let go. `wire` is a wire of the line that is changing, by
 /// its distance and the state to take it as, which need not be in the world
 /// yet. A hook being `removed` only lets its partner go.
-fn line_changed(
-    level: &mut BlockWorld<'_>,
+fn line_changed<W: Host>(
+    level: &mut BlockWorld<'_, W>,
     pos: BlockPos,
     state: BlockState,
     wire: Option<(usize, BlockState)>,

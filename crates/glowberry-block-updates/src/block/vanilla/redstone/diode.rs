@@ -4,137 +4,143 @@
 //! locks while another diode powers its side. A comparator weighs its back
 //! against its sides, and reads containers instead of power where it can.
 
+use crate::block::Host;
 use glowberry_data::{
     BlockState, block,
     property::{COMPARATOR_MODE, Comparison, DELAY, Direction, FACING, LOCKED, POWER, POWERED},
 };
 use glowberry_protocol::packets::block::BlockPos;
 
-use super::super::{DIODE, set};
-use crate::{
-    block::{
-        Behaviour, BlockWorld, DirectionExt, Effect, NeighbourChange, flags,
-        redstone::{POWER_ORDER, Wires, is_diode, priority, side_input},
-        relative,
-    },
-    block_entity::BlockEntityData,
+use super::super::set;
+use crate::block::{
+    Behaviour, BlockWorld, DirectionExt, Effect, NeighbourChange, flags,
+    redstone::{POWER_ORDER, Wires, is_diode, priority, side_input},
+    relative,
 };
 
-pub static REPEATER: Behaviour = Behaviour {
-    placement: |context, block| {
-        let state = (DIODE.placement)(context, block)?;
-        Some(set(
-            state,
-            LOCKED,
-            locked(context.level, context.pos(), state),
-        ))
-    },
-    after_place: |level, pos, state| {
-        if input(level, pos, state) > 0 {
-            level.schedule_tick(pos, 1);
-        }
-    },
-    reshape: |level, change| {
-        let state = (DIODE.reshape)(level, change);
-        if state != change.state {
-            return state;
-        }
-        if change.direction.axis() != facing(state).axis() && change.direction.is_horizontal() {
-            set(state, LOCKED, locked(level, change.pos, state))
-        } else {
-            state
-        }
-    },
-    neighbour_changed: |level, pos, state| {
-        if !stays(level, pos, state) {
-            return;
-        }
-        // The answers don't depend on the order they are asked in, and most
-        // repeaters that hear of a change have the input they had.
-        let powered = state.get(POWERED) == Some(true);
-        if powered == (input(level, pos, state) > 0) || locked(level, pos, state) {
-            return;
-        }
-        if !level.tick_runs_now(pos, state.block()) {
-            let priority = if faces_diode(level, pos, state) {
-                priority::EXTREMELY_HIGH
-            } else if powered {
-                priority::VERY_HIGH
-            } else {
-                priority::HIGH
-            };
-            level.schedule_tick_at(pos, repeater_delay(state), priority);
-        }
-    },
-    scheduled_tick: |level, pos, state| {
-        if locked(level, pos, state) {
-            return;
-        }
-        let powered = state.get(POWERED) == Some(true);
-        let should = input(level, pos, state) > 0;
-        if powered && !should {
-            level.set_block(pos, set(state, POWERED, false), flags::SEND);
-        } else if !powered {
-            level.set_block(pos, set(state, POWERED, true), flags::SEND);
-            // A pulse shorter than the delay still comes out full length.
-            if !should {
-                level.schedule_tick_at(pos, repeater_delay(state), priority::VERY_HIGH);
+impl<W: Host> Behaviour<W> {
+    pub const REPEATER: Self = Behaviour {
+        interact: super::switch::cycle_delay,
+        placement: |context, block| {
+            let state = (Self::DIODE.placement)(context, block)?;
+            Some(set(
+                state,
+                LOCKED,
+                locked(context.level, context.pos(), state),
+            ))
+        },
+        after_place: |level, pos, state| {
+            if input(level, pos, state) > 0 {
+                level.schedule_tick(pos, 1);
             }
-        }
-    },
-    on_write: |level, pos, state, _| notify_front(level, pos, state),
-    after_replacement: |level, pos, state, moved| {
-        if !moved {
-            notify_front(level, pos, state);
-        }
-    },
-    power: |_, _, state, towards| {
-        if state.get(POWERED) == Some(true) && towards == facing(state).opposite() {
-            15
-        } else {
-            0
-        }
-    },
-    strong_power: |level, pos, state, towards| (REPEATER.power)(level, pos, state, towards),
-    ..DIODE
-};
+        },
+        reshape: |level, change| {
+            let state = (Self::DIODE.reshape)(level, change);
+            if state != change.state {
+                return state;
+            }
+            if change.direction.axis() != facing(state).axis() && change.direction.is_horizontal() {
+                set(state, LOCKED, locked(level, change.pos, state))
+            } else {
+                state
+            }
+        },
+        neighbour_changed: |level, pos, state| {
+            if !stays(level, pos, state) {
+                return;
+            }
+            // The answers don't depend on the order they are asked in, and most
+            // repeaters that hear of a change have the input they had.
+            let powered = state.get(POWERED) == Some(true);
+            if powered == (input(level, pos, state) > 0) || locked(level, pos, state) {
+                return;
+            }
+            if !level.tick_runs_now(pos, state.block()) {
+                let priority = if faces_diode(level, pos, state) {
+                    priority::EXTREMELY_HIGH
+                } else if powered {
+                    priority::VERY_HIGH
+                } else {
+                    priority::HIGH
+                };
+                level.schedule_tick_at(pos, repeater_delay(state), priority);
+            }
+        },
+        scheduled_tick: |level, pos, state| {
+            if locked(level, pos, state) {
+                return;
+            }
+            let powered = state.get(POWERED) == Some(true);
+            let should = input(level, pos, state) > 0;
+            if powered && !should {
+                level.set_block(pos, set(state, POWERED, false), flags::SEND);
+            } else if !powered {
+                level.set_block(pos, set(state, POWERED, true), flags::SEND);
+                // A pulse shorter than the delay still comes out full length.
+                if !should {
+                    level.schedule_tick_at(pos, repeater_delay(state), priority::VERY_HIGH);
+                }
+            }
+        },
+        on_write: |level, pos, state, _| notify_front(level, pos, state),
+        after_replacement: |level, pos, state, moved| {
+            if !moved {
+                notify_front(level, pos, state);
+            }
+        },
+        power: |_, _, state, towards| {
+            if state.get(POWERED) == Some(true) && towards == facing(state).opposite() {
+                15
+            } else {
+                0
+            }
+        },
+        strong_power: |level, pos, state, towards| {
+            (Self::REPEATER.power)(level, pos, state, towards)
+        },
+        ..Self::DIODE
+    };
 
-pub static COMPARATOR: Behaviour = Behaviour {
-    after_place: |level, pos, state| {
-        if input(level, pos, state) > 0 {
-            level.schedule_tick(pos, 1);
-        }
-    },
-    neighbour_changed: |level, pos, state| {
-        if stays(level, pos, state) {
-            check_comparator(level, pos, state);
-        }
-    },
-    scheduled_tick: refresh_output,
-    on_write: |level, pos, state, old| {
-        if old.block() != state.block()
-            && let Some(world) = level.world_mut()
-            && world.block_entity(pos).is_none()
-        {
-            world.set_block_entity(pos, BlockEntityData::Comparator(0));
-        }
-        notify_front(level, pos, state);
-    },
-    after_replacement: |level, pos, state, moved| {
-        if !moved {
+    pub const COMPARATOR: Self = Behaviour {
+        interact: super::switch::toggle_comparator,
+        after_place: |level, pos, state| {
+            if input(level, pos, state) > 0 {
+                level.schedule_tick(pos, 1);
+            }
+        },
+        neighbour_changed: |level, pos, state| {
+            if stays(level, pos, state) {
+                check_comparator(level, pos, state);
+            }
+        },
+        scheduled_tick: refresh_output,
+        on_write: |level, pos, state, old| {
+            if old.block() != state.block()
+                && let Some(world) = level.world_mut()
+                && world.comparator(pos).is_none()
+            {
+                world.set_comparator(pos, 0);
+            }
             notify_front(level, pos, state);
-        }
-    },
-    power: |level, pos, state, towards| {
-        if state.get(POWERED) == Some(true) && towards == facing(state).opposite() {
-            stored_output(level, pos)
-        } else {
-            0
-        }
-    },
-    strong_power: |level, pos, state, towards| (COMPARATOR.power)(level, pos, state, towards),
-    ..DIODE
-};
+        },
+        after_replacement: |level, pos, state, moved| {
+            if !moved {
+                notify_front(level, pos, state);
+            }
+        },
+        power: |level, pos, state, towards| {
+            if state.get(POWERED) == Some(true) && towards == facing(state).opposite() {
+                stored_output(level, pos)
+            } else {
+                0
+            }
+        },
+        strong_power: |level, pos, state, towards| {
+            (Self::COMPARATOR.power)(level, pos, state, towards)
+        },
+        ..Self::DIODE
+    };
+}
 
 /// The side the diode reads from. Its output leaves the other way.
 fn facing(state: BlockState) -> Direction {
@@ -147,7 +153,7 @@ fn repeater_delay(state: BlockState) -> u32 {
 
 /// Drops the diode if what holds it has gone, and tells those it powered.
 /// Returns whether it is still there.
-fn stays(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
+fn stays<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) -> bool {
     if (level.behaviour(state).supported)(level, pos, state) {
         return true;
     }
@@ -160,7 +166,7 @@ fn stays(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
 }
 
 /// The block in front hears, then its neighbours other than the diode.
-fn notify_front(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+fn notify_front<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     let back = facing(state);
     let front = relative(pos, back.opposite());
     level.notify(front, state.block());
@@ -169,7 +175,7 @@ fn notify_front(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
 
 /// Power reaching the back of the diode. Wire counts even where it
 /// wouldn't point at the diode.
-fn input(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> u8 {
+fn input<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, state: BlockState) -> u8 {
     let back = facing(state);
     let behind = relative(pos, back);
     let power = level.power_from(behind, back.opposite(), Wires::Count);
@@ -185,7 +191,12 @@ fn input(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> u8 {
 }
 
 /// The stronger of the two side inputs.
-fn side_power(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState, diodes_only: bool) -> u8 {
+fn side_power<W: Host>(
+    level: &BlockWorld<'_, W>,
+    pos: BlockPos,
+    state: BlockState,
+    diodes_only: bool,
+) -> u8 {
     let back = facing(state);
     [back.clockwise(), back.counter_clockwise()]
         .into_iter()
@@ -194,31 +205,25 @@ fn side_power(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState, diodes_o
         .unwrap_or(0)
 }
 
-fn locked(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
+fn locked<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, state: BlockState) -> bool {
     side_power(level, pos, state, true) > 0
 }
 
 /// A diode feeding another diode's back or side runs first, so chains
 /// settle in order.
-fn faces_diode(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
+fn faces_diode<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, state: BlockState) -> bool {
     let out = facing(state).opposite();
     let front = level.block(relative(pos, out));
     is_diode(front) && front.get(FACING) != Some(out)
 }
 
-fn stored_output(level: &BlockWorld<'_>, pos: BlockPos) -> u8 {
-    match level.world().and_then(|world| world.block_entity(pos)) {
-        Some(entity) => match entity.data {
-            BlockEntityData::Comparator(output) => output,
-            _ => 0,
-        },
-        None => 0,
-    }
+fn stored_output<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos) -> u8 {
+    level.world().and_then(|w| w.comparator(pos)).unwrap_or(0)
 }
 
 /// What a comparator reads behind it: a container's fullness where there is
 /// one, directly or through one conductor, and power otherwise.
-fn comparator_input(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> u8 {
+fn comparator_input<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, state: BlockState) -> u8 {
     let mut power = input(level, pos, state);
     let back = facing(state);
     let behind = relative(pos, back);
@@ -239,7 +244,7 @@ fn subtracts(state: BlockState) -> bool {
     state.get(COMPARATOR_MODE) == Some(Comparison::Subtract)
 }
 
-fn comparator_output(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> u8 {
+fn comparator_output<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, state: BlockState) -> u8 {
     let back = comparator_input(level, pos, state);
     if back == 0 {
         return 0;
@@ -254,7 +259,7 @@ fn comparator_output(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -
     }
 }
 
-fn comparator_on(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
+fn comparator_on<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, state: BlockState) -> bool {
     let back = comparator_input(level, pos, state);
     if back == 0 {
         return false;
@@ -263,7 +268,7 @@ fn comparator_on(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bo
     back > side || back == side && !subtracts(state)
 }
 
-fn check_comparator(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+fn check_comparator<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     if level.tick_runs_now(pos, state.block()) {
         return;
     }
@@ -279,15 +284,11 @@ fn check_comparator(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState
     }
 }
 
-pub(in crate::block) fn refresh_output(
-    level: &mut BlockWorld<'_>,
-    pos: BlockPos,
-    state: BlockState,
-) {
+pub fn refresh_output<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     let output = comparator_output(level, pos, state);
     let before = stored_output(level, pos);
     if let Some(world) = level.world_mut() {
-        world.set_block_entity(pos, BlockEntityData::Comparator(output));
+        world.set_comparator(pos, output);
     }
     if before != output || !subtracts(state) {
         let on = comparator_on(level, pos, state);

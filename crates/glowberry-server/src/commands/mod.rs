@@ -186,11 +186,6 @@ pub(super) struct Commands {
 }
 
 impl Commands {
-    #[cfg(feature = "block-updates")]
-    pub(super) fn empty() -> Self {
-        Self::from_dispatcher(Dispatcher::new())
-    }
-
     pub(super) fn load() -> Self {
         let mut dispatcher = Dispatcher::new();
         vanilla::register(&mut dispatcher);

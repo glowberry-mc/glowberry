@@ -5,18 +5,16 @@ use glowberry_data::{
     BlockState, Property,
     property::{
         BlockHalf, CHEST_TYPE, ChestHalf, Direction, FACING, FENCE_EAST, FENCE_NORTH, FENCE_SOUTH,
-        FENCE_WEST, HALF, IN_WALL, OPEN, SHAPE, StairCorner, UP, WALL_EAST, WALL_NORTH, WALL_SOUTH,
-        WALL_WEST, WallHeight,
+        FENCE_WEST, HALF, SHAPE, StairCorner, UP, WALL_EAST, WALL_NORTH, WALL_SOUTH, WALL_WEST,
+        WallHeight,
     },
     tags,
 };
 use glowberry_protocol::packets::block::BlockPos;
 
-use super::{Behaviour, has, redstone, set, simple::upper_half, waterlog};
+use super::{Behaviour, has, set, simple::upper_half, waterlog};
 use crate::block::{
-    BlockWorld, DirectionExt, NeighbourChange, Placing, Support, horizontal_facing,
-    level::flags,
-    relative,
+    BlockWorld, DirectionExt, NeighbourChange, Placing, Support, relative,
     shape::{bottom_face, covers},
 };
 
@@ -237,58 +235,7 @@ pub static WALL: Behaviour = Behaviour {
     ..Behaviour::DEFAULT
 };
 
-/// Whether a gate at `pos` facing `facing` sits between walls, which lowers it.
-fn gate_in_wall(level: &BlockWorld<'_>, pos: BlockPos, facing: Direction) -> bool {
-    let post = facing.clockwise();
-    [post, post.opposite()]
-        .into_iter()
-        .any(|side| has(tags::block::WALLS, level.block(relative(pos, side))))
-}
-
-/// Fence gates face the player and drop lower between walls. Power opens
-/// them.
-pub static FENCE_GATE: Behaviour = Behaviour {
-    neighbour_changed: redstone::gate_changed,
-    // Opens away from the player, swinging round if it faced them.
-    interact: |level, pos, gate, actor| {
-        let open = gate.get(OPEN) == Some(true);
-        let facing = horizontal_facing(actor.yaw);
-        let gate = match gate.get(FACING) {
-            Some(current) if !open && current == facing.opposite() => set(gate, FACING, facing),
-            _ => gate,
-        };
-        level.set_block(pos, set(gate, OPEN, !open), flags::SEND);
-        let sound = redstone::swing_sound(gate, "fence_gate", !open);
-        level.play_sound(Some(actor.entity_id), pos, &sound, 1.0, 1.0);
-        true
-    },
-    placement: |context, block| {
-        let facing = context.look_horizontal();
-        let state = set(block.default_state(), FACING, facing);
-        let powered = context.level.is_powered(context.pos());
-        Some(set(
-            redstone::placed(state, powered),
-            IN_WALL,
-            gate_in_wall(context.level, context.pos(), facing),
-        ))
-    },
-    reshape: |level, change| {
-        let facing = change.state.get(FACING).unwrap_or(Direction::North);
-        if change.direction.axis() != facing.clockwise().axis() {
-            return change.state;
-        }
-        // The side that changed is read from the change, not the world.
-        let walls = tags::block::WALLS;
-        let far = level.block(relative(change.pos, change.direction.opposite()));
-        set(
-            change.state,
-            IN_WALL,
-            has(walls, change.neighbour) || has(walls, far),
-        )
-    },
-    ..Behaviour::DEFAULT
-};
-
+pub static FENCE_GATE: Behaviour = Behaviour::FENCE_GATE;
 /// The corner a stair makes with its neighbours. A stair behind, turned
 /// sideways, makes an outer corner; one in front makes an inner corner.
 /// Neither does if the stair on the open side carries the line on, and the

@@ -51,18 +51,18 @@ impl Ray {
         }
     }
 
-    pub(super) fn hits_collision(&self, world: &dyn block::Blocks) -> bool {
+    pub(super) fn hits_collision(&self, world: &dyn block::Blocks<crate::world::World>) -> bool {
         self.trace(world, Fluids::Ignore, Shape::Collision)
             .is_some()
     }
 
-    pub(super) fn obscured(&self, world: &dyn block::Blocks) -> bool {
+    pub(super) fn obscured(&self, world: &dyn block::Blocks<crate::world::World>) -> bool {
         self.trace(world, Fluids::Ignore, Shape::Visual).is_some()
     }
 
     pub(super) fn target(
         &self,
-        world: &dyn block::Blocks,
+        world: &dyn block::Blocks<crate::world::World>,
         include_sources: bool,
     ) -> Option<(BlockPos, Direction)> {
         self.trace(
@@ -77,12 +77,18 @@ impl Ray {
         .map(|(pos, face, _)| (pos, face))
     }
 
-    pub(super) fn boat_target(&self, world: &dyn block::Blocks) -> Option<(BlockPos, [f64; 3])> {
+    pub(super) fn boat_target(
+        &self,
+        world: &dyn block::Blocks<crate::world::World>,
+    ) -> Option<(BlockPos, [f64; 3])> {
         let (pos, _, distance) = self.trace(world, Fluids::All, Shape::Selection)?;
         Some((pos, self.point(distance)))
     }
 
-    pub(super) fn collision(&self, world: &dyn block::Blocks) -> Option<(BlockPos, f64)> {
+    pub(super) fn collision(
+        &self,
+        world: &dyn block::Blocks<crate::world::World>,
+    ) -> Option<(BlockPos, f64)> {
         self.trace(world, Fluids::Ignore, Shape::Collision)
             .map(|(pos, _, time)| (pos, time))
     }
@@ -90,7 +96,7 @@ impl Ray {
     /// Like `collision`, with the face the ray enters through.
     pub(super) fn collision_face(
         &self,
-        world: &dyn block::Blocks,
+        world: &dyn block::Blocks<crate::world::World>,
     ) -> Option<(BlockPos, Direction, f64)> {
         self.trace(world, Fluids::Ignore, Shape::Collision)
     }
@@ -110,7 +116,7 @@ impl Ray {
 
     fn trace(
         &self,
-        world: &dyn block::Blocks,
+        world: &dyn block::Blocks<crate::world::World>,
         fluids: Fluids,
         shape: Shape,
     ) -> Option<(BlockPos, Direction, f64)> {

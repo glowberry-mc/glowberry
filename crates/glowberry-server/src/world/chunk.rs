@@ -22,28 +22,7 @@ pub const HEIGHT: i32 = 384;
 pub const SECTIONS: usize = (HEIGHT / 16) as usize;
 pub const LIGHT_HEIGHT: Height = Height::new(MIN_Y, SECTIONS);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ChunkPos {
-    pub x: i32,
-    pub z: i32,
-}
-
-impl ChunkPos {
-    pub fn containing(x: f64, z: f64) -> Self {
-        Self {
-            x: (x.floor() as i32) >> 4,
-            z: (z.floor() as i32) >> 4,
-        }
-    }
-
-    pub fn of_block(pos: BlockPos) -> Self {
-        Self {
-            x: pos.x >> 4,
-            z: pos.z >> 4,
-        }
-    }
-}
-
+pub use glowberry_block_updates::scheduled::ChunkPos;
 #[derive(Clone)]
 pub struct Section {
     pub blocks: Blocks,

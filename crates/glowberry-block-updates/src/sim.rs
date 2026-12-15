@@ -1,20 +1,17 @@
-//! The standalone block simulator. Keep the implementation beside Game so
-//! the public crate needs no access to the server's internals.
-
-use std::{rc::Rc, time::Duration};
-
+//! A bounded host for the same update engine the game thread uses.
+mod grid;
+use crate::{
+    block::{
+        BlockWorld, Blocks, Bounds, Changes, Effect, HORIZONTAL, flags, fluid, interact::builder,
+        vanilla::redstone::is_daylight_detector,
+    },
+    scheduled::{Kind, TickStorage},
+};
 use glowberry_data::{BlockState, ParseBlockStateError, block, property::FACING};
 use glowberry_light::Height;
 use glowberry_protocol::item::ItemStack;
 pub use glowberry_protocol::packets::block::BlockPos as Pos;
-
-use super::{BlockWorld, Game, Shared, World, commands::Commands, flags};
-use crate::{
-    Config,
-    block::{HORIZONTAL, is_daylight_detector},
-    host::Host,
-    world::{Traced, embedded::Bounds},
-};
+use grid::{Grid, Rules};
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Error {
@@ -50,10 +47,9 @@ fn parse(text: &str) -> Result<BlockState, Error> {
 
 /// A bounded, initially empty overworld. Only edited chunks need storage.
 pub struct Sim {
-    host: Rc<Host>,
-    game: Game,
-    // Hold compact state ids until the caller asks for strings.
-    changes: Vec<(u64, Pos, BlockState)>,
+    world: Grid,
+    rules: Rules,
+    changes: Changes,
     events: Vec<Event>,
 }
 
@@ -66,41 +62,43 @@ impl Sim {
             bounds.contains(min) && min.y >= height.min_y && max.y < height.max_y(),
             "simulation corners must be ordered and within overworld height: {min:?} to {max:?}"
         );
-        let host = Host::new(Box::new(|| Duration::ZERO), 42);
-        let game = host.run(|| {
-            let world = World::simulation(bounds);
-            Game::with_commands(
-                Shared::local(Config::local_defaults()),
-                world,
-                Commands::empty(),
-            )
-        });
         Self {
-            host,
-            game,
-            changes: Vec::new(),
+            world: Grid::new(bounds),
+            rules: Rules::new(),
+            changes: Changes::default(),
             events: Vec::new(),
         }
     }
-
     fn check(&self, pos: Pos) -> Result<(), Error> {
-        if self.game.world.bounds.unwrap().contains(pos) {
+        if self.world.bounds.contains(pos) {
             Ok(())
         } else {
             Err(Error::OutOfBounds(pos))
         }
     }
 
-    fn edit<T>(&mut self, apply: impl FnOnce(&mut BlockWorld<'_>) -> T) -> T {
-        let game = &mut self.game;
-        let result = self.host.run(|| {
-            let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
-            let result = apply(&mut level);
-            let effects = level.effects;
-            game.apply_effects(effects);
-            result
-        });
-        self.record();
+    fn edit<T>(&mut self, apply: impl FnOnce(&mut BlockWorld<'_, Grid>) -> T) -> T {
+        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let result = apply(&mut level);
+        for effect in level.effects {
+            match effect {
+                Effect::BlockEvent(event) => self.events.push(Event {
+                    tick: self.tick(),
+                    pos: event.pos,
+                    kind: event.kind,
+                    data: event.data,
+                }),
+                Effect::ScheduleFluid { pos, fluid, delay } => {
+                    self.world
+                        .schedule_tick(Kind::Fluid, pos, fluid.0, delay, 0)
+                }
+                Effect::ScheduleTick { pos, block, delay } => {
+                    self.world.schedule_block_tick(pos, block, delay)
+                }
+                _ => {}
+            }
+        }
+        self.changes.chunks.clear();
         result
     }
 
@@ -115,7 +113,7 @@ impl Sim {
         self.check(pos)?;
         let requested = parse(state)?;
         let item = ItemStack::new(requested.block().as_item(), 1, None);
-        let mut actor = super::redstone::builder(pos, &item);
+        let mut actor = builder(pos, &item);
         // Keep just the explicit keys. The parser has checked their values.
         let keys = state
             .split_once('[')
@@ -164,8 +162,8 @@ impl Sim {
     /// Use the block as a player with an empty hand.
     pub fn use_block(&mut self, pos: Pos) -> Result<(), Error> {
         self.check(pos)?;
-        if is_daylight_detector(self.game.world.block(pos)) {
-            self.game.world.settle_simulation_light();
+        if is_daylight_detector(self.world.block(pos)) {
+            self.world.settle_light();
         }
         self.edit(|level| level.use_empty_hand(pos));
         Ok(())
@@ -174,52 +172,53 @@ impl Sim {
     /// Run the server's block phases in order. There are no players to
     /// drive random ticks and no entities to tick between the two queues.
     pub fn step(&mut self) -> u64 {
-        let game = &mut self.game;
-        self.host.run(|| {
-            game.world.tick_simulation();
-            game.world.step_time_and_weather();
-            game.run_scheduled_ticks();
-            game.run_block_events();
-            game.tick_block_entities();
-        });
-        self.record();
+        self.world.time += 1;
+        self.world.handling = true;
+        self.world.settle_light();
+        self.world.begin_block_ticks();
+        while self.edit(|level| level.run_block_ticks()).is_some() {}
+        let due = self.world.due_ticks(Kind::Fluid);
+        if !due.is_empty() {
+            self.edit(|level| {
+                for (pos, id) in due {
+                    fluid::tick(level, pos, id, fluid::Flows::new(true, false, false));
+                }
+            });
+        }
+        self.edit(|level| level.run_block_events());
+        self.world.handling = false;
+        let mut moving = std::mem::take(&mut self.world.moving);
+        if !moving.is_empty() {
+            self.edit(|level| level.advance_pistons(&mut moving, |_, _, _| {}));
+            moving.append(&mut self.world.moving);
+            self.world.moving = moving;
+        }
+        if self.tick().is_multiple_of(20) && !self.world.detectors.is_empty() {
+            let mut detectors = std::mem::take(&mut self.world.detectors);
+            self.edit(|level| level.update_daylight(&mut detectors));
+            detectors.append(&mut self.world.detectors);
+            self.world.detectors = detectors;
+        }
         self.tick()
     }
 
     pub fn tick(&self) -> u64 {
-        self.game.world.game_time() as u64
+        self.world.game_time() as u64
     }
 
     /// Full state text, including default properties. Outside reads as void air.
     pub fn get(&self, pos: Pos) -> String {
-        self.game.world.block(pos).to_string()
+        self.world.block(pos).to_string()
     }
 
     pub fn state_id(&self, pos: Pos) -> u32 {
-        self.game.world.block(pos).id().into()
-    }
-
-    fn record(&mut self) {
-        let tick = self.tick();
-        for entry in self.game.world.trace.as_mut().unwrap().drain(..) {
-            match entry {
-                Traced::Set(pos, state) => self.changes.push((tick, pos, state)),
-                Traced::Executed(event) => self.events.push(Event {
-                    tick,
-                    pos: event.pos,
-                    kind: event.kind,
-                    data: event.data,
-                }),
-                #[cfg(test)]
-                _ => {}
-            }
-        }
-        self.game.changes.chunks.clear();
+        self.world.block(pos).id().into()
     }
 
     /// Every write in order, including temporary moving pistons.
     pub fn drain_changes(&mut self) -> Vec<Change> {
-        self.changes
+        self.world
+            .writes
             .drain(..)
             .map(|(tick, pos, state)| Change {
                 tick,
@@ -242,10 +241,10 @@ fn standalone_air_fill_keeps_untouched_chunks_sparse() {
     let max = Pos::new(159, 0, 159);
     let mut sim = Sim::new(min, max);
     sim.fill(min, max, "air").unwrap();
-    assert_eq!(sim.game.world.loaded_chunks(), 0);
+    assert_eq!(sim.world.chunk_count(), 0);
 
     sim.set(min, "stone").unwrap();
     sim.fill(min, max, "air").unwrap();
-    assert_eq!(sim.game.world.loaded_chunks(), 1);
+    assert_eq!(sim.world.chunk_count(), 1);
     assert_eq!(sim.get(min), "minecraft:air");
 }

@@ -1,84 +1,82 @@
 //! Power sources and consumers with one rule each: the redstone block, the
 //! lamp, levers and buttons.
 
+use crate::block::{DirectionExt, Host};
 use glowberry_data::{
     BlockState, SoundEventId,
-    property::{LIT, POWERED},
+    property::{Direction, ENABLED, FACING, LIT, POWERED},
 };
 use glowberry_protocol::packets::block::{BlockPos, Sound};
 
-use super::super::{attached::holder_direction, set};
+use super::super::{holder_direction, set};
 use crate::block::{Behaviour, BlockWorld, Effect, flags, relative};
 
-pub static REDSTONE_BLOCK: Behaviour = Behaviour {
-    power: |_, _, _, _| 15,
-    ..Behaviour::DEFAULT
-};
+impl<W: Host> Behaviour<W> {
+    pub const REDSTONE_BLOCK: Self = Behaviour {
+        power: |_, _, _, _| 15,
+        ..Behaviour::DEFAULT
+    };
 
-/// Lamps light at once and go out four ticks after losing power, which
-/// hides flicker.
-pub static LAMP: Behaviour = Behaviour {
-    placement: |context, block| {
-        Some(set(
-            block.default_state(),
-            LIT,
-            context.level.is_powered(context.pos()),
-        ))
-    },
-    neighbour_changed: |level, pos, state| {
-        let lit = state.get(LIT) == Some(true);
-        if lit == level.is_powered(pos) {
-            return;
-        }
-        if lit {
-            level.schedule_tick(pos, 4);
-        } else {
-            level.set_block(pos, set(state, LIT, true), flags::SEND);
-        }
-    },
-    scheduled_tick: |level, pos, state| {
-        if state.get(LIT) == Some(true) && !level.is_powered(pos) {
-            level.set_block(pos, set(state, LIT, false), flags::SEND);
-        }
-    },
-    ..Behaviour::DEFAULT
-};
+    /// Lamps light at once and go out four ticks after losing power, which
+    /// hides flicker.
+    pub const LAMP: Self = Behaviour {
+        placement: |context, block| {
+            Some(set(
+                block.default_state(),
+                LIT,
+                context.level.is_powered(context.pos()),
+            ))
+        },
+        neighbour_changed: |level, pos, state| {
+            let lit = state.get(LIT) == Some(true);
+            if lit == level.is_powered(pos) {
+                return;
+            }
+            if lit {
+                level.schedule_tick(pos, 4);
+            } else {
+                level.set_block(pos, set(state, LIT, true), flags::SEND);
+            }
+        },
+        scheduled_tick: |level, pos, state| {
+            if state.get(LIT) == Some(true) && !level.is_powered(pos) {
+                level.set_block(pos, set(state, LIT, false), flags::SEND);
+            }
+        },
+        ..Behaviour::DEFAULT
+    };
 
-/// TNT lights when powered: the block goes and primed TNT takes its place.
-pub static TNT: Behaviour = Behaviour {
-    on_write: |level, pos, state, old| {
-        if old.block() != state.block() && level.is_powered(pos) {
-            ignite(level, pos);
-        }
-    },
-    neighbour_changed: |level, pos, _| {
-        if level.is_powered(pos) {
-            ignite(level, pos);
-        }
-    },
-    ..Behaviour::DEFAULT
-};
+    /// TNT lights when powered: the block goes and primed TNT takes its place.
+    pub const TNT: Self = Behaviour {
+        on_write: |level, pos, state, old| {
+            if old.block() != state.block() && level.is_powered(pos) {
+                ignite(level, pos);
+            }
+        },
+        neighbour_changed: |level, pos, _| {
+            if level.is_powered(pos) {
+                ignite(level, pos);
+            }
+        },
+        ..Behaviour::DEFAULT
+    };
+}
 
-pub fn ignite(level: &mut BlockWorld<'_>, pos: BlockPos) {
+pub fn ignite<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos) {
     if prime(level, pos, None) {
         level.set_block(pos, glowberry_data::block::AIR, flags::DEFAULT);
     }
 }
 
 /// Starts primed TNT in the block space at `pos`, unless the rules forbid it.
-pub fn prime(level: &mut BlockWorld<'_>, pos: BlockPos, cause_id: Option<i32>) -> bool {
-    let explodes = level
-        .world()
-        .is_none_or(|world| world.game_rules().get_bool("minecraft:tnt_explodes", true));
+pub fn prime<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, cause_id: Option<i32>) -> bool {
+    let explodes = level.world().is_none_or(|world| world.tnt_explodes());
     if !explodes {
         return false;
     }
     // The initial hop is drawn during the block tick, before the next
     // neighbour burns, even though the entity joins after the batch.
-    use glowberry_terrain::random::Rng;
-    let angle = level
-        .block_random()
-        .map_or(0.0, |random| random.next_double() * std::f64::consts::TAU);
+    let angle = level.world_mut().map_or(0.0, W::tnt_angle);
     level.effects.push(Effect::PrimeTnt {
         pos,
         angle,
@@ -125,13 +123,94 @@ pub fn switch_strong_power(state: BlockState, towards: glowberry_data::property:
 
 /// A switch that changed tells its own neighbours and those of the block it
 /// is mounted on, which it powers strongly.
-pub fn notify_switch(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+pub fn notify_switch<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     level.notify_neighbours(pos, state.block());
     level.notify_neighbours(relative(pos, holder_direction(state)), state.block());
 }
 
-pub fn switch_removed(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, moved: bool) {
+pub fn switch_removed<W: Host>(
+    level: &mut BlockWorld<'_, W>,
+    pos: BlockPos,
+    state: BlockState,
+    moved: bool,
+) {
     if !moved && state.get(POWERED) == Some(true) {
         notify_switch(level, pos, state);
     }
+}
+
+const DELAY: u32 = 4;
+impl<W: Host> Behaviour<W> {
+    pub const DISPENSER: Self = Behaviour {
+        neighbour_changed: |level, pos, state| {
+            let powered = level.is_powered(pos) || level.is_powered(relative(pos, Direction::Up));
+            let triggered = state.get_str("triggered") == Some("true");
+            if powered == triggered {
+                return;
+            }
+            if powered {
+                level.schedule_tick(pos, DELAY);
+            }
+            let value = if powered { "true" } else { "false" };
+            if let Some(next) = state.with_str("triggered", value) {
+                level.set_block(pos, next, flags::SEND);
+            }
+        },
+        scheduled_tick: W::dispense,
+        ..Self::LOOKING_AWAY
+    };
+
+    pub const BULB: Self = Behaviour {
+        on_write: |level, pos, state, old| {
+            if old.block() != state.block() {
+                power(level, pos, state);
+            }
+        },
+        neighbour_changed: power,
+        ..Behaviour::DEFAULT
+    };
+}
+fn power<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
+    let powered = level.is_powered(pos);
+    if state.get(POWERED) == Some(powered) {
+        return;
+    }
+    let mut next = set(state, POWERED, powered);
+    if powered {
+        let lit = state.get(LIT) != Some(true);
+        next = set(next, LIT, lit);
+        let sound = if lit {
+            "minecraft:block.copper_bulb.turn_on"
+        } else {
+            "minecraft:block.copper_bulb.turn_off"
+        };
+        level.play_sound(None, pos, sound, 1.0, 1.0);
+    }
+    level.set_block(pos, next, flags::DEFAULT);
+}
+
+impl<W: Host> Behaviour<W> {
+    /// Hoppers point into the block clicked, or down when clicked from above
+    /// or below.
+    pub const HOPPER: Self = Behaviour {
+        placement: |context, block| {
+            let into = match context.face().opposite() {
+                Direction::Up => Direction::Down,
+                into => into,
+            };
+            let enabled = !context.level.is_powered(context.pos());
+            Some(set(
+                set(block.default_state(), FACING, into),
+                ENABLED,
+                enabled,
+            ))
+        },
+        neighbour_changed: super::hopper_changed,
+        on_write: |level, pos, state, old| {
+            if old.block() != state.block() {
+                super::hopper_changed(level, pos, state);
+            }
+        },
+        ..Behaviour::DEFAULT
+    };
 }

@@ -2,18 +2,15 @@
 //! signs, banners, heads, buttons, ladders, lanterns and bells.
 
 use glowberry_data::{
-    BlockId, BlockState,
-    property::{
-        ATTACHED, ATTACHMENT, Attachment, Direction, FACE, FACING, Face, HANGING, ROTATION,
-    },
+    BlockState,
+    property::{ATTACHED, ATTACHMENT, Attachment, Direction, FACING, HANGING, ROTATION},
     tags,
 };
 use glowberry_protocol::packets::block::BlockPos;
 
-use super::{Behaviour, has, set, unless, waterlog};
+use super::{Behaviour, has, set, waterlog};
 use crate::block::{
-    BlockWorld, DirectionExt, Placing, Support, behaviour::NeighbourChange, horizontal_facing,
-    relative, shape::face_supports,
+    BlockWorld, DirectionExt, Support, horizontal_facing, relative, shape::face_supports,
 };
 
 /// A yaw in sixteenths of a turn, for the `rotation` property, rounded
@@ -46,73 +43,11 @@ fn direction_of_sixteenths(segment: u8) -> Option<Direction> {
     }
 }
 
-fn survives(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
-    (level.rules.behaviour(state).supported)(level, pos, state)
-}
-
-/// Air when the block can't survive and the update came from `from`, the
-/// neighbour it hangs on.
-fn drop_if_unsupported(
-    level: &BlockWorld<'_>,
-    update: &NeighbourChange,
-    from: Direction,
-) -> BlockState {
-    let keep = update.direction != from || survives(level, update.pos, update.state);
-    unless(keep, update.state)
-}
-
-/// The first horizontal direction the player looks along whose opposite
-/// facing survives: how wall torches, wall signs and the like pick a wall.
-fn wall_facing(
-    context: &Placing<'_, '_>,
-    state: BlockState,
-    accept: impl Fn(Direction, BlockState) -> bool,
-) -> Option<BlockState> {
-    context
-        .look_order()
-        .into_iter()
-        .filter(|direction| direction.is_horizontal())
-        .map(|direction| (direction, set(state, FACING, direction.opposite())))
-        .find(|&(direction, state)| accept(direction, state))
-        .map(|(_, state)| state)
-}
-
-/// The face behind a wall-mounted block: the block it hangs on.
-fn behind(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> (BlockState, Direction) {
-    let facing = state.get(FACING).unwrap_or(Direction::North);
-    (level.block(relative(pos, facing.opposite())), facing)
-}
-
-/// Torches: stand on the centre of the block below.
-pub static TORCH: Behaviour = Behaviour {
-    supported: |level, pos, _| {
-        let below = level.block(relative(pos, Direction::Down));
-        level
-            .rules
-            .face_supports(below, Direction::Up, Support::Centre)
-    },
-    reshape: |level, update| drop_if_unsupported(level, &update, Direction::Down),
-    ..Behaviour::DEFAULT
+use glowberry_block_updates::block::vanilla::{
+    behind, drop_if_unsupported, mounted_placement, survives, wall_facing,
 };
-
-/// Wall torches of every kind: against a sturdy wall.
-pub static WALL_TORCH: Behaviour = Behaviour {
-    placement: |context, block| {
-        wall_facing(context, block.default_state(), |_, state| {
-            survives(context.level, context.pos(), state)
-        })
-    },
-    supported: |level, pos, state| {
-        let (behind, facing) = behind(level, pos, state);
-        level.rules.face_supports(behind, facing, Support::Full)
-    },
-    reshape: |level, update| {
-        let facing = update.state.get(FACING).unwrap_or(Direction::North);
-        drop_if_unsupported(level, &update, facing.opposite())
-    },
-    ..Behaviour::DEFAULT
-};
-
+pub static TORCH: Behaviour = Behaviour::TORCH;
+pub static WALL_TORCH: Behaviour = Behaviour::WALL_TORCH;
 /// Ladders: on a sturdy wall, and never doubled up on the ladder
 /// it was clicked against.
 pub static LADDER: Behaviour = Behaviour {
@@ -133,15 +68,6 @@ pub static LADDER: Behaviour = Behaviour {
     reshape: WALL_TORCH.reshape,
     ..Behaviour::DEFAULT
 };
-
-/// The direction from a face-attached block to what holds it up.
-pub(super) fn holder_direction(state: BlockState) -> Direction {
-    match state.get(FACE) {
-        Some(Face::Floor) => Direction::Down,
-        Some(Face::Ceiling) => Direction::Up,
-        _ => state.get(FACING).unwrap_or(Direction::North).opposite(),
-    }
-}
 
 /// Coral fans on a wall: against a sturdy face, in water or out.
 pub static CORAL_WALL_FAN: Behaviour = Behaviour {
@@ -167,45 +93,6 @@ pub static CORAL: Behaviour = Behaviour {
     },
     reshape: |level, update| drop_if_unsupported(level, &update, Direction::Down),
     ..super::coral::PLANT
-};
-
-/// Buttons, levers and grindstones: the first
-/// direction the player looks along where the block survives.
-fn mounted_placement(context: &Placing<'_, '_>, block: BlockId) -> Option<BlockState> {
-    let state = block.default_state();
-    context
-        .look_order()
-        .into_iter()
-        .map(|direction| match direction {
-            Direction::Up | Direction::Down => {
-                let face = if direction == Direction::Up {
-                    Face::Ceiling
-                } else {
-                    Face::Floor
-                };
-                set(set(state, FACE, face), FACING, context.look_horizontal())
-            }
-            _ => set(set(state, FACE, Face::Wall), FACING, direction.opposite()),
-        })
-        .find(|&state| survives(context.level, context.pos(), state))
-}
-
-/// Buttons and levers: on the floor, the ceiling or a wall, wherever the
-/// player looks first and something sturdy holds them.
-pub const MOUNTED_BASE: Behaviour = Behaviour {
-    placement: mounted_placement,
-    supported: |level, pos, state| {
-        let towards = holder_direction(state);
-        let holder = level.block(relative(pos, towards));
-        level
-            .rules
-            .face_supports(holder, towards.opposite(), Support::Full)
-    },
-    reshape: |level, update| {
-        let towards = holder_direction(update.state);
-        drop_if_unsupported(level, &update, towards)
-    },
-    ..Behaviour::DEFAULT
 };
 
 /// Grindstones: placed like a button, but need no support.

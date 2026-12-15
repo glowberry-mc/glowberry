@@ -80,7 +80,7 @@ pub fn face_supports(boxes: &[Aabb], face: Direction, support: Support) -> bool 
 }
 
 /// Whether two collision faces leave no opening for fluid between the blocks.
-pub(crate) fn seals_face(from: BlockState, to: BlockState, direction: Direction) -> bool {
+pub fn seals_face(from: BlockState, to: BlockState, direction: Direction) -> bool {
     let axis = match direction.axis() {
         Axis::X => 0,
         Axis::Y => 1,

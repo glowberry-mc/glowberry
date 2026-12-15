@@ -1,5 +1,6 @@
 //! Replay the farm probe with the normal block hooks and loot tables.
 
+use glowberry_block_updates::scheduled::TickStorage;
 use std::collections::BTreeMap;
 
 use glowberry_anvil::{RuleValue, gamerules::find_rule};
@@ -510,7 +511,7 @@ fn plot_index(pos: BlockPos) -> Option<usize> {
         .then_some((9 * y + 3 * z + x) as usize)
 }
 
-impl Blocks for Plot<'_> {
+impl Blocks<crate::world::World> for Plot<'_> {
     fn block(&self, pos: BlockPos) -> BlockState {
         plot_index(pos).map_or(block::AIR, |i| self.cells[i])
     }

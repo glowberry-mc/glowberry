@@ -107,11 +107,6 @@ pub(super) fn apply(
             if above.y > level.max_y() || !level.block(above).data().is_air() {
                 return false;
             }
-            // The bounded block simulator runs without content images.
-            #[cfg(feature = "block-updates")]
-            if level.world().is_some_and(|world| world.bounds.is_some()) {
-                return false;
-            }
             scatter(Plot::new(level), above, state, &mut random);
         }
         "minecraft:netherrack" => {

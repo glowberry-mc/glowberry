@@ -24,6 +24,7 @@
 //! Workers reuse scratch while jobs are queued, release it before waiting,
 //! then trim the heap and exit after ten seconds without work.
 
+use glowberry_block_updates::scheduled::TickStorage;
 use std::{
     cmp::{Ordering, Reverse},
     collections::BinaryHeap,

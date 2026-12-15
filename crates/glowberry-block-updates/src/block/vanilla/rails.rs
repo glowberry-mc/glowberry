@@ -6,7 +6,7 @@ use glowberry_data::{
 };
 use glowberry_protocol::packets::block::BlockPos;
 
-use super::{Behaviour, BlockWorld, plants::holds, waterlog};
+use super::{Behaviour, BlockWorld, Host, Registry, holds, waterlog};
 use crate::block::{DirectionExt, HORIZONTAL, Support, flags, relative};
 
 pub fn is_rail(state: BlockState) -> bool {
@@ -41,7 +41,10 @@ pub fn ends(state: BlockState) -> [Direction; 2] {
     }
 }
 
-fn nearby_rail(level: &BlockWorld<'_>, side: BlockPos) -> Option<(BlockPos, BlockState)> {
+fn nearby_rail<W: Host>(
+    level: &BlockWorld<'_, W>,
+    side: BlockPos,
+) -> Option<(BlockPos, BlockState)> {
     [
         side,
         relative(side, Direction::Up),
@@ -54,8 +57,8 @@ fn nearby_rail(level: &BlockWorld<'_>, side: BlockPos) -> Option<(BlockPos, Bloc
     })
 }
 
-fn end_rail(
-    level: &BlockWorld<'_>,
+fn end_rail<W: Host>(
+    level: &BlockWorld<'_, W>,
     pos: BlockPos,
     state: BlockState,
     end: Direction,
@@ -69,7 +72,7 @@ fn end_rail(
     nearby_rail(level, side)
 }
 
-fn links(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> [bool; 4] {
+fn links<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, state: BlockState) -> [bool; 4] {
     HORIZONTAL.map(|face| {
         ends(state).contains(&face)
             && end_rail(level, pos, state, face)
@@ -77,7 +80,12 @@ fn links(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> [bool; 4] 
     })
 }
 
-fn accepts(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState, face: Direction) -> bool {
+fn accepts<W: Host>(
+    level: &BlockWorld<'_, W>,
+    pos: BlockPos,
+    state: BlockState,
+    face: Direction,
+) -> bool {
     let links = links(level, pos, state);
     links[face_index(face)] || links.into_iter().filter(|has_link| *has_link).count() < 2
 }
@@ -86,8 +94,8 @@ fn face_index(face: Direction) -> usize {
     HORIZONTAL.into_iter().position(|dir| dir == face).unwrap()
 }
 
-fn rail_shape(
-    level: &BlockWorld<'_>,
+fn rail_shape<W: Host>(
+    level: &BlockWorld<'_, W>,
     pos: BlockPos,
     state: BlockState,
     neighbours: [bool; 4],
@@ -133,7 +141,12 @@ fn rail_shape(
     state.with_str("shape", shape).unwrap()
 }
 
-fn on_place(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, old: BlockState) {
+fn on_place<W: Host>(
+    level: &mut BlockWorld<'_, W>,
+    pos: BlockPos,
+    state: BlockState,
+    old: BlockState,
+) {
     if state.block() == old.block() {
         return;
     }
@@ -147,8 +160,8 @@ fn on_place(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, old: B
 }
 
 /// Points the rail at its neighbours and them at it. Returns its new state.
-fn join(
-    level: &mut BlockWorld<'_>,
+fn join<W: Host>(
+    level: &mut BlockWorld<'_, W>,
     pos: BlockPos,
     state: BlockState,
     powered: bool,
@@ -182,8 +195,8 @@ fn carries_power(state: BlockState) -> bool {
 /// Whether a lit rail of the same kind passes power to this one from
 /// further along the track, `forward` or back. Power runs through eight
 /// rails from the one that is powered directly.
-fn fed_along(
-    level: &BlockWorld<'_>,
+fn fed_along<W: Host>(
+    level: &BlockWorld<'_, W>,
     mut pos: BlockPos,
     mut state: BlockState,
     forward: bool,
@@ -227,7 +240,7 @@ fn fed_along(
 }
 
 /// Powered and activator rails light when powered or fed along the track.
-fn update_power(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+fn update_power<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     let powered = level.is_powered(pos)
         || fed_along(level, pos, state, true)
         || fed_along(level, pos, state, false);
@@ -245,7 +258,7 @@ fn update_power(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
 }
 
 /// A plain rail where three tracks meet turns with power.
-fn switch(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+fn switch<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     let rails = HORIZONTAL
         .into_iter()
         .filter(|&face| nearby_rail(level, relative(pos, face)).is_some())
@@ -262,7 +275,7 @@ fn switch(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
     }
 }
 
-pub fn detect(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+pub fn detect<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     let occupied = level.cart_signal(pos).is_some();
     if state.get(POWERED) != Some(occupied) {
         level.set_block(pos, state.with(POWERED, occupied).unwrap(), flags::DEFAULT);
@@ -284,58 +297,60 @@ fn output(state: BlockState) -> u8 {
     15 * u8::from(state.block() == block::DETECTOR_RAIL.block() && state.get(POWERED) == Some(true))
 }
 
-pub static RAIL: Behaviour = Behaviour {
-    power: |_, _, state, _| output(state),
-    strong_power: |_, _, state, towards| {
-        if towards == Direction::Down {
-            output(state)
-        } else {
-            0
-        }
-    },
-    comparator_output: |level, pos, state| {
-        if output(state) > 0 {
-            level.cart_signal(pos).unwrap_or_default()
-        } else {
-            0
-        }
-    },
-    scheduled_tick: |level, pos, state| {
-        if output(state) > 0 {
-            detect(level, pos, state);
-        }
-    },
-    placement: |context, block| {
-        let along = if context.look_horizontal().axis() == Axis::X {
-            "east_west"
-        } else {
-            "north_south"
-        };
-        Some(waterlog(
-            context,
-            block.default_state().with_str("shape", along).unwrap(),
-        ))
-    },
-    supported: |level, pos, _| holds(level, pos, Direction::Down, Support::Rim),
-    on_write: on_place,
-    neighbour_changed: |level, pos, state| {
-        if !holds(level, pos, Direction::Down, Support::Rim)
-            || rise(state).is_some_and(|face| {
-                !level.rules.face_supports(
-                    level.block(relative(pos, face)),
-                    Direction::Up,
-                    Support::Rim,
-                )
-            })
-        {
-            level.remove_unsupported(pos);
-        } else if carries_power(state) {
-            update_power(level, pos, state);
-        } else if state.block() == block::RAIL.block() {
-            switch(level, pos, state);
-        }
-    },
-    schedule_neighbour_ticks: super::plants::schedule_water,
-    generation: Some(&super::simple::GENERATION_FIRM),
-    ..Behaviour::DEFAULT
-};
+impl<W: Host> Behaviour<W> {
+    pub const RAIL: Self = Behaviour {
+        power: |_, _, state, _| output(state),
+        strong_power: |_, _, state, towards| {
+            if towards == Direction::Down {
+                output(state)
+            } else {
+                0
+            }
+        },
+        comparator_output: |level, pos, state| {
+            if output(state) > 0 {
+                level.cart_signal(pos).unwrap_or_default()
+            } else {
+                0
+            }
+        },
+        scheduled_tick: |level, pos, state| {
+            if output(state) > 0 {
+                detect(level, pos, state);
+            }
+        },
+        placement: |context, block| {
+            let along = if context.look_horizontal().axis() == Axis::X {
+                "east_west"
+            } else {
+                "north_south"
+            };
+            Some(waterlog(
+                context,
+                block.default_state().with_str("shape", along).unwrap(),
+            ))
+        },
+        supported: |level, pos, _| holds(level, pos, Direction::Down, Support::Rim),
+        on_write: on_place,
+        neighbour_changed: |level, pos, state| {
+            if !holds(level, pos, Direction::Down, Support::Rim)
+                || rise(state).is_some_and(|face| {
+                    !level.rules.face_supports(
+                        level.block(relative(pos, face)),
+                        Direction::Up,
+                        Support::Rim,
+                    )
+                })
+            {
+                level.remove_unsupported(pos);
+            } else if carries_power(state) {
+                update_power(level, pos, state);
+            } else if state.block() == block::RAIL.block() {
+                switch(level, pos, state);
+            }
+        },
+        schedule_neighbour_ticks: super::schedule_water,
+        generation: Some(&Self::GENERATION_FIRM),
+        ..Behaviour::DEFAULT
+    };
+}

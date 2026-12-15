@@ -15,22 +15,6 @@ use std::sync::{Mutex, MutexGuard};
 /// World-relative file names use forward slashes on every platform.
 pub type WorldFiles = HashMap<String, Vec<u8>>;
 
-#[cfg(feature = "block-updates")]
-#[derive(Clone, Copy)]
-pub(crate) struct Bounds {
-    pub min: BlockPos,
-    pub max: BlockPos,
-}
-
-#[cfg(feature = "block-updates")]
-impl Bounds {
-    pub fn contains(self, pos: BlockPos) -> bool {
-        (self.min.x..=self.max.x).contains(&pos.x)
-            && (self.min.y..=self.max.y).contains(&pos.y)
-            && (self.min.z..=self.max.z).contains(&pos.z)
-    }
-}
-
 #[derive(Default)]
 struct Store {
     external_worldgen: Option<u64>,
@@ -432,35 +416,6 @@ impl World {
             clocks,
             weather,
         )
-    }
-
-    /// No saved files, terrain requests, mob registrations or spawn search.
-    #[cfg(feature = "block-updates")]
-    pub(crate) fn simulation(bounds: Bounds) -> Self {
-        let spawn = Spawn {
-            pos: [0; 3],
-            yaw: 0.0,
-            pitch: 0.0,
-        };
-        let mut world = Self::in_memory(
-            Files::default(),
-            Dimension::Overworld,
-            Terrain::Flat(FlatGenerator::classic()),
-            Arc::new(MobRegistry::empty()),
-            Arc::new(crate::block::Rules::vanilla()),
-        )
-        .with_level(
-            LevelData::new("sim", VERSION_NAME, WORLD_VERSION, spawn),
-            42,
-            false,
-            GameRules::new(WORLD_VERSION),
-            WorldClocks::new(WORLD_VERSION),
-            WeatherData::new(WORLD_VERSION),
-        )
-        .expect("fresh simulation has a spawn");
-        world.bounds = Some(bounds);
-        world.trace = Some(Vec::new());
-        world
     }
 
     fn with_level(

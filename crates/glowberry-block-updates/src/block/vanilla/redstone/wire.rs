@@ -4,59 +4,62 @@
 //! the strongest wire it connects to. When its level changes it tells its
 //! neighbours and theirs, in the order vanilla's hash set happens to give.
 
+use crate::block::Host;
 use glowberry_data::{
     BlockState, block,
     property::{Direction, POWER},
 };
 use glowberry_protocol::packets::block::BlockPos;
 
-use super::super::attachments::{WIRE as SHAPE, face_side, wire_base, wire_shape};
+use super::super::{face_side, wire_base, wire_shape};
 use crate::block::{
     Behaviour, BlockWorld, DirectionExt, Effect, flags,
     redstone::{POWER_ORDER, SIDES, Wires, java_set_order},
     relative,
 };
 
-pub static WIRE: Behaviour = Behaviour {
-    neighbour_changed: |level, pos, state| {
-        // Most updates reach a wire that nothing has changed for.
-        if level.wire_settled(pos) {
-            return;
-        }
-        if wire_base(level, pos) {
-            let before = level.wire_clock();
-            let changed = update_power(level, pos, state);
-            level.settle_wire(pos, before, changed);
-        } else {
-            level.effects.push(Effect::Drops { pos, state });
-            level.set_block(pos, block::AIR, flags::DEFAULT);
-        }
-    },
-    on_write: |level, pos, state, old| {
-        if old.block() == state.block() {
-            return;
-        }
-        update_power(level, pos, state);
-        for direction in [Direction::Down, Direction::Up] {
-            level.notify_neighbours(relative(pos, direction), state.block());
-        }
-        notify_neighbouring_wires(level, pos);
-    },
-    after_replacement: |level, pos, state, moved| {
-        if moved {
-            return;
-        }
-        for direction in POWER_ORDER {
-            level.notify_neighbours(relative(pos, direction), state.block());
-        }
-        update_power(level, pos, state);
-        notify_neighbouring_wires(level, pos);
-    },
-    reshape_diagonals,
-    power,
-    strong_power: power,
-    ..SHAPE
-};
+impl<W: Host> Behaviour<W> {
+    pub const WIRE: Self = Behaviour {
+        neighbour_changed: |level, pos, state| {
+            // Most updates reach a wire that nothing has changed for.
+            if level.wire_settled(pos) {
+                return;
+            }
+            if wire_base(level, pos) {
+                let before = level.wire_clock();
+                let changed = update_power(level, pos, state);
+                level.settle_wire(pos, before, changed);
+            } else {
+                level.effects.push(Effect::Drops { pos, state });
+                level.set_block(pos, block::AIR, flags::DEFAULT);
+            }
+        },
+        on_write: |level, pos, state, old| {
+            if old.block() == state.block() {
+                return;
+            }
+            update_power(level, pos, state);
+            for direction in [Direction::Down, Direction::Up] {
+                level.notify_neighbours(relative(pos, direction), state.block());
+            }
+            notify_neighbouring_wires(level, pos);
+        },
+        after_replacement: |level, pos, state, moved| {
+            if moved {
+                return;
+            }
+            for direction in POWER_ORDER {
+                level.notify_neighbours(relative(pos, direction), state.block());
+            }
+            update_power(level, pos, state);
+            notify_neighbouring_wires(level, pos);
+        },
+        reshape_diagonals,
+        power,
+        strong_power: power,
+        ..Self::WIRE_SHAPE
+    };
+}
 
 fn is_wire(state: BlockState) -> bool {
     state.block() == block::REDSTONE_WIRE.block()
@@ -71,7 +74,7 @@ fn wire_power(state: BlockState) -> u8 {
 }
 
 /// The level the wire at `pos` should hold.
-fn target_power(level: &BlockWorld<'_>, pos: BlockPos) -> u8 {
+fn target_power<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos) -> u8 {
     let mut around = [block::AIR; 6];
     let mut from_blocks = 0;
     for (state, direction) in around.iter_mut().zip(POWER_ORDER) {
@@ -114,7 +117,7 @@ fn notify_order(pos: BlockPos) -> [BlockPos; 7] {
 }
 
 /// Brings the wire to the level it should hold and says whether that is new.
-fn update_power(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
+fn update_power<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) -> bool {
     let target = target_power(level, pos);
     if state.get(POWER) == Some(target) {
         return false;
@@ -132,7 +135,7 @@ fn update_power(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) ->
 
 /// A wire that came or went changes which way its neighbours point, and so
 /// what they power.
-fn notify_neighbouring_wires(level: &mut BlockWorld<'_>, pos: BlockPos) {
+fn notify_neighbouring_wires<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos) {
     for side in SIDES {
         notify_around_wire(level, relative(pos, side));
     }
@@ -147,7 +150,7 @@ fn notify_neighbouring_wires(level: &mut BlockWorld<'_>, pos: BlockPos) {
     }
 }
 
-fn notify_around_wire(level: &mut BlockWorld<'_>, pos: BlockPos) {
+fn notify_around_wire<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos) {
     if !is_wire(level.block(pos)) {
         return;
     }
@@ -160,8 +163,8 @@ fn notify_around_wire(level: &mut BlockWorld<'_>, pos: BlockPos) {
 
 /// Wires a step up or down from a connected side reshape too: no shape
 /// update reaches them otherwise.
-fn reshape_diagonals(
-    level: &mut BlockWorld<'_>,
+fn reshape_diagonals<W: Host>(
+    level: &mut BlockWorld<'_, W>,
     pos: BlockPos,
     state: BlockState,
     flags: u32,
@@ -187,7 +190,12 @@ fn reshape_diagonals(
 }
 
 /// Wire powers the block under it, and sideways only where it points.
-fn power(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState, towards: Direction) -> u8 {
+fn power<W: Host>(
+    level: &BlockWorld<'_, W>,
+    pos: BlockPos,
+    state: BlockState,
+    towards: Direction,
+) -> u8 {
     let power = state.get(POWER).unwrap_or(0);
     if power == 0 || towards == Direction::Up {
         return 0;

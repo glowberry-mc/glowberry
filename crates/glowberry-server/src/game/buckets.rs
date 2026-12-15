@@ -308,7 +308,7 @@ mod tests {
     #[derive(Default)]
     struct Scratch(HashMap<BlockPos, BlockState>);
 
-    impl block::Blocks for Scratch {
+    impl block::Blocks<crate::world::World> for Scratch {
         fn block(&self, pos: BlockPos) -> BlockState {
             self.0.get(&pos).copied().unwrap_or(blocks::AIR)
         }

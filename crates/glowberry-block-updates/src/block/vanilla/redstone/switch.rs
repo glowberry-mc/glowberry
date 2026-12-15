@@ -1,0 +1,151 @@
+use super::{self as redstone, super::set};
+use crate::block::{Actor, Behaviour, BlockWorld, Host, flags};
+use glowberry_data::{
+    BlockState,
+    property::{COMPARATOR_MODE, Comparison, DELAY, INVERTED, POWERED},
+};
+use glowberry_protocol::packets::block::BlockPos;
+impl<W: Host> Behaviour<W> {
+    /// Levers flip on each click.
+    pub const LEVER: Self = Behaviour {
+        interact: |level, pos, state, _| pull_lever(level, pos, state),
+        after_replacement: redstone::switch_removed,
+        power: |_, _, state, _| redstone::switch_power(state),
+        strong_power: |_, _, state, towards| redstone::switch_strong_power(state, towards),
+        ..Self::MOUNTED_BASE
+    };
+
+    /// Buttons press on a click and pop back out after a while.
+    pub const BUTTON: Self = Behaviour {
+        interact: |level, pos, state, actor| press_button(level, pos, state, Some(actor.entity_id)),
+        scheduled_tick: release_button,
+        after_replacement: redstone::switch_removed,
+        power: |_, _, state, _| redstone::switch_power(state),
+        strong_power: |_, _, state, towards| redstone::switch_strong_power(state, towards),
+        ..Self::MOUNTED_BASE
+    };
+}
+
+pub fn pull_lever<W: Host>(
+    level: &mut BlockWorld<'_, W>,
+    pos: BlockPos,
+    state: BlockState,
+) -> bool {
+    let Some(powered) = state.get(POWERED) else {
+        return false;
+    };
+    let pulled = set(state, POWERED, !powered);
+    level.set_block(pos, pulled, flags::DEFAULT);
+    redstone::notify_switch(level, pos, pulled);
+    let pitch = if powered { 0.5 } else { 0.6 };
+    level.play_sound(None, pos, "minecraft:block.lever.click", 0.3, pitch);
+    true
+}
+
+/// Ticks a button stays in, by what it is made of.
+fn press_ticks(state: BlockState) -> u32 {
+    let name = state.block().name();
+    if name.contains("stone_button") {
+        20
+    } else {
+        30
+    }
+}
+
+fn button_sound(state: BlockState, on: bool) -> String {
+    let name = state.block().name();
+    let set = if name.contains("stone_button") {
+        "stone_button"
+    } else if name.contains("bamboo") {
+        "bamboo_wood_button"
+    } else if name.contains("cherry") {
+        "cherry_wood_button"
+    } else if name.contains("crimson") || name.contains("warped") {
+        "nether_wood_button"
+    } else {
+        "wooden_button"
+    };
+    let click = if on { "click_on" } else { "click_off" };
+    format!("minecraft:block.{set}.{click}")
+}
+
+pub fn press_button<W: Host>(
+    level: &mut BlockWorld<'_, W>,
+    pos: BlockPos,
+    state: BlockState,
+    except: Option<i32>,
+) -> bool {
+    match state.get(POWERED) {
+        // Already in: the click is taken, nothing changes.
+        Some(true) => true,
+        Some(false) => {
+            let pressed = set(state, POWERED, true);
+            level.set_block(pos, pressed, flags::DEFAULT);
+            redstone::notify_switch(level, pos, pressed);
+            level.schedule_tick(pos, press_ticks(state));
+            // The presser's client plays the click itself.
+            let sound = button_sound(state, true);
+            level.play_sound(except, pos, &sound, 1.0, 1.0);
+            true
+        }
+        None => false,
+    }
+}
+
+fn release_button<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
+    if state.get(POWERED) == Some(true) {
+        let released = set(state, POWERED, false);
+        level.set_block(pos, released, flags::DEFAULT);
+        redstone::notify_switch(level, pos, released);
+        let sound = button_sound(state, false);
+        level.play_sound(None, pos, &sound, 1.0, 1.0);
+    }
+}
+
+pub(super) fn cycle_delay<W: Host>(
+    level: &mut BlockWorld<'_, W>,
+    pos: BlockPos,
+    state: BlockState,
+    actor: &Actor<'_>,
+) -> bool {
+    let Some(delay) = state.get(DELAY).filter(|_| actor.may_build) else {
+        return false;
+    };
+    level.set_block(pos, set(state, DELAY, delay % 4 + 1), flags::DEFAULT);
+    true
+}
+
+pub(super) fn toggle_comparator<W: Host>(
+    level: &mut BlockWorld<'_, W>,
+    pos: BlockPos,
+    state: BlockState,
+    actor: &Actor<'_>,
+) -> bool {
+    let Some(mode) = state.get(COMPARATOR_MODE).filter(|_| actor.may_build) else {
+        return false;
+    };
+    let (next, pitch) = match mode {
+        Comparison::Compare => (Comparison::Subtract, 0.55),
+        Comparison::Subtract => (Comparison::Compare, 0.5),
+    };
+    let toggled = set(state, COMPARATOR_MODE, next);
+    level.play_sound(None, pos, "minecraft:block.comparator.click", 0.3, pitch);
+    level.set_block(pos, toggled, flags::SEND);
+    redstone::refresh_output(level, pos, toggled);
+    true
+}
+
+pub(super) fn invert_detector<W: Host>(
+    level: &mut BlockWorld<'_, W>,
+    pos: BlockPos,
+    state: BlockState,
+    actor: &Actor<'_>,
+) -> bool {
+    let Some(inverted) = state.get(INVERTED).filter(|_| actor.may_build) else {
+        return false;
+    };
+    let turned = set(state, INVERTED, !inverted);
+    level.set_block(pos, turned, flags::SEND);
+    super::measure_daylight(level, pos, turned);
+    true
+}

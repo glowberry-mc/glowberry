@@ -213,3 +213,26 @@ fn pistons_can_break_blocks_but_cannot_push_them_out_of_bounds() {
     assert_eq!(changes.last().unwrap().tick, 4);
     assert!(sim.drain_events().is_empty());
 }
+
+#[test]
+fn falling_sand_releases_the_plate_on_top() {
+    let mut sim = Sim::new(Pos::new(0, 0, 0), Pos::new(2, 4, 2));
+    let sand = Pos::new(1, 2, 1);
+    let plate = Pos::new(1, 3, 1);
+    sim.set(sand, "sand").unwrap();
+    sim.place(plate, "stone_pressure_plate").unwrap();
+    sim.drain_changes();
+    sim.step();
+    assert!(sim.drain_changes().is_empty());
+    sim.step();
+    let changes = sim.drain_changes();
+    assert_eq!(
+        changes.iter().map(|c| c.pos).collect::<Vec<_>>(),
+        [sand, plate]
+    );
+    assert!(
+        changes
+            .iter()
+            .all(|c| c.tick == 2 && c.state == "minecraft:air")
+    );
+}

@@ -95,7 +95,7 @@ fn a_generated_nest_and_its_forager_survive_separate_saves() {
         glowberry_features::Worldgen::load().configured_feature("minecraft:super_birch_bees");
     game.world.set_block(BlockPos::new(8, 79, 8), blocks::DIRT);
     let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
-    level.grow_test_tree(BlockPos::new(8, 80, 8), &tree, 0);
+    crate::block::grow_test_tree(&mut level, BlockPos::new(8, 80, 8), &tree, 0);
     let pos = generated_nest(&game.world);
     let before = hive::occupants(&game.world, pos).to_vec();
     assert!((2..=3).contains(&before.len()));
@@ -563,7 +563,12 @@ fn matches_vanilla_nest_population() {
     {
         let f: Vec<_> = line.split_ascii_whitespace().collect();
         let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
-        level.grow_test_tree(BlockPos::new(8, 80, 8), &tree, f[1].parse().unwrap());
+        crate::block::grow_test_tree(
+            &mut level,
+            BlockPos::new(8, 80, 8),
+            &tree,
+            f[1].parse().unwrap(),
+        );
         let pos = generated_nest(&game.world);
         assert_eq!(game.world.block(pos).get_str("facing"), Some(f[2]));
         for pair in f[4..].as_chunks::<2>().0 {
