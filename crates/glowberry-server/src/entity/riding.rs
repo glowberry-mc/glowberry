@@ -101,7 +101,8 @@ impl LeadTarget {
                 .or_else(|| read_uuid(data, "leash"))?;
             Self::Entity(uuid::Uuid::from_u128(uuid))
         };
-        Arc::make_mut(data).remove("leash");
+        let data = Arc::make_mut(data);
+        data.remove("leash");
         if data.is_empty() {
             mob.extra = None;
         }
@@ -119,6 +120,7 @@ impl LeadTarget {
 }
 
 pub struct Knot {
+    pub support_grace: u8,
     pub id: i32,
     pub pos: BlockPos,
     pub uuid: uuid::Uuid,
@@ -144,6 +146,10 @@ impl Links {
         &self.knots
     }
 
+    pub fn knots_mut(&mut self) -> &mut [Knot] {
+        &mut self.knots
+    }
+
     fn knot_index(&self, id: i32) -> Option<usize> {
         self.knots.binary_search_by_key(&id, |k| k.id).ok()
     }
@@ -157,6 +163,8 @@ impl Links {
             let id = *next_id;
             *next_id += 1;
             self.knots.push(Knot {
+                // Creation tick, 100 full ticks, then the survival check.
+                support_grace: 102,
                 id,
                 pos,
                 uuid: crate::host::uuid(),
@@ -385,7 +393,9 @@ impl Entities {
     // A passenger counts again as soon as the vehicle goes, even before
     // the sweep has removed its link. A strider can keep its rider alive.
     pub fn excluded_from_spawn_caps(&self, slot: Slot) -> bool {
+        // A lead still waiting for its holder keeps the mob, as it did before loading.
         self.mob(slot).excluded_from_spawn_caps()
+            || self.links.lead(self.mob(slot).id).is_some()
             || self
                 .parent(slot)
                 .and_then(|id| self.by_id(id))
@@ -448,11 +458,10 @@ impl Entities {
             return None;
         }
         let mut mob = self.mob_mut(slot).save_snapshot();
-        if mob.flags.leashed()
-            && let Some(i) = self.links.lead(mob.id)
-        {
-            Arc::make_mut(mob.extra.get_or_insert_with(Default::default))
-                .insert("leash", self.links.leads[i].target.saved());
+        if let Some(i) = self.links.lead(mob.id) {
+            let lead = self.links.leads[i];
+            let extra = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
+            extra.insert("leash", lead.target.saved());
         }
         Some(StoredEntity::Mob(mob))
     }

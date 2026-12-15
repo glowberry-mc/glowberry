@@ -220,6 +220,7 @@ async fn main() -> AppExit {
             "--fish-watch" => state.fish = Some(fish::Role::Observer),
             "--projectiles" => state.projectiles = true,
             "--throw" => state.throw = true,
+            "--portal-entities" => state.portal_entities = true,
             "--nether" => state.nether = true,
             "--end" => state.end = true,
             "--end-eye" => {
@@ -327,6 +328,7 @@ pub struct State {
     projectiles: bool,
     throw: bool,
     nether: bool,
+    portal_entities: bool,
     end: bool,
     end_eye: bool,
     piglin: bool,
@@ -508,8 +510,8 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     if state.end {
         return end::handle(bot, event, state.end_eye).await;
     }
-    if state.nether {
-        return nether::handle(bot, event).await;
+    if state.nether || state.portal_entities {
+        return nether::handle(bot, event, state.portal_entities).await;
     }
     if let Some(role) = state.boat {
         return boat::handle(bot, event, role).await;

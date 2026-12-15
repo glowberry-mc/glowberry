@@ -71,7 +71,9 @@ impl Game {
                     16 * pos.z + (offset >> 4 & 15),
                 );
                 let state = self.world.block(at);
-                if state.data().takes_random_ticks() {
+                if crate::block::portal::is_portal(state) {
+                    self.tick_portal_spawn(at);
+                } else if state.data().takes_random_ticks() {
                     let view = Present {
                         players: &self.players,
                         entities: &self.entities,

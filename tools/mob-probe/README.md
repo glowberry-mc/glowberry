@@ -1144,3 +1144,60 @@ leaves, ice and a Nether visit.
 Each of seven biomes gets 256 natural and 256 command spawns. Compare the
 set of professions and the saved type, then cure a reloaded sample from each
 group. The farmer plot checks the cure advancement as well as the discount.
+
+## Portal travel
+
+Run `tools/mob-probe/run.sh <directory> portals` with a fresh directory.
+Set `GLOWBERRY_PORTAL_TRACE` to its absolute `mobs.txt` path when running
+`cargo test -p glowberry-server --lib game::portals`. The replay checks
+the first destination tick, position, velocity, facing and saved cooldown
+for ten entity types. It accepts specific differences in the source step
+for a pig with AI disabled, boat drag, cart and thrown item angles and
+TNT gravity.
+The save test also checks a cow carrying a pig through perpendicular gates
+and reopens both dimensions before and after the move.
+
+The probe advances the source alone so arrival motion is visible before
+the destination ticks. Each row gives the case, tick, side, type, position,
+velocity, yaw, pitch, cooldown and passenger flag. A projectile or falling
+block crosses on tick one. The other roots cross on tick two. A player rides
+through with the pig and reduces its cooldown from 300 to 10 ticks. A cow carries its saved lead through the portal. The disabled rule leaves the pig in the
+source with a cooldown. The last three plots cover the End platform, world
+spawn and a return through the Nether near a 16 block wide world border.
+Glowberry uses the fixed world border and waits across ticks for cold chunks.
+
+Use fresh directories for the additional plots.
+
+```sh
+tools/mob-probe/run.sh "$ref/review" portal-review
+tools/mob-probe/run.sh "$ref/leash" leash-long
+GLOWBERRY_PORTAL_REVIEW="$ref/review/mobs.txt" GLOWBERRY_PORTAL_LEASH="$ref/leash/mobs.txt" cargo test -p glowberry-server --lib game::portals
+```
+
+The short plots check an arrow crossing lava in one step (299 fire ticks
+left), both leads, a pig riding a cart and a portal only the rider touches.
+Stone at y -45 over spawn puts the returning pig at y -44. The long plot
+records changes over 400 ticks of both levels. Both cows arrive on tick
+two. The player’s cow has a saved UUID but no attached holder and drops
+a lead at its feet on tick 102. The other cow recreates a knot at the
+saved coordinates. With no fence there the knot disappears on tick 103
+and the cow drops its lead on tick 104. Reloading the cows restarts
+the timers in the replay.
+
+### Destination chunks
+
+Run `tools/mob-probe/portal-residency.sh <new directory>` to measure
+a dedicated server with only the source forced. This accepts the Minecraft
+EULA for the temporary world. A tick function samples a Nether item and
+the loaded status of chunk (0, 0) for 1,500 ticks at normal speed.
+The first and last sightings in one run were ticks 6 and 394. The last
+item age was 324. Timing varies with chunk preparation. The separate
+`residency` plot advances levels by hand and cannot measure ticket expiry.
+Pass `warm` as the second argument to prepare the Nether and build the
+exit before releasing the destination force load. With that setup the
+item was visible from tick 3 through tick 309 and reached age 307.
+
+Glowberry holds the exit chunk and its eight neighbours for 300 ticks
+from the last arrival. The usual unload pass runs every 20 ticks. The
+replay checks age on each tick with and without a second arrival, then
+checks that the item unloads and the empty Nether closes.

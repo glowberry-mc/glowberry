@@ -31,6 +31,7 @@ pub(crate) const ORB: &str = "minecraft:experience_orb";
 
 #[derive(Clone)]
 pub struct SavedFields {
+    pub portal_cooldown: u16,
     health: i16,
     pub fire: i16,
     pub no_gravity: bool,
@@ -40,6 +41,7 @@ pub struct SavedFields {
 impl Default for SavedFields {
     fn default() -> Self {
         Self {
+            portal_cooldown: 0,
             health: 5,
             fire: 0,
             no_gravity: false,
@@ -320,6 +322,12 @@ fn fill_summon(nbt: &mut Compound, pos: [f64; 3], uuid: u128, depth: usize) -> O
     Some(())
 }
 
+fn portal_cooldown(nbt: &Compound) -> u16 {
+    nbt.int("PortalCooldown")
+        .unwrap_or_default()
+        .clamp(0, i32::from(u16::MAX)) as u16
+}
+
 struct Base {
     uuid: u128,
     pos: [f64; 3],
@@ -378,7 +386,7 @@ impl Base {
             .with("Air", 300_i16)
             .with("OnGround", self.on_ground)
             .with("Invulnerable", false)
-            .with("PortalCooldown", 0_i32)
+            .with("PortalCooldown", i32::from(saved.portal_cooldown))
             .with("Health", saved.health);
         if saved.no_gravity {
             nbt.insert("NoGravity", true);
@@ -405,7 +413,7 @@ impl SavedFields {
                 | ("Fire", Tag::Short(_))
                 | ("Air", Tag::Short(300))
                 | ("Invulnerable", Tag::Byte(0))
-                | ("PortalCooldown", Tag::Int(0))
+                | ("PortalCooldown", Tag::Int(_))
                 | ("fall_distance", Tag::Double(0.0)) => true,
                 _ => specific.contains(&key),
             };
@@ -419,6 +427,7 @@ impl SavedFields {
             extra.insert("Item", item_extra);
         }
         Self {
+            portal_cooldown: portal_cooldown(nbt),
             health: nbt.short("Health").unwrap_or(5),
             fire: nbt.short("Fire").unwrap_or(0),
             no_gravity: nbt.bool("NoGravity").unwrap_or(false),
@@ -541,6 +550,7 @@ fn saved_hit_sound(arrow: &Arrow) -> &'static str {
 
 fn read_arrow(nbt: &Compound, base: Base, name: &str) -> Arrow {
     let mut arrow = Arrow::new(base.uuid, base.pos, base.velocity);
+    arrow.portal_cooldown = portal_cooldown(nbt);
     arrow.rotation = base.rotation;
     arrow.on_ground = base.on_ground;
     arrow.owner = read_uuid(nbt, "Owner").unwrap_or(0);
@@ -643,6 +653,7 @@ fn write_arrow(arrow: Arrow) -> Compound {
     .write(
         arrow.kind.name(),
         SavedFields {
+            portal_cooldown: arrow.portal_cooldown,
             no_gravity: arrow.no_gravity,
             extra: arrow.extra,
             ..SavedFields::default()
@@ -700,6 +711,7 @@ fn read_falling_block(nbt: &Compound, base: Base) -> Option<FallingBlock> {
         glowberry_data::block::SAND
     };
     let mut entity = FallingBlock::new(base.uuid, base.pos, state);
+    entity.portal_cooldown = portal_cooldown(nbt);
     entity.velocity = base.velocity;
     entity.rotation = base.rotation;
     entity.on_ground = base.on_ground;
@@ -854,6 +866,8 @@ fn write_cart(cart: Cart) -> Compound {
 
 fn read_tnt(nbt: &Compound, base: Base) -> PrimedTnt {
     let mut entity = PrimedTnt::new(base.uuid, base.pos, nbt.short("fuse").unwrap_or(tnt::FUSE));
+    entity.portal_cooldown = portal_cooldown(nbt);
+    entity.rotation = base.rotation;
     entity.velocity = base.velocity;
     entity.on_ground = base.on_ground;
     entity.extra = SavedFields::read(nbt, &["fuse"], None).extra;
@@ -865,12 +879,13 @@ fn write_tnt(entity: PrimedTnt) -> Compound {
         uuid: entity.uuid,
         pos: entity.pos,
         velocity: entity.velocity,
-        rotation: [0.0; 2],
+        rotation: entity.rotation,
         on_ground: entity.on_ground,
     }
     .write(
         tnt::NAME,
         SavedFields {
+            portal_cooldown: entity.portal_cooldown,
             extra: entity.extra,
             ..SavedFields::default()
         },
@@ -1113,6 +1128,7 @@ fn write_cloud(cloud: Cloud) -> Compound {
 
 fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
     let mut entity = Fireball::new(base.uuid, base.pos, base.velocity);
+    entity.portal_cooldown = portal_cooldown(nbt);
     // A saved shot keeps the speed it had, not the one a new shot starts at.
     entity.velocity = base.velocity;
     entity.rotation = base.rotation;
@@ -1187,6 +1203,7 @@ pub(crate) fn write_fireball(entity: Fireball) -> Compound {
         entity.name(),
         SavedFields {
             no_gravity: entity.no_gravity,
+            portal_cooldown: entity.portal_cooldown,
             extra: entity.extra,
             ..SavedFields::default()
         },
@@ -1259,6 +1276,7 @@ fn write_falling_block(entity: FallingBlock) -> Compound {
         falling_block::NAME,
         SavedFields {
             no_gravity: entity.no_gravity,
+            portal_cooldown: entity.portal_cooldown,
             extra: entity.extra,
             ..SavedFields::default()
         },
@@ -1325,7 +1343,7 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
             "id" | "UUID" | "Pos" | "Motion" | "Rotation" | "OnGround" | "Health" | "HurtTime"
             | "DeathTime" | "Air" | "fall_distance" | "Fire" | "TicksFrozen" | "Invulnerable"
             | "NoGravity" | "AbsorptionAmount" | "active_effects" | "NoAI" | "Silent" | "Age"
-            | "AgeLocked" | "Passengers" => true,
+            | "PortalCooldown" | "AgeLocked" | "Passengers" => true,
             "InLove" if mob.ty.breeding.is_some() => true,
             "CanPickUpLoot" => {
                 // Older Glowberry villager saves always wrote false and included
@@ -1374,6 +1392,9 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
     }
     // Size and other type-specific fields can determine the health limit.
     mob.extra = (!extra.is_empty()).then(|| Arc::new(extra));
+    if let ticks @ 1.. = portal_cooldown(nbt) {
+        mob.set_portal_cooldown(ticks);
+    }
     let max_health = mob.max_health();
     mob.health = nbt
         .float("Health")
@@ -1400,6 +1421,7 @@ fn write_mob(mob: Mob) -> Compound {
     for (key, value) in mob_defaults().iter() {
         nbt.insert(key, value.clone());
     }
+    nbt.insert("PortalCooldown", i32::from(mob.portal_cooldown()));
     nbt.insert("fall_distance", mob.fall);
     nbt.insert("Fire", mob.fire);
     nbt.insert("CanPickUpLoot", mob.ty.hooks.picks_up_loot);
@@ -1520,7 +1542,6 @@ fn mob_defaults() -> &'static Compound {
             .with("PersistenceRequired", false)
             .with("CanPickUpLoot", false)
             .with("LeftHanded", false)
-            .with("PortalCooldown", 0_i32)
     });
     &DEFAULTS
 }

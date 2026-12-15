@@ -2,6 +2,9 @@
 # Usage: run.sh seeds <seed>... | trace <seed> | respawn <directory> | pearls <directory> | water-spawns | bee-spawns | throw-spawns | surface-scan <directory> [seed|flooded] | placements <entity>... | variant-spawns | winter-data | jockeys | slimes | score <x,z>... <continents> <ridges>
 set -euo pipefail
 here="$(dirname "$0")"
+if [ "${1:-}" = portal-spawns ]; then
+    exec "$here/../mob-probe/run.sh" "${2:?Pass a fresh output directory}" portal-spawns
+fi
 if [ "${1:-}" = pearls ] || [ "${1:-}" = cart ]; then
     exec "$here/../run-java.sh" "$here/RespawnProbe.java" "${2:?Pass a fresh output directory}" "$1"
 fi

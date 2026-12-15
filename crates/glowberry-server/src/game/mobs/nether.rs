@@ -290,7 +290,6 @@ impl Game {
                 "Tags",
                 "custom_data",
                 "LeftHanded",
-                "PortalCooldown",
                 "equipment",
                 "drop_chances",
                 "CanPickUpLoot",
@@ -303,6 +302,7 @@ impl Game {
                 replacement.extra = Some(std::sync::Arc::new(kept));
             }
         }
+        replacement.set_portal_cooldown(mob.portal_cooldown());
         use crate::entity::mob::vanilla::frostbite;
         if replacement.ty.hooks.preferred_weapons.is_some()
             && mob
@@ -896,6 +896,7 @@ mod tests {
             }
             game.summon(source, [x, y, z], data).unwrap();
             let slot = game.entities.mob_slots().last().unwrap();
+            game.entities.mob_mut(slot).set_portal_cooldown(300);
             let original = game.entities.mob(slot);
             let baby = original.age < 0;
             let equipment = original.equipment("mainhand");
@@ -908,6 +909,7 @@ mod tests {
             }
             let converted = game.entities.mob(game.entities.mob_slots().last().unwrap());
             assert_eq!(converted.type_id.name(), target);
+            assert_eq!(converted.portal_cooldown(), 300);
             assert_eq!(converted.age < 0, baby);
             assert_eq!(converted.equipment("mainhand").item(), equipment.item());
             assert_eq!(

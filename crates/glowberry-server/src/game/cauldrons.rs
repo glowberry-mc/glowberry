@@ -28,9 +28,17 @@ const CONTACT_INSET: f64 = 1.0e-5;
 
 type LowerWater = fn(&mut BlockWorld<'_>, BlockPos);
 
+#[derive(Clone, Copy)]
+enum Contact {
+    Body { burning: bool },
+    Arrow,
+    Portals,
+}
+
 #[derive(Default)]
 struct BlockContact {
     water: SmallVec<[(BlockPos, LowerWater); 4]>,
+    portal: Option<BlockPos>,
     lava: bool,
     bush: bool,
     prickly: bool,
@@ -49,8 +57,12 @@ impl World {
     }
 
     fn block_contact(&self, bounds: Aabb, burning: bool) -> BlockContact {
+        self.stationary_contact(bounds, Contact::Body { burning })
+    }
+
+    fn stationary_contact(&self, bounds: Aabb, kind: Contact) -> BlockContact {
         let mut contact = BlockContact::default();
-        self.scan_block_contact(bounds, burning, &mut contact, |shape| {
+        self.scan_block_contact(bounds, kind, &mut contact, |shape| {
             (0..3).all(|axis| {
                 bounds.min[axis] + CONTACT_INSET < shape.max[axis]
                     && bounds.max[axis] - CONTACT_INSET > shape.min[axis]
@@ -62,7 +74,7 @@ impl World {
     fn scan_block_contact(
         &self,
         bounds: Aabb,
-        burning: bool,
+        kind: Contact,
         contact: &mut BlockContact,
         overlaps: impl Fn(Aabb) -> bool,
     ) {
@@ -73,6 +85,28 @@ impl World {
                 for x in min[0]..=max[0] {
                     let pos = BlockPos::new(x, y, z);
                     let state = self.block(pos);
+                    if contact.portal.is_none()
+                        && let Some(shape) = super::portals::pane(state, pos)
+                        && overlaps(shape)
+                    {
+                        contact.portal = Some(pos);
+                    }
+                    if matches!(kind, Contact::Portals) {
+                        if contact.portal.is_some() {
+                            return;
+                        }
+                        continue;
+                    }
+                    if matches!(kind, Contact::Arrow)
+                        && physics::is_lava(state)
+                        && let Some((surface, _)) = physics::fluid_at(self, pos)
+                        && overlaps(Aabb {
+                            min: [x, y, z].map(f64::from),
+                            max: [f64::from(x) + 1., surface, f64::from(z) + 1.],
+                        })
+                    {
+                        contact.lava = true;
+                    }
                     let Some(effect) = self
                         .block_rules
                         .behaviour(state)
@@ -81,7 +115,9 @@ impl World {
                     else {
                         continue;
                     };
-                    if !burning && matches!(effect.action, InsideAction::Extinguish(_)) {
+                    if matches!(kind, Contact::Body { burning: false })
+                        && matches!(effect.action, InsideAction::Extinguish(_))
+                    {
                         continue;
                     }
                     let origin = [x, y, z].map(f64::from);
@@ -109,13 +145,19 @@ impl World {
         }
     }
 
-    fn swept_block_contact(&self, bounds: Aabb, from: [f64; 3], to: [f64; 3]) -> BlockContact {
+    fn swept_block_contact(
+        &self,
+        kind: Contact,
+        bounds: Aabb,
+        from: [f64; 3],
+        to: [f64; 3],
+    ) -> BlockContact {
         let motion: [f64; 3] = std::array::from_fn(|axis| to[axis] - from[axis]);
         // Scan one short stretch at a time so a long diagonal does not visit
         // the entire box between its two ends.
         let steps = motion.into_iter().map(f64::abs).fold(0.0, f64::max).ceil() as u32;
         if steps == 0 {
-            return self.block_contact(bounds, true);
+            return self.stationary_contact(bounds, kind);
         }
         let path = Ray::between(from, to);
         let mut contact = BlockContact::default();
@@ -130,7 +172,7 @@ impl World {
                     bounds.max[axis] - (motion[axis] * start).min(motion[axis] * end)
                 }),
             };
-            self.scan_block_contact(span, true, &mut contact, |shape| {
+            self.scan_block_contact(span, kind, &mut contact, |shape| {
                 path.intersects(&Aabb {
                     min: std::array::from_fn(|axis| {
                         shape.min[axis] - (bounds.max[axis] - to[axis]) + CONTACT_INSET
@@ -225,6 +267,7 @@ impl Game {
         let category = if mob.ty.hostile.is_some() { 5 } else { 6 };
         let contact = self.world.block_contact(mob.bbox(), mob.fire > 0);
         let fire_immune = mob.ty.hooks.fire_immune;
+        self.entity_portal(slot, contact.portal);
         if contact.bush {
             self.entities.mob_mut(slot).touch_bush();
             if contact.scratches(std::array::from_fn(|i| pos[i] - before[i])) {
@@ -264,34 +307,34 @@ impl Game {
         }
     }
 
-    pub(super) fn tick_arrow_cauldron(&mut self, slot: Slot, before: [f64; 3]) {
+    pub(super) fn tick_arrow_cauldron(&mut self, slot: Slot, before: [f64; 3]) -> bool {
         let arrow = self.entities.arrow(slot);
         if arrow.removed
             || !self
                 .world
                 .has_entity_chunk(ChunkPos::containing(before[0], before[2]))
         {
-            return;
+            return false;
         }
         let burning = arrow.fire > 0;
         let pos = arrow.pos;
-        let contact = if burning {
-            self.world.swept_block_contact(arrow.hitbox(), before, pos)
-        } else {
-            self.world.block_contact(arrow.hitbox(), false)
-        };
-        let fire = if !contact.water.is_empty() {
+        let contact = self
+            .world
+            .swept_block_contact(Contact::Arrow, arrow.hitbox(), before, pos);
+        let queued = self.entity_portal(slot, contact.portal);
+        let fire = if burning && !contact.water.is_empty() {
             self.use_cauldron_water(contact, None);
             self.cauldron_extinguish_sound(pos, 6);
             0
         } else if contact.lava {
             LAVA_FIRE_TICKS
         } else {
-            return;
+            return queued;
         };
         let arrow = self.entities.arrow_mut(slot);
         arrow.fire = fire;
         arrow.changed |= burning != (fire > 0);
+        queued
     }
 
     pub(super) fn tick_item_cauldron(&mut self, slot: Slot) {
@@ -305,8 +348,9 @@ impl Game {
             return;
         }
         let (id, old_fire) = (item.id, item.saved.fire);
-        let bounds = item.bbox();
-        let (fire, damage) = self.small_entity_cauldron(bounds, pos, old_fire, |game| {
+        let contact = self.world.block_contact(item.bbox(), old_fire > 0);
+        self.entity_portal(slot, contact.portal);
+        let (fire, damage) = self.small_entity_cauldron(contact, pos, old_fire, |game| {
             item_resists(&game.entities.item(slot).stack, "minecraft:in_fire")
         });
         let item = self.entities.item_mut(slot);
@@ -331,7 +375,9 @@ impl Game {
             return;
         }
         let (id, pos, old_fire) = (orb.id, orb.pos, orb.saved.fire);
-        let (fire, damage) = self.small_entity_cauldron(orb.hitbox(), pos, old_fire, |_| false);
+        let contact = self.world.block_contact(orb.hitbox(), old_fire > 0);
+        self.entity_portal(slot, contact.portal);
+        let (fire, damage) = self.small_entity_cauldron(contact, pos, old_fire, |_| false);
         let orb = self.entities.orb_mut(slot);
         orb.saved.fire = fire;
         if let Some((kind, amount)) = damage
@@ -347,15 +393,42 @@ impl Game {
         self.sync_small_entity_fire(id, old_fire, fire);
     }
 
+    pub(super) fn tick_moving_portal(&mut self, slot: Slot, before: [f64; 3]) -> bool {
+        if let Some(bounds) = self.entities.bounds(slot) {
+            let pos = self.entities.identity(slot).2;
+            let section = |v: f64| (v.floor() as i32) >> 4;
+            let low: [i32; 3] =
+                std::array::from_fn(|i| section(bounds.min[i] + (before[i] - pos[i]).min(0.)));
+            let high: [i32; 3] =
+                std::array::from_fn(|i| section(bounds.max[i] + (before[i] - pos[i]).max(0.)));
+            let nearby = (low[0]..=high[0]).any(|x| {
+                (low[2]..=high[2]).any(|z| {
+                    self.world
+                        .loaded(ChunkPos { x, z })
+                        .is_some_and(|c| c.has_portals(low[1], high[1]))
+                })
+            });
+            let entry = if nearby {
+                self.world
+                    .swept_block_contact(Contact::Portals, bounds, before, pos)
+                    .portal
+            } else {
+                None
+            };
+            return self.entity_portal(slot, entry);
+        }
+        false
+    }
+
     fn small_entity_cauldron(
         &mut self,
-        bounds: Aabb,
+        contact: BlockContact,
         pos: [f64; 3],
         fire: i16,
         fireproof: impl FnOnce(&Self) -> bool,
     ) -> (i16, Option<(&'static str, f32)>) {
         let burning = fire > 0;
-        let contact = self.world.block_contact(bounds, burning);
+
         if !contact.water.is_empty() {
             self.use_cauldron_water(contact, None);
             self.cauldron_extinguish_sound(pos, 6);

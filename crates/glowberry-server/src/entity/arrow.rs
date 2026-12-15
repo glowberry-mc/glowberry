@@ -92,6 +92,7 @@ pub struct Pierced {
 #[derive(Clone)]
 pub struct Arrow {
     pub kind: Kind,
+    pub portal_cooldown: u16,
     pub uuid: u128,
     pub owner: u128,
     pub pos: [f64; 3],
@@ -134,6 +135,7 @@ impl Arrow {
             rotation: angles(velocity),
             owner: 0,
             owner_id: 0,
+            portal_cooldown: 0,
             id: 0,
             base_damage: 2.0,
             support_revision: u64::MAX,

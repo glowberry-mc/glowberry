@@ -599,7 +599,7 @@ pub struct Mob {
     /// Runtime network id of the mate, adult or player this mob follows.
     pub goal_target: i32,
     pub goals: GoalMemory,
-    growth_particles: u8,
+    portal_low: u8,
     /// Inline bytes owned by the registered type.
     pub state: [u8; 5],
     pub variant: u8,
@@ -714,7 +714,9 @@ pub struct MobSync {
     pub dirty: bool,
     flags: u8,
     pub arrows_stuck: u8,
-    arrow_decay: u16,
+    // Growth particles last at most 40 ticks, arrow decay at most 580.
+    // Both counters fit in the same word without sharing a tick phase.
+    visual_timers: u16,
 }
 
 impl MobSync {
@@ -724,6 +726,28 @@ impl MobSync {
     const EFFECTS_CHANGED: u8 = 8;
     const BOOST_CHANGED: u8 = 16;
     const BOOTS_CHANGED: u8 = 32;
+    const PORTAL_HIGH: u8 = 64;
+    const LONG_PORTAL: u8 = 128;
+    const ARROW_TICK: u16 = 1 << 6;
+
+    fn growth_particles(&self) -> u16 {
+        self.visual_timers % Self::ARROW_TICK
+    }
+
+    fn tick_arrows(&mut self) {
+        if self.arrows_stuck == 0 {
+            return;
+        }
+        if self.visual_timers < Self::ARROW_TICK {
+            let ticks = 20 * u16::from(30_u8.saturating_sub(self.arrows_stuck).max(1));
+            self.visual_timers += ticks * Self::ARROW_TICK;
+        }
+        self.visual_timers -= Self::ARROW_TICK;
+        if self.visual_timers < Self::ARROW_TICK {
+            self.arrows_stuck -= 1;
+            self.mark_arrows_changed();
+        }
+    }
 
     pub fn take_boots_changed(&mut self) -> bool {
         let changed = self.flags & Self::BOOTS_CHANGED != 0;
@@ -866,6 +890,45 @@ pub struct Hurt {
 }
 
 impl Mob {
+    // Nine bits cover every portal exit. Only longer, custom NBT timers
+    // need saved extras. Move them inline as soon as they fit.
+    pub fn portal_cooldown(&self) -> u16 {
+        if self.sync.flags & MobSync::LONG_PORTAL != 0 {
+            return self
+                .extra
+                .as_ref()
+                .and_then(|nbt| nbt.int("PortalCooldown"))
+                .unwrap_or(0) as u16;
+        }
+        u16::from(self.portal_low) | (u16::from(self.sync.flags & MobSync::PORTAL_HIGH) << 2)
+    }
+
+    pub fn set_portal_cooldown(&mut self, ticks: u16) {
+        if ticks >= 512 {
+            self.sync.flags |= MobSync::LONG_PORTAL;
+            let extra = Arc::make_mut(self.extra.get_or_insert_with(Default::default));
+            if let Some(value) = extra.get_mut("PortalCooldown") {
+                *value = i32::from(ticks).into();
+            } else {
+                extra.insert("PortalCooldown", i32::from(ticks));
+            }
+            return;
+        }
+        if self.sync.flags & MobSync::LONG_PORTAL != 0
+            && let Some(extra) = &mut self.extra
+        {
+            Arc::make_mut(extra).remove("PortalCooldown");
+            if extra.is_empty() {
+                self.extra = None;
+            }
+        }
+        self.sync.flags &= !(MobSync::LONG_PORTAL | MobSync::PORTAL_HIGH);
+        if ticks > 255 {
+            self.sync.flags |= MobSync::PORTAL_HIGH;
+        }
+        self.portal_low = ticks as u8;
+    }
+
     pub fn new(ty: RegisteredMob, uuid: u128, pos: [f64; 3]) -> Self {
         Self {
             uuid: Uuid::from_u128(uuid),
@@ -895,7 +958,7 @@ impl Mob {
             age: 0,
             goal_target: 0,
             goals: GoalMemory::default(),
-            growth_particles: 0,
+            portal_low: 0,
             state: ty.definition.initial_state,
             variant: ty
                 .definition
@@ -919,7 +982,7 @@ impl Mob {
                 dirty: false,
                 flags: MobSync::BOOTS_CHANGED,
                 arrows_stuck: 0,
-                arrow_decay: 0,
+                visual_timers: 0,
             },
             ticks: 0,
             player_damage_ticks: 0,
@@ -1107,8 +1170,8 @@ impl Mob {
         let forced = saved::add_forced_age(self, gained);
         let age = self.age + gained;
         self.set_age(if age == 0 { forced } else { age });
-        if self.growth_particles == 0 {
-            self.growth_particles = 40;
+        if self.sync.growth_particles() == 0 {
+            self.sync.visual_timers += 40;
         }
     }
 
@@ -1336,17 +1399,7 @@ impl Mob {
         self.spawn_protection = self.spawn_protection.saturating_sub(1);
         self.cooldown = self.cooldown.saturating_sub(1);
         self.player_damage_ticks = self.player_damage_ticks.saturating_sub(1);
-        if self.sync.arrows_stuck != 0 {
-            if self.sync.arrow_decay == 0 {
-                self.sync.arrow_decay =
-                    20 * u16::from(30_u8.saturating_sub(self.sync.arrows_stuck).max(1));
-            }
-            self.sync.arrow_decay -= 1;
-            if self.sync.arrow_decay == 0 {
-                self.sync.arrows_stuck -= 1;
-                self.sync.mark_arrows_changed();
-            }
-        }
+        self.sync.tick_arrows();
         let mut result = MobTick::default();
         if self.health > 0.0 {
             // Start the ambient clock at a random offset so a batch of mobs
@@ -1716,9 +1769,9 @@ impl Mob {
                     self.goals.set_in_love(ticks - 1);
                 }
             }
-            if self.growth_particles != 0 {
-                result.growth_particle = self.growth_particles.is_multiple_of(4);
-                self.growth_particles -= 1;
+            if self.sync.growth_particles() != 0 {
+                result.growth_particle = self.sync.growth_particles().is_multiple_of(4);
+                self.sync.visual_timers -= 1;
             }
             if let Some(tick) = self.ty.hooks.tick {
                 result.drop = tick(self, rng);

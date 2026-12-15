@@ -51,6 +51,11 @@ pub struct Section {
     non_air: u16,
     fluids: u16,
     random_blocks: u16,
+    portals: u16,
+}
+
+fn is_portal(state: BlockState) -> bool {
+    state == block::END_PORTAL || state.block() == block::NETHER_PORTAL.block()
 }
 
 impl Section {
@@ -61,9 +66,13 @@ impl Section {
             non_air: 0,
             fluids: 0,
             random_blocks: 0,
+            portals: 0,
         };
         section.blocks.count(|state, count| {
             let data = state.data();
+            if is_portal(state) {
+                section.portals += count;
+            }
             if data.takes_random_ticks() {
                 section.random_blocks += count;
             }
@@ -84,12 +93,18 @@ impl Section {
             glowberry_terrain::BlockBiomes::Uniform(biome) => Biomes::Uniform(*biome),
             glowberry_terrain::BlockBiomes::Mixed(biomes) => Biomes::from_entries(biomes),
         };
+        let portals = if blocks.any_state(is_portal) {
+            states.iter().filter(|&&s| is_portal(BlockState(s))).count() as u16
+        } else {
+            0
+        };
         Self {
             blocks,
             biomes,
             non_air,
             fluids,
             random_blocks,
+            portals,
         }
     }
 
@@ -228,6 +243,15 @@ pub struct Chunk {
 }
 
 impl Chunk {
+    pub fn has_portals(&self, low: i32, high: i32) -> bool {
+        let bottom = self.min_y() >> 4;
+        (low..=high).any(|y| {
+            self.sections
+                .get((y - bottom) as usize)
+                .is_some_and(|s| s.portals != 0)
+        })
+    }
+
     /// An empty overworld chunk.
     pub fn empty() -> Self {
         Self::empty_in(LIGHT_HEIGHT)
@@ -241,6 +265,7 @@ impl Chunk {
             non_air: 0,
             fluids: 0,
             random_blocks: 0,
+            portals: 0,
         };
         Self {
             sections: (0..height.sections).map(|_| section()).collect(),
@@ -520,6 +545,7 @@ impl Chunk {
         section.non_air = section.non_air + u16::from(new_solid) - u16::from(old_solid);
         section.fluids = section.fluids + u16::from(new_solid && !new_data.fluid.is_empty())
             - u16::from(old_solid && !old_data.fluid.is_empty());
+        section.portals = section.portals + u16::from(is_portal(state)) - u16::from(is_portal(old));
         section.random_blocks = section.random_blocks + u16::from(new_data.takes_random_ticks())
             - u16::from(old_data.takes_random_ticks());
         self.dirty = true;
@@ -785,6 +811,8 @@ impl Chunk {
                         - u16::from(old_solid && !old_data.fluid.is_empty());
                     random_blocks = random_blocks + u16::from(new_data.takes_random_ticks())
                         - u16::from(old_data.takes_random_ticks());
+                    section.portals =
+                        section.portals + u16::from(is_portal(new)) - u16::from(is_portal(old));
                     let wy = sec_base_y + ly as i32;
                     let old_flags = heightmap_flags(old_data);
                     let new_flags = heightmap_flags(new_data);
@@ -1211,7 +1239,8 @@ mod tests {
                     expected.prime_heightmaps([true; 4]);
                     assert_eq!(actual.heightmaps, expected.heightmaps);
                     for (a, b) in actual.sections.iter().zip(&expected.sections) {
-                        let counts = |s: &Section| (s.non_air, s.fluids, s.random_blocks);
+                        let counts =
+                            |s: &Section| (s.non_air, s.fluids, s.random_blocks, s.portals);
                         assert_eq!(counts(a), counts(b));
                         let disk = b.blocks.to_disk();
                         a.blocks.for_disk(|palette, words| {

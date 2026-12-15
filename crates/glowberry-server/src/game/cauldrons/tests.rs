@@ -540,12 +540,14 @@ fn cauldron_fire_resistance_is_only_checked_when_touched_by_lava() {
         max: pos.map(|v| v + 0.1),
     };
     assert_eq!(
-        game.small_entity_cauldron(bounds, pos, 0, |_| panic!("no lava")),
+        game.small_entity_cauldron(game.world.block_contact(bounds, false), pos, 0, |_| panic!(
+            "no lava"
+        )),
         (0, None)
     );
     game.world.set_block(CLICK, block::LAVA_CAULDRON).unwrap();
     assert_eq!(
-        game.small_entity_cauldron(bounds, pos, 0, |_| true),
+        game.small_entity_cauldron(game.world.block_contact(bounds, false), pos, 0, |_| true),
         (0, None)
     );
 }

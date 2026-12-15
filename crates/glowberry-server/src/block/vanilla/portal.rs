@@ -243,9 +243,6 @@ pub struct Gate {
     pub height: i32,
 }
 
-/// How wide a player is.
-const BODY_WIDTH: f64 = 0.6;
-
 impl Gate {
     /// The portal the block at `pos` is part of: the largest rectangle of
     /// blocks in the same state around it, found from the row through
@@ -276,18 +273,18 @@ impl Gate {
     /// Where someone at `position` stands in the portal: how far across
     /// and how far up the room their body leaves (0 to 1 each), and how
     /// many blocks in front of its middle.
-    pub fn standing(&self, position: [f64; 3], body_height: f64) -> [f64; 3] {
+    pub fn standing(&self, position: [f64; 3], body_width: f64, body_height: f64) -> [f64; 3] {
         let (across, through) = match self.axis {
             Axis::X => (0, 2),
             _ => (2, 0),
         };
         let corner = [self.corner.x, self.corner.y, self.corner.z].map(f64::from);
-        let room = f64::from(self.width) - BODY_WIDTH;
+        let room = f64::from(self.width) - body_width;
         let headroom = f64::from(self.height) - body_height;
         let share = |distance: f64, room: f64| (distance / room).clamp(0.0, 1.0);
         [
             if room > 0.0 {
-                share(position[across] - (corner[across] + BODY_WIDTH / 2.0), room)
+                share(position[across] - (corner[across] + body_width / 2.0), room)
             } else {
                 0.5
             },
@@ -302,9 +299,9 @@ impl Gate {
 
     /// The position in this portal that matches a [`Self::standing`] in
     /// another.
-    pub fn position(&self, standing: [f64; 3], body_height: f64) -> [f64; 3] {
+    pub fn position(&self, standing: [f64; 3], body_width: f64, body_height: f64) -> [f64; 3] {
         let [across, up, through] = standing;
-        let across = BODY_WIDTH / 2.0 + (f64::from(self.width) - BODY_WIDTH) * across;
+        let across = body_width / 2.0 + (f64::from(self.width) - body_width) * across;
         let up = (f64::from(self.height) - body_height) * up;
         let through = 0.5 + through;
         let corner = [self.corner.x, self.corner.y, self.corner.z].map(f64::from);
@@ -382,6 +379,7 @@ pub fn site(
     axis: Axis,
     (bottom, top): (i32, i32),
     surface: impl Fn(i32, i32) -> i32,
+    border: i32,
 ) -> Option<Site> {
     let free = |pos: BlockPos| {
         let data = block_at(pos).data();
@@ -404,6 +402,12 @@ pub fn site(
     let mut roomy: Option<(i64, BlockPos)> = None;
     let mut cramped: Option<(i64, BlockPos)> = None;
     for (x, z) in columns().map(|(x, z)| (origin.x + x, origin.z + z)) {
+        // Both columns of the opening must be inside the border.
+        if !(-border..border - i32::from(axis == Axis::X)).contains(&x)
+            || !(-border..border - i32::from(axis == Axis::Z)).contains(&z)
+        {
+            continue;
+        }
         let mut y = top.min(surface(x, z));
         while y >= bottom {
             if free(BlockPos::new(x, y, z)) {
@@ -440,10 +444,10 @@ pub fn site(
     }
     let (lowest, highest) = ((bottom + 1).max(70), top - 9);
     (lowest <= highest).then(|| Site {
-        corner: along(
-            axis,
-            BlockPos::new(origin.x, origin.y.clamp(lowest, highest), origin.z),
-            -1,
+        corner: BlockPos::new(
+            (origin.x - i32::from(axis == Axis::X)).max(-border),
+            origin.y.clamp(lowest, highest),
+            (origin.z - i32::from(axis == Axis::Z)).max(-border),
         ),
         platform: true,
     })
