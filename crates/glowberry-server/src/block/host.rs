@@ -183,7 +183,9 @@ impl Host for World {
     type Random = crate::rng::Rng;
     type BlockRandom = glowberry_terrain::random::Legacy;
     fn tip_age() -> u8 {
-        thread_local! {static GROWTH_RANDOM:std::cell::RefCell<crate::rng::Rng>=std::cell::RefCell::new(crate::rng::Rng::new());}
+        thread_local! {
+            static GROWTH_RANDOM: std::cell::RefCell<crate::rng::Rng> = std::cell::RefCell::new(crate::rng::new());
+        }
         GROWTH_RANDOM.with_borrow_mut(|random| random.below(25) as u8)
     }
     fn block_roll(rng: &mut Self::BlockRandom, n: i32) -> i32 {

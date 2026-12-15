@@ -739,7 +739,7 @@ impl World {
             shulker_lids: Vec::new(),
             sign_editors: HashMap::new(),
             container_changes: Vec::new(),
-            rng: crate::rng::Rng::new(),
+            rng: crate::rng::new(),
             block_random: glowberry_terrain::random::Legacy::new(
                 crate::host::entropy().unwrap_or(0) as i64,
             ),
