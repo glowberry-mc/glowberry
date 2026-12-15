@@ -1,6 +1,9 @@
 use super::*;
 use crate::{
-    entity::mob::{Mob, vanilla::mounts},
+    entity::mob::{
+        Mob,
+        vanilla::{illager, mounts, nether},
+    },
     inventory,
 };
 
@@ -260,9 +263,27 @@ fn mob_slots(
                 105 => "body",
                 106 => "saddle",
                 300..=307 => {
-                    return mob
-                        .villager()
-                        .map_or(0, |v| check(&v.inventory.slots()[i - 300]));
+                    let index = i - 300;
+                    if let Some(v) = mob.villager() {
+                        return check(&v.inventory.slots()[index]);
+                    }
+                    let size = match mob.type_id.name() {
+                        nether::PIGLIN | mounts::WANDERER => 8,
+                        illager::PILLAGER => 5,
+                        _ => return 0,
+                    };
+                    if index >= size || !items {
+                        return i32::from(index < size);
+                    }
+                    let stack = mob
+                        .extra
+                        .as_ref()
+                        .and_then(|data| data.list("Inventory"))
+                        .and_then(|list| list.get(index))
+                        .and_then(|entry| entry.as_compound())
+                        .and_then(|data| ItemStack::from_nbt(data).ok())
+                        .unwrap_or(ItemStack::EMPTY);
+                    return check(&stack);
                 }
                 499 if mob.ty.hooks.mount.is_some_and(mounts::Kind::pack) => {
                     if mounts::columns(mob) == 0 {

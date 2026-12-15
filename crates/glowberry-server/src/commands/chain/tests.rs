@@ -49,20 +49,65 @@ fn execute_tree_matches_vanilla() {
     }
 }
 
-#[test]
-fn execute_outcomes_match_vanilla() {
-    use crate::game::entity_chunks::tests::{join_probe, load, open_game};
+fn chat_messages(rx: &mut crate::net::OutboundReceiver) -> Vec<String> {
     use glowberry_data::packets::play::clientbound;
     use glowberry_protocol::{
         Reader,
         nbt::{Limits, read_network_slice},
     };
+    let mut messages = vec![];
+    while let Ok(packet) = rx.try_recv() {
+        let mut r = Reader::new(&packet);
+        if r.varint().unwrap() == clientbound::SYSTEM_CHAT {
+            let mut body = r.bytes(r.remaining()).unwrap();
+            let text = Text::from_nbt(read_network_slice(&mut body, Limits::network()).unwrap());
+            messages.push(names::plain(&text));
+        }
+    }
+    messages
+}
+
+#[test]
+fn execute_reports_pack_functions_once_per_fork() {
+    use crate::game::entity_chunks::tests::{join_probe, open_game};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("datapacks/probe");
+    let functions = root.join("data/demo/function");
+    std::fs::create_dir_all(&functions).unwrap();
+    let major = glowberry_data::DATA_PACK_VERSION.0;
+    std::fs::write(
+        root.join("pack.mcmeta"),
+        format!(
+            r#"{{"pack":{{"description":"probe","min_format":{major},"max_format":{major}}}}}"#
+        ),
+    )
+    .unwrap();
+    std::fs::write(functions.join("check.mcfunction"), "return 1").unwrap();
+    let mut game = open_game(dir.path());
+    let mut rx = join_probe(&mut game, [0.5, 140., 2.5]);
+    join_probe(&mut game, [0.5, 140., 2.5]);
+    chat_messages(&mut rx);
+    for test in ["if", "unless"] {
+        let cmd = format!("execute as @a {test} function demo:check run say invalid");
+        dispatch(&mut game, Sender::Player(0), &cmd, 4, None);
+        assert_eq!(
+            chat_messages(&mut rx),
+            ["Function execution is unsupported: demo:check"]
+        );
+    }
+}
+
+#[test]
+fn execute_outcomes_match_vanilla() {
+    use crate::game::entity_chunks::tests::{join_probe, load, open_game};
     let Some(path) = std::env::var_os("GLOWBERRY_EXECUTE_TRACE") else {
         return;
     };
     let trace = std::fs::read_to_string(path).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let mut game = open_game(dir.path());
+    game.world
+        .set_difficulty(glowberry_anvil::Difficulty::Normal);
     let mut rx = join_probe(&mut game, [0.5, 140., 2.5]);
     join_probe(&mut game, [0.5, 140., 2.5]);
     load(&mut game, ChunkPos { x: 0, z: 0 });
@@ -111,7 +156,12 @@ fn execute_outcomes_match_vanilla() {
             continue;
         }
         if let Some(effect) = line.strip_prefix("effect\t") {
-            effects.push(effect);
+            // Neither mob is registered yet. Keep their vanilla outcomes explicit below.
+            if !effect.starts_with("entity.minecraft.fox\t")
+                && !effect.starts_with("entity.minecraft.allay\t")
+            {
+                effects.push(effect);
+            }
             continue;
         }
         let Some(cmd) = line.strip_prefix("execute-command\t") else {
@@ -135,6 +185,35 @@ fn execute_outcomes_match_vanilla() {
             }
         }
         while rx.try_recv().is_ok() {}
+        // Read the same snapshot as if data. Glowberry has no data get command yet.
+        if let Some(query) = cmd.strip_prefix("data get entity @e[tag=") {
+            let (tag, field) = query.split_once(",limit=1] ").unwrap();
+            let slot = game
+                .entities
+                .all_slots()
+                .find(|&slot| {
+                    game.entities
+                        .saved_fields(slot)
+                        .1
+                        .and_then(|n| n.list("Tags"))
+                        .is_some_and(|tags| tags.iter().any(|t| t.as_str() == Some(tag)))
+                })
+                .unwrap();
+            let data = game
+                .entities
+                .snapshot_single(slot)
+                .unwrap()
+                .into_nbt()
+                .unwrap();
+            let result = match field {
+                "block_pos" => data.int_array(field).map(|a| a.len() as i32),
+                "Facing" | "IsBaby" => data.byte(field).map(i32::from),
+                "Age" => data.int(field),
+                _ => panic!("{cmd}"),
+            };
+            assert_eq!([result].as_slice(), outcomes, "{cmd}");
+            continue;
+        }
         let parsed = game.commands.dispatcher.parse(cmd, 0, 4);
         let mut actual = Vec::new();
         if let Some(run_cmd) = parsed.execute.filter(|_| parsed.cursor == cmd.len()) {
@@ -149,19 +228,30 @@ fn execute_outcomes_match_vanilla() {
         } else {
             dispatch(&mut game, Sender::Player(0), cmd, 4, None);
         }
-        assert_eq!(actual, outcomes, "{cmd}");
-        if cmd.starts_with("execute ") && !cmd.contains("run summon") {
-            let mut messages = vec![];
-            while let Ok(packet) = rx.try_recv() {
-                let mut r = Reader::new(&packet);
-                if r.varint().unwrap() == clientbound::SYSTEM_CHAT {
-                    let mut body = r.bytes(r.remaining()).unwrap();
-                    let text =
-                        Text::from_nbt(read_network_slice(&mut body, Limits::network()).unwrap());
-                    messages.push(names::plain(&text));
-                }
+        if cmd.starts_with("summon allay ")
+            || cmd.starts_with("summon fox ")
+            || cmd == "execute if items entity @e[type=fox] weapon.mainhand diamond"
+        {
+            assert_eq!(outcomes, [Some(1)], "{cmd}");
+            assert_eq!(actual, [None], "{cmd}");
+            continue;
+        }
+        let unsupported = ["Fuse", "Invulnerable"]
+            .into_iter()
+            .find(|key| cmd.contains(&format!(" {key} ")));
+        if unsupported.is_some() {
+            assert_eq!(outcomes, [Some(1)], "{cmd}");
+            assert!(actual.is_empty(), "{cmd}");
+        } else {
+            assert_eq!(actual, outcomes, "{cmd}");
+        }
+        if cmd.starts_with("execute ") {
+            let messages = chat_messages(&mut rx);
+            if let Some(key) = unsupported {
+                assert_eq!(messages, [format!("{}: {key}", nbt::UNSUPPORTED)], "{cmd}");
+            } else {
+                assert_eq!(messages, feedback, "{cmd}");
             }
-            assert_eq!(messages, feedback, "{cmd}");
         }
     }
     let mobs: Vec<_> = game

@@ -67,16 +67,25 @@ pub struct Listed {
 /// that are on, lowest first, then the world's that are off. Empty on a
 /// stock server, where it holds no heap.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub struct Packs(Vec<Listed>);
+pub struct Packs {
+    listed: Vec<Listed>,
+    functions: Box<[Box<str>]>,
+}
 
 impl Packs {
+    pub fn has_function(&self, id: &str) -> bool {
+        self.functions
+            .binary_search_by(|name| name.as_ref().cmp(id))
+            .is_ok()
+    }
+
     pub fn enabled(&self) -> impl Iterator<Item = &Listed> {
-        self.0.iter().filter(|pack| pack.enabled)
+        self.listed.iter().filter(|pack| pack.enabled)
     }
 
     /// Packs that could be turned on.
     pub fn available(&self) -> impl Iterator<Item = &Listed> {
-        self.0.iter().filter(|pack| !pack.enabled)
+        self.listed.iter().filter(|pack| !pack.enabled)
     }
 }
 
@@ -158,6 +167,7 @@ pub fn open(mods: &Path, world: &Path, level: Option<&LevelData>) -> Result<Open
     let Selection { on, off, lists } = select(saved, local, wants_features)?;
     enabled.extend(on);
 
+    let mut functions = std::collections::BTreeSet::new();
     let mut recipes = std::collections::BTreeMap::new();
     let mut refusals = Vec::new();
     for pack in &enabled {
@@ -165,6 +175,7 @@ pub fn open(mods: &Path, world: &Path, level: Option<&LevelData>) -> Result<Open
             .map_err(|e| format!("data pack {} can't be read: {e}", pack.id))
             .and_then(|report| {
                 report.log(pack)?;
+                functions.extend(report.functions);
                 recipes.extend(report.recipes);
                 Ok(())
             });
@@ -190,7 +201,10 @@ pub fn open(mods: &Path, world: &Path, level: Option<&LevelData>) -> Result<Open
     packs.extend(enabled.map(listed(Origin::World, true)));
     packs.extend(off.into_iter().map(listed(Origin::World, false)));
     Ok(Opened {
-        packs: Packs(packs),
+        packs: Packs {
+            listed: packs,
+            functions: functions.into_iter().collect(),
+        },
         lists,
         recipes: (!recipes.is_empty()).then(|| glowberry_bake::MemorySource::new(recipes)),
     })

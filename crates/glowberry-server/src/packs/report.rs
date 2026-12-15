@@ -84,6 +84,7 @@ pub fn classify(rest: &str) -> Kind<'_> {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Report {
+    pub functions: BTreeSet<Box<str>>,
     /// Advancements, block transformers and supported recipes
     /// in the same layout as the server jar.
     pub recipes: BTreeMap<String, Vec<u8>>,
@@ -109,6 +110,18 @@ impl Report {
                 continue;
             };
             let kind = classify(rest);
+            // Keep only names so execute can distinguish absent functions from inert ones.
+            if let Some(id) = rest
+                .strip_prefix("function/")
+                .and_then(|p| p.strip_suffix(".mcfunction"))
+            {
+                report.functions.insert(format!("{namespace}:{id}").into());
+            } else if let Some(id) = rest
+                .strip_prefix("tags/function/")
+                .and_then(|p| p.strip_suffix(".json"))
+            {
+                report.functions.insert(format!("#{namespace}:{id}").into());
+            }
             let label = match kind {
                 Kind::Element("block_transformer") if is_baked_resource(&path) => {
                     let bytes = resource(pack, &path, &mut archive)?;

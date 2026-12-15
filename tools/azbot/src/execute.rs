@@ -35,16 +35,14 @@ async fn run(bot: &Client) -> eyre::Result<()> {
         "tag @e[type=cow] add fork",
         "execute store result score count probe if entity @e[tag=fork]",
         "execute if score count probe matches 2 as @e[type=pig] at @s positioned ~ ~1 ~ if entity @e[tag=fork,distance=..0.1] run scoreboard players add found probe 1",
+        "execute in minecraft:the_nether run summon chicken 2 135 2 {Tags:[marker],NoAI:1b,NoGravity:1b}",
     ] {
         bot.write_command_packet(cmd);
     }
     super::ghast::enter_nether(bot).await?;
-    for cmd in [
-        "execute in minecraft:the_nether run setblock 2 135 2 emerald_block",
-        "execute in minecraft:the_nether if block 2 135 2 emerald_block if score found probe matches 2 run give @s emerald",
-    ] {
-        bot.write_command_packet(cmd);
-    }
+    bot.write_command_packet(
+        "execute if entity @e[tag=marker,distance=..8] if score found probe matches 2 run give @s emerald",
+    );
     wait_for(bot, "emerald", || {
         Ok(bot.menu()?.slots()[9..45]
             .iter()

@@ -802,8 +802,13 @@ fn comma_list(items: Vec<Text>) -> Text {
     list
 }
 
-fn difficulty_query(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandError> {
+fn difficulty_query(
+    game: &mut Game,
+    source: Sender,
+    context: &Context<'_>,
+) -> Result<(), CommandError> {
     let current = game.world.difficulty();
+    context.result.set(Some(current as i32));
     source.reply(
         game,
         Text::translate(

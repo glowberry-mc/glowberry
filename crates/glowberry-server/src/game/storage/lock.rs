@@ -291,7 +291,7 @@ fn enchantment(condition: &Tag, levels: &Compound) -> bool {
     })
 }
 
-fn subset(expected: &Tag, actual: &Tag) -> bool {
+pub(in crate::game) fn subset(expected: &Tag, actual: &Tag) -> bool {
     match (expected, actual) {
         (Tag::Compound(fields), Tag::Compound(values)) => fields
             .iter()
