@@ -429,6 +429,17 @@ impl Mob {
             && (self.pos[1] - point[1]).abs() < vertical
     }
 
+    /// A visit can start in mid-air, before a ground route is available.
+    /// A replan for this visit uses the same destination.
+    pub fn start_visit(&mut self, target: BlockPos) {
+        self.reset_navigation();
+        self.nav_target = target.packed();
+    }
+
+    pub fn visit_target(&self) -> BlockPos {
+        BlockPos::from_packed(self.nav_target)
+    }
+
     pub fn path_target(&self) -> Option<BlockPos> {
         self.path.as_ref().map(|path| path.target)
     }
@@ -461,13 +472,13 @@ impl Mob {
     }
 
     fn queue_replan(&mut self, target: BlockPos, goal: Intent) {
-        self.nav_pending_target = target.packed();
+        self.nav_target = target.packed();
         self.nav_pending_goal = Some(goal);
     }
 
     fn pending_replan(&self) -> Option<(BlockPos, Intent)> {
         self.nav_pending_goal
-            .map(|goal| (BlockPos::from_packed(self.nav_pending_target), goal))
+            .map(|goal| (BlockPos::from_packed(self.nav_target), goal))
     }
 
     /// Observes collision-changing terrain edits on the active path and runs

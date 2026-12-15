@@ -16,6 +16,17 @@ use crate::{block::DirectionExt, world::chunk::ChunkPos};
 /// Paddling, dismounting and hopping use a 16-bit heading.
 pub fn heading(yaw: f32) -> [f32; 2] {
     let step = (f64::from(yaw) * 65536. / 360.).round();
+    direction(step)
+}
+
+// Hops round the angle to single-precision radians before quantising.
+pub fn hop_heading(yaw: f32) -> [f32; 2] {
+    direction(
+        (f64::from(yaw.rem_euclid(360.).to_radians()) * 65536. / std::f64::consts::TAU).round(),
+    )
+}
+
+fn direction(step: f64) -> [f32; 2] {
     let (sin, cos) = (step * std::f64::consts::TAU / 65536.).sin_cos();
     [-sin as f32, cos as f32]
 }

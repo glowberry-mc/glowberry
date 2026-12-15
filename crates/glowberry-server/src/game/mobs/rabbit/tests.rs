@@ -124,8 +124,15 @@ fn check_motion(
     let reversal = previous_yaw.is_some_and(|last| {
         angle(mob.yaw, yaw) == 180. && angle(last, yaw) == 90. && angle(last, mob.yaw) == 90.
     });
+    // When sliding to rest close to a waypoint, a tiny position error
+    // subtends a larger angle. Keep the tighter bound during a hop.
+    let yaw_tolerance = match (detour, mob.on_ground) {
+        (false, _) => 0.001,
+        (true, false) => 0.01,
+        (true, true) => 0.02,
+    };
     assert!(
-        reversal || angle(mob.yaw, yaw) < if detour { 0.01 } else { 0.001 },
+        reversal || angle(mob.yaw, yaw) < yaw_tolerance,
         "{row} {}",
         mob.yaw
     );
@@ -344,9 +351,26 @@ pub(super) fn aligned_draw(bound: u32) -> Option<u32> {
 
 #[test]
 fn rabbit_gardens_match_vanilla() {
-    let Some(path) = std::env::var_os("GLOWBERRY_RABBIT_GARDENS") else {
+    if let Some(path) = std::env::var_os("GLOWBERRY_RABBIT_GARDENS") {
+        replay_gardens(path, None);
+    }
+}
+
+#[test]
+fn rabbit_farms_match_vanilla() {
+    let Some(root) = std::env::var_os("GLOWBERRY_RABBIT_FARMS") else {
         return;
     };
+    let root = std::path::Path::new(&root);
+    for (name, mode) in [
+        ("creative", GameMode::Creative),
+        ("spectator", GameMode::Spectator),
+    ] {
+        replay_gardens(root.join(name).join("mobs.txt"), Some(mode));
+    }
+}
+
+fn replay_gardens(path: impl AsRef<std::path::Path>, watcher: Option<GameMode>) {
     let (_dir, mut game) = garden();
     let mut rx = join_probe(&mut game, [8.5, 80., 13.5]);
     game.players[0].game_mode = GameMode::Creative;
@@ -377,9 +401,13 @@ fn rabbit_gardens_match_vanilla() {
         check_flight(&mut game, &line.split_whitespace().collect::<Vec<_>>());
         threats += 1;
     }
-    assert_eq!(threats, 16);
-    game.players[0].game_mode = GameMode::Spectator;
-    game.players[0].position = [8.5, 80., 13.5];
+    assert_eq!(threats, if watcher.is_some() { 0 } else { 16 });
+    game.players[0].game_mode = watcher.unwrap_or(GameMode::Spectator);
+    game.players[0].position = if watcher == Some(GameMode::Creative) {
+        [8.5, 80., 30.5]
+    } else {
+        [8.5, 80., 13.5]
+    };
     while let Some(line) = rows.next() {
         let f: Vec<_> = line.split_whitespace().collect();
         assert_eq!(f[0], "garden");
@@ -433,7 +461,16 @@ fn rabbit_gardens_match_vanilla() {
         let mut detour = false;
         let mut previous_yaw = None;
         let mut frames = 0;
-        while let Some(row) = rows.next_if(|s| s.starts_with("rr ")) {
+        while let Some(row) = rows.next_if(|s| s.starts_with("rr ") || s.starts_with("tracking ")) {
+            if let Some(tracked) = row.strip_prefix("tracking ") {
+                let id = game.entities.mob(slot).id;
+                if tracked.parse::<bool>().unwrap() {
+                    game.players[0].tracking.insert(id);
+                } else {
+                    game.players[0].tracking.remove(&id);
+                }
+                continue;
+            }
             let r: Vec<_> = row.split_whitespace().collect();
             if f[1] == "patchRegrow" && frames % 100 == 0 {
                 game.world
@@ -504,10 +541,19 @@ fn rabbit_gardens_match_vanilla() {
         }
         plots += 1;
     }
-    assert_eq!(plots, 250);
-    for seed in 0..100 {
-        assert!(seeds.contains(&("8.5", "5.0", seed)));
-        assert!(seeds.contains(&("12.5", "12.5", seed)));
+    if watcher.is_some() {
+        assert_eq!(plots, 368);
+        for seed in 1000..1100 {
+            for (x, z) in [("6.0", "3.5"), ("13.5", "9.5"), ("3.5", "12.0")] {
+                assert!(seeds.contains(&(x, z, seed)));
+            }
+        }
+    } else {
+        assert_eq!(plots, 250);
+        for seed in 0..100 {
+            assert!(seeds.contains(&("8.5", "5.0", seed)));
+            assert!(seeds.contains(&("12.5", "12.5", seed)));
+        }
     }
     game.world.shutdown();
 }

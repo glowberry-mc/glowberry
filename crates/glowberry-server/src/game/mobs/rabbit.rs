@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     block::{BlockWorld, flags},
-    entity::mob::{approach_angle, block_at, heading, navigation::Step},
+    entity::mob::{approach_angle, block_at, navigation::Step},
     game::effects::Living,
     rng::Rng,
     world::World,
@@ -14,6 +14,8 @@ use vanilla::rabbit::{delay, set_delay};
 
 const RAID: u8 = 1;
 const STROLL: u8 = 2;
+const CHECK_REACH: u8 = 3;
+const FINISHED: u8 = 1 << 7;
 
 fn roll(rng: &mut Rng, bound: u32) -> u32 {
     #[cfg(test)]
@@ -32,8 +34,8 @@ fn visit(p: BlockPos, speed: f32) -> Target {
 }
 
 // Unlike a path endpoint, a stroll sample needs support at the sampled
-// height. A sample inside grass can rise to the surface. Prefer grass over
-// other floors and keep the first equally good point.
+// height. Farmland fails that check even when bare. A point sampled inside
+// the soil can still rise to the surface. Prefer grass over other floors.
 fn stroll(world: &World, origin: BlockPos, rng: &mut Rng) -> Option<BlockPos> {
     let mut best = None;
     let candidates = std::array::from_fn::<_, 10, _>(|_| {
@@ -45,7 +47,8 @@ fn stroll(world: &World, origin: BlockPos, rng: &mut Rng) -> Option<BlockPos> {
     });
     for mut p in candidates {
         let below = |p: BlockPos| world.block(BlockPos::new(p.x, p.y - 1, p.z));
-        if !below(p).data().is_solid() {
+        let support = below(p);
+        if !support.data().is_solid() || support.block() == block::FARMLAND.block() {
             continue;
         }
         while p.y < world.max_y() && world.block(p).data().is_solid() {
@@ -100,6 +103,26 @@ fn find_crop(world: &World, origin: BlockPos, ripe: BlockState) -> Option<BlockP
         }
     }
     best
+}
+
+// The recorded turn has a small periodic error relative to atan2. It follows
+// the length error of a fast inverse square root on a 1/256 sine grid.
+// Even a fraction of a degree can select a different 16-bit hop direction.
+fn heading(dx: f64, dz: f64) -> f32 {
+    let square = dx * dx + dz * dz;
+    if square == 0. {
+        return 0.;
+    }
+    let guess = f64::from_bits(0x5fe6_eb50_c7b5_37a9 - (square.to_bits() >> 1));
+    let scale = guess * (1.5 - 0.5 * square * guess * guess);
+    let short = dx.abs().min(dz.abs());
+    let long = dx.abs().max(dz.abs());
+    let pivot = (short * scale * 256.).round() / 256.;
+    let length = square.sqrt();
+    let bias = (length * scale - 1.) * (short - pivot * length) / long;
+    let sign = (dx.abs() < dz.abs()) ^ (dx * dz < 0.);
+    let angle = dz.atan2(dx) + if sign { -bias } else { bias };
+    angle.to_degrees() as f32 - 90.
 }
 
 impl Game {
@@ -216,29 +239,39 @@ impl Game {
         } else if update {
             mob.state[0] -= 1;
         }
-        if search
-            && griefing
-            && delay(mob) <= 0
-            && let Some(crop) = find_crop(&self.world, origin, ripe)
-        {
-            mob.reset_navigation();
+        // The raid can bite until the next goal update. Keep its crop even
+        // when the search starts in mid-air or the path is already complete.
+        let valid_crop =
+            |crop| griefing && self.world.block(crop) == ripe && on_farmland(&self.world, crop);
+        let crop = if mob.state[2] == CHECK_REACH {
+            mob.state[2] = RAID;
+            (!update)
+                .then(|| mob.visit_target())
+                .filter(|&p| valid_crop(p))
+        } else if search && griefing && delay(mob) <= 0 {
+            find_crop(&self.world, origin, ripe)
+        } else {
+            None
+        };
+        if let Some(crop) = crop {
+            if search {
+                mob.start_visit(crop);
+                mob.state[2] = CHECK_REACH;
+            }
             let raid = visit(crop, 0.7);
             let [x, y, z] = raid.feet;
-            // The raid only checks reach at the start, even when a later
-            // hop carries the rabbit past the last waypoint.
-            if distance_squared(pos, [x, y + 0.5, z]) >= 1. {
+            if distance_squared(pos, [x, y + 0.5, z]) < 1. {
+                set_delay(mob, 40);
                 mob.state[2] = RAID;
-                return Some(raid);
+                mob.state[0] = 10;
+                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                level.set_block(crop, ripe.with(AGE, 6).unwrap(), flags::DEFAULT);
+                level.level_event(None, LevelEvent::DESTROY_BLOCK, crop, i32::from(ripe.id()));
+                let effects = level.effects;
+                self.apply_effects(effects);
             }
-            set_delay(mob, 40);
-            mob.state[2] = 0;
-            mob.state[0] = 10;
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-            level.set_block(crop, ripe.with(AGE, 6).unwrap(), flags::DEFAULT);
-            level.level_event(None, LevelEvent::DESTROY_BLOCK, crop, i32::from(ripe.id()));
-            let effects = level.effects;
-            self.apply_effects(effects);
-            return Some(hold);
+            // A diagonal neighbour can be in reach and still need a hop.
+            return Some(raid);
         }
 
         let path = mob.path_target();
@@ -254,15 +287,13 @@ impl Game {
             && roll(&mut self.rng, 60) == 0
             && let Some(p) = stroll(&self.world, origin, &mut self.rng)
         {
-            mob.reset_navigation();
+            mob.start_visit(p);
             mob.state[2] = STROLL;
             return Some(visit(p, 0.6));
         }
         if mob.state[2] == RAID
             && let Some(crop) = path
-            && griefing
-            && self.world.block(crop) == ripe
-            && on_farmland(&self.world, crop)
+            && (delay(mob) > 0 || valid_crop(crop))
         {
             return Some(visit(crop, 0.7));
         }
@@ -288,11 +319,22 @@ impl Game {
         let [x, _, z] = mob.pos;
         if let Some(step) = step {
             let point = block_at(step.point);
-            mob.state[3] = 1 + ((point.x & 7) * 8 + (point.z & 7)) as u8;
+            let waypoint = 1 + ((point.x & 7) * 8 + (point.z & 7)) as u8;
+            // A route that finished during the wait for a hop stays finished
+            // when a later search requests the same waypoint from rest.
+            let reached = mob.on_ground && mob.at_waypoint(step.point);
+            if reached && mob.state[3] == waypoint | FINISHED {
+                return None;
+            }
+            mob.state[3] = if reached && mob.state[1] > 1 {
+                waypoint | FINISHED
+            } else {
+                waypoint
+            };
             let facing = heading(step.point[0] - x, step.point[2] - z);
             mob.yaw = approach_angle(mob.yaw, facing, 90.);
         } else if mob.on_ground && (mob.ticks == 0 || mob.state[1] != 0) {
-            let [dx, dz] = if let Some(last) = mob.state[3].checked_sub(1) {
+            let [dx, dz] = if let Some(last) = (mob.state[3] & !FINISHED).checked_sub(1) {
                 let offset = |axis: f64, bits: u8| {
                     let cell = axis.floor() as i32;
                     let delta = (i32::from(bits) - cell + 4).rem_euclid(8) - 4;
@@ -324,18 +366,18 @@ impl Game {
         mob.yaw = heading(dx, dz);
         mob.clear_small_motion();
         let high = step.point[1] > mob.pos[1] + 0.5;
-        let lift = if high {
+        let lift: f32 = if high {
             0.5
         } else if step.speed > 0.2 {
             0.3
         } else {
             0.2
         };
-        mob.vel[1] = lift + 0.1 * f64::from(mob.effects.level("minecraft:jump_boost"));
+        mob.vel[1] = f64::from(lift) + 0.1 * f64::from(mob.effects.level("minecraft:jump_boost"));
         // From rest the recorded launch adds a 0.1 impulse at a 2:3 slope.
         if mob.vel[0].hypot(mob.vel[2]) < 0.01 {
-            let impulse = 0.1 / 13_f64.sqrt();
-            let [x, z] = physics::heading(mob.yaw).map(f64::from);
+            let impulse = f64::from(0.1_f32) / 13_f64.sqrt();
+            let [x, z] = physics::hop_heading(mob.yaw).map(f64::from);
             mob.vel[0] += x * 2. * impulse;
             mob.vel[1] += 3. * impulse;
             mob.vel[2] += z * 2. * impulse;
