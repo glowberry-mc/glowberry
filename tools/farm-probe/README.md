@@ -255,10 +255,36 @@ are upside down and waterlogged, and doors open on the right hinge.
 
 Each row gives the item, replacement component source or removal, initial
 state id, click mode, final state id, remaining count, damage, then the
-player's and observer's sounds and level events in packet order. Any dropped
-stacks follow. The replay loads component changes from saved item NBT and
-sends the click through the game thread. The pickaxe and stick cases check
-the same transformer on items with and without durability.
+player's and observer's sounds and level events in packet order. Next come
+the change in the item's use statistic, the starting count and damage,
+and the initial and final state of the eastern neighbour. Dropped stacks
+come last. The replay loads component changes from saved item NBT and sends
+the click through the game thread.
+
+Extra cases cover honeycomb with a changed or removed component, a tool
+breaking, stacks of three, both halves of a copper chest and ordinary axe
+clicks on statues with either hand and an offhand axe on a door.
+The redstone probe's `dispense_transform`
+layout checks waxing a pair and dispensing against an already waxed block.
+
+### Pack replacement
+
+Use a separate world and data directory for the axe replacement. The first
+rule names a list, the second a tag. Oak logs match both. Stone reaches the
+fallback. All four clicks cost two durability.
+
+```sh
+work="$(mktemp -d)"
+tools/farm-probe/run.sh "$work" transform-pack
+cp -as "$(realpath data/generated)" "$work/generated"
+cp --remove-destination tools/farm-probe/axe.json "$work/generated/data/minecraft/block_transformer/axe.json"
+GLOWBERRY_DATA_DIR="$work/generated" GLOWBERRY_TRANSFORM_TRACE="$work/transform-pack.txt" \
+  cargo test -p glowberry-server --lib matches_vanilla_transform_trace
+```
+
+Adding `"transform_type": "unknown"` to the action makes vanilla refuse
+the pack during registry loading. The server test
+`invalid_transformer_names_the_pack_and_field` checks this refusal.
 
 ## Copper
 

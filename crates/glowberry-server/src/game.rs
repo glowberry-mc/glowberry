@@ -2097,13 +2097,15 @@ impl Game {
             }
             consumed = result == UseResult::Consumed;
             pass = result == UseResult::Ignored;
-            if let UseResult::WoreTool(cost) = result {
+            if let UseResult::WoreTool(cost) | UseResult::BlockWear(cost) = result {
                 wear = cost;
             }
             effects_out = level.effects;
             // Vanilla checks the top of the world twice over, and says so twice.
-            let placing = !matches!(result, UseResult::Done | UseResult::DefaultAction)
-                && is_placement_attempt(item, world.mob_registry());
+            let placing = !matches!(
+                result,
+                UseResult::Done | UseResult::BlockWear(_) | UseResult::DefaultAction
+            ) && is_placement_attempt(item, world.mob_registry());
             let face = hit.face;
             if placing && face == Direction::Up && pos.y >= max_y {
                 messages.extend([too_high(), too_high()]);

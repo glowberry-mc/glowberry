@@ -189,7 +189,7 @@ pub fn ignite(
     if super::interactions::lightable(target) {
         use glowberry_terrain::random::Rng;
         let pitch = level.block_random().map_or(1.0, |rng| {
-            if result == UseResult::WoreTool(1) {
+            if matches!(result, UseResult::WoreTool(_)) {
                 0.8 + 0.4 * rng.next_float()
             } else {
                 1.0 + (rng.next_float() - rng.next_float()) * 0.2

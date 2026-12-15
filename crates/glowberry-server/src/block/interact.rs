@@ -93,6 +93,8 @@ pub enum UseResult {
     Placed(BlockPos),
     /// Durability cost of a successful use.
     WoreTool(u16),
+    /// A block reaction wears the tool without awarding an item use.
+    BlockWear(u16),
     /// A survival player used up one of the held items.
     Consumed,
 }
@@ -115,7 +117,9 @@ pub fn use_item_on(
         if (level.rules.behaviour(state).interact_item)(level, hit, state, actor, hand, item) {
             return UseResult::Done;
         }
-        if (level.rules.interact(state))(level, hit.pos, state, actor) {
+        // Only a main-hand click tries the block's default action. An offhand
+        // axe can scrape a door or revive a statue without opening or posing it.
+        if hand == Hand::Main && (level.rules.interact(state))(level, hit.pos, state, actor) {
             return UseResult::DefaultAction;
         }
     }

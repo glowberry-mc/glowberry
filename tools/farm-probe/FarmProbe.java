@@ -109,10 +109,10 @@ public final class FarmProbe {
         }
         try (var trace = new PrintWriter(output.toFile())) {
             world.getRandom().setSeed(43);
-            var player = farmer(world, mode.equals("transform") ? heard : null);
+            var player = farmer(world, mode.startsWith("transform") ? heard : null);
             player.setPos(6.5, 80, 8.5);
-            if (mode.equals("transform")) {
-                transform(world, trace, player);
+            if (mode.startsWith("transform")) {
+                transform(world, trace, player, mode.equals("transform-pack"));
                 trace.println("end");
             } else if (mode.equals("copper")) {
                 copper(world, trace);
@@ -180,7 +180,7 @@ public final class FarmProbe {
     static final StringBuilder heard = new StringBuilder();
     static final StringBuilder nearby = new StringBuilder();
 
-    static void transform(ServerLevel world, PrintWriter out, ServerPlayer player) throws Exception {
+    static void transform(ServerLevel world, PrintWriter out, ServerPlayer player, boolean pack) throws Exception {
         var players = world.getServer().getPlayerList().getPlayers();
         players.add(player);
         var observer = farmer(world, nearby);
@@ -188,6 +188,13 @@ public final class FarmProbe {
         players.add(observer);
         var component = net.minecraft.core.component.DataComponents.BLOCK_TRANSFORMER;
         reset(world, P.below(), state("stone"));
+        if (pack) {
+            for (String block : new String[]{"dirt", "oak_log", "birch_log", "stone"})
+                click(world, out, player, new ItemStack(Items.IRON_AXE), state(block), "normal", "-");
+            players.remove(observer);
+            players.remove(player);
+            return;
+        }
         for (var item : BuiltInRegistries.ITEM) {
             var stack = new ItemStack(item);
             if (item != Items.HONEYCOMB && !stack.has(component)) continue;
@@ -236,19 +243,66 @@ public final class FarmProbe {
                 click(world, out, player, stack.copy(), state(block), "normal", "removed");
             }
         }
+        extraClicks(world, out, player);
         players.remove(observer);
         players.remove(player);
     }
 
+    static void extraClicks(ServerLevel world, PrintWriter out, ServerPlayer player) throws Exception {
+        var component = net.minecraft.core.component.DataComponents.BLOCK_TRANSFORMER;
+        // Honeycomb with its component removed, and with the axe transformer.
+        var bare = new ItemStack(Items.HONEYCOMB);
+        bare.remove(component);
+        for (String block : new String[]{"copper_block", "oak_log[axis=z]"})
+            click(world, out, player, bare.copy(), state(block), "normal", "removed");
+        var axeComb = new ItemStack(Items.HONEYCOMB);
+        axeComb.set(component, new ItemStack(Items.IRON_AXE).get(component));
+        for (String block : new String[]{"copper_block", "exposed_copper", "waxed_copper_block", "oak_log[axis=z]", "dirt"})
+            click(world, out, player, axeComb.copy(), state(block), "normal", "axe");
+        // Hoe with the axe transformer.
+        var hoeAxe = new ItemStack(Items.IRON_HOE);
+        hoeAxe.set(component, new ItemStack(Items.IRON_AXE).get(component));
+        for (String block : new String[]{"oak_log[axis=z]", "dirt", "rooted_dirt"})
+            click(world, out, player, hoeAxe.copy(), state(block), "normal", "axe");
+        // An offhand click bypasses the default action on a door too.
+        click(world, out, player, new ItemStack(Items.IRON_AXE), state("exposed_copper_door"), "plain_off", "-");
+        // Axe without sneaking on every statue.
+        for (var block : BuiltInRegistries.BLOCK) {
+            String key = BuiltInRegistries.BLOCK.getKey(block).getPath();
+            if (!key.endsWith("copper_golem_statue")) continue;
+            for (String mode : new String[]{"plain", "plain_creative", "plain_off"}) {
+                click(world, out, player, new ItemStack(Items.IRON_AXE), block.defaultBlockState(), mode, "-");
+            }
+        }
+        // Shovel with its transformer removed on campfires.
+        var shovel = new ItemStack(Items.IRON_SHOVEL);
+        shovel.remove(component);
+        click(world, out, player, shovel.copy(), state("soul_campfire"), "sneak", "removed");
+        // A nearly broken axe strips and breaks.
+        var worn = new ItemStack(Items.WOODEN_AXE);
+        worn.setDamageValue(worn.getMaxDamage() - 1);
+        click(world, out, player, worn, state("oak_log"), "normal", "-");
+        for (String block : new String[]{"exposed_copper_chest", "waxed_copper_chest"}) {
+            for (var item : java.util.List.of(Items.HONEYCOMB, Items.IRON_AXE))
+                click(world, out, player, new ItemStack(item), state(block + "[type=left]"), "pair", "-");
+        }
+        // Honeycomb stack of three.
+        var three = new ItemStack(Items.HONEYCOMB, 3);
+        click(world, out, player, three, state("cut_copper_stairs[facing=east,half=top,waterlogged=true]"), "normal", "-");
+        click(world, out, player, new ItemStack(Items.HONEYCOMB, 3), state("cut_copper_stairs"), "creative", "-");
+    }
+
     static void click(ServerLevel world, PrintWriter out, ServerPlayer player, ItemStack stack,
             BlockState initial, String mode, String override) throws Exception {
+        boolean plain = mode.startsWith("plain");
+        if (plain) mode = mode.equals("plain") ? "normal" : mode.substring(6);
         var hand = mode.equals("off") ? InteractionHand.OFF_HAND : HAND;
         var face = mode.equals("down") ? Direction.DOWN : Direction.EAST;
         player.setGameMode(mode.equals("creative") ? GameType.CREATIVE : GameType.SURVIVAL);
-        boolean sneak = mode.equals("sneak") || initial.getBlock() instanceof net.minecraft.world.level.block.ChestBlock
+        boolean sneak = !plain && (mode.equals("sneak") || initial.getBlock() instanceof net.minecraft.world.level.block.ChestBlock
             || initial.getBlock() instanceof net.minecraft.world.level.block.DoorBlock
             || initial.getBlock() instanceof net.minecraft.world.level.block.TrapDoorBlock
-            || initial.hasProperty(BlockStateProperties.COPPER_GOLEM_POSE);
+            || initial.hasProperty(BlockStateProperties.COPPER_GOLEM_POSE));
         player.setShiftKeyDown(sneak);
         player.setItemInHand(HAND, ItemStack.EMPTY);
         player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
@@ -257,14 +311,23 @@ public final class FarmProbe {
         reset(world, P.above(), initial.getBlock() instanceof net.minecraft.world.level.block.DoorBlock
             ? initial.setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER)
             : mode.equals("blocked") ? state("stone") : state("air"));
+        var partner = mode.equals("pair") ? initial.setValue(BlockStateProperties.CHEST_TYPE,
+            net.minecraft.world.level.block.state.properties.ChestType.RIGHT) : Blocks.AIR.defaultBlockState();
+        reset(world, P.east(), partner);
         reset(world, P, initial);
+        int count = stack.getCount(), damage = stack.getDamageValue();
         heard.setLength(0);
         nearby.setLength(0);
         String name = BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
+        var usedItem = stack.getItem();
+        int usedBefore = player.getStats().getValue(net.minecraft.stats.Stats.ITEM_USED.get(usedItem));
         player.gameMode.useItemOn(player, world, stack, hand, new BlockHitResult(Vec3.atCenterOf(P), face, P, false));
+        int usedAfter = player.getStats().getValue(net.minecraft.stats.Stats.ITEM_USED.get(usedItem));
         var held = player.getItemInHand(hand);
-        out.printf("%s %s %d %s %d %d %d -%s -%s", name, override, Block.getId(initial), sneak ? mode + "+" : mode,
-            Block.getId(world.getBlockState(P)), held.getCount(), held.getDamageValue(), heard, nearby);
+        out.printf("%s %s %d %s %d %d %d -%s -%s %d %d %d %d %d", name, override,
+            Block.getId(initial), sneak ? mode + "+" : mode, Block.getId(world.getBlockState(P)),
+            held.getCount(), held.getDamageValue(), heard, nearby, usedAfter - usedBefore, count, damage,
+            Block.getId(partner), Block.getId(world.getBlockState(P.east())));
         for (var drop : world.getEntitiesOfClass(ItemEntity.class, new AABB(P).inflate(2))) {
             out.printf(" %s:%d", BuiltInRegistries.ITEM.getKey(drop.getItem().getItem()).getPath(), drop.getItem().getCount());
             drop.discard();

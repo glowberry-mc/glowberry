@@ -541,7 +541,9 @@ fn touch(game: &mut Game, pos: BlockPos, action: &str, out: &mut String, prefix:
                 UseResult::Consumed | UseResult::Placed(_) => {
                     player.inventory.consume(false, 1);
                 }
-                UseResult::WoreTool(cost) => game.damage_held_item(0, false, cost),
+                UseResult::WoreTool(cost) | UseResult::BlockWear(cost) => {
+                    game.damage_held_item(0, false, cost)
+                }
                 _ => {}
             }
             game.apply_effects(effects);

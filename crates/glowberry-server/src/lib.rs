@@ -199,6 +199,8 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     };
 
     // Refuse an unusable world before initialising a guest or accepting logins.
+    // Linked mods can supply resources without a pack listing. Send the full
+    // registry whenever one is linked so clients see any replacements.
     let mut custom_transformers = linked.is_some();
     let world = match world::World::open_with_content(
         &shared.config,

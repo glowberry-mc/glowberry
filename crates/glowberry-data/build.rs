@@ -591,6 +591,9 @@ fn gen_tags(out: &mut String, data_root: &Path, ids: &IdMaps) -> TagMap {
             tag_module(registry)
         )
         .unwrap();
+        if registry == "minecraft:block" {
+            writeln!(keys, "pub(crate) const REGISTRY: u8 = {registry_index};").unwrap();
+        }
         let mut mod_keys = String::new();
         for (index, name) in tags.keys().enumerate() {
             let mut ordered = Vec::new();
