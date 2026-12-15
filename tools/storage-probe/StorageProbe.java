@@ -197,6 +197,15 @@ public final class StorageProbe {
                 if (slot.mayPlace(new ItemStack(item))) out.println("pay " + BuiltInRegistries.ITEM.getKey(item));
             slot.set(new ItemStack(Items.DIAMOND));
             player.containerMenu.broadcastChanges();
+            if (level == 1) {
+                var illegal = new ServerboundSetBeaconPacket(Optional.of(MobEffects.STRENGTH), Optional.empty());
+                buffer.clear();
+                ServerboundSetBeaconPacket.STREAM_CODEC.encode(buffer, illegal);
+                var hex = ByteBufUtil.hexDump(buffer);
+                player.connection.handleSetBeaconPacket(illegal);
+                player.containerMenu.broadcastChanges();
+                out.println("illegal " + hex + " " + slot.getItem().getCount() + " " + beacon.getUpdateTag(world.registryAccess()));
+            }
             var request = new ServerboundSetBeaconPacket(Optional.of(MobEffects.SPEED),
                 level == 4 ? Optional.of(MobEffects.SPEED) : Optional.empty());
             buffer.clear();
@@ -223,18 +232,64 @@ public final class StorageProbe {
             out.println("reach " + x + " " + player.hasEffect(MobEffects.SPEED));
             player.removeAllEffects();
         }
+        for (int y : new int[]{319,320,321,400,574,575,576,600}) {
+            time.setGameTime(time.getGameTime() + 80);
+            player.setPos(0.5, y, 0.5);
+            BeaconBlockEntity.tick(world, pos, beacon.getBlockState(), beacon);
+            out.println("height " + y + " " + player.hasEffect(MobEffects.SPEED));
+            player.removeAllEffects();
+        }
         player.setPos(0.5, 140, 2.5);
         world.setBlockAndUpdate(pos.above(), BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.parse("red_stained_glass")).defaultBlockState());
         for (var block : List.of(BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.parse("blue_stained_glass_pane")), Blocks.BEDROCK, Blocks.TINTED_GLASS, Blocks.STONE, Blocks.AIR)) {
             world.setBlockAndUpdate(pos.above(3), block.defaultBlockState());
+            // These are the inputs the client receives to draw the coloured sections.
+            for (int height : new int[]{1,3}) {
+                var at = pos.above(height);
+                buffer.clear();
+                ClientboundBlockUpdatePacket.STREAM_CODEC.encode(buffer, new ClientboundBlockUpdatePacket(world, at));
+                out.println("filter " + height + " " + BuiltInRegistries.BLOCK.getKey(world.getBlockState(at).getBlock())
+                    + " " + ByteBufUtil.hexDump(buffer));
+            }
             for (int i = 0; i < 2; i++) {
                 time.setGameTime(time.getGameTime() + 80);
                 BeaconBlockEntity.tick(world, pos, beacon.getBlockState(), beacon);
-                out.println("beam " + BuiltInRegistries.BLOCK.getKey(block) + " " +
+                out.println("beam " + BuiltInRegistries.BLOCK.getKey(block) + " " + player.hasEffect(MobEffects.SPEED) + " " +
                     beacon.getBeamSections().stream().map(s -> Integer.toHexString(s.getColor()) + "/" + s.getHeight()).toList()
                     + " " + beacon.saveWithoutMetadata(world.registryAccess()));
+                player.removeAllEffects();
             }
         }
+        recording = false;
+        var award = server.getAdvancements().get(net.minecraft.resources.Identifier.withDefaultNamespace("nether/create_beacon"));
+        var progress = player.getAdvancements();
+
+        // The plot straddles four chunks. Revoke the award after activation
+        // so a repeat on the next base check is visible in the recording.
+        for (int[] point : new int[][]{
+            {0,0}, {-11,0}, {-10,0}, {9,0}, {10,0}, {0,-11}, {0,-10}, {0,-9},
+            {0,4}, {0,5}, {0,6}, {0,7}, {0,8}, {0,9}
+        }) {
+            for (var key : award.value().criteria().keySet()) progress.revoke(award, key);
+            player.setPos(point[0]+0.5, 140+point[1], 0.5);
+            boolean tall = point[0] == 0 && point[1] == 0;
+            world.setBlockAndUpdate(pos.above(19), (tall ? Blocks.GLASS : Blocks.AIR).defaultBlockState());
+            beacon = (BeaconBlockEntity)reload(beacon);
+            for (int i = 1; i <= (tall ? 7 : 3); i++) {
+                if (i == 3 && !tall)
+                    for (var key : award.value().criteria().keySet()) progress.revoke(award, key);
+                time.setGameTime(time.getGameTime()+80);
+                recording = true;
+                BeaconBlockEntity.tick(world, pos, beacon.getBlockState(), beacon);
+                recording = false;
+                out.println("column " + point[0] + " " + point[1] + " " + i + " " + !beacon.getBeamSections().isEmpty()
+                    + " " + progress.getOrStartProgress(award).isDone() + " " + beacon.getUpdateTag(world.registryAccess()));
+            }
+        }
+        player.removeAllEffects();
+        player.setPos(0.5,140,2.5);
+        recording = true;
+        out.println("remove");
         for (var p : BlockPos.betweenClosed(pos.offset(-1,-1,-1), pos.offset(1,1,1)))
             world.setBlockAndUpdate(p, Blocks.WATER.defaultBlockState());
         world.setBlockAndUpdate(pos, Blocks.CONDUIT.defaultBlockState());
@@ -250,6 +305,16 @@ public final class StorageProbe {
         player.setPos(1.5, 140, 0.5);
         player.doTick();
         out.println("wet " + player.isInWater() + " " + mob.isInWater());
+        var passive = EntityTypes.COW.create(world, EntitySpawnReason.COMMAND);
+        var dry = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
+        world.setBlockAndUpdate(pos.east(5), Blocks.WATER.defaultBlockState());
+        passive.setPos(5.5,140,0.5);
+        dry.setPos(6.5,140,0.5);
+        for (var other : List.of(passive, dry)) {
+            other.setNoAi(true);
+            world.addFreshEntity(other);
+            world.tickNonPassenger(other);
+        }
         var frame = new java.util.ArrayList<BlockPos>();
         for (int x = -2; x <= 2; x++) for (int y = -2; y <= 2; y++) for (int z = -2; z <= 2; z++)
             if (x*y*z == 0 && Math.max(Math.abs(x), Math.max(Math.abs(y), Math.abs(z))) == 2)
@@ -293,6 +358,41 @@ public final class StorageProbe {
                 out.println("dry " + conduit.isActive());
                 world.setBlockAndUpdate(pos.below(), Blocks.WATER.defaultBlockState());
             }
+        }
+        recording = false;
+        for (var at : frame) world.setBlockAndUpdate(at, Blocks.PRISMARINE.defaultBlockState());
+        for (int i = 0; i < 16; i++) {
+            if (i == 8) {
+                world.setBlockAndUpdate(pos.east(6), Blocks.WATER.defaultBlockState());
+                world.tickNonPassenger(dry);
+            }
+            world.removeBlockEntity(pos);
+            world.setBlockEntity(new ConduitBlockEntity(pos, world.getBlockState(pos)));
+            conduit = (ConduitBlockEntity)world.getBlockEntity(pos);
+            time.setGameTime(time.getGameTime()+40);
+            ConduitBlockEntity.serverTick(world, pos, conduit.getBlockState(), conduit);
+            var tag = conduit.getUpdateTag(world.registryAccess());
+            var victim = tag.read("Target", net.minecraft.core.UUIDUtil.CODEC).orElseThrow();
+            out.println("target " + dry.isInWaterOrRain() + " " + (victim.equals(mob.getUUID()) ? "first"
+                : victim.equals(dry.getUUID()) ? "second" : "passive"));
+        }
+        world.setRainLevel(1);
+        world.setBlockAndUpdate(pos.east(6), Blocks.STONE.defaultBlockState());
+        world.tickNonPassenger(dry);
+        out.println("exposed " + world.isRainingAt(dry.blockPosition()) + " " + world.isRainingAt(BlockPos.containing(dry.getEyePosition())) + " " + dry.isInWaterOrRain());
+        // Observe registration order after a real level tick, independently of
+        // the individual ticker calls used to isolate structure changes above.
+        var ticking = net.minecraft.world.level.Level.class.getDeclaredField("blockEntityTickers");
+        ticking.setAccessible(true);
+        var blocks = List.of(Blocks.BEACON, Blocks.HOPPER, Blocks.CONDUIT, Blocks.FURNACE);
+        for (int i = 0; i < blocks.size(); i++)
+            world.setBlockAndUpdate(pos.east(8 + i), blocks.get(i).defaultBlockState());
+        world.tick(() -> true);
+        for (var entry : (List<?>)ticking.get(world)) {
+            var ticker = (TickingBlockEntity)entry;
+            var at = ticker.getPos();
+            if (at.getX() >= 8 && at.getX() <= 11 && at.getY() == 140 && at.getZ() == 0)
+                out.println("order " + BuiltInRegistries.BLOCK.getKey(world.getBlockState(at).getBlock()));
         }
         world.getServer().getPlayerList().remove(player);
     }

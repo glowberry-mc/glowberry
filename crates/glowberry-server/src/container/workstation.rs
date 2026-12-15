@@ -110,19 +110,13 @@ impl Workstation {
         if self.kind != StationKind::Beacon {
             return;
         }
-        let Some(data) = store.metadata(self.pos) else {
+        let Some(beacon) = store.beacon(self.pos) else {
             return;
         };
-        let power = |key| {
-            data.str(key)
-                .and_then(crate::effects::EffectId::named)
-                .map_or(0, |id| i16::from(id.0) + 1)
-        };
-        let values = [
-            data.int("Levels").unwrap_or_default() as i16,
-            power("primary_effect"),
-            power("secondary_effect"),
-        ];
+        let [primary, secondary] = beacon
+            .powers
+            .map(|power| power.map_or(0, |id| i16::from(id.0) + 1));
+        let values = [beacon.level() as i16, primary, secondary];
         sync_properties(
             id,
             (&mut self.properties[..3]).try_into().unwrap(),

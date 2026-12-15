@@ -22,6 +22,8 @@
 pub mod bench;
 pub mod chunk;
 mod chunks;
+mod powers;
+pub use powers::{BeaconTick, ConduitTick};
 mod claims;
 mod dimension;
 #[cfg(feature = "embedded")]
@@ -235,8 +237,8 @@ pub enum InventoryTick {
     Brewing,
     Hopper(HopperTick),
     Hive,
-    Beacon,
-    Conduit,
+    Beacon(BeaconTick),
+    Conduit(ConduitTick),
     Idle,
 }
 
@@ -367,6 +369,8 @@ pub struct World {
     pub(crate) sign_editors: HashMap<BlockPos, (i32, bool)>,
     pub(crate) open_inventories: OpenInventories,
     pub(crate) shulker_lids: Vec<(BlockPos, u8)>,
+    /// Deactivation sounds for block changes, including plain replacements.
+    pub(crate) removed_beacons: Vec<BlockPos>,
     /// Containers whose contents changed, for the comparators reading them.
     pub(crate) container_changes: Vec<BlockPos>,
     /// Chance in what blocks do by themselves, such as which slot a
@@ -740,6 +744,7 @@ impl World {
             open_inventories: OpenInventories::default(),
             shulker_lids: Vec::new(),
             sign_editors: HashMap::new(),
+            removed_beacons: Vec::new(),
             container_changes: Vec::new(),
             rng: crate::rng::new(),
             block_random: glowberry_terrain::random::Legacy::new(
@@ -1681,6 +1686,9 @@ impl World {
         }
         let chunk = self.chunks.get_mut(&at)?;
         let old = chunk.set_block(x, pos.y, z, state);
+        if old == block::BEACON {
+            self.removed_beacons.push(pos);
+        }
         #[cfg(test)]
         if old != state
             && let Some(trace) = &mut self.trace
@@ -1967,14 +1975,33 @@ impl World {
         self.time.saturating_sub(i64::from(still_to_tick))
     }
 
-    pub fn tick_inventory(&mut self, pos: BlockPos) -> Option<InventoryTick> {
+    pub fn tick_inventory(
+        &mut self,
+        pos: BlockPos,
+        rng: &mut crate::rng::Rng,
+    ) -> Option<InventoryTick> {
         let local = LocalPos::from_block(pos)?;
         let at = ChunkPos::of_block(pos);
         let chunk = self.chunks.get(&at)?;
         let entry = chunk.block_entity(local)?;
         let hopper = match &entry.data {
-            BlockEntityData::Beacon(..) => return Some(InventoryTick::Beacon),
-            BlockEntityData::Conduit(..) => return Some(InventoryTick::Conduit),
+            BlockEntityData::Beacon(data) => {
+                let tick = powers::beacon(self, chunk, pos, data);
+                if let InventoryTick::Beacon(change) = &tick
+                    && change.level != i32::from(data.saved_level)
+                {
+                    let BlockEntityData::Beacon(data) =
+                        &mut self.chunks.get_mut(&at)?.block_entity_mut(local)?.data
+                    else {
+                        unreachable!()
+                    };
+                    data.saved_level = change.level as u8;
+                }
+                return Some(tick);
+            }
+            BlockEntityData::Conduit(data, clock) => {
+                return Some(powers::conduit(self, pos, data, clock, rng));
+            }
             BlockEntityData::Furnace(furnace) => {
                 return if furnace.is_at_rest() {
                     Some(InventoryTick::Furnace(FurnaceTick::default()))

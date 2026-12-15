@@ -77,6 +77,9 @@ pub trait BlockEntityStore {
     fn furnace_mut(&mut self, _pos: BlockPos) -> Option<&mut Furnace> {
         None
     }
+    fn beacon(&self, _pos: BlockPos) -> Option<&crate::block_entity::Beacon> {
+        None
+    }
     fn metadata(&self, _pos: BlockPos) -> Option<&glowberry_nbt::Compound> {
         None
     }
@@ -99,6 +102,12 @@ impl BlockEntityStore for World {
         }
     }
 
+    fn beacon(&self, pos: BlockPos) -> Option<&crate::block_entity::Beacon> {
+        match &self.block_entity(pos)?.data {
+            crate::block_entity::BlockEntityData::Beacon(beacon) => Some(beacon),
+            _ => None,
+        }
+    }
     fn metadata(&self, pos: BlockPos) -> Option<&glowberry_nbt::Compound> {
         self.block_entity(pos)?.metadata()
     }

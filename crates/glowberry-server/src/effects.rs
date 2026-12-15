@@ -56,6 +56,7 @@ impl Effect {
         }
     }
 
+    /// Ambient effect refreshed by a beacon or conduit.
     pub fn area(id: EffectId, duration: i32, amplifier: u8) -> Self {
         Self {
             flags: AMBIENT | PARTICLES | ICON,

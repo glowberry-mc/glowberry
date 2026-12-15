@@ -93,3 +93,30 @@ fn workstation_outcomes_match_vanilla() {
     assert_eq!((smiths, banners), (11, 50));
     assert_eq!(update.bytes(update.remaining()).unwrap(), display.unwrap());
 }
+
+#[test]
+fn beacon_payments_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_BEACON_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let payments: std::collections::HashSet<_> = trace
+        .lines()
+        .filter_map(|line| line.strip_prefix("pay "))
+        .collect();
+    assert!(!payments.is_empty());
+    let menu = View {
+        maps: None,
+        station: &mut Workstation::new(BlockPos::new(0, 140, 0), StationKind::Beacon),
+        inventory: &mut Inventory::new(),
+    };
+    for i in 0..ItemId::COUNT {
+        let item = ItemId(i as u16);
+        assert_eq!(
+            menu.accepts(0, &ItemStack::new(item, 1, None)),
+            payments.contains(item.name()),
+            "{}",
+            item.name()
+        );
+    }
+}

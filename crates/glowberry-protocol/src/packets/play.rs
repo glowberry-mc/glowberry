@@ -73,8 +73,9 @@ pub enum Serverbound {
         pages: Vec<String>,
         title: Option<String>,
     },
-    /// The player picked a trade in a merchant menu.
+    /// Primary and secondary powers requested in a beacon menu.
     SetBeacon([Option<i32>; 2]),
+    /// The player picked a trade in a merchant menu.
     SelectTrade(i32),
     /// The client changed its selected hotbar slot.
     SetCarriedItem(i16),

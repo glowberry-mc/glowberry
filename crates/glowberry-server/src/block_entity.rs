@@ -19,7 +19,7 @@ use glowberry_protocol::{
 };
 use tracing::warn;
 
-use crate::world::chunk::ChunkPos;
+use crate::{effects::EffectId, world::chunk::ChunkPos};
 
 pub mod brewing;
 pub mod campfire;
@@ -434,12 +434,65 @@ impl MovingNbt for MovingBlock {
 }
 
 #[derive(Clone, Debug)]
+pub struct Beacon {
+    pub saved_level: u8,
+    pub powers: [Option<EffectId>; 2],
+    pub scan: TickScratch,
+    pub extra: Option<Box<Compound>>,
+}
+
+impl Beacon {
+    pub const CHECKED: u16 = 1 << 14;
+    const KEYS: [&'static str; 2] = ["primary_effect", "secondary_effect"];
+
+    fn load(mut nbt: Box<Compound>) -> Self {
+        let saved_level = nbt.int("Levels").unwrap_or_default().clamp(0, 4) as u8;
+        for key in ["id", "x", "y", "z", "keepPacked", "Levels"] {
+            nbt.remove(key);
+        }
+        if nbt.compound("components").is_some_and(Compound::is_empty) {
+            nbt.remove("components");
+        }
+        let powers = Self::KEYS.map(|key| {
+            let id = EffectId::named(nbt.str(key)?)?;
+            nbt.remove(key);
+            Some(id)
+        });
+        Self {
+            saved_level,
+            powers,
+            scan: TickScratch::new(0),
+            extra: (!nbt.is_empty()).then_some(nbt),
+        }
+    }
+
+    /// The menu starts at zero on load. Keep the on-disk value until a base check.
+    pub fn level(&self) -> i32 {
+        if self.scan.get() & Self::CHECKED == 0 {
+            0
+        } else {
+            i32::from(self.saved_level)
+        }
+    }
+
+    fn write(&self, mut data: Compound, level: i32) -> Compound {
+        data.insert("Levels", level);
+        for (key, power) in Self::KEYS.into_iter().zip(self.powers) {
+            if let Some(id) = power {
+                data.insert(key, id.name());
+            }
+        }
+        data
+    }
+}
+
+#[derive(Clone, Debug)]
 pub enum BlockEntityData {
     Storage(StorageBlockEntity),
     Furnace(Box<Furnace>),
     Campfire(Box<campfire::Campfire>),
     Hive(Box<Hive>),
-    Beacon(Box<Compound>, TickScratch),
+    Beacon(Beacon),
     Conduit(Box<Compound>, TickScratch),
     /// A comparator's output level, which vanilla keeps beside the block.
     Comparator(u8),
@@ -457,27 +510,28 @@ impl BlockEntityData {
             BlockEntityData::Storage(storage) => storage.extra.as_deref(),
             BlockEntityData::Furnace(furnace) => Some(&furnace.extra),
             BlockEntityData::Hive(hive) => Some(&hive.data),
-            Self::Beacon(nbt, _) | Self::Conduit(nbt, _) | Self::Unmodelled(nbt) => Some(nbt),
+            Self::Beacon(beacon) => beacon.extra.as_deref(),
+            Self::Conduit(nbt, _) | Self::Unmodelled(nbt) => Some(nbt),
             _ => None,
         }
     }
 
+    /// Only the fields sent in chunk and block entity update packets.
     pub fn power_update(&self) -> Option<(&'static str, Tag)> {
-        let (id, data, keys): (_, _, &[&str]) = match self {
-            Self::Beacon(data, _) => (
+        let (id, tag) = match self {
+            Self::Beacon(beacon) => (
                 "minecraft:beacon",
-                data,
-                &["Levels", "primary_effect", "secondary_effect"],
+                beacon.write(Compound::new(), beacon.level()),
             ),
-            Self::Conduit(data, _) => ("minecraft:conduit", data, &["Target"]),
+            Self::Conduit(data, _) => {
+                let mut tag = Compound::new();
+                if let Some(target) = data.get("Target") {
+                    tag.insert("Target", target.clone());
+                }
+                ("minecraft:conduit", tag)
+            }
             _ => return None,
         };
-        let mut tag = Compound::new();
-        for &key in keys {
-            if let Some(value) = data.get(key) {
-                tag.insert(key, value.clone());
-            }
-        }
         Some((id, Tag::compound(tag)))
     }
 
@@ -495,7 +549,7 @@ impl BlockEntityData {
         ) || matches!(self, Self::Hive(hive) if !hive.occupants().is_empty())
     }
 
-    pub fn from_nbt(mut nbt: Box<Compound>) -> Self {
+    pub fn from_nbt(nbt: Box<Compound>) -> Self {
         let id = nbt.str("id").unwrap_or_default();
         if let Some(kind) = StorageKind::from_id(id) {
             Self::Storage(parse_storage(kind, *nbt))
@@ -506,9 +560,7 @@ impl BlockEntityData {
         } else if id == campfire::ID {
             Self::Campfire(Box::new(campfire::Campfire::load(*nbt)))
         } else if id == "minecraft:beacon" {
-            // Vanilla saves the level but starts each visit with a fresh scan.
-            nbt.insert("Levels", 0);
-            Self::Beacon(nbt, TickScratch::new(0))
+            Self::Beacon(Beacon::load(nbt))
         } else if id == "minecraft:conduit" {
             Self::Conduit(nbt, TickScratch::new(0))
         } else if id == "minecraft:beehive" {
@@ -728,7 +780,16 @@ impl BlockEntityData {
             Self::Lectern(desk) => desk.save(base("minecraft:lectern")),
             Self::EndPortal => base("minecraft:end_portal"),
             Self::Hive(hive) => hive.snapshot(time),
-            Self::Beacon(nbt, _) | Self::Conduit(nbt, _) | Self::Unmodelled(nbt) => (**nbt).clone(),
+            Self::Beacon(beacon) => {
+                let mut data = base("minecraft:beacon").with("components", Compound::new());
+                if let Some(extra) = &beacon.extra {
+                    for (key, value) in extra.iter() {
+                        data.insert(key, value.clone());
+                    }
+                }
+                beacon.write(data, i32::from(beacon.saved_level))
+            }
+            Self::Conduit(nbt, _) | Self::Unmodelled(nbt) => (**nbt).clone(),
         }
     }
 }
@@ -779,13 +840,16 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
             BlockEntityData::EndPortal => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of("minecraft:end_portal"))
                 .map(|id| id as i32),
-            BlockEntityData::Beacon(nbt, _)
-            | BlockEntityData::Conduit(nbt, _)
-            | BlockEntityData::Unmodelled(nbt) => nbt.str("id").and_then(|id| {
-                StaticRegistry::get("minecraft:block_entity_type")
-                    .and_then(|r| r.id_of(id))
-                    .map(|i| i as i32)
-            }),
+            BlockEntityData::Beacon(_) => StaticRegistry::get("minecraft:block_entity_type")
+                .and_then(|r| r.id_of("minecraft:beacon"))
+                .map(|id| id as i32),
+            BlockEntityData::Conduit(nbt, _) | BlockEntityData::Unmodelled(nbt) => {
+                nbt.str("id").and_then(|id| {
+                    StaticRegistry::get("minecraft:block_entity_type")
+                        .and_then(|r| r.id_of(id))
+                        .map(|i| i as i32)
+                })
+            }
         };
         if let Some(type_id) = type_id {
             entries.push((be, type_id));
