@@ -122,7 +122,10 @@ fn change(
     let text = if let [only] = targets[..] {
         Text::translate(
             single,
-            [count.into(), display_name(&game.players[only]).into()],
+            [
+                count.into(),
+                display_name(game.world.board(), &game.players[only]).into(),
+            ],
         )
     } else {
         Text::translate(multiple, [count.into(), (targets.len() as i32).into()])

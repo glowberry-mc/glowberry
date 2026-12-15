@@ -119,7 +119,7 @@ impl Game {
                 let display = self.world.board().objectives[id]
                     .bool("display_auto_update")
                     .unwrap_or(false)
-                    .then(|| commands::player_name(self.world.board(), player).to_nbt());
+                    .then(|| commands::display_name(self.world.board(), player).to_nbt());
                 let score = self.world.board_mut().score_mut(&player.name, id);
                 score.value = value;
                 if let Some(display) = display {
@@ -177,6 +177,10 @@ use glowberry_protocol::packets::scoreboard::{Location, Point, Waypoint};
 const DEFAULT: &str = "minecraft:default";
 #[derive(Default)]
 pub(crate) struct Beacon {
+    pub(super) ranges: Option<[f64; 2]>,
+    last: Option<([i32; 3], f64)>,
+    receive: f64,
+    view: i32,
     viewers: std::collections::BTreeMap<ConnId, Point>,
     colour: Option<i32>,
     style: Option<Box<str>>,
@@ -201,8 +205,46 @@ impl Player {
         } else {
             "minecraft:waypoint_receive_range"
         };
-        range(self.data.as_ref().map(|data| &data.data), key, 60_000_000.)
+        let base = range(self.data.as_ref().map(|data| &data.data), key, 60_000_000.);
+        self.equipment()
+            .into_iter()
+            .fold(base, |value, (slot, stack)| {
+                equipped(&stack, slot, key, value)
+            })
     }
+}
+fn equipped(stack: &ItemStack, slot: u8, key: &str, base: f64) -> f64 {
+    if stack.is_empty() {
+        return base;
+    }
+    let hidden = slot == 5
+        && key == "minecraft:waypoint_transmit_range"
+        && stack
+            .item()
+            .default_component("minecraft:attribute_modifiers")
+            .is_some_and(|list| {
+                list.as_array().is_some_and(|entries| {
+                    entries.iter().any(|m| {
+                        m["type"] == key
+                            && m["slot"] == "head"
+                            && m["operation"] == "add_multiplied_total"
+                            && m["amount"] == -1.0
+                    })
+                })
+            });
+    let group = if slot < 2 {
+        [0, i32::from(slot) + 1, 3]
+    } else {
+        [0, i32::from(slot) + 2, 8]
+    };
+    f64::from(super::mobs::equipment_attribute(
+        stack,
+        key,
+        &group,
+        base,
+        if hidden { 0. } else { base },
+        60_000_000.,
+    ))
 }
 pub(crate) fn mob_range(nbt: Option<&glowberry_nbt::Compound>) -> f64 {
     range(nbt, "minecraft:waypoint_transmit_range", 0.)
@@ -264,6 +306,30 @@ impl Game {
             .world
             .game_rules()
             .get_bool("minecraft:locator_bar", true);
+        // Saved attributes are fixed for the session. sync_hands invalidates
+        // both ranges when an equipment slot changes.
+        let mut moved = smallvec::SmallVec::<[usize; 8]>::new();
+        for (index, p) in self.players.iter_mut().enumerate() {
+            let ranges = p
+                .beacon
+                .ranges
+                .unwrap_or_else(|| [p.waypoint_range(true), p.waypoint_range(false)]);
+            p.beacon.ranges = Some(ranges);
+            let receive = if enabled && !p.vitals.is_dead() {
+                ranges[1]
+            } else {
+                0.
+            };
+            let pos = p.position.map(|v| v.floor() as i32);
+            if p.beacon.view != p.view.radius
+                || p.beacon.receive != receive
+                || p.beacon.last.is_none_or(|(old, _)| old != pos)
+            {
+                moved.push(index);
+            }
+            p.beacon.receive = receive;
+            p.beacon.view = p.view.radius;
+        }
         for index in 0..self.players.len() {
             let (before, rest) = self.players.split_at_mut(index);
             let (p, after) = rest.split_first_mut().unwrap();
@@ -273,7 +339,7 @@ impl Game {
                 && p.game_mode != GameMode::Spectator
                 && p.effects.shared_flags() & 32 == 0
             {
-                p.waypoint_range(true)
+                p.beacon.ranges.unwrap()[0]
             } else {
                 0.
             };
@@ -289,14 +355,25 @@ impl Game {
                     .and_then(|t| t.data.str("TeamColor"))
                     .and_then(crate::world::scoreboard::colour)
             });
-            p.beacon.update(
-                p.uuid,
-                p.position,
-                range,
-                style,
-                colour,
-                before.iter().chain(after.iter()),
-            );
+            let all = p.beacon.changed(p.position, range, style, colour);
+            if all {
+                p.beacon.update(
+                    p.uuid,
+                    p.position,
+                    range,
+                    style,
+                    colour,
+                    before.iter().chain(after.iter()),
+                );
+            } else if !moved.is_empty() {
+                let viewers = moved.iter().filter_map(|&i| match i.cmp(&index) {
+                    std::cmp::Ordering::Less => Some(&before[i]),
+                    std::cmp::Ordering::Greater => Some(&after[i - index - 1]),
+                    std::cmp::Ordering::Equal => None,
+                });
+                p.beacon
+                    .update(p.uuid, p.position, range, style, colour, viewers);
+            }
         }
         // Only mobs with a positive transmit range join this list.
         let mut waypoints = std::mem::take(&mut self.entities.waypoints);
@@ -322,7 +399,12 @@ impl Game {
             let mob = self.entities.mob(slot);
             let nbt = mob.extra.as_deref();
             let range = if enabled && mob.health > 0. && mob.effects.shared_flags() & 32 == 0 {
-                mob_range(nbt)
+                equipped(
+                    &mob.equipment("head"),
+                    5,
+                    "minecraft:waypoint_transmit_range",
+                    mob_range(nbt),
+                )
             } else {
                 0.
             };
@@ -335,13 +417,29 @@ impl Game {
                     .and_then(|team| team.data.str("TeamColor"))
                     .and_then(crate::world::scoreboard::colour)
             });
-            marker.update(uuid, mob.pos, range, style, colour, self.players.iter());
+            if marker.changed(mob.pos, range, style, colour) {
+                marker.update(uuid, mob.pos, range, style, colour, self.players.iter());
+            } else if !moved.is_empty() {
+                marker.update(
+                    uuid,
+                    mob.pos,
+                    range,
+                    style,
+                    colour,
+                    moved.iter().map(|&i| &self.players[i]),
+                );
+            }
             true
         });
         self.entities.waypoints = waypoints;
     }
 }
 impl Beacon {
+    fn changed(&self, position: [f64; 3], range: f64, style: &str, colour: Option<i32>) -> bool {
+        self.last != Some((position.map(|v| v.floor() as i32), range))
+            || self.colour != colour
+            || self.style.as_deref().unwrap_or(DEFAULT) != style
+    }
     fn update<'a>(
         &mut self,
         uuid: Uuid,
@@ -352,12 +450,13 @@ impl Beacon {
         viewers: impl Iterator<Item = &'a Player>,
     ) {
         let pos = position.map(|v| v.floor() as i32);
+        self.last = Some((pos, range));
         let old = self;
         let changed = colour != old.colour || style != old.style.as_deref().unwrap_or(DEFAULT);
         let mut bodies: [Option<Bytes>; 4] = Default::default();
         let mut remove = None;
         for viewer in viewers {
-            let limit = range.min(viewer.waypoint_range(false));
+            let limit = range.min(viewer.beacon.receive);
             let [dx, dy, dz] = std::array::from_fn(|axis| position[axis] - viewer.position[axis]);
             let distance = dx * dx + dy * dy + dz * dz;
             let visible = limit > 0. && distance <= limit * limit;
@@ -367,12 +466,17 @@ impl Beacon {
             if !visible {
                 continue;
             }
-            let point = if distance < 48. * 48. {
-                Point::Block(pos)
-            } else if distance < 320. * 320. {
-                Point::Chunk(pos[0] >> 4, pos[2] >> 4)
-            } else {
+            // Fresh markers use the viewer's loaded chunks up to the
+            // direction cutoff measured by the scoreboard probe.
+            let point = if distance >= 333. * 333. {
                 Point::Azimuth((-dx).atan2(dz) as f32)
+            } else if viewer.view.contains(ChunkPos {
+                x: pos[0] >> 4,
+                z: pos[2] >> 4,
+            }) {
+                Point::Block(pos)
+            } else {
+                Point::Chunk(pos[0] >> 4, pos[2] >> 4)
             };
             let previous = old.viewers.get(&viewer.conn);
             if previous == Some(&point) {

@@ -1214,50 +1214,10 @@ impl Game {
             .world
             .game_rules()
             .get_int("minecraft:max_entity_cramming", 24);
-        let teams = !self.world.board().teams.is_empty();
-        let cramming = limit > 0 && self.entities.len() + self.players.len() > limit as usize;
-        if !cramming && !teams {
+        if limit <= 0 || self.entities.len() + self.players.len() <= limit as usize {
             return;
         }
-        let board = self.world.board();
-        let team_of = |entity| match entity {
-            Living::Player(i) => board.team(&self.players[i].name),
-            Living::Mob(slot) => board.team(
-                uuid::Uuid::from_u128(self.entities.identity(slot).1)
-                    .hyphenated()
-                    .encode_lower(&mut [0; 36]),
-            ),
-        };
-        let own = teams.then(|| team_of(target)).flatten();
         let mut count = 0;
-        let mut pushes = smallvec::SmallVec::<[_; 4]>::new();
-        let mut contact = |other: Living| {
-            if teams {
-                let theirs = team_of(other);
-                if own.is_some() || theirs.is_some() {
-                    let same = own.zip(theirs).is_some_and(|(a, b)| std::ptr::eq(a, b));
-                    if [own, theirs].into_iter().flatten().any(|team| {
-                        match team.data.str("CollisionRule") {
-                            Some("never") => true,
-                            Some("pushOtherTeams") => same,
-                            Some("pushOwnTeam") => !same,
-                            _ => false,
-                        }
-                    }) {
-                        return;
-                    }
-                    // The client applies its own movement. The server owns the mob side.
-                    if let Living::Mob(slot) = target
-                        && let Some(impulse) =
-                            super::riding::contact_push(other.position(self), target.position(self))
-                    {
-                        pushes.push((slot, impulse));
-                    }
-                }
-            }
-            count += 1;
-        };
-        let mut vehicles = 0;
         self.entities.visit_sections(&bounds, |slot| {
             if (slot.is_mob()
                 && self.entities.mob(slot).vehicle == 0
@@ -1268,11 +1228,7 @@ impl Game {
                     .bounds(slot)
                     .is_some_and(|b| crate::entity::intersects(&bounds, &b))
             {
-                if slot.is_mob() {
-                    contact(Living::Mob(slot))
-                } else {
-                    vehicles += 1
-                }
+                count += 1;
             }
         });
         for (i, other) in self.players.iter().enumerate() {
@@ -1282,15 +1238,10 @@ impl Game {
                 && other.controls.vehicle == 0
                 && crate::entity::intersects(&bounds, &other.hitbox())
             {
-                contact(Living::Player(i));
+                count += 1;
             }
         }
-        for (slot, [x, z]) in pushes {
-            let mob = self.entities.mob_mut(slot);
-            mob.vel[0] += x;
-            mob.vel[2] += z;
-        }
-        if cramming && count + vehicles >= limit && self.rng.below(4) == 0 {
+        if count >= limit && self.rng.below(4) == 0 {
             self.effect_damage(target, DamageKind::Cramming, 6.);
         }
     }
@@ -1725,7 +1676,7 @@ impl Game {
         let player = &self.players[index];
         let kind = player.vitals.last_damage.unwrap_or(DamageKind::OutOfWorld);
         let (message_id, variant) = kind.death_message();
-        let name = super::commands::player_name(self.world.board(), player);
+        let name = super::commands::display_name(self.world.board(), player);
         let killer = attacker.or_else(|| {
             (player.combat.credit > 0 && kind != DamageKind::GenericKill)
                 .then_some(player.combat.last_attacker)
@@ -1776,7 +1727,7 @@ impl Game {
             attributed_death(
                 key,
                 name,
-                super::commands::player_name(self.world.board(), killer),
+                super::commands::display_name(self.world.board(), killer),
                 name_weapon.then(|| weapon.unwrap_or_else(|| killer.inventory.main_hand())),
             )
         } else if assisted {
@@ -1811,8 +1762,8 @@ impl Game {
             for viewer in self.all_players() {
                 let visible = team.is_none_or(|t| match t.data.str("DeathMessageVisibility") {
                     Some("never") => false,
-                    Some("hideForOwnTeam") => !t.has(&viewer.name),
-                    Some("hideForOtherTeams") => t.has(&viewer.name),
+                    Some("hideForOwnTeam") => !self.world.board().in_team(&viewer.name, t),
+                    Some("hideForOtherTeams") => self.world.board().in_team(&viewer.name, t),
                     _ => true,
                 });
                 if visible {

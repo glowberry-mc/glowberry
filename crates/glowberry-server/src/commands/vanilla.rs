@@ -204,7 +204,7 @@ fn give(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
             [
                 count.into(),
                 display.into(),
-                display_name(&game.players[targets[0]]).into(),
+                display_name(game.world.board(), &game.players[targets[0]]).into(),
             ],
         )
     } else {
@@ -251,7 +251,7 @@ fn kill(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
             Target::Player(conn) => {
                 if let Some(index) = game.locate(conn) {
                     if count == 1 {
-                        name = Some(display_name(&game.players[index]));
+                        name = Some(display_name(game.world.board(), &game.players[index]));
                     }
                     game.kill(index);
                 }
@@ -348,7 +348,10 @@ fn gamemode(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(),
             );
             let text = Text::translate(
                 "commands.gamemode.success.other",
-                [display_name(target).into(), mode_name().into()],
+                [
+                    display_name(game.world.board(), target).into(),
+                    mode_name().into(),
+                ],
             );
             feedback(game, source, text);
         }
@@ -376,7 +379,7 @@ fn help(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
 }
 
 fn list(game: &mut Game, source: usize, _: &Context<'_>) -> Result<(), CommandError> {
-    list_players(game, source, display_name);
+    list_players(game, source, |p| display_name(game.world.board(), p));
     Ok(())
 }
 
@@ -494,7 +497,7 @@ fn kick(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
         _ => Text::translate("multiplayer.disconnect.kicked", []),
     };
     let source_conn = game.players[source].conn;
-    let sender = display_name(&game.players[source]);
+    let sender = display_name(game.world.board(), &game.players[source]);
     let targets: Vec<_> = select(game, source, context, "targets")?
         .into_iter()
         .map(|index| game.players[index].conn)
@@ -505,7 +508,7 @@ fn kick(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
             .iter()
             .find(|player| player.conn == conn)
             .unwrap();
-        let name = display_name(player);
+        let name = display_name(game.world.board(), player);
         player.send(&play::Disconnect(&reason));
         game.leave(conn, None);
         let text = Text::translate(
@@ -556,7 +559,7 @@ fn teleport(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(),
                 player.position,
                 Some([player.yaw, player.pitch]),
                 [false; 5],
-                Some(display_name(player)),
+                Some(display_name(game.world.board(), player)),
             )
         };
     if !valid_teleport_position(position) {
@@ -576,7 +579,10 @@ fn teleport(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(),
     };
 
     let (single, who) = if targets.len() == 1 {
-        (true, display_name(&game.players[targets[0]]).into())
+        (
+            true,
+            display_name(game.world.board(), &game.players[targets[0]]).into(),
+        )
     } else {
         (false, TranslationArg::Number(targets.len() as i32))
     };

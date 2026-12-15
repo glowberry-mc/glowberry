@@ -14,6 +14,15 @@ pub enum CommandArgument {
     QuotedString,
     GreedyString,
     Entity { single: bool, players_only: bool },
+    Objective,
+    Criteria,
+    Operation,
+    ScoreboardSlot,
+    Team,
+    TeamColor,
+    HexColor,
+    Style,
+    ScoreHolder { multiple: bool },
     GameProfile,
     BlockPos,
     Vec3 { auto_center: bool },
@@ -43,6 +52,15 @@ impl CommandArgument {
             Self::QuotedString => "minecraft:quoted_string",
             Self::GreedyString => "minecraft:greedy_string",
             Self::Entity { .. } => "minecraft:entity",
+            Self::Objective => "minecraft:objective",
+            Self::Criteria => "minecraft:objective_criteria",
+            Self::Operation => "minecraft:operation",
+            Self::ScoreboardSlot => "minecraft:scoreboard_slot",
+            Self::Team => "minecraft:team",
+            Self::TeamColor => "minecraft:team_color",
+            Self::HexColor => "minecraft:hex_color",
+            Self::Style => "minecraft:style",
+            Self::ScoreHolder { .. } => "minecraft:score_holder",
             Self::GameProfile => "minecraft:game_profile",
             Self::BlockPos => "minecraft:block_pos",
             Self::Vec3 { .. } => "minecraft:vec3",
@@ -90,6 +108,7 @@ impl CommandArgument {
             } => {
                 out.put_u8(u8::from(single) | (u8::from(players_only) << 1));
             }
+            Self::ScoreHolder { multiple } => out.put_bool(multiple),
             Self::Vec3 { auto_center } => out.put_bool(auto_center),
             Self::Time { min } => {
                 out.put_bool(min != i32::MIN);

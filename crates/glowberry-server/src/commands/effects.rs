@@ -101,7 +101,7 @@ fn effect(context: &Context<'_>) -> Result<Option<EffectId>, CommandError> {
 
 fn name(game: &Game, target: Living) -> Text {
     match target {
-        Living::Player(index) => display_name(&game.players[index]),
+        Living::Player(index) => display_name(game.world.board(), &game.players[index]),
         Living::Mob(slot) => entity_display_name(&game.entities, slot),
     }
 }

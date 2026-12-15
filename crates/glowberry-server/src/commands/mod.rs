@@ -552,7 +552,10 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
                         .map(suggestion),
                 );
             }
-            NodeKind::Argument(..) => {
+            NodeKind::Argument(_, kind) => {
+                if child.suggest.is_none() {
+                    scoreboard::tree::suggest(game, *kind, &lowercase, &mut suggestions);
+                }
                 if let Some(suggest) = child.suggest {
                     suggestions.extend(suggest(game, source, prefix));
                 }
@@ -862,6 +865,9 @@ impl Dispatcher {
             if node.redirect.is_some() {
                 candidate.help_node = id;
             }
+            if parent == 0 && candidate.context.raw_args.is_empty() {
+                candidate.context.raw_args = input[end..].trim_start();
+            }
             if let Some(lit) = matched_literal {
                 candidate.context.literals.push(lit);
             }
@@ -969,6 +975,7 @@ struct Parsed<'a> {
 
 #[derive(Default)]
 struct Context<'a> {
+    raw_args: &'a str,
     origin: Option<[f64; 3]>,
     args: Vec<(&'static str, Argument<'a>)>,
     /// Matched literal node names, innermost first.
@@ -1091,6 +1098,28 @@ fn parse_arg<'a>(
         CommandArgument::Integer { min, max } => {
             Argument::Int(arguments::parse_int(reader, min, max)?)
         }
+        CommandArgument::ScoreHolder { multiple } if reader.peek() == Some('@') => {
+            Argument::Entity(
+                Selector::parse(reader, level >= 2, !multiple, false)?,
+                false,
+            )
+        }
+        CommandArgument::Style => Argument::NbtCompound(arguments::parse_compound(reader)?),
+        CommandArgument::ScoreHolder { .. }
+        | CommandArgument::Criteria
+        | CommandArgument::Operation
+        | CommandArgument::HexColor
+        | CommandArgument::Team
+        | CommandArgument::TeamColor
+        | CommandArgument::Objective
+        | CommandArgument::ScoreboardSlot => {
+            let text = reader.rest().split(' ').next().unwrap_or_default();
+            if text.is_empty() {
+                return Err(CommandError::at("parsing.string.expected", reader.pos));
+            }
+            reader.pos += text.len();
+            Argument::String(Cow::Borrowed(text))
+        }
         CommandArgument::Word => {
             let start = reader.pos;
             let text = reader.word();
@@ -1129,7 +1158,23 @@ fn parse_arg<'a>(
                 Argument::GameProfile(GameProfileTarget::Name(name))
             }
         }
-        CommandArgument::Component => Argument::Component(arguments::parse_component(reader)?),
+        CommandArgument::Component if reader.peek() == Some('\'') => {
+            Argument::Component(Text::plain(reader.string()?))
+        }
+        CommandArgument::Component => {
+            let start = reader.pos;
+            let component = arguments::parse_component(reader).or_else(|error| {
+                reader.pos = start;
+                if reader.peek() == Some('{') {
+                    Ok(Text::from_nbt(glowberry_nbt::Tag::compound(
+                        arguments::parse_compound(reader)?,
+                    )))
+                } else {
+                    Err(error)
+                }
+            })?;
+            Argument::Component(component)
+        }
         CommandArgument::Message => Argument::Message(Message::parse(reader, level >= 2)?),
         CommandArgument::Particle => {
             let (id, name) = arguments::parse_particle(reader)?;
@@ -1201,34 +1246,26 @@ fn parse_arg<'a>(
     })
 }
 
-pub(super) fn player_name(board: &crate::world::scoreboard::Board, player: &Player) -> Text {
-    let Some(team) = board.team(&player.name) else {
-        return display_name(player);
-    };
-    let part = |key| {
-        team.data
-            .get(key)
-            .cloned()
-            .map(Text::from_nbt)
-            .unwrap_or_default()
-    };
+pub(super) fn display_name(board: &crate::world::scoreboard::Board, player: &Player) -> Text {
     let name = Text::plain(player.name.clone());
-    let mut text = Text::default()
-        .append(part("MemberNamePrefix"))
-        .append(name.clone())
-        .append(part("MemberNameSuffix"));
-    if let Some(colour) = team.data.str("TeamColor") {
-        text = text.color(colour.to_owned())
+    let mut text = name.clone();
+    if let Some(team) = board.team(&player.name) {
+        let part = |key| {
+            team.data
+                .get(key)
+                .cloned()
+                .map(Text::from_nbt)
+                .unwrap_or_default()
+        };
+        text = Text::default()
+            .append(part("MemberNamePrefix"))
+            .append(name.clone())
+            .append(part("MemberNameSuffix"));
+        if let Some(colour) = team.data.str("TeamColor") {
+            text = text.color(colour.to_owned())
+        }
     }
     text.suggest_command(format!("/tell {} ", player.name))
-        .hover_entity("minecraft:player", player.uuid, name)
-        .insertion(player.name.clone())
-}
-
-pub(super) fn display_name(player: &Player) -> Text {
-    let name = Text::plain(player.name.clone());
-    name.clone()
-        .suggest_command(format!("/tell {} ", player.name))
         .hover_entity("minecraft:player", player.uuid, name)
         .insertion(player.name.clone())
 }
@@ -1239,7 +1276,7 @@ fn target_name(game: &Game, target: arguments::Target) -> Option<Text> {
         Target::Player(conn) => game
             .all_players()
             .find(|p| p.conn == conn)
-            .map(|p| player_name(game.world.board(), p)),
+            .map(|p| display_name(game.world.board(), p)),
         Target::Entity(dim, slot) => game
             .entity_sets()
             .find(|(id, _, _)| *id == dim)
@@ -1275,7 +1312,12 @@ pub(super) fn feedback(game: &Game, source: impl Into<Sender>, text: Text) {
         return;
     };
     let player = &game.players[source];
-    send_feedback(game, player.conn, &display_name(player), text);
+    send_feedback(
+        game,
+        player.conn,
+        &display_name(game.world.board(), player),
+        text,
+    );
 }
 
 fn send_feedback(game: &Game, source: ConnId, sender: &Text, text: Text) {

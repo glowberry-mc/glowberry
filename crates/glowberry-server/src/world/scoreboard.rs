@@ -50,6 +50,7 @@ pub struct Board {
     pub holders: BTreeMap<Box<str>, Vec<Score>>,
     pub slots: Compound,
     pub teams: Vec<Team>,
+    pub membership: BTreeMap<Box<str>, usize>,
     pub bars: BTreeMap<Box<str>, Bar>,
     extra: Compound,
     extra_bars: Compound,
@@ -66,7 +67,6 @@ pub struct Score {
 }
 pub struct Team {
     pub data: Compound,
-    pub members: Vec<Box<str>>,
 }
 pub struct Bar {
     pub id: Uuid,
@@ -120,7 +120,7 @@ impl Board {
             .unwrap_or_default();
         for mut entry in records(&mut data, "PlayerScores") {
             let Some(id) = entry.str("Objective").and_then(|s| board.objective(s)) else {
-                board.unreadable = true;
+                tracing::warn!(holder=?entry.str("Name"), objective=?entry.str("Objective"), "skipping score with missing objective");
                 continue;
             };
             let Some(name) = entry.remove("Name").and_then(Tag::into_str) else {
@@ -148,16 +148,19 @@ impl Board {
                 });
         }
         board.teams = records(&mut data, "Teams")
-            .map(|mut data| {
-                let members = data
+            .enumerate()
+            .map(|(id, mut data)| {
+                for name in data
                     .remove("Players")
                     .and_then(Tag::into_list)
                     .unwrap_or_default()
                     .into_vec()
                     .into_iter()
                     .filter_map(Tag::into_str)
-                    .collect();
-                Team { data, members }
+                {
+                    board.membership.insert(name, id);
+                }
+                Team { data }
             })
             .collect();
         board.extra = data;
@@ -193,17 +196,12 @@ impl Board {
                 "Teams",
                 self.teams
                     .iter()
-                    .map(|t| {
-                        Tag::compound(
-                            t.data.clone().with(
-                                "Players",
-                                t.members
-                                    .iter()
-                                    .cloned()
-                                    .map(Tag::string)
-                                    .collect::<Vec<_>>(),
-                            ),
-                        )
+                    .enumerate()
+                    .map(|(id, t)| {
+                        Tag::compound(t.data.clone().with(
+                            "Players",
+                            self.members(id).map(Tag::string).collect::<Vec<_>>(),
+                        ))
                     })
                     .collect::<Vec<_>>(),
             );
@@ -243,7 +241,15 @@ impl Board {
             .any(|(_, v)| v.as_str() == Some(self.name(id)))
     }
     pub fn team(&self, holder: &str) -> Option<&Team> {
-        self.teams.iter().find(|t| t.has(holder))
+        self.teams.get(*self.membership.get(holder)?)
+    }
+    pub fn members(&self, id: usize) -> impl Iterator<Item = &str> {
+        self.membership
+            .iter()
+            .filter_map(move |(name, &team)| (team == id).then_some(name.as_ref()))
+    }
+    pub fn in_team(&self, name: &str, team: &Team) -> bool {
+        self.team(name).is_some_and(|t| std::ptr::eq(t, team))
     }
     pub fn score(&self, name: &str, id: usize) -> Option<&Score> {
         self.holders.get(name)?.iter().find(|s| s.objective == id)
@@ -311,10 +317,7 @@ impl Team {
     pub fn name(&self) -> &str {
         self.data.str("Name").unwrap_or_default()
     }
-    pub fn has(&self, name: &str) -> bool {
-        self.members.iter().any(|m| m.as_ref() == name)
-    }
-    pub fn packet(&self, update: bool) -> Bytes {
+    pub fn packet(&self, members: Option<&[&str]>) -> Bytes {
         let data = &self.data;
         let empty = Tag::string("");
         let title = Tag::string(self.name());
@@ -333,16 +336,13 @@ impl Team {
             flags: u8::from(data.bool("AllowFriendlyFire").unwrap_or(true))
                 | u8::from(data.bool("SeeFriendlyInvisibles").unwrap_or(true)) << 1,
         };
-        if update {
-            encode(&wire::Team(self.name(), wire::TeamChange::Update(info)))
-        } else {
+        if let Some(members) = members {
             encode(&wire::Team(
                 self.name(),
-                wire::TeamChange::Create(
-                    info,
-                    &self.members.iter().map(AsRef::as_ref).collect::<Vec<_>>(),
-                ),
+                wire::TeamChange::Create(info, members),
             ))
+        } else {
+            encode(&wire::Team(self.name(), wire::TeamChange::Update(info)))
         }
     }
 }

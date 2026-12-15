@@ -8,22 +8,11 @@ use glowberry_protocol::packets::scoreboard as wire;
 mod bars;
 mod scores;
 mod teams;
+pub(super) mod tree;
 
 type ResultOf<T = ()> = Result<T, CommandError>;
 pub(super) fn register(commands: &mut Dispatcher) {
-    for (root, handler) in [
-        ("scoreboard", scores::scoreboard as NativeExecute),
-        ("trigger", scores::trigger),
-        ("team", teams::team),
-        ("bossbar", bars::bossbar),
-        ("waypoint", bars::waypoint),
-    ] {
-        commands.register(
-            Builder::literal(root)
-                .requires(if root == "trigger" { 0 } else { 2 })
-                .then(Builder::argument("args", CommandArgument::GreedyString).executes(handler)),
-        );
-    }
+    tree::register(commands);
     let team = commands.register(
         Builder::literal("teammsg")
             .then(Builder::argument("message", CommandArgument::Message).executes(teams::message)),
@@ -38,10 +27,7 @@ fn error(key: &'static str, value: &str) -> CommandError {
     CommandError::with_args(key, [value.to_owned().into()], None)
 }
 fn args<'a>(ctx: &'a Context<'_>) -> Cursor<'a> {
-    let Some(Argument::String(s)) = ctx.get("args") else {
-        unreachable!()
-    };
-    Cursor::new(s, 0)
+    Cursor::new(ctx.raw_args, 0)
 }
 fn send(game: &Game, body: Bytes) {
     for p in game.all_players() {
@@ -66,7 +52,10 @@ fn label(n: &Compound) -> Text {
 }
 fn title(n: &Compound) -> Text {
     let mut text = label(n);
-    if n.contains("CriteriaName") {
+    if n.contains("DisplayName") && !n.contains("CriteriaName") {
+        let name = n.str("Name").unwrap_or_default().to_owned();
+        text = text.hover_text(Text::plain(name.clone())).insertion(name);
+    } else if n.contains("CriteriaName") {
         text = text.hover_text(Text::plain(n.str("Name").unwrap_or_default().to_owned()))
     }
     let mut title = Text::translate("chat.square_brackets", [text.into()]);

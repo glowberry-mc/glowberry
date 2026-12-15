@@ -189,7 +189,10 @@ fn title_feedback(
     multiple: &'static str,
 ) {
     let response = if targets.len() == 1 {
-        Text::translate(single, [display_name(&game.players[targets[0]]).into()])
+        Text::translate(
+            single,
+            [display_name(game.world.board(), &game.players[targets[0]]).into()],
+        )
     } else {
         Text::translate(multiple, [(targets.len() as i32).into()])
     };
@@ -367,7 +370,7 @@ fn playsound(game: &mut Game, source: usize, context: &Context<'_>) -> Result<()
             "commands.playsound.success.single",
             [
                 sound_id.into(),
-                display_name(&game.players[single_target.unwrap()]).into(),
+                display_name(game.world.board(), &game.players[single_target.unwrap()]).into(),
             ],
         )
     } else {

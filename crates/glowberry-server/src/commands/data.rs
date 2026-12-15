@@ -49,7 +49,7 @@ fn selected(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(),
         &game.players[source],
         Text::translate(
             "commands.data.entity.query",
-            [display_name(player).into(), text.into()],
+            [display_name(game.world.board(), player).into(), text.into()],
         ),
     );
     Ok(())

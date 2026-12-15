@@ -1089,8 +1089,8 @@ impl Game {
         player.send(&play::PlayerInfoAdd(&entries));
         self.broadcast(&play::PlayerInfoAdd(&[player.list_entry()]));
         let board = self.world.board();
-        for team in &board.teams {
-            player.send_bytes(team.packet(false));
+        for (id, team) in board.teams.iter().enumerate() {
+            player.send_bytes(team.packet(Some(&board.members(id).collect::<Vec<_>>())));
         }
         for id in 0..board.objectives.len() {
             if board.visible(id) {
@@ -1146,7 +1146,7 @@ impl Game {
             .map(|_| (player.conn, player.uuid, player.name.clone()));
         let message = Text::translate(
             "multiplayer.player.joined",
-            [commands::display_name(&player).into()],
+            [commands::display_name(self.world.board(), &player).into()],
         )
         .color("yellow");
         player.out.release_login();
@@ -1467,7 +1467,7 @@ impl Game {
         self.broadcast(&play::RemoveEntities(&[player.entity_id]));
         let message = Text::translate(
             "multiplayer.player.left",
-            [commands::display_name(&player).into()],
+            [commands::display_name(self.world.board(), &player).into()],
         )
         .color("yellow");
         if self.guest.is_none() || !self.guest_player_leave(player.conn) {

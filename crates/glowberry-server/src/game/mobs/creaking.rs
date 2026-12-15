@@ -262,6 +262,14 @@ impl Game {
             } else {
                 "minecraft:player_attack"
             };
+            if !self.world.board().teams.is_empty() {
+                self.team_kill(
+                    index,
+                    uuid::Uuid::from_u128(self.entities.identity(slot).1)
+                        .hyphenated()
+                        .encode_lower(&mut [0; 36]),
+                );
+            }
             self.attack_criteria(index, Some(slot), source, blast, 1., true);
         }
     }

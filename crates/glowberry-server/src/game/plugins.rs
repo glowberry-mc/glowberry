@@ -185,7 +185,7 @@ impl Game {
                         [false, false, false, true, true],
                     );
                     if show {
-                        let who = display_name(&self.players[source]).into();
+                        let who = display_name(self.world.board(), &self.players[source]).into();
                         feedback(
                             self,
                             source,
