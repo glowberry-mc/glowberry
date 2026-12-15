@@ -200,6 +200,7 @@ pub enum LevelFile {
     Weather(WeatherData),
     Maps(Box<maps::MapSave>),
     Sequences(glowberry_nbt::Compound),
+    Trader(glowberry_nbt::Compound),
     EndFight(Box<glowberry_nbt::Compound>),
 }
 
@@ -209,6 +210,14 @@ impl LevelFile {
     /// place, which takes tens of milliseconds: never on the game thread.
     fn write(&self, world: &Path) -> bool {
         let (name, written) = match self {
+            Self::Trader(data) => (
+                "wandering trader",
+                glowberry_anvil::world_state::write_saved_data(
+                    &world.join(super::trader::FILE),
+                    data,
+                    glowberry_data::WORLD_VERSION,
+                ),
+            ),
             Self::Sequences(data) => (
                 "random sequences",
                 glowberry_anvil::world_state::write_saved_data(

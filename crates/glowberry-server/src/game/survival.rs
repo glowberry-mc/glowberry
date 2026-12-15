@@ -913,6 +913,7 @@ impl Game {
                 }
                 block::Effect::Dispense { pos, facing, item } => self.dispense(pos, facing, item),
                 block::Effect::CopperGolem { pos } => self.build_copper_golem(pos),
+                block::Effect::BuildDefender { pos } => self.build_defender(pos),
                 block::Effect::UseRespawnBlock { entity_id, pos } => {
                     if let Some(index) = self.players.iter().position(|p| p.entity_id == entity_id)
                     {

@@ -1,6 +1,7 @@
 //! Trading with villagers: opening the menu, settling each trade with the
 //! villager and ending trade when the villager can no longer be reached.
 
+use crate::entity::mob::{vanilla::mounts::WANDERER, villager::Villager};
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{Text, encode, packets::play};
 
@@ -41,10 +42,13 @@ impl Game {
             player.inventory.off_hand()
         };
         let mob = self.entities.mob(slot);
-        let Some(villager) = mob.villager() else {
+        let wandering = mob.type_id.name() == WANDERER;
+        if !wandering && mob.villager().is_none() {
             return false;
-        };
-        if held.item().name() == "minecraft:villager_spawn_egg" || villager.customer.is_some() {
+        }
+        if held.item().name() == "minecraft:villager_spawn_egg"
+            || mob.data::<Villager>().is_some_and(|v| v.customer.is_some())
+        {
             return false;
         }
         if mob.age < 0 {
@@ -59,7 +63,12 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         let origin = crate::entity::mob::block_at(mob.pos);
         let trader = mob.id;
-        let villager = mob.villager_mut().expect("villager data");
+        if wandering && mob.data.is_none() {
+            let mut v = Villager::new();
+            v.wandering_offers(&mut self.world, origin, trader);
+            mob.data = Some(Box::new(v));
+        }
+        let villager = mob.data_mut::<Villager>().expect("villager data");
         if villager.offers.is_none() {
             villager.add_level_offers(
                 &mut self.world,
@@ -95,18 +104,24 @@ impl Game {
         self.players[index]
             .statistics
             .custom(glowberry_data::custom_stat::TALKED_TO_VILLAGER);
-        villager.price_for(uuid, hero);
+        if !wandering {
+            villager.price_for(uuid, hero);
+        }
         villager.customer = Some(entity_id);
         let progress = Progress {
             level: villager.level,
             xp: villager.xp,
-            show: true,
+            show: !wandering,
         };
         let offers = villager.offers.clone().unwrap_or_default();
         let profession = villager.profession_name();
         let title = custom_name(mob).unwrap_or_else(|| {
             let path = profession.strip_prefix("minecraft:").unwrap_or(profession);
-            let key = format!("{}.{path}", mob.ty.translation);
+            let key = if wandering {
+                mob.ty.translation.to_string()
+            } else {
+                format!("{}.{path}", mob.ty.translation)
+            };
             Text::from_nbt(Tag::compound(Compound::new().with("translate", key)))
         });
         self.close_open_container(index, false);
@@ -139,7 +154,7 @@ impl Game {
                 .filter(|&slot| Entities::is_mob(slot))
                 .filter(|&slot| {
                     let mob = self.entities.mob(slot);
-                    mob.health > 0.0 && mob.villager().is_some_and(|v| draw.still_valid(v))
+                    mob.health > 0.0 && mob.data::<Villager>().is_some_and(|v| draw.still_valid(v))
                 })
             else {
                 self.trade_draws.remove(index);
@@ -164,7 +179,7 @@ impl Game {
         let draw = self.trade_draws.remove(index).unwrap();
         let waiting = draw.customer;
         let mob = self.entities.mob_mut(slot);
-        let villager = mob.villager_mut().unwrap();
+        let villager = mob.data_mut::<Villager>().unwrap();
         draw.finish(villager);
         let customer = villager.customer;
         mob.sync.dirty = true;
@@ -187,7 +202,7 @@ impl Game {
     /// The villager shakes its head and says no.
     fn refuse_trade(&mut self, slot: Slot) {
         let mob = self.entities.mob_mut(slot);
-        mob.villager_mut().expect("villager data").unhappy = UNHAPPY_TICKS;
+        mob.data_mut::<Villager>().expect("villager data").unhappy = UNHAPPY_TICKS;
         mob.sync.dirty = true;
         self.villager_says(slot, "minecraft:entity.villager.no");
     }
@@ -240,7 +255,7 @@ impl Game {
         let mob = self.entities.mob(slot);
         mob.health > 0.0
             && mob
-                .villager()
+                .data::<Villager>()
                 .is_some_and(|villager| villager.customer == Some(player.entity_id))
             && distance_to_box(player.actor().eye_position(), mob.bbox())
                 < TRADE_REACH * TRADE_REACH
@@ -252,7 +267,7 @@ impl Game {
             .entities
             .by_id(trader)
             .filter(|&slot| Entities::is_mob(slot))
-            && let Some(villager) = self.entities.mob_mut(slot).villager_mut()
+            && let Some(villager) = self.entities.mob_mut(slot).data_mut::<Villager>()
         {
             villager.customer = None;
         }
@@ -270,18 +285,16 @@ impl Game {
         let traded = std::mem::take(&mut merchant.traded);
         let answer = merchant.answer.take();
         let trader = merchant.trader;
-        let Some(slot) = self
-            .entities
-            .by_id(trader)
-            .filter(|&slot| Entities::is_mob(slot) && self.entities.mob(slot).villager().is_some())
-        else {
+        let Some(slot) = self.entities.by_id(trader).filter(|&slot| {
+            Entities::is_mob(slot) && self.entities.mob(slot).data::<Villager>().is_some()
+        }) else {
             return;
         };
         for offer in traded {
             self.settle_trade(index, slot, offer);
         }
         let mob = self.entities.mob_mut(slot);
-        let villager = mob.villager_mut().expect("villager data");
+        let villager = mob.data_mut::<Villager>().expect("villager data");
         if let Some(answer) = answer
             && self.ticks >= villager.answered + ANSWER_GAP
         {
@@ -316,7 +329,8 @@ impl Game {
         mob.hush();
         let pos = mob.pos;
         let trader = mob.id;
-        let villager = mob.villager_mut().expect("villager data");
+        let wandering = mob.type_id.name() == WANDERER;
+        let villager = mob.data_mut::<Villager>().expect("villager data");
         villager.answered = self.ticks;
         let Some(traded) = villager
             .offers
@@ -327,8 +341,10 @@ impl Game {
         };
         traded.uses += 1;
         let (xp, reward) = (traded.xp, traded.reward_exp);
-        villager.xp += xp;
-        villager.traded_with = Some(uuid);
+        if !wandering {
+            villager.xp += xp;
+            villager.traded_with = Some(uuid);
+        }
         let levelled =
             villager.can_level_up() && !self.trade_draws.iter().any(|draw| draw.trader == trader);
         if levelled {
@@ -363,7 +379,7 @@ impl Game {
         let villager = self
             .entities
             .mob_mut(slot)
-            .villager_mut()
+            .data_mut::<Villager>()
             .expect("villager data");
         self.players[index]
             .statistics
@@ -388,6 +404,9 @@ impl Game {
         let game_time = self.world.game_time();
         let mob = self.entities.mob_mut(slot);
         let id = mob.id;
+        if mob.villager().is_some() && mob.golem_memory() > 0 && !mob.no_ai {
+            mob.remember_golem(mob.golem_memory() - 1);
+        }
         let Some(villager) = mob.villager_mut() else {
             return;
         };

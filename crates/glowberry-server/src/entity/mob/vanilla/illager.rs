@@ -16,6 +16,7 @@ pub enum Role {
 
 pub(super) fn register(registry: &mut MobRegistry) {
     registry.register("minecraft:iron_golem", &IRON_GOLEM);
+    registry.register("minecraft:snow_golem", &SNOW_GOLEM);
     registry.register(PILLAGER, &ARCHER);
     registry.register("minecraft:vindicator", &VINDICATOR);
     registry.register("minecraft:evoker", &EVOKER);
@@ -227,6 +228,7 @@ const RAVAGER: MobType = MobType {
 // A live target for raiders. Village summoning and defence are separate goals.
 const IRON_GOLEM: MobType = MobType {
     translation: "entity.minecraft.iron_golem",
+    initial_state: [0; 5],
     max_health: 100.,
     width: 1.4_f32 as f64,
     height: 2.7_f32 as f64,
@@ -244,6 +246,17 @@ const IRON_GOLEM: MobType = MobType {
     },
     hooks: MobHooks {
         knockback_resistance: 1.,
+        read_field: Some(|mob, key, value| {
+            if key != "PlayerCreated" {
+                return false;
+            }
+            mob.state[0] = u8::from(value.as_byte() == Some(1));
+            true
+        }),
+        write_fields: Some(|mob, n| {
+            n.insert("PlayerCreated", mob.state[0] != 0);
+        }),
+        metadata: Some(|mob, v| v.push((16, EntityData::Byte(mob.state[0])))),
         ..GIANT.hooks
     },
     ..GIANT
@@ -393,3 +406,36 @@ pub fn banner(mob: &mut Mob) {
         extra.compound_mut(key).unwrap().insert("head", value);
     }
 }
+
+const SNOW_GOLEM: MobType = MobType {
+    translation: "entity.minecraft.snow_golem",
+    max_health: 4.,
+    width: 0.7_f32 as f64,
+    height: 1.9_f32 as f64,
+    eye_height: 1.7_f32 as f64,
+    speed: 0.2,
+    follow_range: 16.,
+    initial_state: [16, 0, 0, 0, 0],
+    sounds: &MobSounds {
+        ambient: "minecraft:entity.snow_golem.ambient",
+        hurt: "minecraft:entity.snow_golem.hurt",
+        death: "minecraft:entity.snow_golem.death",
+        step: "",
+    },
+    hooks: MobHooks {
+        water_sensitive: true,
+        read_field: Some(|mob, key, value| {
+            if key != "Pumpkin" {
+                return false;
+            }
+            mob.state[0] = if value.as_byte() == Some(0) { 0 } else { 16 };
+            true
+        }),
+        write_fields: Some(|mob, n| {
+            n.insert("Pumpkin", mob.state[0] != 0);
+        }),
+        metadata: Some(|mob, v| v.push((16, EntityData::Byte(mob.state[0])))),
+        ..MobHooks::DEFAULT
+    },
+    ..IRON_GOLEM
+};

@@ -52,6 +52,41 @@ pub(crate) struct Draw {
 pub(crate) type Draws = std::collections::VecDeque<Draw>;
 
 impl Villager {
+    fn draw(
+        &self,
+        world: &World,
+        origin: BlockPos,
+        trader: i32,
+        level: i32,
+        set: &'static TradeSet,
+    ) -> Draw {
+        Draw {
+            trader,
+            dimension: world.dimension(),
+            customer: None,
+            missed: 0,
+            profession: self.profession,
+            kind: self.kind_name(),
+            origin,
+            level,
+            set,
+            sequence: None,
+            left: set.trades.to_vec(),
+            offers: Vec::new(),
+            waiting: None,
+        }
+    }
+
+    pub fn wandering_offers(&mut self, world: &mut World, origin: BlockPos, trader: i32) {
+        let sets = trade_sets("minecraft:wandering_trader").expect("baked wandering trades");
+        for set in &sets[..3] {
+            let mut draw = self.draw(world, origin, trader, 1, set);
+            if draw.advance(world) {
+                draw.finish(self);
+            }
+        }
+    }
+
     pub fn add_level_offers(
         &mut self,
         world: &mut World,
@@ -69,21 +104,7 @@ impl Villager {
         if queue.iter().any(|draw| draw.trader == trader) {
             return;
         }
-        let mut draw = Draw {
-            trader,
-            dimension: world.dimension(),
-            customer: None,
-            missed: 0,
-            profession: self.profession,
-            kind: self.kind_name(),
-            origin,
-            level,
-            set,
-            sequence: None,
-            left: set.trades.to_vec(),
-            offers: Vec::new(),
-            waiting: None,
-        };
+        let mut draw = self.draw(world, origin, trader, level, set);
         if queue.iter().any(|other| other.blocks(&draw)) || !draw.advance(world) {
             self.pending_level = level > self.level;
             queue.push_back(draw);
@@ -206,7 +227,14 @@ fn offer(trade: &Trade, rng: &mut impl EnchantRandom, map: Option<Compound>) -> 
         let count = (cost.count + extra).clamp(0, max);
         (count >= 1).then(|| ItemStack::new(cost.item, count, None))
     };
-    let buy = cost(trade.wants, extra)?;
+    let mut buy = cost(trade.wants, extra)?;
+    if trade.wants.water {
+        buy = with_component(
+            &buy,
+            "minecraft:potion_contents",
+            Tag::compound(Compound::new().with("potion", "minecraft:water")),
+        )?;
+    }
     let buy_b = match trade.additional {
         Some(additional) => cost(additional, 0)?,
         None => ItemStack::EMPTY,
@@ -324,6 +352,14 @@ fn modify(
                 0,
             )
         }
+        Modifier::Potion(potion) => (
+            with_component(
+                &stack,
+                "minecraft:potion_contents",
+                Tag::compound(Compound::new().with("potion", potion)),
+            )?,
+            0,
+        ),
         Modifier::RandomPotion(options) => {
             let potion = options[rng.below(options.len() as u32) as usize];
             let contents = Tag::compound(Compound::new().with("potion", potion));

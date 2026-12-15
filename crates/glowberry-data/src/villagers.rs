@@ -31,6 +31,7 @@ pub struct Trade {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Cost {
+    pub water: bool,
     pub item: ItemId,
     pub count: i32,
 }
@@ -62,6 +63,7 @@ pub enum Modifier {
     },
     /// One of these effects, with its duration in seconds.
     StewEffect(&'static [(&'static str, i32)]),
+    Potion(&'static str),
     RandomPotion(&'static [&'static str]),
     /// A map to the nearest structure of a kind.
     ExplorationMap(MapTarget),

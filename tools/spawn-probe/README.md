@@ -296,3 +296,18 @@ It records age, maximum health, movement speed, jump strength and the
 ordered passenger types. This exercises encounter initialisation directly.
 Biome selection and spawn weights come from the generated biome packs.
 The husk and parched encounter is covered separately by `variant-spawns`.
+
+## Wandering traders
+
+```sh
+tools/spawn-probe/run.sh trader-spawns > "$ref/traders.txt"
+GLOWBERRY_TRADER_TRACE="$ref/traders.txt" cargo test -p glowberry-server --lib replay_trader_clock
+```
+
+A player stands in a loaded flat area. The probe ticks the special spawner
+with `spawn_wandering_traders` disabled for 2,400 ticks, then enables it and
+records every change in delay or chance. The last column counts the trader
+and llamas. Each successful group also records its saved entities. The replay
+checks the clock across save boundaries, using recorded successes to reset
+the chance. Vanilla saves the delay and chance in
+`data/minecraft/wandering_trader.dat` and omits fields at their defaults.

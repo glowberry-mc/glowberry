@@ -27,6 +27,7 @@ mod special_tests;
 mod spider;
 #[cfg(test)]
 mod variants;
+mod village;
 mod witch;
 
 use bytes::Bytes;
@@ -321,6 +322,14 @@ impl Game {
             return;
         }
         self.tick_villager(slot);
+        if self.entities.mob(slot).type_id.name() == vanilla::mounts::WANDERER {
+            self.trader_drink(slot);
+        }
+        if self.entities.mob(slot).type_id.name() == vanilla::zombie::INFECTED
+            && self.tick_cure(slot)
+        {
+            return;
+        }
         let mob = self.entities.mob(slot);
         if let Some(hostile) = &mob.ty.hostile {
             if mob.health > 0.0
@@ -433,6 +442,13 @@ impl Game {
         // Villagers go where their day takes them instead.
         let target = if golem {
             self.golem_goal(slot)
+        } else if matches!(
+            self.entities.mob(slot).type_id.name(),
+            "minecraft:iron_golem" | "minecraft:snow_golem"
+        ) {
+            self.defender_goal(slot)
+        } else if self.entities.mob(slot).type_id.name() == vanilla::mounts::WANDERER {
+            self.trader_goal(slot)
         } else if self.entities.mob(slot).villager().is_some() {
             self.villager_goal(slot)
         } else {
@@ -826,6 +842,7 @@ impl Game {
         } else {
             amount
         };
+        let previous_health = mob.health;
         let Some(mut hurt) = mob.hurt_mitigated(
             amount,
             bypass || kind.has(tags::damage_type::BYPASSES_INVULNERABILITY),
@@ -833,6 +850,15 @@ impl Game {
         ) else {
             return false;
         };
+        if let Some(attacker) = attacker
+            && let Some(v) = mob.villager_mut()
+        {
+            v.add_gossip(
+                attacker.uuid.as_u128(),
+                crate::entity::mob::villager::GossipKind::MinorNegative,
+                25,
+            );
+        }
         if victim == "minecraft:silverfish"
             && mob.state[0] == 0
             && (attack.cause.is_some() || kind.has(tags::damage_type::ALWAYS_TRIGGERS_SILVERFISH))
@@ -890,6 +916,15 @@ impl Game {
                 }),
             );
         }
+        if victim == "minecraft:iron_golem" && !hurt.killed {
+            let health = self.entities.mob(slot).health;
+            if [25., 50., 75.]
+                .iter()
+                .any(|&threshold| previous_health >= threshold && health < threshold)
+            {
+                self.entity_sound("minecraft:entity.iron_golem.damage", pos, 1., 1.);
+            }
+        }
         self.infested_hit(super::effects::Living::Mob(slot));
         if !hurt.killed
             && let Some((source_id, _)) = attack.cause
@@ -898,6 +933,13 @@ impl Game {
         }
         let protected = hurt.killed && self.protect_death(super::effects::Living::Mob(slot), kind);
         hurt.killed &= !protected;
+        if hurt.killed
+            && victim == "minecraft:villager"
+            && let Some((id, _)) = attack.cause
+            && self.infect_villager(slot, id)
+        {
+            return true;
+        }
         if hurt.animate && !protected {
             self.mob_sound(
                 slot,
@@ -1092,6 +1134,7 @@ impl Game {
             || self.use_mob_item(index, slot, hand)
             || self.take_from_golem(index, slot, hand)
             || self.offer_piglin_ingot(slot, index, hand)
+            || self.village_interaction(index, slot, hand, &held)
             || self.use_villager(index, slot, hand == Hand::Main)
         {
             interacted(self);
@@ -1453,7 +1496,12 @@ pub(super) fn custom_name(mob: &Mob) -> Option<Text> {
 fn metadata(mob: &Mob, full: bool) -> Bytes {
     let name = if full { custom_name(mob) } else { None };
     let particles = mob.effects.particles();
-    let ageable = mob.ty.hostile.is_none() && mob.data::<Golem>().is_none();
+    let ageable = mob.ty.hostile.is_none()
+        && mob.data::<Golem>().is_none()
+        && !matches!(
+            mob.type_id.name(),
+            "minecraft:iron_golem" | "minecraft:snow_golem"
+        );
     let glowing = mob
         .extra
         .as_ref()

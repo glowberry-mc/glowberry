@@ -1,6 +1,7 @@
 //! Natural spawning runs after scheduled ticks and before random block ticks.
 mod jockeys;
 mod patrol;
+mod trader;
 
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasherDefault;
@@ -281,6 +282,7 @@ impl Game {
         self.try_phantoms();
         self.try_cat();
         self.try_patrol();
+        self.try_trader();
         // The buffers survive every pass, including ticks with no attempts.
         self.spawning.run(
             &mut SpawnWorld {

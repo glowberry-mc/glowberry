@@ -56,6 +56,7 @@ pub(crate) mod sky;
 mod spawn;
 mod storage;
 mod timing;
+mod trader;
 pub(crate) use storage::{block_entry, block_state};
 mod view;
 
@@ -215,6 +216,7 @@ struct LevelState {
     fluid_sources: fluid::Sources,
     clocks: WorldClocks,
     weather: WeatherData,
+    trader: trader::TraderClock,
     rain_level: f32,
     thunder_level: f32,
     /// The light levels the sky has lost, fixed as each tick starts.
@@ -569,6 +571,10 @@ impl World {
             game_rules,
             clocks,
             weather,
+            trader: trader::TraderClock::load(
+                glowberry_anvil::world_state::read_saved_data(&dir.join(trader::FILE))
+                    .map(|d| d.map(|(n, _)| n)),
+            ),
             sky_darken,
             rain_level,
             thunder_level,
@@ -630,6 +636,7 @@ impl World {
             sky_darken: sky::darken(clocks.overworld_ticks(), 0.0, 0.0),
             clocks,
             weather,
+            trader: Default::default(),
             rain_level: 0.0,
             thunder_level: 0.0,
             players_read: Vec::new(),
@@ -2208,6 +2215,9 @@ impl World {
         self.save_file(LevelFile::GameRules(Box::new(state.game_rules.clone())));
         self.save_file(LevelFile::Clocks(Box::new(state.clocks.clone())));
         self.save_file(LevelFile::Weather(state.weather.clone()));
+        if let Some(data) = state.trader.snapshot() {
+            self.save_file(LevelFile::Trader(data));
+        }
     }
 
     fn save_level(&mut self) {

@@ -669,7 +669,7 @@ impl Villager {
         }
     }
 
-    fn read(&mut self, key: &str, value: &Tag) -> bool {
+    pub(super) fn read(&mut self, key: &str, value: &Tag) -> bool {
         match key {
             "SleepingX" | "SleepingY" | "SleepingZ" => {
                 let Tag::Int(value) = *value else {
@@ -784,6 +784,14 @@ impl Villager {
         nbt.insert("LastRestock", self.last_restock);
         nbt.insert("LastGossipDecay", self.last_gossip_decay);
         nbt.insert("RestocksToday", self.restocks_today);
+        self.write_offers(nbt);
+        nbt.insert(
+            "Brain",
+            Compound::new().with("memories", self.memories.write()),
+        );
+        nbt.insert("Inventory", self.inventory.write());
+    }
+    pub(super) fn write_offers(&self, nbt: &mut Compound) {
         if let Some(offers) = &self.offers {
             nbt.insert(
                 "Offers",
@@ -798,11 +806,6 @@ impl Villager {
                 ),
             );
         }
-        nbt.insert(
-            "Brain",
-            Compound::new().with("memories", self.memories.write()),
-        );
-        nbt.insert("Inventory", self.inventory.write());
     }
 }
 
@@ -953,23 +956,61 @@ pub fn biome_name(id: u16) -> &'static str {
 }
 
 impl Mob {
+    // Villagers have no other inline timers. A sighting lasts 600 active ticks.
+    pub fn golem_memory(&self) -> u16 {
+        u16::from_le_bytes([self.state[0], self.state[1]])
+    }
+    pub fn remember_golem(&mut self, ticks: u16) {
+        self.state[..2].copy_from_slice(&ticks.to_le_bytes());
+    }
+
     pub fn villager(&self) -> Option<&Villager> {
+        if self.data.is_none() || self.type_id.name() != NAME {
+            return None;
+        }
         self.data()
     }
 
     pub fn villager_mut(&mut self) -> Option<&mut Villager> {
+        if self.data.is_none() || self.type_id.name() != NAME {
+            return None;
+        }
         self.data_mut()
     }
 }
 
 pub(super) fn read_field(mob: &mut Mob, key: &str, value: &Tag) -> bool {
-    mob.villager_mut()
-        .is_some_and(|villager| villager.read(key, value))
+    let read = mob
+        .villager_mut()
+        .is_some_and(|villager| villager.read(key, value));
+    if read
+        && key == "Brain"
+        && let Some(other) = mob.villager_mut().and_then(|v| v.memories.other.as_mut())
+        && let Some(ttl) = other
+            .compound("minecraft:golem_detected_recently")
+            .and_then(|m| m.long("ttl"))
+    {
+        other.remove("minecraft:golem_detected_recently");
+        mob.remember_golem(ttl.clamp(0, 65535) as u16);
+    }
+    read
 }
 
 pub(super) fn write_fields(mob: &Mob, nbt: &mut Compound) {
     if let Some(villager) = mob.villager() {
         villager.write(nbt);
+        if mob.golem_memory() > 0
+            && let Some(memories) = nbt
+                .compound_mut("Brain")
+                .and_then(|b| b.compound_mut("memories"))
+        {
+            memories.insert(
+                "minecraft:golem_detected_recently",
+                Compound::new()
+                    .with("value", true)
+                    .with("ttl", i64::from(mob.golem_memory())),
+            );
+        }
     }
 }
 

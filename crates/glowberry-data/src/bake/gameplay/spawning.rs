@@ -49,7 +49,7 @@ struct Climate {
     frozen: u8,
     precipitation: u8,
     increased_fire_burnout: u8,
-    patrols: u8,
+    flags: u8,
 }
 
 #[repr(C)]
@@ -181,7 +181,8 @@ pub(crate) fn biome_data() -> &'static Biomes {
                     temperature: r.temperature,
                     frozen: r.frozen != 0,
                     precipitation: r.precipitation != 0,
-                    patrols: r.patrols != 0,
+                    patrols: r.flags & 1 != 0,
+                    melts_snow_golems: r.flags & 2 != 0,
                     increased_fire_burnout: r.increased_fire_burnout != 0,
                 })
                 .collect::<Vec<_>>()
@@ -309,7 +310,8 @@ fn biomes(source: &dyn Source, out: &mut Writer, entries: &mut Writer) -> Result
             increased_fire_burnout: u8::from(
                 doc["attributes"]["minecraft:gameplay/increased_fire_burnout"] == true,
             ),
-            patrols: u8::from(doc["attributes"][PATROLS] != false),
+            flags: u8::from(doc["attributes"][PATROLS] != false)
+                | (u8::from(doc["attributes"]["minecraft:gameplay/snow_golem_melts"] == true) << 1),
         });
         let attrs = &doc["attributes"];
         let probability = attrs

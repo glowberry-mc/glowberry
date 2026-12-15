@@ -253,6 +253,7 @@ async fn main() -> AppExit {
             "--spider" => state.spider = true,
             "--enderman" => state.enderman = true,
             "--villager" => state.villager = Some(villager::Visit::Trade),
+            "--village-mobs" => state.villager = Some(villager::Visit::Mobs),
             "--village" => state.villager = Some(villager::Visit::Claim),
             "--village-restart" => state.villager = Some(villager::Visit::Return),
             "--villager-breed" => state.villager_breed = true,
