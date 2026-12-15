@@ -42,7 +42,15 @@ struct Rule {
     copy: u8,
 }
 
+// Tag names without a namespace are vanilla's, as in recipes.
 fn tag(name: &str) -> Result<u16, &'static str> {
+    let full;
+    let name = if name.contains(':') {
+        name
+    } else {
+        full = format!("minecraft:{name}");
+        &full
+    };
     TagKey::lookup("minecraft:block", name)
         .map(|key| key.index)
         .ok_or("tag")
