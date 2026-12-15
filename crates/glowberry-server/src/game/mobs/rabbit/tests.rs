@@ -99,21 +99,37 @@ fn sounds_and_events(rx: &mut crate::net::OutboundReceiver) -> String {
     }
 }
 
-fn check_motion(mob: &Mob, fields: &[&str], row: &str) {
+fn check_motion(
+    mob: &Mob,
+    fields: &[&str],
+    row: &str,
+    previous_yaw: Option<f32>,
+    detour: bool,
+) -> bool {
+    // Small differences in heading can round to neighbouring 16-bit
+    // directions on a winding route.
+    let tolerance = if detour { 1e-4 } else { 1e-5 };
     for (value, expected) in mob.pos.into_iter().chain(mob.vel).zip(&fields[3..9]) {
         assert!(
-            (value - expected.parse::<f64>().unwrap()).abs() < 1e-5,
+            (value - expected.parse::<f64>().unwrap()).abs() < tolerance,
             "{row} {:?} {:?}",
             mob.pos,
             mob.vel
         );
     }
     let yaw = fields[9].parse::<f32>().unwrap();
+    let angle = |a, b| crate::game::commands::wrap_degrees(a - b).abs();
+    // Exactly opposite waypoints can turn either way for one tick.
+    // Both turns must still be 90 degrees and agree on the next tick.
+    let reversal = previous_yaw.is_some_and(|last| {
+        angle(mob.yaw, yaw) == 180. && angle(last, yaw) == 90. && angle(last, mob.yaw) == 90.
+    });
     assert!(
-        crate::game::commands::wrap_degrees(mob.yaw - yaw).abs() < 0.001,
+        reversal || angle(mob.yaw, yaw) < if detour { 0.01 } else { 0.001 },
         "{row} {}",
         mob.yaw
     );
+    reversal
 }
 
 #[test]
@@ -158,7 +174,7 @@ fn rabbit_plots_match_vanilla() {
                 game.entities.mob_mut(slot).hush();
                 game.tick_mob(slot, 0);
                 let mob = game.entities.mob(slot);
-                check_motion(mob, &f, line);
+                check_motion(mob, &f, line, None, false);
                 assert_eq!(
                     game.world.block(CROP).get(AGE),
                     Some(f[10].parse().unwrap()),
@@ -311,6 +327,21 @@ fn rabbit_plots_match_vanilla() {
     game.world.shutdown();
 }
 
+// Vanilla uses a private stream per rabbit. Replay just the input draws,
+// independently of the game's shared random stream and sound effects.
+thread_local! {
+    static DRAWS: std::cell::RefCell<Option<Vec<(u32, u32)>>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn aligned_draw(bound: u32) -> Option<u32> {
+    DRAWS.with_borrow_mut(|draws| {
+        let draws = draws.as_mut()?;
+        let (expected, value) = draws.pop().expect("unexpected rabbit roll");
+        assert_eq!(bound, expected, "rabbit roll");
+        Some(value)
+    })
+}
+
 #[test]
 fn rabbit_gardens_match_vanilla() {
     let Some(path) = std::env::var_os("GLOWBERRY_RABBIT_GARDENS") else {
@@ -322,11 +353,26 @@ fn rabbit_gardens_match_vanilla() {
     let input = std::fs::read_to_string(path).unwrap();
     let mut rows = input.lines().peekable();
     let mut plots = 0;
+    let mut seeds = BTreeSet::new();
+    // A stroll can cross a chunk boundary. Give the whole sample area the
+    // probe's two layers of soil, including under the starting chunk.
+    for x in -1..=1 {
+        for z in -1..=1 {
+            if x != 0 || z != 0 {
+                load(&mut game, ChunkPos { x, z });
+            }
+        }
+    }
+    for x in -16..32 {
+        for z in -16..32 {
+            game.world.set_block(BlockPos::new(x, 78, z), block::DIRT);
+            game.world
+                .set_block(BlockPos::new(x, 79, z), block::GRASS_BLOCK);
+        }
+    }
     let mut threats = 0;
     game.world.set_block(CROP, block::AIR);
-    game.world
-        .set_block(BlockPos::new(8, 79, 8), block::GRASS_BLOCK);
-    load(&mut game, ChunkPos { x: 0, z: 1 });
+
     while let Some(line) = rows.next_if(|s| s.starts_with("flee ")) {
         check_flight(&mut game, &line.split_whitespace().collect::<Vec<_>>());
         threats += 1;
@@ -380,20 +426,34 @@ fn rabbit_gardens_match_vanilla() {
         mob.on_ground = true;
         game.players[0].tracking.insert(mob.id);
         sounds_and_events(&mut rx);
-        // Match the first search delay across the two random generators.
-        // Vanilla's first draw advances the ambient clock.
-        let mut random =
-            glowberry_features::random::CarverRandom::new(destination[2].parse().unwrap());
-        random.below(1000);
-        let roll = random.below(200) as u32;
-        game.rng = (0..10000)
-            .map(Rng::seeded)
-            .find(|rng| rng.clone().below(200) == roll)
-            .unwrap();
+        let seed = destination[2].parse().unwrap();
+        let mut random = glowberry_features::random::CarverRandom::new(seed);
+        seeds.insert((f[2], f[3], seed));
         let mut bitten = false;
+        let mut detour = false;
+        let mut previous_yaw = None;
         let mut frames = 0;
         while let Some(row) = rows.next_if(|s| s.starts_with("rr ")) {
             let r: Vec<_> = row.split_whitespace().collect();
+            if f[1] == "patchRegrow" && frames % 100 == 0 {
+                game.world
+                    .set_block(crops[0], block::CARROTS.with(AGE, 7).unwrap());
+            }
+            let mut draws = Vec::new();
+            for field in &r[13..] {
+                let bound = field.parse::<i32>().unwrap();
+                if bound == 0 {
+                    random.next_f32();
+                } else {
+                    let value = random.below(bound);
+                    detour |= bound == 21;
+                    if matches!(bound, 200 | 60 | 21 | 15 | 3) {
+                        draws.push((bound as u32, value as u32));
+                    }
+                }
+            }
+            draws.reverse();
+            DRAWS.set(Some(draws));
             game.entities.mob_mut(slot).hush();
             game.tick_mob(slot, 0);
             let mob = game.entities.mob(slot);
@@ -404,8 +464,12 @@ fn rabbit_gardens_match_vanilla() {
             let ev = sounds_and_events(&mut rx);
             assert_eq!(r[1], f[1]);
             assert_eq!(frames, r[2].parse::<usize>().unwrap());
+            assert!(DRAWS.take().unwrap().is_empty(), "missed roll at {row}");
             assert_eq!(ages, r[10], "{row}");
             assert_eq!(ev, r[12], "{row}");
+            assert_eq!(delay(mob), r[11].parse::<i32>().unwrap(), "{row}");
+            let reversed = check_motion(mob, &r, row, previous_yaw, detour);
+            previous_yaw = (!reversed).then_some(mob.yaw);
             if frames == 0 {
                 if let Some(crop) = mob.path_target() {
                     assert_eq!(crop.packed().to_string(), destination[3], "{line}");
@@ -420,12 +484,13 @@ fn rabbit_gardens_match_vanilla() {
                     );
                 }
             }
-            check_motion(mob, &r, row);
+
             bitten = ages.contains('6');
-            assert_eq!(delay(mob) > 0, bitten, "{row}");
             frames += 1;
         }
-        assert!(bitten || frames == f[5].parse::<usize>().unwrap(), "{line}");
+        if !bitten || f[1].starts_with("patch") {
+            assert_eq!(frames, f[5].parse::<usize>().unwrap(), "{line}");
+        }
         for crop in crops {
             for (y, block) in [
                 (crop.y, block::AIR),
@@ -439,7 +504,11 @@ fn rabbit_gardens_match_vanilla() {
         }
         plots += 1;
     }
-    assert_eq!(plots, 23);
+    assert_eq!(plots, 250);
+    for seed in 0..100 {
+        assert!(seeds.contains(&("8.5", "5.0", seed)));
+        assert!(seeds.contains(&("12.5", "12.5", seed)));
+    }
     game.world.shutdown();
 }
 

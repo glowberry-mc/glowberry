@@ -1249,23 +1249,44 @@ carrots with `mob_griefing` disabled. A bite takes one stage and the break
 event carries the previous state and crop position. The saved delay falls
 by zero to two each tick. Individual draws differ on the shared game stream.
 
-The garden plots tick the level. A spectator tracks the rabbit without
-keeping it active. Both sides silence the random ambient clock. Compare
-position, velocity, yaw, crop ages, sounds and events each tick. The
-distance sweep, diagonal approach and two-carrot choice run until a bite
-or 1,200 ticks. Shorter plots check ties, vertical reach, a step up and the
-killer bunny without a victim. The replay matches the first random search
-delay and the entity id, which determines which ticks run goals.
+The garden plots tick the level with a spectator watching. The probe
+silences random ambient sounds and records the bounds of the rabbit's
+private random draws (zero for a float). The replay regenerates them from
+the seed and supplies the search, stroll and hunger rolls to the usual
+mob tick. Live games use the shared game stream.
 
-The rabbit picks a crop in square rings and can finish its path one block
-short. It checks the distance to the crop centre when the raid starts.
-The rabbit facing two crops picks the diagonal one, stops at (11.12, 11.12)
-and bites on its next search at tick 366. A new search can also prompt a
-last hop from just outside the adjacent block.
+The rabbit searches square rings at its level, then above, then below.
+Navigation can stop one block short. The rabbit checks reach against the
+crop centre when the raid starts. The two-carrot choice ends at (11.12,
+11.12) with a bite on the next search at tick 366.
 
-The flight plots compare whether a rabbit moves away from an approaching
-player, a wolf or a husk within 40 ticks. A cow is the control. The exact
-escape direction can differ.
+After a bite the rabbit waits ten goal updates. The next search rolls
+another 200 to 399 ticks even while the rabbit is full. In `patchThree`
+the first bite at tick 0 leads to a search at 22, a second bite at 324,
+a search at 346, a hop at 708 and the last bite at 1032. `patchRegrow`
+ripens one carrot every 100 ticks. Other patches vary spacing and the
+phase of the goal updates.
+
+On each eligible goal update a 1 in 60 roll samples ten possible stroll
+destinations. Finding one interrupts the raid path. In mid-air the rabbit
+loses the route and coasts. On the ground it can take shorter hops towards
+the new point. With only a spectator nearby the rolls stop after 99 ticks.
+The straight and diagonal approaches each run seeds 0 to 99 until the
+first bite or 1,200 ticks. On the straight approach 45 rabbits left the
+direct route and one bit. On the diagonal 43 left it and 73 bit.
+
+The replay compares crop ages, remaining delay, sounds and events exactly
+on every tick. It checks position and velocity to 0.00001 per axis and yaw
+to 0.001 degrees. After sampling a stroll, rounding the heading to 16 bits
+can accumulate small errors. The limits then rise to 0.0001 per axis and
+0.01 degrees. On three exact reversals the rabbit turns 90 degrees the
+other way for one tick. The replay accepts either turn and checks that the
+headings agree on the next tick.
+
+The flight plots check whether the rabbit flees a player, wolf or husk
+within 40 ticks, with a cow as the control. They do not compare escape
+directions. The server steers away from the nearest threat while vanilla
+samples escape points on the rabbit's private stream.
 Foxes are not registered yet. Other plots check feeding, possible sets of
 drops from unassisted adult and baby deaths, saved coats and delays, and
 offspring frequencies for white and gold parents. The server test closes

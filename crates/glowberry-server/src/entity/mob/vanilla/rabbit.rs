@@ -13,6 +13,13 @@ pub fn set_delay(mob: &mut Mob, ticks: i32) {
     mob.goals.0[..4].copy_from_slice(&ticks.to_le_bytes());
 }
 
+/// A spectator does not keep idle strolls active.
+pub fn tick_idle(mob: &mut Mob, active: bool) -> bool {
+    let ticks = &mut mob.goals.0[4];
+    *ticks = if active { 0 } else { ticks.saturating_add(1) };
+    *ticks < 100
+}
+
 pub fn coat(biome: u16, roll: i32) -> u8 {
     if tags::worldgen_biome::SPAWNS_WHITE_RABBITS.contains(biome) {
         if roll < 80 { 1 } else { 3 }

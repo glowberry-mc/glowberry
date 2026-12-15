@@ -1,14 +1,106 @@
 //! Carrot raids share ground navigation with breeding and fleeing. Only the
 //! time until the next bite survives a save, alongside the coat and age.
 use super::*;
-use crate::game::effects::Living;
 use crate::{
     block::{BlockWorld, flags},
     entity::mob::{approach_angle, block_at, heading, navigation::Step},
+    game::effects::Living,
+    rng::Rng,
+    world::World,
 };
 use glowberry_data::{block, property::AGE};
 use glowberry_protocol::packets::block::LevelEvent;
 use vanilla::rabbit::{delay, set_delay};
+
+const RAID: u8 = 1;
+const STROLL: u8 = 2;
+
+fn roll(rng: &mut Rng, bound: u32) -> u32 {
+    #[cfg(test)]
+    if let Some(value) = tests::aligned_draw(bound) {
+        return value;
+    }
+    rng.below(bound)
+}
+
+fn visit(p: BlockPos, speed: f32) -> Target {
+    Target {
+        feet: [f64::from(p.x) + 0.5, f64::from(p.y), f64::from(p.z) + 0.5],
+        eyes: Some(f64::from(p.y)),
+        pursuit: Some(Pursuit::Visit { speed, close: 0. }),
+    }
+}
+
+// Unlike a path endpoint, a stroll sample needs support at the sampled
+// height. A sample inside grass can rise to the surface. Prefer grass over
+// other floors and keep the first equally good point.
+fn stroll(world: &World, origin: BlockPos, rng: &mut Rng) -> Option<BlockPos> {
+    let mut best = None;
+    let candidates = std::array::from_fn::<_, 10, _>(|_| {
+        BlockPos::new(
+            origin.x + roll(rng, 21) as i32 - 10,
+            origin.y + roll(rng, 15) as i32 - 7,
+            origin.z + roll(rng, 21) as i32 - 10,
+        )
+    });
+    for mut p in candidates {
+        let below = |p: BlockPos| world.block(BlockPos::new(p.x, p.y - 1, p.z));
+        if !below(p).data().is_solid() {
+            continue;
+        }
+        while p.y < world.max_y() && world.block(p).data().is_solid() {
+            p.y += 1;
+        }
+        if p.y >= world.max_y() || !world.block(p).data().fluid.is_empty() {
+            continue;
+        }
+        if below(p).block() == block::GRASS_BLOCK.block() {
+            return Some(p);
+        }
+        best.get_or_insert(p);
+    }
+    best
+}
+
+fn on_farmland(world: &World, p: BlockPos) -> bool {
+    world.block(BlockPos::new(p.x, p.y - 1, p.z)).block() == block::FARMLAND.block()
+}
+
+fn find_crop(world: &World, origin: BlockPos, ripe: BlockState) -> Option<BlockPos> {
+    let mut best = None;
+    let mut order = None;
+    for x in (origin.x - 16) >> 4..=(origin.x + 16) >> 4 {
+        for z in (origin.z - 16) >> 4..=(origin.z + 16) >> 4 {
+            let Some(chunk) = world.loaded(ChunkPos { x, z }) else {
+                continue;
+            };
+            chunk.find_blocks(
+                origin.y - 1..=origin.y + 1,
+                |state| state == ripe,
+                |dx, y, dz| {
+                    let p = BlockPos::new(x * 16 + dx as i32, y, z * 16 + dz as i32);
+                    let (a, b) = (p.x - origin.x, p.z - origin.z);
+                    // Square rings, centre out along x, positive before negative.
+                    let radius = a.abs().max(b.abs());
+                    let key = (
+                        (y - origin.y).abs(),
+                        y < origin.y,
+                        radius,
+                        a.abs(),
+                        a < 0,
+                        b.abs(),
+                        b < 0,
+                    );
+                    if radius < 16 && order.is_none_or(|old| key < old) && on_farmland(world, p) {
+                        order = Some(key);
+                        best = Some(p);
+                    }
+                },
+            );
+        }
+    }
+    best
+}
 
 impl Game {
     pub(crate) fn rabbit_goal(&mut self, slot: Slot, target: Option<Target>) -> Option<Target> {
@@ -16,9 +108,25 @@ impl Game {
         if mob.no_ai || mob.health <= 0. || mob.vehicle != 0 {
             return None;
         }
+        let active = self.players.iter().any(|p| {
+            p.game_mode != GameMode::Spectator && distance_squared(p.position, mob.pos) < 32. * 32.
+        });
+        let can_stroll = vanilla::rabbit::tick_idle(mob, active);
+        let goal = self.rabbit_target(slot, target, can_stroll);
+        let mob = self.entities.mob_mut(slot);
         if delay(mob) > 0 {
-            set_delay(mob, (delay(mob) - self.rng.below(3) as i32).max(0));
+            set_delay(mob, (delay(mob) - roll(&mut self.rng, 3) as i32).max(0));
         }
+        goal
+    }
+
+    fn rabbit_target(
+        &mut self,
+        slot: Slot,
+        target: Option<Target>,
+        can_stroll: bool,
+    ) -> Option<Target> {
+        let mob = self.entities.mob_mut(slot);
         if mob.panicking()
             || target.is_some_and(|t| matches!(t.pursuit, Some(Pursuit::Breed | Pursuit::Tempt)))
         {
@@ -88,119 +196,82 @@ impl Game {
             }
         }
         let mob = self.entities.mob_mut(slot);
-        if delay(mob) > 0
-            || !self
-                .world
-                .game_rules()
-                .get_bool("minecraft:mob_griefing", true)
-        {
-            if mob.state[2] != 0 {
-                mob.reset_navigation();
-                mob.state[2] = 0;
-            }
-            return target;
-        }
         let origin = block_at(pos);
-        let ripe = block::CARROTS.with(AGE, 7).unwrap();
-        let farmland = |p: BlockPos| {
-            self.world.block(BlockPos::new(p.x, p.y - 1, p.z)).block() == block::FARMLAND.block()
-        };
-        // A raid checks reach when it starts. Finishing the path does not
-        // trigger another bite, even if the last hop overshoots the waypoint.
-        let search = mob.goal_update() && mob.state[0] == 0;
-        let crop = if !search {
-            if mob.goal_update() {
-                mob.state[0] -= 1;
-            }
-            if mob.state[2] == 0 {
-                return target;
-            }
-            let Some(crop) = mob.path_target() else {
-                return Some(Target {
-                    feet: pos,
-                    eyes: None,
-                    pursuit: Some(Pursuit::Hold),
-                });
-            };
-            if self.world.block(crop) != ripe || !farmland(crop) {
-                mob.state[2] = 0;
-                mob.reset_navigation();
-                return target;
-            }
-            crop
-        } else {
-            // Goals update every other tick. Round the 200 to 399 tick
-            // delay up to the next whole goal update.
-            mob.state[0] = (200 + self.rng.below(200)).div_ceil(2) as u8;
-            mob.state[2] = 0;
-            let mut best = None;
-            let mut order = None;
-            for x in (origin.x - 16) >> 4..=(origin.x + 16) >> 4 {
-                for z in (origin.z - 16) >> 4..=(origin.z + 16) >> 4 {
-                    let Some(chunk) = self.world.loaded(ChunkPos { x, z }) else {
-                        continue;
-                    };
-                    chunk.find_blocks(
-                        origin.y - 1..=origin.y + 1,
-                        |state| state == ripe,
-                        |dx, y, dz| {
-                            let p = BlockPos::new(x * 16 + dx as i32, y, z * 16 + dz as i32);
-                            let (a, b) = (p.x - origin.x, p.z - origin.z);
-                            // Square rings, centre out along x, positive before negative.
-                            let radius = a.abs().max(b.abs());
-                            let key = (
-                                (y - origin.y).abs(),
-                                y < origin.y,
-                                radius,
-                                a.abs(),
-                                a < 0,
-                                b.abs(),
-                                b < 0,
-                            );
-                            if radius < 16 && order.is_none_or(|old| key < old) && farmland(p) {
-                                order = Some(key);
-                                best = Some(p);
-                            }
-                        },
-                    );
-                }
-            }
-            let Some(crop) = best else {
-                return target;
-            };
-            mob.state[2] = 1;
-            mob.reset_navigation();
-            crop
-        };
-        let feet = [
-            f64::from(crop.x) + 0.5,
-            f64::from(crop.y),
-            f64::from(crop.z) + 0.5,
-        ];
-        if !search || distance_squared(pos, [feet[0], feet[1] + 0.5, feet[2]]) >= 1. {
-            return Some(Target {
-                feet,
-                eyes: Some(feet[1]),
-                pursuit: Some(Pursuit::Visit {
-                    speed: 0.7,
-                    close: 0.,
-                }),
-            });
-        }
-        mob.reset_navigation();
-        set_delay(mob, 40 - self.rng.below(3) as i32);
-        mob.state[2] = 0;
-        mob.state[0] = 5;
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-        level.set_block(crop, ripe.with(AGE, 6).unwrap(), flags::DEFAULT);
-        level.level_event(None, LevelEvent::DESTROY_BLOCK, crop, i32::from(ripe.id()));
-        let effects = level.effects;
-        self.apply_effects(effects);
-        Some(Target {
-            feet,
-            eyes: Some(feet[1]),
+        let update = mob.goal_update();
+        let search = update && mob.state[0] == 0;
+        let hold = Target {
+            feet: pos,
+            eyes: None,
             pursuit: Some(Pursuit::Hold),
-        })
+        };
+        let ripe = block::CARROTS.with(AGE, 7).unwrap();
+        let griefing = self
+            .world
+            .game_rules()
+            .get_bool("minecraft:mob_griefing", true);
+        // Even a search while still full starts a fresh wait. A bite replaces
+        // that wait with ten goal updates, independently of MoreCarrotTicks.
+        if search {
+            mob.state[0] = (200 + roll(&mut self.rng, 200)).div_ceil(2) as u8;
+        } else if update {
+            mob.state[0] -= 1;
+        }
+        if search
+            && griefing
+            && delay(mob) <= 0
+            && let Some(crop) = find_crop(&self.world, origin, ripe)
+        {
+            mob.reset_navigation();
+            let raid = visit(crop, 0.7);
+            let [x, y, z] = raid.feet;
+            // The raid only checks reach at the start, even when a later
+            // hop carries the rabbit past the last waypoint.
+            if distance_squared(pos, [x, y + 0.5, z]) >= 1. {
+                mob.state[2] = RAID;
+                return Some(raid);
+            }
+            set_delay(mob, 40);
+            mob.state[2] = 0;
+            mob.state[0] = 10;
+            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            level.set_block(crop, ripe.with(AGE, 6).unwrap(), flags::DEFAULT);
+            level.level_event(None, LevelEvent::DESTROY_BLOCK, crop, i32::from(ripe.id()));
+            let effects = level.effects;
+            self.apply_effects(effects);
+            return Some(hold);
+        }
+
+        let path = mob.path_target();
+        if mob.state[2] == STROLL
+            && let Some(p) = path
+        {
+            return Some(visit(p, 0.6));
+        }
+        // The path outlives the raid goal. A successful stroll selection
+        // replaces it, even in mid-air when no new route can be started.
+        if update
+            && can_stroll
+            && roll(&mut self.rng, 60) == 0
+            && let Some(p) = stroll(&self.world, origin, &mut self.rng)
+        {
+            mob.reset_navigation();
+            mob.state[2] = STROLL;
+            return Some(visit(p, 0.6));
+        }
+        if mob.state[2] == RAID
+            && let Some(crop) = path
+            && griefing
+            && self.world.block(crop) == ripe
+            && on_farmland(&self.world, crop)
+        {
+            return Some(visit(crop, 0.7));
+        }
+        mob.state[2] = 0;
+        // Keep a nearby player's look target without starting a second
+        // stroll through the generic navigation fallback.
+        let mut idle = target.unwrap_or(hold);
+        idle.pursuit.get_or_insert(Pursuit::Hold);
+        Some(idle)
     }
 
     pub(crate) fn rabbit_jump(&mut self, slot: Slot, step: Option<Step>) -> Option<Step> {
@@ -218,7 +289,8 @@ impl Game {
         if let Some(step) = step {
             let point = block_at(step.point);
             mob.state[3] = 1 + ((point.x & 7) * 8 + (point.z & 7)) as u8;
-            mob.yaw = approach_angle(mob.yaw, heading(step.point[0] - x, step.point[2] - z), 90.);
+            let facing = heading(step.point[0] - x, step.point[2] - z);
+            mob.yaw = approach_angle(mob.yaw, facing, 90.);
         } else if mob.on_ground && (mob.ticks == 0 || mob.state[1] != 0) {
             let [dx, dz] = if let Some(last) = mob.state[3].checked_sub(1) {
                 let offset = |axis: f64, bits: u8| {
@@ -247,6 +319,10 @@ impl Game {
         if mob.state[1] > 0 || mob.ticks == 0 {
             return None;
         }
+        // A hop can reverse direction in one tick. The impulse and the
+        // following acceleration use the same 16-bit heading.
+        mob.yaw = heading(dx, dz);
+        mob.clear_small_motion();
         let high = step.point[1] > mob.pos[1] + 0.5;
         let lift = if high {
             0.5
@@ -259,10 +335,10 @@ impl Game {
         // From rest the recorded launch adds a 0.1 impulse at a 2:3 slope.
         if mob.vel[0].hypot(mob.vel[2]) < 0.01 {
             let impulse = 0.1 / 13_f64.sqrt();
-            let scale = 2. * impulse / dx.hypot(dz).max(0.001);
-            mob.vel[0] += dx * scale;
+            let [x, z] = physics::heading(mob.yaw).map(f64::from);
+            mob.vel[0] += x * 2. * impulse;
             mob.vel[1] += 3. * impulse;
-            mob.vel[2] += dz * scale;
+            mob.vel[2] += z * 2. * impulse;
         }
         let (id, pos, silent, baby) = (mob.id, mob.pos, mob.flags.silent(), mob.age < 0);
         if !silent {

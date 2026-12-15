@@ -711,7 +711,7 @@ fn boat_exit(world: &dyn physics::Terrain, hull: &boat::Boat, player: &mut Playe
     // The cardinal exits clear half the hull diagonal and half the player's
     // width by 0.000005 blocks. Diagonal exits clear that distance on both axes.
     let radius = boat::WIDTH * std::f64::consts::FRAC_1_SQRT_2 + 0.3 + 5e-6;
-    let [dx, dz] = boat::heading(player.yaw).map(f64::from);
+    let [dx, dz] = physics::heading(player.yaw).map(f64::from);
     let reach = radius / dx.abs().max(dz.abs());
     let (out_x, out_z) = (x + dx * reach, z + dz * reach);
     let below = block_at([out_x, top - 1., out_z]);

@@ -13,6 +13,13 @@ use smallvec::SmallVec;
 
 use crate::{block::DirectionExt, world::chunk::ChunkPos};
 
+/// Paddling, dismounting and hopping use a 16-bit heading.
+pub fn heading(yaw: f32) -> [f32; 2] {
+    let step = (f64::from(yaw) * 65536. / 360.).round();
+    let (sin, cos) = (step * std::f64::consts::TAU / 65536.).sin_cos();
+    [-sin as f32, cos as f32]
+}
+
 /// A block edit or chunk boundary event that may affect cached navigation data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TerrainChange {
