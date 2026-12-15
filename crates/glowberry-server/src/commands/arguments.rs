@@ -229,13 +229,13 @@ impl Coordinates<3> {
         if !self.local {
             return std::array::from_fn(|axis| self.axes[axis].apply(origin[axis]));
         }
-        // Vanilla samples a 65,536-entry sine table using float angles.
+        // Local coordinates use the nearest sample in a 65,536-entry sine table.
         fn sin(angle: f32) -> f32 {
-            let index = (angle * 10_430.378) as i32 & 65535;
+            let index = (angle * 10_430.378).round() as i32 & 65535;
             (f64::from(index) * std::f64::consts::TAU / 65536.0).sin() as f32
         }
         fn cos(angle: f32) -> f32 {
-            let index = (angle * 10_430.378 + 16_384.0) as i32 & 65535;
+            let index = ((angle * 10_430.378).round() as i32 + 16_384) & 65535;
             (f64::from(index) * std::f64::consts::TAU / 65536.0).sin() as f32
         }
         let yaw = (yaw + 90.0).to_radians();
@@ -395,6 +395,14 @@ pub(super) const SELECTORS: [(&str, &str); 6] = [
     ("@n", "argument.entity.selector.nearestEntity"),
 ];
 
+struct Count(usize);
+
+impl FromIterator<Target> for Count {
+    fn from_iter<I: IntoIterator<Item = Target>>(targets: I) -> Self {
+        Self(targets.into_iter().count())
+    }
+}
+
 impl Selector {
     pub fn parse(
         reader: &mut Cursor<'_>,
@@ -477,6 +485,14 @@ impl Selector {
     }
 
     pub fn select_entities(&self, game: &Game, source: Origin<'_>) -> Vec<Target> {
+        self.collect_entities(game, source)
+    }
+
+    pub fn count_entities(&self, game: &Game, source: Origin<'_>) -> usize {
+        self.collect_entities::<Count>(game, source).0
+    }
+
+    fn collect_entities<C: FromIterator<Target>>(&self, game: &Game, source: Origin<'_>) -> C {
         // An explicit origin or distance (even 0..) limits the search to this dimension.
         let local = matches!(self, Self::Query(q) if q.distance.is_some()
             || q.origin.iter().any(Option::is_some));
@@ -498,22 +514,32 @@ impl Selector {
             });
             return self.resolve(game.world.board(), source, players, entities);
         }
-        let entities = worlds().flat_map(|(dim, _, entities)| {
-            entities
-                .all_slots()
-                .map(move |slot| (Target::Entity(dim, slot), entities, slot))
-        });
+        let entities = game
+            .entity_worlds()
+            .filter(|(world, _)| !local || world.dimension() == game.dimension())
+            .flat_map(|(world, entities)| {
+                let dim = world.dimension();
+                entities
+                    .all_slots()
+                    .filter(move |&slot| {
+                        let [x, _, z] = entities.identity(slot).2;
+                        world
+                            .loaded(crate::world::chunk::ChunkPos::containing(x, z))
+                            .is_some()
+                    })
+                    .map(move |slot| (Target::Entity(dim, slot), entities, slot))
+            });
         self.resolve(game.world.board(), source, players, entities)
     }
 
     /// Each command supplies just the kinds of target it can act on.
-    fn resolve<'a, T>(
+    fn resolve<'a, T, C: FromIterator<T>>(
         &self,
         board: &crate::world::scoreboard::Board,
         source: Origin<'_>,
         mut players: impl Iterator<Item = (T, &'a Player)>,
         entities: impl Iterator<Item = (T, &'a Entities, Slot)>,
-    ) -> Vec<T> {
+    ) -> C {
         let mut entities = entities.filter(|&(_, pool, slot)| !pool.removed(slot));
         match self {
             Self::Name(name) => players
@@ -738,13 +764,13 @@ impl Query {
         }
     }
 
-    fn select<'a, T>(
+    fn select<'a, T, C: FromIterator<T>>(
         &self,
         board: &crate::world::scoreboard::Board,
         source: Origin<'_>,
         players: impl Iterator<Item = (T, &'a Player)>,
         entities: impl Iterator<Item = (T, &'a Entities, Slot)>,
-    ) -> Vec<T> {
+    ) -> C {
         let position = source.position();
         let origin: [f64; 3] = std::array::from_fn(|i| self.origin[i].unwrap_or(position[i]));
         let distance = |position: [f64; 3]| {

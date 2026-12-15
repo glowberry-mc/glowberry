@@ -34,6 +34,7 @@ pub enum Ripple {
 }
 
 pub struct Bobber {
+    pub extra: Option<std::sync::Arc<glowberry_nbt::Compound>>,
     pub uuid: u128,
     pub pos: [f64; 3],
     pub velocity: [f64; 3],
@@ -64,6 +65,7 @@ impl Bobber {
                 .map(|v| v * (scale + (rng.next_f64() - rng.next_f64()) * 0.0103365)),
             id,
             owner,
+            extra: None,
             luck: 0.0,
             lure: 0,
             removed: false,

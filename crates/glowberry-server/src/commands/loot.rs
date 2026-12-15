@@ -163,6 +163,7 @@ pub(super) fn slot_id(name: &str) -> Result<usize, CommandError> {
         ("enderchest.", 200, 27),
         ("player.crafting.", 500, 4),
         ("horse.", 500, 15),
+        ("mob.inventory.", 300, 8),
     ] {
         if let Some(index) = name
             .strip_prefix(prefix)

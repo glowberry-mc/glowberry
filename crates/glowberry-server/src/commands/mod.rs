@@ -529,19 +529,19 @@ fn dispatch(game: &mut Game, source: Sender, input: &str, level: u8, origin: Opt
             }
         }
     }
-    if parsed.cursor == input.len()
-        && parsed.context.has_literal("execute")
-        && let Some(run) = parsed.execute
-    {
-        chain::run(game, source, input, &parsed.context, run, |_| {});
-        return;
-    }
     #[cfg(not(target_arch = "wasm32"))]
     if origin.is_none()
         && parsed.cursor == input.len()
         && matches!(parsed.execute, Some(Execute::Native(_)))
         && profiles::defer(game, source, input, &parsed.context)
     {
+        return;
+    }
+    if parsed.cursor == input.len()
+        && parsed.context.has_literal("execute")
+        && let Some(run) = parsed.execute
+    {
+        chain::run(game, source, input, &parsed.context, run, |_| {});
         return;
     }
     let result = match parsed.execute {
@@ -634,6 +634,7 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
                 suggestions.extend(
                     Dimension::ALL
                         .iter()
+                        .filter(|d| d.is_available())
                         .map(|d| d.id())
                         .filter(|key| {
                             key.starts_with(&lowercase)
@@ -1140,6 +1141,7 @@ enum Argument<'a> {
     Eyes(bool),
     GameMode(play::GameMode),
     ItemStack(ItemStack),
+    ItemPredicate(chain::slots::Predicate),
     NbtCompound(glowberry_nbt::Compound),
     Dimension(Dimension),
 }
@@ -1299,6 +1301,11 @@ fn parse_arg<'a>(
                 return Err(reader.error("parsing.string.expected"));
             }
             reader.pos += text.len();
+            if matches!(kind, CommandArgument::ItemPredicate) {
+                return Ok(Argument::ItemPredicate(chain::slots::Predicate::parse(
+                    text,
+                )?));
+            }
             Argument::String(Cow::Borrowed(text))
         }
         CommandArgument::Style => Argument::NbtCompound(arguments::parse_compound(reader)?),

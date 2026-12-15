@@ -297,6 +297,15 @@ pub fn summoned(
     nbt: &mut Compound,
     mobs: &MobRegistry,
 ) -> Option<StoredEntity> {
+    if matches!(kind, "minecraft:item_frame" | "minecraft:glow_item_frame") {
+        nbt.insert("block_pos", pos.map(|n| n.floor() as i32).to_vec());
+        if !nbt.contains("Facing") {
+            nbt.insert("Facing", 3i8);
+        }
+        if let Some(item) = nbt.compound_mut("Item") {
+            item.insert("count", 1);
+        }
+    }
     fill_summon(nbt, pos, uuid, 0)?;
     nbt.insert("id", kind);
     StoredEntity::read_live(nbt, mobs)

@@ -155,7 +155,7 @@ impl Game {
         nearest
     }
 
-    pub(super) fn strike(&mut self, position: [f64; 3], visual: bool, cause: Option<i32>) {
+    pub(super) fn strike(&mut self, position: [f64; 3], visual: bool, cause: Option<i32>) -> i32 {
         let mut random = Legacy::new(self.rng.next_u64() as i64);
         let flashes = 1 + random.next_int_below(3);
         let id = self.next_entity_id;
@@ -188,6 +188,7 @@ impl Game {
                 player.send_bytes(packet.clone());
             }
         }
+        id
     }
 
     pub(super) fn tick_lightning(&mut self) {

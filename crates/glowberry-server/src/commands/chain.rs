@@ -1,6 +1,6 @@
 use super::*;
 mod nbt;
-mod slots;
+pub(super) mod slots;
 mod tree;
 pub(super) use tree::register;
 
@@ -184,12 +184,30 @@ pub(super) fn run(
         .world
         .game_rules()
         .get_int("minecraft:max_command_forks", 65536) as usize;
+    // A summon changes the executor but does not itself fork the chain.
+    let mut forked = false;
     while let Some(inner) = step.next.as_deref() {
+        forked |= (step.get("targets").is_some() && !step.has_literal("store"))
+            || step.has_literal("on")
+            || step.has_literal("function");
         if !step.has_literal("run") {
+            let mut reported = false;
             for branch in branches.drain(..) {
                 let sender = branch.source.enter(game);
                 if let Err(error) = branch.expand(game, sender, step, &mut next) {
-                    error.send(game, sender, input);
+                    // Report an unsupported destination once, even in a fork.
+                    if error.key == nbt::UNSUPPORTED {
+                        if !reported {
+                            sender.reply(
+                                game,
+                                Text::plain(format!("{}: {}", error.key, step.word("path")))
+                                    .color("red"),
+                            );
+                            reported = true;
+                        }
+                    } else if !forked {
+                        error.send(game, sender, input);
+                    }
                 }
                 if next.len() > limit {
                     CommandError::with_args("command.forkLimit", [(limit as i32).into()], None)
@@ -227,7 +245,9 @@ pub(super) fn run(
         if let Some(store) = branch.stores {
             store.write(game, outcome.as_ref().ok().copied());
         }
-        if let Err(error) = outcome {
+        if let Err(error) = outcome
+            && !forked
+        {
             error.send(game, sender, input);
         }
     }
@@ -328,14 +348,7 @@ impl Branch {
                 .height(kind, (x & 15) as usize, (z & 15) as usize)
                 .into();
         } else if ctx.has_literal("summon") {
-            let kind = game
-                .summonable_name(ctx.word("entity"))
-                .ok_or_else(|| CommandError::new("commands.summon.failed"))?;
-            let slot = game
-                .summon_command(kind, s.pos, None)
-                .map_err(|_| CommandError::new("commands.summon.failed"))?;
-            game.finalise_raider(slot);
-            s.actor = Some(game.entities.identity(slot).0);
+            s.actor = Some(summon::spawn(game, ctx, s.pos)?);
         }
         out.push(self);
         Ok(())
@@ -350,26 +363,66 @@ fn relations(game: &Game, id: i32, relation: &str) -> Vec<i32> {
         }
         let links = &pool.links;
         let mob = slot.filter(|s| s.is_mob()).map(|s| pool.mob(s));
+        let by_uuid = |uuid: u128| {
+            if uuid == 0 {
+                return None;
+            }
+            players
+                .iter()
+                .find(|p| p.uuid.as_u128() == uuid)
+                .map(|p| p.entity_id)
+                .or_else(|| pool.find_mob_by_uuid(uuid).map(|slot| pool.mob(slot).id))
+        };
         let target = match relation {
             "passengers" => return links.riders(id).collect(),
             "vehicle" => links.vehicle(id),
-            "controller" => links.riders(id).next(),
+            "controller" => links.riders(id).next().filter(|&rider| {
+                if slot.is_some_and(|s| s.pool() == crate::entity::BOATS) {
+                    return players.iter().any(|p| p.entity_id == rider)
+                        || pool.by_id(rider).is_some_and(|s| s.is_mob());
+                }
+                players
+                    .iter()
+                    .find(|p| p.entity_id == rider)
+                    .is_some_and(|p| mob.is_some_and(|m| crate::game::riding::controls(p, m)))
+            }),
             "leasher" => links.lead(id).map(|i| links.leads[i].holder),
             "attacker" => players
                 .iter()
                 .find(|p| p.entity_id == id && p.combat.credit > 0)
-                .map(|p| p.combat.last_attacker),
+                .map(|p| p.combat.last_attacker)
+                .or_else(|| {
+                    let &(attacker, tick) = pool.attackers.get(&id)?;
+                    (mob?.ticks.wrapping_sub(tick) <= 100).then_some(attacker)
+                }),
             "target" => mob.map(|m| m.goal_target),
             "owner" => mob
                 .and_then(crate::entity::mob::vanilla::companions::owner)
-                .and_then(|uuid| players.iter().find(|p| p.uuid == uuid))
-                .map(|p| p.entity_id),
-            "origin" => slot
-                .filter(|s| s.pool() == crate::entity::ARROWS)
-                .map(|s| pool.arrow(s).owner_id),
+                .and_then(|uuid| by_uuid(uuid.as_u128())),
+            "origin" => slot.and_then(|s| {
+                use crate::entity::*;
+                match s.pool() {
+                    ARROWS => by_uuid(pool.arrow(s).owner).or(Some(pool.arrow(s).owner_id)),
+                    FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
+                        by_uuid(pool.fireball(s).owner).or(Some(pool.fireball(s).owner_id))
+                    }
+                    BOBBERS => Some(pool.bobber(s).owner),
+                    FANGS => by_uuid(pool.fangs(s).owner),
+                    CLOUDS => by_uuid(pool.cloud(s).owner),
+                    TNT => pool.tnt(s).cause_id.map(|id| id.get()),
+                    _ => None,
+                }
+            }),
             _ => None,
         };
-        return target.filter(|id| *id != 0).into_iter().collect();
+        return target
+            .filter(|&id| {
+                id != 0
+                    && (players.iter().any(|p| p.entity_id == id)
+                        || pool.by_id(id).is_some_and(|s| !pool.removed(s)))
+            })
+            .into_iter()
+            .collect();
     }
     vec![]
 }
@@ -401,9 +454,9 @@ fn condition(game: &mut Game, sender: Sender, ctx: &Context<'_>, terminal: bool)
     let mut counted = false;
     let pos = |key| world::resolve_block_pos(game, sender, ctx, key).unwrap();
     let mut matched_empty = false;
-    let value = if ctx.get("entities").is_some() {
+    let value = if let Some(Argument::Entity(selector, _)) = ctx.get("entities") {
         counted = true;
-        ctx.selection("entities", game, sender).len() as i32
+        selector.count_entities(game, sender.origin(game)) as i32
     } else if let Some(Argument::Dimension(d)) = ctx.get("dimension") {
         i32::from(game.dimension() == *d)
     } else if ctx.has_literal("items") || ctx.has_literal("slots") {
@@ -561,8 +614,10 @@ impl Store {
             let Some(Argument::Double(scale)) = ctx.get("scale") else {
                 unreachable!()
             };
+            let address = nbt::Address::bind(game, sender, ctx, "target")?;
+            address.validate_store(game, ctx.word("path"))?;
             Destination::Data(
-                nbt::Address::bind(game, sender, ctx, "target")?,
+                address,
                 ctx.word("path").to_owned(),
                 ctx.literals[0].to_owned(),
                 *scale,

@@ -36,15 +36,6 @@ pub(super) fn suggest_types(game: &Game, _: usize, prefix: &str) -> Vec<Suggesti
 }
 
 fn summon(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
-    let Some(Argument::String(kind)) = context.get("entity") else {
-        unreachable!("summon needs an entity type");
-    };
-    let kind = match kind.as_ref() {
-        "lightning_bolt" | LIGHTNING => LIGHTNING,
-        _ => game
-            .summonable_name(kind)
-            .ok_or_else(|| CommandError::new("commands.summon.failed"))?,
-    };
     let (origin, yaw, pitch) = source.location(game, context);
     let pos = match context.get("pos") {
         Some(Argument::Position(coords)) => {
@@ -55,6 +46,33 @@ fn summon(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
             coords.position(origin, yaw, pitch)
         }
         _ => origin,
+    };
+    let id = spawn(game, context, pos)?;
+    let name = game.entities.by_id(id).map_or_else(
+        || Text::translate("entity.minecraft.lightning_bolt", []),
+        |slot| entity_display_name(game.world.board(), &game.entities, slot),
+    );
+    feedback(
+        game,
+        source,
+        Text::translate("commands.summon.success", [name.into()]),
+    );
+    Ok(())
+}
+
+pub(super) fn spawn(
+    game: &mut Game,
+    context: &Context<'_>,
+    pos: [f64; 3],
+) -> Result<i32, CommandError> {
+    let Some(Argument::String(kind)) = context.get("entity") else {
+        unreachable!("summon needs an entity type");
+    };
+    let kind = match kind.as_ref() {
+        "lightning_bolt" | LIGHTNING => LIGHTNING,
+        _ => game
+            .summonable_name(kind)
+            .ok_or_else(|| CommandError::new("commands.summon.failed"))?,
     };
     const LIMITS: [f64; 3] = [30_000_000.0, 20_000_000.0, 30_000_000.0];
     if pos
@@ -68,13 +86,12 @@ fn summon(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
         Some(Argument::NbtCompound(nbt)) => Some(nbt.clone()),
         _ => None,
     };
-    let name = if kind == LIGHTNING {
-        game.strike(
+    if kind == LIGHTNING {
+        Ok(game.strike(
             pos,
             nbt.as_ref().and_then(|n| n.bool("visual")).unwrap_or(false),
             None,
-        );
-        Text::translate("entity.minecraft.lightning_bolt", [])
+        ))
     } else {
         let slot = game.summon_command(kind, pos, nbt).map_err(|error| {
             CommandError::new(match error {
@@ -85,12 +102,6 @@ fn summon(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
         if context.get("nbt").is_none() {
             game.finalise_raider(slot);
         }
-        entity_display_name(game.world.board(), &game.entities, slot)
-    };
-    feedback(
-        game,
-        source,
-        Text::translate("commands.summon.success", [name.into()]),
-    );
-    Ok(())
+        Ok(game.entities.identity(slot).0)
+    }
 }

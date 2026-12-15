@@ -55,8 +55,16 @@ The fixture waits for the plot to tick before summoning the pigs. It records
 each command, every success flag and integer result delivered by vanilla,
 feedback, entity positions and command storage. A failed terminal test reports
 a failure. A branch filtered out before the terminal command has no callback.
-The replay checks the ordered callbacks, conditional messages and error text,
-mob positions, cow health and the nested storage value across a restart.
+The replay checks ordered callbacks, conditional messages, errors and non-axis
+positions. Vanilla suppresses errors after a fork even with one surviving branch.
+A standalone summon changes the executor and still reports failures.
+
+The plots compare item counts and slots on vehicles, a frame, a villager, a
+donkey and block containers. They exercise passenger, controller, owner, origin
+and attacker relations. The replay reads the cows' health, position, yaw and
+vertical speed, furnace timer, placed block and storage compound from the trace.
+After a restart it checks the storage again and loads the Nether chicken that
+was outside the selector's view when summoned.
 
 The command packet contains only the execute root. Keeping the dispatcher's
 original root preserves the back edge from run. Each permission level has a
@@ -66,4 +74,5 @@ sorted literal completions. Keep the recording and world out of version control.
 
 Run `tools/azbot/run-e2e.sh execute <server> <bot>` on a fresh flat survival world.
 The operator checks that each pig has exactly one tagged cow a block above it,
-that a terminal count reaches the scoreboard and that the Nether branch ran.
+that a terminal count reaches the scoreboard and that an emerald block placed
+in the Nether is there after the dimension change.

@@ -37,7 +37,7 @@ fn steering(mob: &Mob) -> Option<&'static Steering> {
     Some(&mob.ty.riding.saddle.as_ref()?.steering)
 }
 
-fn controls(player: &Player, mob: &Mob) -> bool {
+pub(super) fn controls(player: &Player, mob: &Mob) -> bool {
     if mob.health <= 0. || mob.vehicle != 0 || mob.equipment("saddle").is_empty() {
         return false;
     }
