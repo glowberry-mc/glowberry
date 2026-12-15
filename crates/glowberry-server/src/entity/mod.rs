@@ -776,6 +776,14 @@ impl Entities {
 
     /// Registry id and optional custom name used by selectors and command feedback.
     pub fn description(&self, slot: Slot) -> (&'static str, Option<&glowberry_nbt::Tag>) {
+        let (kind, extra) = self.saved_fields(slot);
+        (kind, extra.and_then(|n| n.get("CustomName")))
+    }
+
+    pub(crate) fn saved_fields(
+        &self,
+        slot: Slot,
+    ) -> (&'static str, Option<&glowberry_nbt::Compound>) {
         let (kind, extra) = match slot.pool() {
             ITEMS => (saved::ITEM, &self.item(slot).saved.extra),
             ORBS => (saved::ORB, &self.orb(slot).saved.extra),
@@ -805,7 +813,30 @@ impl Entities {
                 (mob.type_id.name(), &mob.extra)
             }
         };
-        (kind, extra.as_ref().and_then(|nbt| nbt.get("CustomName")))
+        (kind, extra.as_deref())
+    }
+
+    pub(crate) fn extra_mut(
+        &mut self,
+        slot: Slot,
+    ) -> Option<&mut Option<std::sync::Arc<glowberry_nbt::Compound>>> {
+        Some(match slot.pool() {
+            ITEMS => &mut self.item_mut(slot).saved.extra,
+            ORBS => &mut self.orb_mut(slot).saved.extra,
+            ARROWS => &mut self.arrow_mut(slot).extra,
+            FALLING_BLOCKS => &mut self.falling_block_mut(slot).extra,
+            TNT => &mut self.tnt_mut(slot).extra,
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
+                &mut self.fireball_mut(slot).extra
+            }
+            CARTS => &mut self.cart_mut(slot).cargo.saved.extra,
+            BOATS => &mut self.boat_mut(slot).cargo.saved.extra,
+            FRAMES => &mut self.frame_mut(slot).saved.extra,
+            CRYSTALS => &mut self.crystal_mut(slot).saved.extra,
+            EYES => &mut self.eye_mut(slot).saved.extra,
+            FANGS | CLOUDS | BOBBERS => return None,
+            _ => &mut self.mob_mut(slot).extra,
+        })
     }
 
     pub fn removed(&self, slot: Slot) -> bool {

@@ -178,17 +178,26 @@ impl Game {
 
     pub(super) fn install_tree(&mut self, tree: EntityTree, id: i32) -> Slot {
         let root = self.install_entity(tree.entity, id);
-        self.install_passengers(root, tree.passengers);
+        self.install_passengers(root, tree.passengers, true);
         root
     }
 
-    fn install_passengers(&mut self, parent: Slot, passengers: Vec<EntityTree>) {
+    pub(super) fn install_passengers(
+        &mut self,
+        parent: Slot,
+        passengers: Vec<EntityTree>,
+        position: bool,
+    ) {
         for child in passengers {
             let id = self.next_entity_id;
             self.next_entity_id += 1;
             let slot = self.install_entity(child.entity, id);
-            self.entities.mount(parent, slot);
-            self.install_passengers(slot, child.passengers);
+            if position {
+                self.entities.mount(parent, slot);
+            } else {
+                self.entities.link_rider(parent, slot);
+            }
+            self.install_passengers(slot, child.passengers, position);
         }
     }
 

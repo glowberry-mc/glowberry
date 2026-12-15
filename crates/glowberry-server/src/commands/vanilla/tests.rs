@@ -671,3 +671,39 @@ fn scoreboard_locator_combines_equipment_before_clamping() {
     assert_eq!(player.waypoint_range(true), 30_000_005.);
     game.world.shutdown();
 }
+
+#[test]
+fn execute_branches() {
+    let (_dir, mut game) = operator();
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    for command in [
+        "scoreboard objectives add probe dummy",
+        "summon pig 1 140 2 {NoAI:1b}",
+        "summon pig 3 140 2 {NoAI:1b}",
+        "execute as @e[type=pig] at @s run summon cow ~ ~1 ~",
+        "execute store result score count probe if entity @e[type=cow]",
+        "execute store success score passed probe if score count probe matches 2 run execute if entity @a",
+        "execute in minecraft:the_nether store result score there probe if dimension minecraft:the_nether",
+        "execute positioned 1.7 140 2.5 align xz rotated 0 0 positioned ^ ^ ^1 run setblock ~ ~ ~ stone",
+        "execute store success score stone probe if block 1 140 3 stone",
+    ] {
+        execute(&mut game, 0, command);
+    }
+    let board = game.world.board();
+    let id = board.objective("probe").unwrap();
+    for (name, value) in [("count", 2), ("passed", 1), ("there", 1), ("stone", 1)] {
+        assert_eq!(
+            board.score(name, id).map(|s| s.value),
+            Some(value),
+            "{name}"
+        );
+    }
+    assert_eq!(game.dimension(), Dimension::Overworld);
+    let cows: Vec<_> = game
+        .entities
+        .mob_slots()
+        .filter(|s| game.entities.description(*s).0 == "minecraft:cow")
+        .map(|s| game.entities.identity(s).2)
+        .collect();
+    assert_eq!(cows, [[1.5, 141., 2.5], [3.5, 141., 2.5]]);
+}

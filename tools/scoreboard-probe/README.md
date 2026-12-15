@@ -40,3 +40,30 @@ Keep the recording and the world outside version control.
 Run `tools/azbot/run-e2e.sh scoreboard <server> <bot>` for two clients in a fresh
 flat world and a second visit after a server restart. Use an operator named
 alice and a regular player named observer. The script supplies both.
+
+## Execute chains
+
+Use a fresh directory outside the checkout. The optional final argument selects
+the command fixture instead of the scoreboard and waypoint recording.
+
+```sh
+tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref" execute
+GLOWBERRY_EXECUTE_TRACE="$ref/vanilla.tsv" cargo test -p glowberry-server --lib execute_
+```
+
+The fixture waits for the plot to tick before summoning the pigs. It records
+each command, every success flag and integer result delivered by vanilla,
+feedback, entity positions and command storage. A failed terminal test reports
+a failure. A branch filtered out before the terminal command has no callback.
+The replay checks the ordered callbacks, conditional messages and error text,
+mob positions, cow health and the nested storage value across a restart.
+
+The command packet contains only the execute root. Keeping the dispatcher's
+original root preserves the back edge from run. Each permission level has a
+packet and completion rows for the first keyword, relations, conditions and
+store destinations. The replay checks the packet body byte for byte and the
+sorted literal completions. Keep the recording and world out of version control.
+
+Run `tools/azbot/run-e2e.sh execute <server> <bot>` on a fresh flat survival world.
+The operator checks that each pig has exactly one tagged cow a block above it,
+that a terminal count reaches the scoreboard and that the Nether branch ran.

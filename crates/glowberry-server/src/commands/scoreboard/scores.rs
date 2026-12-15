@@ -1,5 +1,5 @@
 use super::*;
-fn objective(board: &Board, key: &str) -> ResultOf<usize> {
+pub(in crate::game::commands) fn objective(board: &Board, key: &str) -> ResultOf<usize> {
     board
         .objective(key)
         .ok_or_else(|| error("arguments.objective.notFound", key))
@@ -27,7 +27,7 @@ pub(super) fn scoreboard(game: &mut Game, i: Sender, ctx: &Context<'_>) -> Resul
     let mut r = args(ctx);
     match r.token() {
         "objectives" => objectives(game, i, r),
-        "players" => players(game, i, r),
+        "players" => players(game, i, r, ctx),
         _ => Err(syntax()),
     }
 }
@@ -232,7 +232,7 @@ fn objectives(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf {
     game.world.board_mut().changed = true;
     Ok(())
 }
-fn value_changed(game: &mut Game, name: &str, id: usize) {
+pub(in crate::game::commands) fn value_changed(game: &mut Game, name: &str, id: usize) {
     let board = game.world.board();
     if board.objectives[id]
         .bool("display_auto_update")
@@ -323,7 +323,7 @@ fn operation(op: &str, a: i32, b: i32) -> ResultOf<i32> {
         _ => return Err(CommandError::new("arguments.operation.invalid")),
     })
 }
-fn players(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf {
+fn players(game: &mut Game, i: Sender, mut r: Cursor<'_>, ctx: &Context<'_>) -> ResultOf {
     let action = r.token();
     let b = game.world.board();
     if action == "list" && r.rest().is_empty() {
@@ -429,6 +429,7 @@ fn players(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf {
                 None,
             )
         })?;
+        ctx.result.set(Some(s.value));
         reply(
             game,
             i,
@@ -540,6 +541,9 @@ fn players(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf {
                     "remove" => score.value.wrapping_sub(amount),
                     _ => amount,
                 };
+                ctx.result.set(Some(
+                    ctx.result.get().unwrap_or(0).wrapping_add(score.value),
+                ));
                 if single {
                     values.push(score.value.into())
                 }

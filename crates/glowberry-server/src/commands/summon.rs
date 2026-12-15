@@ -19,7 +19,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     );
 }
 
-fn suggest_types(game: &Game, _: usize, prefix: &str) -> Vec<Suggestion> {
+pub(super) fn suggest_types(game: &Game, _: usize, prefix: &str) -> Vec<Suggestion> {
     game.summonable_types()
         .chain([LIGHTNING])
         .filter(|name| {
@@ -47,7 +47,13 @@ fn summon(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
     };
     let (origin, yaw, pitch) = source.location(game, context);
     let pos = match context.get("pos") {
-        Some(Argument::Position(coords)) => coords.position(origin, yaw, pitch),
+        Some(Argument::Position(coords)) => {
+            let origin = match source {
+                Sender::Branch(s) if coords.local => s.anchor(game),
+                _ => origin,
+            };
+            coords.position(origin, yaw, pitch)
+        }
         _ => origin,
     };
     const LIMITS: [f64; 3] = [30_000_000.0, 20_000_000.0, 30_000_000.0];

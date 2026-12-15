@@ -4,11 +4,11 @@ use glowberry_protocol::packets::block::Sound;
 use super::*;
 use glowberry_protocol::packets::config::Visibility;
 
-const ENTITY: CommandArgument = CommandArgument::Entity {
+pub(super) const ENTITY: CommandArgument = CommandArgument::Entity {
     single: true,
     players_only: false,
 };
-const ENTITIES: CommandArgument = CommandArgument::Entity {
+pub(super) const ENTITIES: CommandArgument = CommandArgument::Entity {
     single: false,
     players_only: false,
 };
@@ -97,11 +97,8 @@ pub(super) fn register(commands: &mut Dispatcher) {
             ),
     );
     commands.register(literal("tp").requires(2).redirect(teleport_node));
-    // The one part of `execute` Glowberry has: running a command in another
-    // dimension, which is how a teleport crosses between them.
-    commands.register(literal("execute").requires(2).then(literal("in").then(
-        argument("dimension", CommandArgument::Dimension).then(literal("run").redirect(ROOT)),
-    )));
+    chain::register(commands);
+    tags::register(commands);
     scoreboard::register(commands);
     admin::register(commands);
     world::register(commands);
@@ -164,6 +161,7 @@ fn give(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
         ));
     }
     let targets = select(game, source, context, "targets")?;
+    context.result.set(Some(targets.len() as i32));
     let pickup_sound = SoundEventId::from_name("minecraft:entity.item.pickup");
     for &target in &targets {
         let mut remaining = count;
@@ -236,11 +234,16 @@ fn kill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
     let sender = source.conn(game);
     let targets = match context.get("targets") {
         Some(Argument::Entity(selector, _)) => selector.select_entities(game, source.origin(game)),
+        _ if matches!(source, Sender::Branch(_)) => {
+            Selector::parse(&mut Cursor::new("@s", 0), true, true, false)?
+                .select_entities(game, source.origin(game))
+        }
         _ => vec![Target::Player(sender.ok_or_else(|| {
             CommandError::new("permissions.requires.entity")
         })?)],
     };
     let count = targets.len();
+    context.result.set(Some(count as i32));
     if count == 0 {
         return Err(CommandError::new("argument.entity.notfound.entity"));
     }
@@ -366,9 +369,7 @@ fn gamemode(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
 }
 
 fn help(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
-    let level = source.player().map_or(4, |i| {
-        game.commands.permission(&game.shared, game.players[i].uuid)
-    });
+    let level = context.permission;
     let dispatcher = &game.commands.dispatcher;
     let (node, prefix) = if let Some(Argument::String(input)) = context.get("command") {
         let parsed = dispatcher.parse(input, 0, level);
@@ -379,7 +380,9 @@ fn help(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
     } else {
         (0, "/".to_owned())
     };
-    for line in dispatcher.smart_usage(node, level) {
+    let usage = dispatcher.smart_usage(node, level);
+    context.result.set(Some(usage.len() as i32));
+    for line in usage {
         source.reply(game, Text::plain(format!("{prefix}{line}")));
     }
     Ok(())
@@ -457,7 +460,7 @@ fn broadcast_command(
     let Some(Argument::Message(message)) = context.get(argument) else {
         unreachable!()
     };
-    if matches!(source, Sender::Console) {
+    if source.player().is_err() {
         let body = message
             .decorated(game, source)
             .unwrap_or_else(|| Text::plain(message.raw.to_owned()));
@@ -504,7 +507,7 @@ fn message(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(),
     let Some(Argument::Message(message)) = context.get("message") else {
         unreachable!()
     };
-    if matches!(source, Sender::Console) {
+    if source.player().is_err() {
         let body = message
             .decorated(game, source)
             .unwrap_or_else(|| Text::plain(message.raw.to_owned()));
@@ -580,20 +583,25 @@ fn kick(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
 }
 
 fn teleport(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
-    let mut source = source;
-    if context.get("targets").is_none() && matches!(source, Sender::Console) {
-        return Err(CommandError::new("permissions.requires.entity"));
-    }
-    let targets = select(game, source, context, "targets")?;
-    let (mut origin, yaw, pitch) = source.location(game, context);
-    // `execute in` scales where the command runs from, as a portal would.
-    let dimension = match context.get("dimension") {
-        Some(Argument::Dimension(dimension)) => *dimension,
-        _ => game.dimension(),
+    let targets = if let Some(Argument::Entity(selector, _)) = context.get("targets") {
+        selector.select_players(game, source)
+    } else {
+        let actor = match source {
+            Sender::Branch(branch) => game
+                .all_players()
+                .find(|p| Some(p.entity_id) == branch.actor)
+                .map(|p| p.conn),
+            _ => source.conn(game),
+        };
+        vec![actor.ok_or_else(|| CommandError::new("permissions.requires.entity"))?]
     };
-    let scale = game.dimension().coordinate_scale() / dimension.coordinate_scale();
-    origin[0] *= scale;
-    origin[2] *= scale;
+    if targets.is_empty() {
+        return Err(CommandError::new("argument.entity.notfound.entity"));
+    }
+    let (origin, yaw, pitch) = source.location(game, context);
+    let dimension = game.dimension();
+    let sender = source.conn(game);
+    let sender_name = source.name(game);
     let (position, rotation, relative, location) =
         if let Some(Argument::Position(location)) = context.get("location") {
             let (rotation, angles) = match context.get("rotation") {
@@ -635,42 +643,31 @@ fn teleport(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
         None
     };
 
-    let (single, who) = if targets.len() == 1 {
-        (
-            true,
-            display_name(game.world.board(), &game.players[targets[0]]).into(),
-        )
+    let single = targets.len() == 1;
+    let who = if single {
+        let player = game.all_players().find(|p| p.conn == targets[0]).unwrap();
+        display_name(game.world.board(), player).into()
     } else {
-        (false, TranslationArg::Number(targets.len() as i32))
+        TranslationArg::Number(targets.len() as i32)
     };
-    if dimension == game.dimension() {
-        for &target in &targets {
-            let player = &game.players[target];
-            let angles = rotation.unwrap_or([player.yaw, player.pitch]);
+    context.result.set(Some(targets.len() as i32));
+    for conn in targets {
+        let Some(target) = game.locate(conn) else {
+            continue;
+        };
+        let player = &game.players[target];
+        let angles = rotation.unwrap_or([player.yaw, player.pitch]);
+        let target = if game.dimension() == dimension {
             game.teleport_player(target, position, angles, relative);
-            if let Some(facing) = &facing {
-                facing.apply(game, target);
-            }
+            target
+        } else {
+            game.change_dimension(target, dimension, position, angles, false)
+        };
+        if let Some(facing) = &facing {
+            facing.apply(game, target);
         }
-    } else {
-        // Leaving a dimension renumbers the players left in it.
-        let home = game.dimension();
-        let sender = source.conn(game);
-        let conns: Vec<_> = targets.iter().map(|&t| game.players[t].conn).collect();
-        for conn in conns {
-            game.enter(home);
-            let Some(target) = game.players.iter().position(|p| p.conn == conn) else {
-                continue;
-            };
-            let player = &game.players[target];
-            let angles = rotation.unwrap_or([player.yaw, player.pitch]);
-            let target = game.change_dimension(target, dimension, position, angles, false);
-            if let Some(facing @ Facing::Position(_)) = &facing {
-                facing.apply(game, target);
-            }
-        }
-        source = Sender::restore(game, sender);
     }
+    game.enter(dimension);
     let response = if let Some(name) = location {
         let key = if single {
             "commands.teleport.success.entity.single"
@@ -681,7 +678,7 @@ fn teleport(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
     } else {
         teleport_location_response(single, who, position)
     };
-    feedback(game, source, response);
+    send_feedback(game, sender, &sender_name, response);
     Ok(())
 }
 

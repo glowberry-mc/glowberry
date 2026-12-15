@@ -177,7 +177,12 @@ pub(super) fn resolve_block_pos(
     let Some(Argument::Position(coords)) = context.get(name) else {
         return None;
     };
-    let (pos, yaw, pitch) = source.into().location(game, context);
+    let source = source.into();
+    let (pos, yaw, pitch) = source.location(game, context);
+    let pos = match source {
+        Sender::Branch(s) if coords.local => s.anchor(game),
+        _ => pos,
+    };
     Some(coords.block_pos(pos, yaw, pitch))
 }
 
@@ -191,7 +196,11 @@ pub(super) fn check_pos_loaded(game: &Game, pos: BlockPos) -> Result<(), Command
     Ok(())
 }
 
-fn check_region_loaded(game: &Game, min: BlockPos, max: BlockPos) -> Result<(), CommandError> {
+pub(super) fn check_region_loaded(
+    game: &Game,
+    min: BlockPos,
+    max: BlockPos,
+) -> Result<(), CommandError> {
     if min.y < game.world.min_y() || max.y > game.world.max_y() {
         return Err(CommandError::new("argument.pos.outofworld"));
     }
@@ -209,14 +218,14 @@ fn check_region_loaded(game: &Game, min: BlockPos, max: BlockPos) -> Result<(), 
     Ok(())
 }
 
-fn bounding_box(a: BlockPos, b: BlockPos) -> (BlockPos, BlockPos) {
+pub(super) fn bounding_box(a: BlockPos, b: BlockPos) -> (BlockPos, BlockPos) {
     (
         BlockPos::new(a.x.min(b.x), a.y.min(b.y), a.z.min(b.z)),
         BlockPos::new(a.x.max(b.x), a.y.max(b.y), a.z.max(b.z)),
     )
 }
 
-fn box_volume(min: BlockPos, max: BlockPos) -> i64 {
+pub(super) fn box_volume(min: BlockPos, max: BlockPos) -> i64 {
     let dx = i64::from(max.x) - i64::from(min.x) + 1;
     let dy = i64::from(max.y) - i64::from(min.y) + 1;
     let dz = i64::from(max.z) - i64::from(min.z) + 1;
@@ -352,6 +361,7 @@ fn fill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
     if changed == 0 {
         return Err(CommandError::new("commands.fill.failed"));
     }
+    context.result.set(Some(changed));
     feedback(
         game,
         source,
@@ -460,6 +470,7 @@ fn clone_blocks(
     if changed == 0 {
         return Err(CommandError::new("commands.clone.failed"));
     }
+    context.result.set(Some(changed));
     feedback(
         game,
         source,
@@ -651,6 +662,7 @@ fn time_query(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<
             (game.world.day_time() % i64::from(i32::MAX)) as i32,
         )
     };
+    context.result.set(Some(value));
     source.reply(game, Text::translate(key, [value.into()]));
     Ok(())
 }

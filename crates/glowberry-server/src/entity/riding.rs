@@ -356,10 +356,14 @@ impl Entities {
         }
     }
 
-    pub fn mount(&mut self, mount: Slot, rider: Slot) {
+    pub fn link_rider(&mut self, mount: Slot, rider: Slot) {
         let id = self.identity(mount).0;
         self.links.board(id, self.identity(rider).0);
         self.set_parent(rider, id);
+    }
+
+    pub fn mount(&mut self, mount: Slot, rider: Slot) {
+        self.link_rider(mount, rider);
         self.position_rider(Vehicle::of(mount).expect("supported mount"), rider, true);
     }
 
