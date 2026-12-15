@@ -21,7 +21,7 @@ level=flat
 structures=true
 args=("--$mode")
 case "$mode" in
-    chat|sleep|damage|glide|throw|projectiles|enchant-effects|fish|combat|ride|minecart|boat) ;;
+    scoreboard|chat|sleep|damage|glide|throw|projectiles|enchant-effects|fish|combat|ride|minecart|boat) ;;
     storm|mounts|village-mobs) structures=false ;;
     walk-flat) args=() ;;
     walk-seed-42) level=normal; args=() ;;
@@ -89,8 +89,9 @@ JSON
             sleep 1
         done
 
-        if [[ $mode == chat || $mode == glide || $mode == fish || $mode == combat || ${1:-} == --boat ]]; then
+        if [[ ${1:-} == --scoreboard || $mode == chat || $mode == glide || $mode == fish || $mode == combat || ${1:-} == --boat ]]; then
             local ready='Watching for a fishing line'
+            if [[ $mode == scoreboard ]]; then ready="Ready for scoreboard"; fi
             if [[ $mode == glide ]]; then ready='Watching for a glider'; fi
             if [[ $mode == combat ]]; then ready='Ready for combat'; fi
             if [[ $mode == chat ]]; then ready="Ready for chat"; fi
@@ -158,7 +159,7 @@ settings.write_bytes(gzip.compress(data.replace(old, string(b"minecraft:snowy_pl
 PYTHON
     fi
     run_visit "${args[@]}"
-    if [[ ( $mode == advancements || $mode == loot || $mode == bundles || $mode == storage || $mode == village || $mode == boat || $mode == mounts ) && $status == 0 ]]; then
+    if [[ ( $mode == scoreboard || $mode == advancements || $mode == loot || $mode == bundles || $mode == storage || $mode == village || $mode == boat || $mode == mounts ) && $status == 0 ]]; then
         mv server.log first-server.log
         run_visit "--$mode-restart"
     fi
@@ -210,6 +211,7 @@ case "$mode" in
         grep -Fq 'one farmer claimed the composter' bot.txt
         grep -Fq 'unloaded claim survived and map points to the village' bot.txt
         ;;
+    scoreboard) grep -Fq "Sidebar, team and bossbar survived restart" bot.txt ;;
     chat) grep -Fq "Chat spam disconnect" bot.txt ;;
     stats) grep -Fq "Checked mining, pickup and experience" bot.txt ;;
     advancements)

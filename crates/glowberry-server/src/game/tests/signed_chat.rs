@@ -176,7 +176,17 @@ fn suggestions_selectors_and_whispers_reach_the_other_dimension() {
             .windows(3)
             .any(|w| w == b"bob")
     );
-    for command in ["say @a", "me @a", "msg bob @a", "tell bob @a", "w bob @a"] {
+    commands::execute(&mut game, 0, "team add red");
+    commands::execute(&mut game, 0, "team join red @a");
+    for command in [
+        "say @a",
+        "me @a",
+        "msg bob @a",
+        "tell bob @a",
+        "w bob @a",
+        "teammsg @a",
+        "tm @a",
+    ] {
         game.handle_packet(0, play::Serverbound::ChatCommand(command.into()));
         for rx in [&mut alice, &mut bob] {
             let body = next(rx, out::PLAYER_CHAT);

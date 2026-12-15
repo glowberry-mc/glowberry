@@ -334,7 +334,7 @@ fn replay_vanilla_combat() {
             swap,
             pvp,
             team,
-            _friendly,
+            friendly,
             charge,
             riding,
             passenger,
@@ -342,11 +342,18 @@ fn replay_vanilla_combat() {
         else {
             panic!("invalid setup {setup:?}")
         };
-        // Scoreboards (#90) supply the friendly fire setting.
-        if team == "true" {
-            continue;
-        }
         let (_dir, mut game, mut clients) = arena();
+        if team == "true" {
+            game.world
+                .board_mut()
+                .teams
+                .push(crate::world::scoreboard::Team {
+                    data: Compound::new()
+                        .with("Name", "arena")
+                        .with("AllowFriendlyFire", friendly == "true"),
+                    members: vec!["Alice".into(), "Bob".into()],
+                });
+        }
         game.world
             .set_game_rule(find_rule("pvp").unwrap(), RuleValue::Bool(pvp == "true"));
         let ty = if name.starts_with("zombie") {

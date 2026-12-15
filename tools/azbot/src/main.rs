@@ -112,6 +112,7 @@ mod projectiles;
 mod recipe;
 mod redstone;
 mod ride;
+mod scoreboard;
 mod signs;
 mod skeleton;
 mod sleep;
@@ -194,6 +195,9 @@ async fn main() -> AppExit {
             "--natural" => state.farm = Some(farm::Mode::Natural),
             "--gravity" => state.gravity = true,
             "--stats" => state.stats = true,
+            "--scoreboard" => state.scoreboard = Some(scoreboard::Role::Player),
+            "--scoreboard-watch" => state.scoreboard = Some(scoreboard::Role::Observer),
+            "--scoreboard-restart" => state.scoreboard = Some(scoreboard::Role::Restart),
             "--suffocate" => state.suffocate = true,
             "--damage" => state.damage = true,
             "--signs" => state.signs = Some(Default::default()),
@@ -304,6 +308,7 @@ pub struct State {
     consume: bool,
     gravity: bool,
     stats: bool,
+    scoreboard: Option<scoreboard::Role>,
     suffocate: bool,
     damage: bool,
     suffocate_hits: suffocate::Hits,
@@ -501,6 +506,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.damage {
         return damage::handle(bot, event).await;
+    }
+    if let Some(role) = state.scoreboard {
+        return scoreboard::handle(bot, event, role).await;
     }
     if state.stats {
         return stats::handle(bot, event).await;

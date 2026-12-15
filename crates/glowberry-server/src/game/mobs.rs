@@ -1079,6 +1079,12 @@ impl Game {
                 previous_absorption - self.entities.mob(slot).effects.absorption(),
                 resisted,
             );
+            if hurt.killed && !self.world.board().teams.is_empty() {
+                self.team_kill(
+                    index,
+                    &uuid::Uuid::from_u128(self.entities.identity(slot).1).to_string(),
+                );
+            }
             self.attack_criteria(
                 index,
                 Some(slot),

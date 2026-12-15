@@ -101,6 +101,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     commands.register(literal("execute").requires(2).then(literal("in").then(
         argument("dimension", CommandArgument::Dimension).then(literal("run").redirect(ROOT)),
     )));
+    scoreboard::register(commands);
     admin::register(commands);
     world::register(commands);
     data::register(commands);
@@ -452,6 +453,7 @@ fn broadcast_command(
         message.decorated(game, source),
         chat_type(kind),
         None,
+        None,
     );
     Ok(())
 }
@@ -473,11 +475,12 @@ fn message(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), 
         message.decorated(game, source),
         chat_type("minecraft:msg_command_incoming"),
         Some((targets, chat_type("minecraft:msg_command_outgoing"))),
+        None,
     );
     Ok(())
 }
 
-fn chat_type(kind: &str) -> i32 {
+pub(super) fn chat_type(kind: &str) -> i32 {
     SyncedRegistry::get("minecraft:chat_type")
         .and_then(|registry| registry.id_of(kind))
         .expect("vanilla command chat type") as i32

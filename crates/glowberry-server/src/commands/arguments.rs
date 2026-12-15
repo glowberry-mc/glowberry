@@ -49,7 +49,7 @@ impl<'a> Cursor<'a> {
         }
     }
 
-    fn skip_whitespace(&mut self) {
+    pub(super) fn skip_whitespace(&mut self) {
         while self.peek().is_some_and(char::is_whitespace) {
             self.read();
         }
@@ -313,6 +313,8 @@ pub(super) struct Query {
     limit: usize,
     order: Order,
     name: Option<(String, bool)>,
+    team: Option<(String, bool)>,
+    scores: Vec<(String, std::ops::RangeInclusive<i32>)>,
     types: SmallVec<[TypeFilter; 1]>,
     origin: [Option<f64>; 3],
     distance: Option<(f64, f64)>,
@@ -430,6 +432,7 @@ impl Selector {
 
     pub fn select(&self, game: &Game, source: usize) -> Vec<usize> {
         self.resolve(
+            game.world.board(),
             Origin::Player(&game.players[source]),
             game.players.iter().enumerate(),
             std::iter::empty(),
@@ -438,6 +441,7 @@ impl Selector {
 
     pub fn select_living(&self, game: &Game, source: usize) -> Vec<Living> {
         self.resolve(
+            game.world.board(),
             Origin::Player(&game.players[source]),
             game.players
                 .iter()
@@ -483,12 +487,13 @@ impl Selector {
                 .all_slots()
                 .map(move |slot| (Target::Entity(dim, slot), entities, slot))
         });
-        self.resolve(source, players, entities)
+        self.resolve(game.world.board(), source, players, entities)
     }
 
     /// Each command supplies just the kinds of target it can act on.
     fn resolve<'a, T>(
         &self,
+        board: &crate::world::scoreboard::Board,
         source: Origin<'_>,
         mut players: impl Iterator<Item = (T, &'a Player)>,
         entities: impl Iterator<Item = (T, &'a Entities, Slot)>,
@@ -510,7 +515,7 @@ impl Selector {
                 })
                 .into_iter()
                 .collect(),
-            Self::Query(query) => query.select(source, players, entities),
+            Self::Query(query) => query.select(board, source, players, entities),
         }
     }
 }
@@ -544,6 +549,8 @@ impl Query {
             limit,
             order,
             name: None,
+            team: None,
+            scores: vec![],
             types: SmallVec::new(),
             origin: [None; 3],
             distance: None,
@@ -575,6 +582,8 @@ impl Query {
                 "limit" => 5,
                 "sort" => 6,
                 "type" => 7,
+                "team" => 8,
+                "scores" => 9,
                 _ => {
                     return Err(CommandError::with_args(
                         "argument.entity.options.unknown",
@@ -656,6 +665,50 @@ impl Query {
                         }
                     };
                 }
+                8 => {
+                    let inverted = reader.eat('!');
+                    self.team = Some((reader.word().into(), inverted));
+                }
+                9 => {
+                    if !reader.eat('{') {
+                        return Err(reader.error("argument.range.empty"));
+                    }
+                    loop {
+                        reader.skip_whitespace();
+                        if reader.eat('}') {
+                            break;
+                        }
+                        let key = reader.word();
+                        reader.skip_whitespace();
+                        if key.is_empty() || !reader.eat('=') {
+                            return Err(reader.error("argument.range.empty"));
+                        }
+                        reader.skip_whitespace();
+                        let raw = reader.word();
+                        let number = |s: &str| {
+                            s.parse::<i32>()
+                                .map_err(|_| reader.error("argument.range.empty"))
+                        };
+                        let range = if let Some((lo, hi)) = raw.split_once("..") {
+                            if lo.is_empty() && hi.is_empty() {
+                                return Err(reader.error("argument.range.empty"));
+                            }
+                            (if lo.is_empty() { i32::MIN } else { number(lo)? })
+                                ..=(if hi.is_empty() { i32::MAX } else { number(hi)? })
+                        } else {
+                            let n = number(raw)?;
+                            n..=n
+                        };
+                        self.scores.push((key.into(), range));
+                        reader.skip_whitespace();
+                        if !reader.eat(',') {
+                            if !reader.eat('}') {
+                                return Err(reader.error("argument.range.empty"));
+                            }
+                            break;
+                        }
+                    }
+                }
                 7 => {
                     let filter = TypeFilter::parse(reader, &self.types)?;
                     if let TypeFilter::Only(kind) = filter {
@@ -678,6 +731,7 @@ impl Query {
 
     fn select<'a, T>(
         &self,
+        board: &crate::world::scoreboard::Board,
         source: Origin<'_>,
         players: impl Iterator<Item = (T, &'a Player)>,
         entities: impl Iterator<Item = (T, &'a Entities, Slot)>,
@@ -693,6 +747,16 @@ impl Query {
         };
         let (min, max) = self.distance.unwrap_or((0.0, f64::INFINITY));
         let range = min.powi(2)..=max.powi(2);
+        let matches_holder = |name: &str| {
+            self.team.as_ref().is_none_or(|(wanted, inverted)| {
+                (board.team(name).map_or("", |t| t.name()) == wanted) != *inverted
+            }) && self.scores.iter().all(|(key, range)| {
+                board
+                    .objective(key)
+                    .and_then(|id| board.score(name, id))
+                    .is_some_and(|score| range.contains(&score.value))
+            })
+        };
         let matches_type = |kind: &str| self.types.iter().all(|filter| filter.matches(kind));
         let mut candidates: Vec<_> = players
             .filter_map(|(target, player)| {
@@ -704,6 +768,7 @@ impl Query {
                 let dist = distance(player.position);
                 (range.contains(&dist)
                     && matches_type("minecraft:player")
+                    && matches_holder(&player.name)
                     && self
                         .name
                         .as_ref()
@@ -719,6 +784,8 @@ impl Query {
                 let dist = distance(pool.identity(slot).2);
                 (range.contains(&dist)
                     && (self.types.is_empty() || matches_type(pool.description(slot).0))
+                    && ((self.team.is_none() && self.scores.is_empty())
+                        || matches_holder(&Uuid::from_u128(pool.identity(slot).1).to_string()))
                     && self.name.as_ref().is_none_or(|(name, inverted)| {
                         super::names::entity_name_matches(pool, slot, name) != *inverted
                     }))

@@ -67,6 +67,7 @@ mod combat;
 #[path = "commands/mod.rs"]
 mod commands;
 mod filter;
+pub(crate) mod scoreboard;
 pub(crate) use commands::json_to_nbt;
 mod cooldowns;
 mod crystals;
@@ -326,6 +327,7 @@ struct Player {
     credits_pending: bool,
     sleep: sleep::Sleep,
     statistics: player_data::Statistics,
+    beacon: scoreboard::Beacon,
     keep_alive_sent: Instant,
     keep_alive_pending: Option<i64>,
     command_spam: i32,
@@ -982,6 +984,7 @@ impl Game {
             progress: Box::new(advancements::Progress::new(advancements)),
             sleep: sleep::Sleep::default(),
             statistics,
+            beacon: Default::default(),
             keep_alive_sent: Instant::now(),
             keep_alive_pending: None,
             command_spam: 0,
@@ -1085,6 +1088,22 @@ impl Game {
         entries.push(player.list_entry());
         player.send(&play::PlayerInfoAdd(&entries));
         self.broadcast(&play::PlayerInfoAdd(&[player.list_entry()]));
+        let board = self.world.board();
+        for team in &board.teams {
+            player.send_bytes(team.packet(false));
+        }
+        for id in 0..board.objectives.len() {
+            if board.visible(id) {
+                board.initial(id, |body| {
+                    player.send_bytes(body);
+                })
+            }
+        }
+        for bar in board.bars.values() {
+            if bar.shown(player.uuid) {
+                player.send_bytes(bar.add());
+            }
+        }
         self.pair_with_others(&player);
         // Vanilla syncs a player's own entity data to them too: their skin
         // layers in third person come from it.
@@ -1111,7 +1130,7 @@ impl Game {
         let Player { inventory, out, .. } = &mut player;
         inventory.send_all(&mut Player::sink(out));
         player.sync_vitals();
-        player.send(&player.experience.packet());
+        player.sync_experience();
         if player.vitals.is_dead() {
             // Saved while dead: straight to the death screen.
             player.send(&play::PlayerCombatKill {
@@ -1133,6 +1152,7 @@ impl Game {
         player.out.release_login();
         self.restore_pearls(&mut player);
         let index = self.add_player(player);
+        self.watch_player(index);
         self.restore_vehicle(index);
         self.tick_advancements(index, true);
         self.shared.online.store(self.online(), Ordering::Relaxed);
@@ -1185,7 +1205,7 @@ impl Game {
         );
         let Some(pos) = enchanted_at else { return };
         drop(send);
-        player.send(&player.experience.packet());
+        player.sync_experience();
         player
             .statistics
             .custom(glowberry_data::custom_stat::ENCHANT_ITEM);
@@ -1238,7 +1258,7 @@ impl Game {
                 let player = &mut self.players[index];
                 if price != 0 {
                     player.experience.spend_levels(price);
-                    player.send(&player.experience.packet());
+                    player.sync_experience();
                 }
                 let mut event = 1030;
                 if !player.inventory.creative() && self.rng.next_f32() < 0.12 {
@@ -1423,10 +1443,11 @@ impl Game {
         let was_sleeping = self.wake_without_progress(index);
         // The cursor, open container and crafting grid go back in, or on the floor.
         self.return_menu_items(index);
-        let mut player = self.remove_player(index, was_sleeping);
-        player
+        self.players[index]
             .statistics
             .custom(glowberry_data::custom_stat::LEAVE_GAME);
+        self.flush_scores();
+        let mut player = self.remove_player(index, was_sleeping);
         if let Some(reason) = kick_reason {
             player.send(&play::Disconnect(&Text::plain(reason.to_owned())));
         }
@@ -2531,6 +2552,8 @@ impl Game {
     /// The end of a dimension's tick: chunk sending, keep-alives, unloading
     /// and the next chunks of a save under way.
     fn finish_dimension_tick(&mut self) {
+        self.flush_scores();
+        self.track_waypoints();
         self.entities
             .portal_exits
             .retain(|&(_, expires)| expires > self.ticks);
@@ -2619,6 +2642,7 @@ impl Game {
         for dimension in Dimension::ALL {
             if self.is_open(dimension) {
                 self.enter(dimension);
+                self.flush_scores();
                 self.save_players();
                 self.save_entities();
                 self.world.begin_save();
@@ -2804,6 +2828,7 @@ fn is_placement_attempt(item: &ItemStack, mobs: &crate::entity::mob::MobRegistry
 #[cfg(test)]
 mod tests {
     mod fluids;
+    mod scoreboard;
     #[cfg(not(target_arch = "wasm32"))]
     mod signed_chat;
     pub(super) mod storage;

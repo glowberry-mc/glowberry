@@ -51,6 +51,7 @@ pub mod pregen;
 #[cfg(test)]
 mod save_test;
 pub(crate) mod scheduled;
+pub(crate) mod scoreboard;
 mod sequences;
 pub(crate) mod sky;
 mod spawn;
@@ -216,6 +217,7 @@ struct LevelState {
     fluid_sources: fluid::Sources,
     clocks: WorldClocks,
     weather: WeatherData,
+    board: scoreboard::Board,
     trader: trader::TraderClock,
     rain_level: f32,
     thunder_level: f32,
@@ -571,6 +573,10 @@ impl World {
             game_rules,
             clocks,
             weather,
+            board: scoreboard::Board::load(|path| {
+                glowberry_anvil::world_state::read_saved_data(&dir.join(path))
+                    .map(|data| data.map(|(n, _)| n))
+            }),
             trader: trader::TraderClock::load(
                 glowberry_anvil::world_state::read_saved_data(&dir.join(trader::FILE))
                     .map(|d| d.map(|(n, _)| n)),
@@ -636,6 +642,7 @@ impl World {
             sky_darken: sky::darken(clocks.overworld_ticks(), 0.0, 0.0),
             clocks,
             weather,
+            board: Default::default(),
             trader: Default::default(),
             rain_level: 0.0,
             thunder_level: 0.0,
@@ -2215,9 +2222,15 @@ impl World {
         self.save_file(LevelFile::GameRules(Box::new(state.game_rules.clone())));
         self.save_file(LevelFile::Clocks(Box::new(state.clocks.clone())));
         self.save_file(LevelFile::Weather(state.weather.clone()));
+        state
+            .board
+            .save(|path, data| self.save_file(LevelFile::Scoreboard(path, data)));
         if let Some(data) = state.trader.snapshot() {
             self.save_file(LevelFile::Trader(data));
         }
+        let board = self.board_mut();
+        board.changed = false;
+        board.bars_changed = false;
     }
 
     fn save_level(&mut self) {

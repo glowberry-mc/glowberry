@@ -143,9 +143,10 @@ impl Game {
             && !self.team_protects(attacker, target)
     }
 
-    // #90 will look up shared scoreboard teams with friendly fire disabled.
-    fn team_protects(&self, _attacker: &Player, _target: &Player) -> bool {
-        false
+    fn team_protects(&self, attacker: &Player, target: &Player) -> bool {
+        self.world.board().team(&attacker.name).is_some_and(|t| {
+            t.has(&target.name) && !t.data.bool("AllowFriendlyFire").unwrap_or(true)
+        })
     }
 
     pub(super) fn start_spin(&mut self, index: usize, weapon: ItemStack, strength: f32) {

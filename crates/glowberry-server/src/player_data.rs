@@ -3,7 +3,7 @@
 //! abilities, health, hunger, experience, the selected slot and the inventory.
 //! Everything else in the file is carried along untouched.
 
-mod statistics;
+pub(crate) mod statistics;
 pub use statistics::Statistics;
 
 use glowberry_anvil::{

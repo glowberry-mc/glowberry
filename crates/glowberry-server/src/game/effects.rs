@@ -320,7 +320,8 @@ impl Game {
         }
     }
 
-    pub(super) fn sync_player_effect_data(&self, index: usize) {
+    pub(super) fn sync_player_effect_data(&mut self, index: usize) {
+        self.players[index].statistics.scores_changed = true;
         let player = &self.players[index];
         let particles = player.effects.particles();
         self.broadcast(&play::SetEntityData {
@@ -524,6 +525,7 @@ impl Game {
             player.air = (player.air + 4).min(300);
         }
         if player.air != old_air {
+            player.statistics.scores_changed = true;
             player.send(&play::SetEntityData {
                 entity_id: player.entity_id,
                 values: &[(

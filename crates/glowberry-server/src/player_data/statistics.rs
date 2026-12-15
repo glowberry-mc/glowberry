@@ -17,6 +17,25 @@ struct Counter {
 pub struct Statistics {
     entries: Vec<Counter>,
     unreadable: bool,
+    pub(crate) tracked: Vec<Tracked>,
+    pub(crate) scores_changed: bool,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Tracked {
+    pub objective: usize,
+    pub source: Source,
+    pub delta: Option<i32>,
+    pub reset: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Source {
+    Stat(u8, u16),
+    Health,
+    Food,
+    Air,
+    Armour,
+    Level,
+    Xp,
 }
 
 fn registry(kind: u8) -> Option<&'static StaticRegistry> {
@@ -44,6 +63,13 @@ fn document(bytes: Option<&[u8]>) -> io::Result<Value> {
 }
 
 impl Statistics {
+    pub(crate) fn criterion(key: &str) -> Option<(u8, u16)> {
+        let (family, name) = key.split_once(':')?;
+        let family =
+            StaticRegistry::get("minecraft:stat_type")?.id_of(&family.replacen('.', ":", 1))? as u8;
+        let id = registry(family)?.id_of(&name.replacen('.', ":", 1))? as u16;
+        Some((family, id))
+    }
     fn counter(&mut self, family: u8, id: u16) -> &mut Counter {
         let i = self
             .entries
@@ -70,6 +96,15 @@ impl Statistics {
         let c = self.counter(family, id);
         let new = c.value.saturating_add(amount);
         c.change(new);
+        for watch in &mut self.tracked {
+            if let Source::Stat(kind, key) = watch.source
+                && kind == family
+                && (key == id || key == u16::MAX)
+            {
+                self.scores_changed = true;
+                watch.delta = Some(watch.delta.unwrap_or_default().wrapping_add(amount));
+            }
+        }
     }
 
     /// A quick move can award an empty result. Vanilla saves the zero entry.
@@ -86,6 +121,13 @@ impl Statistics {
 
     pub fn reset(&mut self, id: u16) {
         self.counter(family::CUSTOM, id).change(0);
+        for watch in &mut self.tracked {
+            if watch.source == Source::Stat(family::CUSTOM, id) {
+                self.scores_changed = true;
+                watch.reset = true;
+                watch.delta = Some(0)
+            }
+        }
     }
 
     pub fn get(&self, family: u8, id: u16) -> i32 {
@@ -180,8 +222,6 @@ impl Statistics {
 }
 
 impl Counter {
-    // The live change hook for statistic criteria (#90). Loading a snapshot
-    // and sending a delta both bypass it.
     fn change(&mut self, value: i32) {
         self.changed = true;
         self.value = value;

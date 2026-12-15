@@ -217,7 +217,7 @@ impl Game {
         let player = &mut self.players[index];
         if entry.experience() != 0 {
             player.experience.add(entry.experience());
-            player.send(&player.experience.packet());
+            player.sync_experience();
         }
         for recipe in entry.recipes() {
             player.inventory.recipe_book_mut().award(recipe);

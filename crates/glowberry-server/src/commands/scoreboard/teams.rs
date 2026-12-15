@@ -1,0 +1,278 @@
+use super::*;
+use wire::TeamChange;
+pub(super) fn message(game: &mut Game, i: usize, ctx: &Context<'_>) -> ResultOf {
+    let Some(Argument::Message(message)) = ctx.get("message") else {
+        unreachable!()
+    };
+    let team = game
+        .world
+        .board()
+        .team(&game.players[i].name)
+        .ok_or_else(|| CommandError::new("commands.teammsg.failed.noteam"))?;
+    let players = game
+        .all_players()
+        .filter(|p| team.has(&p.name))
+        .map(|p| p.conn)
+        .collect();
+    game.deliver(
+        i,
+        message.raw,
+        message.decorated(game, i),
+        vanilla::chat_type("minecraft:team_msg_command_incoming"),
+        Some((
+            players,
+            vanilla::chat_type("minecraft:team_msg_command_outgoing"),
+        )),
+        Some(title(&team.data)),
+    );
+    Ok(())
+}
+fn leave(game: &mut Game, name: &str) {
+    let board = game.world.board_mut();
+    if let Some(team) = board.teams.iter_mut().find(|t| t.has(name)) {
+        team.members.retain(|m| m.as_ref() != name);
+        let body = encode(&wire::Team(team.name(), TeamChange::Leave(&[name])));
+        board.changed = true;
+        send(game, body)
+    }
+}
+fn members(names: &[String]) -> (&'static str, TranslationArg) {
+    if names.len() == 1 {
+        ("single", names[0].clone().into())
+    } else {
+        ("multiple", (names.len() as i32).into())
+    }
+}
+pub(super) fn team(game: &mut Game, i: usize, ctx: &Context<'_>) -> ResultOf {
+    let mut r = args(ctx);
+    let action = r.token();
+    if action == "leave" {
+        let names = r.holders(game, i)?;
+        r.end()?;
+        for name in &names {
+            leave(game, name)
+        }
+        let (count, value) = members(&names);
+        reply(
+            game,
+            i,
+            format!("commands.team.leave.success.{count}"),
+            [value],
+        );
+        return Ok(());
+    }
+    let key = r.token();
+    let b = game.world.board();
+    if action == "list" && key.is_empty() {
+        list(
+            game,
+            i,
+            "commands.team.list.teams",
+            b.teams.iter().map(|t| title(&t.data)),
+        );
+        return Ok(());
+    }
+    if key.is_empty() {
+        return Err(syntax());
+    }
+    let id = b.teams.iter().position(|t| t.name() == key);
+    if action == "add" {
+        if id.is_some() {
+            return Err(CommandError::new("commands.team.add.duplicate"));
+        }
+        let display = if r.rest().is_empty() {
+            Tag::string(key)
+        } else {
+            r.component()?
+        };
+        let team = Team {
+            data: Compound::new()
+                .with("Name", key)
+                .with("DisplayName", display),
+            members: vec![],
+        };
+        send(game, team.packet(false));
+        reply(
+            game,
+            i,
+            "commands.team.add.success",
+            [title(&team.data).into()],
+        );
+        let b = game.world.board_mut();
+        b.changed = true;
+        b.teams.push(team);
+        return Ok(());
+    }
+    let id = id.ok_or_else(|| error("team.notFound", key))?;
+    let team = &b.teams[id];
+    let label = title(&team.data);
+    match action {
+        "list" => {
+            r.end()?;
+            if team.members.is_empty() {
+                reply(game, i, "commands.team.list.members.empty", [label.into()])
+            } else {
+                reply(
+                    game,
+                    i,
+                    "commands.team.list.members.success",
+                    [
+                        label.into(),
+                        (team.members.len() as i32).into(),
+                        list_text(team.members.iter().map(|m| Text::plain(m.to_string()))).into(),
+                    ],
+                )
+            }
+            return Ok(());
+        }
+        "remove" => {
+            r.end()?;
+            game.world.board_mut().teams.remove(id);
+            game.broadcast(&wire::Team(key, TeamChange::Remove));
+            reply(game, i, "commands.team.remove.success", [label.into()])
+        }
+        "empty" => {
+            r.end()?;
+            if team.members.is_empty() {
+                return Err(CommandError::new("commands.team.empty.unchanged"));
+            }
+            let names = std::mem::take(&mut game.world.board_mut().teams[id].members);
+            for name in &names {
+                game.broadcast(&wire::Team(key, TeamChange::Leave(&[name])))
+            }
+            reply(
+                game,
+                i,
+                "commands.team.empty.success",
+                [(names.len() as i32).into(), label.into()],
+            )
+        }
+        "join" => {
+            let names = if r.rest().is_empty() {
+                vec![game.players[i].name.clone()]
+            } else {
+                r.holders(game, i)?
+            };
+            r.end()?;
+            for name in &names {
+                leave(game, name);
+                game.world.board_mut().teams[id]
+                    .members
+                    .push(name.as_str().into());
+                game.broadcast(&wire::Team(key, TeamChange::Join(&[name])))
+            }
+            let (count, value) = members(&names);
+            reply(
+                game,
+                i,
+                format!("commands.team.join.success.{count}"),
+                [value, label.into()],
+            )
+        }
+        "modify" => {
+            let option = r.token();
+            let (field, value, suffix) = match option {
+                "displayName" => ("DisplayName", r.component()?, "name.success"),
+                "prefix" => ("MemberNamePrefix", r.component()?, "prefix.success"),
+                "suffix" => ("MemberNameSuffix", r.component()?, "suffix.success"),
+                "friendlyFire" | "seeFriendlyInvisibles" => {
+                    let on = r.boolean()?;
+                    let fire = option == "friendlyFire";
+                    let field = if fire {
+                        "AllowFriendlyFire"
+                    } else {
+                        "SeeFriendlyInvisibles"
+                    };
+                    if team.data.bool(field).unwrap_or(true) == on {
+                        return Err(CommandError::new(match (fire, on) {
+                            (true, true) => "commands.team.option.friendlyfire.alreadyEnabled",
+                            (true, false) => "commands.team.option.friendlyfire.alreadyDisabled",
+                            (false, true) => {
+                                "commands.team.option.seeFriendlyInvisibles.alreadyEnabled"
+                            }
+                            _ => "commands.team.option.seeFriendlyInvisibles.alreadyDisabled",
+                        }));
+                    }
+                    (
+                        field,
+                        Tag::from(on),
+                        match (fire, on) {
+                            (true, true) => "friendlyfire.enabled",
+                            (true, false) => "friendlyfire.disabled",
+                            (false, true) => "seeFriendlyInvisibles.enabled",
+                            _ => "seeFriendlyInvisibles.disabled",
+                        },
+                    )
+                }
+                _ => {
+                    let v = r.token();
+                    r.end()?;
+                    let (field, suffix) = match option {
+                        "color" if COLOURS.contains(&v) => ("TeamColor", "color.success"),
+                        "color" if v == "reset" => ("TeamColor", "color.clear.success"),
+                        "nametagVisibility" if VISIBILITY.contains(&v) => {
+                            ("NameTagVisibility", "nametagVisibility.success")
+                        }
+                        "deathMessageVisibility" if VISIBILITY.contains(&v) => {
+                            ("DeathMessageVisibility", "deathMessageVisibility.success")
+                        }
+                        "collisionRule" if COLLISION.contains(&v) => {
+                            ("CollisionRule", "collisionRule.success")
+                        }
+                        _ => return Err(syntax()),
+                    };
+                    let default = if field == "TeamColor" {
+                        "reset"
+                    } else {
+                        "always"
+                    };
+                    if team.data.str(field).unwrap_or(default) == v {
+                        return Err(CommandError::new(match field {
+                            "TeamColor" => "commands.team.option.color.unchanged",
+                            "NameTagVisibility" => {
+                                "commands.team.option.nametagVisibility.unchanged"
+                            }
+                            "DeathMessageVisibility" => {
+                                "commands.team.option.deathMessageVisibility.unchanged"
+                            }
+                            _ => "commands.team.option.collisionRule.unchanged",
+                        }));
+                    }
+                    (field, Tag::string(v), suffix)
+                }
+            };
+            if field == "DisplayName" && team.data.get(field) == Some(&value) {
+                return Err(CommandError::new("commands.team.option.name.unchanged"));
+            }
+            let mut values = vec![label.into()];
+            if matches!(option, "prefix" | "suffix") {
+                values[0] = Text::from_nbt(value.clone()).into()
+            } else if let Some(v) = value.as_str() {
+                match field {
+                    "CollisionRule" => {
+                        values.push(Text::translate(format!("team.collision.{v}"), []).into())
+                    }
+                    "NameTagVisibility" | "DeathMessageVisibility" => {
+                        values.push(Text::translate(format!("team.visibility.{v}"), []).into())
+                    }
+                    "TeamColor" if v != "reset" => {
+                        values.push(Text::plain(v.to_owned()).color(v.to_owned()).into())
+                    }
+                    _ => (),
+                }
+            }
+            let team = &mut game.world.board_mut().teams[id];
+            if field == "TeamColor" && value.as_str() == Some("reset") {
+                team.data.remove(field);
+            } else {
+                team.data.insert(field, value);
+            }
+            let body = team.packet(true);
+            send(game, body);
+            reply(game, i, format!("commands.team.option.{suffix}"), values)
+        }
+        _ => return Err(syntax()),
+    }
+    game.world.board_mut().changed = true;
+    Ok(())
+}

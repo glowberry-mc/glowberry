@@ -718,6 +718,7 @@ impl Game {
                     player.boots_changed = true;
                 }
                 player.sync_enchantment_attributes(slot, previous, &stack);
+                player.statistics.scores_changed = true;
                 player.sent_equipment[usize::from(slot)] = stack.clone();
                 equipment.push((slot, stack));
             }

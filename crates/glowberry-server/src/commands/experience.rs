@@ -75,7 +75,7 @@ fn run(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Comm
             (false, false) => xp.add(*amount),
         }
         changed = true;
-        player.send(&player.experience.packet());
+        player.sync_experience();
         if targets.len() == 1 {
             name = Some(display_name(player));
         }
