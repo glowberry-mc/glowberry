@@ -362,7 +362,7 @@ fn hold(feet: [f64; 3]) -> Target {
         pursuit: Some(Pursuit::Hold),
     }
 }
-fn flee([x, y, z]: [f64; 3], from: [f64; 3]) -> Target {
+pub(super) fn flee([x, y, z]: [f64; 3], from: [f64; 3]) -> Target {
     let scale = 8. / (x - from[0]).hypot(z - from[2]).max(0.1);
     Target {
         feet: [x + (x - from[0]) * scale, y, z + (z - from[2]) * scale],

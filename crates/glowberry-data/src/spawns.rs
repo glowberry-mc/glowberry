@@ -22,6 +22,10 @@ pub struct SpawnEntry {
     pub(crate) padding: u8,
 }
 
+pub fn patrol_start() -> i64 {
+    i64::from(light_data().patrol_start)
+}
+
 pub fn max_creature_probability() -> f32 {
     biome_data().max_probability
 }

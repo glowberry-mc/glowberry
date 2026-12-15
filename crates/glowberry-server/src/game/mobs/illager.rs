@@ -10,7 +10,55 @@ use crate::game::{effects::Living, ray::Ray};
 use glowberry_nbt::Tag;
 use std::f64::consts::{PI, TAU};
 
+pub(in crate::game) fn enchant_weapon(
+    mob: &mut Mob,
+    factor: f32,
+    rng: &mut impl crate::container::enchanting::EnchantRandom,
+) {
+    if !matches!(
+        mob.ty.hooks.attack,
+        Some(AttackGoal::Raider(Role::Pillager | Role::Vindicator) | AttackGoal::Vex)
+    ) || rng.fraction() >= 0.25 * factor
+    {
+        return;
+    }
+    let hand = mob.equipment("mainhand");
+    if hand.is_empty() {
+        return;
+    }
+    let enchanted = crate::game::lightning::enchant_gear(rng, factor, &hand);
+    if let Some(gear) = mob
+        .extra
+        .as_mut()
+        .and_then(|n| std::sync::Arc::make_mut(n).compound_mut("equipment"))
+    {
+        gear.insert("mainhand", enchanted.to_nbt(|_| {}).unwrap());
+    }
+}
+
 impl Game {
+    pub(crate) fn finalise_raider(&mut self, slot: Slot) {
+        if !slot.is_mob() {
+            return;
+        }
+        let mob = self.entities.mob_mut(slot);
+        if !matches!(
+            mob.ty.hooks.attack,
+            Some(AttackGoal::Raider(_) | AttackGoal::Vex)
+        ) {
+            return;
+        }
+        if tags::entity_type::ILLAGER.contains(mob.type_id.0) && self.rng.next_f32() < 0.06 {
+            illager::banner(mob);
+        }
+        let factor = self
+            .world
+            .spawn_equipment_factor(crate::world::chunk::ChunkPos::containing(
+                mob.pos[0], mob.pos[2],
+            ));
+        enchant_weapon(mob, factor, &mut self.rng);
+    }
+
     pub(super) fn raider_goal(
         &mut self,
         slot: Slot,
@@ -109,7 +157,42 @@ impl Game {
         target
     }
 
-    // The cast locks movement for longer than the wind-up. The two spells
+    fn blue_sheep(&mut self, pos: [f64; 3]) -> Option<i32> {
+        if !self
+            .world
+            .game_rules()
+            .get_bool("minecraft:mob_griefing", true)
+        {
+            return None;
+        }
+        let [x, y, z] = pos;
+        let mut chosen = None;
+        let mut count = 0;
+        self.entities.visit_sections(
+            &Aabb {
+                min: [x - 16., y - 4., z - 16.],
+                max: [x + 16., y + 4., z + 16.],
+            },
+            |s| {
+                if !s.is_mob() {
+                    return;
+                }
+                let sheep = self.entities.mob(s);
+                if sheep.type_id.name() == "minecraft:sheep"
+                    && sheep.health > 0.
+                    && sheep.state[0] & 15 == 11
+                {
+                    count += 1;
+                    if self.rng.below(count) == 0 {
+                        chosen = Some(sheep.id);
+                    }
+                }
+            },
+        );
+        chosen
+    }
+
+    // The cast locks movement for longer than the wind-up. The combat spells
     // have independent cooldowns, so fangs can follow a summon immediately.
     fn evoker_goal(&mut self, slot: Slot, victim: Option<Living>) -> Option<Target> {
         let mob = self.entities.mob(slot);
@@ -119,9 +202,27 @@ impl Game {
         summon = summon.saturating_sub(1);
         fangs = fangs.saturating_sub(1);
         lock = lock.saturating_sub(1);
+        let silent = mob.flags.silent();
+        let mut wool_delay = mob.variant.saturating_sub(1);
+        let mut flee = None;
         if lock == 0 {
             spell = 0;
-            if victim.is_some() {
+            if let Some(Living::Player(i)) = victim
+                && distance_squared(pos, self.players[i].position) < 64.
+            {
+                flee = Some(super::companions::flee(pos, self.players[i].position));
+            } else if victim.is_none()
+                && wool_delay == 0
+                && let Some(id) = self.blue_sheep(pos)
+            {
+                spell = 3;
+                lock = 59;
+                wool_delay = 140;
+                self.entities.mob_mut(slot).data = Some(Box::new(id));
+                if !silent {
+                    self.entity_sound("minecraft:entity.evoker.prepare_wololo", pos, 1., 1.);
+                }
+            } else if victim.is_some() {
                 let mut count = 0;
                 if summon == 0 {
                     self.entities.visit_sections(
@@ -145,7 +246,7 @@ impl Game {
                     lock = 40;
                     fangs = 100;
                 }
-                if spell != 0 && !mob.flags.silent() {
+                if spell != 0 && !silent {
                     self.entity_sound(
                         if spell == 1 {
                             "minecraft:entity.evoker.prepare_attack"
@@ -164,6 +265,33 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         mob.sync.dirty |= mob.state[1] != spell;
         mob.state = [lock, spell, a, b, fangs];
+        mob.variant = wool_delay;
+        if flee.is_some() {
+            return flee;
+        }
+        if spell == 3
+            && lock == 22
+            && let Some(id) = mob.data::<i32>().copied()
+        {
+            mob.data = None;
+            if let Some(s) = self.entities.by_id(id).filter(|s| s.is_mob()) {
+                let sheep = self.entities.mob_mut(s);
+                if sheep.health > 0. && sheep.state[0] & 15 == 11 {
+                    sheep.state[0] = (sheep.state[0] & !15) | 14;
+                    sheep.sync.dirty = true;
+                    if !silent {
+                        self.entity_sound("minecraft:entity.evoker.cast_spell", pos, 1., 1.);
+                    }
+                }
+            }
+        }
+        if victim.is_none() && lock != 0 {
+            return Some(Target {
+                feet: pos,
+                eyes: None,
+                pursuit: Some(Pursuit::Hold),
+            });
+        }
         let victim = victim?;
         let (mut target, _, _) = self.melee_target(victim);
         target.pursuit = Some(Pursuit::Hold);
@@ -184,11 +312,13 @@ impl Game {
                         .with("bound_pos", Tag::int_array(bound))
                         .with("life_ticks", 20 * (30 + self.rng.below(90) as i32));
                     let [x, y, z] = bound;
-                    let _ = self.summon(
+                    if let Ok(vex) = self.summon(
                         illager::VEX,
                         [x as f64 + 0.5, y as f64, z as f64 + 0.5],
                         data,
-                    );
+                    ) {
+                        self.finalise_raider(vex);
+                    }
                 }
             } else if spell == 1 {
                 self.cast_fangs(owner, pos, target.feet);
@@ -271,10 +401,8 @@ impl Game {
                 max: [x + 0.6, y + 0.8, z + 0.6],
             }) {
                 if let Living::Mob(s) = victim
-                    && matches!(
-                        self.entities.mob(s).ty.hooks.attack,
-                        Some(AttackGoal::Raider(_) | AttackGoal::Vex)
-                    )
+                    && source.cause.is_some()
+                    && self.fang_ally(owner, s)
                 {
                     continue;
                 }
@@ -283,14 +411,91 @@ impl Game {
         }
     }
 
-    pub(in crate::game) fn ravager_blocked(&mut self, id: i32) {
+    fn fang_ally(&self, owner: u128, mut slot: Slot) -> bool {
+        // Bound the walk in case a saved owner chain contains a cycle.
+        for _ in 0..32 {
+            let mob = self.entities.mob(slot);
+            if mob.uuid.as_u128() == owner {
+                return true;
+            }
+            if mob.ty.hooks.attack != Some(AttackGoal::Vex) {
+                return tags::entity_type::ILLAGER_FRIENDS.contains(mob.type_id.0)
+                    && self.entities.find_mob_by_uuid(owner).is_some_and(|s| {
+                        tags::entity_type::ILLAGER_FRIENDS.contains(self.entities.mob(s).type_id.0)
+                    });
+            }
+            let Some(parent) = mob
+                .extra
+                .as_ref()
+                .and_then(|n| saved::read_uuid(n, "owner"))
+                .and_then(|u| self.entities.find_mob_by_uuid(u))
+            else {
+                return false;
+            };
+            slot = parent;
+        }
+        false
+    }
+
+    pub(super) fn ravager_collision(&mut self, slot: Slot) {
+        let mob = self.entities.mob(slot);
+        if mob.no_ai
+            || !self
+                .world
+                .game_rules()
+                .get_bool("minecraft:mob_griefing", true)
+        {
+            return;
+        }
+        let bounds = mob.bbox();
+        let [x0, y0, z0] = bounds.min.map(|n| (n - 0.2).floor() as i32);
+        let [x1, y1, z1] = bounds.max.map(|n| (n + 0.2).floor() as i32);
+        let mut level =
+            crate::block::BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let mut broken = false;
+        for z in z0..=z1 {
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let pos = BlockPos::new(x, y, z);
+                    if tags::block::LEAVES.contains(level.block(pos).block().0) {
+                        level.break_unsupported(pos);
+                        broken = true;
+                    }
+                }
+            }
+        }
+        if !broken && mob.on_ground {
+            self.entities.mob_mut(slot).vel[1] = 0.42;
+        }
+        let effects = level.effects;
+        self.apply_effects(effects);
+    }
+
+    pub(in crate::game) fn ravager_blocked(&mut self, id: i32, index: usize) {
         let Some(s) = self.entities.by_id(id).filter(|s| s.is_mob()) else {
             return;
         };
         let mob = self.entities.mob_mut(s);
-        if mob.ty.hooks.attack == Some(AttackGoal::Raider(Role::Ravager)) && self.rng.below(2) == 0
-        {
+        if mob.ty.hooks.attack != Some(AttackGoal::Raider(Role::Ravager)) || mob.state[2] > 0 {
+            return;
+        }
+        let pos = mob.pos;
+        let [x, _, z] = self.players[index].position;
+        let (dx, dz) = (x - pos[0], z - pos[2]);
+        let stun = self.rng.below(2) == 0;
+        let push = if stun {
+            let d = dx.abs().max(dz.abs()).sqrt();
+            let scale = if d < 0.1 { 0. } else { 0.05 / (d * d.max(1.)) };
+            [dx * scale, 0., dz * scale]
+        } else {
+            strong_push(dx, dz)
+        };
+        self.players[index].add_motion(push);
+        if stun {
             mob.state[1] = 40;
+            if !mob.flags.silent() {
+                self.entity_sound("minecraft:entity.ravager.stunned", pos, 1., 1.);
+            }
             self.broadcast_entity(
                 id,
                 encode(&play::EntityEvent {
@@ -304,6 +509,11 @@ impl Game {
     fn ravager_busy(&mut self, slot: Slot) -> bool {
         let mob = self.entities.mob_mut(slot);
         let [attack, stun, roar, ..] = mob.state;
+        // The speed increment fits in two spare bytes at millionth precision.
+        let bonus = u16::from_ne_bytes([mob.state[3], mob.state[4]]);
+        let goal = if mob.goal_target == 0 { 0 } else { 50_000 };
+        let eased = (9 * u32::from(bonus) + goal + 5) / 10;
+        mob.state[3..].copy_from_slice(&(eased as u16).to_ne_bytes());
         mob.state[0] = attack.saturating_sub(1);
         mob.state[1] = stun.saturating_sub(1);
         mob.state[2] = if stun == 1 {
@@ -316,6 +526,13 @@ impl Game {
             self.entity_sound("minecraft:entity.ravager.roar", pos, 1., 1.);
         }
         if roar == 11 {
+            self.broadcast_entity(
+                id,
+                encode(&play::EntityEvent {
+                    entity_id: id,
+                    event: 69,
+                }),
+            );
             let bounds = self.entities.mob(slot).bbox();
             for (victim, at, _) in self.living_targets(Aabb {
                 min: bounds.min.map(|p| p - 4.),
@@ -323,12 +540,10 @@ impl Game {
             }) {
                 let dx = at[0] - pos[0];
                 let dz = at[2] - pos[2];
-                let scale = 4. / (dx * dx + dz * dz).max(0.001);
-                let push = [dx * scale, 0.2, dz * scale];
+                let push = strong_push(dx, dz);
                 match victim {
                     Living::Player(i) if super::hostile::attackable(&self.players[i]) => {
                         self.hurt_from(i, DamageKind::MobAttack, 6., Some((id, pos)));
-                        self.players[i].add_motion(push);
                     }
                     Living::Mob(s) => {
                         let other = self.entities.mob_mut(s);
@@ -354,8 +569,19 @@ impl Game {
                 }
             }
         }
-        stun > 0 || roar > 0
+        if attack > 0 {
+            let mob = self.entities.mob_mut(slot);
+            let mut state = mob.goals.hostile();
+            state.attack_cooldown = state.attack_cooldown.saturating_sub(1);
+            mob.goals.set_hostile(state);
+        }
+        attack > 0 || stun > 0 || roar > 0
     }
+}
+
+fn strong_push(dx: f64, dz: f64) -> [f64; 3] {
+    let scale = 4. / (dx * dx + dz * dz).max(0.001);
+    [dx * scale, 0.2, dz * scale]
 }
 
 pub(in crate::game) fn pair_fangs(f: &Fangs) -> Bytes {

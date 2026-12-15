@@ -6542,6 +6542,132 @@ public final class MobProbe {
             }
             mob.discard();
         }
+        victim.discard();
+        for (double range : new double[]{1.5, 6}) {
+            var witch = placeMob(world, EntityTypes.WITCH.create(world, EntitySpawnReason.COMMAND), 4, 80, 8);
+            var golem = placeMob(world, EntityTypes.IRON_GOLEM.create(world, EntitySpawnReason.COMMAND), 4 + range, 80, 8);
+            golem.setDeltaMovement(0, 0, 0.8);
+            for (int n = 0; n < 64; n++) {
+                witch.performRangedAttack(golem, 1);
+                for (var e : world.getEntities(witch, witch.getBoundingBox().inflate(1), e -> e != golem)) {
+                    dump.printf("aim %s %s%n", range, vector(e.getDeltaMovement()));
+                    e.discard();
+                }
+            }
+            golem.discard();
+            witch.discard();
+        }
+        for (var type : List.of(EntityTypes.PILLAGER, EntityTypes.VINDICATOR, EntityTypes.EVOKER,
+                EntityTypes.RAVAGER, EntityTypes.VEX, EntityTypes.ILLUSIONER, EntityTypes.WITCH)) {
+            var id = BuiltInRegistries.ENTITY_TYPE.getKey(type);
+            int enchanted = 0;
+            var difficulty = new net.minecraft.world.DifficultyInstance(Difficulty.HARD, 5000000, 3600000, 1);
+            for (int i = 0; i < 300; i++) {
+                var m = (Mob) type.create(world, EntitySpawnReason.NATURAL);
+                m.finalizeSpawn(world, difficulty, EntitySpawnReason.NATURAL, null);
+                if (m.getMainHandItem().isEnchanted()) enchanted++;
+                if (i == 0) dump.printf("raid %s %s%n", id, saveMob(world, m).getBooleanOr("CanJoinRaid", false));
+            }
+            dump.printf("gear %s %d%n", id, enchanted);
+            for (var prey : List.of(EntityTypes.IRON_GOLEM, EntityTypes.VILLAGER, EntityTypes.PIG)) {
+                var m = placeMob(world, (Mob) type.create(world, EntitySpawnReason.COMMAND), 3.5, 80, 8.5);
+                var target = placeMob(world, (Mob) prey.create(world, EntitySpawnReason.COMMAND), 10, 80, 8.5);
+                if (target instanceof Villager v) v.setAge(-200);
+                if (prey == EntityTypes.PIG) m.setCustomName(Component.literal("Johnny"));
+                target.setNoAi(true);
+                for (int i = 0; i < 100 && m.getTarget() == null; i++) world.tickNonPassenger(m);
+                dump.printf("target %s %s %s%n", id, BuiltInRegistries.ENTITY_TYPE.getKey(prey), m.getTarget() == target);
+                m.discard();
+                target.discard();
+            }
+        }
+        var sheep = placeMob(world, EntityTypes.SHEEP.create(world, EntitySpawnReason.COMMAND), 7, 80, 8);
+        sheep.setColor(net.minecraft.world.item.DyeColor.BLUE);
+        var caster = placeMob(world, EntityTypes.EVOKER.create(world, EntitySpawnReason.COMMAND), 4, 80, 8);
+        for (int t = 1; t <= 80; t++) {
+            world.tickNonPassenger(caster);
+            dump.printf("wool %d %d %s%n", t, saveMob(world, caster).getIntOr("SpellTicks", 0), sheep.getColor());
+        }
+        sheep.discard();
+        caster.discard();
+        var server = world.getServer();
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+            "summon pillager 8 80 8 {PatrolLeader:1b}");
+        for (var leader : world.getEntitiesOfClass(net.minecraft.world.entity.monster.PatrollingMonster.class, new net.minecraft.world.phys.AABB(7,79,7,9,83,9))) {
+            dump.printf("captain %s %s%n", leader.isPatrolLeader(), leader.getItemBySlot(EquipmentSlot.HEAD).isEmpty());
+            leader.discard();
+        }
+        var client = new CombatClient();
+        var defender = client.join(world, "Defender");
+        defender.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.SHIELD));
+        for (int t = 0; t < 80; t++) {
+            defender.setPos(8, 80, 10);
+            defender.setYRot(180);
+            defender.tick();
+            defender.doTick();
+            if (t == 70) defender.startUsingItem(InteractionHand.MAIN_HAND);
+        }
+        for (int i = 0; i < 16; i++) {
+            var beast = placeMob(world, EntityTypes.RAVAGER.create(world, EntitySpawnReason.COMMAND), 8, 80, 8);
+            defender.setDeltaMovement(Vec3.ZERO);
+            client.drain();
+            beast.doHurtTarget(world, defender);
+            dump.printf("block %d %s %s%n", beast.getStunnedTick(), vector(defender.getDeltaMovement()), client.drain());
+            beast.discard();
+        }
+        defender.stopUsingItem();
+        defender.setPos(8, 80, 10);
+        for (int trial = 0; trial < 12; trial++) {
+            var fleeing = placeMob(world, EntityTypes.EVOKER.create(world, EntitySpawnReason.COMMAND), 8, 80, 5);
+            fleeing.setOnGround(true);
+            fleeing.setNoGravity(false);
+            for (int t = 0; t < 16; t++) world.tickNonPassenger(fleeing);
+            dump.printf("flee %s %s%n", fleeing.getZ() < 5, saveMob(world, fleeing).getIntOr("SpellTicks", 0));
+            fleeing.discard();
+        }
+        for (int i = 0; i < 5; i++) world.tick(() -> true);
+        var roaring = placeMob(world, EntityTypes.RAVAGER.create(world, EntitySpawnReason.COMMAND), 8, 80, 8);
+        for (int i = 0; i < 3; i++) world.tick(() -> true);
+        defender.connection.chunkSender.sendNextChunks(defender);
+        world.getChunkSource().move(defender);
+        var data = saveMob(world, roaring);
+        data.putInt("RoarTick", 11);
+        roaring.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), data));
+        defender.setDeltaMovement(Vec3.ZERO);
+        client.drain();
+        world.tickNonPassenger(roaring);
+        dump.printf("roar %s %s%n", vector(defender.getDeltaMovement()), client.drain());
+        roaring.discard();
+        world.getServer().getPlayerList().remove(defender);
+        for (boolean grief : List.of(false, true)) {
+            world.getServer().getCommands().performPrefixedCommand(world.getServer().createCommandSourceStack(), "gamerule mob_griefing " + grief);
+            var beast = placeMob(world, EntityTypes.RAVAGER.create(world, EntitySpawnReason.COMMAND), 8, 80, 8);
+            var leaf = new BlockPos(8, 81, 9);
+            world.setBlockAndUpdate(leaf, Blocks.OAK_LEAVES.defaultBlockState());
+            beast.setOnGround(true);
+            beast.setNoGravity(false);
+            beast.setDeltaMovement(0, -0.1, 0.3);
+            var prey = placeMob(world, EntityTypes.IRON_GOLEM.create(world, EntitySpawnReason.COMMAND), 8, 80, 14);
+            beast.setTarget(prey);
+            for (int t = 1; t <= 5; t++) {
+                world.tickNonPassenger(beast);
+                dump.printf("leaves %s %d %s %s%n", grief, t, world.getBlockState(leaf).isAir(), beast.getAttributeValue(Attributes.MOVEMENT_SPEED));
+            }
+            world.setBlockAndUpdate(leaf, Blocks.AIR.defaultBlockState());
+            beast.discard();
+            prey.discard();
+        }
+        var owner = placeMob(world, EntityTypes.EVOKER.create(world, EntitySpawnReason.COMMAND), 4, 80, 8);
+        for (var type : List.of(EntityTypes.WITCH, EntityTypes.RAVAGER, EntityTypes.VEX, EntityTypes.VINDICATOR)) {
+            var prey = placeMob(world, (Mob) type.create(world, EntitySpawnReason.COMMAND), 8, 80, 8);
+            var fang = new net.minecraft.world.entity.projectile.EvokerFangs(world, 8, 80, 8, 0, 0, owner);
+            world.addFreshEntity(fang);
+            for (int t = 0; t < 8; t++) world.tickNonPassenger(fang);
+            dump.printf("fang %s %s%n", BuiltInRegistries.ENTITY_TYPE.getKey(type), prey.getHealth());
+            prey.discard();
+            fang.discard();
+        }
+        owner.discard();
     }
 
     static void patrols(ServerLevel world) throws Exception {
@@ -6573,6 +6699,52 @@ public final class MobProbe {
             if (m.isPatrolLeader()) leaders++;
         }
         dump.printf("leaders %d 2000%n", leaders);
+        var allowed = net.minecraft.world.attribute.EnvironmentAttributes.CAN_PILLAGER_PATROL_SPAWN;
+        for (int time : new int[]{119999, 120000, 126000}) {
+            server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), "time set " + time);
+            world.environmentAttributes().invalidateTickCache();
+            dump.printf("clock %d %s%n", time, world.environmentAttributes().getDimensionValue(allowed));
+        }
+        for (int distance : new int[]{20, 50, 100, 200, 400}) {
+            var guide = placeMob(world, EntityTypes.PILLAGER.create(world, EntitySpawnReason.PATROL), 40, -60, 0);
+            var scout = placeMob(world, EntityTypes.PILLAGER.create(world, EntitySpawnReason.PATROL), 41, -60, 0);
+            guide.setPatrolLeader(true);
+            guide.setPatrolTarget(new BlockPos(40 + distance, -60, 0));
+            guide.setOnGround(true);
+            scout.setPatrolTarget(guide.blockPosition());
+            world.tickNonPassenger(guide);
+            dump.printf("bend %d %s%n", distance, scout.getPatrolTarget());
+            guide.discard();
+            scout.discard();
+        }
+        var captain = placeMob(world, EntityTypes.PILLAGER.create(world, EntitySpawnReason.PATROL), 40, -60, 0);
+        var follower = placeMob(world, EntityTypes.PILLAGER.create(world, EntitySpawnReason.PATROL), 41, -60, 0);
+        captain.setOnGround(true);
+        follower.setOnGround(true);
+        captain.setNoGravity(false);
+        follower.setNoGravity(false);
+        captain.setPatrolLeader(true);
+        captain.setPatrolTarget(new BlockPos(140, -60, 0));
+        var member = saveMob(world, follower);
+        member.putBoolean("Patrolling", true);
+        follower.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), member));
+        for (int t = 1; t <= 4000; t++) {
+            if (t == 120) captain.setPatrolTarget(captain.blockPosition());
+            captain.checkDespawn();
+            if (t <= 240) {
+                world.tickNonPassenger(captain);
+                world.tickNonPassenger(follower);
+                if (t < 5 || t % 20 == 0) dump.printf("leg %d %s %s %s %s%n", t, captain.getPatrolTarget(), follower.getPatrolTarget(),
+                    captain.getMoveControl().getSpeedModifier(), follower.getMoveControl().getSpeedModifier());
+            } else {
+                captain.setPos(40, -60, 0);
+                world.tickNonPassenger(captain);
+                follower.setPos(41, -60, 0);
+            }
+        }
+        dump.printf("survived %s%n", captain.isAlive());
+        captain.discard();
+        follower.discard();
         for (var enabled : List.of(false, true)) {
             for (var command : List.of("time set 126000", "gamerule spawn_patrols " + enabled))
                 server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), command);

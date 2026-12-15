@@ -835,6 +835,7 @@ pub(crate) enum TravelFluid {
 
 #[derive(Default)]
 pub struct MobTick {
+    pub horizontal_collision: bool,
     pub damage: Option<(Hazard, f32)>,
     pub drop: Option<PendingDrop>,
     pub ambient: bool,
@@ -1510,6 +1511,7 @@ impl Mob {
             self.fall = 0.0;
         }
         let pushing = moved.collided[0] || moved.collided[2];
+        result.horizontal_collision = pushing;
         if climbing && pushing {
             self.vel[1] = 0.2;
         }

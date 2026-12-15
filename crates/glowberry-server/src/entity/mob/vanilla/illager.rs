@@ -15,6 +15,7 @@ pub enum Role {
 }
 
 pub(super) fn register(registry: &mut MobRegistry) {
+    registry.register("minecraft:iron_golem", &IRON_GOLEM);
     registry.register(PILLAGER, &ARCHER);
     registry.register("minecraft:vindicator", &VINDICATOR);
     registry.register("minecraft:evoker", &EVOKER);
@@ -54,9 +55,6 @@ pub(super) const RAIDER: MobHooks = MobHooks {
     summoned: Some(|mob, nbt, _| {
         if !nbt.contains("equipment") {
             equip(mob);
-            if nbt.bool("PatrolLeader") == Some(true) {
-                banner(mob);
-            }
         }
     }),
     read_field: Some(|mob, key, value| {
@@ -65,7 +63,9 @@ pub(super) const RAIDER: MobHooks = MobHooks {
             "StunTick" if mob.type_id.name() == "minecraft:ravager" => 1,
             "RoarTick" if mob.type_id.name() == "minecraft:ravager" => 2,
             "SpellTicks" if mob.ty.hooks.attack == Some(AttackGoal::Raider(Role::Evoker)) => 0,
-            "CanJoinRaid" => return value.as_bool() == Some(true),
+            "CanJoinRaid" => {
+                return value.as_bool() == Some(mob.ty.hooks.attack != Some(AttackGoal::Witch));
+            }
             "PatrolLeader" | "Patrolling" => return value.as_bool() == Some(false),
             "Wave" => return value.as_int() == Some(0),
             _ => return false,
@@ -74,7 +74,10 @@ pub(super) const RAIDER: MobHooks = MobHooks {
         true
     }),
     write_fields: Some(|mob, nbt| {
-        nbt.insert("CanJoinRaid", true);
+        nbt.insert(
+            "CanJoinRaid",
+            mob.ty.hooks.attack != Some(AttackGoal::Witch),
+        );
         nbt.insert("Wave", 0_i32);
         nbt.insert("PatrolLeader", false);
         nbt.insert("Patrolling", false);
@@ -201,9 +204,31 @@ const RAVAGER: MobType = MobType {
     sounds: &sounds!("ravager"),
     hooks: MobHooks {
         attack: Some(AttackGoal::Raider(Role::Ravager)),
+        speed_bonus: Some(|m| f64::from(u16::from_ne_bytes([m.state[3], m.state[4]])) / 1_000_000.),
         ..RAIDER
     },
     ..VINDICATOR
+};
+
+// A live target for raiders. Village summoning and defence are separate goals.
+const IRON_GOLEM: MobType = MobType {
+    translation: "entity.minecraft.iron_golem",
+    max_health: 100.,
+    width: 1.4_f32 as f64,
+    height: 2.7_f32 as f64,
+    eye_height: 2.295_f32 as f64,
+    speed: 0.25,
+    follow_range: 32.,
+    tracking_range: 160.,
+    fall_damage: false,
+    hostile: None,
+    sounds: &MobSounds {
+        ambient: "",
+        hurt: "minecraft:entity.iron_golem.hurt",
+        death: "minecraft:entity.iron_golem.death",
+        step: "minecraft:entity.iron_golem.step",
+    },
+    ..GIANT
 };
 
 const GIANT: MobType = MobType {
@@ -223,7 +248,12 @@ const GIANT: MobType = MobType {
         ..HOSTILE
     }),
     natural_spawn: None,
-    sounds: &sounds!("zombie"),
+    sounds: &MobSounds {
+        ambient: "",
+        hurt: "minecraft:entity.hostile.hurt",
+        death: "minecraft:entity.hostile.death",
+        step: "",
+    },
     hooks: MobHooks::DEFAULT,
     ..skeleton::SKELETON
 };
@@ -261,6 +291,7 @@ const SPIRIT: MobType = MobType {
             true
         }),
         write_fields: Some(|mob, nbt| {
+            nbt.insert("NoGravity", true);
             let ticks = life(mob);
             if ticks > 0 {
                 nbt.insert("life_ticks", ticks);

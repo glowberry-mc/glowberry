@@ -1020,6 +1020,11 @@ GLOWBERRY_ILLAGER_TRACE="$ref/mobs.txt" cargo test -p glowberry-server --lib gam
 
 The replay reads the vanilla saves, checks the rider height, compares the
 stun, roar and life counters each tick, and checks spell timing, fang
-positions, the first splash potion and melee damage. Crossbow release times
+positions, fang victims and melee damage. The witch throws at a stationary
+golem, then at a moving one from two distances. Compare the first launch
+angle and the mean velocity over 64 throws per distance to allow for spread.
+The other plots cover shield reactions, roar packets, leaf collisions,
+ravager speed, targeting, wool colour, captain equipment and enchantments.
+Crossbow release times
 vary, so the replay checks the interval range for both runs. Use the
 [patrol probe](../spawn-probe/README.md#outposts-and-patrols) for captains.

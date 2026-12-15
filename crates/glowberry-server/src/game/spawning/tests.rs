@@ -1286,7 +1286,19 @@ fn illager_patrols_match_vanilla() {
     let (mut game, _dir) = flat_game();
     game.world.set_day_time(126000);
     game.world.set_difficulty(Difficulty::Normal);
-    add_flat_anchor(&mut game, 0);
+    add_flat_anchor(&mut game, 2048);
+    let biomes = glowberry_data::SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
+    for (biome, expected) in [
+        ("minecraft:mushroom_fields", false),
+        ("minecraft:plains", true),
+    ] {
+        let id = biomes.id_of(biome).unwrap() as u16;
+        assert_eq!(
+            glowberry_data::BiomeClimate::get(id).unwrap().patrols,
+            expected
+        );
+    }
+    assert_eq!(spawns::patrol_start(), 120000);
     let ty = test_type(illager::PILLAGER);
     assert!(matches!(ty.natural_spawn(), Some(NaturalSpawn::Outpost)));
     assert!(trace.contains("outpost STRUCTURE Weighted[value=minecraft:pillager*(1-1)"));
@@ -1295,6 +1307,10 @@ fn illager_patrols_match_vanilla() {
     for line in trace.lines() {
         let fields: Vec<_> = line.split_whitespace().collect();
         match fields[..] {
+            ["clock", time, allowed] => assert_eq!(
+                time.parse::<i64>().unwrap() >= spawns::patrol_start(),
+                allowed == "true"
+            ),
             ["light", light, accepted] => assert_eq!(
                 patrol::light_allows(light.parse().unwrap()),
                 accepted == "true"
@@ -1347,9 +1363,90 @@ fn illager_patrols_match_vanilla() {
                 "minecraft:white_banner"
             );
             assert_eq!(mob.equipment_drop_chance("head"), 2.);
+            assert!(
+                crate::loot::mob_equipment_drops(mob, 0., &mut game.rng)
+                    .iter()
+                    .any(|item| item.item().name() == "minecraft:white_banner")
+            );
             assert!(data.contains("patrol_target"));
         }
     }
     assert!(trace.contains(&format!("pack true {members} {leaders}")));
+    let captain = game
+        .entities
+        .mob_slots()
+        .find(|&s| {
+            game.entities
+                .mob(s)
+                .extra
+                .as_ref()
+                .is_some_and(|data| data.bool("PatrolLeader") == Some(true))
+        })
+        .unwrap();
+    let follower = game
+        .entities
+        .mob_slots()
+        .find(|&s| s != captain && game.entities.mob(s).type_id.name() == illager::PILLAGER)
+        .unwrap();
+    let member = game.entities.mob(captain);
+    let target = member
+        .extra
+        .as_ref()
+        .unwrap()
+        .int_array("patrol_target")
+        .unwrap();
+    assert_eq!(target[1], 0);
+    assert!((-500..500).contains(&target[0]) && (-500..500).contains(&target[2]));
+    if trace.contains("survived true") {
+        let [x, y, z] = member.pos.map(|v| v as i32);
+        for _ in 0..4000 {
+            assert!(!game.check_despawn(captain, 0));
+        }
+        let set_target = |game: &mut Game, target: [i32; 3]| {
+            std::sync::Arc::make_mut(game.entities.mob_mut(captain).extra.as_mut().unwrap())
+                .insert("patrol_target", glowberry_nbt::Tag::int_array(target));
+        };
+        set_target(&mut game, [x + 100, y, z]);
+        let lead = game.patrol_goal(captain).unwrap();
+        let follow = game.patrol_goal(follower).unwrap();
+        assert_eq!(lead.feet, follow.feet);
+        let leg = trace.lines().find(|r| r.starts_with("leg 1 ")).unwrap();
+        let [a, b] = [lead, follow].map(|t| match t.pursuit {
+            Some(crate::entity::mob::Pursuit::Walk { speed }) => speed,
+            _ => panic!("expected a patrol leg"),
+        });
+        assert!(leg.ends_with(&format!(" {a} {b}")), "{leg}");
+        for row in trace.lines().filter_map(|l| l.strip_prefix("bend ")) {
+            let (distance, expected) = row.split_once(' ').unwrap();
+            set_target(&mut game, [x + distance.parse::<i32>().unwrap(), y, z]);
+            let [tx, _, tz] = game.patrol_goal(captain).unwrap().feet;
+            let tx = tx.floor() as i32 - x + 40;
+            let tz = tz.floor() as i32 - z;
+            assert_eq!(expected, format!("BlockPos{{x={tx}, y=-60, z={tz}}}"));
+        }
+        set_target(&mut game, [x + 4, y, z]);
+        game.patrol_goal(captain);
+        let next = game
+            .entities
+            .mob(captain)
+            .extra
+            .as_ref()
+            .unwrap()
+            .int_array("patrol_target")
+            .unwrap();
+        assert_ne!(next, [x + 4, y, z]);
+        assert_eq!(next[1], y);
+        game.entities.remove_where(|_, s| s != captain);
+        assert!(game.patrol_goal(captain).is_none());
+        assert_ne!(
+            game.entities
+                .mob(captain)
+                .extra
+                .as_ref()
+                .unwrap()
+                .bool("Patrolling"),
+            Some(true)
+        );
+    }
     game.world.shutdown();
 }

@@ -200,6 +200,7 @@ pub struct BiomeClimate {
     pub frozen: bool,
     pub precipitation: bool,
     pub increased_fire_burnout: bool,
+    pub patrols: bool,
 }
 
 impl BiomeClimate {

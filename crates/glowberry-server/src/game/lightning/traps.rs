@@ -127,7 +127,7 @@ fn rider_equipment(rng: &mut Rng, factor: f32, hard: bool) -> Compound {
     gear
 }
 
-pub(super) fn enchant_gear(
+pub(in crate::game) fn enchant_gear(
     rng: &mut impl EnchantRandom,
     factor: f32,
     stack: &ItemStack,

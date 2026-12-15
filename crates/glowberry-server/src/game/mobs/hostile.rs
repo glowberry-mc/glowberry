@@ -66,6 +66,10 @@ impl Game {
                     discard = distance > rules.far * rules.far
                         || (distance > rules.near * rules.near
                             && state.idle_ticks > 600
+                            && !mob
+                                .extra
+                                .as_ref()
+                                .is_some_and(|n| n.bool("Patrolling") == Some(true))
                             && self.rng.below(800) == 0);
                 }
             }
@@ -174,19 +178,14 @@ impl Game {
             })
             .flatten();
         let frostbite = mob.ty.hooks.attack == Some(AttackGoal::IceBalls);
-        let hunts_villagers = frostbite
-            || matches!(
-                mob.ty.hooks.attack,
-                Some(AttackGoal::Raider(_) | AttackGoal::Vex)
-            );
-        let mut villager = if hunts_villagers && mob.goal_target != 0 && target.is_none() {
+        let hunts_mobs = frostbite || matches!(mob.ty.hooks.attack, Some(AttackGoal::Raider(_)));
+        let mut prey = if hunts_mobs && mob.goal_target != 0 && target.is_none() {
             self.entities
                 .by_id(mob.goal_target)
                 .filter(|&slot| Entities::is_mob(slot))
                 .filter(|&slot| {
-                    let villager = self.entities.mob(slot);
-                    targetable_villager(villager)
-                        && distance_squared(mob.pos, villager.pos) <= range * range
+                    let prey = self.entities.mob(slot);
+                    can_hunt(mob, prey) && distance_squared(mob.pos, prey.pos) <= range * range
                 })
         } else {
             None
@@ -230,8 +229,8 @@ impl Game {
                     .min_by(|a, b| a.0.total_cmp(&b.0))
                     .map(|(_, index)| index);
                 sight = target.map(|_| true);
-                if hunts_villagers && target.is_none() && villager.is_none() {
-                    villager = nearest_villager(&self.entities, mob, range);
+                if hunts_mobs && target.is_none() && prey.is_none() {
+                    prey = nearest_prey(&self.entities, mob, range);
                 }
             }
             // A spider's bite sometimes gives up on its prey in the light.
@@ -260,15 +259,15 @@ impl Game {
             } else if let Some(v) = self
                 .entities
                 .by_id(id)
-                .filter(|s| s.is_mob() && targetable_villager(self.entities.mob(*s)))
+                .filter(|s| s.is_mob() && *s != slot && self.entities.mob(*s).health > 0.)
             {
                 target = None;
-                villager = Some(v);
+                prey = Some(v);
             }
         }
         let id = target
             .map(|index| self.players[index].entity_id)
-            .or_else(|| villager.map(|slot| self.entities.mob(slot).id))
+            .or_else(|| prey.map(|slot| self.entities.mob(slot).id))
             .unwrap_or(0);
         let mob = self.entities.mob_mut(slot);
         if mob.goal_target != id {
@@ -289,16 +288,14 @@ impl Game {
             Some(AttackGoal::Raider(_) | AttackGoal::Witch | AttackGoal::Vex)
         ) {
             mob.goals.set_hostile(state);
-            let victim = target
-                .map(Living::Player)
-                .or_else(|| villager.map(Living::Mob));
+            let victim = target.map(Living::Player).or_else(|| prey.map(Living::Mob));
             return self.raider_goal(slot, victim, hostile);
         }
         if frostbite {
             mob.goals.set_hostile(state);
             let victim = if let Some(index) = target {
                 Living::Player(index)
-            } else if let Some(slot) = villager {
+            } else if let Some(slot) = prey {
                 Living::Mob(slot)
             } else {
                 mob.set_aggressive(false);
@@ -546,7 +543,7 @@ fn sees(mob: &Mob, eyes: [f64; 3], world: &crate::world::World) -> bool {
     !Ray::between(mob_eyes(mob), eyes).hits_collision(world)
 }
 
-fn nearest_villager(entities: &Entities, mob: &Mob, range: f64) -> Option<Slot> {
+fn nearest_prey(entities: &Entities, mob: &Mob, range: f64) -> Option<Slot> {
     let area = Aabb {
         min: mob.pos.map(|axis| axis - range),
         max: mob.pos.map(|axis| axis + range),
@@ -557,9 +554,9 @@ fn nearest_villager(entities: &Entities, mob: &Mob, range: f64) -> Option<Slot> 
         if !Entities::is_mob(slot) {
             return;
         }
-        let villager = entities.mob(slot);
-        let distance = distance_squared(mob.pos, villager.pos);
-        if distance <= best && targetable_villager(villager) {
+        let prey = entities.mob(slot);
+        let distance = distance_squared(mob.pos, prey.pos);
+        if distance <= best && can_hunt(mob, prey) {
             best = distance;
             nearest = Some(slot);
         }
@@ -567,8 +564,25 @@ fn nearest_villager(entities: &Entities, mob: &Mob, range: f64) -> Option<Slot> 
     nearest
 }
 
-fn targetable_villager(mob: &Mob) -> bool {
-    mob.villager().is_some() && mob.health > 0.0
+fn can_hunt(hunter: &Mob, prey: &Mob) -> bool {
+    if prey.health <= 0. || prey.id == hunter.id {
+        return false;
+    }
+    if hunter.ty.hooks.attack == Some(AttackGoal::IceBalls) {
+        return prey.villager().is_some();
+    }
+    let johnny = hunter.ty.hooks.attack
+        == Some(AttackGoal::Raider(
+            crate::entity::mob::vanilla::illager::Role::Vindicator,
+        ))
+        && hunter.extra.as_ref().is_some_and(|n| {
+            n.bool("Johnny") == Some(true)
+                || n.str("CustomName") == Some("Johnny")
+                || n.compound("CustomName").and_then(|c| c.str("text")) == Some("Johnny")
+        });
+    johnny
+        || prey.type_id.name() == "minecraft:iron_golem"
+        || (prey.villager().is_some() && prey.age >= 0)
 }
 
 /// How far away a mob can pick out `player`: less when they crouch, are

@@ -31,6 +31,7 @@ mod criteria;
 #[cfg(test)]
 mod tests;
 mod traps;
+pub(super) use traps::enchant_gear;
 
 pub(super) const NAME: &str = "minecraft:lightning_bolt";
 

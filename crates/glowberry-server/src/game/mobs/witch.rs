@@ -54,7 +54,8 @@ impl Game {
                 mob.state[0] = 33;
                 self.mob_hand(slot, Hand::Main, bottle("minecraft:potion", name));
                 if !silent {
-                    self.entity_sound("minecraft:entity.witch.drink", [x, y, z], 1., 1.);
+                    let pitch = 0.8 + self.rng.next_f32() * 0.4;
+                    self.entity_sound("minecraft:entity.witch.drink", [x, y, z], 1., pitch);
                 }
             }
         }
@@ -81,16 +82,22 @@ impl Game {
             state.attack_cooldown - 1
         };
         mob.goals.set_hostile(state);
-        if fire && let Living::Player(i) = victim {
-            let player = &self.players[i];
+        if fire {
+            let (velocity, effects) = match victim {
+                Living::Player(i) => (self.players[i].known_movement, &self.players[i].effects),
+                Living::Mob(s) => (self.entities.mob(s).vel, &self.entities.mob(s).effects),
+            };
+            let [vx, _, vz] = velocity;
             let [tx, _, tz] = target.feet;
-            let range = (tx - x).hypot(tz - z);
-            let name = if range >= 8. && player.effects.level("minecraft:slowness") == 0 {
+            let dx = tx + vx - x;
+            let dz = tz + vz - z;
+            let range = dx.hypot(dz);
+            let name = if range >= 8. && effects.level("minecraft:slowness") == 0 {
                 "minecraft:slowness"
-            } else if victim.health(self) >= 8. && player.effects.level("minecraft:poison") == 0 {
+            } else if victim.health(self) >= 8. && effects.level("minecraft:poison") == 0 {
                 "minecraft:poison"
             } else if range <= 3.
-                && player.effects.level("minecraft:weakness") == 0
+                && effects.level("minecraft:weakness") == 0
                 && self.rng.next_f32() < 0.25
             {
                 "minecraft:weakness"
@@ -103,9 +110,9 @@ impl Game {
                 Shot {
                     owner,
                     position,
-                    direction: [tx - x, to[1] - 1.1 - position[1] + range * 0.2, tz - z],
+                    direction: [dx, to[1] - 1.1 - y + range * 0.2, dz],
                     inherited: [0.; 3],
-                    speed: 0.75,
+                    speed: if distance < 4. { 0.45 } else { 0.75 },
                     spread: 8.,
                     base_damage: 0.,
                     critical: false,
@@ -115,7 +122,8 @@ impl Game {
                 },
             );
             if !silent {
-                self.entity_sound("minecraft:entity.witch.throw", [x, y, z], 1., 1.);
+                let pitch = 0.8 + self.rng.next_f32() * 0.4;
+                self.entity_sound("minecraft:entity.witch.throw", [x, y, z], 1., pitch);
             }
         }
         Some(target)
