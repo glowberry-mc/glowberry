@@ -170,12 +170,7 @@ impl RegionFile {
             self.file.write_all_at(&stub, sector_offset(start))?;
             (start, 1, Some((temp, external_path)))
         } else {
-            let start = self.allocate(needed);
-            let mut sectors = Vec::with_capacity(length + 4);
-            sectors.extend_from_slice(&(length as u32).to_be_bytes());
-            sectors.push(compression.id());
-            sectors.extend_from_slice(data);
-            self.file.write_all_at(&sectors, sector_offset(start))?;
+            let start = self.write_inline(compression, data, needed)?;
             (start, needed, None)
         };
         self.file.sync_data()?;
@@ -196,19 +191,37 @@ impl RegionFile {
         Ok(())
     }
 
+    fn write_inline(
+        &mut self,
+        compression: Compression,
+        data: &[u8],
+        count: usize,
+    ) -> Result<usize> {
+        let start = self.allocate(count);
+        let mut sectors = Vec::with_capacity(data.len() + 5);
+        sectors.extend_from_slice(&((data.len() + 1) as u32).to_be_bytes());
+        sectors.push(compression.id());
+        sectors.extend_from_slice(data);
+        self.file.write_all_at(&sectors, sector_offset(start))?;
+        Ok(start)
+    }
+
     fn write_slot_header(&mut self, slot: usize) -> Result<()> {
         if self.header_dirty {
             self.write_header()?;
             self.header_dirty = false;
             return Ok(());
         }
-        self.file
-            .write_all_at(&self.locations[slot].to_be_bytes(), (slot * 4) as u64)?;
-        self.file.write_all_at(
-            &self.timestamps[slot].to_be_bytes(),
-            (SECTOR + slot * 4) as u64,
-        )?;
+        self.write_slot(slot, self.locations[slot], self.timestamps[slot])?;
         self.file.sync_data()?;
+        Ok(())
+    }
+
+    fn write_slot(&mut self, slot: usize, location: u32, timestamp: u32) -> Result<()> {
+        self.file
+            .write_all_at(&location.to_be_bytes(), (slot * 4) as u64)?;
+        self.file
+            .write_all_at(&timestamp.to_be_bytes(), (SECTOR + slot * 4) as u64)?;
         Ok(())
     }
 
@@ -453,6 +466,52 @@ impl RegionStorage {
         let compression = self.compression;
         let region = self.region(x, z, true)?.expect("created");
         region.write(x, z, compression, data)
+    }
+
+    /// Share both syncs across new, inline chunks in one region. Returns
+    /// false without writing if any slot needs the ordinary replacement path.
+    pub fn try_write_new(&mut self, chunks: &[(i32, i32, &[u8])]) -> Result<bool> {
+        let Some(&(x, z, _)) = chunks.first() else {
+            return Ok(true);
+        };
+        let compression = self.compression;
+        let region = self.region(x, z, true)?.expect("created");
+        let mut seen = [0u64; CHUNKS / 64];
+        if region.header_dirty
+            || chunks.iter().any(|&(cx, cz, data)| {
+                let slot = index(cx, cz);
+                let mask = 1 << (slot % 64);
+                let word = &mut seen[slot / 64];
+                let duplicate = *word & mask != 0;
+                *word |= mask;
+                duplicate
+                    || (cx >> 5, cz >> 5) != (x >> 5, z >> 5)
+                    || region.locations[slot] != 0
+                    || (data.len() + 5).div_ceil(SECTOR) >= EXTERNAL_SECTORS
+            })
+        {
+            return Ok(false);
+        }
+
+        let mut slots = Vec::with_capacity(chunks.len());
+        for &(x, z, data) in chunks {
+            let count = (data.len() + 5).div_ceil(SECTOR);
+            let start = region.write_inline(compression, data, count)?;
+            slots.push((index(x, z), (start << 8 | count) as u32));
+        }
+        region.file.sync_data()?;
+        // A failed header write may have published some locations. Keep
+        // their sectors reserved even on error until the file is reopened.
+        let timestamp = now();
+        for &(slot, location) in &slots {
+            region.write_slot(slot, location, timestamp)?;
+        }
+        region.file.sync_data()?;
+        for (slot, location) in slots {
+            region.locations[slot] = location;
+            region.timestamps[slot] = timestamp;
+        }
+        Ok(true)
     }
 
     /// Removes a chunk, leaving a missing region file absent.

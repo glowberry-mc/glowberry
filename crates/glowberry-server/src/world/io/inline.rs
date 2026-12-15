@@ -180,7 +180,9 @@ impl Inline {
         // to the pipeline, so there are no outstanding jobs to wait for.
         self.pump(usize::MAX);
         self.worker.save_unclaimed(&self.requests, inbox, time);
-        self.worker.finish_writes();
+        while !self.worker.order.is_empty() {
+            self.worker.write_next();
+        }
         !self.worker.failed
     }
 }

@@ -60,10 +60,7 @@ pub fn run(config: &Config, args: impl Iterator<Item = String>) -> Result<(), St
     let shutdown = select_dimension(&mut world, dimension);
     if let Some(order) = order {
         generate_in_order(&mut world, positions, order)?;
-        shutdown(world);
-        return Ok(());
-    }
-    if reverse {
+    } else if reverse {
         for pos in positions.rev() {
             world.chunk(pos);
         }
@@ -84,11 +81,13 @@ pub fn run(config: &Config, args: impl Iterator<Item = String>) -> Result<(), St
         thread::sleep(Duration::from_millis(10));
     }
     let failed = world.chunks.failed();
-    shutdown(world);
+    let saved = shutdown(world);
     if failed > 0 {
         return Err(format!("could not load {failed} chunks"));
     }
-    Ok(())
+    saved
+        .then_some(())
+        .ok_or_else(|| "could not save pregenerated world".into())
 }
 
 /// Keep the overworld open for the level files and always stop it last.

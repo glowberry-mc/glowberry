@@ -3,7 +3,7 @@
 use std::{fs, path::PathBuf};
 
 use glowberry_anvil::{
-    Compression, RegionFile,
+    Compression, RegionFile, RegionStorage,
     region::{MemoryRegion, SECTOR},
 };
 
@@ -36,6 +36,27 @@ fn bytes(len: usize, seed: u8) -> Vec<u8> {
     (0..len)
         .map(|i| (i as u8).wrapping_mul(31) ^ seed)
         .collect()
+}
+
+#[test]
+fn a_batch_only_publishes_distinct_new_slots_in_one_region() {
+    let dir = TempDir::new("batch");
+    let mut store = RegionStorage::new(&dir.0, Compression::Uncompressed, 1);
+    let data = bytes(SECTOR * 2, 7);
+    assert!(
+        store
+            .try_write_new(&[(-1, 0, &data), (-2, 0, b"second")])
+            .unwrap()
+    );
+    let new = (-3, 0, b"third".as_slice());
+    for other in [new, (-1, 0, b"overwrite"), (0, 0, b"elsewhere")] {
+        assert!(!store.try_write_new(&[new, other]).unwrap());
+    }
+    store.close_all();
+    assert_eq!(store.read(-1, 0).unwrap(), Some(data));
+    assert_eq!(store.read(-2, 0).unwrap().unwrap(), b"second");
+    assert!(store.read(-3, 0).unwrap().is_none());
+    assert!(store.read(0, 0).unwrap().is_none());
 }
 
 #[test]
