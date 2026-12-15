@@ -90,18 +90,19 @@ jobs:
             javac -nowarn -cp "$classpath" -d "target/tools-check/$(basename "$source" .java)" "$source"
           done
 
-      # Cargo unifies features across selected packages. Keep the simulator's
-      # embedded server out of the default server checks.
       - name: Check the server's default features and run Clippy
         run: |
-          cargo tree --locked --workspace --exclude glowberry-block-updates \
+          cargo tree --locked --workspace \
             --invert glowberry-server --depth 0 --format '{f}' | grep -Fx 'default,plugins'
-          cargo clippy --locked --workspace --exclude glowberry-block-updates --all-targets -- -D warnings
+          cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Check the standalone block simulator
         run: |
           cargo clippy --locked -p glowberry-block-updates -p glowberry-server --no-default-features --all-targets -- -D warnings
-          cargo test --locked -p glowberry-block-updates
+          if cargo tree --locked --target wasm32-unknown-unknown -p glowberry-block-updates | grep 'glowberry-server '; then
+            echo 'The standalone simulation must build without the server.'
+            exit 1
+          fi
           cargo test --locked -p glowberry-server --no-default-features --features block-updates --lib standalone
 
       # Bare wasm also catches accidental dependencies on a host RNG.
@@ -148,7 +149,7 @@ jobs:
           GLOWBERRY_LOOT_TRACE: ${{ runner.temp }}/loot
           GLOWBERRY_BUILD_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}.git
           GLOWBERRY_BUILD_SOURCE_REV: ${{ github.sha }}
-        run: cargo test --locked --workspace --exclude glowberry-block-updates
+        run: cargo test --locked --workspace
 
       - name: Check the server for embedded generator output
         run: python3 .github/scripts/check-release-data.py target/debug/glowberry
