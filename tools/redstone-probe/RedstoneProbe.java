@@ -43,6 +43,7 @@ import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.piston.PistonMovingBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -253,14 +254,15 @@ public final class RedstoneProbe {
                     trace.newLine();
                     Recorder.out = trace;
                     if (layout.name().equals("interact_shelves")) {
-                        for (int z : new int[]{4, 6, 8, 10, 12}) {
+                        for (int z = 2; z <= 12; z++) {
                             var pos = new BlockPos(1812, layout.y(), z);
                             var entity = world.getBlockEntity(pos);
                             if (entity == null) continue;
                             var saved = entity.saveWithoutMetadata(world.registryAccess());
                             var row = new StringBuilder("display ").append(z).append(" ")
                                 .append(saved.getIntOr("last_interacted_slot", -1)).append(" ")
-                                .append(saved.getLongOr("ticks_since_song_started", -1));
+                                .append(saved.getLongOr("ticks_since_song_started", -1)).append(" ")
+                                .append(saved.getIntOr("playlist_position", -1));
                             var items = saved.getListOrEmpty("Items");
                             for (int i = 0; i < items.size(); i++) {
                                 var slot = items.getCompoundOrEmpty(i);
@@ -269,6 +271,15 @@ public final class RedstoneProbe {
                             }
                             if (saved.contains("RecordItem"))
                                 row.append(" 0=").append(saved.getCompoundOrEmpty("RecordItem").getStringOr("id", "?"));
+                            var above = world.getBlockEntity(pos.above());
+                            if (above != null && saved.contains("playlist_position")) {
+                                var queue = above.saveWithoutMetadata(world.registryAccess()).getListOrEmpty("Items");
+                                for (int i = 0; i < queue.size(); i++) {
+                                    var slot = queue.getCompoundOrEmpty(i);
+                                    row.append(" chest").append(slot.getByteOr("Slot", (byte)-1)).append("=")
+                                        .append(slot.getStringOr("id", "?"));
+                                }
+                            }
                             Recorder.line(row.toString());
                         }
                     }
@@ -411,6 +422,7 @@ public final class RedstoneProbe {
             default -> {
                 var hand = InteractionHand.MAIN_HAND;
                 var inventory = player.getInventory();
+                player.setGameMode(action.contains(":creative") ? GameType.CREATIVE : GameType.SURVIVAL);
                 inventory.clearContent();
                 inventory.setSelectedSlot(action.endsWith(":slot4") ? 4 : 0);
                 var item = BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.withDefaultNamespace(args[0]));
@@ -429,6 +441,14 @@ public final class RedstoneProbe {
                 double offset = action.contains(":edge") ? -.375 : 0;
                 var hit = new BlockHitResult(Vec3.atBottomCenterOf(pos).add(offset, height, 0), face, pos, false);
                 var result = player.gameMode.useItemOn(player, world, held, hand, hit);
+                if (state.is(Blocks.JUKEBOX)) {
+                    for (Entity entity : world.getAllEntities()) {
+                        if (entity instanceof ItemEntity && entity.tickCount == 0) {
+                            var cell = entity.blockPosition();
+                            Recorder.line("eject " + cell.getX() + " " + cell.getY() + " " + cell.getZ());
+                        }
+                    }
+                }
                 var after = player.getItemInHand(hand);
                 Recorder.line("u " + result.consumesAction() + " " + food.getFoodLevel() + " "
                     + food.getSaturationLevel() + " " + BuiltInRegistries.ITEM.getKey(after.getItem()).getPath()

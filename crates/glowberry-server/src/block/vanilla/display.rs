@@ -9,7 +9,9 @@ use crate::{
 };
 use glowberry_data::{
     BlockState,
-    property::{Direction, FACING, HAS_RECORD, POWERED, WATERLOGGED},
+    property::{
+        CHEST_TYPE, ChestHalf, Direction, FACING, HAS_RECORD, PLAYLIST_MODE, POWERED, WATERLOGGED,
+    },
     tags,
 };
 use glowberry_protocol::{
@@ -25,6 +27,7 @@ pub fn read(world: &World, pos: BlockPos) -> Option<&Contents> {
 }
 
 pub fn write(world: &mut World, pos: BlockPos, slot: usize, stack: ItemStack) -> bool {
+    let now = world.game_time();
     let Some(BlockEntityData::Display(d)) = world.block_entity_mut(pos).map(|be| &mut be.data)
     else {
         return false;
@@ -35,14 +38,9 @@ pub fn write(world: &mut World, pos: BlockPos, slot: usize, stack: ItemStack) ->
             items[slot] = stack;
             *last = slot as i32;
         }
-        Contents::Disc { .. } => {
-            let song = display::song(&stack);
-            d.contents = Contents::Disc {
-                item: stack,
-                song,
-                elapsed: song.map(|_| 0),
-            };
-            if song.is_some() {
+        Contents::Disc { position, .. } => {
+            d.contents = Contents::disc(stack, *position, now);
+            if d.contents.playing() {
                 world.start_record(pos);
             }
         }
@@ -159,7 +157,10 @@ fn click(
                 (false, true) => "minecraft:block.shelf.place_item",
                 _ => "minecraft:block.shelf.single_swap",
             });
-            (held.clone(), Some(HeldItemChange::Replace(old.clone())))
+            (
+                held.clone(),
+                (!actor.creative || !old.is_empty()).then(|| HeldItemChange::Replace(old.clone())),
+            )
         }
         Contents::Books { .. } => {
             let insert = old.is_empty();
@@ -205,6 +206,13 @@ fn click(
         level.play_sound(None, pos, sound, 1., 1.);
     }
     if let Some(stack) = drop {
+        let above = relative(pos, Direction::Up);
+        let pos =
+            if playlist_container(level.block(above)) && state.get(PLAYLIST_MODE) == Some(true) {
+                relative(above, Direction::Up)
+            } else {
+                above
+            };
         level.effects.push(Effect::DropItem { pos, stack });
     }
     if let Some(change) = change {
@@ -233,21 +241,32 @@ pub static BOOKS: Behaviour = Behaviour {
     ..Behaviour::DEFAULT
 };
 
+fn playlist_container(state: BlockState) -> bool {
+    tags::block::JUKEBOX_CONTAINERS.contains(state.block().0)
+        && state
+            .get(CHEST_TYPE)
+            .is_none_or(|half| half == ChestHalf::Single)
+}
+
 pub static JUKEBOX: Behaviour = Behaviour {
+    placement: |p, id| {
+        let above = p.level.block(relative(p.pos(), Direction::Up));
+        Some(set(
+            id.default_state(),
+            PLAYLIST_MODE,
+            playlist_container(above),
+        ))
+    },
     reshape: |_, change| {
         if change.direction != Direction::Up {
             return change.state;
         }
-        let playlist = tags::block::JUKEBOX_CONTAINERS.contains(change.neighbour.block().0);
-        set(
-            change.state,
-            glowberry_data::property::PLAYLIST_MODE,
-            playlist,
-        )
+        let playlist = playlist_container(change.neighbour);
+        set(change.state, PLAYLIST_MODE, playlist)
     },
     on_write: |level, pos, state, old| {
-        if state.get(glowberry_data::property::PLAYLIST_MODE) == Some(true)
-            && old.get(glowberry_data::property::PLAYLIST_MODE) != Some(true)
+        if state.get(PLAYLIST_MODE) == Some(true)
+            && old.get(PLAYLIST_MODE) != Some(true)
             && let Some(w) = level.world_mut()
         {
             w.start_record(pos);
@@ -307,28 +326,97 @@ pub static SHELF: Behaviour = Behaviour {
             );
         }
     },
-    reshape: |level, change| {
-        let state = change.state;
-        if state.get(POWERED) != Some(true) {
-            return state;
+    on_write: |level, pos, state, old| {
+        if state.get(POWERED) == Some(true) && old.get(POWERED) != Some(true) {
+            join_shelves(level, pos, state);
+        } else if state.block() == old.block() && state.get(POWERED) != old.get(POWERED) {
+            split_shelves(level, pos, old);
         }
-        let face = state.get(FACING).unwrap();
-        let joins = |dir| {
-            let other = level.block(relative(change.pos, dir));
-            other.get(POWERED) == Some(true)
-                && other.get(FACING) == Some(face)
-                && other.get_str("side_chain").is_some()
-        };
-        let chain = match (joins(face.clockwise()), joins(face.counter_clockwise())) {
-            (true, true) => "center",
-            (true, false) => "right",
-            (false, true) => "left",
-            _ => "unconnected",
-        };
-        state.with_str("side_chain", chain).unwrap()
     },
+    after_replacement: |level, pos, old, _| split_shelves(level, pos, old),
     ..Behaviour::DEFAULT
 };
+
+/// Only the links held by the departing shelf break. Its neighbours
+/// wait for a fresh activation before joining another group.
+fn split_shelves(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+    let face = state.get(FACING).unwrap();
+    let side = state.get_str("side_chain");
+    for (direction, end, own) in [
+        (face.clockwise(), "left", "right"),
+        (face.counter_clockwise(), "right", "left"),
+    ] {
+        if side != Some("center") && side != Some(own) {
+            continue;
+        }
+        let at = relative(pos, direction);
+        let other = level.block(at);
+        if other.get(FACING) != Some(face) {
+            continue;
+        }
+        let remaining = match other.get_str("side_chain") {
+            Some("center") => own,
+            Some(side) if side == end => "unconnected",
+            _ => continue,
+        };
+        level.set_block(
+            at,
+            other.with_str("side_chain", remaining).unwrap(),
+            flags::DEFAULT,
+        );
+    }
+}
+
+/// A shelf can bridge two singles or extend one pair. The existing
+/// neighbours change first, starting on the left as seen from the front.
+fn join_shelves(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+    let face = state.get(FACING).unwrap();
+    let mut joined = "unconnected";
+    let mut room = 2;
+    for (direction, end, own) in [
+        (face.clockwise(), "left", "right"),
+        (face.counter_clockwise(), "right", "left"),
+    ] {
+        let at = relative(pos, direction);
+        let other = level.block(at);
+        if other.get(POWERED) != Some(true) || other.get(FACING) != Some(face) {
+            continue;
+        }
+        let side = match other.get_str("side_chain") {
+            Some("unconnected") => end,
+            Some(side)
+                if side == own
+                    && room == 2
+                    && level.block(relative(at, direction)).get_str("side_chain") == Some(end) =>
+            {
+                room -= 1;
+                "center"
+            }
+            _ => continue,
+        };
+        level.set_block(
+            at,
+            other.with_str("side_chain", side).unwrap(),
+            flags::DEFAULT,
+        );
+        joined = if joined == "unconnected" {
+            own
+        } else {
+            "center"
+        };
+        room -= 1;
+        if room == 0 {
+            break;
+        }
+    }
+    if joined != "unconnected" {
+        level.set_block(
+            pos,
+            state.with_str("side_chain", joined).unwrap(),
+            flags::DEFAULT,
+        );
+    }
+}
 
 pub fn swap(
     level: &mut BlockWorld<'_>,
@@ -393,20 +481,8 @@ pub fn swap(
 }
 
 pub fn is_playlist(world: &World, pos: BlockPos) -> bool {
-    world
-        .block(pos)
-        .get(glowberry_data::property::PLAYLIST_MODE)
-        == Some(true)
-        && tags::block::JUKEBOX_CONTAINERS
-            .contains(world.block(relative(pos, Direction::Up)).block().0)
-}
-
-pub fn next(world: &World, chest: BlockPos) -> Option<usize> {
-    let storage = world.block_entity(chest)?.as_storage()?;
-    storage
-        .items
-        .iter()
-        .position(|stack| display::song(stack).is_some())
+    world.block(pos).get(PLAYLIST_MODE) == Some(true)
+        && playlist_container(world.block(relative(pos, Direction::Up)))
 }
 
 /// A changed chest wakes the jukebox for one selection pass.
@@ -419,48 +495,49 @@ pub fn chest_changed(world: &mut World, chest: BlockPos) {
     }
 }
 
-/// At a natural boundary the old disc rejoins the queue. A manual eject
-/// has already removed it, so only the remaining chest slots participate.
+/// Swap the finished disc into the chosen slot. A manual eject has
+/// already removed it, so the selected slot then becomes empty.
 pub fn advance(level: &mut BlockWorld<'_>, pos: BlockPos) {
     let world = level.world_mut().unwrap();
     if !is_playlist(world, pos) {
         return;
     }
     let chest = relative(pos, Direction::Up);
-    let Some(Contents::Disc { item, .. }) = read(world, pos) else {
+    let Some(Contents::Disc { item, position, .. }) = read(world, pos) else {
         return;
     };
-    let old = item.clone();
-    let incoming = if let Some(slot) = next(world, chest) {
-        let Some(storage) = world
+    let next = world
+        .block_entity(chest)
+        .and_then(|be| be.as_storage())
+        .and_then(|storage| {
+            let slots = storage.kind.slots();
+            let start = position.saturating_add(1).rem_euclid(slots as i32) as usize;
+            (start..slots)
+                .chain(0..start)
+                .find(|&i| display::song(&storage.items[i]).is_some())
+        });
+    let mut incoming = item.clone();
+    if let Some(slot) = next {
+        let storage = world
             .block_entity_mut(chest)
-            .and_then(|be| be.as_storage_mut())
-        else {
-            return;
-        };
-        let items = &mut storage.items[..storage.kind.slots()];
-        let incoming = std::mem::take(&mut items[slot]);
-        if !old.is_empty() {
-            let tail = items
-                .iter()
-                .rposition(|stack| !stack.is_empty())
-                .map_or(slot, |i| i + 1);
-            let target = if tail < items.len() { tail } else { slot };
-            items[target] = old;
-        }
+            .unwrap()
+            .as_storage_mut()
+            .unwrap();
+        std::mem::swap(&mut storage.items[slot], &mut incoming);
         world.container_changes.push(chest);
-        incoming
-    } else if !old.is_empty() {
-        old
-    } else {
+    } else if incoming.is_empty() && *position == -1 {
         return;
-    };
+    }
     let occupied = world.block(pos).get(HAS_RECORD) == Some(true);
-    write(world, pos, 0, incoming);
+    let now = world.game_time();
+    let BlockEntityData::Display(d) = &mut world.block_entity_mut(pos).unwrap().data else {
+        unreachable!()
+    };
+    d.contents = Contents::disc(incoming, next.map_or(-1, |i| i as i32), now);
     if occupied
-        && let Some(Contents::Disc {
+        && let Contents::Disc {
             song: Some(song), ..
-        }) = read(world, pos)
+        } = &d.contents
     {
         let id = song.id;
         level.level_event(None, 1010, pos, id);

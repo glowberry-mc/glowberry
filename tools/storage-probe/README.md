@@ -126,8 +126,10 @@ tools/run-java.sh tools/storage-probe/StorageProbe.java "$work" jukebox
 GLOWBERRY_JUKEBOX_TRACE="$work/vanilla.tsv" cargo test -p glowberry-server --lib jukebox_listeners
 ```
 
-The player clicks the block above the jukebox, then the jukebox itself.
+The probe waits for the forced chunk to tick before recording. The
+player clicks the block above the jukebox, then the jukebox itself.
 Compare an uncovered jukebox, a barrel, a chest and a copper chest. The
 recording includes menu bytes, slot count, properties, saved disc and
-elapsed ticks. The Rust listener test compares start and stop event ids
-and payloads at two connections for the uncovered case.
+elapsed ticks. The Rust replay compares the menu bytes and playlist
+properties, including the previous slot on reopening. It checks start
+and stop events at both connections for all four covers.

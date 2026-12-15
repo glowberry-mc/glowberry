@@ -3,6 +3,7 @@ use super::{load_items, save_items};
 use glowberry_data::SyncedRegistry;
 use glowberry_nbt::{Compound, Limits, Tag, read_network};
 use glowberry_protocol::item::ItemStack;
+use std::sync::OnceLock;
 
 pub const SHELF: &str = "minecraft:shelf";
 pub const BOOKS: &str = "minecraft:chiseled_bookshelf";
@@ -24,8 +25,25 @@ pub enum Contents {
     Disc {
         item: ItemStack,
         song: Option<Song>,
-        elapsed: Option<i64>,
+        clock: Option<SongClock>,
+        position: i32,
     },
+}
+
+/// Chunks outside the game thread carry elapsed ticks, independent of world time.
+#[derive(Clone, Copy, Debug)]
+pub enum SongClock {
+    Saved(i64),
+    Started(i64),
+}
+
+impl SongClock {
+    pub fn elapsed(self, now: i64) -> i64 {
+        match self {
+            Self::Saved(ticks) => ticks,
+            Self::Started(start) => now.saturating_sub(start).max(0),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -48,16 +66,34 @@ pub fn song(stack: &ItemStack) -> Option<Song> {
     } else {
         registry.id_of(stack.item().default_component(key)?.as_str()?)?
     };
-    let tag = read_network(registry.entry_nbt(id as usize), Limits::network()).ok()?;
-    let fields = tag.as_compound()?;
-    Some(Song {
-        id: id as i32,
-        duration: (fields.float("length_in_seconds")? * 20.) as i64 + 20,
-        signal: fields.int("comparator_output")?.clamp(0, 15) as u8,
+    static SONGS: OnceLock<Box<[OnceLock<Option<Song>>]>> = OnceLock::new();
+    let songs = SONGS.get_or_init(|| {
+        (0..registry.entries.len())
+            .map(|_| OnceLock::new())
+            .collect()
+    });
+    *songs[id as usize].get_or_init(|| {
+        let tag = read_network(registry.entry_nbt(id as usize), Limits::network()).ok()?;
+        let fields = tag.as_compound()?;
+        Some(Song {
+            id: id as i32,
+            duration: (fields.float("length_in_seconds")? * 20.) as i64 + 20,
+            signal: fields.int("comparator_output")?.clamp(0, 15) as u8,
+        })
     })
 }
 
 impl Contents {
+    pub fn disc(item: ItemStack, position: i32, now: i64) -> Self {
+        let song = song(&item);
+        Self::Disc {
+            item,
+            song,
+            position,
+            clock: song.map(|_| SongClock::Started(now)),
+        }
+    }
+
     pub fn empty(id: &str) -> Option<Self> {
         Some(match id {
             SHELF => Self::Shelf(Default::default()),
@@ -68,7 +104,8 @@ impl Contents {
             JUKEBOX => Self::Disc {
                 item: ItemStack::EMPTY,
                 song: None,
-                elapsed: None,
+                clock: None,
+                position: -1,
             },
             _ => return None,
         })
@@ -98,14 +135,27 @@ impl Contents {
             })
             .filter(|stack| !stack.is_empty())
     }
+    pub fn activate(&mut self, now: i64) {
+        if let Self::Disc {
+            clock: Some(clock @ SongClock::Saved(_)),
+            ..
+        } = self
+        {
+            *clock = SongClock::Started(now.saturating_sub(clock.elapsed(now)));
+        }
+    }
+
+    pub fn freeze(&mut self, now: i64) {
+        if let Self::Disc {
+            clock: Some(clock), ..
+        } = self
+        {
+            *clock = SongClock::Saved(clock.elapsed(now));
+        }
+    }
+
     pub fn playing(&self) -> bool {
-        matches!(
-            self,
-            Self::Disc {
-                elapsed: Some(_),
-                ..
-            }
-        )
+        matches!(self, Self::Disc { clock: Some(_), .. })
     }
 }
 
@@ -127,32 +177,46 @@ impl Display {
             Contents::Disc {
                 item,
                 song: track,
-                elapsed,
+                clock,
+                position,
             } => {
                 if let Some(Tag::Compound(data)) = extra.remove("RecordItem") {
                     *item = ItemStack::from_nbt(&data).unwrap_or_default();
                     *track = song(item);
                 }
-                *elapsed = extra
+                *position = extra
+                    .remove("playlist_position")
+                    .and_then(|p| p.as_int())
+                    .unwrap_or(-1);
+                *clock = extra
                     .long("ticks_since_song_started")
-                    .filter(|_| track.is_some());
+                    .filter(|_| track.is_some())
+                    .map(SongClock::Saved);
                 extra.remove("ticks_since_song_started");
             }
         }
         Self { contents, extra }
     }
-    pub fn save(&self, mut data: Compound) -> Compound {
+    pub fn save(&self, mut data: Compound, time: i64) -> Compound {
         data.insert("components", Compound::new());
         for (key, value) in self.extra.iter() {
             data.insert(key, value.clone());
         }
         match &self.contents {
-            Contents::Disc { item, elapsed, .. } => {
+            Contents::Disc {
+                item,
+                clock,
+                position,
+                ..
+            } => {
                 if let Some(record) = item.to_nbt(|_| {}) {
                     data.insert("RecordItem", record);
                 }
-                if let Some(ticks) = elapsed {
-                    data.insert("ticks_since_song_started", *ticks);
+                if *position != -1 {
+                    data.insert("playlist_position", *position);
+                }
+                if let Some(clock) = clock {
+                    data.insert("ticks_since_song_started", clock.elapsed(time));
                 }
             }
             slots => {

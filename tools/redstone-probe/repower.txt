@@ -1,0 +1,19 @@
+case interact_shelves 200 17 -1 3 1808 0 1823 15
+0 1808 -1 0 1823 -1 15 stone
+0 1812 0 4 1812 0 10 oak_shelf[facing=east]
+1 1811 0 5 redstone_block
+2 1811 0 4 redstone_block
+3 1811 0 8 redstone_block
+4 1811 0 7 redstone_block
+5 1811 0 6 redstone_block
+6 1811 0 10 redstone_block
+7 1811 0 9 redstone_block
+8 1811 0 7 air
+9 1811 0 4 air
+10 1811 0 7 redstone_block
+11 1811 0 4 redstone_block
+12 1811 0 6 air
+13 1811 0 6 redstone_block
+14 touch 1812 0 5 apple:east
+15 touch 1812 0 8 bread:east
+16 touch 1812 0 10 iron_ingot:east:slot4

@@ -368,16 +368,19 @@ before the server can replay them.
 
 ## Shelves and jukeboxes
 
-Run each plot in its own fresh world. The three plots share the same
+Run each plot in its own fresh world. The plots share the same
 `interact_shelves` recording format. The `display` rows give the z coordinate,
-last bookshelf slot, elapsed song ticks and occupied slots after each tick.
+last bookshelf slot, elapsed song ticks, playlist position and occupied
+slots after each tick. While a playlist position is saved, the row also
+lists the chest slots. The `eject` rows give the disc’s spawn block before
+the item moves.
 A missing slot or timer reads as -1. The `:north` hit faces the front of
 the shelves and `:edge` moves the hit towards the east of the player's view
 at x = 0.125 within the block.
 
 ```sh
 work="$(mktemp -d)"
-for plot in shelves playlist song-end; do
+for plot in shelves playlist song-end sparse place double chains long-chain repower creative hoppers pistons; do
     layout="$PWD/tools/redstone-probe/$plot.txt"
     tools/redstone-probe/run.sh "$work/$plot" "$layout"
     GLOWBERRY_REDSTONE_LAYOUTS="$layout" GLOWBERRY_REDSTONE_TRACE="$work/$plot/vanilla.txt" \
@@ -388,7 +391,17 @@ done
 The first plot covers insertion, rejected clicks, exchanges, powered shelf
 connections, the last book slot, wire strength, interruption, reload and
 a hopper with a rejected item before a disc. The playlist plot tries a
-barrel and two chests, then ejects the discs in turn. The final plot
+barrel and two chests, then ejects the discs in turn. The `song-end` plot
 starts near the end of a song with zero, one or three queued discs.
+`sparse` checks wrap-around, swaps and the order in which three jukeboxes
+change songs. `place` puts a jukebox under a stocked chest. `double` tries
+both halves of a double chest.
+
+`chains`, `long-chain` and `repower` check group boundaries and hotbar
+exchanges on rows of five, eleven and seven shelves. `creative` tries
+single and powered exchanges in creative mode. `hoppers` includes pulling
+a different book from the last one inserted. `pistons` checks that the
+three filled blocks prevent extension.
+
 The [storage probe](../storage-probe/README.md#jukeboxes) also records
 the menu and both listeners.

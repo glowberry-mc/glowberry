@@ -1,0 +1,23 @@
+case interact_shelves 200 30 -3 5 1808 0 1823 15
+0 1808 -3 0 1823 -3 15 stone
+0 1812 0 4 oak_shelf[facing=north]
+0 1812 0 6 chiseled_bookshelf[facing=north]
+0 1812 0 8 jukebox
+0 1812 0 10 oak_shelf[facing=north]
+0 1812 0 12 chiseled_bookshelf[facing=north]
+0 1813 0 4 comparator[facing=west]
+0 1813 0 6 comparator[facing=west]
+0 1813 0 8 comparator[facing=west]
+0 1812 1 10 hopper[facing=down]
+0 1812 1 12 hopper[facing=down]
+1 items 1812 1 10 0 diamond 5
+1 items 1812 1 10 1 apple 2
+1 items 1812 1 12 0 stone 1
+1 items 1812 1 12 1 book 3
+2 touch 1812 0 4 diamond:north
+3 touch 1812 0 6 book:north:low
+4 touch 1812 0 8 music_disc_13
+5 touch 1812 0 6 book:north:low:edge
+8 1812 -1 4 hopper[facing=down]
+9 1812 -1 6 hopper[facing=down]
+10 1812 -1 8 hopper[facing=down]

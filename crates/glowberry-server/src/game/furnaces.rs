@@ -69,7 +69,6 @@ impl Game {
                     self.notify_container_changes();
                 }
                 Some(tick @ (InventoryTick::SongEnded | InventoryTick::Playlist)) => {
-                    self.world.skip_inventory_ticker(index);
                     let mut level =
                         BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
                     let ended = matches!(tick, InventoryTick::SongEnded);
@@ -77,6 +76,13 @@ impl Game {
                         level.level_event(None, 1011, pos, 0);
                     }
                     crate::block::display::advance(&mut level, pos);
+                    if !level
+                        .world()
+                        .and_then(|world| crate::block::display::read(world, pos))
+                        .is_some_and(|d| d.playing())
+                    {
+                        level.world_mut().unwrap().skip_inventory_ticker(index);
+                    }
                     if ended {
                         level.notify_neighbours(pos, glowberry_data::block::JUKEBOX.block());
                     }
