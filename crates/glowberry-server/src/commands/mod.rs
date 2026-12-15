@@ -1248,26 +1248,31 @@ fn parse_arg<'a>(
 
 pub(super) fn display_name(board: &crate::world::scoreboard::Board, player: &Player) -> Text {
     let name = Text::plain(player.name.clone());
-    let mut text = name.clone();
-    if let Some(team) = board.team(&player.name) {
-        let part = |key| {
-            team.data
-                .get(key)
-                .cloned()
-                .map(Text::from_nbt)
-                .unwrap_or_default()
-        };
-        text = Text::default()
-            .append(part("MemberNamePrefix"))
-            .append(name.clone())
-            .append(part("MemberNameSuffix"));
-        if let Some(colour) = team.data.str("TeamColor") {
-            text = text.color(colour.to_owned())
-        }
-    }
-    text.suggest_command(format!("/tell {} ", player.name))
+    team_name(board, &player.name, name.clone())
+        .suggest_command(format!("/tell {} ", player.name))
         .hover_entity("minecraft:player", player.uuid, name)
         .insertion(player.name.clone())
+}
+
+fn team_name(board: &crate::world::scoreboard::Board, holder: &str, name: Text) -> Text {
+    let Some(team) = board.team(holder) else {
+        return name;
+    };
+    let part = |key| {
+        team.data
+            .get(key)
+            .cloned()
+            .map(Text::from_nbt)
+            .unwrap_or_default()
+    };
+    let mut text = Text::default()
+        .append(part("MemberNamePrefix"))
+        .append(name)
+        .append(part("MemberNameSuffix"));
+    if let Some(colour) = team.data.str("TeamColor") {
+        text = text.color(colour.to_owned());
+    }
+    text
 }
 
 fn target_name(game: &Game, target: arguments::Target) -> Option<Text> {
@@ -1280,7 +1285,7 @@ fn target_name(game: &Game, target: arguments::Target) -> Option<Text> {
         Target::Entity(dim, slot) => game
             .entity_sets()
             .find(|(id, _, _)| *id == dim)
-            .map(|(_, _, entities)| entity_display_name(entities, slot)),
+            .map(|(_, _, entities)| entity_display_name(game.world.board(), entities, slot)),
     }
 }
 

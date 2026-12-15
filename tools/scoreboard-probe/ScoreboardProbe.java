@@ -192,6 +192,10 @@ public final class ScoreboardProbe {
             "team modify red color red", "teammsg hello", "waypoint list", "waypoint modify alice color red",
             "bossbar add test 'Test'", "bossbar set test players alice", "bossbar set test value 45",
             "bossbar set test style notched_6", "bossbar set test visible false", "bossbar set test visible true",
+            "summon zombie 1 140 2 {NoAI:1b,Tags:[first]}", "team join red @e[tag=first]",
+            "damage @e[tag=first,name=Zombie,limit=1] 100 player_attack by alice",
+            "summon zombie 1 140 2 {NoAI:1b,Tags:[second]}", "team join red @e[tag=second]",
+            "kill @e[tag=second,name=Zombie,limit=1]",
             "damage alice 3", "kill witness",
             "summon pig 1 140 2 {NoAI:1b}", "damage @e[type=pig,limit=1] 30 player_attack by alice")) {
             out.println("command\t" + command);

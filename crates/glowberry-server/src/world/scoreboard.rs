@@ -124,7 +124,7 @@ impl Board {
                 continue;
             };
             let Some(name) = entry.remove("Name").and_then(Tag::into_str) else {
-                board.unreadable = true;
+                tracing::warn!(objective=?entry.str("Objective"), "skipping score with missing holder");
                 continue;
             };
             entry.remove("Objective");

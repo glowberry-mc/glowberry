@@ -79,7 +79,7 @@ fn summon(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
         if context.get("nbt").is_none() {
             game.finalise_raider(slot);
         }
-        entity_display_name(&game.entities, slot)
+        entity_display_name(game.world.board(), &game.entities, slot)
     };
     feedback(
         game,

@@ -53,6 +53,35 @@ fn no_targets() -> Text {
 }
 
 #[test]
+fn scoreboard_team_decorates_kill_feedback_but_not_selector_names() {
+    let (_dir, mut game) = operator();
+    for command in [
+        "summon zombie",
+        "team add red",
+        "team modify red prefix '[Red]'",
+        "team modify red color red",
+        "team join red @e[type=zombie]",
+    ] {
+        execute(&mut game, 0, command);
+    }
+    let uuid = Uuid::from_u128(game.entities.identity(game.entities.at(0)).1);
+    let zombie = Text::translate("entity.minecraft.zombie", []);
+    let display = Text::default()
+        .append(Text::plain("[Red]"))
+        .append(zombie.clone())
+        .append(Text::default())
+        .color("red")
+        .hover_entity("minecraft:zombie", uuid, zombie)
+        .insertion(uuid.to_string());
+    run(
+        &mut game,
+        "kill @e[type=zombie,name=Zombie,limit=1]",
+        Text::translate("commands.kill.success.single", [display.into()]),
+    );
+    game.world.shutdown();
+}
+
+#[test]
 fn kill_pigs_sends_death_and_drops_loot_once() {
     let (_dir, mut game) = operator();
     execute(&mut game, 0, "summon pig");
@@ -623,5 +652,22 @@ fn replay_vanilla_loot_destinations() {
         }
     }
     assert_eq!(trace.lines().count(), 51);
+    game.world.shutdown();
+}
+
+#[test]
+fn scoreboard_locator_combines_equipment_before_clamping() {
+    let (_dir, mut game) = operator();
+    let player = &mut game.players[0];
+    for (slot, operation, amount) in [(8, "add_multiplied_total", -0.5), (5, "add_value", 10.)] {
+        let item = format!(
+            "stone[attribute_modifiers=[{{type:'minecraft:waypoint_transmit_range',id:'test:slot{slot}',operation:{operation},amount:{amount}d}}]]"
+        );
+        let stack = arguments::parse_item_stack(&mut Cursor::new(&item, 0))
+            .ok()
+            .unwrap();
+        player.inventory.set_slot(slot, stack);
+    }
+    assert_eq!(player.waypoint_range(true), 30_000_005.);
     game.world.shutdown();
 }

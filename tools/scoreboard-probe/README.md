@@ -10,8 +10,10 @@ GLOWBERRY_SCOREBOARD_WORLD="$ref/worlds/scoreboard" cargo test -p glowberry-serv
 The probe joins alice and witness on a game test server. It writes the packet bodies
 without IDs in hexadecimal to `vanilla.tsv`, interleaved with the commands,
 feedback, errors and sampled distances. The boss event UUID changes on each run.
-Only alice belongs to the bar. Both players belong to the team. The last damage
-command credits alice with the pig kill. The jump award comes after the commands.
+Only alice belongs to the bar. Both players belong to the team. Alice gets credit
+for a zombie and a pig. Both zombie selectors match the
+plain name `Zombie`, while damage and kill feedback show `[Red]Zombie`. The jump
+award comes after the commands.
 
 The probe seeds a score for a missing objective. Vanilla logs the holder and
 objective and skips that score. It still saves the new scores. The operation

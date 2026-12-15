@@ -1786,50 +1786,103 @@ pub(super) fn equipment_attribute(
     default: f64,
     max: f64,
 ) -> f32 {
-    let Some(patch) = stack.patch() else {
-        return default as f32;
-    };
-    let ty = ComponentType::from_name("minecraft:attribute_modifiers").unwrap();
-    let Some(replacement) = patch.get(ty) else {
-        return default as f32;
-    };
-    let Some(Component::Other(ComponentValue::List(modifiers))) = replacement else {
-        return base as f32;
-    };
-    let Some(attribute) = SyncedRegistry::get("minecraft:attribute")
-        .and_then(|r| r.id_of(attribute))
-        .or_else(|| StaticRegistry::get("minecraft:attribute").and_then(|r| r.id_of(attribute)))
-    else {
-        return base as f32;
-    };
-    let (mut additive, mut relative, mut total) = (0.0, 0.0, 1.0);
-    for modifier in modifiers.iter() {
-        if let ComponentValue::Record(fields) = modifier
-            && let [
-                ComponentValue::VarInt(id),
-                _,
-                ComponentValue::Double(bits),
-                ComponentValue::VarInt(operation),
-                ComponentValue::VarInt(slot),
-                _,
-            ] = fields.as_ref()
-            && *id == attribute as i32
-            && groups.contains(slot)
-        {
-            let amount = f64::from_bits(*bits);
-            match operation {
-                0 => additive += amount,
-                1 => relative += amount,
-                2 => total *= 1.0 + amount,
-                _ => {}
-            }
+    let mut modifiers = AttributeModifiers::default();
+    if modifiers.collect_patch(stack, attribute, groups) {
+        modifiers.apply(base, max) as f32
+    } else {
+        default as f32
+    }
+}
+
+pub(super) struct AttributeModifiers {
+    additive: f64,
+    relative: f64,
+    total: f64,
+}
+
+impl Default for AttributeModifiers {
+    fn default() -> Self {
+        Self {
+            additive: 0.,
+            relative: 0.,
+            total: 1.,
         }
     }
-    let value = (base + additive) * (1.0 + relative) * total;
-    if value.is_nan() {
-        base as f32
-    } else {
-        value.clamp(0.0, max) as f32
+}
+
+impl AttributeModifiers {
+    fn add(&mut self, operation: i32, amount: f64) {
+        match operation {
+            0 => self.additive += amount,
+            1 => self.relative += amount,
+            2 => self.total *= 1. + amount,
+            _ => {}
+        }
+    }
+
+    pub(super) fn add_named(&mut self, operation: &str, amount: f64) {
+        self.add(
+            match operation {
+                "add_value" => 0,
+                "add_multiplied_base" => 1,
+                "add_multiplied_total" => 2,
+                _ => return,
+            },
+            amount,
+        );
+    }
+
+    pub(super) fn apply(&self, base: f64, max: f64) -> f64 {
+        let value = (base + self.additive) * (1. + self.relative) * self.total;
+        if value.is_nan() {
+            base
+        } else {
+            value.clamp(0., max)
+        }
+    }
+
+    /// An explicit removal also replaces the item's default modifiers.
+    pub(super) fn collect_patch(
+        &mut self,
+        stack: &ItemStack,
+        attribute: &str,
+        groups: &[i32],
+    ) -> bool {
+        let Some(patch) = stack.patch() else {
+            return false;
+        };
+        let ty = ComponentType::from_name("minecraft:attribute_modifiers").unwrap();
+        let Some(replacement) = patch.get(ty) else {
+            return false;
+        };
+        let Some(Component::Other(ComponentValue::List(modifiers))) = replacement else {
+            return true;
+        };
+        let Some(attribute) = SyncedRegistry::get("minecraft:attribute")
+            .and_then(|r| r.id_of(attribute))
+            .or_else(|| {
+                StaticRegistry::get("minecraft:attribute").and_then(|r| r.id_of(attribute))
+            })
+        else {
+            return true;
+        };
+        for modifier in modifiers.iter() {
+            if let ComponentValue::Record(fields) = modifier
+                && let [
+                    ComponentValue::VarInt(id),
+                    _,
+                    ComponentValue::Double(bits),
+                    ComponentValue::VarInt(operation),
+                    ComponentValue::VarInt(slot),
+                    _,
+                ] = fields.as_ref()
+                && *id == attribute as i32
+                && groups.contains(slot)
+            {
+                self.add(*operation, f64::from_bits(*bits));
+            }
+        }
+        true
     }
 }
 

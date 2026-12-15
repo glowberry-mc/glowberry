@@ -36,9 +36,9 @@ fn leave(game: &mut Game, name: &str) {
         send(game, body)
     }
 }
-fn members(names: &[String]) -> (&'static str, TranslationArg) {
+fn members(game: &Game, names: &[String]) -> (&'static str, TranslationArg) {
     if names.len() == 1 {
-        ("single", names[0].clone().into())
+        ("single", holder_display(game, &names[0]).into())
     } else {
         ("multiple", (names.len() as i32).into())
     }
@@ -52,7 +52,7 @@ pub(super) fn team(game: &mut Game, i: usize, ctx: &Context<'_>) -> ResultOf {
         for name in &names {
             leave(game, name)
         }
-        let (count, value) = members(&names);
+        let (count, value) = members(game, &names);
         reply(
             game,
             i,
@@ -177,7 +177,7 @@ pub(super) fn team(game: &mut Game, i: usize, ctx: &Context<'_>) -> ResultOf {
                     .insert(name.as_str().into(), id);
                 game.broadcast(&wire::Team(key, TeamChange::Join(&[name])))
             }
-            let (count, value) = members(&names);
+            let (count, value) = members(game, &names);
             reply(
                 game,
                 i,

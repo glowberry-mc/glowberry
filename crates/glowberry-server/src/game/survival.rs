@@ -1684,8 +1684,7 @@ impl Game {
         let attacker_player = killer.and_then(|id| self.players.iter().find(|p| p.entity_id == id));
         let mob = killer
             .and_then(|id| self.entities.by_id(id))
-            .filter(|slot| slot.is_mob())
-            .map(|slot| self.entities.mob(slot));
+            .filter(|slot| slot.is_mob());
         let assisted = attacker.is_none() && killer.is_some();
         let long_fall =
             variant == DeathMessage::FallVariants && player.vitals.last_fall_distance > 5.0;
@@ -1715,12 +1714,12 @@ impl Game {
                     Text::translate(format!("{key}.link"), []).into(),
                 ],
             )
-        } else if let Some(mob) = mob {
+        } else if let Some(slot) = mob {
+            let mob = self.entities.mob(slot);
             attributed_death(
                 key,
                 name,
-                super::mobs::custom_name(mob)
-                    .unwrap_or_else(|| Text::translate(mob.ty.translation, [])),
+                super::commands::entity_display_name(self.world.board(), &self.entities, slot),
                 name_weapon.then_some(weapon.unwrap_or(&mob.equipment("mainhand"))),
             )
         } else if let Some(killer) = attacker_player {

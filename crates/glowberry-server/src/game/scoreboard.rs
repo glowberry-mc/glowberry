@@ -201,55 +201,62 @@ impl Player {
 
     pub(super) fn waypoint_range(&self, transmit: bool) -> f64 {
         let key = if transmit {
-            "minecraft:waypoint_transmit_range"
+            TRANSMIT
         } else {
             "minecraft:waypoint_receive_range"
         };
-        let base = range(self.data.as_ref().map(|data| &data.data), key, 60_000_000.);
-        self.equipment()
-            .into_iter()
-            .fold(base, |value, (slot, stack)| {
-                equipped(&stack, slot, key, value)
-            })
+        range(
+            self.data.as_ref().map(|data| &data.data),
+            key,
+            60_000_000.,
+            self.equipment(),
+        )
     }
 }
-fn equipped(stack: &ItemStack, slot: u8, key: &str, base: f64) -> f64 {
-    if stack.is_empty() {
-        return base;
-    }
-    let hidden = slot == 5
-        && key == "minecraft:waypoint_transmit_range"
-        && stack
-            .item()
-            .default_component("minecraft:attribute_modifiers")
-            .is_some_and(|list| {
-                list.as_array().is_some_and(|entries| {
-                    entries.iter().any(|m| {
-                        m["type"] == key
-                            && m["slot"] == "head"
-                            && m["operation"] == "add_multiplied_total"
-                            && m["amount"] == -1.0
-                    })
-                })
-            });
-    let group = if slot < 2 {
-        [0, i32::from(slot) + 1, 3]
-    } else {
-        [0, i32::from(slot) + 2, 8]
-    };
-    f64::from(super::mobs::equipment_attribute(
-        stack,
-        key,
-        &group,
-        base,
-        if hidden { 0. } else { base },
-        60_000_000.,
-    ))
-}
+
+const TRANSMIT: &str = "minecraft:waypoint_transmit_range";
+
 pub(crate) fn mob_range(nbt: Option<&glowberry_nbt::Compound>) -> f64 {
-    range(nbt, "minecraft:waypoint_transmit_range", 0.)
+    range(nbt, TRANSMIT, 0., [])
 }
-fn range(nbt: Option<&glowberry_nbt::Compound>, key: &str, default: f64) -> f64 {
+
+fn range(
+    nbt: Option<&glowberry_nbt::Compound>,
+    key: &str,
+    default: f64,
+    equipment: impl IntoIterator<Item = (u8, ItemStack)>,
+) -> f64 {
+    let mut modifiers = super::mobs::AttributeModifiers::default();
+    for (slot, stack) in equipment {
+        if stack.is_empty() {
+            continue;
+        }
+        let group = if slot < 2 {
+            [0, i32::from(slot) + 1, 3]
+        } else {
+            [0, i32::from(slot) + 2, 8]
+        };
+        if modifiers.collect_patch(&stack, key, &group) {
+            continue;
+        }
+        // Only headwear has default locator modifiers.
+        if slot == 5
+            && let Some(list) = stack
+                .item()
+                .default_component("minecraft:attribute_modifiers")
+            && let Some(entries) = list.as_array()
+        {
+            for m in entries {
+                if m["type"] == key
+                    && m["slot"] == "head"
+                    && let (Some(op), Some(amount)) =
+                        (m["operation"].as_str(), m["amount"].as_f64())
+                {
+                    modifiers.add_named(op, amount);
+                }
+            }
+        }
+    }
     let Some(attribute) = nbt
         .and_then(|data| data.list("attributes"))
         .unwrap_or_default()
@@ -257,26 +264,20 @@ fn range(nbt: Option<&glowberry_nbt::Compound>, key: &str, default: f64) -> f64 
         .filter_map(Tag::as_compound)
         .find(|a| a.str("id") == Some(key))
     else {
-        return default;
+        return modifiers.apply(default, 60_000_000.);
     };
-    let mut base = attribute.double("base").unwrap_or(default);
-    let mut relative = 1.;
-    let mut total = 1.;
+    let base = attribute.double("base").unwrap_or(default);
     for m in attribute
         .list("modifiers")
         .unwrap_or_default()
         .iter()
         .filter_map(Tag::as_compound)
     {
-        let amount = m.double("amount").unwrap_or(0.);
-        match m.str("operation") {
-            Some("add_value") => base += amount,
-            Some("add_multiplied_base") => relative += amount,
-            Some("add_multiplied_total") => total *= 1. + amount,
-            _ => (),
+        if let (Some(op), Some(amount)) = (m.str("operation"), m.double("amount")) {
+            modifiers.add_named(op, amount);
         }
     }
-    (base * relative * total).clamp(0., 60_000_000.)
+    modifiers.apply(base, 60_000_000.)
 }
 impl Game {
     pub(super) fn forget_waypoints(&mut self, index: usize) {
@@ -399,12 +400,7 @@ impl Game {
             let mob = self.entities.mob(slot);
             let nbt = mob.extra.as_deref();
             let range = if enabled && mob.health > 0. && mob.effects.shared_flags() & 32 == 0 {
-                equipped(
-                    &mob.equipment("head"),
-                    5,
-                    "minecraft:waypoint_transmit_range",
-                    mob_range(nbt),
-                )
+                range(nbt, TRANSMIT, 0., [(5, mob.equipment("head"))])
             } else {
                 0.
             };
