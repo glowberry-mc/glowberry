@@ -404,6 +404,7 @@ impl Cycle {
             let mut attempts = (self.random.next_f32() * 4.0).ceil() as u8;
             let mut step = 0;
             let mut group = None;
+            let mut coat = None;
             let mut placed = 0;
             let mut baby_group = false;
             let mut school = aquatic::Group::default();
@@ -564,6 +565,7 @@ impl Cycle {
                             .spawn_equipment_factor(ChunkPos::of_block(pos));
                     frostbite::set_pickup(&mut mob, individual.next_f32() < chance);
                 }
+                crate::entity::mob::vanilla::mounts::generate(&mut mob, &mut coat, &mut individual);
                 *world.next_id += 1;
                 let slot = world.entities.add_mob(mob, world.terrain.mob_registry());
                 world.jockey(slot, biome, &mut individual);

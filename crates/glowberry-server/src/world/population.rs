@@ -24,6 +24,7 @@ pub(super) fn populate(
 ) -> Vec<StoredEntity> {
     let mut entries = Vec::new();
     let mut individual = None;
+    let mut coat = None;
     let x = pos.x * 16;
     let z = pos.z * 16;
     positions(
@@ -45,6 +46,10 @@ pub(super) fn populate(
                 glowberry_anvil::Difficulty::Normal,
                 random,
             );
+            if ordinal == 0 {
+                coat = None;
+            }
+            crate::entity::mob::vanilla::mounts::generate(&mut mob, &mut coat, random);
             entries.push(StoredEntity::Mob(mob));
         },
     );
@@ -298,32 +303,30 @@ mod tests {
     }
 
     #[test]
-    fn plains_herds_keep_vanilla_order_across_retries_and_unregistered_spawns() {
+    fn plains_herds_keep_vanilla_order_across_retries_and_mixed_spawns() {
         let mobs = MobRegistry::vanilla();
         let biome = biome_id("minecraft:plains");
-        for (seed, stripes, kind, expected) in [
+        for (seed, stripes, expected) in [
             (
                 42,
                 false,
-                "minecraft:pig",
-                [
-                    ([22.0, 64.0, -45.0], 302.66537),
-                    ([23.0, 64.0, -46.0], 139.73438),
-                    ([21.0, 64.0, -45.0], 181.94142),
-                    ([22.0, 64.0, -47.0], 168.87027),
-                ],
+                &[
+                    ("minecraft:pig", [22.0, 64.0, -45.0], 302.66537),
+                    ("minecraft:pig", [23.0, 64.0, -46.0], 139.73438),
+                    ("minecraft:pig", [21.0, 64.0, -45.0], 181.94142),
+                    ("minecraft:pig", [22.0, 64.0, -47.0], 168.87027),
+                ][..],
             ),
-            // This seed places a donkey between two groups of chickens.
             (
                 765,
                 true,
-                "minecraft:chicken",
-                [
-                    ([29.0, 64.0, -44.0], 242.71994),
-                    ([29.0, 64.0, -45.0], 64.84672),
-                    ([31.0, 64.0, -44.0], 257.0854),
-                    ([29.0, 64.0, -44.0], 37.867405),
-                ],
+                &[
+                    ("minecraft:chicken", [29.0, 64.0, -44.0], 242.71994),
+                    ("minecraft:donkey", [25.0, 64.0, -38.0], 4.383931),
+                    ("minecraft:chicken", [29.0, 64.0, -45.0], 64.84672),
+                    ("minecraft:chicken", [31.0, 64.0, -44.0], 257.0854),
+                    ("minecraft:chicken", [29.0, 64.0, -44.0], 37.867405),
+                ][..],
             ),
         ] {
             let entries = populate(seed, EXAMPLE, &flat(stripes), &mobs, |_| biome);
@@ -333,7 +336,7 @@ mod tests {
                     .into_iter()
                     .map(|animal| (animal.kind, animal.pos, animal.yaw))
                     .collect::<Vec<_>>(),
-                expected.map(|(pos, yaw)| (kind, pos, yaw)),
+                expected,
                 "seed {seed}"
             );
         }

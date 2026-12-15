@@ -5,7 +5,7 @@ use glowberry_protocol::packets::{
     play::{ENTITY_POSE, LIVING_SLEEPING_POS},
 };
 
-pub(super) static VILLAGER: MobType = MobType {
+pub(super) const VILLAGER: MobType = MobType {
     riding: &Riding::DEFAULT,
     translation: "entity.minecraft.villager",
     max_health: 20.0,

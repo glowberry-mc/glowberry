@@ -46,6 +46,10 @@ pub const ICE_BALL: ProjectileType = ProjectileType {
     pool: super::ICE_BALLS,
 };
 
+pub const SPIT: ProjectileType = ProjectileType {
+    name: "minecraft:llama_spit",
+    pool: super::SNOWBALLS,
+};
 pub const SNOWBALL: ProjectileType = ProjectileType {
     name: "minecraft:snowball",
     pool: super::SNOWBALLS,
@@ -84,6 +88,7 @@ pub const TYPES: &[ProjectileType] = &[
     LARGE_FIREBALL,
     ICE_BALL,
     SNOWBALL,
+    SPIT,
     EGG,
     BOTTLE,
     SPLASH,
@@ -104,6 +109,7 @@ pub enum RocketFlight {
 pub enum Thrown {
     Ice,
     Snow,
+    Spit,
     Egg(glowberry_data::ItemId),
     Bottle,
     Splash,
@@ -136,6 +142,7 @@ impl Thrown {
         match self {
             Self::Ice => &ICE_BALL,
             Self::Snow => &SNOWBALL,
+            Self::Spit => &SPIT,
             Self::Egg(_) => &EGG,
             Self::Bottle => &BOTTLE,
             Self::Splash => &SPLASH,

@@ -38,7 +38,7 @@ use crate::{
     block::{self, Actor, BlockWorld, Changes, Effect, Rules, UseResult, flags},
     block_entity::BlockEntityData,
     container::{ContainerKind, OpenContainer, StationKind, WorkstationUse},
-    entity::Entities,
+    entity::{Entities, mob::vanilla::mounts::Menu as MountMenu},
     experience::Experience,
     host::Instant,
     inventory::Inventory,
@@ -1716,6 +1716,7 @@ impl Game {
             play::Serverbound::ContainerClick(click) => {
                 let trader_ok = self.trader_in_reach(index);
                 let vehicle = self.menu_vehicle(index);
+                let mut changed_mount = None;
                 let player = &mut self.players[index];
                 let (result, workstation_use) = if let Some(container) =
                     player.open_container.as_mut()
@@ -1737,7 +1738,20 @@ impl Game {
                         _ => true,
                     };
                     if eligible {
-                        let result = if let Some(slot) = vehicle {
+                        let result = if let Some(slot) = vehicle.filter(|s| s.is_mob()) {
+                            let mob = self.entities.mob_mut(slot);
+                            let mut menu = MountMenu::read(mob);
+                            let result = container.click(
+                                &mut player.inventory,
+                                &mut menu,
+                                &click,
+                                &mut Player::sink(&player.out),
+                            );
+                            if menu.write(mob) {
+                                changed_mount = Some(slot);
+                            }
+                            result
+                        } else if let Some(slot) = vehicle {
                             container.click(
                                 &mut player.inventory,
                                 self.entities.cargo_mut(slot),
@@ -1776,6 +1790,9 @@ impl Game {
                         None,
                     )
                 };
+                if let Some(slot) = changed_mount {
+                    self.sync_mount_equipment(slot);
+                }
                 if let Some(sound) = result.sound {
                     self.bundle_sound(index, sound);
                 }
@@ -1884,7 +1901,7 @@ impl Game {
             }
             play::Serverbound::PlayerCommand(command) => match command {
                 play::PlayerCommand::StartGliding => self.start_gliding(index),
-                play::PlayerCommand::OpenInventory => self.open_ridden_boat(index),
+                play::PlayerCommand::OpenInventory => self.open_ridden_inventory(index),
                 play::PlayerCommand::Jump(strength) => self.charge_jump(index, strength),
                 play::PlayerCommand::LeaveBed => self.wake_player(index),
                 play::PlayerCommand::StartSprinting => self.set_sprinting(index, true),
@@ -2498,11 +2515,19 @@ impl Game {
             if let Some(container) = open_container.as_mut() {
                 if let Some(id) = container.vehicle_id() {
                     if let Some(slot) = self.entities.by_id(id) {
-                        container.send_changes(
-                            inventory,
-                            self.entities.cargo(slot),
-                            &mut Player::sink(out),
-                        );
+                        if slot.is_mob() {
+                            container.send_changes(
+                                inventory,
+                                &MountMenu::read(self.entities.mob(slot)),
+                                &mut Player::sink(out),
+                            );
+                        } else {
+                            container.send_changes(
+                                inventory,
+                                self.entities.cargo(slot),
+                                &mut Player::sink(out),
+                            );
+                        }
                     }
                 } else {
                     container.refresh_map(inventory, world);

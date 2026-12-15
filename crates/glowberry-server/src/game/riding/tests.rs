@@ -7,7 +7,7 @@ use crate::{
         saved::{StoredEntity, uuid_words},
     },
     game::{
-        entity_chunks::tests::{TestWorld, join_probe, load, open_game},
+        entity_chunks::tests::{TestWorld, join_probe, load, open_game, open_game_with_mobs},
         leads,
     },
     world::chunk::ChunkPos,
@@ -1079,4 +1079,307 @@ fn replay_leads(game: &mut Game, packets: &mut crate::net::OutboundReceiver, tra
     game.tick_lead(keep);
     check(packets, game, "after-punch");
     game.world.set_block(fence, block::AIR);
+}
+
+#[test]
+fn mounts_match_vanilla() {
+    use crate::{
+        container::BlockEntityStore, entity::mob::vanilla::mounts::Menu, loot::farm_stack,
+    };
+    let Some(path) = std::env::var_os("GLOWBERRY_MOUNT_TRACE") else {
+        return;
+    };
+    let data = std::fs::read_to_string(path).unwrap();
+    let dir = world();
+    let mut game = open_game_with_mobs(&dir.0, MobRegistry::vanilla(), false);
+    load(&mut game, WEST);
+    let pos = [8.5, -60., 8.5];
+    let _rx = join_probe(&mut game, pos);
+    game.players[0].game_mode = GameMode::Survival;
+    game.players[0].awaiting_teleport = None;
+    let mut count = 0;
+    let mut current = None;
+    let at = BlockPos::new(8, -60, 8);
+    for line in data.lines() {
+        let row: Vec<_> = line.split_whitespace().collect();
+        if let ["wild", name, board, tame, temper, hp, speed, jump, leash] = row[..] {
+            if game.players[0].controls.vehicle != 0 {
+                game.dismount(0);
+            }
+            let slot = game
+                .summon(&format!("minecraft:{name}"), pos, Default::default())
+                .unwrap();
+            let mob = game.entities.mob(slot);
+            let kind = mob.ty.hooks.mount.unwrap();
+            let id = mob.id;
+            assert_eq!(mounts::tame(mob), tame == "true");
+            assert_eq!(kind.max_temper(), temper.parse::<u32>().unwrap());
+            assert_eq!(mob.max_health(), hp.parse::<f32>().unwrap());
+            assert!(
+                (mob.speed() - speed.parse::<f64>().unwrap()).abs() < 1e-6,
+                "{line}"
+            );
+            assert!((kind.jump() - jump.parse::<f64>().unwrap()).abs() < 1e-6);
+            assert_eq!(mob.ty.riding.leash.is_some(), leash == "true");
+            game.players[0].position = pos;
+            game.players[0].tracking.insert(id);
+            game.players[0].inventory.set_slot(36, ItemStack::EMPTY);
+            game.interact_mob(0, id, Hand::Main);
+            assert_eq!(game.vehicle(0).is_some(), board == "true", "{line}");
+            current = Some(slot);
+            count += 1;
+            continue;
+        }
+        let slot = current.unwrap();
+        let id = game.entities.mob(slot).id;
+        match row[..] {
+            ["tame", _, expected] => {
+                let mob = game.entities.mob_mut(slot);
+                let kind = mob.ty.hooks.mount.unwrap();
+                mob.state[0] = kind.max_temper() as u8;
+                if kind.llama() {
+                    mounts::generate(
+                        mob,
+                        &mut None,
+                        &mut glowberry_features::random::CarverRandom::new(800),
+                    );
+                }
+                for _ in 0..2000 {
+                    if mounts::tame(game.entities.mob(slot)) || kind == mounts::Kind::Skeleton {
+                        break;
+                    }
+                    game.tick_mount(slot, kind);
+                }
+                assert_eq!(mounts::tame(game.entities.mob(slot)), expected == "true");
+                if game.vehicle(0).is_some() {
+                    game.dismount(0);
+                }
+                let mob = game.entities.mob_mut(slot);
+                Arc::make_mut(mob.extra.get_or_insert_with(Default::default)).insert("Tame", true);
+                game.players[0].position = pos;
+                for item in ["chest", "saddle", "diamond_horse_armor", "red_carpet"] {
+                    game.players[0].inventory.set_slot(36, farm_stack(item, 1));
+                    game.interact_mob(0, id, Hand::Main);
+                    if game.vehicle(0).is_some() {
+                        game.dismount(0);
+                    }
+                    game.players[0].position = pos;
+                }
+            }
+            ["seat", _, cols, jump, offset] => {
+                let mob = game.entities.mob(slot);
+                let seat = seat(mob, 0.6);
+                close(std::array::from_fn(|i| seat[i] - pos[i]), offset);
+                assert_eq!(mounts::columns(mob), cols.parse::<u8>().unwrap(), "{line}");
+                assert_eq!(controls(&game.players[0], mob), jump == "true", "{line}");
+                game.board_player(0, id);
+            }
+            ["pack", _, strength, items, body] => {
+                let mob = game.entities.mob_mut(slot);
+                if mob.ty.hooks.mount.unwrap().llama() {
+                    assert_eq!(mob.state[1], strength.parse::<u8>().unwrap());
+                }
+                let mut menu = Menu::read(mob);
+                if menu.columns > 0 {
+                    menu.set_storage_slot(at, 2, farm_stack("diamond", 7));
+                }
+                menu.write(mob);
+                let nbt = StoredEntity::Mob(mob.clone()).into_nbt().unwrap();
+                let tree = EntityTree::read(&nbt, &MobRegistry::vanilla(), 0).unwrap();
+                let StoredEntity::Mob(reloaded) = tree.entity else {
+                    panic!()
+                };
+                assert_eq!(
+                    reloaded.equipment("body").count(),
+                    body.parse::<i32>().unwrap(),
+                    "{line}"
+                );
+                assert_eq!(
+                    Menu::read(&reloaded)
+                        .cargo()
+                        .map(|s| s.count())
+                        .sum::<i32>(),
+                    items.parse::<i32>().unwrap()
+                );
+                assert_eq!(
+                    reloaded.extra.as_ref().unwrap().get("Owner"),
+                    mob.extra.as_ref().unwrap().get("Owner")
+                );
+            }
+            ["child", name, hp, speed, jump]
+                if matches!(name, "horse" | "donkey" | "llama" | "trader_llama") =>
+            {
+                use glowberry_features::random::CarverRandom;
+                let mut random = CarverRandom::new(909);
+                let parent = game.entities.mob(slot).clone();
+                if name == "horse" {
+                    // Coat, markings and a fresh marking on this seed.
+                    for _ in 0..3 {
+                        random.next_i32();
+                    }
+                }
+                let mate = Mob::new(test_type(parent.type_id.name()), 777, pos);
+                let mut child = mate.clone();
+                mounts::inherit(&mut child, &parent, &mate, || random.next_f64());
+                for (actual, expected) in [
+                    (f64::from(child.max_health()), hp),
+                    (child.speed(), speed),
+                    (jump_velocity(&child, 1.), jump),
+                ] {
+                    assert!(
+                        (actual - expected.parse::<f64>().unwrap()).abs() < 1e-5,
+                        "{line}: {actual}"
+                    );
+                }
+            }
+            ["rear", _, offset] => {
+                let pig = game
+                    .summon("minecraft:pig", pos, Default::default())
+                    .unwrap();
+                game.entities.mount(slot, pig);
+                let point = Vehicle::Mob(slot).seat(&game.entities, game.entities.mob(pig).id);
+                close(std::array::from_fn(|i| point[i] - pos[i]), offset);
+            }
+            ["sit", _, cooldown, pose, height] => {
+                let mob = game.entities.mob_mut(slot);
+                assert_eq!(mob.state[2], cooldown.parse::<u8>().unwrap());
+                Arc::make_mut(mob.extra.as_mut().unwrap())
+                    .insert("LastPoseTick", pose.parse::<i64>().unwrap());
+                assert!(mounts::sitting(mob));
+                assert!((mob.dimensions()[1] - height.parse::<f64>().unwrap()).abs() < 1e-6);
+            }
+            ["spit", step, velocity] => {
+                let mut shot = crate::entity::fireball::Fireball::new(99, pos, [0., 0., 1.]);
+                shot.thrown = Some(crate::entity::projectile::Thrown::Spit);
+                shot.velocity = [0., 0.2, 1.];
+                shot.id = game.next_entity_id;
+                game.next_entity_id += 1;
+                shot.pos[1] += 7.;
+                let before = shot.pos;
+                let s = game.entities.add_fireball(shot);
+                game.tick_fireball(s);
+                let shot = game.entities.fireball(s);
+                close(std::array::from_fn(|i| shot.pos[i] - before[i]), step);
+                close(shot.velocity, velocity);
+            }
+            ["jump", _, delta, _] => {
+                game.players[0].yaw = 0.;
+                game.players[0].controls.input = PlayerInput(1);
+                game.entities.mob_mut(slot).on_ground = true;
+                game.charge_jump(0, 90);
+                game.drive(slot).unwrap();
+                close(game.entities.mob(slot).vel, delta);
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(count, 9);
+    game.shutdown();
+    check_caravan(&data);
+}
+
+fn check_caravan(data: &str) {
+    let dir = world();
+    let mut game = open_game_with_mobs(&dir.0, MobRegistry::vanilla(), false);
+    load(&mut game, WEST);
+    let pos = [8.5, -60., 13.5];
+    let _rx = join_probe(&mut game, pos);
+    let holder = |uuid: Uuid| {
+        Compound::new().with(
+            "leash",
+            Compound::new().with("UUID", uuid_words(uuid.as_u128())),
+        )
+    };
+    let mut lead = holder(game.players[0].uuid);
+    lead.insert("NoAI", true);
+    game.summon("minecraft:llama", [8.5, -60., 11.5], lead)
+        .unwrap();
+    let tail = game
+        .summon("minecraft:llama", [8.5, -60., 5.5], Default::default())
+        .unwrap();
+    for _ in 0..40 {
+        game.tick_entities();
+    }
+    let row = data
+        .lines()
+        .find(|l| l.starts_with("caravan "))
+        .unwrap()
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    let mob = game.entities.mob(tail);
+    assert_eq!(mob.goal_target != 0, row[1] == "true");
+    // Initial stroll timing varies, even between successive vanilla runs.
+    assert!(
+        (mob.pos[2] - vector(row[2])[2]).abs() < 2.5,
+        "{:?}",
+        mob.pos
+    );
+    let trader = game
+        .summon(
+            mounts::WANDERER,
+            [3.5, -60., 3.5],
+            Compound::new().with("DespawnDelay", 5),
+        )
+        .unwrap();
+    let animal = game
+        .summon(
+            "minecraft:trader_llama",
+            [4.5, -60., 3.5],
+            holder(game.entities.mob(trader).uuid),
+        )
+        .unwrap();
+    let ids = [trader, animal].map(|s| game.entities.mob(s).id);
+    for line in data.lines().filter(|l| l.starts_with("trader ")) {
+        game.tick_entities();
+        let gone = ids.map(|id| {
+            game.entities
+                .by_id(id)
+                .is_none_or(|s| game.entities.removed(s))
+        });
+        let mut expected = line.split_whitespace().skip(2);
+        assert_eq!(
+            gone,
+            std::array::from_fn(|_| expected.next() == Some("true")),
+            "{line}"
+        );
+    }
+    game.shutdown();
+}
+
+#[test]
+fn courting_mounts_produce_a_sterile_mule_and_an_ordinary_llama() {
+    let dir = world();
+    let mut game = open_game_with_mobs(&dir.0, MobRegistry::vanilla(), false);
+    load(&mut game, WEST);
+    for (name, x) in [
+        ("donkey", 3.),
+        ("horse", 4.),
+        ("trader_llama", 11.),
+        ("llama", 12.),
+    ] {
+        let slot = game
+            .summon(
+                &format!("minecraft:{name}"),
+                [x, -60., 8.5],
+                Compound::new().with("Tame", true),
+            )
+            .unwrap();
+        game.entities.mob_mut(slot).goals.set_in_love(600);
+    }
+    for _ in 0..80 {
+        game.tick_entities();
+    }
+    let mut babies = game
+        .entities
+        .mob_slots()
+        .map(|s| game.entities.mob(s))
+        .filter(|m| m.age < 0)
+        .map(|m| (m.type_id.name(), m.ty.breeding.is_some()))
+        .collect::<Vec<_>>();
+    babies.sort_unstable();
+    assert_eq!(
+        babies,
+        [("minecraft:llama", true), ("minecraft:mule", false)]
+    );
+    game.shutdown();
 }

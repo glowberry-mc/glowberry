@@ -178,6 +178,7 @@ public final class MobProbe {
                     case "water-spawns" -> waterSpawns(server.overworld());
                     case "aquatic" -> aquatic(server.overworld());
                     case "aquatic-reload" -> aquaticReload(server.overworld());
+                    case "mounts", "mount-spawns" -> mounts(server.overworld(), args[0].equals("mount-spawns"));
                     case "riding" -> riding(server.overworld());
                     case "jockeys" -> jockeys(server.overworld());
                     case "projectiles" -> projectiles(server.overworld());
@@ -2878,6 +2879,140 @@ public final class MobProbe {
                 nearby.forEach(Entity::discard);
                 boat.discard();
             }
+        }
+    }
+
+    static void mounts(ServerLevel world, boolean groups) throws Exception {
+        forceArea(world, 0);
+        var player = anchor(world, 700, 8.5, 100, 8.5, false);
+        player.setGameMode(GameType.SURVIVAL);
+        var hand = InteractionHand.MAIN_HAND;
+        for (int x = 1; x < 16; x++) for (int z = 1; z < 16; z++)
+            world.setBlockAndUpdate(new BlockPos(x, 99, z), Blocks.STONE.defaultBlockState());
+        for (var type : List.of(EntityTypes.HORSE, EntityTypes.DONKEY, EntityTypes.MULE,
+                EntityTypes.ZOMBIE_HORSE, EntityTypes.SKELETON_HORSE, EntityTypes.LLAMA,
+                EntityTypes.TRADER_LLAMA, EntityTypes.CAMEL, EntityTypes.CAMEL_HUSK)) {
+            var name = BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath();
+            net.minecraft.world.entity.SpawnGroupData group = null;
+            for (int i = 0; i < (groups ? 8 : 1); i++) {
+                var mob = type.create(world, EntitySpawnReason.COMMAND);
+                mob.setPos(8.5, 100, 8.5);
+                mob.setOnGround(true);
+                mob.getRandom().setSeed(700 + i);
+                world.getRandom().setSeed(800 + i);
+                if (groups) {
+                    group = mob.finalizeSpawn(world, world.getCurrentDifficultyAt(mob.blockPosition()), EntitySpawnReason.NATURAL, group);
+                    dump.println("group " + name + " " + i + " " + mob.isBaby() + " " + mob.getMaxHealth()
+                        + " " + mob.getAttributeValue(Attributes.MOVEMENT_SPEED) + " " + mob.getAttributeValue(Attributes.JUMP_STRENGTH)
+                        + " " + mob.getPassengers().stream().map(e -> BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath()).toList());
+                    continue;
+                }
+                player.setPos(8.5, 100, 8.5);
+                player.setItemInHand(hand, ItemStack.EMPTY);
+                player.interactOn(mob, hand, Vec3.ZERO);
+                dump.println("wild " + name + " " + player.isPassenger() + " " + mob.isTamed() + " " + mob.getMaxTemper()
+                    + " " + mob.getMaxHealth() + " " + mob.getAttributeValue(Attributes.MOVEMENT_SPEED)
+                    + " " + mob.getAttributeValue(Attributes.JUMP_STRENGTH) + " " + mob.canBeLeashed());
+                if (mob instanceof net.minecraft.world.entity.animal.equine.Llama)
+                    mob.finalizeSpawn(world, world.getCurrentDifficultyAt(mob.blockPosition()), EntitySpawnReason.NATURAL, null);
+                mob.setTemper(mob.getMaxTemper());
+                for (int tick = 0; tick < 300 && player.isPassenger() && !mob.isTamed(); tick++) mob.tick();
+                dump.println("tame " + name + " " + mob.isTamed());
+                player.stopRiding();
+                mob.setTamed(true);
+                mob.setPos(8.5, 100, 8.5);
+                mob.setYRot(0);
+                mob.setYBodyRot(0);
+                mob.setOnGround(true);
+                for (var item : List.of(Items.CHEST, Items.SADDLE, Items.DIAMOND_HORSE_ARMOR, BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.withDefaultNamespace("red_carpet")))) {
+                    player.setItemInHand(hand, new ItemStack(item));
+                    player.interactOn(mob, hand, Vec3.ZERO);
+                    player.stopRiding();
+                }
+                player.setItemInHand(hand, ItemStack.EMPTY);
+                player.startRiding(mob, true, false);
+                mob.positionRider(player);
+                dump.println("seat " + name + " " + mob.getInventoryColumns() + " " + mob.canJump()
+                    + " " + vector(player.position().subtract(mob.position())));
+                if (mob.getInventoryColumns() > 0)
+                    mob.getSlot(500).set(new ItemStack(Items.DIAMOND, 7));
+                var saved = saveMob(world, mob);
+                dump.println("pack " + name + " " + saved.getIntOr("Strength", 0) + " "
+                    + (mob.getInventoryColumns() > 0 ? mob.getSlot(500).get().getCount() : 0) + " " + mob.getItemBySlot(EquipmentSlot.BODY).getCount());
+                if (mob instanceof net.minecraft.world.entity.animal.camel.Camel camel) {
+                    var passenger = EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND);
+                    passenger.startRiding(mob, true, false);
+                    mob.positionRider(passenger);
+                    dump.println("rear " + name + " " + vector(passenger.position().subtract(mob.position())));
+                    passenger.stopRiding();
+                }
+                if (mob.canJump()) {
+                    player.setYRot(0);
+                    player.zza = 1;
+                    mob.onPlayerJump(90);
+                    mob.setDeltaMovement(Vec3.ZERO);
+                    var jump = net.minecraft.world.entity.animal.equine.AbstractHorse.class
+                        .getDeclaredMethod("executeRidersJump", float.class, Vec3.class);
+                    jump.setAccessible(true);
+                    jump.invoke(mob, 1f, new Vec3(0, 0, 1));
+                    dump.println("jump " + name + " " + vector(mob.getDeltaMovement()) + " " + vector(mob.position()));
+                }
+                player.stopRiding();
+                if (mob instanceof net.minecraft.world.entity.animal.camel.Camel camel) {
+                    world.getServer().getWorldData().overworldData().setGameTime(100);
+                    camel.sitDown();
+                    dump.println("sit " + name + " " + camel.getJumpCooldown() + " "
+                        + saveMob(world, camel).getLongOr("LastPoseTick", 0L) + " " + camel.getBbHeight());
+                }
+                var mate = type.create(world, EntitySpawnReason.COMMAND);
+                mate.setTamed(true);
+                mob.getRandom().setSeed(909);
+                world.getRandom().setSeed(910);
+                var child = mob.getBreedOffspring(world, mate);
+                if (child != null) dump.println("child " + name + " " + child.getMaxHealth() + " "
+                    + child.getAttributeValue(Attributes.MOVEMENT_SPEED) + " " + child.getAttributeValue(Attributes.JUMP_STRENGTH));
+                mob.discard();
+            }
+        }
+        if (!groups) {
+            caravan(world, player);
+            var trader = EntityTypes.WANDERING_TRADER.create(world, EntitySpawnReason.COMMAND);
+            var animal = EntityTypes.TRADER_LLAMA.create(world, EntitySpawnReason.COMMAND);
+            trader.setPos(4.5, 100, 4.5);
+            animal.setPos(5.5, 100, 4.5);
+            trader.setDespawnDelay(5);
+            world.addFreshEntity(trader);
+            world.addFreshEntity(animal);
+            animal.setLeashedTo(trader, false);
+            for (int i = 1; i <= 6; i++) {
+                if (!trader.isRemoved()) trader.tick();
+                if (!animal.isRemoved()) animal.tick();
+                dump.println("trader " + i + " " + trader.isRemoved() + " " + animal.isRemoved());
+            }
+        }
+    }
+
+    static void caravan(ServerLevel world, ServerPlayer player) {
+        var leader = EntityTypes.LLAMA.create(world, EntitySpawnReason.COMMAND);
+        var tail = EntityTypes.LLAMA.create(world, EntitySpawnReason.COMMAND);
+        leader.setPos(8.5, 100, 11.5);
+        tail.setPos(8.5, 100, 5.5);
+        leader.setNoAi(true);
+        player.setPos(8.5, 100, 13.5);
+        leader.setLeashedTo(player, false);
+        world.addFreshEntity(leader);
+        world.addFreshEntity(tail);
+        for (int i = 0; i < 40; i++) tail.tick();
+        dump.println("caravan " + tail.inCaravan() + " " + vector(tail.position()));
+        tail.setYRot(0);
+        tail.setYBodyRot(0);
+        tail.performRangedAttack(player, 1f);
+        for (var shot : world.getEntitiesOfClass(Entity.class, tail.getBoundingBox().inflate(3))) {
+            if (shot.getType() != EntityTypes.LLAMA_SPIT) continue;
+            shot.setDeltaMovement(0, 0.2, 1);
+            Vec3 start = shot.position();
+            shot.tick();
+            dump.println("spit " + vector(shot.position().subtract(start)) + " " + vector(shot.getDeltaMovement()));
         }
     }
 

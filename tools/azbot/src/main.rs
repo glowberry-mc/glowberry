@@ -102,6 +102,7 @@ mod illagers;
 mod loot;
 mod maps;
 mod minecart;
+mod mounts;
 mod nether;
 mod piglin;
 mod plants;
@@ -231,6 +232,7 @@ async fn main() -> AppExit {
             "--boat-restart" => state.boat = Some(boat::Role::Restart),
             "--minecart" => state.minecart = true,
             "--ride" => state.ride = true,
+            "--mounts" | "--mounts-restart" => state.mounts = Some(arg.ends_with("restart")),
             "--companions" => state.companions = true,
             "--strider" => state.strider = true,
             "--recipe" => state.recipe = true,
@@ -330,6 +332,7 @@ pub struct State {
     boat: Option<boat::Role>,
     minecart: bool,
     ride: bool,
+    mounts: Option<bool>,
     companions: bool,
     strider: bool,
     recipe: bool,
@@ -509,6 +512,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.companions {
         return companions::handle(bot, event).await;
+    }
+    if let Some(restart) = state.mounts {
+        return mounts::handle(bot, event, restart).await;
     }
     if state.ride {
         return ride::handle(bot, event).await;

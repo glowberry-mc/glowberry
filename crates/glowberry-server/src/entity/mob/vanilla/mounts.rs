@@ -1,0 +1,488 @@
+//! Mounts keep their coat, markings, temper and temporary movement state inline.
+//! The saved compound holds ownership, equipment and sparse pack contents.
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Horse,
+    Donkey,
+    Mule,
+    Zombie,
+    Skeleton,
+    Llama,
+    Trader,
+    Camel,
+    Husk,
+}
+use Kind::*;
+
+impl Kind {
+    pub fn camel(self) -> bool {
+        matches!(self, Camel | Husk)
+    }
+    pub fn llama(self) -> bool {
+        matches!(self, Llama | Trader)
+    }
+    pub fn pack(self) -> bool {
+        self.llama() || matches!(self, Donkey | Mule)
+    }
+    pub fn max_temper(self) -> u32 {
+        if self.llama() { 30 } else { 100 }
+    }
+    pub fn jump(self) -> f64 {
+        if self.pack() {
+            0.5
+        } else if self.camel() {
+            0.42
+        } else {
+            0.7
+        }
+    }
+}
+
+pub fn tame(mob: &Mob) -> bool {
+    mob.ty.hooks.mount.is_some_and(Kind::camel)
+        || mob
+            .extra
+            .as_ref()
+            .is_some_and(|n| n.bool("Tame") == Some(true))
+}
+pub fn columns(mob: &Mob) -> u8 {
+    if !mob
+        .extra
+        .as_ref()
+        .is_some_and(|n| n.bool("ChestedHorse") == Some(true))
+    {
+        return 0;
+    }
+    match mob.ty.hooks.mount {
+        Some(Llama | Trader) => mob.state[1].clamp(1, 5),
+        Some(Donkey | Mule) => 5,
+        _ => 0,
+    }
+}
+pub fn sitting(mob: &Mob) -> bool {
+    mob.ty.hooks.mount.is_some_and(Kind::camel) && pose(mob) < 0
+}
+fn pose(mob: &Mob) -> i64 {
+    mob.extra
+        .as_ref()
+        .and_then(|n| n.long("LastPoseTick"))
+        .unwrap_or(0)
+}
+pub fn metadata(mob: &Mob, values: &mut Metadata<'_>) {
+    let kind = mob.ty.hooks.mount.unwrap();
+    values.push((18, EntityData::Byte(if tame(mob) { 2 } else { 0 })));
+    if kind.pack() {
+        values.push((19, EntityData::Bool(columns(mob) > 0)));
+    }
+    if kind.llama() {
+        values.push((20, EntityData::VarInt(mob.state[1].into())));
+        values.push((21, EntityData::VarInt(mob.variant.into())));
+    } else if kind == Horse {
+        values.push((
+            19,
+            EntityData::VarInt(i32::from(mob.variant) | i32::from(mob.voice) << 8),
+        ));
+    } else if kind.camel() {
+        use glowberry_protocol::packets::{entity::EntityPose, play::ENTITY_POSE};
+        values.push((
+            ENTITY_POSE,
+            EntityData::Pose(if sitting(mob) {
+                EntityPose::Sitting
+            } else {
+                EntityPose::Standing
+            }),
+        ));
+        values.push((19, EntityData::Bool(mob.state[2] > 45)));
+        values.push((20, EntityData::VarLong(pose(mob))));
+    }
+}
+
+fn read(mob: &mut Mob, key: &str, value: &Tag) -> bool {
+    let v = value.as_int().unwrap_or(0);
+    match key {
+        "Temper" => mob.state[0] = v.clamp(0, 100) as u8,
+        "Strength" if mob.ty.hooks.mount.is_some_and(Kind::llama) => {
+            mob.state[1] = v.clamp(1, 5) as u8
+        }
+        "Variant" if matches!(mob.ty.hooks.mount, Some(Horse | Trader | Llama)) => {
+            mob.variant = v as u8;
+            mob.voice = (v >> 8) as u8;
+        }
+        _ => return false,
+    }
+    true
+}
+fn write(mob: &Mob, nbt: &mut Compound) {
+    let kind = mob.ty.hooks.mount.unwrap();
+    nbt.insert("Temper", i32::from(mob.state[0]));
+    nbt.insert("Tame", tame(mob));
+    if kind.llama() {
+        nbt.insert("Strength", i32::from(mob.state[1]));
+        nbt.insert("Variant", i32::from(mob.variant));
+    } else if kind == Horse {
+        nbt.insert(
+            "Variant",
+            i32::from(mob.variant) | i32::from(mob.voice) << 8,
+        );
+    }
+}
+
+/// A group shares a coat. Each member rolls its own markings and attributes.
+pub fn generate<B: glowberry_features::random::Bits>(
+    mob: &mut Mob,
+    coat: &mut Option<u8>,
+    rng: &mut glowberry_features::random::Random<B>,
+) {
+    let Some(kind) = mob.ty.hooks.mount else {
+        return;
+    };
+    if kind == Horse {
+        mob.variant = *coat.get_or_insert_with(|| rng.below(7) as u8);
+        mob.voice = rng.below(5) as u8;
+    }
+    if kind.llama() {
+        let cap = if rng.next_f32() < 0.04 { 5 } else { 3 };
+        mob.state[1] = 1 + rng.below(cap) as u8;
+        mob.variant = *coat.get_or_insert_with(|| rng.below(4) as u8);
+    }
+    if kind.pack() || kind == Horse {
+        mob.set_attribute(
+            "minecraft:max_health",
+            f64::from(15 + rng.below(8) + rng.below(9)),
+        );
+    }
+    let mut sum = || rng.next_f64() + rng.next_f64() + rng.next_f64();
+    match kind {
+        Horse => {
+            mob.set_attribute("minecraft:movement_speed", 0.1125 + sum() * 0.075);
+            mob.set_attribute("minecraft:jump_strength", 0.4 + sum() * 0.2);
+        }
+        Zombie => {
+            mob.set_attribute("minecraft:jump_strength", 0.5 + sum() / 15.);
+            // Fitted to the eight natural encounters in the spawn recording.
+            mob.set_attribute("minecraft:movement_speed", (9. + sum()) * 0.023719165171235);
+        }
+        Skeleton => mob.set_attribute("minecraft:jump_strength", 0.4 + sum() * 0.2),
+        _ => {}
+    }
+    mob.health = mob.max_health();
+}
+
+fn offspring(child: &mut Mob, a: &Mob, b: &Mob, rng: &mut Rng) {
+    let kind = child.ty.hooks.mount.unwrap();
+    if kind.camel() {
+        return;
+    }
+    if kind.llama() {
+        let max = a.state[1].max(b.state[1]).max(1);
+        child.state[1] = (1 + rng.below(max.into()) as u8 + u8::from(rng.next_f32() < 0.03)).min(5);
+        child.variant = if rng.below(2) == 0 {
+            a.variant
+        } else {
+            b.variant
+        };
+    }
+    if kind == Horse {
+        child.variant = match rng.below(9) {
+            0..=3 => a.variant,
+            4..=7 => b.variant,
+            _ => rng.below(7) as u8,
+        };
+        child.voice = match rng.below(5) {
+            0 | 1 => a.voice,
+            2 | 3 => b.voice,
+            _ => rng.below(5) as u8,
+        };
+    }
+    inherit(child, a, b, || rng.next_f64());
+}
+
+pub(crate) fn inherit(child: &mut Mob, a: &Mob, b: &Mob, mut draw: impl FnMut() -> f64) {
+    for (name, min, max) in [
+        ("minecraft:max_health", 15., 30.),
+        ("minecraft:jump_strength", 0.4, 1.),
+        ("minecraft:movement_speed", 0.1125, 0.3375),
+    ] {
+        let value = |m: &Mob| {
+            match name {
+                "minecraft:max_health" => f64::from(m.max_health()),
+                "minecraft:movement_speed" => m.attribute(name, m.ty.speed),
+                _ => m.attribute(name, m.ty.hooks.mount.unwrap().jump()),
+            }
+            .clamp(min, max)
+        };
+        let (x, y) = (value(a), value(b));
+        let spread = (x - y).abs() + (max - min) * 0.3;
+        let roll = (draw() + draw() + draw()) / 3. - 0.5;
+        let v = (x + y) * 0.5 + spread * roll;
+        child.set_attribute(
+            name,
+            if v < min {
+                2. * min - v
+            } else if v > max {
+                2. * max - v
+            } else {
+                v
+            },
+        );
+    }
+    child.health = child.max_health();
+}
+
+const fn riding(height: fn(&Mob) -> f64) -> Riding {
+    Riding {
+        height,
+        saddle: Some(Saddle {
+            distance_stat: glowberry_data::custom_stat::HORSE_ONE_CM,
+            sound: "minecraft:entity.horse.saddle",
+            steering: Steering::Jump,
+            exit: Exit::Side,
+        }),
+        ..Riding::ANIMAL
+    }
+}
+pub(super) const CAMEL_RIDING: Riding = Riding {
+    back: -0.5,
+    rear_seat: Some(1.2),
+    ..riding(|mob| if sitting(mob) { 0.57 } else { 2. })
+};
+const fn hooks(kind: Kind) -> MobHooks {
+    MobHooks {
+        mount: Some(kind),
+        metadata: Some(metadata),
+        read_field: Some(read),
+        write_fields: Some(write),
+        ..MobHooks::DEFAULT
+    }
+}
+const fn breed(width: f64, height: f64) -> Option<Breeding> {
+    Some(Breeding {
+        baby_width: width * 0.5,
+        baby_height: height * 0.5,
+        baby_eye_height: height * 0.475,
+        follow_speed: 1.,
+        offspring,
+        eating_sound: None,
+    })
+}
+const HORSE: MobType = MobType {
+    translation: "entity.minecraft.horse",
+    max_health: 53.,
+    speed: 0.225_f32 as f64,
+    riding: &riding(|_| 1.44375),
+    food: Some(tags::item::HORSE_FOOD),
+    natural_spawn: COW.natural_spawn,
+    breeding: breed(1.3964844, 1.6),
+    sounds: &sounds!("horse"),
+    hooks: hooks(Horse),
+    ..storm::SKELETON_HORSE
+};
+const DONKEY: MobType = MobType {
+    translation: "entity.minecraft.donkey",
+    width: 1.3964844,
+    height: 1.5,
+    eye_height: 1.425,
+    speed: 0.175_f32 as f64,
+    riding: &riding(|_| 1.1125),
+    breeding: breed(1.3964844, 1.5),
+    sounds: &sounds!("donkey"),
+    hooks: hooks(Donkey),
+    ..HORSE
+};
+const LLAMA: MobType = MobType {
+    translation: "entity.minecraft.llama",
+    width: 0.9_f32 as f64,
+    height: 1.87_f32 as f64,
+    eye_height: 1.7765,
+    riding: &Riding {
+        height: |_| 1.37,
+        back: 0.3,
+        ..Riding::ANIMAL
+    },
+    food: Some(tags::item::LLAMA_FOOD),
+    breeding: breed(0.9, 1.87),
+    sounds: &sounds!("llama"),
+    hooks: hooks(Llama),
+    initial_state: [0, 1, 0, 0, 0],
+    ..DONKEY
+};
+pub const WANDERER: &str = "minecraft:wandering_trader";
+
+/// The trader keeps its original offers and inventory as unmodelled NBT.
+/// Only its lead and lifetime are needed for a loaded caravan.
+static WANDERING_TRADER: MobType = MobType {
+    translation: "entity.minecraft.wandering_trader",
+    sounds: &sounds!("wandering_trader"),
+    hooks: MobHooks {
+        tick: Some(|mob, _| {
+            if !mob.no_ai
+                && let Some(nbt) = mob.extra.as_mut()
+                && let Some(delay) = nbt.int("DespawnDelay").filter(|d| *d > 0)
+            {
+                Arc::make_mut(nbt).insert("DespawnDelay", delay - 1);
+                if delay == 1 {
+                    mob.death_ticks = 20;
+                }
+            }
+            None
+        }),
+        ..MobHooks::DEFAULT
+    },
+    ..super::villager::VILLAGER
+};
+
+pub(super) fn register(registry: &mut MobRegistry) {
+    registry.register(WANDERER, &WANDERING_TRADER);
+    registry.register("minecraft:horse", &HORSE);
+    registry.register("minecraft:donkey", &DONKEY);
+    static MULE: MobType = MobType {
+        translation: "entity.minecraft.mule",
+        riding: &riding(|_| 1.2125),
+        natural_spawn: None,
+        breeding: None,
+        sounds: &sounds!("mule"),
+        hooks: hooks(Mule),
+        ..DONKEY
+    };
+    registry.register("minecraft:mule", &MULE);
+    static ZOMBIE_HORSE: MobType = MobType {
+        translation: "entity.minecraft.zombie_horse",
+        max_health: 25.,
+        riding: &Riding {
+            follows_rider: true,
+            jockey: Some(Jockey::ZombieHorse),
+            ..riding(|_| 1.31875)
+        },
+        natural_spawn: Some(NaturalSpawn::MONSTER),
+        food: Some(tags::item::ZOMBIE_HORSE_FOOD),
+        breeding: None,
+        sounds: &sounds!("zombie_horse"),
+        hooks: hooks(Zombie),
+        ..HORSE
+    };
+    registry.register("minecraft:zombie_horse", &ZOMBIE_HORSE);
+    registry.register("minecraft:llama", &LLAMA);
+    static TRADER_LLAMA: MobType = MobType {
+        translation: "entity.minecraft.trader_llama",
+        natural_spawn: None,
+        hooks: hooks(Trader),
+        ..LLAMA
+    };
+    registry.register("minecraft:trader_llama", &TRADER_LLAMA);
+    static CAMEL: MobType = MobType {
+        translation: "entity.minecraft.camel",
+        max_health: 32.,
+        width: 1.7_f32 as f64,
+        height: 2.375,
+        eye_height: 2.275_f32 as f64,
+        speed: 0.09_f32 as f64,
+        riding: &CAMEL_RIDING,
+        natural_spawn: Some(NaturalSpawn::Animal {
+            ground_tag: tags::block::CAMELS_SPAWNABLE_ON,
+        }),
+        food: Some(tags::item::CAMEL_FOOD),
+        breeding: breed(1.7, 2.375),
+        sounds: &sounds!("camel"),
+        hooks: hooks(Camel),
+        ..HORSE
+    };
+    registry.register("minecraft:camel", &CAMEL);
+}
+
+/// The menu's first two slots are equipment. Only the remaining slots use
+/// the zero-based Items list. Decode into scratch space for one menu operation.
+pub struct Menu {
+    pub id: i32,
+    pub wearer: EntityTypeId,
+    pub columns: u8,
+    slots: [ItemStack; 17],
+    dirty: u8,
+}
+impl Menu {
+    pub fn read(mob: &Mob) -> Self {
+        let mut menu = Self {
+            id: mob.id,
+            wearer: mob.type_id,
+            columns: columns(mob),
+            slots: [const { ItemStack::EMPTY }; 17],
+            dirty: 0,
+        };
+        menu.slots[0] = mob.equipment("saddle");
+        menu.slots[1] = mob.equipment("body");
+        if menu.columns > 0 {
+            let len = menu.slot_count();
+            crate::block_entity::load_items(
+                mob.extra.as_ref().and_then(|n| n.get("Items")).cloned(),
+                &mut menu.slots[2..len],
+            );
+        }
+        menu
+    }
+    pub fn slot_count(&self) -> usize {
+        2 + 3 * usize::from(self.columns)
+    }
+    pub fn accepts(&self, slot: usize, stack: &ItemStack) -> bool {
+        use glowberry_data::EquipmentSlot;
+        if slot >= 2 {
+            return true;
+        }
+        let expected = if slot == 0 {
+            EquipmentSlot::Saddle
+        } else {
+            EquipmentSlot::Body
+        };
+        crate::inventory::equipment_slot(stack) == Some(expected)
+            && crate::inventory::equipment::wearable(stack, self.wearer).is_some()
+    }
+    /// Returns whether the equipment visible to other players changed.
+    pub fn write(self, mob: &mut Mob) -> bool {
+        for (i, name) in ["saddle", "body"].into_iter().enumerate() {
+            if self.dirty & (1 << i) == 0 {
+                continue;
+            }
+            if self.slots[i].is_empty() {
+                if let Some(n) = mob.extra.as_mut() {
+                    for key in ["equipment", "drop_chances"] {
+                        if let Some(fields) = Arc::make_mut(n).compound_mut(key) {
+                            fields.remove(name);
+                        }
+                    }
+                }
+            } else {
+                mob.equip_loot(name, &self.slots[i]);
+            }
+        }
+        if self.dirty & 4 != 0 {
+            let n = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
+            n.remove("Items");
+            crate::block_entity::save_items(n, &self.slots[2..self.slot_count()]);
+        }
+        self.dirty & 3 != 0
+    }
+    pub fn cargo(self) -> impl Iterator<Item = ItemStack> {
+        let len = self.slot_count();
+        self.slots
+            .into_iter()
+            .take(len)
+            .skip(2)
+            .filter(|s| !s.is_empty())
+    }
+}
+use glowberry_protocol::packets::block::BlockPos;
+impl crate::container::BlockEntityStore for Menu {
+    fn mount(&self) -> Option<&Self> {
+        Some(self)
+    }
+    fn metadata(&self, _: BlockPos) -> Option<&Compound> {
+        None
+    }
+    fn storage_slot(&self, _: BlockPos, index: usize) -> &ItemStack {
+        &self.slots[index]
+    }
+    fn set_storage_slot(&mut self, _: BlockPos, index: usize, stack: ItemStack) {
+        self.dirty |= 1 << index.min(2);
+        self.slots[index] = stack;
+    }
+}

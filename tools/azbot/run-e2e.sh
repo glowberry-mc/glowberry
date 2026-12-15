@@ -22,7 +22,7 @@ structures=true
 args=("--$mode")
 case "$mode" in
     sleep|damage|glide|throw|projectiles|enchant-effects|fish|combat|ride|minecart|boat) ;;
-    storm) structures=false ;;
+    storm|mounts) structures=false ;;
     walk-flat) args=() ;;
     walk-seed-42) level=normal; args=() ;;
     nether) level=normal; structures=false ;;
@@ -105,6 +105,13 @@ JSON
             done
         fi
         timeout 300 "$bot" alice "$address" "$@" >> bot.log 2>&1 || status=$?
+        if [[ $mode == mounts && $status == 0 ]]; then
+            deadline=$((SECONDS + 30))
+            until grep -Fq "left name=alice" server.log; do
+                if (( SECONDS >= deadline )); then echo "Mount rider did not log out" >&2; exit 1; fi
+                sleep 0.1
+            done
+        fi
         if [[ -n $observer ]]; then
             if (( status != 0 )); then kill -TERM "$observer" 2>/dev/null || true; fi
             wait "$observer" || status=1
@@ -125,7 +132,7 @@ JSON
         mkdir -p world/players/stats
         echo '{"stats":{"minecraft:custom":{"minecraft:time_since_rest":1000000000}}}' > world/players/stats/40f5db53-a47a-33ee-b1f6-db0e20deded4.json
     fi
-    if [[ $mode == village ]]; then
+    if [[ $mode == village || $mode == mounts ]]; then
         export GLOWBERRY_VIEW_DISTANCE=3
     fi
     if [[ $mode == storm ]]; then
@@ -149,7 +156,7 @@ settings.write_bytes(gzip.compress(data.replace(old, string(b"minecraft:snowy_pl
 PYTHON
     fi
     run_visit "${args[@]}"
-    if [[ ( $mode == advancements || $mode == loot || $mode == bundles || $mode == storage || $mode == village || $mode == boat ) && $status == 0 ]]; then
+    if [[ ( $mode == advancements || $mode == loot || $mode == bundles || $mode == storage || $mode == village || $mode == boat || $mode == mounts ) && $status == 0 ]]; then
         mv server.log first-server.log
         run_visit "--$mode-restart"
     fi

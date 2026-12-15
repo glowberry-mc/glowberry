@@ -256,9 +256,9 @@ Regional equipment rolls, chicken jockeys and collisions with dormant
 mobs remain outside this cycle.
 
 - Unsupported monsters include bogged, drowned, husk, parched,
-  sulphur cube, witch, zombie horse and zombie villager.
-- Unsupported creatures include armadillo, camel, donkey, fox, frog, goat,
-  horse, llama, mooshroom, ocelot, panda, parrot, polar bear, rabbit, turtle
+  sulphur cube, witch and zombie villager.
+- Unsupported creatures include armadillo, fox, frog, goat,
+  mooshroom, ocelot, panda, parrot, polar bear, rabbit, turtle
   and wolf.
 - Bats have no registered natural spawner. The four water categories have
   a [separate recording](../spawn-probe/README.md#aquatic-mobs).
@@ -1057,3 +1057,27 @@ This checks sight angles and walls, the day timeline, root blocks, accepted
 hits and resin bursts, comparator strength at two heights, leash removal and phantom target
 acquisition at fixed distances. Holding the bird in place stops it circling
 into range. Resin positions and counts vary with the shuffle.
+
+## Horses, llamas and camels
+
+Choose a fresh directory outside the checkout for each recording. Use the
+same server version as the generated facts. From the repository root run
+
+```sh
+tools/mob-probe/run.sh "$ref" mounts
+GLOWBERRY_MOUNT_TRACE="$ref/mobs.txt" cargo test -p glowberry-server --lib mounts_match_vanilla
+```
+
+The survival player tries an empty hand before and after raising temper.
+The plot then offers a chest, saddle, horse armour and carpet, checks the
+body slot and puts seven diamonds in the first available pack slot. The
+jump rows measure the initial full-charge impulse with forward input,
+before collision or drag. The client normally simulates this step.
+The breeding rows use the same two parent types and reseed immediately
+before producing a child. A direct offspring call bypasses eligibility,
+so a returned child alone does not establish whether a pair can breed.
+
+The camel plot seats a pig behind the player and records the sitting pose.
+The lead plot follows a second llama for 40 ticks. The spit plot gives
+the projectile a known initial velocity to separate drag from aim spread.
+The final plot follows a trader with a five-tick departure timer.

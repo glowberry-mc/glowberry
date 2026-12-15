@@ -364,17 +364,17 @@ pub(super) static CAMEL: MobType = MobType {
     eye_height: 2.275_f32 as f64,
     speed: 0.09_f32 as f64,
     sounds: &sounds!("camel_husk"),
+    food: Some(tags::item::CAMEL_HUSK_FOOD),
     riding: &Riding {
         follows_rider: true,
-        height: |_| 2.0,
-        back: -0.5,
-        rear_seat: Some(1.2),
-        ..Riding::DEFAULT
+        ..mounts::CAMEL_RIDING
     },
     hooks: MobHooks {
         write_fields: Some(|_, nbt| {
             nbt.insert("Tame", true);
         }),
+        mount: Some(mounts::Kind::Husk),
+        metadata: Some(mounts::metadata),
         loot_table: Some("minecraft:entities/camel_husk"),
         ..MOUNT.hooks
     },

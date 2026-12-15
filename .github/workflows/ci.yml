@@ -248,7 +248,7 @@ jobs:
           - fortress skeleton end-eye villager village breed path throw projectiles fish aquatic brew combat damage glide
           - spawning piglin hopper storage copper zombie zombie-variants creeper mob bucket sleep bees effects enchant-effects
           - enderman nether survival walk-seed-42 plants strider ride companions minecart boat recipe workstations signs interact consume
-          - special-mobs smelt bundles spider redstone walk-flat ghast illagers cauldron farm farm-animals transform growth trees spread natural
+          - special-mobs smelt bundles mounts spider redstone walk-flat ghast illagers cauldron farm farm-animals transform growth trees spread natural
     steps:
       - uses: actions/checkout@v4
 

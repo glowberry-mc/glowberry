@@ -1121,6 +1121,9 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
     entity.left_owner = nbt.bool("LeftOwner").unwrap_or(false);
     entity.has_been_shot = nbt.bool("HasBeenShot").unwrap_or(false);
     entity.thrown = glowberry_data::ItemId::from_name(name).and_then(projectile::Thrown::from_item);
+    if name == projectile::SPIT.name {
+        entity.thrown = Some(projectile::Thrown::Spit);
+    }
     if matches!(entity.thrown, Some(projectile::Thrown::Egg(_)))
         && let Some(egg @ projectile::Thrown::Egg(_)) = nbt
             .compound("Item")
@@ -1219,7 +1222,11 @@ pub(crate) fn write_fireball(entity: Fireball) -> Compound {
         return nbt;
     }
     // A ball saves the stack it is drawn as.
-    if entity.thrown != Some(projectile::Thrown::Wind) && !nbt.contains("Item") {
+    if !matches!(
+        entity.thrown,
+        Some(projectile::Thrown::Wind | projectile::Thrown::Spit)
+    ) && !nbt.contains("Item")
+    {
         nbt.insert(
             "Item",
             Compound::new()

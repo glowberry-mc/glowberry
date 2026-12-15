@@ -279,3 +279,20 @@ tree. The fixture tries a fresh spawner for each of 64 seeds at three rest
 times, at midnight on Hard with an open sky. Each line gives the rest counter,
 seed, pack size and one block position per member. Set `GLOWBERRY_PHANTOM_TRACE`
 to the recording for `cargo test -p glowberry-server --lib phantom_spawns_match_vanilla`.
+
+## Mount groups
+
+Run from the checkout with `ref` pointing to an existing scratch directory
+outside the repository.
+
+```sh
+tools/spawn-probe/run.sh mount-spawns > "$ref/mount-spawns.txt"
+GLOWBERRY_MOUNT_SPAWNS="$ref/mount-spawns.txt" cargo test -p glowberry-server --lib mount_groups_match_vanilla
+```
+
+The probe initialises eight members of each group, keeping the previous
+group data and reseeding the world and individual streams for each member.
+It records age, maximum health, movement speed, jump strength and the
+ordered passenger types. This exercises encounter initialisation directly.
+Biome selection and spawn weights come from the generated biome packs.
+The husk and parched encounter is covered separately by `variant-spawns`.

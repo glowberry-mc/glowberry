@@ -58,6 +58,9 @@ pub use workstation::{StationKind, Used as WorkstationUse};
 /// Read/write access to container block entities, implemented by `World` and by
 /// in-memory maps in unit tests.
 pub trait BlockEntityStore {
+    fn mount(&self) -> Option<&crate::entity::mob::vanilla::mounts::Menu> {
+        None
+    }
     fn maps(&mut self) -> Option<&mut Maps> {
         None
     }
@@ -346,12 +349,25 @@ impl OpenContainer {
             _ if secondary.is_some() => "minecraft:generic_9x6",
             _ => "minecraft:generic_9x3",
         });
-        let storage_slots = menu_slots(kind) + usize::from(secondary.is_some()) * STORAGE_SLOTS;
-        send(encode(&OpenScreen {
-            container_id,
-            menu_type,
-            title: &title,
-        }));
+        let storage_slots = store.mount().map_or_else(
+            || menu_slots(kind) + usize::from(secondary.is_some()) * STORAGE_SLOTS,
+            |m| m.slot_count(),
+        );
+        if let Some(m) = store.mount() {
+            send(encode(
+                &glowberry_protocol::packets::inventory::MountScreenOpen {
+                    container_id,
+                    columns: m.columns,
+                    entity_id: m.id,
+                },
+            ));
+        } else {
+            send(encode(&OpenScreen {
+                container_id,
+                menu_type,
+                title: &title,
+            }));
+        }
         let total = storage_slots + PLAYER_SLOTS;
         let mut container = Self {
             sync: MenuSync::new(container_id, vec![Known::Stack(ItemStack::EMPTY); total]),
@@ -1172,9 +1188,15 @@ struct StorageReadView<'a, S: BlockEntityStore> {
 }
 
 impl<S: BlockEntityStore> StorageReadView<'_, S> {
+    fn primary_slots(&self) -> usize {
+        self.store.mount().map_or_else(
+            || self.kind.map_or(furnace::SLOTS, menu_slots),
+            |m| m.slot_count(),
+        )
+    }
+
     fn container_slots(&self) -> usize {
-        self.kind.map_or(furnace::SLOTS, menu_slots)
-            + usize::from(self.secondary.is_some()) * STORAGE_SLOTS
+        self.primary_slots() + usize::from(self.secondary.is_some()) * STORAGE_SLOTS
     }
 }
 
@@ -1185,7 +1207,7 @@ impl<S: BlockEntityStore> MenuSlots for StorageReadView<'_, S> {
 
     fn get(&self, slot: usize) -> &ItemStack {
         let n = self.container_slots();
-        if slot < self.kind.map_or(furnace::SLOTS, menu_slots) {
+        if slot < self.primary_slots() {
             match self.kind {
                 None => self
                     .store
@@ -1226,8 +1248,14 @@ struct StorageView<'a, S: BlockEntityStore> {
 }
 
 impl<S: BlockEntityStore> StorageView<'_, S> {
+    fn primary_slots(&self) -> usize {
+        self.store
+            .mount()
+            .map_or_else(|| menu_slots(self.kind), |m| m.slot_count())
+    }
+
     fn container_slots(&self) -> usize {
-        menu_slots(self.kind) + usize::from(self.secondary.is_some()) * STORAGE_SLOTS
+        self.primary_slots() + usize::from(self.secondary.is_some()) * STORAGE_SLOTS
     }
 }
 
@@ -1240,7 +1268,7 @@ impl<S: BlockEntityStore> MenuSlots for StorageView<'_, S> {
         let n = self.container_slots();
         if self.kind == StorageKind::EnderChest && slot < n {
             &self.inventory.ender.as_ref().expect("open ender chest")[slot]
-        } else if slot < menu_slots(self.kind) {
+        } else if slot < self.primary_slots() {
             self.store.storage_slot(self.primary, slot)
         } else if slot < n {
             let sec = self.secondary.expect("double chest has secondary");
@@ -1254,7 +1282,7 @@ impl<S: BlockEntityStore> MenuSlots for StorageView<'_, S> {
         let n = self.container_slots();
         if self.kind == StorageKind::EnderChest && slot < n {
             self.inventory.ender.as_mut().expect("open ender chest")[slot] = stack;
-        } else if slot < menu_slots(self.kind) {
+        } else if slot < self.primary_slots() {
             if self.kind == StorageKind::BrewingStand
                 && slot < 3
                 && crate::potion::base(self.get(slot)).is_some()
@@ -1276,6 +1304,9 @@ impl<S: BlockEntityStore> MenuSlots for StorageView<'_, S> {
         if slot >= self.container_slots() {
             return true;
         }
+        if let Some(m) = self.store.mount() {
+            return m.accepts(slot, stack);
+        }
         match self.kind {
             StorageKind::ShulkerBox => !tags::item::SHULKER_BOXES.contains(stack.item().0),
             StorageKind::Crafter => {
@@ -1296,7 +1327,9 @@ impl<S: BlockEntityStore> MenuSlots for StorageView<'_, S> {
     }
 
     fn limit(&self, slot: usize, stack: &ItemStack) -> i32 {
-        if self.kind == StorageKind::BrewingStand && slot < 3 {
+        if (self.kind == StorageKind::BrewingStand && slot < 3)
+            || (self.store.mount().is_some() && slot < 2)
+        {
             1
         } else {
             crate::inventory::max_size(stack)

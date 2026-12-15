@@ -1322,7 +1322,7 @@ pub fn mob_equipment_drops(mob: &Mob, bonus: f32, rng: &mut Rng) -> SmallVec<[It
     let hostile = mob.ty.hostile.is_some();
     let strider = mob.type_id.name() == crate::entity::mob::vanilla::strider::NAME;
     let copper = mob.type_id.name() == crate::entity::mob::vanilla::copper::NAME;
-    if !hostile && !strider && !copper {
+    if !hostile && !strider && !copper && mob.ty.hooks.mount.is_none() {
         return drops;
     }
     for (_, slot, mut stack) in mob.equipped() {

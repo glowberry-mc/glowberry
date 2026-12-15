@@ -1588,3 +1588,79 @@ fn insomnia_needs_an_open_sky_and_the_phantom_rule() {
         );
     }
 }
+
+#[test]
+fn mount_groups_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_MOUNT_SPAWNS") else {
+        return;
+    };
+    use crate::entity::mob::vanilla::mounts;
+    use glowberry_features::random::CarverRandom;
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (mut game, _dir) = flat_game();
+    let mut coat = None;
+    let mut groups = 0;
+    for line in trace.lines() {
+        let row: Vec<_> = line.split_whitespace().collect();
+        let ["group", name, ordinal, _, health, speed, jump, riders] = row[..] else {
+            panic!("{line}")
+        };
+        let index = ordinal.parse::<i64>().unwrap();
+        if index == 0 {
+            coat = None;
+            groups += 1;
+        }
+        let id = format!("minecraft:{name}");
+        let slot = game
+            .summon(&id, [8.5, 50., 8.5], Default::default())
+            .unwrap();
+        let mob = game.entities.mob_mut(slot);
+        let mut rng = CarverRandom::new(800 + index);
+        // The zombie encounter rolls its rider before the horse attributes.
+        if name == "zombie_horse" {
+            for _ in 0..10 {
+                rng.next_i32();
+            }
+        }
+        mounts::generate(mob, &mut coat, &mut rng);
+        for (actual, expected) in [
+            (f64::from(mob.max_health()), health),
+            (mob.speed(), speed),
+            (
+                mob.attribute(
+                    "minecraft:jump_strength",
+                    mob.ty.hooks.mount.unwrap().jump(),
+                ),
+                jump,
+            ),
+        ] {
+            assert!(
+                (actual - expected.parse::<f64>().unwrap()).abs() < 1e-6,
+                "{line}: {actual}"
+            );
+        }
+        let vehicle = mob.id;
+        SpawnWorld {
+            terrain: &game.world,
+            entities: &mut game.entities,
+            next_id: &mut game.next_entity_id,
+            entity_chunks: &game.entity_chunks,
+        }
+        .jockey(slot, 0, &mut FeatureRandom::new(700 + index));
+        let passengers = game
+            .entities
+            .links
+            .riders(vehicle)
+            .map(|r| {
+                game.entities
+                    .mob(game.entities.by_id(r).unwrap())
+                    .type_id
+                    .name()
+                    .trim_start_matches("minecraft:")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(format!("[{}]", passengers.join(", ")), riders);
+    }
+    assert_eq!(groups, 9);
+    game.shutdown();
+}
