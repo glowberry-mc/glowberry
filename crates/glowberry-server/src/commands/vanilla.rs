@@ -2,6 +2,7 @@ use glowberry_data::{SoundEventId, SyncedRegistry};
 use glowberry_protocol::packets::block::Sound;
 
 use super::*;
+use glowberry_protocol::packets::config::Visibility;
 
 const ENTITY: CommandArgument = CommandArgument::Entity {
     single: true,
@@ -465,13 +466,18 @@ fn broadcast_command(
         } else {
             "chat.type.announcement"
         };
-        let text = Text::translate(key, [source.name(game).into(), body.into()]);
-        log_message(&text);
-        let packet = encode(&play::SystemChat {
-            text: &text,
-            overlay: false,
+        let sender = source.name(game);
+        let packet = encode(&play::DisguisedChat {
+            content: &body,
+            chat_type: chat_type(kind),
+            sender_name: &sender,
         });
-        for p in game.all_players() {
+        let text = Text::translate(key, [sender.into(), body.into()]);
+        log_chat("[Not Secure]", &text);
+        for p in game
+            .all_players()
+            .filter(|p| p.client.visibility == Visibility::Full)
+        {
             p.send_bytes(packet.clone());
         }
         return Ok(());
@@ -502,15 +508,10 @@ fn message(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(),
         let body = message
             .decorated(game, source)
             .unwrap_or_else(|| Text::plain(message.raw.to_owned()));
-        let incoming = Text::translate(
-            "commands.message.display.incoming",
-            [source.name(game).into(), body.clone().into()],
-        )
-        .color("gray")
-        .italic();
-        let packet = encode(&play::SystemChat {
-            text: &incoming,
-            overlay: false,
+        let packet = encode(&play::DisguisedChat {
+            content: &body,
+            chat_type: chat_type("minecraft:msg_command_incoming"),
+            sender_name: &source.name(game),
         });
         for p in game.all_players().filter(|p| targets.contains(&p.conn)) {
             log_message(&Text::translate(
@@ -520,7 +521,9 @@ fn message(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(),
                     body.clone().into(),
                 ],
             ));
-            p.send_bytes(packet.clone());
+            if p.client.visibility == Visibility::Full {
+                p.send_bytes(packet.clone());
+            }
         }
         return Ok(());
     }
@@ -578,6 +581,9 @@ fn kick(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
 
 fn teleport(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let mut source = source;
+    if context.get("targets").is_none() && matches!(source, Sender::Console) {
+        return Err(CommandError::new("permissions.requires.entity"));
+    }
     let targets = select(game, source, context, "targets")?;
     let (mut origin, yaw, pitch) = source.location(game, context);
     // `execute in` scales where the command runs from, as a portal would.

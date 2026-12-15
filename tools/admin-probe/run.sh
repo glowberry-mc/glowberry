@@ -21,8 +21,10 @@ simulation-distance=3
 op-permission-level=2
 enforce-whitelist=true
 PROPS
+cp "$root/tools/admin-probe/expiry.json" banned-players.json
 if [[ -n $bot ]]; then
     python3 "$root/tools/admin-probe/disconnects.py" "$jar" "$bot"
-    sed -i "s/^white-list=false$/white-list=true/" server.properties
 fi
+sed -i "/^white-list=/d" server.properties
+echo white-list=true >> server.properties
 java -Djdk.net.hosts.file=hosts -XX:ActiveProcessorCount=2 -Xmx1G -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=1 -jar "$jar" nogui < "$root/tools/admin-probe/commands.txt" >console.log 2>&1

@@ -1,5 +1,6 @@
 //! Profile resolution is serialised and bounded. Only the game thread
 //! applies the resulting command, after checking its sender's permissions again.
+//! A single short-lived worker handles blocking network requests in sequence.
 use super::*;
 use crate::net::offline_uuid;
 use std::collections::VecDeque;
@@ -12,6 +13,7 @@ type Profile = (Uuid, String);
 pub(in crate::game) struct Profiles {
     cache: VecDeque<Profile>,
     #[cfg(not(target_arch = "wasm32"))]
+    // The entire cache expires five minutes after its first insertion.
     expires: Option<Instant>,
     #[cfg(not(target_arch = "wasm32"))]
     pending: VecDeque<Request>,
@@ -262,11 +264,15 @@ pub(super) fn defer(game: &mut Game, source: Sender, input: &str, c: &Context<'_
     } else {
         return false;
     };
-    if matches!(&query,Query::Name(name) if !valid(name))
-        || query.cached(game)
-        || game.profiles.pending.len() >= 16
-    {
+    if matches!(&query,Query::Name(name) if !valid(name)) || query.cached(game) {
         return false;
+    }
+    if game.profiles.pending.len() >= 16 {
+        source.reply(
+            game,
+            Text::plain("Too many profile lookups. Try again shortly."),
+        );
+        return true;
     }
     game.profiles.pending.push_back(Request {
         sender: source.conn(game),
@@ -331,6 +337,20 @@ mod tests {
         net::TcpListener,
         sync::Arc,
     };
+
+    #[test]
+    fn offline_profile_commands_cache_the_login_uuid() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut game = open_game(dir.path());
+        let alice = offline_uuid("alice");
+        console(&mut game, "fetchprofile name alice");
+        assert_eq!(by_id(&game, alice), Some((alice, "alice".into())));
+        console(&mut game, &format!("fetchprofile id {alice}"));
+        console(&mut game, "op alice");
+        assert!(game.shared.admin.read().unwrap().is_operator(alice));
+        assert!(game.profiles.pending.is_empty());
+        game.shutdown();
+    }
 
     #[test]
     fn profile_service_is_shared_by_admin_commands_and_never_guesses_online_ids() {

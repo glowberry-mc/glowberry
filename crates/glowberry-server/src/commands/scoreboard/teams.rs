@@ -4,10 +4,13 @@ pub(super) fn message(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
     let Some(Argument::Message(message)) = ctx.get("message") else {
         unreachable!()
     };
+    let player = i
+        .player()
+        .map_err(|_| CommandError::new("permissions.requires.entity"))?;
     let team = game
         .world
         .board()
-        .team(&game.players[i.player()?].name)
+        .team(&game.players[player].name)
         .ok_or_else(|| CommandError::new("commands.teammsg.failed.noteam"))?;
     let players = game
         .all_players()
@@ -15,7 +18,7 @@ pub(super) fn message(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
         .map(|p| p.conn)
         .collect();
     game.deliver(
-        i.player()?,
+        player,
         message.raw,
         message.decorated(game, i),
         vanilla::chat_type("minecraft:team_msg_command_incoming"),

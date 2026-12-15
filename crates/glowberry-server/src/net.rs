@@ -119,8 +119,11 @@ struct Throttle {
     burst: u32,
 }
 
+fn peer_address(ip: IpAddr) -> IpAddr {
+    ip.to_canonical()
+}
+
 fn limited_address(ip: IpAddr, connection_burst: u32) -> Option<IpAddr> {
-    let ip = ip.to_canonical();
     (connection_burst != 0 && !ip.is_loopback()).then_some(ip)
 }
 
@@ -231,13 +234,14 @@ pub async fn serve(
                 continue;
             }
         };
+        let ip = peer_address(peer.ip());
         let Ok(global) = pending.clone().try_acquire_owned() else {
             continue;
         };
-        let Ok(address) = addresses.acquire(peer.ip(), throttle.burst) else {
+        let Ok(address) = addresses.acquire(ip, throttle.burst) else {
             continue;
         };
-        if !throttle.allow(peer.ip(), Instant::now()) {
+        if !throttle.allow(ip, Instant::now()) {
             continue;
         }
         let conn = next_conn.fetch_add(1, Ordering::Relaxed);
@@ -247,7 +251,7 @@ pub async fn serve(
         };
         let (shared, logins, events) = (shared.clone(), logins.clone(), events.clone());
         tokio::spawn(async move {
-            match handle(stream, peer.ip(), conn, shared, logins, events, pending).await {
+            match handle(stream, ip, conn, shared, logins, events, pending).await {
                 Ok(()) | Err(ConnError::Closed) => debug!(%peer, "disconnected"),
                 Err(error) => debug!(%peer, "disconnected: {error}"),
             }
@@ -1614,7 +1618,7 @@ mod tests {
         for _ in 0..burst {
             assert!(throttle.allow(ip, now));
         }
-        assert!(!throttle.allow("::ffff:192.0.2.1".parse().unwrap(), now));
+        assert!(!throttle.allow(peer_address("::ffff:192.0.2.1".parse().unwrap()), now));
         assert!(throttle.allow(ip, now + IP_REFILL));
         assert!(throttle.allow("192.0.2.2".parse().unwrap(), now + IP_REFILL * (burst + 1)));
         assert!(!throttle.ips.contains_key(&ip));
@@ -1629,7 +1633,7 @@ mod tests {
             burst: 1,
         };
         for addr in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
-            let ip = addr.parse().unwrap();
+            let ip = peer_address(addr.parse().unwrap());
             assert!(throttle.allow(ip, now));
             assert!(throttle.allow(ip, now));
         }
@@ -1641,6 +1645,22 @@ mod tests {
     }
 
     #[test]
+    fn mapped_peer_matches_ipv4_ban() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lists = crate::admin::AdminLists::load(dir.path(), false);
+        lists
+            .ban_ip("192.0.2.1".into(), "Server".into(), None)
+            .unwrap();
+        let ip = peer_address("::ffff:192.0.2.1".parse().unwrap());
+        assert!(
+            lists
+                .check_login(Uuid::nil(), ip)
+                .unwrap_err()
+                .contains("multiplayer.disconnect.banned_ip.reason")
+        );
+    }
+
+    #[test]
     fn pending_slots_are_shared_by_the_two_forms_of_an_address() {
         let mut addresses = PendingAddresses::default();
         let ip = "192.0.2.1".parse().unwrap();
@@ -1649,7 +1669,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(
             addresses
-                .acquire("::ffff:192.0.2.1".parse().unwrap(), 8)
+                .acquire(peer_address("::ffff:192.0.2.1".parse().unwrap()), 8)
                 .is_err()
         );
         let _other = addresses
@@ -1664,7 +1684,7 @@ mod tests {
     fn pending_slots_skip_loopback_and_can_be_disabled() {
         let mut addresses = PendingAddresses::default();
         for addr in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
-            let ip = addr.parse().unwrap();
+            let ip = peer_address(addr.parse().unwrap());
             assert!(addresses.acquire(ip, 8).unwrap().is_none());
         }
         let ip = "192.0.2.1".parse().unwrap();
