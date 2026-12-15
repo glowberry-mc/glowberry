@@ -606,7 +606,10 @@ impl Cycle {
                     continue;
                 }
                 let yaw = self.random.next_f32() * 360.;
-                if world.mob_obstructs(&area) {
+                // Cubes check blocks at their maximum size, but meet other
+                // entities at their initial size, before rolling their size.
+                let area = ty.initial_box(at);
+                if mob_obstructs(world.entities, &area) {
                     continue;
                 }
                 let uuid = crate::host::uuid().as_u128();
@@ -631,13 +634,11 @@ impl Cycle {
                 self.count_local(destination, category as usize, 1);
                 placed += 1;
                 added += 1;
-                let limit = match kind {
-                    NaturalSpawn::Water(species) => species.cluster,
-                    NaturalSpawn::Ghast => 1,
-                    _ => 4,
-                };
-                if added >= u32::from(limit) {
+                if added >= u32::from(ty.cluster_limit()) {
                     return added;
+                }
+                if group_setup.solitary {
+                    break;
                 }
             }
         }
@@ -776,20 +777,24 @@ impl SpawnWorld<'_> {
             | NaturalSpawn::Exposed { .. }
             | NaturalSpawn::Submerged { .. } => {
                 let (sky, block, exposed, sea_level) = environment();
-                monster_light(
+                let dark = monster_light(
                     sky,
                     || block,
                     shade,
                     random,
                     monster_light_rule(self.terrain.dimension()),
-                ) && match kind {
-                    NaturalSpawn::Exposed { .. } => exposed,
-                    NaturalSpawn::Submerged { .. } => drowned_roll(
-                        self.terrain.biome([pos.x, pos.y, pos.z]),
-                        pos.y - sea_level,
-                        random,
-                    ),
-                    _ => !permits_powder_snow || self.sees_sky_above_powder_snow(pos),
+                );
+                match kind {
+                    NaturalSpawn::Exposed { .. } => dark && exposed,
+                    // A failed light check still consumes the biome roll.
+                    NaturalSpawn::Submerged { .. } => {
+                        drowned_roll(
+                            self.terrain.biome([pos.x, pos.y, pos.z]),
+                            pos.y - sea_level,
+                            random,
+                        ) && dark
+                    }
+                    _ => dark && (!permits_powder_snow || self.sees_sky_above_powder_snow(pos)),
                 }
             }
         }
@@ -802,17 +807,17 @@ impl SpawnWorld<'_> {
         }
         self.terrain.sees_sky(pos)
     }
+}
 
-    fn mob_obstructs(&self, area: &Aabb) -> bool {
-        let mut obstructed = false;
-        self.entities.visit_sections(area, |slot| {
-            if slot.is_mob() {
-                let mob = self.entities.mob(slot);
-                obstructed |= mob.health > 0.0 && intersects(area, &mob.bbox());
-            }
-        });
-        obstructed
-    }
+pub(super) fn mob_obstructs(entities: &crate::entity::Entities, area: &Aabb) -> bool {
+    let mut obstructed = false;
+    entities.visit_sections(area, |slot| {
+        if slot.is_mob() {
+            let mob = entities.mob(slot);
+            obstructed |= mob.health > 0.0 && intersects(area, &mob.bbox());
+        }
+    });
+    obstructed
 }
 
 fn drowned_roll(biome: u16, height: i32, random: &mut CarverRandom) -> bool {

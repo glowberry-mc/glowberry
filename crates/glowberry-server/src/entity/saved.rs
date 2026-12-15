@@ -1345,17 +1345,32 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
             | "NoGravity" | "AbsorptionAmount" | "active_effects" | "NoAI" | "Silent" | "Age"
             | "PortalCooldown" | "AgeLocked" | "Passengers" => true,
             "InLove" if mob.ty.breeding.is_some() => true,
+            "LeftHanded" if value.as_bool() == Some(true) => {
+                mob.flags.set_left_handed(true);
+                true
+            }
+            "CanBreakDoors" if value.as_bool() == Some(true) => {
+                mob.flags.set_breaks_doors(true);
+                true
+            }
             "CanPickUpLoot" => {
                 // Older Glowberry villager saves always wrote false and included
                 // the animal-only InLove field. Vanilla never writes it.
-                mob.ty
+                if mob
+                    .ty
                     .hooks
                     .read_field
                     .is_some_and(|read| read(&mut mob, key, value))
-                    || value.as_bool() == Some(mob.ty.hooks.picks_up_loot)
-                    || (mob.villager().is_some()
-                        && value.as_bool() == Some(false)
-                        && nbt.int("InLove") == Some(0))
+                {
+                    true
+                } else if value.as_bool() == Some(true) {
+                    mob.flags.set_pickup(true);
+                    true
+                } else {
+                    value.as_bool() == Some(false)
+                        && (!mob.ty.hooks.picks_up_loot
+                            || (mob.villager().is_some() && nbt.int("InLove") == Some(0)))
+                }
             }
             "ForcedAge" | "InLove" if mob.ty.hostile.is_none() => *value == Tag::Int(0),
             "variant" | "sound_variant" => {
@@ -1424,7 +1439,7 @@ fn write_mob(mob: Mob) -> Compound {
     nbt.insert("PortalCooldown", i32::from(mob.portal_cooldown()));
     nbt.insert("fall_distance", mob.fall);
     nbt.insert("Fire", mob.fire);
-    nbt.insert("CanPickUpLoot", mob.ty.hooks.picks_up_loot);
+    nbt.insert("CanPickUpLoot", mob.picks_up_loot());
     nbt.insert("Air", mob.air);
     if mob.frozen_ticks > 0 {
         nbt.insert("TicksFrozen", i32::from(mob.frozen_ticks));
@@ -1460,6 +1475,12 @@ fn write_mob(mob: Mob) -> Compound {
     }
     if let Some(write) = mob.ty.hooks.write_fields {
         write(&mob, &mut nbt);
+    }
+    if mob.flags.left_handed() {
+        nbt.insert("LeftHanded", true);
+    }
+    if mob.flags.breaks_doors() {
+        nbt.insert("CanBreakDoors", true);
     }
     if !mob.follow_bonus.is_nan() {
         nbt.insert(
@@ -1652,6 +1673,23 @@ mod tests {
     use glowberry_anvil::{EntityChunk, RegionFile, entities::overworld_folder};
 
     use super::*;
+
+    #[test]
+    fn spawn_flags_round_trip_without_extra_nbt() {
+        let registry = MobRegistry::vanilla();
+        let mut zombie = Mob::new(crate::entity::mob::test_type("zombie"), 42, [0.; 3]);
+        zombie.flags.set_left_handed(true);
+        zombie.flags.set_breaks_doors(true);
+        zombie.flags.set_pickup(true);
+        let saved = write_mob(zombie);
+        let Some(StoredEntity::Mob(loaded)) = StoredEntity::read_single(&saved, &registry) else {
+            panic!("expected zombie");
+        };
+        assert!(
+            loaded.flags.left_handed() && loaded.flags.breaks_doors() && loaded.picks_up_loot()
+        );
+        assert!(loaded.extra.is_none(), "{:?}", loaded.extra);
+    }
 
     #[test]
     fn rolled_bases_round_trip_with_follow_bonus_and_custom_modifiers() {

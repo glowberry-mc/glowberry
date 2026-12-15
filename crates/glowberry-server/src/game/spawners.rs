@@ -264,6 +264,16 @@ impl Game {
         }
 
         let yaw = self.spawning.random.next_f32() * 360.0;
+        let area = ty.initial_box(at);
+        if super::spawning::mob_obstructs(&self.entities, &area)
+            || self.players.iter().any(|player| {
+                player.game_mode != GameMode::Spectator
+                    && !player.vitals.is_dead()
+                    && intersects(&area, &player.hitbox())
+            })
+        {
+            return Attempt::Blocked;
+        }
         let slot = if entity.len() == 1 {
             self.spawn_from_id(ty, at, yaw)
         } else {

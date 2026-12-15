@@ -58,6 +58,7 @@ pub(super) static GHAST: MobType = MobType {
         step: "",
     },
     hooks: MobHooks {
+        cluster_limit: 1,
         metadata: Some(|mob, values| {
             values.push((16, EntityData::Bool(charge(mob) > 10)));
         }),

@@ -1591,11 +1591,7 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
         }
     }
     if full || mob.ty.hostile.is_some() {
-        let left = mob
-            .extra
-            .as_ref()
-            .and_then(|extra| extra.bool("LeftHanded"))
-            .unwrap_or(false);
+        let left = mob.flags.left_handed();
         let flags =
             u8::from(mob.no_ai) | (u8::from(left) << 1) | (u8::from(mob.flags.aggressive()) << 2);
         values.push((play::MOB_FLAGS, EntityData::Byte(flags)));

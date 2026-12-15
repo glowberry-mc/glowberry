@@ -5597,26 +5597,65 @@ public final class MobProbe {
                 for (var row : lists.getMobsToSpawn(category).unwrap()) species.add(row.value().type());
         }
         species.addAll(List.of(EntityTypes.PILLAGER, EntityTypes.BLAZE, EntityTypes.WITHER_SKELETON));
-        for (var difficulty : List.of(Difficulty.EASY, Difficulty.HARD, Difficulty.NORMAL)) {
-            world.getServer().setDifficulty(difficulty, true);
-            for (var type : species) for (int seed = 0; seed < 8; seed++) {
-                net.minecraft.world.entity.SpawnGroupData group = null;
-                for (int member = 0; member < 2; member++) {
-                    var sample = (Mob)type.create(world, EntitySpawnReason.NATURAL);
-                    sample.setPos(Vec3.atBottomCenterOf(point));
-                    sample.getRandom().setSeed(100 + seed);
-                    rng.setSeed(seed * 7919L);
-                    draws.setLength(0);
-                    group = sample.finalizeSpawn(world, world.getCurrentDifficultyAt(point), EntitySpawnReason.NATURAL, group);
-                    dump.printf("setup %s %s %d %d %s %s %s %s %d %s %s%n", difficulty, BuiltInRegistries.ENTITY_TYPE.getKey(type),
-                        seed * 7919L, member, sample.isBaby(), sample.isLeftHanded(), sample.canPickUpLoot(),
-                        BuiltInRegistries.ITEM.getKey(sample.getMainHandItem().getItem()), rng.nextInt(),
-                        sample.getAttributeValue(Attributes.FOLLOW_RANGE) / sample.getAttributeBaseValue(Attributes.FOLLOW_RANGE) - 1, draws);
-                    sample.discard();
+        boolean regional = System.getenv("GLOWBERRY_REGIONAL_SETUP") != null;
+        if (regional) {
+            species.addAll(List.of(EntityTypes.SKELETON_HORSE, EntityTypes.CAMEL_HUSK, EntityTypes.ZOMBIE_NAUTILUS,
+                EntityTypes.ZOGLIN, EntityTypes.PIGLIN_BRUTE, EntityTypes.VILLAGER, EntityTypes.PHANTOM,
+                EntityTypes.CREAKING, EntityTypes.SILVERFISH, EntityTypes.CAVE_SPIDER, EntityTypes.ENDERMITE,
+                EntityTypes.COPPER_GOLEM, EntityTypes.BEE, EntityTypes.IRON_GOLEM, EntityTypes.SNOW_GOLEM,
+                EntityTypes.VINDICATOR, EntityTypes.EVOKER, EntityTypes.RAVAGER, EntityTypes.VEX, EntityTypes.GIANT,
+                EntityTypes.ILLUSIONER, EntityTypes.TADPOLE, EntityTypes.CAT, EntityTypes.WANDERING_TRADER,
+                EntityTypes.MULE, EntityTypes.TRADER_LLAMA, EntityTypes.FROSTBITE));
+        }
+        for (int plot = 0; plot < (regional ? 11 : 1); plot++) {
+            int setupSeeds = !regional ? 8 : plot == 1 ? 150 : 32;
+            // The final plot includes a full diamond upgrade from seed 6809.
+            long seedBase = !regional ? 0 : plot == 1 ? 900 : plot == 10 ? 6800 : 2000 + plot * 32;
+            if (regional) {
+                int time = 18000 + (plot < 2 ? 0 : (62 + plot) * 24000);
+                int inhabited = plot == 0 ? 0 : plot == 1 || plot == 10 ? 3600000 : (plot - 2) * 500000;
+                world.getServer().getCommands().performPrefixedCommand(world.getServer().createCommandSourceStack().withSuppressedOutput(), "time set " + time);
+                world.getChunk(point).setInhabitedTime(inhabited);
+                dump.printf("region %d %d%n", time, inhabited);
+            }
+            for (var difficulty : List.of(Difficulty.EASY, Difficulty.HARD, Difficulty.NORMAL)) {
+                world.getServer().setDifficulty(difficulty, true);
+                for (var type : species) for (int seed = 0; seed < setupSeeds; seed++) {
+                    net.minecraft.world.entity.SpawnGroupData group = null;
+                    for (int member = 0; member < 2; member++) {
+                        var sample = (Mob)type.create(world, EntitySpawnReason.NATURAL);
+                        sample.setPos(Vec3.atBottomCenterOf(point));
+                        sample.getRandom().setSeed(100 + seed + seedBase);
+                        rng.setSeed((seed + seedBase) * 7919L);
+                        draws.setLength(0);
+                        group = sample.finalizeSpawn(world, world.getCurrentDifficultyAt(point), EntitySpawnReason.NATURAL, group);
+                        dump.printf("setup %s %s %d %d %s %s %s %s %d %s %s%n", difficulty, BuiltInRegistries.ENTITY_TYPE.getKey(type),
+                            (seed + seedBase) * 7919L, member, sample.isBaby(), sample.isLeftHanded(), sample.canPickUpLoot(),
+                            BuiltInRegistries.ITEM.getKey(sample.getMainHandItem().getItem()), rng.nextInt(),
+                            sample.getAttributeValue(Attributes.FOLLOW_RANGE) / sample.getAttributeBaseValue(Attributes.FOLLOW_RANGE) - 1, draws);
+                        var gear = new StringBuilder();
+                        for (var slot : net.minecraft.world.entity.EquipmentSlot.values()) {
+                            var stack = sample.getItemBySlot(slot);
+                            if (stack.isEmpty()) continue;
+                            gear.append(slot.getName()).append('=').append(BuiltInRegistries.ITEM.getKey(stack.getItem()));
+                            var ench = stack.get(net.minecraft.core.component.DataComponents.ENCHANTMENTS);
+                            if (ench != null) for (var e : ench.entrySet()) gear.append('+').append(e.getKey().getRegisteredName()).append(':').append(e.getIntValue());
+                            gear.append(';');
+                        }
+                        boolean doors = switch (BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath()) {
+                            case "zombie", "zombie_villager", "husk", "frostbite", "drowned", "zombified_piglin" ->
+                                saveMob(world, sample).getBooleanOr("CanBreakDoors", false);
+                            default -> false;
+                        };
+                        dump.printf("gear-setup %s %s %d %d %s %s%n", difficulty, BuiltInRegistries.ENTITY_TYPE.getKey(type),
+                            (seed + seedBase) * 7919L, member, gear.length() == 0 ? "-" : gear, doors);
+                        sample.discard();
+                    }
                 }
             }
         }
         field.set(world, rng);
+        if (regional) return;
         var src = world.getServer().createCommandSourceStack().withSuppressedOutput();
         var chunk = world.getChunk(4, 0);
         var stateClass = Class.forName("net.minecraft.world.level.NaturalSpawner$SpawnState");

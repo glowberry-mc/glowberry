@@ -511,7 +511,7 @@ public final class RespawnProbe {
                 boolean table = mode.startsWith("trial");
                 if (table) server.getCommands().performPrefixedCommand(source,
                     "random reset minecraft:equipment/" + mode + " 42 false true");
-                for (int seed = 0; seed < (table ? 12 : 64); seed++) {
+                for (int seed = 0; seed < (table ? 30 : 120); seed++) {
                     world.setBlock(SITE, Blocks.AIR.defaultBlockState(), 3);
                     String chances = switch (seed % 3) {
                         case 0 -> ",slot_drop_chances:0.25f";
@@ -524,10 +524,10 @@ public final class RespawnProbe {
                         + entity + "},custom_spawn_rules:{}" + gear + "}}";
                     server.getCommands().performPrefixedCommand(source, "setblock 8 160 8 spawner" + nbt);
                     var block = (net.minecraft.world.level.block.entity.SpawnerBlockEntity)world.getBlockEntity(SITE);
-                    rng.setSeed(seed * 7919L);
+                    rng.setSeed(seed * 104729L + 31);
                     net.minecraft.world.level.block.entity.SpawnerBlockEntity.serverTick(world, SITE, world.getBlockState(SITE), block);
                     var spawned = world.getEntities(visitor, area, e -> e.getType() == EntityTypes.ZOMBIE);
-                    out.printf("trial %s %d %s %d %d", mode, seed * 7919L, nbt,
+                    out.printf("trial %s %d %s %d %d", mode, seed * 104729L + 31, nbt,
                         block.saveWithoutMetadata(world.registryAccess()).getIntOr("Delay", -1), rng.nextInt());
                     for (var e : spawned) {
                         var saved = net.minecraft.world.level.storage.TagValueOutput.createWithContext(
