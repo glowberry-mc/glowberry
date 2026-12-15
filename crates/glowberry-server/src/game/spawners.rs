@@ -519,9 +519,25 @@ mod tests {
         game.world.set_block(pos, block::SPAWNER);
         let mut cases = 0;
         let mut failures = 0;
-        for row in trace.lines().filter(|row| row.starts_with("trial ")) {
+        let mut obstacle: Option<[f64; 3]> = None;
+        for row in trace
+            .lines()
+            .filter(|row| row.starts_with("trial ") || row.starts_with("obstacle "))
+        {
             let f = row.split_whitespace().collect::<Vec<_>>();
+            if f[0] == "obstacle" {
+                obstacle = Some([f[1].parse().unwrap(), 160., f[2].parse().unwrap()]);
+                continue;
+            }
             game.entities.remove_where(|_, slot| slot.is_mob());
+            if let Some(at) = obstacle.take() {
+                game.summon(
+                    "minecraft:cow",
+                    at,
+                    glowberry_nbt::Compound::new().with("NoAI", true),
+                )
+                .expect("obstacle cow");
+            }
             let difficulty = if f[1] == "hard" {
                 glowberry_anvil::Difficulty::Hard
             } else {

@@ -7,8 +7,8 @@ pub(super) static PHANTOM: MobType = MobType {
     width: 0.9_f32 as f64,
     height: 0.5,
     eye_height: 0.175_f32 as f64,
-    speed: 0.,
-    follow_range: 64.,
+    speed: 0.7,
+    follow_range: 16.,
     fall_damage: false,
     hostile: Some(hostile::Hostile {
         burns_in_daylight: true,

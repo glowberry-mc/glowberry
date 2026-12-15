@@ -12,6 +12,7 @@ use crate::world::World;
 pub(super) struct Group {
     coat: Option<u8>,
     baby: bool,
+    spider_effect: Option<crate::effects::EffectId>,
     school: aquatic::Group,
     pub(super) solitary: bool,
 }
@@ -179,6 +180,24 @@ impl Group {
             world.attach(slot, biome, &mut individual, partner, rng);
         }
         let mob = world.entities.mob_mut(slot);
+        // A jockey's rider finishes its equipment rolls before the pack effect.
+        if matches!(kind, Some(Jockey::Spider)) {
+            use crate::effects::{Effect, EffectId};
+            if index == 0 && world.terrain.difficulty() == Difficulty::Hard {
+                let chunk = ChunkPos::containing(mob.pos[0], mob.pos[2]);
+                if rng.next_f32() < 0.1 * world.terrain.spawn_equipment_factor(chunk) {
+                    self.spider_effect = EffectId::named(match rng.below(5) {
+                        0 | 1 => "minecraft:speed",
+                        2 => "minecraft:strength",
+                        3 => "minecraft:regeneration",
+                        _ => "minecraft:invisibility",
+                    });
+                }
+            }
+            if let Some(effect) = self.spider_effect {
+                mob.effects.add(mob.id, Effect::new(effect, -1, 0, true));
+            }
+        }
         if matches!(kind, Some(Jockey::ZombieHorse | Jockey::Strider)) {
             if matches!(kind, Some(Jockey::ZombieHorse)) {
                 self.animal(mob, index, rng);
@@ -290,7 +309,23 @@ impl Group {
                 illager::equip(mob);
                 if name == "minecraft:pillager" {
                     enchant(mob, rng, factor());
-                    rng.below(300);
+                    if rng.below(300) == 0 {
+                        use crate::enchantments;
+                        let bow = mob.equipment("mainhand");
+                        let mut list = enchantments::list(&bow, false).to_vec();
+                        let id = glowberry_data::SyncedRegistry::get("minecraft:enchantment")
+                            .unwrap()
+                            .id_of("minecraft:piercing")
+                            .unwrap() as i32;
+                        if !list.iter().any(|e| e.id == id) {
+                            list.push(glowberry_protocol::item::Enchantment { id, level: 1 });
+                            mob.set_equipment(
+                                "mainhand",
+                                &enchantments::with_list(&bow, false, &list),
+                                None,
+                            );
+                        }
+                    }
                 }
                 if rng.next_f32() < 0.06 && !matches!(name, "minecraft:witch" | "minecraft:ravager")
                 {
@@ -361,17 +396,29 @@ impl Group {
             // The follow modifier uses the individual's stream, independently
             // of the level draws for armour and the pack's baby roll.
             let mut traits = CarverRandom::new(mob.uuid.as_u128() as i64);
-            traits.next_f64();
-            if name != nether::ZOMBIFIED {
-                traits.next_f64();
-            }
+            let mut reinforcements = if name == nether::ZOMBIFIED {
+                0.
+            } else {
+                traits.next_f64() * 0.1
+            };
+            let resistance = traits.next_f64() * 0.05;
             let extra = traits.next_f64() * 1.5 * f64::from(factor);
             if extra > 1. {
                 mob.follow_bonus += (1. + mob.follow_bonus) * extra;
             }
             if traits.next_f32() < 0.05 * factor {
                 mob.flags.set_breaks_doors(true);
+                reinforcements += 0.5 + 0.25 * traits.next_f64();
+                mob.set_attribute(
+                    "minecraft:max_health",
+                    f64::from(mob.ty.max_health) * (2. + 3. * traits.next_f64()),
+                );
+                mob.health = mob.max_health();
             }
+            mob.data = Some(Box::new(zombie::SpawnBonuses {
+                reinforcements,
+                resistance,
+            }));
             if name == zombie::INFECTED {
                 zombie::settle_infected(mob, biome, |n| individual.below(n as i32) as usize);
             }
@@ -402,9 +449,6 @@ impl Group {
                 "minecraft:slime" | "minecraft:magma_cube" => cube::roll_size(mob, factor(), rng),
                 "minecraft:spider" => {
                     partner = jockeys::roll(kind, false, rng);
-                    if hard && index == 0 && rng.next_f32() < 0.1 * factor() {
-                        rng.below(5);
-                    }
                 }
                 _ if mob.ty.hooks.swimmer.is_some() && name != "minecraft:axolotl" => {
                     if name == "minecraft:tropical_fish" {

@@ -251,6 +251,7 @@ pub(super) const HOGLIN_TYPE: MobType = MobType {
     initial_state: [0; 5],
     sounds: &sounds!("hoglin"),
     hooks: MobHooks {
+        knockback_resistance: 0.6_f32 as f64,
         metadata: Some(|mob, values| {
             values.extend([
                 (16, EntityData::Bool(mob.age < 0)),
@@ -285,6 +286,7 @@ pub(super) static ZOGLIN_TYPE: MobType = MobType {
     food: None,
     sounds: &sounds!("zoglin"),
     hooks: MobHooks {
+        knockback_resistance: 0.6_f32 as f64,
         metadata: Some(|mob, values| values.push((16, EntityData::Bool(mob.age < 0)))),
         read_field: Some(read_baby),
         write_fields: Some(write_baby),

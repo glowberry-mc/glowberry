@@ -397,12 +397,46 @@ pub(super) static NAUTILUS: MobType = MobType {
     },
     navigation: &aquatic::AMPHIBIOUS,
     hooks: MobHooks {
+        knockback_resistance: 0.3_f32 as f64,
         aquatic_hunter: true,
         loot_table: Some("minecraft:entities/zombie_nautilus"),
         ..MOUNT.hooks
     },
     ..MOUNT
 };
+
+/// Keep the two common rolls out of the saved NBT allocation until snapshot time.
+#[derive(Clone, Copy)]
+pub(crate) struct SpawnBonuses {
+    pub reinforcements: f64,
+    pub resistance: f64,
+}
+
+impl SpawnBonuses {
+    pub fn read(reinforcements: &Tag, resistance: &Tag) -> Option<Self> {
+        let base = |entry: &Tag, id: &str| {
+            let attr = entry.as_compound()?;
+            if attr.len() != 2 || attr.str("id")? != id {
+                return None;
+            }
+            let Tag::Double(value) = attr.get("base")? else {
+                return None;
+            };
+            value.is_finite().then_some(*value)
+        };
+        Some(Self {
+            reinforcements: base(reinforcements, "minecraft:spawn_reinforcements")?,
+            resistance: base(resistance, "minecraft:knockback_resistance")?,
+        })
+    }
+
+    pub fn entries(self) -> [(&'static str, f64); 2] {
+        [
+            ("minecraft:spawn_reinforcements", self.reinforcements),
+            ("minecraft:knockback_resistance", self.resistance),
+        ]
+    }
+}
 
 pub const INFECTED: &str = "minecraft:zombie_villager";
 

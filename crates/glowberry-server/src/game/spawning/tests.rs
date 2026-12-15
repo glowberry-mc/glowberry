@@ -2001,6 +2001,64 @@ fn normalise_gear(s: &str) -> String {
     out
 }
 
+fn check_attributes(mob: &Mob, setup: &[&str], row: &str) {
+    let mut fields = row.split_whitespace().skip(1);
+    for &key in &setup[1..5] {
+        assert_eq!(fields.next(), Some(key));
+    }
+    let fields = fields
+        .map(|s| s.split_once('=').unwrap())
+        .collect::<Vec<_>>();
+    let field = |key: &str| {
+        fields
+            .iter()
+            .find(|(name, _)| *name == key)
+            .map(|(_, value)| *value)
+    };
+    let check = |key: &str, actual: f64| {
+        let value = field(key).unwrap();
+        // Older recordings include the base after the effective value.
+        let expected = if value == "-" {
+            0.
+        } else {
+            value.split('/').next().unwrap().parse::<f64>().unwrap()
+        };
+        assert!(
+            (actual - expected).abs() <= 1e-7 * expected.abs().max(1.),
+            "{row}: {key} got {actual}"
+        );
+    };
+    check("minecraft:max_health", f64::from(mob.max_health()));
+    check("minecraft:knockback_resistance", 1. - mob.knockback_scale());
+    check("minecraft:movement_speed", mob.speed());
+    check(
+        "minecraft:spawn_reinforcements",
+        mob.attribute("minecraft:spawn_reinforcements", 0.),
+    );
+    if field("minecraft:spawn_reinforcements") != Some("-") {
+        check("health", f64::from(mob.health));
+    }
+    if field("minecraft:follow_range").is_some() {
+        check("minecraft:follow_range", mob.follow_range());
+    }
+    if let Some(expected) = field("effects") {
+        let mut effects = mob
+            .effects
+            .iter()
+            .map(|effect| {
+                format!(
+                    "{}:{}:{}",
+                    effect.id.name().trim_start_matches("minecraft:"),
+                    effect.duration,
+                    effect.amplifier
+                )
+            })
+            .collect::<Vec<_>>();
+        effects.sort();
+        assert_eq!(effects.join(","), expected, "{row}");
+    }
+}
+
 #[test]
 fn live_setup_matches_vanilla() {
     let Some(path) = std::env::var_os("GLOWBERRY_PASS_TRACE") else {
@@ -2012,6 +2070,12 @@ fn live_setup_matches_vanilla() {
     let mut group = setup::Group::default();
     let mut failures = 0;
     let mut cases = 0;
+    let mut skipped = 0;
+    // Allow old equipment-only traces, but never drop a missing attribute row.
+    let has_attributes = trace.contains("attr-setup ");
+    if !has_attributes {
+        eprintln!("legacy setup trace without attributes");
+    }
     let mut recorded = std::collections::HashSet::new();
     let mut rows = trace.lines().peekable();
     game.world.set_day_time(18000);
@@ -2043,6 +2107,10 @@ fn live_setup_matches_vanilla() {
         assert_eq!(gear[1..5], f[1..5]);
         let doors = gear.get(6).map(|value| value.parse::<bool>().unwrap());
         let gear = normalise_gear(gear[5]);
+        let attrs = has_attributes.then(|| {
+            rows.next_if(|line| line.starts_with("attr-setup "))
+                .expect("missing attribute row")
+        });
         recorded.insert(f[2]);
         let Some(ty) = game
             .world
@@ -2063,6 +2131,9 @@ fn live_setup_matches_vanilla() {
         let index = f[4].parse().unwrap();
         if index == 0 {
             group = setup::Group::default();
+        } else if group.solitary {
+            skipped += 1;
+            continue;
         }
         let individual = 100 + f[3].parse::<u128>().unwrap() / 7919;
         let mut mob = Mob::new(ty, individual, [70.5, -60., 7.5]);
@@ -2078,11 +2149,10 @@ fn live_setup_matches_vanilla() {
         let pickup = mob.picks_up_loot();
         let actual = setup_gear(mob);
         let hand = mob.equipment("mainhand").item().name();
-        let bonus = if mob.follow_bonus.is_finite() {
-            mob.follow_bonus
-        } else {
-            0.
-        };
+        let bonus = mob.follow_range() / mob.ty.follow_range - 1.;
+        if let Some(attrs) = attrs {
+            check_attributes(mob, &f, attrs);
+        }
         if (bonus - f[10].parse::<f64>().unwrap()).abs() > 1e-10
             || pickup != (f[7] == "true")
             || gear != actual
@@ -2107,7 +2177,7 @@ fn live_setup_matches_vanilla() {
             assert!(recorded.contains(name), "no setup recorded for {name}");
         }
     }
-    eprintln!("replayed {cases} registered mobs");
+    eprintln!("replayed {cases} registered mobs, skipped {skipped} members after solitary leaders");
     assert_eq!(failures, 0, "of {cases}");
     game.world.shutdown();
 }

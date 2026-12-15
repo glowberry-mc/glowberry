@@ -21,7 +21,7 @@ pub(super) static GHAST: MobType = MobType {
     width: 4.0,
     height: 4.0,
     eye_height: 2.6_f32 as f64,
-    speed: 0.0,
+    speed: 0.7,
     navigation: &navigation::FARM_GROUND,
     follow_range: 100.0,
     panic_speed: 0.0,

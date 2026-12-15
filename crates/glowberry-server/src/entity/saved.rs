@@ -19,7 +19,11 @@ use super::{
     item::{DroppedItem, SyncState},
     mob::{
         Mob, MobRegistry, RegisteredMob,
-        vanilla::{aquatic, mounts::Bases},
+        vanilla::{
+            aquatic,
+            mounts::Bases,
+            zombie::{self, SpawnBonuses},
+        },
     },
     orb::Orb,
     projectile,
@@ -1510,7 +1514,8 @@ fn write_mob(mob: Mob) -> Compound {
     // Build ordinary attribute lists only when saving. Preserve custom bases and modifiers.
     let scaled = mob.ty.hooks.scaled_attributes;
     let rolled = mob.data::<Bases>();
-    if (!scaled.is_empty() || rolled.is_some())
+    let bonuses = mob.data::<SpawnBonuses>().copied();
+    if (!scaled.is_empty() || rolled.is_some() || bonuses.is_some())
         && let Some(Tag::List(entries)) = nbt.get_mut("attributes")
     {
         let mut attrs = std::mem::take(entries).into_vec();
@@ -1518,6 +1523,7 @@ fn write_mob(mob: Mob) -> Compound {
             .iter()
             .map(|&(name, base)| (name, base(&mob)))
             .chain(rolled.into_iter().flat_map(Bases::entries))
+            .chain(bonuses.into_iter().flat_map(|rolls| rolls.entries()))
         {
             if !attrs
                 .iter()
@@ -1587,6 +1593,18 @@ fn inline_attributes(mob: &mut Mob, value: &Tag) -> bool {
         entries = rest;
     }
     if entries.is_empty() {
+        return true;
+    }
+    // Recognise only our exact common spawn layout. Leaders, changed bases
+    // and custom modifiers keep the full list.
+    if let [follow, reinforcements, resistance] = entries
+        && (zombie::infects(mob.type_id.name())
+            || mob.type_id.name() == super::mob::nether::ZOMBIFIED)
+        && let Some(amount) = follow_amount(follow, mob.ty.follow_range)
+        && let Some(bonuses) = SpawnBonuses::read(reinforcements, resistance)
+    {
+        mob.follow_bonus = amount;
+        mob.data = Some(Box::new(bonuses));
         return true;
     }
     let mut bases = Bases::EMPTY;
@@ -1678,6 +1696,11 @@ mod tests {
     fn spawn_flags_round_trip_without_extra_nbt() {
         let registry = MobRegistry::vanilla();
         let mut zombie = Mob::new(crate::entity::mob::test_type("zombie"), 42, [0.; 3]);
+        zombie.follow_bonus = 0.03;
+        zombie.data = Some(Box::new(SpawnBonuses {
+            reinforcements: 0.08,
+            resistance: 0.04,
+        }));
         zombie.flags.set_left_handed(true);
         zombie.flags.set_breaks_doors(true);
         zombie.flags.set_pickup(true);
@@ -1688,6 +1711,9 @@ mod tests {
         assert!(
             loaded.flags.left_handed() && loaded.flags.breaks_doors() && loaded.picks_up_loot()
         );
+        assert_eq!(loaded.attribute("minecraft:spawn_reinforcements", 0.), 0.08);
+        assert_eq!(loaded.knockback_scale(), 0.96);
+        assert_eq!(loaded.follow_bonus, 0.03);
         assert!(loaded.extra.is_none(), "{:?}", loaded.extra);
     }
 

@@ -524,6 +524,13 @@ public final class RespawnProbe {
                         + entity + "},custom_spawn_rules:{}" + gear + "}}";
                     server.getCommands().performPrefixedCommand(source, "setblock 8 160 8 spawner" + nbt);
                     var block = (net.minecraft.world.level.block.entity.SpawnerBlockEntity)world.getBlockEntity(SITE);
+                    if (System.getenv("GLOWBERRY_SPAWNER_OBSTACLE") != null) {
+                        double[][] spots = {{6.5, 7.5}, {9.5, 9.5}, {10.5, 6.5}, {7.5, 10.5}, {8.5, 11.5}};
+                        var spot = spots[seed % spots.length];
+                        server.getCommands().performPrefixedCommand(source,
+                            "summon cow " + spot[0] + " 160 " + spot[1] + " {NoAI:1b}");
+                        out.printf("obstacle %s %s%n", spot[0], spot[1]);
+                    }
                     rng.setSeed(seed * 104729L + 31);
                     net.minecraft.world.level.block.entity.SpawnerBlockEntity.serverTick(world, SITE, world.getBlockState(SITE), block);
                     var spawned = world.getEntities(visitor, area, e -> e.getType() == EntityTypes.ZOMBIE);

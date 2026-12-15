@@ -377,8 +377,12 @@ eight moon phases in a mature world and repeats the full moon with maximum
 inhabited time. Each plot covers Easy, Normal and Hard. The replay checks
 every registered species, including those absent from biome lists. It
 compares all equipped items and enchantments, age, handedness, pickup,
-door breaking, follow range and the next level draw. The second plot
-includes 150 two-member groups per difficulty and species.
+door breaking, effects and the next level draw. The attribute rows cover
+maximum health, follow range, knockback resistance, reinforcement chance
+and movement speed. Zombie family members also start with their rolled
+health. The second plot includes 150 two-member groups per difficulty and
+species. The replay skips the second fish when the first tropical fish
+rolled a solitary pattern.
 
 The cap plots fill the first player's neighbourhood, then try chunks beside
 each player and between them. The two spacings change which chunks both
@@ -387,6 +391,8 @@ both cap decisions, the number placed and the next draw.
 
 The spawner plots cover light at noon, midnight and in a storm, Peaceful,
 nearby mobs, random positions, bare zombie ids and explicit entity data.
+Set `GLOWBERRY_SPAWNER_OBSTACLE=1` when recording categories to put a cow
+at one of five positions beside the spawner before each seeded trial.
 Each equipment table starts with a named sequence seeded with 42 and its
 own id. Reseeding the level before each attempt leaves that sequence alone.
 The replay compares complete equipment and drop chance compounds, including
