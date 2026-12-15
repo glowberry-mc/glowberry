@@ -961,6 +961,67 @@ fn picked_bundle_crosses_menus_with_its_removals_and_hash() {
 }
 
 #[test]
+fn crafter_previews_the_source_map_and_delivers_a_new_scaled_map() {
+    use crate::{container::BlockEntityStore, crafting::maps};
+    let (_dir, mut game, _packets) = plot();
+    for x in -1..=1 {
+        for z in -1..=1 {
+            entity_chunks::tests::load(&mut game, ChunkPos { x, z });
+        }
+    }
+    let source = game
+        .world
+        .maps()
+        .survey("minecraft:overworld", POS)
+        .unwrap();
+    let output = relative(POS, Direction::East);
+    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    level.set_block(
+        POS,
+        block::CRAFTER
+            .with(
+                glowberry_data::property::ORIENTATION,
+                glowberry_data::property::FaceAlignment::EastUp,
+            )
+            .unwrap(),
+        crate::block::flags::DEFAULT,
+    );
+    level.set_block(output, block::CHEST, crate::block::flags::DEFAULT);
+    let effects = level.effects;
+    game.apply_effects(effects);
+    for slot in 0..9 {
+        let item = if slot == 4 {
+            crate::game::commands::probe_item(&format!("filled_map[map_id={source}]"))
+        } else {
+            stack("paper", 1)
+        };
+        game.world.set_storage_slot(POS, slot, item);
+    }
+    game.open_menu(0, POS);
+    let menu = game.players[0].open_container.as_ref().unwrap();
+    assert!(matches!(&menu.sync.known[45], Known::Stack(item) if maps::id(item) == Some(source)));
+    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    level.set_block(
+        relative(POS, Direction::North),
+        block::REDSTONE_BLOCK,
+        crate::block::flags::DEFAULT,
+    );
+    let effects = level.effects;
+    game.apply_effects(effects);
+    for _ in 0..5 {
+        game.world.tick();
+        game.tick_dimension();
+    }
+    let result = game.world.storage_slot(output, 0);
+    assert_eq!(maps::id(result), Some(source + 1));
+    assert!(crate::inventory::same_stack(
+        result,
+        &crate::game::commands::probe_item(&format!("filled_map[map_id={}]", source + 1))
+    ));
+    assert!(game.world.maps().has_header(source + 1));
+}
+
+#[test]
 fn crafter_menu_matches_vanilla() {
     use glowberry_protocol::{
         Reader,
@@ -1016,7 +1077,7 @@ fn crafter_menu_matches_vanilla() {
         .save_nbt(POS, game.world.game_time());
     assert_eq!(saved.int_array("disabled_slots").unwrap(), &[0]);
     let restored = BlockEntityData::from_nbt(Box::new(saved));
-    assert!(!restored.ticks_in_order());
+    assert!(restored.ticks_in_order());
     assert!(matches!(&restored, BlockEntityData::Storage(s) if s.extra.is_none()));
     let storage = game.world.block_entity(POS).unwrap().as_storage().unwrap();
     assert_eq!(storage.items[1].count(), 3);

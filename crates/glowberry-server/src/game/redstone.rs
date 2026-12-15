@@ -251,6 +251,39 @@ impl super::Game {
                     self.spawn_cart(cart);
                 }
             }
+            Dispense::Craft { stack, try_vehicle } => {
+                use glowberry_terrain::random::Rng;
+                let mut left = stack.count();
+                if try_vehicle
+                    && let Some(slot) = self.container_vehicle(crate::block::relative(pos, facing))
+                {
+                    left -= self.entities.cargo_mut(slot).insert(&stack);
+                }
+                if left == 0 {
+                    return;
+                }
+                let (position, velocity) =
+                    ejection(pos, facing, || self.world.block_random.next_double());
+                #[cfg(test)]
+                if let Some(trace) = &mut self.world.trace {
+                    trace.push(crate::world::Traced::Eject(
+                        position,
+                        velocity,
+                        stack.item(),
+                        left,
+                    ));
+                }
+                self.spawn_item(position, velocity, stack.with_count(left), 0, None);
+                let face = crate::block::redstone::POWER_ORDER
+                    .iter()
+                    .position(|&d| d == facing)
+                    .unwrap();
+                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                level.level_event(None, 1049, pos, 0);
+                level.level_event(None, 2010, pos, face as i32);
+                let effects = level.effects;
+                self.apply_effects(effects);
+            }
             Dispense::Drop(stack) => {
                 let (position, velocity) = ejection(pos, facing, || self.rng.next_f64());
                 self.spawn_item(position, velocity, stack, 0, None);

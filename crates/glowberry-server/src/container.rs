@@ -69,6 +69,10 @@ pub trait BlockEntityStore {
         None
     }
 
+    fn map_extendable(&self, _id: i32) -> Option<bool> {
+        Some(false)
+    }
+
     fn crafter(&self, _pos: BlockPos) -> Option<&StorageItems> {
         None
     }
@@ -108,6 +112,10 @@ impl BlockEntityStore for World {
             crate::block_entity::display::Contents::Disc { position, .. } => Some(*position as i16),
             _ => None,
         }
+    }
+
+    fn map_extendable(&self, id: i32) -> Option<bool> {
+        self.cached_map_extension(id)
     }
 
     fn crafter(&self, pos: BlockPos) -> Option<&StorageItems> {
@@ -159,7 +167,7 @@ impl BlockEntityStore for World {
             .and_then(|be| be.as_storage_mut())
             && index < storage.items.len()
         {
-            storage.items[index] = stack;
+            storage.set_slot(index, stack);
             self.container_changes.push(pos);
         }
     }
@@ -551,6 +559,16 @@ impl OpenContainer {
     /// Recheck the current grid on a later tick, including in dimensions
     /// other than the one whose IO worker read the map.
     pub fn refresh_map(&mut self, inventory: &Inventory, store: &mut impl BlockEntityStore) {
+        if let ContainerKind::Storage {
+            kind: StorageKind::Crafter,
+            primary,
+            ..
+        } = &self.kind
+            && let Some(id) = crafting::maps::id(store.storage_slot(primary.pos(), 4))
+            && let Some(maps) = store.maps()
+        {
+            maps.can_extend(id);
+        }
         if let ContainerKind::Workstation(station) = &mut self.kind {
             station.refresh_map(store.maps());
         }
@@ -628,7 +646,7 @@ impl OpenContainer {
                 properties,
             } => {
                 let view = StorageReadView {
-                    preview: preview(store, *kind, primary.pos()),
+                    preview: synced_preview(store, *kind, primary.pos(), &self.sync.known),
                     primary: primary.pos(),
                     secondary: secondary.map(|block| block.pos),
                     store,
@@ -1217,10 +1235,30 @@ impl MenuSlots for CraftingView<'_> {
 // Vanilla appends the read-only preview after the player's hotbar.
 const PREVIEW: usize = 9 + PLAYER_SLOTS;
 
+fn synced_preview(
+    store: &impl BlockEntityStore,
+    kind: StorageKind,
+    pos: BlockPos,
+    known: &[Known],
+) -> ItemStack {
+    // The menu already holds the last grid. Map headers can arrive without a slot change.
+    if kind == StorageKind::Crafter
+        && let Some(StorageItems::Crafter { slots, .. }) = store.crafter(pos)
+        && crafting::maps::id(&slots[4]).is_none()
+        && let Known::Stack(result) = &known[PREVIEW]
+        && slots.iter().zip(known).all(|(slot, old)| matches!(old, Known::Stack(stack) if crate::inventory::same_stack(slot, stack)))
+    {
+        return result.clone();
+    }
+    preview(store, kind, pos)
+}
+
 fn preview(store: &impl BlockEntityStore, kind: StorageKind, pos: BlockPos) -> ItemStack {
     if kind == StorageKind::Crafter
         && let Some(StorageItems::Crafter { slots, .. }) = store.crafter(pos)
         && let Some(recipe) = crafting::automatic(slots)
+        && crafting::maps::valid_preview(&recipe.result, |id| store.map_extendable(id))
+            == Some(true)
     {
         return recipe.result;
     }

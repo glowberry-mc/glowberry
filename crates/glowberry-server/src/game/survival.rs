@@ -794,11 +794,6 @@ impl Game {
             if let Some(trace) = &mut self.world.trace {
                 use crate::world::Traced;
                 let sent = match &effect {
-                    block::Effect::Dispense {
-                        pos,
-                        facing,
-                        item: block::Dispense::Drop(stack),
-                    } => Some(Traced::Eject(*pos, *facing, stack.item(), stack.count())),
                     block::Effect::Event { event, .. } => Some(Traced::Level(*event)),
                     block::Effect::Sound { sound, .. } => Some(Traced::Sound(*sound)),
                     _ => None,
@@ -806,7 +801,7 @@ impl Game {
                 if let Some(sent) = sent {
                     if let Some(slot) = trace
                         .iter_mut()
-                        .find(|entry| matches!(entry, Traced::Queued(i) if *i == index))
+                        .rfind(|entry| matches!(entry, Traced::Queued(i) if *i == index))
                     {
                         *slot = sent;
                     } else {

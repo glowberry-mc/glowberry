@@ -341,7 +341,7 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
                     );
                 }
                 let storage = world.block_entity_mut(pos).unwrap().as_storage_mut();
-                storage.unwrap().items[slot] = stack;
+                storage.unwrap().set_slot(slot, stack);
             }
             crate::block::display::chest_changed(world, pos);
             // Vanilla's `item replace` doesn't tell a hopper's comparators.
@@ -401,13 +401,11 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
 }
 
 fn drain_trace(out: &mut String, prefix: &str, layout: &Layout<'_>, game: &mut Game) {
-    use glowberry_terrain::random::{Legacy, Rng};
-    let mut random = Legacy::new(42);
     for traced in game.world.trace.iter_mut().flat_map(|v| v.drain(..)) {
         match traced {
-            Traced::Eject(pos, facing, item, count) if layout.name.starts_with("craft_") => {
-                let ([x, y, z], [vx, vy, vz]) =
-                    super::ejection(pos, facing, || random.next_double());
+            Traced::Eject([x, y, z], [vx, vy, vz], item, count)
+                if layout.name.starts_with("craft_") =>
+            {
                 writeln!(
                     out,
                     "{prefix}eject {count} {} {x} {} {z} {vx} {vy} {vz}",

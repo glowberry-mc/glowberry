@@ -107,7 +107,7 @@ impl Game {
                 Some(InventoryTick::Hive) => self.tick_hive(pos),
                 Some(InventoryTick::Idle) => {}
                 Some(InventoryTick::CraftEnded) => {
-                    self.world.skip_inventory_ticker(index);
+                    self.world.sleep_inventory(index);
                     if let Some(state) = self
                         .world
                         .block(pos)
@@ -115,7 +115,7 @@ impl Game {
                     {
                         let mut level =
                             BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-                        level.set_block(pos, state, flags::SEND);
+                        level.set_block(pos, state, flags::DEFAULT);
                         let effects = level.effects;
                         self.apply_effects(effects);
                     }

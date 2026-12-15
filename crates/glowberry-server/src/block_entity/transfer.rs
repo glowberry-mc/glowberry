@@ -449,7 +449,7 @@ fn set_storage(world: &mut World, pos: BlockPos, slot: usize, stack: ItemStack) 
         .block_entity_mut(pos)
         .and_then(|be| be.as_storage_mut())
     {
-        storage.items[slot] = stack;
+        storage.set_slot(slot, stack);
         return true;
     }
     if world.block_entity(pos).is_some() {
@@ -459,7 +459,7 @@ fn set_storage(world: &mut World, pos: BlockPos, slot: usize, stack: ItemStack) 
         return false;
     };
     let mut storage = StorageBlockEntity::new(kind);
-    storage.items[slot] = stack;
+    storage.set_slot(slot, stack);
     world.set_block_entity(pos, BlockEntityData::Storage(storage));
     true
 }

@@ -37,6 +37,11 @@ const SMOKE: i32 = 2000;
 pub enum Dispense {
     /// Thrown out as an item.
     Drop(ItemStack),
+    /// A crafter checks vehicles only in the absence of a block inventory.
+    Craft {
+        stack: ItemStack,
+        try_vehicle: bool,
+    },
     /// A rail in front or one block below the mouth of the dispenser.
     Cart(BlockPos, ItemStack),
     Release(BlockPos, ItemStack),

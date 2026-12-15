@@ -20,15 +20,25 @@ pub fn preview(
     book: &RecipeBook,
 ) -> Option<ItemStack> {
     let stack = super::evaluate_grid(3, 3, grid, book);
-    if value(&stack, PROCESS).is_some() {
-        let Some((maps, source)) = maps.zip(id(&stack)) else {
-            return Some(ItemStack::EMPTY);
-        };
-        if !maps.can_extend(source)? {
-            return Some(ItemStack::EMPTY);
-        }
+    Some(
+        if valid_preview(&stack, |id| {
+            maps.map_or(Some(false), |maps| maps.can_extend(id))
+        })? {
+            stack
+        } else {
+            ItemStack::EMPTY
+        },
+    )
+}
+
+pub(crate) fn valid_preview(
+    stack: &ItemStack,
+    check: impl FnOnce(i32) -> Option<bool>,
+) -> Option<bool> {
+    if value(stack, PROCESS).is_none() {
+        return Some(true);
     }
-    Some(stack)
+    id(stack).map_or(Some(false), check)
 }
 
 pub fn finish(

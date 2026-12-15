@@ -347,10 +347,18 @@ impl Maps {
     /// None means the table must wait for a reply. Limit outstanding
     /// requests as well as cached results, retrying on the next menu sync.
     pub(crate) fn can_extend(&mut self, id: i32) -> Option<bool> {
+        let result = self.cached_extension(id);
+        if result.is_none() {
+            self.request(id);
+        }
+        result
+    }
+
+    pub(super) fn cached_extension(&self, id: i32) -> Option<bool> {
         if self.last == i32::MAX {
             return Some(false);
         }
-        self.header(id)
+        self.cached_header(id)
             .map(|header| header.is_some_and(|map| !map.locked && map.scale < 4))
     }
 
@@ -373,15 +381,22 @@ impl Maps {
 
     fn open(&mut self, id: i32) -> Option<&mut Active> {
         if !self.active.contains_key(&id) {
-            self.header(id)??;
-            self.request(id);
+            if !matches!(self.cached_header(id), Some(None)) {
+                self.request(id);
+            }
             return None;
         }
         self.active.get_mut(&id)
     }
 
     pub(crate) fn has_header(&mut self, id: i32) -> bool {
-        self.header(id).flatten().is_some()
+        match self.cached_header(id) {
+            Some(header) => header.is_some(),
+            None => {
+                self.request(id);
+                false
+            }
+        }
     }
 
     pub(crate) fn can_lock(&mut self, id: i32) -> bool {
@@ -425,19 +440,17 @@ impl Maps {
         }
     }
 
-    fn header(&mut self, id: i32) -> Option<Option<&Header>> {
+    fn cached_header(&self, id: i32) -> Option<Option<&Header>> {
         if id < 0 || id > self.last {
             return Some(None);
         }
-        if self.active.contains_key(&id) {
-            let map = &self.active[&id];
+        if let Some(map) = self.active.get(&id) {
             return Some(Some(&map.file.header));
         }
         if let Some(index) = self.headers.iter().position(|(key, _)| *key == id) {
             let header = &self.headers[index].1;
             return Some(header.as_ref());
         }
-        self.request(id);
         None
     }
 

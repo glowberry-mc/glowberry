@@ -3,7 +3,7 @@ use crate::{
     block::{BlockWorld, DirectionExt, Dispense, Effect, flags, redstone, relative},
     block_entity::{StorageItems, transfer::Container},
     crafting,
-    inventory::take,
+    inventory::{TakeMode, take},
 };
 use glowberry_data::{
     BlockState,
@@ -22,7 +22,17 @@ pub(in crate::block) fn craft(level: &mut BlockWorld<'_>, pos: BlockPos, state: 
     let StorageItems::Crafter { slots, .. } = &*storage.items else {
         return;
     };
-    let Some(recipe) = crafting::automatic(slots) else {
+    let recipe = crafting::automatic(slots).and_then(|mut recipe| {
+        let maps = world.maps();
+        if !crafting::maps::valid_preview(&recipe.result, |id| maps.can_extend(id)).unwrap_or(false)
+        {
+            return None;
+        }
+        recipe.result =
+            crafting::maps::finish(Some(maps), recipe.result, TakeMode::Single, || true)?;
+        Some(recipe)
+    });
+    let Some(recipe) = recipe else {
         level.level_event(None, 1050, pos, 0);
         return;
     };
@@ -34,16 +44,14 @@ pub(in crate::block) fn craft(level: &mut BlockWorld<'_>, pos: BlockPos, state: 
         UpEast | UpNorth | UpSouth | UpWest => Direction::Up,
         DownEast | DownNorth | DownSouth | DownWest => Direction::Down,
     };
-    let storage = world
-        .block_entity_mut(pos)
-        .unwrap()
-        .as_storage_mut()
-        .unwrap();
-    let StorageItems::Crafter {
+    let Some(StorageItems::Crafter {
         slots, remaining, ..
-    } = &mut *storage.items
+    }) = world
+        .block_entity_mut(pos)
+        .and_then(|entity| entity.as_storage_mut())
+        .map(|storage| &mut *storage.items)
     else {
-        unreachable!()
+        return;
     };
     *remaining = 6;
     let mut outputs = smallvec::SmallVec::<[ItemStack; 4]>::new();
@@ -66,6 +74,10 @@ pub(in crate::block) fn craft(level: &mut BlockWorld<'_>, pos: BlockPos, state: 
     if let Some(target) = target {
         target.unpack(level.world_mut().unwrap());
     }
+    #[cfg(test)]
+    if level.world().unwrap().trace.is_some() {
+        level.world_mut().unwrap().block_random = glowberry_terrain::random::Legacy::new(42);
+    }
     for stack in outputs {
         let mut left = stack.count();
         if let Some(target) = target {
@@ -83,14 +95,11 @@ pub(in crate::block) fn craft(level: &mut BlockWorld<'_>, pos: BlockPos, state: 
             level.emit(Effect::Dispense {
                 pos,
                 facing,
-                item: Dispense::Drop(stack.with_count(left)),
+                item: Dispense::Craft {
+                    stack: stack.with_count(left),
+                    try_vehicle: target.is_none(),
+                },
             });
-            level.level_event(None, 1049, pos, 0);
-            let face = redstone::POWER_ORDER
-                .iter()
-                .position(|&d| d == facing)
-                .unwrap();
-            level.level_event(None, 2010, pos, face as i32);
         }
     }
     redstone::notify_comparators(level, pos);
