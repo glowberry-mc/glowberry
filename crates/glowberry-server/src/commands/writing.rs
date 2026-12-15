@@ -171,9 +171,33 @@ impl<'a> Resolver<'a> {
             }
             value
         } else if fields.compound("score").is_some() {
-            // No scoreboard objectives exist yet.
-            fields.remove("score");
-            Tag::string("")
+            let score = fields
+                .remove("score")
+                .and_then(Tag::into_compound)
+                .ok_or(Invalid)?;
+            let name = score.str("name").ok_or(Invalid)?;
+            let holder = if name.starts_with('@') {
+                let selected = self.select(name)?;
+                if selected.len() != 1 {
+                    return Err(Invalid);
+                }
+                super::scoreboard::holder(self.game, selected[0]).ok_or(Invalid)?
+            } else if name == "*"
+                && let Origin::Player(p) = self.origin
+            {
+                p.name.clone()
+            } else {
+                name.to_owned()
+            };
+            let board = self.game.world.board();
+            let objective = score.str("objective").ok_or(Invalid)?;
+            Tag::string(
+                board
+                    .objective(objective)
+                    .and_then(|id| board.score(&holder, id))
+                    .map(|s| s.value.to_string())
+                    .unwrap_or_default(),
+            )
         } else if fields.str("text").is_some() {
             if fields.len() == 1 {
                 *tag = fields.remove("text").unwrap();

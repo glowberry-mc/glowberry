@@ -174,6 +174,7 @@ impl Files {
     pub(super) fn save_level(&self, file: LevelFile) {
         match file {
             LevelFile::Sequences(data) => self.write_data(sequences::FILE, data),
+            LevelFile::Scoreboard(path, data) => self.write_data(path, data),
             LevelFile::Trader(data) => self.write_data(super::trader::FILE, data),
             LevelFile::EndFight(data) => self.write_data(end_exit::FILE, *data),
             LevelFile::Maps(save) => {
@@ -490,6 +491,9 @@ impl World {
             sky_darken: sky::darken(clocks.overworld_ticks(), rain_level, thunder_level),
             clocks,
             weather,
+            board: super::scoreboard::Board::load(|path| {
+                self.io.files().expect("inline IO").data(path)
+            }),
             trader: super::trader::TraderClock::load(
                 self.io
                     .files()

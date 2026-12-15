@@ -11,6 +11,7 @@ mod feedback;
 mod loot;
 mod names;
 mod recipe;
+mod scoreboard;
 mod summon;
 mod vanilla;
 mod world;
@@ -1200,6 +1201,30 @@ fn parse_arg<'a>(
     })
 }
 
+pub(super) fn player_name(board: &crate::world::scoreboard::Board, player: &Player) -> Text {
+    let Some(team) = board.team(&player.name) else {
+        return display_name(player);
+    };
+    let part = |key| {
+        team.data
+            .get(key)
+            .cloned()
+            .map(Text::from_nbt)
+            .unwrap_or_default()
+    };
+    let name = Text::plain(player.name.clone());
+    let mut text = Text::default()
+        .append(part("MemberNamePrefix"))
+        .append(name.clone())
+        .append(part("MemberNameSuffix"));
+    if let Some(colour) = team.data.str("TeamColor") {
+        text = text.color(colour.to_owned())
+    }
+    text.suggest_command(format!("/tell {} ", player.name))
+        .hover_entity("minecraft:player", player.uuid, name)
+        .insertion(player.name.clone())
+}
+
 pub(super) fn display_name(player: &Player) -> Text {
     let name = Text::plain(player.name.clone());
     name.clone()
@@ -1214,7 +1239,7 @@ fn target_name(game: &Game, target: arguments::Target) -> Option<Text> {
         Target::Player(conn) => game
             .all_players()
             .find(|p| p.conn == conn)
-            .map(display_name),
+            .map(|p| player_name(game.world.board(), p)),
         Target::Entity(dim, slot) => game
             .entity_sets()
             .find(|(id, _, _)| *id == dim)

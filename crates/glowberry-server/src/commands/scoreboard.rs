@@ -1,0 +1,187 @@
+//! Holders can be arbitrary names, selectors, or every tracked holder.
+use super::*;
+use crate::world::scoreboard::*;
+use bytes::Bytes;
+use glowberry_nbt::{Compound, Tag};
+use glowberry_protocol::packets::scoreboard as wire;
+
+mod bars;
+mod scores;
+mod teams;
+
+type ResultOf<T = ()> = Result<T, CommandError>;
+pub(super) fn register(commands: &mut Dispatcher) {
+    for (root, handler) in [
+        ("scoreboard", scores::scoreboard as NativeExecute),
+        ("trigger", scores::trigger),
+        ("team", teams::team),
+        ("bossbar", bars::bossbar),
+        ("waypoint", bars::waypoint),
+    ] {
+        commands.register(
+            Builder::literal(root)
+                .requires(if root == "trigger" { 0 } else { 2 })
+                .then(Builder::argument("args", CommandArgument::GreedyString).executes(handler)),
+        );
+    }
+    let team = commands.register(
+        Builder::literal("teammsg")
+            .then(Builder::argument("message", CommandArgument::Message).executes(teams::message)),
+    );
+    commands.register(Builder::literal("tm").redirect(team));
+}
+
+fn syntax() -> CommandError {
+    CommandError::new("command.unknown.argument")
+}
+fn error(key: &'static str, value: &str) -> CommandError {
+    CommandError::with_args(key, [value.to_owned().into()], None)
+}
+fn args<'a>(ctx: &'a Context<'_>) -> Cursor<'a> {
+    let Some(Argument::String(s)) = ctx.get("args") else {
+        unreachable!()
+    };
+    Cursor::new(s, 0)
+}
+fn send(game: &Game, body: Bytes) {
+    for p in game.all_players() {
+        p.send_bytes(body.clone());
+    }
+}
+fn reply(
+    game: &Game,
+    i: usize,
+    key: impl Into<Cow<'static, str>>,
+    values: impl Into<Vec<TranslationArg>>,
+) {
+    feedback(game, i, Text::translate(key, values))
+}
+fn label(n: &Compound) -> Text {
+    Text::from_nbt(
+        n.get("DisplayName")
+            .or_else(|| n.get("Name"))
+            .cloned()
+            .unwrap_or_else(|| Tag::string("")),
+    )
+}
+fn title(n: &Compound) -> Text {
+    let mut text = label(n);
+    if n.contains("CriteriaName") {
+        text = text.hover_text(Text::plain(n.str("Name").unwrap_or_default().to_owned()))
+    }
+    let mut title = Text::translate("chat.square_brackets", [text.into()]);
+    if let Some(colour) = n.str("TeamColor") {
+        title = title.color(colour.to_owned())
+    }
+    title
+}
+fn list(game: &Game, i: usize, key: &str, items: impl Iterator<Item = Text>) {
+    let items: Vec<_> = items.collect();
+    if items.is_empty() {
+        reply(game, i, format!("{key}.empty"), [])
+    } else {
+        reply(
+            game,
+            i,
+            format!("{key}.success"),
+            [
+                (items.len() as i32).into(),
+                list_text(items.into_iter()).into(),
+            ],
+        )
+    }
+}
+pub(super) fn holder(game: &Game, target: arguments::Target) -> Option<String> {
+    match target {
+        arguments::Target::Player(conn) => game
+            .all_players()
+            .find(|p| p.conn == conn)
+            .map(|p| p.name.clone()),
+        arguments::Target::Entity(dim, slot) => game
+            .entity_sets()
+            .find(|(d, _, _)| *d == dim)
+            .map(|(_, _, e)| Uuid::from_u128(e.identity(slot).1).to_string()),
+    }
+}
+impl<'a> Cursor<'a> {
+    fn token(&mut self) -> &'a str {
+        self.skip_whitespace();
+        let raw = self.rest().split_whitespace().next().unwrap_or_default();
+        self.pos += raw.len();
+        self.skip_whitespace();
+        raw
+    }
+    fn end(&self) -> ResultOf {
+        if self.rest().trim().is_empty() {
+            Ok(())
+        } else {
+            Err(syntax())
+        }
+    }
+    fn component(&mut self) -> ResultOf<Tag> {
+        self.skip_whitespace();
+        let value = match self.peek() {
+            Some('\'' | '"') => Tag::string(self.string()?),
+            Some('{') => Tag::compound(arguments::parse_compound(self)?),
+            Some(_) => Tag::string(self.token()),
+            None => return Err(syntax()),
+        };
+        self.end()?;
+        Ok(value)
+    }
+    fn holders(&mut self, game: &Game, i: usize) -> ResultOf<Vec<String>> {
+        self.skip_whitespace();
+        let names = if self.peek() == Some('@') {
+            let selector = Selector::parse(self, true, false, false)?;
+            self.skip_whitespace();
+            selector
+                .select_entities(game, Origin::Player(&game.players[i]))
+                .into_iter()
+                .filter_map(|t| holder(game, t))
+                .collect()
+        } else {
+            match self.token() {
+                "" => return Err(syntax()),
+                "*" => game
+                    .world
+                    .board()
+                    .holders
+                    .keys()
+                    .map(ToString::to_string)
+                    .collect(),
+                name => vec![name.into()],
+            }
+        };
+        if names.is_empty() {
+            return Err(CommandError::new("argument.scoreHolder.empty"));
+        }
+        Ok(names)
+    }
+    fn integer(&mut self, min: Option<i32>) -> ResultOf<i32> {
+        let n = arguments::parse_int(self, min, None)?;
+        self.end()?;
+        Ok(n)
+    }
+    fn boolean(&mut self) -> ResultOf<bool> {
+        let value = self.token().parse().map_err(|_| syntax())?;
+        self.end()?;
+        Ok(value)
+    }
+    fn format_value(&mut self) -> ResultOf<Option<Tag>> {
+        let kind = self.token();
+        let mut value = Compound::new().with("type", format!("minecraft:{kind}"));
+        match kind {
+            "" => return Ok(None),
+            "blank" => (),
+            "fixed" => {
+                value.insert("value", self.component()?);
+            }
+            "styled" => {
+                value.insert("style", arguments::parse_compound(self)?);
+            }
+            _ => return Err(syntax()),
+        }
+        self.end()?;
+        Ok(Some(Tag::compound(value)))
+    }
+}

@@ -299,6 +299,7 @@ impl Game {
                     self.wake_without_progress(index);
                     self.return_menu_items(index);
                 }
+                self.flush_scores();
                 self.save_players();
             }
         }
@@ -396,7 +397,7 @@ impl Game {
             player.inventory.selected() as i32,
         ));
         player.sent_vitals = None;
-        player.send(&player.experience.packet());
+        player.sync_experience();
 
         self.pair_with_others(&player);
         let index = self.add_player(player);
@@ -417,6 +418,7 @@ impl Game {
     }
 
     pub(super) fn remove_player(&mut self, index: usize, was_sleeping: bool) -> Player {
+        self.forget_waypoints(index);
         self.release_leads(self.players[index].entity_id);
         self.cut_line(index);
         let player = self.players.remove(index);

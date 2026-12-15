@@ -310,7 +310,7 @@ impl Game {
             let points = mend(player, &mut self.rng, picked.points, context);
             if points > 0 {
                 player.experience.add(points);
-                player.send(&player.experience.packet());
+                player.sync_experience();
             }
         }
         for (orb_id, player_id) in pickups {

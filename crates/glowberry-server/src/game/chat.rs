@@ -339,7 +339,7 @@ impl Game {
             "[Not Secure] "
         };
         info!("{prefix}<{}> {text}", sender.name);
-        self.deliver(index, text, None, self.chat_type, None);
+        self.deliver(index, text, None, self.chat_type, None, None);
     }
 
     pub(super) fn deliver(
@@ -349,12 +349,13 @@ impl Game {
         decoration: Option<Text>,
         kind: i32,
         targets: Option<(Vec<ConnId>, i32)>,
+        team: Option<Text>,
     ) {
         let sender = &self.players[index];
         let uuid = sender.uuid;
         let conn = sender.conn;
         let filter_sender = sender.client.text_filtering;
-        let name = commands::display_name(sender);
+        let name = commands::player_name(self.world.board(), sender);
         let masks = self.masks.take();
         let mut hidden = false;
         let signed = self.signed.take();
@@ -392,7 +393,7 @@ impl Game {
                 signed,
                 mask,
             };
-            if target_name.is_some() {
+            if target_name.is_some() && (team.is_none() || p.conn == conn) {
                 p.send(&packet);
             } else {
                 let slot = &mut bodies[usize::from(!mask.is_empty())];
@@ -420,7 +421,17 @@ impl Game {
                 }
             }
         };
-        if let Some((targets, outgoing)) = targets {
+        if let Some((targets, outgoing)) = targets.as_ref()
+            && let Some(title) = team.as_ref()
+        {
+            for p in self.all_players_mut().filter(|p| targets.contains(&p.conn)) {
+                send(
+                    p,
+                    if p.conn == conn { *outgoing } else { kind },
+                    Some(title),
+                )
+            }
+        } else if let Some((targets, outgoing)) = targets {
             for target in targets {
                 let Some(name) = self
                     .all_players()

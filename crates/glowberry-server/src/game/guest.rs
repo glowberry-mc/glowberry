@@ -596,8 +596,7 @@ unsafe extern "C" fn cb_give_xp(ctx: *mut c_void, conn_id: i64, points: c_int) {
         };
         if let Some(idx) = game.locate(conn_id as ConnId) {
             game.players[idx].experience.add(points);
-            let pkt = game.players[idx].experience.packet();
-            game.players[idx].send(&pkt);
+            game.players[idx].sync_experience();
         }
     })
 }

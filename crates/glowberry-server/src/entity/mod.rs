@@ -181,6 +181,7 @@ pub struct Entities {
     frames: Pool<frame::Frame>,
     mobs: Vec<Pool<Mob>>,
     pub links: riding::Links,
+    pub(crate) waypoints: Vec<(i32, u128, crate::game::scoreboard::Beacon)>,
     pub portal_exits: Vec<(ChunkPos, u64)>,
     order: Vec<Slot>,
     sections: HashMap<SectionKey, Vec<Slot>>,
@@ -535,6 +536,10 @@ impl Entities {
         let ty = mobs.get(entity.type_id).expect("registered mob type");
         let pool = usize::from(ty.pool);
         let (id, pos) = (entity.id, entity.pos);
+        if crate::game::scoreboard::mob_range(entity.extra.as_deref()) > 0. {
+            self.waypoints
+                .push((id, entity.uuid.as_u128(), Default::default()));
+        }
         let target = riding::LeadTarget::take(&mut entity);
         // A saved endpoint is only attached once its holder resolves.
         entity.flags.set_leashed(false);
