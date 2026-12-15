@@ -768,6 +768,7 @@ impl SpawnWorld<'_> {
                 || self.terrain.local_brightness(pos, shade),
                 random,
             ),
+            NaturalSpawn::Bat => bat_spawn(self.terrain, pos, shade, random),
             NaturalSpawn::Ghast => random.below(20) == 0,
             NaturalSpawn::LavaCreature | NaturalSpawn::Water(_) => {
                 unreachable!("fluid placement checked above")
@@ -857,6 +858,34 @@ fn slime_chunk(seed: i64, ChunkPos { x, z }: ChunkPos) -> bool {
         .wrapping_add(i64::from(z.wrapping_mul(z)) * 4_392_871)
         .wrapping_add(i64::from(z.wrapping_mul(389_711)));
     CarverRandom::new(salt ^ 987_234_911).below(10) == 0
+}
+
+/// Bats roll against darkened light before checking the floor, even at spawners.
+pub(super) fn bat_spawn(
+    world: &crate::world::World,
+    pos: BlockPos,
+    shade: u8,
+    random: &mut CarverRandom,
+) -> bool {
+    let Some(chunk) = world.loaded(ChunkPos::of_block(pos)) else {
+        return false;
+    };
+    let surface = chunk.height(0, (pos.x & 15) as usize, (pos.z & 15) as usize);
+    bat_roll(
+        pos.y,
+        surface,
+        || world.local_brightness(pos, shade),
+        random,
+    ) && tags::block::BATS_SPAWNABLE_ON.contains(
+        world
+            .block(BlockPos::new(pos.x, pos.y - 1, pos.z))
+            .block()
+            .0,
+    )
+}
+
+fn bat_roll(y: i32, surface: i32, light: impl FnOnce() -> u8, random: &mut CarverRandom) -> bool {
+    y < surface && !random.next_bool() && i32::from(light()) <= random.below(4)
 }
 
 fn slime_spawn(

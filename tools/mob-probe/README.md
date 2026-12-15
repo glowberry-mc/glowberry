@@ -1201,3 +1201,35 @@ Glowberry holds the exit chunk and its eight neighbours for 300 ticks
 from the last arrival. The usual unload pass runs every 20 ticks. The
 replay checks age on each tick with and without a second arrival, then
 checks that the item unloads and the empty Nether closes.
+
+## Bats
+
+Run these commands with a fresh recording directory.
+
+```sh
+tools/mob-probe/run.sh "$ref/bats" bats
+tools/mob-probe/run.sh "$ref/flight" bat-flight
+GLOWBERRY_BAT_TRACE="$ref/bats/mobs.txt" \
+GLOWBERRY_BAT_FLIGHT="$ref/flight/mobs.txt" \
+cargo test -p glowberry-server --lib game::mobs::bat
+```
+
+The first 14 rows check which ceiling states support roosting. The next
+nine compare incoming speeds of 0, 0.002 and 0.004 on each axis. Dying bats
+and bats with AI disabled lose drift below 0.003. A passenger loses all
+incoming velocity, steers and returns to its seat.
+
+A natural bat starts beneath a stone ceiling. The player moves to four
+blocks away, then either approaches to three blocks, removes the roof or
+leaves the bat to take one point of damage. The replay checks dimensions,
+health, age, tracking range, the empty hand interaction, position and motion
+through the roost, the saved `BatFlags` byte and metadata field 16, then drops
+and experience. A listener records level events and sounds each tick. Approach
+and loss of support send event 1025. A hit plays only the hurt sound.
+
+Four bats fly for 300 ticks each in open air. The replay infers the direction
+of steering on each axis from the displacement and previous velocity. It checks
+position, velocity and unwrapped yaw every tick without requiring the two
+servers to choose the same random targets. The [spawn probe](../spawn-probe/README.md#bats)
+checks the ambient packs and the [despawn recording](../spawn-probe/README.md#natural-categories-and-ordinary-spawners)
+checks distances and idle rolls.

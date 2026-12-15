@@ -1754,7 +1754,7 @@ fn idle_rolls_match_vanilla() {
     game.world.set_difficulty(Difficulty::Normal);
     join_probe(&mut game, [8., -60., 8.]);
     let trace = std::fs::read_to_string(path).unwrap();
-    let mut cases = 0;
+    let mut bat_cases = 0;
     for row in trace
         .lines()
         .filter_map(|row| row.strip_prefix("idle-roll "))
@@ -1787,9 +1787,33 @@ fn idle_rolls_match_vanilla() {
         }
         assert_eq!(game.check_despawn(slot, 11), fields[5] == "true", "{row}");
         assert_eq!(game.rng.clone().next_u64(), expected.next_u64(), "{row}");
-        cases += 1;
+        if fields[0] == "minecraft:bat" {
+            bat_cases += 1;
+        }
     }
-    assert!(cases > 0);
+    assert_eq!(bat_cases, 28);
+    let mut distances = Vec::new();
+    for row in trace
+        .lines()
+        .filter_map(|line| line.strip_prefix("despawn-type minecraft:bat "))
+    {
+        let (distance, removed) = row.split_once(' ').unwrap();
+        let distance = distance.parse::<i32>().unwrap();
+        let slot = game
+            .summon(
+                "minecraft:bat",
+                [8. + f64::from(distance), -60., 8.],
+                glowberry_nbt::Compound::new(),
+            )
+            .unwrap();
+        assert_eq!(
+            game.check_despawn(slot, 11),
+            removed.parse::<bool>().unwrap(),
+            "{row}"
+        );
+        distances.push(distance);
+    }
+    assert_eq!(distances, [32, 129]);
     game.world.shutdown();
 }
 
@@ -2222,17 +2246,9 @@ fn cap_layouts_match_vanilla() {
             z: 0,
         };
         game.entities.remove_where(|_, slot| slot.is_mob());
-        let origin = ChunkPos { x: 0, z: 0 };
-        game.entity_chunks.entry(origin).or_default().raw_counts = None;
-        if f[3] == "minecraft:bat" {
-            let mut counts = [0; Category::ALL.len()];
-            counts[n(4)] = n(5) as u32;
-            game.entity_chunks.get_mut(&origin).unwrap().raw_counts = Some(Box::new(counts));
-        } else {
-            for _ in 0..n(5) {
-                game.summon(f[3], [8., -60., 8.], Default::default())
-                    .unwrap();
-            }
+        for _ in 0..n(5) {
+            game.summon(f[3], [8., -60., 8.], Default::default())
+                .unwrap();
         }
         let (cycle, mut world) = replay_world(&mut game);
         let mut total = cycle.count(&world);
@@ -2255,5 +2271,260 @@ fn cap_layouts_match_vanilla() {
         cases += 1;
     }
     assert!(cases > 0);
+    game.world.shutdown();
+}
+
+#[test]
+fn bat_spawns_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_BAT_SPAWNS") else {
+        return;
+    };
+    let biomes = glowberry_data::SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
+    let mut packs = 0;
+    let mut rolls = 0;
+    let mut night = false;
+    for row in std::fs::read_to_string(path).unwrap().lines() {
+        let fields: Vec<_> = row.split_whitespace().collect();
+        match fields.as_slice() {
+            ["pack", name, expected @ ..] => {
+                let biome = biomes.id_of(name).unwrap() as u16;
+                let entries = spawns::natural(biome, Category::Ambient).entries;
+                let actual: Vec<_> = entries
+                    .iter()
+                    .flat_map(|entry| {
+                        [
+                            entry.entity.name().to_owned(),
+                            entry.weight.to_string(),
+                            entry.min.to_string(),
+                            entry.max.to_string(),
+                        ]
+                    })
+                    .collect();
+                assert_eq!(actual, *expected, "{row}");
+                packs += 1;
+            }
+            ["roll", _, _, y, light, "true", bits, next] => {
+                let mut rng = CarverRandom::new(1);
+                let y = y.parse().unwrap();
+                let light = light.parse().unwrap();
+                let mut actual = 0_i64;
+                for i in 0..64 {
+                    if bat_roll(y, 64, || light, &mut rng) {
+                        actual |= 1_i64 << i;
+                    }
+                }
+                assert_eq!(actual, bits.parse::<i64>().unwrap(), "{row}");
+                assert_eq!(rng.next_i32(), next.parse::<i32>().unwrap(), "{row}");
+                rolls += 1;
+            }
+            ["night", sky, shade, bits, next] => {
+                let (mut game, _dir) = flat_game();
+                game.world.set_day_time(18_000);
+                for x in -1..=1 {
+                    for z in -1..=1 {
+                        load(&mut game, ChunkPos { x, z });
+                    }
+                }
+                for x in 0..16 {
+                    for z in 0..16 {
+                        game.world.set_block(BlockPos::new(x, -58, z), block::STONE);
+                    }
+                }
+                game.world.settle_test_light();
+                let pos = BlockPos::new(8, -60, 8);
+                assert_eq!(game.world.sky_light(pos), sky.parse::<u8>().unwrap());
+                assert_eq!(current_shade(&game.world), shade.parse::<u8>().unwrap());
+                assert!(
+                    game.world.sky_light(pos) > 3
+                        && game.world.local_brightness(pos, current_shade(&game.world)) == 0
+                );
+                let mut rng = CarverRandom::new(1);
+                let mut actual = 0_i64;
+                for i in 0..64 {
+                    if bat_spawn(&game.world, pos, current_shade(&game.world), &mut rng) {
+                        actual |= 1_i64 << i;
+                    }
+                }
+                assert_eq!(actual, bits.parse::<i64>().unwrap(), "{row}");
+                assert_eq!(rng.next_i32(), next.parse::<i32>().unwrap(), "{row}");
+                game.world.shutdown();
+                night = true;
+            }
+            ["date", ..] => {}
+            _ => panic!("{row}"),
+        }
+    }
+    assert_eq!(packs, biomes.entries.len());
+    assert_eq!(rolls, 198);
+    assert!(night);
+}
+
+#[test]
+fn bat_plots_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_BAT_PLOTS") else {
+        return;
+    };
+    let (mut game, _dir) = flat_game();
+    for x in -1..=1 {
+        for z in -1..=1 {
+            load(&mut game, ChunkPos { x, z });
+        }
+    }
+    let ty = crate::entity::mob::test_type("minecraft:bat");
+    let mut counts = [0; 3];
+    let mut previous = None;
+    for row in std::fs::read_to_string(path).unwrap().lines() {
+        let fields: Vec<_> = row.split_whitespace().collect();
+        let value = |prefix: &str| fields.iter().find_map(|f| f.strip_prefix(prefix)).unwrap();
+        let (floor, y, sky, time, reason) = match fields.as_slice() {
+            ["dark", time, reason, ..] => {
+                counts[0] += 1;
+                (
+                    "minecraft:stone",
+                    0,
+                    value("sky=").parse().unwrap(),
+                    *time,
+                    *reason,
+                )
+            }
+            ["floor", floor, reason, ..] => {
+                counts[1] += 1;
+                (*floor, 0, 0, "noon", *reason)
+            }
+            ["case", _, time, ..] => {
+                counts[2] += 1;
+                (
+                    value("below=Block{").strip_suffix('}').unwrap(),
+                    value("y=").parse().unwrap(),
+                    value("sky=").parse().unwrap(),
+                    *time,
+                    "NATURAL",
+                )
+            }
+            _ => panic!("{row}"),
+        };
+        game.world.set_day_time(match time {
+            "noon" => 6000,
+            "sunset" => 12500,
+            "midnight" => 18000,
+            _ => panic!("{row}"),
+        });
+        let pos = BlockPos::new(8, y, 8);
+        // Each step in from the edge of the overhang removes one sky light level.
+        if previous != Some((y, sky)) {
+            if let Some((old, _)) = previous {
+                for x in -6..=22 {
+                    for z in -6..=22 {
+                        game.world
+                            .set_block(BlockPos::new(x, old + 2, z), block::AIR);
+                    }
+                }
+                game.world
+                    .set_block(BlockPos::new(8, old - 1, 8), block::AIR);
+            }
+            let radius = 14 - i32::from(sky);
+            for x in 8 - radius..=8 + radius {
+                for z in 8 - radius..=8 + radius {
+                    game.world
+                        .set_block(BlockPos::new(x, y + 2, z), block::STONE);
+                }
+            }
+            previous = Some((y, sky));
+        }
+        let state = glowberry_data::BlockId::from_name(floor)
+            .unwrap()
+            .default_state();
+        game.world.set_block(BlockPos::new(8, y - 1, 8), state);
+        game.world.settle_test_light();
+        let shade = current_shade(&game.world);
+        assert_eq!(game.world.sky_light(pos), sky, "{row}");
+        let light = if fields[0] == "floor" {
+            value("light=")
+        } else {
+            assert_eq!(shade, value("darken=").parse::<u8>().unwrap(), "{row}");
+            value("maxlocal=")
+        };
+        assert_eq!(
+            game.world.local_brightness(pos, shade),
+            light.parse::<u8>().unwrap(),
+            "{row}"
+        );
+        game.spawning.random = CarverRandom::new(1);
+        let mut actual = 0_i64;
+        for i in 0..64 {
+            let allowed = match reason {
+                "NATURAL" => {
+                    let (cycle, world) = replay_world(&mut game);
+                    world.ground_allows(
+                        pos,
+                        ty,
+                        ty.natural_spawn().unwrap(),
+                        shade,
+                        &mut cycle.random,
+                    )
+                }
+                "SPAWNER" => game.spawner_allows(ty, [8.5, f64::from(y), 8.5], None),
+                _ => panic!("{row}"),
+            };
+            if allowed {
+                actual |= 1_i64 << i;
+            }
+        }
+        assert_eq!(actual, value("bits=").parse::<i64>().unwrap(), "{row}");
+        assert_eq!(
+            game.spawning.random.next_i32(),
+            value("next=").parse::<i32>().unwrap(),
+            "{row}"
+        );
+    }
+    assert_eq!(counts, [36, 20, 20]);
+    game.world.shutdown();
+}
+
+#[test]
+fn ambient_pass_places_bats_below_the_surface_on_peaceful() {
+    let (mut game, _dir) = flat_game();
+    game.world.set_difficulty(Difficulty::Peaceful);
+    let chunk = ChunkPos { x: 4, z: 0 };
+    load(&mut game, chunk);
+    join_probe(&mut game, [8., -60., 8.]);
+    for x in 64..80 {
+        for z in 0..16 {
+            game.world.set_block(BlockPos::new(x, -61, z), block::STONE);
+            game.world.set_block(BlockPos::new(x, -58, z), block::STONE);
+            if x == 64 || x == 79 || z == 0 || z == 15 {
+                for y in -60..=-59 {
+                    game.world.set_block(BlockPos::new(x, y, z), block::STONE);
+                }
+            }
+        }
+    }
+    game.world.settle_test_light();
+    game.spawning.collect_anchors(&game.players, true);
+    let (cycle, mut world) = replay_world(&mut game);
+    let mut placed = 0;
+    for _ in 0..256 {
+        placed = cycle.try_chunk(
+            &mut world,
+            chunk,
+            Category::Ambient,
+            15,
+            [-1024., -60., -1024.],
+            10,
+        );
+        if placed != 0 {
+            break;
+        }
+    }
+    assert!((1..=4).contains(&placed));
+    let bats = game
+        .entities
+        .mob_slots()
+        .filter(|&s| {
+            let mob = game.entities.mob(s);
+            mob.type_id.name() == "minecraft:bat" && mob.pos[1] == -60. && mob.age == 0
+        })
+        .count();
+    assert_eq!(bats, placed as usize);
     game.world.shutdown();
 }

@@ -399,3 +399,37 @@ The replay compares complete equipment and drop chance compounds, including
 trims and enchantments, as well as positions, ages, delays and the next draw.
 Seed 10577660 puts the candidate inside the player in all three search modes.
 A blocked attempt retries on the next tick. A full nearby cap resets the delay.
+
+## Bats
+
+```sh
+tools/spawn-probe/run.sh bat-spawns > "$ref/bat-spawns.txt"
+for mode in bat-dark bat-floor bat-night3; do
+    tools/mob-probe/run.sh "$ref/$mode" "$mode"
+done
+cat "$ref"/{bat-dark,bat-floor,bat-night3}/mobs.txt > "$ref/bat-plots.txt"
+GLOWBERRY_BAT_SPAWNS="$ref/bat-spawns.txt" GLOWBERRY_BAT_PLOTS="$ref/bat-plots.txt" \
+cargo test -p glowberry-server --lib -- bat_spawns_match_vanilla bat_plots_match_vanilla
+```
+
+The recording includes every biome, including empty ambient lists. Each
+placement row records 64 decisions as a bit mask and the next random draw.
+The stone floor sits below the candidate and the world surface is fixed at
+64. Both natural spawning and ordinary spawners reject y 64 and above
+before drawing. Below that, half the attempts fail before the light roll.
+
+The last row is a grass floor under a roof at midnight. Grass rules out
+every attempt, even in darkness. The `bat-floor` plots check ten floors in
+sealed rooms. Natural spawns and ordinary spawners both check
+`#minecraft:bats_spawnable_on` (overworld base stone) after the random draws.
+
+The `bat-dark` plots vary the overhang above stone at noon, dusk and midnight.
+At sky light 7, darkening of 11 gives the same rolls as light 0. The
+`bat-night3` plots repeat the stone and grass comparison at different heights.
+The category probe also checks bats at 32 and 129 blocks and at seven
+distances with 600 and 601 idle ticks, forcing both outcomes of the 1 in 800 roll.
+
+To compare dates, run the probe with a process-local clock override and
+check the date and Halloween flag in its first line. In 26.4 the rolls
+matched on 20 October, 31 October, 3 November and 15 December, even when
+the flag was true. See the [roost plots](../mob-probe/README.md#bats).
