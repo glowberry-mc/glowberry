@@ -238,6 +238,9 @@ const EQUIPMENT: [&str; 8] = [
 
 impl Mob {
     pub fn equip_loot(&mut self, name: &str, stack: &glowberry_protocol::item::ItemStack) {
+        if name == "feet" {
+            self.sync.flags |= super::MobSync::BOOTS_CHANGED;
+        }
         let extra = std::sync::Arc::make_mut(self.extra.get_or_insert_with(Default::default));
         for name in ["equipment", "drop_chances"] {
             if extra.compound(name).is_none() {
@@ -309,6 +312,9 @@ impl Mob {
             .unwrap();
         if damage >= max {
             equipment.remove(slot);
+            if slot == "feet" {
+                self.sync.flags |= super::MobSync::BOOTS_CHANGED;
+            }
             return true;
         }
         let saved = equipment.compound_mut(slot).unwrap();

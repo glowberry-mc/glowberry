@@ -69,6 +69,7 @@ impl Game {
             return;
         }
 
+        let context = player.enchantment_context(&self.world);
         player
             .statistics
             .used(player.inventory.slot(hand_slot).item());
@@ -87,7 +88,7 @@ impl Game {
                 enchantments::ANY,
                 kind,
                 0.0,
-                Default::default(),
+                context,
                 Some(&mut self.rng),
             )
         };

@@ -306,7 +306,8 @@ impl Game {
             let picked = self.entities.orb_mut(picked);
             picked.count -= 1;
             pickups.push((picked.id, player.entity_id));
-            let points = mend(player, &mut self.rng, picked.points);
+            let context = player.enchantment_context(&self.world);
+            let points = mend(player, &mut self.rng, picked.points, context);
             if points > 0 {
                 player.experience.add(points);
                 player.send(&player.experience.packet());
@@ -343,7 +344,12 @@ impl Game {
     }
 }
 
-fn mend(player: &mut Player, rng: &mut crate::rng::Rng, mut points: i32) -> i32 {
+fn mend(
+    player: &mut Player,
+    rng: &mut crate::rng::Rng,
+    mut points: i32,
+    context: EnchantContext,
+) -> i32 {
     while points > 0 {
         let mut candidates = [0; 6];
         let mut count = 0;
@@ -375,7 +381,7 @@ fn mend(player: &mut Player, rng: &mut crate::rng::Rng, mut points: i32) -> i32 
             enchanting::ANY,
             glowberry_data::enchantments::ValueKind::RepairWithXp,
             points as f32,
-            EnchantContext::default(),
+            context,
             None,
         ) as i32;
         if capacity <= 0 {

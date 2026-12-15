@@ -138,7 +138,7 @@ pub enum Sound {
 #[derive(Clone, Copy, Debug)]
 pub enum Action {
     Sounds(Sound, &'static [&'static str]),
-    LocationAttribute(&'static str, &'static str, u8, Amount),
+    LocationAttribute(u8, &'static str, &'static str, u8, Amount),
     LocationWear(Amount),
     TickParticle(&'static str, &'static [Amount; 4]),
     TickSound(&'static str, f32, f32, f32),

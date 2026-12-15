@@ -677,15 +677,12 @@ impl MobSync {
     const ARROWS_CHANGED: u8 = 4;
     const EFFECTS_CHANGED: u8 = 8;
     const BOOST_CHANGED: u8 = 16;
-    const LOCATION_ACTIVE: u8 = 32;
+    const BOOTS_CHANGED: u8 = 32;
 
-    pub fn location_active(self) -> bool {
-        self.flags & Self::LOCATION_ACTIVE != 0
-    }
-
-    pub fn set_location_active(&mut self, active: bool) {
-        self.flags =
-            (self.flags & !Self::LOCATION_ACTIVE) | (u8::from(active) * Self::LOCATION_ACTIVE);
+    pub fn take_boots_changed(&mut self) -> bool {
+        let changed = self.flags & Self::BOOTS_CHANGED != 0;
+        self.flags &= !Self::BOOTS_CHANGED;
+        changed
     }
 
     pub fn boost_changed(self) -> bool {
@@ -873,7 +870,7 @@ impl Mob {
                 velocity: [0.0; 3],
                 angles: [0; 3],
                 dirty: false,
-                flags: 0,
+                flags: MobSync::BOOTS_CHANGED,
                 arrows_stuck: 0,
                 arrow_decay: 0,
             },
@@ -995,22 +992,8 @@ impl Mob {
     }
 
     pub fn speed(&self) -> f64 {
-        let mut adjustment = crate::effects::freezing_slowdown(self.frozen_ticks);
-        if self.sync.location_active() {
-            for (level, effect) in
-                crate::enchantments::effects(&self.equipment("feet"), crate::enchantments::FEET)
-            {
-                if let glowberry_data::enchantments::Action::LocationAttribute(
-                    "minecraft:movement_speed",
-                    _,
-                    0,
-                    amount,
-                ) = effect.action
-                {
-                    adjustment += f64::from(amount.value(level));
-                }
-            }
-        }
+        let adjustment = crate::effects::freezing_slowdown(self.frozen_ticks)
+            + f64::from(self.effects.location_speed());
         let Some(hostile) = &self.ty.hostile else {
             return (self.ty.speed
                 + self.ty.hooks.speed_bonus.map_or(0.0, |bonus| bonus(self))
@@ -1556,6 +1539,20 @@ impl Mob {
             };
             friction
         };
+        if !wet && !in_lava {
+            let [x, y, z] = self.pos;
+            let factor = terrain
+                .block(block_at([x, y - 0.500001, z]))
+                .block()
+                .data()
+                .speed_factor;
+            if factor != 1. {
+                let efficiency = self.effects.location_efficiency().clamp(0., 1.);
+                let scale = f64::from(factor + (1. - factor) * efficiency);
+                self.vel[0] *= scale;
+                self.vel[2] *= scale;
+            }
+        }
         self.vel[0] *= friction;
         self.vel[2] *= friction;
         if in_lava && !self.on_ground {

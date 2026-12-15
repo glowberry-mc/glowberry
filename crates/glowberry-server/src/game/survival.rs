@@ -708,7 +708,7 @@ impl Game {
                     points,
                     EnchantContext {
                         item: Some(tool.item()),
-                        ..EnchantContext::default()
+                        ..Living::Player(index).enchantment_context(self)
                     },
                     Some(&mut self.rng),
                 ) as i32;
@@ -1147,13 +1147,8 @@ impl Game {
                 self.hurt_from_landing(index, vitals::Landing { distance, floor });
             }
         }
-        let player = &self.players[index];
-        if player.on_ground
-            && player.controls.vehicle == 0
-            && crate::entity::mob::block_at(from) != crate::entity::mob::block_at(to)
-        {
-            let boots = player.inventory.slot(8).clone();
-            self.frost_walk(to, &boots);
+        if crate::entity::mob::block_at(from) != crate::entity::mob::block_at(to) {
+            self.player_frost(index);
         }
     }
 
@@ -1396,7 +1391,7 @@ impl Game {
                 facing.map(|_| "minecraft:player")
             },
             damage: Some(kind.registry_name()),
-            ..EnchantContext::default()
+            ..Living::Player(index).enchantment_context(self)
         };
         let uses_effects = !kind.has(damage_tags::BYPASSES_EFFECTS)
             && !kind.has(damage_tags::BYPASSES_ENCHANTMENTS);
@@ -1802,6 +1797,8 @@ impl Game {
         // A fast respawn can remove the old body before its twentieth tick.
         if self.players[index].vitals.is_dead() {
             self.release_effects(Living::Player(index));
+            self.players[index].age = 0;
+            self.players[index].boots_changed = true;
         }
         let arrived = self.dimension() != dimension;
         let index = if arrived {

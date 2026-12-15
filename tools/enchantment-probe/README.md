@@ -46,7 +46,10 @@ cargo test -p glowberry-data every_vanilla_enchantment_bakes
 
 The effects recording follows Soul Speed III from stone to soul sand,
 through the air, back to stone and onto soul soil. It compares both movement
-attributes. Lunge uses a 30 degree pitch at six and seven food points for
+attributes and their slot-qualified modifier ids. A stationary tick after a
+floor replacement checks when the boost expires. A pig supplies the sound
+source and particle bounds, and its horizontal velocity on soul sand with
+and without the boots. Frost Walker runs mounted and on foot. Lunge uses a 30 degree pitch at six and seven food points for
 each level. The replay checks the motion packet, exhaustion and wear.
 The item cases cover fishing time and luck together, Loyalty, Riptide,
 Piercing, charging and spin sounds, equipment slots and modifier ids,

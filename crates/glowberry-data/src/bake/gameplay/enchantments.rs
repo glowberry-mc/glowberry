@@ -263,8 +263,8 @@ impl Decoder<'_> {
             }
             Predicate::SURFACE => Condition::Surface(self.set(raw.set)),
             Predicate::SPEED => Condition::MinSpeed(raw.amount.values[0]),
-            Predicate::PERIOD => Condition::Period(raw.amount.values[0] as u32),
-            Predicate::FOOD => Condition::Food(raw.amount.values[0] as i32),
+            Predicate::PERIOD => Condition::Period(raw.amount.values[0].to_bits()),
+            Predicate::FOOD => Condition::Food(raw.amount.values[0].to_bits() as i32),
             Predicate::ENTITY => {
                 Condition::Entity(TARGETS[usize::from(raw.arg)].1, self.set(raw.set))
             }
@@ -314,6 +314,7 @@ impl Decoder<'_> {
             EffectRecord::SOUNDS => Action::Sounds(SOUNDS[usize::from(raw.arg)].1, sounds),
             EffectRecord::WEAR => Action::LocationWear(amounts[0]),
             EffectRecord::LOCATION_ATTRIBUTE => Action::LocationAttribute(
+                raw.arg,
                 self.values.str(raw.name),
                 self.values.str(raw.id),
                 raw.op,
@@ -450,12 +451,14 @@ pub(in crate::bake) fn bake(
     values: &mut Writer,
 ) -> Result<(Root, Span<u32>), Error> {
     let registry = SyncedRegistry::get(ENCHANTMENT).expect("enchantment registry");
+    let mut location_groups = 0;
     let mut definitions = Vec::with_capacity(registry.entries.len());
     for name in registry.entries {
         let file = File::resource("enchantment", name);
         let json = file.read(source)?;
         definitions.push(
             Baker {
+                location_groups: &mut location_groups,
                 out,
                 values,
                 file: &file,
@@ -493,9 +496,80 @@ pub(in crate::bake) fn bake(
 }
 
 struct Baker<'a> {
+    location_groups: &'a mut u32,
     out: &'a mut Writer,
     values: &'a mut Writer,
     file: &'a File,
+}
+
+/// Inputs supplied by each runtime query. Nested conditions inherit the
+/// same inputs. Item-only and projectile-only queries have no wearer.
+#[derive(Clone, Copy, Default)]
+struct Inputs {
+    living: bool,
+    combat: bool,
+    tool: bool,
+    random: bool,
+    block_hit: bool,
+    active: bool,
+}
+
+impl Inputs {
+    fn for_effect(effect: &EffectRecord) -> Self {
+        let mut inputs = Self::default();
+        match effect.kind {
+            EffectRecord::VALUE => match VALUE_KINDS[usize::from(effect.arg)].1 {
+                ValueKind::Damage
+                | ValueKind::Knockback
+                | ValueKind::Protection
+                | ValueKind::ArmourEffectiveness
+                | ValueKind::SmashDamage
+                | ValueKind::EquipmentDrops => inputs.combat = true,
+                ValueKind::BlockExperience | ValueKind::AmmoUse => {
+                    inputs.living = true;
+                    inputs.tool = true;
+                    inputs.random =
+                        VALUE_KINDS[usize::from(effect.arg)].1 == ValueKind::BlockExperience;
+                }
+                ValueKind::ItemDamage => {
+                    inputs.tool = true;
+                    inputs.random = true;
+                }
+                ValueKind::FishingTimeReduction | ValueKind::FishingLuckBonus => {
+                    inputs.living = true;
+                    inputs.random = true;
+                }
+                ValueKind::RepairWithXp
+                | ValueKind::ProjectileCount
+                | ValueKind::ProjectileSpread => inputs.living = true,
+                ValueKind::SpinStrength
+                | ValueKind::ChargeTime
+                | ValueKind::Piercing
+                | ValueKind::Loyalty => (),
+            },
+            EffectRecord::LIGHTNING if effect.arg != 0 => inputs.block_hit = true,
+
+            EffectRecord::INFLICT => {
+                inputs.combat = true;
+                inputs.random = true;
+            }
+            EffectRecord::LIGHTNING | EffectRecord::DAMAGE_IMMUNITY | EffectRecord::IGNITE => {
+                inputs.combat = true
+            }
+            EffectRecord::RETALIATE
+            | EffectRecord::PARTICLE
+            | EffectRecord::SOUND
+            | EffectRecord::WEAR
+            | EffectRecord::LUNGE
+            | EffectRecord::FROST => {
+                inputs.living = true;
+                inputs.random = true;
+            }
+            _ => (),
+        }
+        inputs.living |= inputs.combat;
+        inputs
+    }
 }
 
 impl Baker<'_> {
@@ -540,6 +614,13 @@ impl Baker<'_> {
                 .as_object()
                 .ok_or_else(|| file.invalid("expected an effects object"))?;
             for (component, value) in components {
+                if matches!(
+                    component.as_str(),
+                    "minecraft:tick" | "minecraft:location_changed"
+                ) && slots != 4
+                {
+                    return Err(file.invalid(format!("{component} requires the feet slot")));
+                }
                 let before = effects.len();
                 if component == "minecraft:attributes" {
                     // Vanilla keys equipment modifiers by slot. Bake the full ids once.
@@ -669,7 +750,7 @@ impl Baker<'_> {
         Ok(raw)
     }
 
-    fn location(&mut self, json: &Value) -> Result<Predicate, Error> {
+    fn location(&mut self, json: &Value, allow_block: bool) -> Result<Predicate, Error> {
         let mut terms = Vec::new();
         for (key, value) in json
             .as_object()
@@ -677,7 +758,11 @@ impl Baker<'_> {
         {
             match key.as_str() {
                 "can_see_sky" => terms.push(self.flag(key, value)?),
-                "block" => {
+                "block"
+                    if allow_block
+                        && value == &serde_json::json!({"blocks":value["blocks"]})
+                        && !value["blocks"].is_null() =>
+                {
                     let mut raw = Predicate::zeroed();
                     raw.kind = Predicate::SURFACE;
                     raw.set = self.set(&value["blocks"], "minecraft:block")?;
@@ -693,21 +778,37 @@ impl Baker<'_> {
         })
     }
 
-    fn predicate(&mut self, json: &Value) -> Result<Predicate, Error> {
+    fn predicate(&mut self, json: &Value, inputs: Inputs) -> Result<Predicate, Error> {
         let file = self.file;
         let mut raw = Predicate::zeroed();
+        let Inputs {
+            living,
+            combat,
+            block_hit,
+            ..
+        } = inputs;
+        if let Some(object) = json.as_object() {
+            let expected = if json["type"] == "minecraft:entity_properties" {
+                3
+            } else {
+                2
+            };
+            if object.len() != expected {
+                return Err(file.invalid("unsupported condition fields"));
+            }
+        }
         raw.kind = match json["type"].as_str() {
             None if json.is_null() => Predicate::ALWAYS,
             None => return Err(file.invalid("missing enchantment condition type")),
-            Some("minecraft:enchantment_active_check") => {
+            Some("minecraft:enchantment_active_check") if inputs.active => {
                 return self.flag("active", &json["active"]);
             }
-            Some("minecraft:weather_check")
-                if json.as_object().is_some_and(|obj| obj.len() == 2) =>
-            {
+            Some("minecraft:weather_check") if living || block_hit => {
                 return self.flag("thundering", &json["thundering"]);
             }
-            Some("minecraft:location_check") => return self.location(&json["predicate"]),
+            Some("minecraft:location_check") if living || block_hit => {
+                return self.location(&json["predicate"], block_hit);
+            }
             Some("minecraft:entity_properties") => {
                 let target = TARGETS
                     .iter()
@@ -720,12 +821,17 @@ impl Baker<'_> {
                 {
                     let mut term = Predicate::zeroed();
                     match key.as_str() {
-                        "minecraft:entity_type" => {
+                        "minecraft:entity_type"
+                            if (living && target == 0) || combat || (block_hit && target == 0) =>
+                        {
                             term.arg = target as u8;
                             term.kind = Predicate::ENTITY;
                             term.set = self.set(value, "minecraft:entity_type")?;
                         }
-                        _ if target != 0 => {
+                        "minecraft:location" if target == 0 && living => {
+                            term = self.location(value, false)?
+                        }
+                        _ if target != 0 || !living => {
                             return Err(file.invalid(format!("unsupported {key} target")));
                         }
                         "minecraft:flags" => {
@@ -733,6 +839,14 @@ impl Baker<'_> {
                                 .as_object()
                                 .ok_or_else(|| file.invalid("expected flags"))?
                             {
+                                if !matches!(
+                                    flag.as_str(),
+                                    "is_flying" | "is_on_ground" | "is_fall_flying" | "is_in_water"
+                                ) {
+                                    return Err(
+                                        file.invalid(format!("unsupported entity flag {flag}"))
+                                    );
+                                }
                                 terms.push(self.flag(flag, expected)?);
                             }
                             continue;
@@ -740,10 +854,13 @@ impl Baker<'_> {
                         "minecraft:vehicle" if value == &serde_json::json!({}) => {
                             term = self.flag("vehicle", &Value::Bool(true))?
                         }
-                        "minecraft:location" | "minecraft:movement_affected_by" => {
-                            term = self.location(value)?
-                        }
+                        "minecraft:movement_affected_by" => term = self.location(value, true)?,
                         "minecraft:movement" => {
+                            if value
+                                != &serde_json::json!({"horizontal_speed":{"min":value["horizontal_speed"]["min"]}})
+                            {
+                                return Err(file.invalid("unsupported movement predicate"));
+                            }
                             term.kind = Predicate::SPEED;
                             term.amount.values[0] =
                                 file.float(&value["horizontal_speed"]["min"], "minimum speed")?;
@@ -754,7 +871,7 @@ impl Baker<'_> {
                             if period == 0 {
                                 return Err(file.invalid("zero period"));
                             }
-                            term.amount.values[0] = period as f32;
+                            term.amount.values[0] = f32::from_bits(period);
                         }
                         "minecraft:type_specific/player" => {
                             terms.push(self.flag("player", &Value::Bool(true))?);
@@ -764,9 +881,13 @@ impl Baker<'_> {
                             if value == &serde_json::json!({"gamemode":["creative"]}) {
                                 term = self.flag("creative", &Value::Bool(true))?;
                             } else {
+                                let min = &value["food"]["level"]["min"];
+                                if value != &serde_json::json!({"food":{"level":{"min":min}}}) {
+                                    return Err(file.invalid("unsupported player predicate"));
+                                }
                                 term.kind = Predicate::FOOD;
-                                term.amount.values[0] =
-                                    file.float(&value["food"]["level"]["min"], "minimum food")?;
+                                let min: i32 = file.integer(min, "minimum food")?;
+                                term.amount.values[0] = f32::from_bits(min as u32);
                             }
                         }
                         _ => {
@@ -778,7 +899,7 @@ impl Baker<'_> {
                 raw.terms = self.out.slice_shared(&terms);
                 Predicate::ALL
             }
-            Some("minecraft:damage_source_properties") => {
+            Some("minecraft:damage_source_properties") if combat => {
                 let predicate = &json["predicate"];
                 if !predicate.as_object().is_some_and(|obj| obj.len() == 1) {
                     return Err(file.invalid("unsupported compound damage predicate"));
@@ -787,6 +908,9 @@ impl Baker<'_> {
                     let tags = tags
                         .iter()
                         .map(|tag| {
+                            if !tag.as_object().is_some_and(|obj| obj.len() == 2) {
+                                return Err(file.invalid("unsupported damage tag fields"));
+                            }
                             let id = file.text(&tag["id"], "damage tag id")?;
                             let expected = tag["expected"]
                                 .as_bool()
@@ -806,7 +930,7 @@ impl Baker<'_> {
                     return Err(file.invalid("unsupported damage predicate"));
                 }
             }
-            Some("minecraft:match_tool") => {
+            Some("minecraft:match_tool") if inputs.tool => {
                 if !json["predicate"]
                     .as_object()
                     .is_some_and(|obj| obj.len() == 1)
@@ -821,7 +945,7 @@ impl Baker<'_> {
                 let terms = file
                     .array(&json["terms"], "terms")?
                     .iter()
-                    .map(|term| self.predicate(term))
+                    .map(|term| self.predicate(term, inputs))
                     .collect::<Result<Vec<_>, _>>()?;
                 raw.terms = self.out.slice_shared(&terms);
                 if json["type"] == "minecraft:any_of" {
@@ -831,11 +955,14 @@ impl Baker<'_> {
                 }
             }
             Some("minecraft:inverted") => {
-                let term = self.predicate(&json["term"])?;
+                if json["term"].is_null() {
+                    return Err(file.invalid("missing inverted term"));
+                }
+                let term = self.predicate(&json["term"], inputs)?;
                 raw.terms = self.out.slice_shared(&[term]);
                 Predicate::NOT
             }
-            Some("minecraft:random_chance") => {
+            Some("minecraft:random_chance") if inputs.random => {
                 let chance = &json["chance"];
                 raw.amount = if chance["type"] == "minecraft:enchantment_level" {
                     self.amount(&chance["amount"])?
@@ -886,18 +1013,52 @@ impl Baker<'_> {
             _ => {
                 let entries = self.file.array(value, component)?;
                 for entry in entries {
+                    let action = &entry["effect"];
                     if component == "minecraft:location_changed"
-                        && entry["effect"]["type"] == "minecraft:all_of"
+                        && matches!(
+                            action["type"].as_str(),
+                            Some("minecraft:all_of" | "minecraft:attribute")
+                        )
                     {
-                        let predicate = self.predicate(&entry["requirements"])?;
-                        for attribute in self
-                            .file
-                            .array(&entry["effect"]["effects"], "location effects")?
-                        {
-                            if attribute["type"] != "minecraft:attribute" {
-                                return Err(self.file.invalid("unsupported location action"));
+                        let predicate = self.predicate(
+                            &entry["requirements"],
+                            Inputs {
+                                living: true,
+                                active: true,
+                                random: true,
+                                ..Default::default()
+                            },
+                        )?;
+                        let attributes = if action["type"] == "minecraft:attribute" {
+                            std::slice::from_ref(action)
+                        } else {
+                            self.file.array(&action["effects"], "location effects")?
+                        };
+                        // Each independently gated group needs one bit on the wearer.
+                        let bit = 1u8.checked_shl(*self.location_groups).ok_or_else(|| {
+                            self.file
+                                .invalid("more than eight location attribute groups")
+                        })?;
+                        *self.location_groups += 1;
+                        for attribute in attributes {
+                            if attribute["type"] != "minecraft:attribute"
+                                || attribute["operation"] != "add_value"
+                                || !matches!(
+                                    attribute["attribute"].as_str(),
+                                    Some(
+                                        "minecraft:movement_speed"
+                                            | "minecraft:movement_efficiency"
+                                    )
+                                )
+                            {
+                                return Err(self
+                                    .file
+                                    .invalid("unsupported location attribute or operation"));
                             }
                             let mut effect = self.effect("minecraft:attributes", attribute)?;
+                            let id = self.file.text(&attribute["id"], "attribute modifier id")?;
+                            effect.id = self.values.str_shared(&format!("{id}/feet"));
+                            effect.arg = bit;
                             effect.kind = EffectRecord::LOCATION_ATTRIBUTE;
                             effect.predicate = predicate;
                             out.push(effect);
@@ -1062,7 +1223,8 @@ impl Baker<'_> {
                     let requirement = &entry["requirements"];
                     let predicate = &requirement["predicate"];
                     let min = &predicate["minecraft:movement"]["fall_distance"]["min"];
-                    if requirement["type"] != "minecraft:entity_properties"
+                    if !requirement.as_object().is_some_and(|obj| obj.len() == 3)
+                        || requirement["type"] != "minecraft:entity_properties"
                         || requirement["entity"] != "direct_attacker"
                         || !predicate.as_object().is_some_and(|obj| obj.len() == 2)
                         || predicate["minecraft:flags"] != serde_json::json!({"is_flying":false})
@@ -1137,7 +1299,7 @@ impl Baker<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         raw.amounts = self.out.slice_shared(&amounts);
         if raw.kind != EffectRecord::WIND_BURST {
-            raw.predicate = self.predicate(&entry["requirements"])?;
+            raw.predicate = self.predicate(&entry["requirements"], Inputs::for_effect(&raw))?;
         }
         Ok(raw)
     }
@@ -1147,6 +1309,7 @@ impl Baker<'_> {
 fn unsupported_conditions_and_nested_actions_identify_the_resource() {
     let file = File::resource("enchantment", "test:invalid");
     let mut baker = Baker {
+        location_groups: &mut 0,
         out: &mut Writer::new(),
         values: &mut Writer::new(),
         file: &file,
@@ -1170,4 +1333,48 @@ fn unsupported_conditions_and_nested_actions_identify_the_resource() {
             "{error}"
         );
     }
+}
+
+#[test]
+fn condition_inputs_and_shapes_are_checked_before_publication() {
+    use serde_json::json;
+    let file = File::resource("enchantment", "test:invalid");
+    let mut baker = Baker {
+        out: &mut Writer::new(),
+        values: &mut Writer::new(),
+        file: &file,
+        location_groups: &mut 0,
+    };
+    let living = Inputs {
+        living: true,
+        ..Default::default()
+    };
+    let entity = |predicate| json!({"type":"minecraft:entity_properties","entity":"this","predicate":predicate});
+    for condition in [
+        entity(json!({"minecraft:type_specific/player":{"food":{"level":{"min":7,"max":11}}}})),
+        entity(
+            json!({"minecraft:type_specific/player":{"gamemode":["survival"],"food":{"level":{"min":1}}}}),
+        ),
+        entity(json!({"minecraft:movement":{"horizontal_speed":{"min":1,"max":5}}})),
+        entity(
+            json!({"minecraft:movement_affected_by":{"block":{"blocks":"minecraft:stone","state":{}}}}),
+        ),
+        json!({"type":"minecraft:location_check","offsetX":1,"predicate":{"can_see_sky":true}}),
+    ] {
+        let error = baker
+            .predicate(&condition, living)
+            .err()
+            .expect("unread field");
+        assert!(error.to_string().contains("test/enchantment/invalid.json"));
+    }
+    let periodic = entity(json!({"minecraft:periodic_tick":16777217}));
+    let nested = json!({"type":"minecraft:inverted","term":periodic});
+    assert!(baker.predicate(&nested, Inputs::default()).is_err());
+    assert!(baker.predicate(&nested, living).is_ok());
+    let attribute = json!([{"effect":{"type":"minecraft:attribute","attribute":"minecraft:movement_speed","id":"test:speed","operation":"add_value","amount":0.1}}]);
+    let mut effects = Vec::new();
+    baker
+        .effects(&mut effects, "minecraft:location_changed", &attribute)
+        .unwrap();
+    assert_eq!(effects[0].kind, EffectRecord::LOCATION_ATTRIBUTE);
 }

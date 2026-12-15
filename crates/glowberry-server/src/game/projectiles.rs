@@ -209,20 +209,23 @@ impl Game {
         true
     }
 
-    fn channel(&mut self, slot: Slot, position: [f64; 3], block: bool) {
+    fn channel(&mut self, slot: Slot, position: [f64; 3], hit: Option<EnchantContext>) {
         let trident = self.entities.arrow(slot);
-        let context = EnchantContext {
-            target: block.then_some(trident.kind.name()),
-            direct: Some(trident.kind.name()),
-            ..Default::default()
-        };
-        let pos = block_at(position);
-        let event = crate::enchantments::Event {
-            storm: self.world.storm_active(),
-            sky: self.world.sees_sky(pos),
-            surface: block.then(|| self.world.block(pos)),
-            ..Default::default()
-        };
+        let block = hit.is_none();
+        let context = hit.unwrap_or_else(|| {
+            let pos = block_at(position);
+            EnchantContext {
+                target: Some(trident.kind.name()),
+                direct: Some(trident.kind.name()),
+                event: enchanting::Event {
+                    storm: self.world.storm_active(),
+                    sky: self.world.sees_sky(pos),
+                    surface: Some(self.world.block(pos)),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        });
         let Some((sound, volume, pitch)) =
             crate::enchantments::effects(&trident.stack, crate::enchantments::ANY).find_map(
                 |(level, effect)| {
@@ -233,7 +236,7 @@ impl Game {
                         pitch,
                     } = effect.action
                         && block == on_block
-                        && context.test(effect.condition, level, &event, &mut None)
+                        && context.matches(effect.condition, level, &mut None)
                     {
                         Some((sound, volume, pitch))
                     } else {
@@ -497,7 +500,7 @@ impl Game {
                     std::array::from_fn(|i| {
                         stop[i].clamp(corner[i] + 1e-5, corner[i] + 1.0 - 1e-5)
                     }),
-                    true,
+                    None,
                 );
             }
             if let Some(score) = self.hit_target_block(pos, stop, 20, burning) {
@@ -532,6 +535,26 @@ impl Game {
                 .filter(|&slot| Entities::is_mob(slot))
                 .map(|slot| self.entities.mob(slot).type_id.name())
         });
+        let event = match target {
+            Target::Player(index) => {
+                super::effects::Living::Player(index)
+                    .enchantment_context(self)
+                    .event
+            }
+            Target::Mob(slot) => {
+                super::effects::Living::Mob(slot)
+                    .enchantment_context(self)
+                    .event
+            }
+            Target::Crystal(slot) => {
+                let crystal = self.entities.crystal(slot);
+                enchanting::Event {
+                    storm: self.world.storm_active(),
+                    sky: self.world.sees_sky(block_at(crystal.pos)),
+                    ..Default::default()
+                }
+            }
+        };
         let arrow = self.entities.arrow_mut(slot);
         let trident = matches!(arrow.kind, Kind::Trident { .. });
         let kind = if trident {
@@ -542,6 +565,7 @@ impl Game {
         let context = EnchantContext {
             direct: Some(arrow.kind.name()),
             damage: Some(kind.registry_name()),
+            event,
             ..EnchantContext::arrow(target_type, attacker)
         };
         let piercing = arrow.pierce as i8 > 0;
@@ -643,8 +667,12 @@ impl Game {
             let pos = arrow.pos;
             if landed {
                 match target {
-                    Target::Player(i) => self.channel(slot, self.players[i].position, false),
-                    Target::Mob(mob) => self.channel(slot, self.entities.mob(mob).pos, false),
+                    Target::Player(i) => {
+                        self.channel(slot, self.players[i].position, Some(context))
+                    }
+                    Target::Mob(mob) => {
+                        self.channel(slot, self.entities.mob(mob).pos, Some(context))
+                    }
                     Target::Crystal(_) => {}
                 }
             }

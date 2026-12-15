@@ -251,10 +251,44 @@ public final class EnchantmentProbe {
             player.setPos(8.5, 100, 4.5);
             player.setOnGround(block != Blocks.AIR);
             EnchantmentHelper.runLocationChangedEffects(world, player);
-            out.printf("step\t%s\t%s\t%s%n", BuiltInRegistries.BLOCK.getKey(block),
-                player.getAttributeValue(Attributes.MOVEMENT_SPEED), player.getAttributeValue(Attributes.MOVEMENT_EFFICIENCY));
+            out.printf("step\t%s\t%s\t%s\t%s\t%s%n", BuiltInRegistries.BLOCK.getKey(block),
+                player.getAttributeValue(Attributes.MOVEMENT_SPEED), player.getAttributeValue(Attributes.MOVEMENT_EFFICIENCY),
+                player.getAttribute(Attributes.MOVEMENT_SPEED).getModifiers().stream().map(m -> m.id().toString()).findFirst().orElse("-"),
+                player.getAttribute(Attributes.MOVEMENT_EFFICIENCY).getModifiers().stream().map(m -> m.id().toString()).findFirst().orElse("-"));
         }
+        world.setBlockAndUpdate(floor, Blocks.STONE.defaultBlockState());
+        player.tick();
+        out.printf("stationary\t%s%n", player.getAttributeValue(Attributes.MOVEMENT_EFFICIENCY));
         EnchantmentHelper.stopLocationBasedEffects(player);
+        pig.setPos(8.5, 100, 4.5);
+        pig.setOnGround(true);
+        pig.setItemSlot(EquipmentSlot.FEET, boots.copy());
+        world.setBlockAndUpdate(floor, Blocks.SOUL_SAND.defaultBlockState());
+        EnchantmentHelper.runLocationChangedEffects(world, pig);
+        out.printf("wearer\t%s\t%s\t%d%n", pig.getAttributeValue(Attributes.MOVEMENT_EFFICIENCY),
+            pig.getBbWidth(), pig.getSoundSource().ordinal());
+        for (boolean equipped : new boolean[]{true, false}) {
+            if (!equipped) {
+                EnchantmentHelper.stopLocationBasedEffects(pig);
+                pig.setItemSlot(EquipmentSlot.FEET, ItemStack.EMPTY);
+            }
+            pig.setPos(8.5, 99.875, 4.5);
+            pig.setOnGround(true);
+            pig.setDeltaMovement(0.1, -0.08, 0);
+            pig.travel(net.minecraft.world.phys.Vec3.ZERO);
+            out.printf("drift\t%b\t%s%n", equipped, pig.getDeltaMovement().x);
+        }
+        player.setItemSlot(EquipmentSlot.FEET, enchanted(world, Items.IRON_BOOTS, Enchantments.FROST_WALKER, 2));
+        for (boolean riding : new boolean[]{true, false}) {
+            if (riding) player.startRiding(pig, true, false);
+            else player.stopRiding();
+            player.setPos(8.5, 100, 4.5);
+            player.setOnGround(true);
+            world.setBlockAndUpdate(floor, Blocks.WATER.defaultBlockState());
+            EnchantmentHelper.runLocationChangedEffects(world, player);
+            out.printf("frost\t%b\t%b%n", player.isPassenger(), world.getBlockState(floor).is(Blocks.FROSTED_ICE));
+        }
+        player.setItemSlot(EquipmentSlot.FEET, ItemStack.EMPTY);
         for (var entry : Arrays.asList(Enchantments.AQUA_AFFINITY, Enchantments.BLAST_PROTECTION,
                 Enchantments.DEPTH_STRIDER, Enchantments.EFFICIENCY, Enchantments.FIRE_PROTECTION,
                 Enchantments.RESPIRATION, Enchantments.SWIFT_SNEAK)) {

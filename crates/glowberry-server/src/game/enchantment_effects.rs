@@ -22,7 +22,7 @@ const ATTRIBUTES: [(&str, u8, f64); 5] = [
     ("minecraft:submerged_mining_speed", HEAD, 0.2),
     ("minecraft:oxygen_bonus", HEAD, 0.0),
     ("minecraft:water_movement_efficiency", FEET, 0.0),
-    ("minecraft:sneaking_speed", 8, 0.3),
+    ("minecraft:sneaking_speed", enchantments::LEGS, 0.3),
 ];
 
 impl Player {
@@ -31,8 +31,8 @@ impl Player {
         attribute: &'static str,
     ) -> impl Iterator<Item = AttributeModifier<'static>> + '_ {
         enchantments::effects(self.inventory.slot(8), FEET).filter_map(move |(level, effect)| {
-            if let Action::LocationAttribute(name, id, operation, amount) = effect.action
-                && self.location_level == level
+            if let Action::LocationAttribute(group, name, id, operation, amount) = effect.action
+                && self.location_groups & group != 0
                 && name == attribute
             {
                 Some(AttributeModifier {
@@ -46,11 +46,11 @@ impl Player {
         })
     }
 
-    fn set_location_level(&mut self, level: u8) {
-        if self.location_level == level {
+    fn set_location_groups(&mut self, groups: u8, replaced: bool) {
+        if self.location_groups == groups && (!replaced || groups == 0) {
             return;
         }
-        self.location_level = level;
+        self.location_groups = groups;
         self.send_effect_attributes(super::effects::AttributeUpdate::Movement);
         let modifiers: SmallVec<[_; 2]> = self
             .location_modifiers("minecraft:movement_efficiency")
@@ -101,84 +101,169 @@ impl Player {
     }
 }
 
-impl Game {
-    pub(super) fn tick_boots(&mut self, index: usize, changed: bool) {
-        let player = &self.players[index];
-        let boots = player.inventory.slot(8);
-        if enchantments::list(boots, false).is_empty() {
-            self.players[index].set_location_level(0);
-            return;
-        }
+impl Player {
+    pub(super) fn enchantment_context(&self, world: &crate::world::World) -> enchantments::Context {
         let event = enchantments::Event {
-            active: player.location_level != 0,
-            ground: player.on_ground,
-            flying: player.flying,
-            riding: player.controls.vehicle != 0,
-            tick: self.ticks,
+            ground: self.on_ground,
+            flying: self.flying,
+            gliding: self.gliding(),
+            riding: self.controls.vehicle != 0,
+            creative: self.game_mode == play::GameMode::Creative,
+            food: self.vitals.food,
+            tick: self.age.into(),
             ..Default::default()
         };
-        self.boot_effects(
-            Living::Player(index),
-            boots.clone(),
-            event,
-            player.known_movement,
-            changed,
-        );
+        event.at(
+            world,
+            "minecraft:player",
+            self.position,
+            self.hitbox(),
+            self.known_movement,
+        )
+    }
+}
+
+impl enchantments::Event {
+    fn at(
+        mut self,
+        world: &crate::world::World,
+        name: &'static str,
+        [x, y, z]: [f64; 3],
+        bounds: glowberry_data::Aabb,
+        [dx, _, dz]: [f64; 3],
+    ) -> enchantments::Context {
+        self.wet = crate::entity::projectile::touches_water(world, bounds);
+        self.storm = world.storm_active();
+        self.sky = world.sees_sky(block_at([x, y, z]));
+        self.surface = Some(world.block(block_at([x, y - 0.500001, z])));
+        self.speed = dx.hypot(dz) * 20.;
+        enchantments::Context {
+            target: Some(name),
+            event: self,
+            ..Default::default()
+        }
+    }
+}
+
+impl Living {
+    pub(super) fn enchantment_context(self, game: &Game) -> enchantments::Context {
+        match self {
+            Self::Player(index) => game.players[index].enchantment_context(&game.world),
+            Self::Mob(slot) => {
+                let m = game.entities.mob(slot);
+                enchantments::Event {
+                    ground: m.on_ground,
+                    riding: m.vehicle != 0,
+                    tick: m.ticks.into(),
+                    ..Default::default()
+                }
+                .at(&game.world, m.type_id.name(), m.pos, m.bbox(), m.vel)
+            }
+        }
+    }
+
+    pub(super) fn sound_source(self, game: &Game) -> i32 {
+        match self {
+            Self::Player(_) => 7,
+            Self::Mob(slot) if game.entities.mob(slot).ty.hostile.is_some() => 5,
+            Self::Mob(_) => 6,
+        }
+    }
+}
+
+impl Game {
+    pub(super) fn tick_boots(&mut self, index: usize, changed: bool) {
+        let player = &mut self.players[index];
+        let replaced = std::mem::take(&mut player.boots_changed);
+        let boots = player.inventory.slot(8);
+        if enchantments::list(boots, false).is_empty() {
+            player.set_location_groups(0, replaced);
+            return;
+        }
+        let movement = player.known_movement;
+        let boots = boots.clone();
+        self.boot_effects(Living::Player(index), boots, movement, changed, replaced);
     }
 
     pub(super) fn mob_boots(&mut self, slot: Slot, before: [f64; 3]) {
-        let mob = self.entities.mob(slot);
-        if mob.extra.is_none() && !mob.sync.location_active() {
+        let mob = self.entities.mob_mut(slot);
+        let replaced = mob.sync.take_boots_changed();
+        let enchanted = mob
+            .extra
+            .as_ref()
+            .and_then(|n| n.compound("equipment"))
+            .and_then(|e| e.compound("feet"))
+            .and_then(|s| s.compound("components"))
+            .and_then(|c| c.compound("minecraft:enchantments"))
+            .is_some();
+        if !enchanted {
+            mob.effects.set_location(0, 0., 0.);
             return;
         }
         let boots = mob.equipment("feet");
-        if enchantments::list(&boots, false).is_empty() {
-            self.entities.mob_mut(slot).sync.set_location_active(false);
-            return;
-        }
-        let event = enchantments::Event {
-            active: mob.sync.location_active(),
-            ground: mob.on_ground,
-            riding: mob.vehicle != 0,
-            tick: u64::from(mob.ticks),
-            ..Default::default()
-        };
         let changed = block_at(mob.pos) != block_at(before);
         let movement = std::array::from_fn(|i| mob.pos[i] - before[i]);
-        self.boot_effects(Living::Mob(slot), boots, event, movement, changed);
+        self.boot_effects(Living::Mob(slot), boots, movement, changed, replaced);
     }
 
     fn boot_effects(
         &mut self,
         wearer: Living,
         boots: ItemStack,
-        mut event: enchantments::Event,
         [dx, _, dz]: [f64; 3],
         changed: bool,
+        replaced: bool,
     ) {
         let [x, y, z] = wearer.position(self);
-        event.speed = dx.hypot(dz) * 20.;
-        event.surface = Some(self.world.block(block_at([x, y - 0.500001, z])));
-        let context = enchantments::Context {
-            target: Some(wearer.entity_type(self).name()),
-            ..Default::default()
+        let mut context = wearer.enchantment_context(self);
+        context.event.speed = dx.hypot(dz) * 20.;
+        let previous = if replaced {
+            0
+        } else {
+            match wearer {
+                Living::Player(index) => self.players[index].location_groups,
+                Living::Mob(slot) => self.entities.mob(slot).effects.location_groups(),
+            }
         };
+        let mut evaluated = 0;
         let mut next = 0;
+        let mut speed = 0.;
+        let mut efficiency = 0.;
         for (level, effect) in enchantments::effects(&boots, FEET) {
             match effect.action {
-                Action::LocationWear(_) if changed => (),
-                Action::Frost(_) if changed && matches!(wearer, Living::Mob(_)) => (),
-                Action::LocationAttribute(..)
-                | Action::TickParticle(..)
-                | Action::TickSound(..) => (),
+                Action::LocationWear(_) if changed || replaced => (),
+                Action::Frost(_) if replaced || (changed && matches!(wearer, Living::Mob(_))) => (),
+                Action::LocationAttribute(group, ..) if changed || replaced => {
+                    context.event.active = previous & group != 0;
+                }
+                Action::TickParticle(..) | Action::TickSound(..) => (),
                 _ => continue,
             }
-            if !context.test(effect.condition, level, &event, &mut Some(&mut self.rng)) {
-                continue;
+            // All attributes in one group share a single roll.
+            if let Action::LocationAttribute(group, ..) = effect.action
+                && evaluated & group != 0
+            {
+                if next & group == 0 {
+                    continue;
+                }
+            } else {
+                if let Action::LocationAttribute(group, ..) = effect.action {
+                    evaluated |= group;
+                }
+                if !context.matches(effect.condition, level, &mut Some(&mut self.rng)) {
+                    continue;
+                }
             }
             match effect.action {
-                Action::LocationAttribute(..) => next = level,
-                Action::Frost(_) => self.frost_walk([x, y, z], &boots),
+                Action::LocationAttribute(group, name, _, _, amount) => {
+                    next |= group;
+                    if name == "minecraft:movement_speed" {
+                        speed += amount.value(level);
+                    } else {
+                        efficiency += amount.value(level);
+                    }
+                }
+                Action::Frost(radius) => self.frost_walk([x, y, z], radius.value(level)),
                 Action::LocationWear(wear) => {
                     let cost = wear.value(level) as u16;
                     match wearer {
@@ -188,14 +273,23 @@ impl Game {
                             self.wear_equipment(index, 8, cost, 52)
                         }
                         Living::Mob(slot) if self.wear_mob_armour(slot, 2, "feet", cost) => {
-                            next = 0
+                            next = 0;
+                            speed = 0.;
+                            efficiency = 0.;
+                            break;
                         }
                         _ => (),
                     }
                 }
                 Action::TickSound(sound, volume, min, max) => {
                     let pitch = min + self.rng.next_f32() * (max - min);
-                    self.entity_sound_from(sound, [x, y, z], volume, pitch, 7);
+                    self.entity_sound_from(
+                        sound,
+                        [x, y, z],
+                        volume,
+                        pitch,
+                        wearer.sound_source(self),
+                    );
                 }
                 Action::TickParticle(name, values) => {
                     let Some(id) =
@@ -203,7 +297,9 @@ impl Game {
                     else {
                         continue;
                     };
-                    let mut offset = || f64::from(self.rng.next_f32() - 0.5) * 0.6;
+                    let bounds = wearer.bounds(self);
+                    let width = bounds.max[0] - bounds.min[0];
+                    let mut offset = || f64::from(self.rng.next_f32() - 0.5) * width;
                     let scale = values[1].value(level);
                     let packet = encode(&play::LevelParticles {
                         particle_id: id as i32,
@@ -228,13 +324,16 @@ impl Game {
                 _ => (),
             }
         }
-        match wearer {
-            Living::Player(index) => self.players[index].set_location_level(next),
-            Living::Mob(slot) => self
-                .entities
-                .mob_mut(slot)
-                .sync
-                .set_location_active(next != 0),
+        if changed || replaced {
+            match wearer {
+                Living::Player(index) => self.players[index].set_location_groups(next, replaced),
+                Living::Mob(slot) => {
+                    self.entities
+                        .mob_mut(slot)
+                        .effects
+                        .set_location(next, speed, efficiency);
+                }
+            }
         }
     }
 
@@ -274,9 +373,10 @@ impl Game {
         if enemy.is_none() && player.is_none() {
             return;
         }
+        let context = Living::Player(index).enchantment_context(self);
         let held = 36 + self.players[index].inventory.selected();
         for (slot, mask, event) in crate::inventory::ARMOUR
-            .zip([32, 16, 8, 4])
+            .zip([HEAD, enchantments::CHEST, enchantments::LEGS, FEET])
             .zip([49, 50, 51, 52])
             .map(|((slot, mask), event)| (slot, mask, event))
             .chain([
@@ -285,7 +385,7 @@ impl Game {
             ])
         {
             let stack = self.players[index].inventory.slot(slot);
-            for (damage, wear) in enchantments::retaliation(stack, mask, &mut self.rng) {
+            for (damage, wear) in enchantments::retaliation(stack, mask, context, &mut self.rng) {
                 if let Some(enemy) = enemy {
                     self.damage_mob(enemy, damage, "minecraft:thorns", None, 0, false);
                 }
@@ -303,8 +403,27 @@ impl Game {
         }
     }
 
-    pub(super) fn frost_walk(&mut self, position: [f64; 3], stack: &ItemStack) {
-        let radius = enchantments::frost_radius(stack);
+    pub(super) fn player_frost(&mut self, index: usize) {
+        let boots = self.players[index].inventory.slot(8);
+        if enchantments::list(boots, false).is_empty() {
+            return;
+        }
+        let context = Living::Player(index).enchantment_context(self);
+        let radius = enchantments::effects(boots, FEET)
+            .filter_map(|(level, effect)| {
+                if let Action::Frost(radius) = effect.action
+                    && context.matches(effect.condition, level, &mut Some(&mut self.rng))
+                {
+                    Some(radius.value(level))
+                } else {
+                    None
+                }
+            })
+            .fold(0., f32::max);
+        self.frost_walk(self.players[index].position, radius);
+    }
+
+    fn frost_walk(&mut self, position: [f64; 3], radius: f32) {
         if radius <= 0.0 {
             return;
         }
@@ -393,11 +512,7 @@ impl Game {
 
 #[cfg(test)]
 mod tests {
-    use glowberry_data::{
-        ItemId, SyncedRegistry,
-        property::{LEVEL, WATERLOGGED},
-    };
-    use glowberry_protocol::item::Enchantment;
+    use glowberry_data::property::{LEVEL, WATERLOGGED};
     use uuid::Uuid;
 
     use super::*;
@@ -436,20 +551,7 @@ mod tests {
             glowberry_nbt::Compound::new(),
         )
         .unwrap();
-        let frost_walker = SyncedRegistry::get("minecraft:enchantment")
-            .unwrap()
-            .id_of("minecraft:frost_walker")
-            .unwrap();
-        let boots = ItemStack::new(ItemId::from_name("minecraft:iron_boots").unwrap(), 1, None);
-        let boots = enchantments::with_list(
-            &boots,
-            false,
-            &[Enchantment {
-                id: frost_walker as i32,
-                level: 1,
-            }],
-        );
-        game.frost_walk([6.5, 81.0, 6.5], &boots);
+        game.frost_walk([6.5, 81.0, 6.5], 3.);
         for (pos, expected) in [
             (source, block::FROSTED_ICE),
             (flowing, flow),

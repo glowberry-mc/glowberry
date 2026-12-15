@@ -28,23 +28,11 @@ impl Game {
                 continue;
             };
             let [wear, exhaustion, impulse, volume, pitch] = *amounts;
-            let player = &mut self.players[index];
-            let event = enchantments::Event {
-                riding: player.controls.vehicle != 0,
-                gliding: player.gliding(),
-                wet: crate::entity::projectile::touches_water(&self.world, player.hitbox()),
-                creative: player.game_mode == GameMode::Creative,
-                food: player.vitals.food,
-                ..Default::default()
-            };
-            if !Context::melee("minecraft:player").test(
-                effect.condition,
-                level,
-                &event,
-                &mut Some(&mut self.rng),
-            ) {
+            let context = Living::Player(index).enchantment_context(self);
+            if !context.matches(effect.condition, level, &mut Some(&mut self.rng)) {
                 continue;
             }
+            let player = &mut self.players[index];
             let [x, z] = player.forward();
             let force =
                 f64::from(impulse.value(level)) * f64::from(player.pitch).to_radians().cos();
@@ -169,7 +157,7 @@ impl Game {
             } else {
                 (base, true, false)
             };
-            let context = Context::melee(victim.entity_type(self).name());
+            let context = victim.melee_context(self);
             let health = victim.health(self);
             let landed = if damage > 0.0 {
                 let damage =
