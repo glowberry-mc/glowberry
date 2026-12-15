@@ -1,10 +1,34 @@
 //! Shared placement, support and connection rules for vanilla blocks.
+mod attached;
+pub mod attachments;
+mod berries;
+pub mod compost;
+mod connecting;
+mod copper;
+mod coral;
+mod dragon_egg;
+mod end_portal;
+mod family;
+pub use family::{Family, family};
+pub mod fire;
+pub mod frame;
+mod ice;
+pub mod lectern;
+pub mod plants;
+mod simple;
+pub use simple::snow_rests_on;
+mod sponge;
+mod tall;
+use super::flags;
+pub fn has(tag: glowberry_data::TagKey, state: BlockState) -> bool {
+    tag.contains(state.block().0)
+}
 pub mod gravity;
 pub mod rails;
 pub mod redstone;
 use super::{
     Behaviour, BlockWorld, DirectionExt, HORIZONTAL, Host, ItemPlacement, NeighbourChange, Placing,
-    Registry, Support, SupportShape, relative,
+    Support, SupportShape, relative,
 };
 use glowberry_data::{
     Aabb, BlockId, BlockState, ItemId, Property, PropertyValue, block,
@@ -14,7 +38,7 @@ use glowberry_data::{
 };
 use glowberry_protocol::packets::block::BlockPos;
 impl<W: Host> Behaviour<W> {
-    const LIVE: Self = Self {
+    pub const LIVE: Self = Self {
         generation: Some(&Self::DEFAULT),
         ..Self::DEFAULT
     };

@@ -15,8 +15,9 @@ use crate::block::{
 };
 
 pub(super) static HIVE: Behaviour = Behaviour {
+    family: glowberry_block_updates::block::vanilla::Family::Hive,
     interact_item,
-    ..super::HORIZONTAL_AWAY
+    ..Behaviour::HORIZONTAL_AWAY
 };
 
 pub(super) fn register(rules: &mut Rules) {

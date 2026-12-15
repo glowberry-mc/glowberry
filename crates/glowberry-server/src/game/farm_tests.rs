@@ -277,7 +277,8 @@ fn bone_meal_respects_the_age_range_of_a_registered_crop() {
     let mut rules = crate::block::Rules::vanilla();
     // Register the ordinary wheat rules on a block with only four ages.
     let crop = block::SWEET_BERRY_BUSH.with(AGE, 2).unwrap();
-    rules.register(crop.block(), rules.behaviour(block::WHEAT));
+    let wheat = rules.behaviour(block::WHEAT);
+    rules.register(crop.block(), wheat);
     game.world.set_block(P, block::FARMLAND);
     game.world.set_block(TOP, crop);
     let mut level = BlockWorld::new(&mut game.world, &rules, &mut game.changes);

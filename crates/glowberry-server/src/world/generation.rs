@@ -188,7 +188,9 @@ impl World {
                 if state == block::WATER {
                     // Water exposed by a shape update starts its bubble column on a later tick.
                     let mut level = BlockWorld::for_generation(self, &rules, &mut changes);
-                    (crate::block::bubble::COLUMN_WATER.on_write)(&mut level, pos, state, before);
+                    (crate::block::Behaviour::COLUMN_WATER.on_write)(
+                        &mut level, pos, state, before,
+                    );
                     let effects = level.effects;
                     self.schedule_generation_effects(effects);
                 }
@@ -200,7 +202,7 @@ impl World {
                 continue;
             }
             let mut level = BlockWorld::for_generation(self, &rules, &mut changes);
-            (crate::block::bubble::COLUMN_WATER.scheduled_tick)(&mut level, pos, block::WATER);
+            (crate::block::Behaviour::COLUMN_WATER.scheduled_tick)(&mut level, pos, block::WATER);
             let effects = level.effects;
             self.schedule_generation_effects(effects);
         }

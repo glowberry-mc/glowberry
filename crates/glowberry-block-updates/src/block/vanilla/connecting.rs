@@ -1,6 +1,7 @@
 //! Families whose shape follows their neighbours: stairs, fences, panes,
 //! walls, fence gates and chests.
 
+use crate::block::Host;
 use glowberry_data::{
     BlockState, Property,
     property::{
@@ -40,29 +41,32 @@ fn wall_side(direction: Direction) -> Property<WallHeight> {
 
 /// Whether the face of `neighbour` that looks back (`face`) is sturdy enough
 /// to join. Leaves, pumpkins, melons, barriers and shulker boxes never are.
-fn sturdy_towards(level: &BlockWorld<'_>, neighbour: BlockState, face: Direction) -> bool {
-    let vanilla = &level.rules.vanilla;
+fn sturdy_towards<W: Host>(
+    level: &BlockWorld<'_, W>,
+    neighbour: BlockState,
+    face: Direction,
+) -> bool {
     let refuses = neighbour.data().is_leaves()
-        || vanilla.connection_exceptions.contains(&neighbour.block())
+        || level.rules.connection_exception(neighbour)
         || has(tags::block::SHULKER_BOXES, neighbour);
     !refuses && level.rules.face_supports(neighbour, face, Support::Full)
 }
 
 /// Whether a fence gate lies across `direction`, so its posts meet whatever
 /// is there.
-fn gate_across(level: &BlockWorld<'_>, gate: BlockState, direction: Direction) -> bool {
-    level.rules.is(gate, &FENCE_GATE)
+fn gate_across<W: Host>(level: &BlockWorld<'_, W>, gate: BlockState, direction: Direction) -> bool {
+    level.rules.behaviour(gate).family == super::Family::FenceGate
         && gate.get(FACING).map(DirectionExt::axis) == Some(direction.clockwise().axis())
 }
 
 /// Decides whether a block joins the neighbour on one side: the block, the
 /// neighbour, and the neighbour's face that looks back.
-type Joins = fn(&BlockWorld<'_>, BlockState, BlockState, Direction) -> bool;
+type Joins<W> = fn(&BlockWorld<'_, W>, BlockState, BlockState, Direction) -> bool;
 
 /// Fences of a kind join each other (wooden with wooden, nether brick with
 /// nether brick), gates across their path and sturdy faces.
-fn fence_joins(
-    level: &BlockWorld<'_>,
+fn fence_joins<W: Host>(
+    level: &BlockWorld<'_, W>,
     fence: BlockState,
     other: BlockState,
     face: Direction,
@@ -73,14 +77,23 @@ fn fence_joins(
 }
 
 /// Panes and bars join each other, walls and sturdy faces.
-fn pane_joins(level: &BlockWorld<'_>, _: BlockState, other: BlockState, face: Direction) -> bool {
-    level.rules.is(other, &PANE)
+fn pane_joins<W: Host>(
+    level: &BlockWorld<'_, W>,
+    _: BlockState,
+    other: BlockState,
+    face: Direction,
+) -> bool {
+    level.rules.behaviour(other).family == super::Family::Pane
         || has(tags::block::WALLS, other)
         || sturdy_towards(level, other, face)
 }
 
 /// A fence or pane placed at `pos`, every side worked out.
-fn place_joined(context: &Placing<'_, '_>, state: BlockState, joins: Joins) -> BlockState {
+fn place_joined<W: Host>(
+    context: &Placing<'_, '_, W>,
+    state: BlockState,
+    joins: Joins<W>,
+) -> BlockState {
     let level = context.level;
     let pos = context.pos();
     let state = SIDES.into_iter().fold(state, |state, side| {
@@ -95,7 +108,11 @@ fn place_joined(context: &Placing<'_, '_>, state: BlockState, joins: Joins) -> B
 }
 
 /// A fence or pane redoes the side a neighbour changed on.
-fn rejoin(level: &BlockWorld<'_>, change: NeighbourChange, joins: Joins) -> BlockState {
+fn rejoin<W: Host>(
+    level: &BlockWorld<'_, W>,
+    change: NeighbourChange,
+    joins: Joins<W>,
+) -> BlockState {
     if !change.direction.is_horizontal() {
         return change.state;
     }
@@ -108,23 +125,27 @@ fn rejoin(level: &BlockWorld<'_>, change: NeighbourChange, joins: Joins) -> Bloc
     set(change.state, open_side(change.direction), joined)
 }
 
-pub static FENCE: Behaviour = Behaviour {
-    placement: |context, block| Some(place_joined(context, block.default_state(), fence_joins)),
-    reshape: |level, change| rejoin(level, change, fence_joins),
-    ..Behaviour::DEFAULT
-};
+impl<W: Host> Behaviour<W> {
+    pub const FENCE: Self = Behaviour {
+        placement: |context, block| Some(place_joined(context, block.default_state(), fence_joins)),
+        reshape: |level, change| rejoin(level, change, fence_joins),
+        ..Behaviour::DEFAULT
+    };
+}
 
 /// Glass panes and metal bars.
-pub static PANE: Behaviour = Behaviour {
-    placement: |context, block| Some(place_joined(context, block.default_state(), pane_joins)),
-    reshape: |level, change| rejoin(level, change, pane_joins),
-    ..Behaviour::DEFAULT
-};
+impl<W: Host> Behaviour<W> {
+    pub const PANE: Self = Behaviour {
+        placement: |context, block| Some(place_joined(context, block.default_state(), pane_joins)),
+        reshape: |level, change| rejoin(level, change, pane_joins),
+        ..Behaviour::DEFAULT
+    };
+}
 
 /// Walls join other walls, panes, gates across their path and sturdy faces.
-fn wall_joins(level: &BlockWorld<'_>, other: BlockState, face: Direction) -> bool {
+fn wall_joins<W: Host>(level: &BlockWorld<'_, W>, other: BlockState, face: Direction) -> bool {
     has(tags::block::WALLS, other)
-        || level.rules.is(other, &PANE)
+        || level.rules.behaviour(other).family == super::Family::Pane
         || gate_across(level, other, face)
         || sturdy_towards(level, other, face)
 }
@@ -144,8 +165,8 @@ fn tall_test(direction: Direction) -> [f64; 4] {
 const POST_TEST: [f64; 4] = [7.0, 7.0, 9.0, 9.0];
 
 /// A wall's sides and post, given which sides join and the block above.
-fn shape_wall(
-    level: &BlockWorld<'_>,
+fn shape_wall<W: Host>(
+    level: &BlockWorld<'_, W>,
     wall: BlockState,
     above: BlockState,
     joined: [bool; 4],
@@ -171,8 +192,8 @@ fn shape_wall(
 /// order. An open top leaves a post everywhere except on the two lines and the cross.
 const EXPOSED_POSTS: u16 = !(1 << 0b0101 | 1 << 0b1010 | 1 << 0b1111);
 
-fn wall_post(
-    level: &BlockWorld<'_>,
+fn wall_post<W: Host>(
+    level: &BlockWorld<'_, W>,
     above: BlockState,
     heights: [WallHeight; 4],
     centre_covered: impl FnOnce() -> bool,
@@ -189,7 +210,8 @@ fn wall_post(
     let tall = mask(|side| side == WallHeight::Tall);
 
     let exposed_post = EXPOSED_POSTS & (1 << joined) != 0;
-    let stacked_post = level.rules.is(above, &WALL) && above.get(UP) == Some(true);
+    let stacked_post =
+        level.rules.behaviour(above).family == super::Family::Wall && above.get(UP) == Some(true);
     // Opposite tall arms are two bits apart. Together they fill the centre
     // without a separate post, even under a block that usually adds one.
     let centre_available = tall & (tall >> 2) == 0;
@@ -206,50 +228,56 @@ fn wall_joined(wall: BlockState) -> [bool; 4] {
 }
 
 /// Low or tall sides, and a post where the wall ends or turns.
-pub static WALL: Behaviour = Behaviour {
-    placement: |context, block| {
-        let level = context.level;
-        let pos = context.pos();
-        let joined = SIDES.map(|side| {
-            let other = level.block(relative(pos, side));
-            wall_joins(level, other, side.opposite())
-        });
-        let above = level.block(relative(pos, Direction::Up));
-        let wall = waterlog(context, block.default_state());
-        Some(shape_wall(level, wall, above, joined))
-    },
-    reshape: |level, change| {
-        let mut joined = wall_joined(change.state);
-        let above = match change.direction {
-            Direction::Down => return change.state,
-            Direction::Up => change.neighbour,
-            side => {
-                if let Some(i) = side_index(side) {
-                    joined[i] = wall_joins(level, change.neighbour, side.opposite());
+impl<W: Host> Behaviour<W> {
+    pub const WALL: Self = Behaviour {
+        placement: |context, block| {
+            let level = context.level;
+            let pos = context.pos();
+            let joined = SIDES.map(|side| {
+                let other = level.block(relative(pos, side));
+                wall_joins(level, other, side.opposite())
+            });
+            let above = level.block(relative(pos, Direction::Up));
+            let wall = waterlog(context, block.default_state());
+            Some(shape_wall(level, wall, above, joined))
+        },
+        reshape: |level, change| {
+            let mut joined = wall_joined(change.state);
+            let above = match change.direction {
+                Direction::Down => return change.state,
+                Direction::Up => change.neighbour,
+                side => {
+                    if let Some(i) = side_index(side) {
+                        joined[i] = wall_joins(level, change.neighbour, side.opposite());
+                    }
+                    level.block(relative(change.pos, Direction::Up))
                 }
-                level.block(relative(change.pos, Direction::Up))
-            }
-        };
-        shape_wall(level, change.state, above, joined)
-    },
-    ..Behaviour::DEFAULT
-};
+            };
+            shape_wall(level, change.state, above, joined)
+        },
+        ..Behaviour::DEFAULT
+    };
+}
 
-pub static FENCE_GATE: Behaviour = Behaviour::FENCE_GATE;
 /// The corner a stair makes with its neighbours. A stair behind, turned
 /// sideways, makes an outer corner; one in front makes an inner corner.
 /// Neither does if the stair on the open side carries the line on, and the
 /// one behind wins if both could.
-fn stair_corner(level: &BlockWorld<'_>, stair: BlockState, pos: BlockPos) -> StairCorner {
+fn stair_corner<W: Host>(
+    level: &BlockWorld<'_, W>,
+    stair: BlockState,
+    pos: BlockPos,
+) -> StairCorner {
     let (Some(facing), Some(half)) = (stair.get(FACING), stair.get(HALF)) else {
         return StairCorner::Straight;
     };
     // The facing of a stair at `at` with the same half, if there is one.
     let stair_at = |at: BlockPos| {
         let other = level.block(at);
-        (level.rules.is(other, &STAIRS) && other.get(HALF) == Some(half))
-            .then(|| other.get(FACING))
-            .flatten()
+        (level.rules.behaviour(other).family == super::Family::Stairs
+            && other.get(HALF) == Some(half))
+        .then(|| other.get(FACING))
+        .flatten()
     };
     let left = facing.counter_clockwise();
     for (towards, outer) in [(facing, true), (facing.opposite(), false)] {
@@ -275,31 +303,33 @@ fn stair_corner(level: &BlockWorld<'_>, stair: BlockState, pos: BlockPos) -> Sta
 
 /// Stairs face away from the player, go upside down when placed high, and
 /// turn corners with their neighbours.
-pub static STAIRS: Behaviour = Behaviour {
-    placement: |context, block| {
-        let half = if upper_half(context) {
-            BlockHalf::Top
-        } else {
-            BlockHalf::Bottom
-        };
-        let stair = set(block.default_state(), FACING, context.look_horizontal());
-        let stair = waterlog(context, set(stair, HALF, half));
-        Some(set(
-            stair,
-            SHAPE,
-            stair_corner(context.level, stair, context.pos()),
-        ))
-    },
-    reshape: |level, change| match change.direction.is_horizontal() {
-        true => set(
-            change.state,
-            SHAPE,
-            stair_corner(level, change.state, change.pos),
-        ),
-        false => change.state,
-    },
-    ..Behaviour::DEFAULT
-};
+impl<W: Host> Behaviour<W> {
+    pub const STAIRS: Self = Behaviour {
+        placement: |context, block| {
+            let half = if upper_half(context) {
+                BlockHalf::Top
+            } else {
+                BlockHalf::Bottom
+            };
+            let stair = set(block.default_state(), FACING, context.look_horizontal());
+            let stair = waterlog(context, set(stair, HALF, half));
+            Some(set(
+                stair,
+                SHAPE,
+                stair_corner(context.level, stair, context.pos()),
+            ))
+        },
+        reshape: |level, change| match change.direction.is_horizontal() {
+            true => set(
+                change.state,
+                SHAPE,
+                stair_corner(level, change.state, change.pos),
+            ),
+            false => change.state,
+        },
+        ..Behaviour::DEFAULT
+    };
+}
 
 /// Whether `other` can pair with `chest`: the same block, or any two copper
 /// chests whatever their weathering.
@@ -324,103 +354,107 @@ fn other_half(chest: BlockState) -> Option<Direction> {
 /// Chests face the player and pair with a lone chest beside them facing
 /// the same way. Sneaking pairs only with the chest clicked, taking its
 /// facing.
-pub static CHEST: Behaviour = Behaviour {
-    scheduled_tick: recheck_lid,
-    block_event: |_, _, _, kind, _| kind == 1,
-    placement: |context, block| {
-        let pos = context.pos();
-        let chest = block.default_state();
-        // The facing of an unpaired chest on `side`, if it would pair.
-        let lone = |side: Direction| {
-            let other = context.block(relative(pos, side));
-            let single = other.get(CHEST_TYPE) == Some(ChestHalf::Single);
-            (single && chests_pair(chest, other))
-                .then(|| other.get(FACING))
-                .flatten()
-        };
-        let face = context.face();
-        let mut facing = context.look_horizontal().opposite();
-        let mut kind = ChestHalf::Single;
-        if context.sneaking() {
-            let towards = face.opposite();
-            if let Some(clicked) =
-                lone(towards).filter(|f| face.is_horizontal() && f.axis() != face.axis())
-            {
-                facing = clicked;
-                kind = match clicked.counter_clockwise() == towards {
-                    true => ChestHalf::Right,
-                    false => ChestHalf::Left,
-                };
-            }
-        } else if lone(facing.clockwise()) == Some(facing) {
-            kind = ChestHalf::Left;
-        } else if lone(facing.counter_clockwise()) == Some(facing) {
-            kind = ChestHalf::Right;
-        }
-        let mut chest = set(set(chest, FACING, facing), CHEST_TYPE, kind);
-        // Placing a pair takes the younger stage and keeps wax only
-        // when both halves were waxed.
-        if let Some(side) = other_half(chest)
-            && let Some(a) = chest.copper_finish()
-            && let Some(b) = context.block(relative(pos, side)).copper_finish()
-        {
-            chest = chest
-                .with_copper_finish((a % 4).min(b % 4) + (a & b & 4))
-                .unwrap();
-        }
-        Some(waterlog(context, chest))
-    },
-    reshape: |_, change| {
-        let state = change.state;
-        let neighbour = change.neighbour;
-        if change.direction.is_horizontal() && chests_pair(state, neighbour) {
-            // A lone chest takes the other half of a pair reaching for it.
-            let reaching = other_half(neighbour) == Some(change.direction.opposite());
-            let lone = state.get(CHEST_TYPE) == Some(ChestHalf::Single);
-            let kind = match neighbour.get(CHEST_TYPE) {
-                Some(ChestHalf::Left) => ChestHalf::Right,
-                _ => ChestHalf::Left,
+impl<W: Host> Behaviour<W> {
+    pub const CHEST: Self = Behaviour {
+        scheduled_tick: recheck_lid,
+        block_event: |_, _, _, kind, _| kind == 1,
+        placement: |context, block| {
+            let pos = context.pos();
+            let chest = block.default_state();
+            // The facing of an unpaired chest on `side`, if it would pair.
+            let lone = |side: Direction| {
+                let other = context.block(relative(pos, side));
+                let single = other.get(CHEST_TYPE) == Some(ChestHalf::Single);
+                (single && chests_pair(chest, other))
+                    .then(|| other.get(FACING))
+                    .flatten()
             };
-            let joined = if lone && reaching && state.get(FACING) == neighbour.get(FACING) {
-                set(state, CHEST_TYPE, kind)
+            let face = context.face();
+            let mut facing = context.look_horizontal().opposite();
+            let mut kind = ChestHalf::Single;
+            if context.sneaking() {
+                let towards = face.opposite();
+                if let Some(clicked) =
+                    lone(towards).filter(|f| face.is_horizontal() && f.axis() != face.axis())
+                {
+                    facing = clicked;
+                    kind = match clicked.counter_clockwise() == towards {
+                        true => ChestHalf::Right,
+                        false => ChestHalf::Left,
+                    };
+                }
+            } else if lone(facing.clockwise()) == Some(facing) {
+                kind = ChestHalf::Left;
+            } else if lone(facing.counter_clockwise()) == Some(facing) {
+                kind = ChestHalf::Right;
+            }
+            let mut chest = set(set(chest, FACING, facing), CHEST_TYPE, kind);
+            // Placing a pair takes the younger stage and keeps wax only
+            // when both halves were waxed.
+            if let Some(side) = other_half(chest)
+                && let Some(a) = chest.copper_finish()
+                && let Some(b) = context.block(relative(pos, side)).copper_finish()
+            {
+                chest = chest
+                    .with_copper_finish((a % 4).min(b % 4) + (a & b & 4))
+                    .unwrap();
+            }
+            Some(waterlog(context, chest))
+        },
+        reshape: |_, change| {
+            let state = change.state;
+            let neighbour = change.neighbour;
+            if change.direction.is_horizontal() && chests_pair(state, neighbour) {
+                // A lone chest takes the other half of a pair reaching for it.
+                let reaching = other_half(neighbour) == Some(change.direction.opposite());
+                let lone = state.get(CHEST_TYPE) == Some(ChestHalf::Single);
+                let kind = match neighbour.get(CHEST_TYPE) {
+                    Some(ChestHalf::Left) => ChestHalf::Right,
+                    _ => ChestHalf::Left,
+                };
+                let joined = if lone && reaching && state.get(FACING) == neighbour.get(FACING) {
+                    set(state, CHEST_TYPE, kind)
+                } else {
+                    state
+                };
+                // Both halves share a finish. The half receiving the update
+                // keeps its own facing, water and inventory.
+                if other_half(joined) == Some(change.direction)
+                    && let Some(finish) = neighbour.copper_finish()
+                {
+                    return joined.with_copper_finish(finish).unwrap();
+                }
+                joined
+            } else if other_half(state) == Some(change.direction) {
+                set(state, CHEST_TYPE, ChestHalf::Single)
             } else {
                 state
-            };
-            // Both halves share a finish. The half receiving the update
-            // keeps its own facing, water and inventory.
-            if other_half(joined) == Some(change.direction)
-                && let Some(finish) = neighbour.copper_finish()
-            {
-                return joined.with_copper_finish(finish).unwrap();
             }
-            joined
-        } else if other_half(state) == Some(change.direction) {
-            set(state, CHEST_TYPE, ChestHalf::Single)
-        } else {
-            state
-        }
-    },
-    ..Behaviour::DEFAULT
-};
+        },
+        ..Behaviour::DEFAULT
+    };
+}
 
 /// While open, repeat the lid event for clients that just came into range.
-fn recheck_lid(level: &mut BlockWorld<'_>, pos: BlockPos, _: BlockState) {
-    let count = level
-        .world()
-        .map_or(0, |world| world.open_inventories.viewers(pos));
-    level.queue_block_event(pos, 1, count.min(255) as u8);
+fn recheck_lid<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, _: BlockState) {
+    let count = level.world().map_or(0, |world| world.viewers(pos));
+    level.queue_block_event(pos, 1, count);
     if count > 0 {
         level.schedule_tick(pos, 5);
     }
 }
 
-pub static ENDER_CHEST: Behaviour = Behaviour {
-    scheduled_tick: recheck_lid,
-    block_event: CHEST.block_event,
-    ..super::HORIZONTAL_AWAY
-};
+impl<W: Host> Behaviour<W> {
+    pub const ENDER_CHEST: Self = Behaviour {
+        scheduled_tick: recheck_lid,
+        block_event: Behaviour::<W>::CHEST.block_event,
+        ..Behaviour::HORIZONTAL_AWAY
+    };
+}
 
-pub static SHULKER_BOX: Behaviour = Behaviour {
-    block_event: CHEST.block_event,
-    ..super::CLICKED_FACE
-};
+impl<W: Host> Behaviour<W> {
+    pub const SHULKER_BOX: Self = Behaviour {
+        block_event: Behaviour::<W>::CHEST.block_event,
+        ..Behaviour::CLICKED_FACE
+    };
+}

@@ -7,8 +7,11 @@ pub use glowberry_block_updates::scheduled::{BlockEvents, ChunkTicks, Kind, Tick
 use glowberry_protocol::packets::block::BlockPos;
 
 impl TickStorage for World {
-    fn ticks(&self, at: ChunkPos) -> Option<&Option<Box<ChunkTicks>>> {
-        Some(&self.chunks.get(&at)?.ticks)
+    fn tick_chunk_loaded(&self, at: ChunkPos) -> bool {
+        self.chunks.contains_key(&at)
+    }
+    fn ticks(&self, at: ChunkPos) -> Option<&ChunkTicks> {
+        self.chunks.get(&at)?.ticks.as_deref()
     }
     fn edit_ticks(&mut self, at: ChunkPos) -> &mut Option<Box<ChunkTicks>> {
         let chunk = self.chunks.get_mut(&at).expect("indexed chunk");

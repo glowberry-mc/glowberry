@@ -222,6 +222,7 @@ impl<W: Host> BlockWorld<'_, W> {
 }
 
 /// Whether `old` and `new` are the same wire at two levels of power.
+#[inline]
 pub fn only_wire_level_differs(old: BlockState, new: BlockState) -> bool {
     old.block() == block::REDSTONE_WIRE.block()
         && new.block() == old.block()

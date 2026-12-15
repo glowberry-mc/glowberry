@@ -1,4 +1,4 @@
-use super::{Host, Registry};
+use super::Host;
 use glowberry_data::{Aabb, BlockId, BlockState, block, property::Direction};
 use glowberry_protocol::{
     item::{Component, ComponentType, ItemStack},

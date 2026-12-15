@@ -12,14 +12,10 @@ use glowberry_protocol::{
 use crate::block::{Behaviour, BlockWorld, DirectionExt, Effect, UseResult, flags, redstone};
 
 pub static FRAME: Behaviour = Behaviour {
-    placement: |context, _| {
-        block::END_PORTAL_FRAME.with(FACING, context.look_horizontal().opposite())
-    },
+    family: glowberry_block_updates::block::vanilla::Family::Frame,
     use_item: fill_frame,
-    comparator_output: |_, _, state| if state.get(EYE) == Some(true) { 15 } else { 0 },
-    ..Behaviour::DEFAULT
+    ..Behaviour::FRAME
 };
-
 fn fill_frame(
     level: &mut BlockWorld<'_>,
     pos: BlockPos,

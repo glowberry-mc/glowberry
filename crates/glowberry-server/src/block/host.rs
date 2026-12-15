@@ -8,11 +8,11 @@ use crate::{
     world::World,
 };
 use engine::{
-    BlockEntities, Host, Registry, Sky,
+    BlockEntities, Host, Policy, Sky,
     vanilla::redstone::{Fill, held},
 };
 use glowberry_block_updates::MovingBlock;
-use glowberry_data::{BlockState, ItemId, block, property::Direction};
+use glowberry_data::{BlockState, block};
 use glowberry_nbt::Compound;
 use glowberry_protocol::packets::block::BlockPos;
 impl Blocks<World> for World {
@@ -97,29 +97,6 @@ impl Blocks<World> for World {
     }
 }
 
-impl Registry<World> for Rules {
-    fn behaviour(&self, state: BlockState) -> &'static Behaviour {
-        self.behaviour(state)
-    }
-    fn interact(&self, state: BlockState) -> Interact {
-        self.interact(state)
-    }
-    fn item(&self, item: ItemId) -> ItemPlacement {
-        self.item(item)
-    }
-    fn face_supports(&self, state: BlockState, face: Direction, support: Support) -> bool {
-        self.face_supports(state, face, support)
-    }
-    fn counts_as_solid(&self, state: BlockState) -> bool {
-        self.counts_as_solid(state)
-    }
-    fn is_door(&self, state: BlockState) -> bool {
-        self.is(state, &vanilla::DOOR)
-    }
-    fn is_fire(&self, state: BlockState) -> bool {
-        self.is_fire(state)
-    }
-}
 impl Sky for World {
     fn sky_light(&self, pos: BlockPos) -> u8 {
         self.sky_light(pos)
@@ -142,7 +119,7 @@ impl BlockEntities for World {
         self.set_block_entity(pos, BlockEntityData::Comparator(signal));
     }
     fn viewers(&self, pos: BlockPos) -> u8 {
-        self.open_inventories.viewers(pos).min(15) as u8
+        self.open_inventories.viewers(pos).min(255) as u8
     }
     fn moving_block(&self, pos: BlockPos) -> Option<MovingBlock> {
         self.moving_block(pos)
@@ -205,18 +182,53 @@ impl Host for World {
     type Rules = Rules;
     type Random = crate::rng::Rng;
     type BlockRandom = glowberry_terrain::random::Legacy;
+    fn tip_age() -> u8 {
+        thread_local! {static GROWTH_RANDOM:std::cell::RefCell<crate::rng::Rng>=std::cell::RefCell::new(crate::rng::Rng::new());}
+        GROWTH_RANDOM.with_borrow_mut(|random| random.below(25) as u8)
+    }
+    fn block_roll(rng: &mut Self::BlockRandom, n: i32) -> i32 {
+        use glowberry_terrain::random::Rng;
+        rng.next_int_below(n)
+    }
+    fn block_pitch_draw(rng: &mut Self::BlockRandom) -> f32 {
+        use glowberry_terrain::random::Rng;
+        rng.next_float()
+    }
+    fn sound_pitch_draw(&mut self) -> f32 {
+        self.rng.next_f32()
+    }
+    fn coral_delay(&mut self) -> u32 {
+        self.rng.below(40)
+    }
+    fn block_random(&mut self) -> &mut Self::BlockRandom {
+        &mut self.block_random
+    }
+    fn schedule_fluid(&mut self, pos: BlockPos, state: BlockState) {
+        self.schedule_fluid(pos, state)
+    }
+    #[cfg(test)]
+    fn trace_effect(&mut self, index: usize) {
+        if let Some(trace) = &mut self.trace {
+            trace.push(crate::world::Traced::Queued(index));
+        }
+    }
+    fn torch_toggles(&mut self) -> &mut Vec<(BlockPos, i64)> {
+        &mut self.torch_toggles
+    }
+    fn handling_tick(&self) -> bool {
+        self.handling_tick
+    }
+}
+
+impl Policy for World {
     type Dispense = Dispense;
-    const CHEST: Behaviour = Behaviour { ..vanilla::CHEST };
     fn random_tick(
         level: &mut BlockWorld<'_>,
         pos: BlockPos,
         state: BlockState,
-        rng: &mut Self::Random,
+        rng: &mut <Self as Host>::Random,
     ) {
         copper::tick(level, pos, state, rng)
-    }
-    fn block_random(&mut self) -> &mut Self::BlockRandom {
-        &mut self.block_random
     }
     fn tnt_angle(&mut self) -> f64 {
         use glowberry_terrain::random::Rng;
@@ -234,24 +246,6 @@ impl Host for World {
     }
     fn dispense(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
         dispenser::fire(level, pos, state)
-    }
-    fn schedule_fluid(&mut self, pos: BlockPos, state: BlockState) {
-        self.schedule_fluid(pos, state)
-    }
-    fn waterlog(level: &mut BlockWorld<'_>, pos: BlockPos, wet: BlockState) {
-        interactions::waterlog(level, pos, wet)
-    }
-    #[cfg(test)]
-    fn trace_effect(&mut self, index: usize) {
-        if let Some(trace) = &mut self.trace {
-            trace.push(crate::world::Traced::Queued(index));
-        }
-    }
-    fn torch_toggles(&mut self) -> &mut Vec<(BlockPos, i64)> {
-        &mut self.torch_toggles
-    }
-    fn handling_tick(&self) -> bool {
-        self.handling_tick
     }
     fn piston_drop(&self, pos: BlockPos, state: BlockState) -> Option<Effect> {
         let Some(storage) = self

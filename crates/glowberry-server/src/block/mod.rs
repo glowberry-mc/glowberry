@@ -6,7 +6,7 @@
 //! A mod's blocks register into the same table the same way.
 
 mod behaviour;
-pub(crate) mod bubble;
+pub(crate) use engine::bubble;
 mod host;
 mod interact;
 #[cfg(test)]
@@ -22,6 +22,7 @@ use glowberry_block_updates::block as engine;
 #[cfg(test)]
 pub(crate) use vanilla::grow_test_tree;
 pub type BlockWorld<'a> = engine::BlockWorld<'a, World>;
+pub type BlockView<'a> = dyn Blocks<World> + 'a;
 pub type Placing<'a, 'w> = engine::Placing<'a, 'w, World>;
 pub type Behaviour = engine::Behaviour<World>;
 pub type Effect = engine::Effect<Dispense>;
@@ -34,10 +35,12 @@ pub(crate) use vanilla::{bee_growth, composter, copper, gravity, hive, interacti
 
 pub use interact::{Actor, UseResult, bounding_box, place_on_water, player_break, use_item_on};
 pub(crate) use shape::is_full_block;
+#[cfg(test)]
+pub use vanilla::CAULDRON;
 pub(crate) use vanilla::ice::{crack_ice, upwards_icicle_tip};
 pub(crate) use vanilla::redstone::{
     Dispense, dispense_slot, dispenser, entered_tripwire, hit_target, inventory_signal,
     is_daylight_detector, is_plate, is_target, is_tripwire, stepped_on, strike_rod,
 };
-pub use vanilla::{CAULDRON, CauldronExchange, burning_at, portal};
+pub use vanilla::{CauldronExchange, burning_at, portal};
 pub(crate) use vanilla::{rails, set_door_open, snow_rests_on, wind_burst};

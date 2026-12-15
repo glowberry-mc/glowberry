@@ -10,6 +10,7 @@ use glowberry_protocol::packets::block::{BlockPos, DIRECTIONS_3D};
 use super::{Behaviour, BlockWorld, flags, relative, set};
 
 pub(super) static BUDDING: Behaviour = Behaviour {
+    family: glowberry_block_updates::block::vanilla::Family::Budding,
     random_tick: |level, pos, _, rng| grow(level, pos, rng.next_u64() as i64),
     ..Behaviour::DEFAULT
 };

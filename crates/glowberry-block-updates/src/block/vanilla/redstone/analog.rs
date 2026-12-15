@@ -78,10 +78,10 @@ impl<W: Host> Behaviour<W> {
                 0
             }
         },
-        ..W::CHEST
+        ..Self::CHEST
     };
 }
 
 fn viewers<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos) -> u8 {
-    level.world().map_or(0, |world| world.viewers(pos))
+    level.world().map_or(0, |world| world.viewers(pos).min(15))
 }

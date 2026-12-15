@@ -1,6 +1,7 @@
 //! Dry coral has a grace period. A pending tick checks for water again
 //! so flooding the coral before the deadline saves it.
 
+use crate::block::Host;
 use glowberry_data::{
     BlockState,
     property::{FACING, WATERLOGGED},
@@ -14,7 +15,11 @@ use super::{
 };
 use crate::block::NEIGHBOUR_ORDER;
 
-fn drying(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> Option<BlockState> {
+fn drying<W: Host>(
+    level: &BlockWorld<'_, W>,
+    pos: BlockPos,
+    state: BlockState,
+) -> Option<BlockState> {
     if state.get(WATERLOGGED) == Some(true) {
         return None;
     }
@@ -25,16 +30,16 @@ fn drying(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> Option<Bl
         .then_some(dead)
 }
 
-fn check(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+fn check<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     if drying(level, pos, state).is_some()
         && let Some(world) = level.world_mut()
     {
-        let delay = 60 + world.rng.below(40);
+        let delay = 60 + world.coral_delay();
         level.schedule_tick(pos, delay);
     }
 }
 
-fn die(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+fn die<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     if let Some(dead) = drying(level, pos, state) {
         let mut next = set(dead, WATERLOGGED, false);
         if let Some(face) = state.get(FACING) {
@@ -71,22 +76,26 @@ fn dead_form(state: BlockState) -> Option<BlockState> {
     })
 }
 
-pub(super) static BLOCK: Behaviour = Behaviour {
-    after_place: check,
-    schedule_neighbour_ticks: |level, change| check(level, change.pos, change.state),
-    scheduled_tick: die,
-    ..Behaviour::DEFAULT
-};
+impl<W: Host> Behaviour<W> {
+    pub const CORAL_BLOCK: Self = Behaviour {
+        after_place: check,
+        schedule_neighbour_ticks: |level, change| check(level, change.pos, change.state),
+        scheduled_tick: die,
+        ..Behaviour::DEFAULT
+    };
+}
 
 // Plants and fans also dry when a bucket drains the same block.
-pub(super) const PLANT: Behaviour = Behaviour {
-    on_write: |level, pos, state, _| check(level, pos, state),
-    schedule_neighbour_ticks: |level, change| {
-        if survives(level, change.pos, change.state) {
-            check(level, change.pos, change.state);
-        }
-        schedule_water(level, change);
-    },
-    scheduled_tick: die,
-    ..Behaviour::DEFAULT
-};
+impl<W: Host> Behaviour<W> {
+    pub const CORAL_PLANT: Self = Behaviour {
+        on_write: |level, pos, state, _| check(level, pos, state),
+        schedule_neighbour_ticks: |level, change| {
+            if survives(level, change.pos, change.state) {
+                check(level, change.pos, change.state);
+            }
+            schedule_water(level, change);
+        },
+        scheduled_tick: die,
+        ..Behaviour::DEFAULT
+    };
+}

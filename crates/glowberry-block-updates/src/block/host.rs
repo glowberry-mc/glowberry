@@ -1,79 +1,114 @@
-use super::{Behaviour, BlockWorld, Blocks, Effect, Interact, ItemPlacement, Support};
+use super::{BlockWorld, Blocks, Effect};
 use crate::{MovingBlock, scheduled::TickStorage};
-use glowberry_data::{BlockState, ItemId, property::Direction};
+use glowberry_data::BlockState;
 use glowberry_protocol::packets::block::BlockPos;
-
-/// Maps block states and items to the behaviour registered by this host.
-pub trait Registry<W: Host> {
-    fn behaviour(&self, state: BlockState) -> &'static Behaviour<W>;
-    fn interact(&self, state: BlockState) -> Interact<W> {
-        self.behaviour(state).interact
-    }
-    fn item(&self, item: ItemId) -> ItemPlacement;
-    fn face_supports(&self, state: BlockState, face: Direction, support: Support) -> bool;
-    fn counts_as_solid(&self, state: BlockState) -> bool;
-    fn is_door(&self, state: BlockState) -> bool;
-    fn is_fire(&self, state: BlockState) -> bool;
-}
 
 /// Daylight detectors read sky light before darkening and the current sun angle.
 pub trait Sky {
+    /// Raw sky level (0 to 15) at the detector after pending light work.
     fn sky_light(&self, pos: BlockPos) -> u8;
+    /// Darkening fixed at the start of this tick, before advancing time.
     fn sky_darken(&self) -> u8;
+    /// Current sun angle in radians, including the new time of day.
     fn sun_angle(&self) -> f32;
 }
 
 /// Storage that outlives an update. The host owns persistence and inventory access.
 pub trait BlockEntities {
+    /// Read the stored output without creating an entity. None means absent.
     fn comparator(&self, pos: BlockPos) -> Option<u8>;
+    /// Persist a changed output through the save barrier. Do not notify neighbours here.
     fn set_comparator(&mut self, pos: BlockPos, signal: u8);
+    /// Read fullness across the whole container without opening it or generating loot. Empty by default.
     fn inventory_signal(&self, _pos: BlockPos, _state: BlockState) -> u8 {
         0
     }
+    /// Current lid viewer count capped at 255. Trapped chests clamp this to signal strength. Defaults to zero.
     fn viewers(&self, _pos: BlockPos) -> u8 {
         0
     }
+    /// Read a piston carrier without taking a mutable chunk or advancing it.
     fn moving_block(&self, pos: BlockPos) -> Option<MovingBlock>;
+    /// Store the new carrier and append it once to the ordered piston list.
     fn start_moving(&mut self, pos: BlockPos, moving: MovingBlock);
+    /// Persist the next step through the save barrier without reordering the list.
     fn advance_moving(&mut self, pos: BlockPos, moving: MovingBlock);
+    /// Remove the carrier data. The engine retires the list entry during its pass.
     fn remove_moving(&mut self, pos: BlockPos);
 }
 
 /// World services used by a block callback. Associated types keep each host
 /// concrete, including its borrowed view of players and entities.
-pub trait Host: Sized + 'static + Blocks<Self> + TickStorage + Sky + BlockEntities {
+pub trait Host:
+    Sized + 'static + Blocks<Self> + TickStorage + Sky + BlockEntities + Policy
+{
+    /// Borrowed entity queries for one update. Use () when there are no entities.
     type Entities<'a>: super::EntityView;
-    type Rules: Registry<Self>;
+    /// The shared registration table, optionally extended by host-specific rules.
+    type Rules: std::ops::Deref<Target = super::Table<Self>>;
+    /// Random stream supplied by the host when ticking a sampled block.
     type Random;
+    /// The dimension stream shared by fire, block interactions and TNT.
     type BlockRandom;
-    type Dispense;
-    const CHEST: Behaviour<Self> = Behaviour::DEFAULT;
-    fn random_tick(_: &mut BlockWorld<'_, Self>, _: BlockPos, _: BlockState, _: &mut Self::Random) {
-    }
+    /// Draw a fresh age in 0..25 for a new vine or kelp tip, including during shape reads.
+    fn tip_age() -> u8;
+    /// Draw an integer in 0..n from the borrowed dimension stream. The bound is positive.
+    fn block_roll(rng: &mut Self::BlockRandom, n: i32) -> i32;
+    /// Draw a fraction in [0, 1) from the dimension stream for a block sound.
+    fn block_pitch_draw(rng: &mut Self::BlockRandom) -> f32;
+    /// Draw a fraction in [0, 1) from the gameplay stream when dripleaf tilts.
+    fn sound_pitch_draw(&mut self) -> f32;
+    /// Draw the extra 0 to 39 ticks before a dry coral check.
+    fn coral_delay(&mut self) -> u32;
+    /// Borrow the current stream. Never reseed it for an individual callback.
     fn block_random(&mut self) -> &mut Self::BlockRandom;
-    fn tnt_angle(&mut self) -> f64 {
-        0.
-    }
-    fn tnt_explodes(&self) -> bool {
-        true
-    }
-    fn fire_radius(&self) -> i32 {
-        0
-    }
-    /// Pause the tick run while the host resolves a dispenser target.
-    fn pause(_: &Self::Dispense) -> bool {
-        false
-    }
-    fn dispense(_: &mut BlockWorld<'_, Self>, _: BlockPos, _: BlockState) {}
+    /// Queue the fluid in a newly written state using the dimension delay. Never run it inline.
     fn schedule_fluid(&mut self, pos: BlockPos, state: BlockState);
-    fn waterlog(level: &mut BlockWorld<'_, Self>, pos: BlockPos, wet: BlockState);
-    /// Record the position of a deferred effect in an ordered probe trace.
+    /// Record the insertion index for a deferred effect without changing its order. Optional.
     fn trace_effect(&mut self, _index: usize) {}
+    /// Ordered burnout history shared by all torches in this dimension. Retain it across ticks.
     fn torch_toggles(&mut self) -> &mut Vec<(BlockPos, i64)>;
+    /// Whether the current tick is still processing updates before piston advancement.
     fn handling_tick(&self) -> bool;
+    /// Inclusive edit and piston limits for bounded simulations. None for a full world.
     fn bounds(&self) -> Option<Bounds> {
         None
     }
+}
+/// Game rules and actions that can call back into a host. The defaults suit
+/// a world without players, inventories or a separate game loop.
+pub trait Policy: Sized {
+    /// Deferred work emitted by a dispenser. Use () if dispensing is disabled.
+    type Dispense;
+    /// Additional work for a sampled block, such as copper weathering. Defaults to no action.
+    fn random_tick(_: &mut BlockWorld<'_, Self>, _: BlockPos, _: BlockState, _: &mut Self::Random)
+    where
+        Self: Host,
+    {
+    }
+    /// Draw a launch angle in radians when priming TNT. Zero for hosts without entities.
+    fn tnt_angle(&mut self) -> f64 {
+        0.
+    }
+    /// Whether priming can create an explosive entity. Enabled by default.
+    fn tnt_explodes(&self) -> bool {
+        true
+    }
+    /// Player range for fire spread. Zero disables it (default), negative skips the player check.
+    fn fire_radius(&self) -> i32 {
+        0
+    }
+    /// Return true to suspend the scheduled tick run until the host handles this effect. Defaults to false.
+    fn pause(_: &Self::Dispense) -> bool {
+        false
+    }
+    /// Handle a due dispenser tick through the current queue. Empty dispensers can ignore it.
+    fn dispense(_: &mut BlockWorld<'_, Self>, _: BlockPos, _: BlockState)
+    where
+        Self: Host,
+    {
+    }
+    /// Decide drops before a piston destroys the block. Return None to suppress the usual loot effect.
     fn piston_drop(&self, pos: BlockPos, state: BlockState) -> Option<Effect<Self::Dispense>> {
         Some(Effect::Drops { pos, state })
     }
@@ -86,6 +121,7 @@ pub struct Bounds {
 }
 
 impl Bounds {
+    #[inline]
     pub fn contains(self, pos: BlockPos) -> bool {
         (self.min.x..=self.max.x).contains(&pos.x)
             && (self.min.y..=self.max.y).contains(&pos.y)

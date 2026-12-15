@@ -20,6 +20,7 @@ use super::{
 use crate::rng::Rng;
 
 pub(in crate::block) static SAPLING: Behaviour = Behaviour {
+    family: glowberry_block_updates::block::vanilla::Family::Sapling,
     random_tick: tick,
     use_item: fertilise,
     ..super::super::VEGETATION

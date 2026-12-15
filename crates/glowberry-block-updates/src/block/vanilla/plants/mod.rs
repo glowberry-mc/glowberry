@@ -1,5 +1,6 @@
 //! Plant growth, harvesting and support checks.
 
+use crate::block::Host;
 use glowberry_data::{
     BlockId, BlockState, FluidId, Property, block,
     property::{
@@ -8,69 +9,38 @@ use glowberry_data::{
     },
     tags,
 };
-use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
+use glowberry_protocol::packets::block::BlockPos;
 
 use super::{Behaviour, BlockWorld, Placing, has, set, unless, waterlog};
 use crate::block::{
-    DirectionExt, HORIZONTAL, NEIGHBOUR_ORDER, NeighbourChange, Support, UseResult, flags, relative,
+    DirectionExt, HORIZONTAL, NEIGHBOUR_ORDER, NeighbourChange, Support, flags, relative,
 };
 
-// Generation already has its own post-processing rules for these plants.
-pub(super) const LIVE: Behaviour = Behaviour {
-    generation: Some(&Behaviour::DEFAULT),
-    ..Behaviour::DEFAULT
-};
-
-// Order used by the random horizontal direction draws.
-const COMPASS: [Direction; 4] = [
-    Direction::North,
-    Direction::East,
-    Direction::South,
-    Direction::West,
-];
-
-fn offset(pos: BlockPos, x: i32, y: i32, z: i32) -> BlockPos {
-    BlockPos::new(pos.x + x, pos.y + y, pos.z + z)
-}
-
-// Mushrooms and climbing vines share the same local density limit.
-fn crowded(level: &BlockWorld<'_>, pos: BlockPos, kind: BlockId) -> bool {
-    let mut count = 0;
-    for y in -1..=1 {
-        for z in -4..=4 {
-            for x in -4..=4 {
-                if level.block(offset(pos, x, y, z)).block() == kind {
-                    count += 1;
-                    if count == 5 {
-                        return true;
-                    }
-                }
-            }
-        }
-    }
-    false
-}
-
-fn below(level: &BlockWorld<'_>, pos: BlockPos) -> BlockState {
+fn below<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos) -> BlockState {
     level.block(relative(pos, Direction::Down))
 }
 
-pub(super) use glowberry_block_updates::block::vanilla::{
-    face_name, holds, reshape_unsupported, survives,
-};
-pub(super) fn schedule_unsupported(level: &mut BlockWorld<'_>, change: NeighbourChange) {
+pub(super) use crate::block::vanilla::{face_name, holds, reshape_unsupported, survives};
+pub(super) fn schedule_unsupported<W: Host>(
+    level: &mut BlockWorld<'_, W>,
+    change: NeighbourChange,
+) {
     if !survives(level, change.pos, change.state) {
         level.schedule_tick(change.pos, 1);
     }
 }
 
-pub(super) fn break_unsupported(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+pub(super) fn break_unsupported<W: Host>(
+    level: &mut BlockWorld<'_, W>,
+    pos: BlockPos,
+    state: BlockState,
+) {
     if !survives(level, pos, state) {
         level.break_unsupported(pos);
     }
 }
 
-pub(super) use glowberry_block_updates::block::vanilla::schedule_water;
+pub(super) use crate::block::vanilla::schedule_water;
 
 macro_rules! tag {
     ($name:ident, $state:expr) => {
@@ -78,35 +48,17 @@ macro_rules! tag {
     };
 }
 
-mod aquatic;
-pub(super) use aquatic::underwater;
-mod berries;
-mod blossom;
-mod chorus;
-mod columns;
-mod crops;
-pub(crate) use crops::bee_growth;
+pub mod chorus;
+pub mod columns;
 mod dripleaf;
-mod faces;
-mod plot;
-mod surface;
-pub(in crate::block::vanilla) use surface::fertilise as feed_plant;
-#[cfg(test)]
-mod tests;
-mod trees;
-pub(in crate::block) use trees::SAPLING;
-pub(super) use trees::fertilise;
-
-#[cfg(test)]
-pub(in crate::block) use berries::BUSH;
-
+pub mod faces;
 macro_rules! plants_on {
     ($($family:ident: $tag:ident),+ $(,)?) => {
-        $(static $family: Behaviour = Behaviour {
+        impl<W:Host> Behaviour<W> { $(pub const $family: Self = Behaviour {
             supported: |level, pos, _| tag!($tag, below(level, pos)),
             reshape: reshape_unsupported,
-            ..LIVE
-        };)+
+            ..Behaviour::LIVE
+        };)+ }
     };
 }
 
@@ -117,61 +69,63 @@ plants_on! {
     NETHER_SPROUTS: SUPPORTS_NETHER_SPROUTS,
 }
 
-static CROP: Behaviour = Behaviour {
-    random_tick: crops::tick,
-    use_item: crops::fertilise,
-    supported: |level, pos, _| {
-        tag!(SUPPORTS_CROPS, below(level, pos)) && level.brightness(pos) >= 8
-    },
-    reshape: reshape_unsupported,
-    ..LIVE
-};
+impl<W: Host> Behaviour<W> {
+    pub const CROP: Self = Behaviour {
+        supported: |level, pos, _| {
+            tag!(SUPPORTS_CROPS, below(level, pos)) && level.brightness(pos) >= 8
+        },
+        reshape: reshape_unsupported,
+        ..Behaviour::LIVE
+    };
+}
 
-static STEM: Behaviour = Behaviour {
-    random_tick: crops::stem_tick,
-    use_item: crops::fertilise,
-    supported: ATTACHED_STEM.supported,
-    reshape: reshape_unsupported,
-    ..LIVE
-};
+impl<W: Host> Behaviour<W> {
+    pub const STEM: Self = Behaviour {
+        supported: Behaviour::<W>::ATTACHED_STEM.supported,
+        reshape: reshape_unsupported,
+        ..Behaviour::LIVE
+    };
+}
 
-static ATTACHED_STEM: Behaviour = Behaviour {
-    supported: |level, pos, state| {
-        let base = below(level, pos);
-        if state.block() == block::ATTACHED_MELON_STEM.block()
-            || state.block() == block::MELON_STEM.block()
-        {
-            tag!(SUPPORTS_MELON_STEM, base)
-        } else {
-            tag!(SUPPORTS_PUMPKIN_STEM, base)
-        }
-    },
-    reshape: |level, change| {
-        if change.state.get(FACING) == Some(change.direction) {
-            let (fruit, stem) = if change.state.block() == block::ATTACHED_MELON_STEM.block() {
-                (block::MELON, block::MELON_STEM)
+impl<W: Host> Behaviour<W> {
+    pub const ATTACHED_STEM: Self = Behaviour {
+        supported: |level, pos, state| {
+            let base = below(level, pos);
+            if state.block() == block::ATTACHED_MELON_STEM.block()
+                || state.block() == block::MELON_STEM.block()
+            {
+                tag!(SUPPORTS_MELON_STEM, base)
             } else {
-                (block::PUMPKIN, block::PUMPKIN_STEM)
-            };
-            if change.neighbour.block() != fruit.block() {
-                return set(stem, AGE, 7);
+                tag!(SUPPORTS_PUMPKIN_STEM, base)
             }
-        }
-        reshape_unsupported(level, change)
-    },
-    ..LIVE
-};
+        },
+        reshape: |level, change| {
+            if change.state.get(FACING) == Some(change.direction) {
+                let (fruit, stem) = if change.state.block() == block::ATTACHED_MELON_STEM.block() {
+                    (block::MELON, block::MELON_STEM)
+                } else {
+                    (block::PUMPKIN, block::PUMPKIN_STEM)
+                };
+                if change.neighbour.block() != fruit.block() {
+                    return set(stem, AGE, 7);
+                }
+            }
+            reshape_unsupported(level, change)
+        },
+        ..Behaviour::LIVE
+    };
+}
 
-fn upper(state: BlockState) -> bool {
+pub fn upper(state: BlockState) -> bool {
     state.get(DOUBLE_BLOCK_HALF) == Some(TallHalf::Upper)
 }
 
-fn lower_half(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
+fn lower_half<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, state: BlockState) -> bool {
     let base = below(level, pos);
     base.block() == state.block() && !upper(base)
 }
 
-fn reshape_two_halves(level: &BlockWorld<'_>, change: NeighbourChange) -> BlockState {
+fn reshape_two_halves<W: Host>(level: &BlockWorld<'_, W>, change: NeighbourChange) -> BlockState {
     let state = change.state;
     let above = if upper(state) {
         Direction::Down
@@ -188,122 +142,90 @@ fn reshape_two_halves(level: &BlockWorld<'_>, change: NeighbourChange) -> BlockS
     unless(valid, state)
 }
 
-static PITCHER_CROP: Behaviour = Behaviour {
-    random_tick: crops::tick,
-    use_item: crops::fertilise,
-    supported: |level, pos, state| {
-        if upper(state) {
-            lower_half(level, pos, state)
-        } else {
-            (CROP.supported)(level, pos, state)
-        }
-    },
-    reshape: |level, change| {
-        if change.state.get(AGE).is_some_and(|age| age >= 3) {
-            reshape_two_halves(level, change)
-        } else {
-            reshape_unsupported(level, change)
-        }
-    },
-    before_break: super::DOUBLE_PLANT.before_break,
-    ..LIVE
-};
-
-static FUNGUS: Behaviour = Behaviour {
-    use_item: fertilise,
-    supported: |level, pos, state| {
-        if state.block() == block::CRIMSON_FUNGUS.block() {
-            tag!(SUPPORTS_CRIMSON_FUNGUS, below(level, pos))
-        } else {
-            tag!(SUPPORTS_WARPED_FUNGUS, below(level, pos))
-        }
-    },
-    reshape: reshape_unsupported,
-    ..LIVE
-};
-
-static MUSHROOM: Behaviour = Behaviour {
-    use_item: fertilise,
-    random_tick: |level, pos, state, rng| trees::spread(level, pos, state, rng.next_u64() as i64),
-    supported: |level, pos, _| {
-        glowberry_features::block::supports_on(
-            below(level, pos),
-            glowberry_features::block::Direction::Up,
-        )
-    },
-    reshape: reshape_unsupported,
-    ..Behaviour::DEFAULT
-};
-
-static NETHER_WART: Behaviour = Behaviour {
-    random_tick: |level, pos, state, rng| {
-        if rng.below(10) == 0 {
-            grow_one(level, pos, state);
-        }
-    },
-    supported: |level, pos, _| tag!(SUPPORTS_NETHER_WART, below(level, pos)),
-    reshape: reshape_unsupported,
-    ..LIVE
-};
-
-fn grow_one(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
-    state
-        .get(AGE)
-        .and_then(|age| state.with(AGE, age + 1))
-        .is_some_and(|next| level.set_block(pos, next, flags::SEND))
+impl<W: Host> Behaviour<W> {
+    pub const PITCHER_CROP: Self = Behaviour {
+        supported: |level, pos, state| {
+            if upper(state) {
+                lower_half(level, pos, state)
+            } else {
+                (Behaviour::<W>::CROP.supported)(level, pos, state)
+            }
+        },
+        reshape: |level, change| {
+            if change.state.get(AGE).is_some_and(|age| age >= 3) {
+                reshape_two_halves(level, change)
+            } else {
+                reshape_unsupported(level, change)
+            }
+        },
+        before_break: Behaviour::<W>::DOUBLE_PLANT.before_break,
+        ..Behaviour::LIVE
+    };
 }
 
-fn fertilise_one(
-    level: &mut BlockWorld<'_>,
-    pos: BlockPos,
-    state: BlockState,
-    item: &ItemStack,
-) -> Option<UseResult> {
-    if item.item().name() != "minecraft:bone_meal" || !grow_one(level, pos, state) {
-        return None;
-    }
-    Some(meal_used(level, pos))
+impl<W: Host> Behaviour<W> {
+    pub const FUNGUS: Self = Behaviour {
+        supported: |level, pos, state| {
+            if state.block() == block::CRIMSON_FUNGUS.block() {
+                tag!(SUPPORTS_CRIMSON_FUNGUS, below(level, pos))
+            } else {
+                tag!(SUPPORTS_WARPED_FUNGUS, below(level, pos))
+            }
+        },
+        reshape: reshape_unsupported,
+        ..Behaviour::LIVE
+    };
 }
 
-fn meal_used(level: &mut BlockWorld<'_>, pos: BlockPos) -> UseResult {
-    level.level_event(None, 1505, pos, if level.dispensing_meal { 15 } else { 0 });
-    UseResult::Consumed
+impl<W: Host> Behaviour<W> {
+    pub const MUSHROOM: Self = Behaviour {
+        supported: |level, pos, _| {
+            below(level, pos) == block::HONEY_BLOCK
+                || holds(level, pos, Direction::Down, Support::Full)
+        },
+        reshape: reshape_unsupported,
+        ..Behaviour::DEFAULT
+    };
 }
 
-static COCOA: Behaviour = Behaviour {
-    random_tick: |level, pos, state, rng| {
-        if rng.below(5) == 0 {
-            grow_one(level, pos, state);
-        }
-    },
-    use_item: fertilise_one,
-    placement: |context, block| {
-        context
-            .look_order()
-            .into_iter()
-            .filter(|face| face.is_horizontal())
-            .find_map(|face| {
-                let state = set(block.default_state(), FACING, face);
-                survives(context.level, context.pos(), state).then_some(state)
-            })
-    },
-    supported: |level, pos, state| {
-        state
-            .get(FACING)
-            .is_some_and(|face| tag!(SUPPORTS_COCOA, level.block(relative(pos, face))))
-    },
-    reshape: |level, change| {
-        if change.state.get(FACING) == Some(change.direction) {
-            reshape_unsupported(level, change)
-        } else {
-            change.state
-        }
-    },
-    ..LIVE
-};
+impl<W: Host> Behaviour<W> {
+    pub const NETHER_WART: Self = Behaviour {
+        supported: |level, pos, _| tag!(SUPPORTS_NETHER_WART, below(level, pos)),
+        reshape: reshape_unsupported,
+        ..Behaviour::LIVE
+    };
+}
 
-fn stack_petals(
-    context: &Placing<'_, '_>,
+impl<W: Host> Behaviour<W> {
+    pub const COCOA: Self = Behaviour {
+        placement: |context, block| {
+            context
+                .look_order()
+                .into_iter()
+                .filter(|face| face.is_horizontal())
+                .find_map(|face| {
+                    let state = set(block.default_state(), FACING, face);
+                    survives(context.level, context.pos(), state).then_some(state)
+                })
+        },
+        supported: |level, pos, state| {
+            state
+                .get(FACING)
+                .is_some_and(|face| tag!(SUPPORTS_COCOA, level.block(relative(pos, face))))
+        },
+        reshape: |level, change| {
+            if change.state.get(FACING) == Some(change.direction) {
+                reshape_unsupported(level, change)
+            } else {
+                change.state
+            }
+        },
+        ..Behaviour::LIVE
+    };
+}
+
+fn stack_petals<W: Host>(
+    context: &Placing<'_, '_, W>,
     block: BlockId,
     amount: Property<u8>,
 ) -> Option<BlockState> {
@@ -319,210 +241,231 @@ fn stack_petals(
     }
 }
 
-fn can_stack_petals(context: &Placing<'_, '_>, state: BlockState, amount: Property<u8>) -> bool {
+fn can_stack_petals<W: Host>(
+    context: &Placing<'_, '_, W>,
+    state: BlockState,
+    amount: Property<u8>,
+) -> bool {
     !context.sneaking()
         && context.item.item() == state.block().as_item()
         && state.get(amount).is_some_and(|count| count < 4)
         || crate::block::behaviour::default_replaceable(context, state)
 }
 
-pub(in crate::block) static FLOWER_BED: Behaviour = Behaviour {
-    placement: |context, block| stack_petals(context, block, FLOWER_AMOUNT),
-    replaceable: |context, state| can_stack_petals(context, state, FLOWER_AMOUNT),
-    ..super::VEGETATION
-};
+impl<W: Host> Behaviour<W> {
+    pub const FLOWER_BED: Self = Behaviour {
+        placement: |context, block| stack_petals(context, block, FLOWER_AMOUNT),
+        replaceable: |context, state| can_stack_petals(context, state, FLOWER_AMOUNT),
+        ..Behaviour::VEGETATION
+    };
+}
 
-static LEAF_LITTER: Behaviour = Behaviour {
-    placement: |context, block| stack_petals(context, block, SEGMENT_AMOUNT),
-    replaceable: |context, state| can_stack_petals(context, state, SEGMENT_AMOUNT),
-    supported: |level, pos, _| holds(level, pos, Direction::Down, Support::Full),
-    reshape: reshape_unsupported,
-    ..LIVE
-};
+impl<W: Host> Behaviour<W> {
+    pub const LEAF_LITTER: Self = Behaviour {
+        placement: |context, block| stack_petals(context, block, SEGMENT_AMOUNT),
+        replaceable: |context, state| can_stack_petals(context, state, SEGMENT_AMOUNT),
+        supported: |level, pos, _| holds(level, pos, Direction::Down, Support::Full),
+        reshape: reshape_unsupported,
+        ..Behaviour::LIVE
+    };
+}
 
-static MANGROVE_PROPAGULE: Behaviour = Behaviour {
-    use_item: fertilise,
-    random_tick: trees::tick,
-    placement: |context, block| Some(waterlog(context, set(block.default_state(), AGE, 4))),
-    supported: |level, pos, state| {
-        if state.get(HANGING) == Some(true) {
-            tag!(
-                SUPPORTS_HANGING_MANGROVE_PROPAGULE,
+impl<W: Host> Behaviour<W> {
+    pub const MANGROVE_PROPAGULE: Self = Behaviour {
+        placement: |context, block| Some(waterlog(context, set(block.default_state(), AGE, 4))),
+        supported: |level, pos, state| {
+            if state.get(HANGING) == Some(true) {
+                tag!(
+                    SUPPORTS_HANGING_MANGROVE_PROPAGULE,
+                    level.block(relative(pos, Direction::Up))
+                )
+            } else {
+                tag!(SUPPORTS_MANGROVE_PROPAGULE, below(level, pos))
+            }
+        },
+        reshape: reshape_unsupported,
+        schedule_neighbour_ticks: schedule_water,
+        ..Behaviour::LIVE
+    };
+}
+
+impl<W: Host> Behaviour<W> {
+    pub const SPORE_BLOSSOM: Self = Behaviour {
+        supported: |level, pos, _| {
+            !tag!(
+                UNSTABLE_BOTTOM_CENTER,
                 level.block(relative(pos, Direction::Up))
-            )
-        } else {
-            tag!(SUPPORTS_MANGROVE_PROPAGULE, below(level, pos))
-        }
-    },
-    reshape: reshape_unsupported,
-    schedule_neighbour_ticks: schedule_water,
-    ..LIVE
-};
+            ) && holds(level, pos, Direction::Up, Support::Centre)
+                && !level.is_water(pos)
+        },
+        reshape: |level, change| {
+            if change.direction == Direction::Up {
+                reshape_unsupported(level, change)
+            } else {
+                change.state
+            }
+        },
+        ..Behaviour::LIVE
+    };
+}
 
-static SPORE_BLOSSOM: Behaviour = Behaviour {
-    supported: |level, pos, _| {
-        !tag!(
-            UNSTABLE_BOTTOM_CENTER,
-            level.block(relative(pos, Direction::Up))
-        ) && holds(level, pos, Direction::Up, Support::Centre)
-            && !level.is_water(pos)
-    },
-    reshape: |level, change| {
-        if change.direction == Direction::Up {
-            reshape_unsupported(level, change)
-        } else {
-            change.state
-        }
-    },
-    ..LIVE
-};
+impl<W: Host> Behaviour<W> {
+    pub const HANGING_ROOTS: Self = Behaviour {
+        placement: Behaviour::<W>::WATERLOGGABLE.placement,
+        supported: |level, pos, _| holds(level, pos, Direction::Up, Support::Full),
+        reshape: |level, change| {
+            if change.direction == Direction::Up {
+                reshape_unsupported(level, change)
+            } else {
+                change.state
+            }
+        },
+        schedule_neighbour_ticks: |level, change| {
+            if change.direction != Direction::Up || survives(level, change.pos, change.state) {
+                schedule_water(level, change);
+            }
+        },
+        ..Behaviour::LIVE
+    };
+}
 
-static HANGING_ROOTS: Behaviour = Behaviour {
-    placement: super::WATERLOGGABLE.placement,
-    supported: |level, pos, _| holds(level, pos, Direction::Up, Support::Full),
-    reshape: |level, change| {
-        if change.direction == Direction::Up {
-            reshape_unsupported(level, change)
-        } else {
-            change.state
-        }
-    },
-    schedule_neighbour_ticks: |level, change| {
-        if change.direction != Direction::Up || survives(level, change.pos, change.state) {
-            schedule_water(level, change);
-        }
-    },
-    ..LIVE
-};
-
-fn seagrass_base(level: &BlockWorld<'_>, pos: BlockPos) -> bool {
+fn seagrass_base<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos) -> bool {
     holds(level, pos, Direction::Down, Support::Full)
         && !tag!(CANNOT_SUPPORT_SEAGRASS, below(level, pos))
 }
 
-static SEAGRASS: Behaviour = Behaviour {
-    use_item: aquatic::fertilise,
-    placement: |context, block| {
-        let pos = context.pos();
-        (context.level.is_water(pos) && context.block(pos).data().fluid.amount() == 8)
-            .then(|| block.default_state())
-    },
-    supported: |level, pos, _| seagrass_base(level, pos),
-    reshape: reshape_unsupported,
-    schedule_neighbour_ticks: |level, change| {
-        if seagrass_base(level, change.pos) {
-            level.schedule_fluid(change.pos, FluidId::WATER, 5);
-        }
-    },
-    ..LIVE
-};
+impl<W: Host> Behaviour<W> {
+    pub const SEAGRASS: Self = Behaviour {
+        placement: |context, block| {
+            let pos = context.pos();
+            (context.level.is_water(pos) && context.block(pos).data().fluid.amount() == 8)
+                .then(|| block.default_state())
+        },
+        supported: |level, pos, _| seagrass_base(level, pos),
+        reshape: reshape_unsupported,
+        schedule_neighbour_ticks: |level, change| {
+            if seagrass_base(level, change.pos) {
+                level.schedule_fluid(change.pos, FluidId::WATER, 5);
+            }
+        },
+        ..Behaviour::LIVE
+    };
+}
 
-static TALL_SEAGRASS: Behaviour = Behaviour {
-    supported: |level, pos, state| {
-        if upper(state) {
-            lower_half(level, pos, state)
-        } else {
-            seagrass_base(level, pos)
-                && level.is_water(pos)
-                && level.block(pos).data().fluid.amount() == 8
-        }
-    },
-    reshape: reshape_two_halves,
-    before_break: super::DOUBLE_PLANT.before_break,
-    ..LIVE
-};
+impl<W: Host> Behaviour<W> {
+    pub const TALL_SEAGRASS: Self = Behaviour {
+        supported: |level, pos, state| {
+            if upper(state) {
+                lower_half(level, pos, state)
+            } else {
+                seagrass_base(level, pos)
+                    && level.is_water(pos)
+                    && level.block(pos).data().fluid.amount() == 8
+            }
+        },
+        reshape: reshape_two_halves,
+        before_break: Behaviour::<W>::DOUBLE_PLANT.before_break,
+        ..Behaviour::LIVE
+    };
+}
 
-static SEA_PICKLE: Behaviour = Behaviour {
-    use_item: aquatic::fertilise,
-    placement: |context, block| {
-        let current = context.block(context.pos());
-        if current.block() == block {
-            let count = current.get(PICKLES)?;
-            current.with(PICKLES, (count + 1).min(4))
-        } else {
-            Some(waterlog(context, block.default_state()))
-        }
-    },
-    replaceable: |context, state| {
-        !context.sneaking()
-            && context.item.item() == state.block().as_item()
-            && state.get(PICKLES) != Some(4)
-    },
-    supported: |level, pos, _| {
-        below(level, pos)
-            .data()
-            .collision
-            .boxes()
-            .iter()
-            .any(|shape| shape.max[1] >= 1.0 && shape.min[1] < 1.0)
-            || holds(level, pos, Direction::Down, Support::Full)
-    },
-    reshape: reshape_unsupported,
-    schedule_neighbour_ticks: |level, change| {
-        if survives(level, change.pos, change.state) {
-            schedule_water(level, change);
-        }
-    },
-    ..LIVE
-};
+impl<W: Host> Behaviour<W> {
+    pub const SEA_PICKLE: Self = Behaviour {
+        placement: |context, block| {
+            let current = context.block(context.pos());
+            if current.block() == block {
+                let count = current.get(PICKLES)?;
+                current.with(PICKLES, (count + 1).min(4))
+            } else {
+                Some(waterlog(context, block.default_state()))
+            }
+        },
+        replaceable: |context, state| {
+            !context.sneaking()
+                && context.item.item() == state.block().as_item()
+                && state.get(PICKLES) != Some(4)
+        },
+        supported: |level, pos, _| {
+            below(level, pos)
+                .data()
+                .collision
+                .boxes()
+                .iter()
+                .any(|shape| shape.max[1] >= 1.0 && shape.min[1] < 1.0)
+                || holds(level, pos, Direction::Down, Support::Full)
+        },
+        reshape: reshape_unsupported,
+        schedule_neighbour_ticks: |level, change| {
+            if survives(level, change.pos, change.state) {
+                schedule_water(level, change);
+            }
+        },
+        ..Behaviour::LIVE
+    };
+}
 
-static LILY_PAD: Behaviour = Behaviour {
-    supported: |level, pos, _| {
-        let base = relative(pos, Direction::Down);
-        (level.is_water_source(base) || tag!(SUPPORTS_LILY_PAD, level.block(base)))
-            && level.block(pos).data().fluid.is_empty()
-    },
-    reshape: reshape_unsupported,
-    ..LIVE
-};
+impl<W: Host> Behaviour<W> {
+    pub const LILY_PAD: Self = Behaviour {
+        supported: |level, pos, _| {
+            let base = relative(pos, Direction::Down);
+            (level.is_water_source(base) || tag!(SUPPORTS_LILY_PAD, level.block(base)))
+                && level.block(pos).data().fluid.is_empty()
+        },
+        reshape: reshape_unsupported,
+        ..Behaviour::LIVE
+    };
+}
 
-static FROGSPAWN: Behaviour = Behaviour {
-    supported: |level, pos, _| {
-        let base = relative(pos, Direction::Down);
-        (level.is_water(base) || tag!(SUPPORTS_FROGSPAWN, level.block(base)))
-            && level.block(pos).data().fluid.is_empty()
-    },
-    reshape: reshape_unsupported,
-    ..LIVE
-};
+impl<W: Host> Behaviour<W> {
+    pub const FROGSPAWN: Self = Behaviour {
+        supported: |level, pos, _| {
+            let base = relative(pos, Direction::Down);
+            (level.is_water(base) || tag!(SUPPORTS_FROGSPAWN, level.block(base)))
+                && level.block(pos).data().fluid.is_empty()
+        },
+        reshape: reshape_unsupported,
+        ..Behaviour::LIVE
+    };
+}
 
-static SMALL_DRIPLEAF: Behaviour = Behaviour {
-    use_item: feed_plant,
-    placement: |context, block| {
-        super::tall::room_above(context).then(|| {
-            waterlog(
-                context,
-                set(
-                    block.default_state(),
-                    FACING,
-                    context.look_horizontal().opposite(),
-                ),
-            )
-        })
-    },
-    supported: |level, pos, state| {
-        if upper(state) {
-            lower_half(level, pos, state)
-        } else {
-            let base = below(level, pos);
-            tag!(SUPPORTS_SMALL_DRIPLEAF, base)
-                || level.is_water_source(pos) && has(tags::block::SUPPORTS_VEGETATION, base)
-        }
-    },
-    reshape: reshape_two_halves,
-    after_place: |level, pos, state| {
-        let above = relative(pos, Direction::Up);
-        let top = set(state, DOUBLE_BLOCK_HALF, TallHalf::Upper);
-        level.set_block(
-            above,
-            set(top, WATERLOGGED, level.is_water(above)),
-            flags::DEFAULT,
-        );
-    },
-    before_break: super::DOUBLE_PLANT.before_break,
-    schedule_neighbour_ticks: schedule_water,
-    ..LIVE
-};
+impl<W: Host> Behaviour<W> {
+    pub const SMALL_DRIPLEAF: Self = Behaviour {
+        placement: |context, block| {
+            super::tall::room_above(context).then(|| {
+                waterlog(
+                    context,
+                    set(
+                        block.default_state(),
+                        FACING,
+                        context.look_horizontal().opposite(),
+                    ),
+                )
+            })
+        },
+        supported: |level, pos, state| {
+            if upper(state) {
+                lower_half(level, pos, state)
+            } else {
+                let base = below(level, pos);
+                tag!(SUPPORTS_SMALL_DRIPLEAF, base)
+                    || level.is_water_source(pos) && has(tags::block::SUPPORTS_VEGETATION, base)
+            }
+        },
+        reshape: reshape_two_halves,
+        after_place: |level, pos, state| {
+            let above = relative(pos, Direction::Up);
+            let top = set(state, DOUBLE_BLOCK_HALF, TallHalf::Upper);
+            level.set_block(
+                above,
+                set(top, WATERLOGGED, level.is_water(above)),
+                flags::DEFAULT,
+            );
+        },
+        before_break: Behaviour::<W>::DOUBLE_PLANT.before_break,
+        schedule_neighbour_ticks: schedule_water,
+        ..Behaviour::LIVE
+    };
+}
 
 fn big_dripleaf(state: BlockState) -> bool {
     [
@@ -532,67 +475,73 @@ fn big_dripleaf(state: BlockState) -> bool {
     .contains(&state.block())
 }
 
-static BIG_DRIPLEAF: Behaviour = Behaviour {
-    scheduled_tick: dripleaf::tick,
-    neighbour_changed: dripleaf::power,
-    stood_on: Some(dripleaf::stand),
-    projectile_hit: Some(dripleaf::hit),
-    use_item: feed_plant,
-    placement: |context, block| {
-        let base = below(context.level, context.pos());
-        let facing = if big_dripleaf(base) {
-            base.get(FACING).unwrap()
-        } else {
-            context.look_horizontal().opposite()
-        };
-        Some(waterlog(
-            context,
-            set(block.default_state(), FACING, facing),
-        ))
-    },
-    supported: |level, pos, _| {
-        let base = below(level, pos);
-        big_dripleaf(base) || tag!(SUPPORTS_BIG_DRIPLEAF, base)
-    },
-    reshape: |level, change| match change.direction {
-        Direction::Down => reshape_unsupported(level, change),
-        Direction::Up if change.neighbour.block() == change.state.block() => set(
-            set(
-                block::BIG_DRIPLEAF_STEM,
-                FACING,
-                change.state.get(FACING).unwrap(),
+impl<W: Host> Behaviour<W> {
+    pub const BIG_DRIPLEAF: Self = Behaviour {
+        scheduled_tick: dripleaf::tick,
+        neighbour_changed: dripleaf::power,
+        stood_on: Some(dripleaf::stand),
+        projectile_hit: Some(dripleaf::hit),
+        placement: |context, block| {
+            let base = below(context.level, context.pos());
+            let facing = if big_dripleaf(base) {
+                base.get(FACING).unwrap()
+            } else {
+                context.look_horizontal().opposite()
+            };
+            Some(waterlog(
+                context,
+                set(block.default_state(), FACING, facing),
+            ))
+        },
+        supported: |level, pos, _| {
+            let base = below(level, pos);
+            big_dripleaf(base) || tag!(SUPPORTS_BIG_DRIPLEAF, base)
+        },
+        reshape: |level, change| match change.direction {
+            Direction::Down => reshape_unsupported(level, change),
+            Direction::Up if change.neighbour.block() == change.state.block() => set(
+                set(
+                    block::BIG_DRIPLEAF_STEM,
+                    FACING,
+                    change.state.get(FACING).unwrap(),
+                ),
+                WATERLOGGED,
+                change.state.get(WATERLOGGED).unwrap(),
             ),
-            WATERLOGGED,
-            change.state.get(WATERLOGGED).unwrap(),
-        ),
-        _ => change.state,
-    },
-    schedule_neighbour_ticks: |level, change| {
-        if change.direction != Direction::Down || survives(level, change.pos, change.state) {
+            _ => change.state,
+        },
+        schedule_neighbour_ticks: |level, change| {
+            if change.direction != Direction::Down || survives(level, change.pos, change.state) {
+                schedule_water(level, change);
+            }
+        },
+        ..Behaviour::LIVE
+    };
+}
+
+impl<W: Host> Behaviour<W> {
+    pub const BIG_DRIPLEAF_STEM: Self = Behaviour {
+        supported: |level, pos, state| {
+            let base = below(level, pos);
+            (base.block() == state.block() || tag!(SUPPORTS_BIG_DRIPLEAF, base))
+                && big_dripleaf(level.block(relative(pos, Direction::Up)))
+        },
+        schedule_neighbour_ticks: |level, change| {
+            if !change.direction.is_horizontal() {
+                schedule_unsupported(level, change);
+            }
             schedule_water(level, change);
-        }
-    },
-    ..LIVE
-};
+        },
+        scheduled_tick: break_unsupported,
+        ..Behaviour::LIVE
+    };
+}
 
-static BIG_DRIPLEAF_STEM: Behaviour = Behaviour {
-    use_item: feed_plant,
-    supported: |level, pos, state| {
-        let base = below(level, pos);
-        (base.block() == state.block() || tag!(SUPPORTS_BIG_DRIPLEAF, base))
-            && big_dripleaf(level.block(relative(pos, Direction::Up)))
-    },
-    schedule_neighbour_ticks: |level, change| {
-        if !change.direction.is_horizontal() {
-            schedule_unsupported(level, change);
-        }
-        schedule_water(level, change);
-    },
-    scheduled_tick: break_unsupported,
-    ..LIVE
-};
-
-fn moss_sides(level: &BlockWorld<'_>, pos: BlockPos, mut state: BlockState) -> BlockState {
+fn moss_sides<W: Host>(
+    level: &BlockWorld<'_, W>,
+    pos: BlockPos,
+    mut state: BlockState,
+) -> BlockState {
     let base = state.get(BOTTOM) == Some(true);
     let below = below(level, pos);
     let above = level.block(relative(pos, Direction::Up));
@@ -621,118 +570,34 @@ fn moss_sides(level: &BlockWorld<'_>, pos: BlockPos, mut state: BlockState) -> B
     unless(any, state)
 }
 
-fn grow_carpet(level: &mut BlockWorld<'_>, pos: BlockPos, base: BlockState) -> bool {
-    if base.get(BOTTOM) != Some(true) || pos.y >= level.max_y() {
-        return false;
-    }
-    let above = relative(pos, Direction::Up);
-    let old = level.block(above);
-    let mut top = if old.block() == base.block() && old.get(BOTTOM) == Some(false) {
-        old
-    } else if old.data().is_replaceable() {
-        set(block::PALE_MOSS_CARPET, BOTTOM, false)
-    } else {
-        return false;
+impl<W: Host> Behaviour<W> {
+    pub const PALE_MOSS_CARPET: Self = Behaviour {
+        placement: |context, block| {
+            Some(moss_sides(
+                context.level,
+                context.pos(),
+                block.default_state(),
+            ))
+        },
+        supported: |level, pos, state| {
+            let base = below(level, pos);
+            if state.get(BOTTOM) == Some(true) {
+                !base.data().is_air()
+            } else {
+                base.block() == state.block() && base.get(BOTTOM) == Some(true)
+            }
+        },
+        reshape: |level, change| {
+            if survives(level, change.pos, change.state) {
+                moss_sides(level, change.pos, change.state)
+            } else {
+                block::AIR
+            }
+        },
+        ..Behaviour::LIVE
     };
-    // Grow all the missing faces together. The shape update below turns
-    // the matching low sides into tall ones.
-    let mut grew = false;
-    for side in HORIZONTAL {
-        let name = face_name(side);
-        if base.get_str(name) == Some("low") && faces::wall_attaches(level, above, side) {
-            top = top.with_str(name, "low").unwrap();
-            grew = true;
-        }
-    }
-    grew && level.set_block(above, top, flags::DEFAULT)
 }
 
-static PALE_MOSS_CARPET: Behaviour = Behaviour {
-    use_item: feed_plant,
-    placement: |context, block| {
-        Some(moss_sides(
-            context.level,
-            context.pos(),
-            block.default_state(),
-        ))
-    },
-    supported: |level, pos, state| {
-        let base = below(level, pos);
-        if state.get(BOTTOM) == Some(true) {
-            !base.data().is_air()
-        } else {
-            base.block() == state.block() && base.get(BOTTOM) == Some(true)
-        }
-    },
-    reshape: |level, change| {
-        if survives(level, change.pos, change.state) {
-            moss_sides(level, change.pos, change.state)
-        } else {
-            block::AIR
-        }
-    },
-    ..LIVE
-};
-
-static DRY_GRASS: Behaviour = Behaviour {
-    use_item: feed_plant,
-    ..DRY_PLANT
-};
-
-pub(super) fn family(name: &str) -> Option<&'static Behaviour> {
-    if let Some(behaviour) = columns::family(name).or_else(|| faces::family(name)) {
-        return Some(behaviour);
-    }
-    Some(match name {
-        "grass_block" | "mycelium" => &surface::TURF,
-        "crimson_nylium" | "warped_nylium" => &surface::NYLIUM,
-        "rooted_dirt" | "netherrack" | "moss_block" | "pale_moss_block" => &surface::GROUND,
-        "open_eyeblossom" | "closed_eyeblossom" => &blossom::FLOWER,
-        "potted_open_eyeblossom" | "potted_closed_eyeblossom" => &blossom::POTTED,
-        "wheat" | "carrots" | "potatoes" | "beetroots" | "torchflower_crop" => &CROP,
-        "melon_stem" | "pumpkin_stem" => &STEM,
-        "sweet_berry_bush" => &berries::BUSH,
-        "attached_melon_stem" | "attached_pumpkin_stem" => &ATTACHED_STEM,
-        "pitcher_crop" => &PITCHER_CROP,
-        "red_mushroom" | "brown_mushroom" => &MUSHROOM,
-        "crimson_fungus" | "warped_fungus" => &FUNGUS,
-        "crimson_roots" => &CRIMSON_ROOTS,
-        "warped_roots" => &WARPED_ROOTS,
-        "nether_sprouts" => &NETHER_SPROUTS,
-        "nether_wart" => &NETHER_WART,
-        "dead_bush" => &DRY_PLANT,
-        "short_dry_grass" | "tall_dry_grass" => &DRY_GRASS,
-        "cocoa" => &COCOA,
-        "pink_petals" | "wildflowers" => &FLOWER_BED,
-        "leaf_litter" => &LEAF_LITTER,
-        "mangrove_propagule" => &MANGROVE_PROPAGULE,
-        "spore_blossom" => &SPORE_BLOSSOM,
-        "hanging_roots" => &HANGING_ROOTS,
-        "seagrass" => &SEAGRASS,
-        "tall_seagrass" => &TALL_SEAGRASS,
-        "sea_pickle" => &SEA_PICKLE,
-        "lily_pad" => &LILY_PAD,
-        "frogspawn" => &FROGSPAWN,
-        "small_dripleaf" => &SMALL_DRIPLEAF,
-        "big_dripleaf" => &BIG_DRIPLEAF,
-        "big_dripleaf_stem" => &BIG_DRIPLEAF_STEM,
-        "chorus_plant" => &chorus::PLANT,
-        "chorus_flower" => &chorus::FLOWER,
-        "pale_moss_carpet" => &PALE_MOSS_CARPET,
-        _ => return None,
-    })
-}
-
-#[cfg(test)]
-pub(crate) fn grow_test_tree(
-    level: &mut BlockWorld<'_>,
-    at: BlockPos,
-    tree: &glowberry_features::feature::Feature,
-    seed: i64,
-) {
-    plot::Plot::new(level).grow(
-        tree,
-        &mut glowberry_features::random::FeatureRandom::new(seed),
-        &[at],
-    );
+impl<W: Host> Behaviour<W> {
+    pub const DRY_GRASS: Self = Self::DRY_PLANT;
 }

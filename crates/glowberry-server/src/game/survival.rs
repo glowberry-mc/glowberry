@@ -1270,7 +1270,8 @@ impl Game {
                 }
             }
         } else {
-            self.rules.is(state, &block::interactions::ORE)
+            self.rules.behaviour(state).family
+                == glowberry_block_updates::block::vanilla::Family::Ore
                 && state.get(glowberry_data::property::LIT) == Some(false)
                 && !matches!(entity, Living::Player(index) if self.players[index].sneaking)
         };

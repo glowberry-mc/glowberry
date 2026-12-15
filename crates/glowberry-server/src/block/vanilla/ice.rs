@@ -1,18 +1,16 @@
 use glowberry_block_updates::scheduled::TickStorage;
 use glowberry_data::{
     BlockState, block,
-    property::{
-        AGE, Direction, FACING, THICKNESS, Thickness, VERTICAL_DIRECTION, VerticalDirection,
-        WATERLOGGED,
-    },
+    property::{AGE, Direction, THICKNESS, Thickness, VERTICAL_DIRECTION, VerticalDirection},
     tags,
 };
 use glowberry_protocol::packets::block::{BlockPos, LevelEvent};
 
-use super::{AMETHYST, Behaviour, BlockWorld, flags, set};
+use super::{Behaviour, BlockWorld, flags};
 use crate::block::{Actor, relative};
 
 pub static ICE: Behaviour = Behaviour {
+    family: glowberry_block_updates::block::vanilla::Family::Ice,
     after_break: mined,
     random_tick: |level, pos, state, _| {
         if level
@@ -31,6 +29,7 @@ pub static ICE: Behaviour = Behaviour {
 };
 
 pub static FROSTED_ICE: Behaviour = Behaviour {
+    family: glowberry_block_updates::block::vanilla::Family::FrostedIce,
     after_break: mined,
     ..Behaviour::DEFAULT
 };
@@ -53,20 +52,6 @@ fn mined(level: &mut BlockWorld<'_>, pos: BlockPos, _: BlockState, actor: &Actor
         level.set_block(pos, block::WATER, flags::DEFAULT);
     }
 }
-
-pub static ICE_CRYSTAL: Behaviour = Behaviour {
-    placement: |context, block| {
-        Some(set(
-            set(block.default_state(), FACING, context.face()),
-            WATERLOGGED,
-            context.level.is_water_source(context.pos()),
-        ))
-    },
-    schedule_neighbour_ticks: super::plants::schedule_water,
-    ..AMETHYST
-};
-
-pub static BRITTLE_ICE: Behaviour = Behaviour::DEFAULT;
 
 const CRACK_DELAY: u32 = 24;
 

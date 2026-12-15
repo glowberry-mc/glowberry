@@ -20,6 +20,7 @@ use crate::{
 };
 
 pub static CAULDRON: Behaviour = Behaviour {
+    family: glowberry_block_updates::block::vanilla::Family::Cauldron,
     interact_item,
     precipitation: Some(precipitation),
     scheduled_tick: receive_drip,

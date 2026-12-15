@@ -1,6 +1,6 @@
 //! Water and lava, checked against the vanilla fluid probe.
 
-use super::{Host, Registry};
+use super::Host;
 use glowberry_data::{
     BlockState, block,
     property::{Direction, LEVEL, WATERLOGGED},
@@ -303,7 +303,7 @@ fn fill<W: Host>(
         if !next.data().fluid.is_source() {
             return false;
         }
-        W::waterlog(level, pos, wet);
+        waterlog(level, pos, wet);
         return true;
     }
     if !old.data().is_air()
@@ -396,4 +396,33 @@ fn distance_to_drop<W: Host>(
         }
     }
     shortest
+}
+
+use super::vanilla::{has, set};
+use glowberry_data::{property::LIT, tags};
+pub fn snuff<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) -> bool {
+    if state.get(LIT) != Some(true) {
+        return false;
+    }
+    level.set_block(pos, set(state, LIT, false), flags::DEFAULT);
+    level.play_sound(None, pos, "minecraft:block.candle.extinguish", 1.0, 1.0);
+    true
+}
+
+/// Waterlogging and extinguishing are a single state change. Like a bucket
+/// pour, an incoming source starts a water tick in the container itself.
+pub fn waterlog<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, wet: BlockState) {
+    if wet.get(LIT) == Some(true) && has(tags::block::CAMPFIRES, wet) {
+        level.play_sound(
+            None,
+            pos,
+            "minecraft:entity.generic.extinguish_fire",
+            1.0,
+            1.0,
+        );
+        level.set_block(pos, set(wet, LIT, false), flags::DEFAULT);
+    } else if !has(tags::block::CANDLES, wet) || !snuff(level, pos, wet) {
+        level.set_block(pos, wet, flags::DEFAULT);
+    }
+    level.schedule_fluid(pos, glowberry_data::FluidId::WATER, 5);
 }

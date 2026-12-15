@@ -12,7 +12,7 @@ use glowberry_protocol::{
 };
 
 use super::{Behaviour, DirectionExt, NEIGHBOUR_ORDER, NeighbourChange, relative};
-use super::{Host, Registry, fluid};
+use super::{Host, fluid};
 use crate::scheduled::{ChunkPos, HEIGHT, MIN_Y};
 use glowberry_data::property::Direction;
 
@@ -362,7 +362,7 @@ pub trait Blocks<W: Host> {
     ) -> Option<BlockState> {
         self.set_block(pos, state)
     }
-    /// Live worlds return `Access::Live(self)`. A plot may borrow the host's
+    /// The default uses dynamic dispatch for scratch plots. Live worlds must return `Access::Live(self)`. A plot may borrow the host's
     /// clocks and random stream but must keep its own block storage.
     fn access(&mut self) -> Access<'_, W>
     where

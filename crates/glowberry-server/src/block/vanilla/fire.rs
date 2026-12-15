@@ -9,79 +9,19 @@ use glowberry_data::{
 use glowberry_protocol::packets::block::BlockPos;
 use glowberry_terrain::random::Rng;
 
-use super::{
-    Behaviour, BlockWorld, has,
-    plants::{LIVE, face_name, holds, reshape_unsupported},
-    portal::light_frame,
-    redstone::prime,
-    set,
-};
+use super::{Behaviour, BlockWorld, has, plants::holds, redstone::prime, set};
 use crate::block::{
-    DirectionExt, HORIZONTAL, NEIGHBOUR_ORDER, NeighbourChange, Precipitation, Support, flags,
-    relative,
+    DirectionExt, HORIZONTAL, NEIGHBOUR_ORDER, Precipitation, Support, flags, relative,
 };
 
 const LAST_AGE: u8 = 15;
-const SOUL_BASE: glowberry_data::TagKey = tags::block::SOUL_FIRE_BASE_BLOCKS;
-
-fn flammable(state: BlockState) -> bool {
-    state.fire_properties().encouragement != 0
-}
-
-fn supported(level: &BlockWorld<'_>, pos: BlockPos, _: BlockState) -> bool {
-    holds(level, pos, Direction::Down, Support::Full)
-        || NEIGHBOUR_ORDER
-            .into_iter()
-            .any(|face| flammable(level.block(relative(pos, face))))
-}
-
-fn reshape(level: &BlockWorld<'_>, change: NeighbourChange) -> BlockState {
-    if !supported(level, change.pos, change.state) {
-        return block::AIR;
-    }
-    let base = level.block(relative(change.pos, Direction::Down));
-    if has(SOUL_BASE, base) {
-        return block::SOUL_FIRE;
-    }
-    let state = set(block::FIRE, AGE, change.state.get(AGE).unwrap());
-    if flammable(base) || holds(level, change.pos, Direction::Down, Support::Full) {
-        return state;
-    }
-    NEIGHBOUR_ORDER
-        .into_iter()
-        .filter(|&face| face != Direction::Down)
-        .fold(state, |state, face| {
-            let value = flammable(level.block(relative(change.pos, face)));
-            state
-                .with_str(face_name(face), if value { "true" } else { "false" })
-                .unwrap()
-        })
-}
-
-/// The fire that would burn at `pos`, shaped to what is around it, or
-/// `None` if nothing there holds a fire.
-pub fn burning_at(level: &BlockWorld<'_>, pos: BlockPos) -> Option<BlockState> {
-    let fire = reshape(
-        level,
-        NeighbourChange {
-            pos,
-            state: block::FIRE,
-            direction: Direction::Down,
-            neighbour: level.block(relative(pos, Direction::Down)),
-        },
-    );
-    (!fire.data().is_air()).then_some(fire)
-}
-
+pub use glowberry_block_updates::block::vanilla::fire::{
+    burning_at, flammable, schedule, supported,
+};
 fn roll(level: &mut BlockWorld<'_>, bound: i32) -> i32 {
     level
         .block_random()
         .map_or(0, |random| random.next_int_below(bound))
-}
-
-fn schedule(level: &mut BlockWorld<'_>, pos: BlockPos) {
-    let delay = 30 + roll(level, 10) as u32;
-    level.schedule_tick_as(pos, block::FIRE.block(), delay, 0);
 }
 
 fn rain(level: &BlockWorld<'_>, pos: BlockPos) -> bool {
@@ -204,29 +144,10 @@ fn tick(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
 }
 
 pub(super) static FIRE: Behaviour = Behaviour {
-    interior_effect: Some(|_| {
-        Some(crate::block::InsideEffect::damage(
-            glowberry_data::DamageKind::InFire,
-            1.,
-        ))
-    }),
-    supported,
-    reshape,
-    on_write: |level, pos, state, old| {
-        if old.block() != state.block() && light_frame(level, pos) {
-            return;
-        }
-        if !supported(level, pos, state) {
-            level.set_block(pos, block::AIR, flags::DEFAULT);
-        }
-        // An age or shape write also draws a delay. The queue keeps
-        // the original deadline when one is already pending.
-        schedule(level, pos);
-    },
+    family: glowberry_block_updates::block::vanilla::Family::Fire,
     scheduled_tick: tick,
-    ..LIVE
+    ..Behaviour::FIRE
 };
-
 /// Void air also marks unloaded chunks. Never try to light them.
 fn air(level: &BlockWorld<'_>, pos: BlockPos) -> bool {
     let state = level.block(pos);
@@ -284,24 +205,7 @@ fn lava(level: &mut BlockWorld<'_>, pos: BlockPos) {
 }
 
 pub(super) static LAVA: Behaviour = Behaviour {
+    family: glowberry_block_updates::block::vanilla::Family::Lava,
     random_tick: |level, pos, _, _| lava(level, pos),
-    ..LIVE
-};
-
-pub(super) static SOUL_FIRE: Behaviour = Behaviour {
-    interior_effect: Some(|_| {
-        Some(crate::block::InsideEffect::damage(
-            glowberry_data::DamageKind::InFire,
-            2.,
-        ))
-    }),
-    supported: |level, pos, _| has(SOUL_BASE, level.block(relative(pos, Direction::Down))),
-    reshape: reshape_unsupported,
-    on_write: |level, pos, state, old| {
-        let lit = old.block() != state.block() && light_frame(level, pos);
-        if !lit && !(SOUL_FIRE.supported)(level, pos, state) {
-            level.set_block(pos, block::AIR, flags::DEFAULT);
-        }
-    },
-    ..LIVE
+    ..Behaviour::LIVE
 };

@@ -1,6 +1,6 @@
 [package]
 name = "glowberry-block-updates"
-description = "Glowberry's block updates and redstone in a standalone, in-memory simulation."
+description = "Glowberry’s block update engine, redstone and standalone simulator."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

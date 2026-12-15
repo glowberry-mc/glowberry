@@ -20,18 +20,21 @@ use super::{
 };
 use crate::block::Effect;
 
-pub(super) static TURF: Behaviour = Behaviour {
+pub(in crate::block::vanilla) static TURF: Behaviour = Behaviour {
+    family: glowberry_block_updates::block::vanilla::Family::Turf,
     random_tick: |level, pos, state, rng| spread(level, pos, state, rng.next_u64() as i64),
     use_item: fertilise,
-    ..super::super::SNOWY
+    ..Behaviour::SNOWY
 };
 
-pub(super) static GROUND: Behaviour = Behaviour {
+pub(in crate::block::vanilla) static GROUND: Behaviour = Behaviour {
+    family: glowberry_block_updates::block::vanilla::Family::Ground,
     use_item: fertilise,
     ..Behaviour::DEFAULT
 };
 
-pub(super) static NYLIUM: Behaviour = Behaviour {
+pub(in crate::block::vanilla) static NYLIUM: Behaviour = Behaviour {
+    family: glowberry_block_updates::block::vanilla::Family::Nylium,
     random_tick: |level, pos, _, _| {
         if glowberry_light::covers_surface(level.block(relative(pos, Direction::Up))) {
             level.set_block(pos, block::NETHERRACK, flags::DEFAULT);

@@ -64,7 +64,13 @@ impl Sim {
         );
         Self {
             world: Grid::new(bounds),
-            rules: Rules::new(),
+            rules: {
+                static TABLE: std::sync::OnceLock<crate::block::Table<Grid>> =
+                    std::sync::OnceLock::new();
+                TABLE.get_or_init(|| {
+                    crate::block::Table::vanilla(crate::block::vanilla::Family::behaviour)
+                })
+            },
             changes: Changes::default(),
             events: Vec::new(),
         }

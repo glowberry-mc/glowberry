@@ -17,8 +17,7 @@ use super::{
 
 /// Overworld height. A chunk of another dimension carries its own extent
 /// in its light (see [`Chunk::min_y`]).
-pub const MIN_Y: i32 = -64;
-pub const HEIGHT: i32 = 384;
+pub use glowberry_block_updates::scheduled::{HEIGHT, MIN_Y};
 pub const SECTIONS: usize = (HEIGHT / 16) as usize;
 pub const LIGHT_HEIGHT: Height = Height::new(MIN_Y, SECTIONS);
 

@@ -2,10 +2,7 @@ use glowberry_data::{BlockId, BlockState, block, property::Direction};
 use glowberry_protocol::packets::block::BlockPos;
 
 use crate::{
-    block::{
-        Behaviour, BlockWorld, DirectionExt, Host, NEIGHBOUR_ORDER, Registry, Support, flags,
-        relative,
-    },
+    block::{Behaviour, BlockWorld, DirectionExt, Host, NEIGHBOUR_ORDER, Support, flags, relative},
     scheduled::MIN_Y,
 };
 

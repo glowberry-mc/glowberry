@@ -236,3 +236,30 @@ fn falling_sand_releases_the_plate_on_top() {
             .all(|c| c.tick == 2 && c.state == "minecraft:air")
     );
 }
+
+#[test]
+fn connecting_blocks_pulse_a_watching_observer() {
+    for name in ["oak_fence", "glass_pane", "iron_bars"] {
+        let mut sim = Sim::new(Pos::new(0, 0, 0), Pos::new(4, 4, 4));
+        let observer = Pos::new(1, 1, 1);
+        let watched = Pos::new(2, 1, 1);
+        sim.set(observer, "observer[facing=east]").unwrap();
+        sim.place(watched, name).unwrap();
+        for _ in 0..4 {
+            sim.step();
+        }
+        sim.drain_changes();
+        sim.place(Pos::new(2, 1, 2), name).unwrap();
+        assert!(sim.get(watched).contains("south=true"), "{name}");
+        for _ in 0..4 {
+            sim.step();
+        }
+        let pulses: Vec<_> = sim
+            .drain_changes()
+            .into_iter()
+            .filter(|change| change.pos == observer)
+            .map(|change| (change.tick, change.state.contains("powered=true")))
+            .collect();
+        assert_eq!(pulses, [(6, true), (8, false)], "{name}");
+    }
+}

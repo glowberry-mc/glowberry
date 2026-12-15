@@ -1,4 +1,4 @@
-use super::{Host, Registry};
+use super::Host;
 use glowberry_data::{BlockState, property::Direction};
 use glowberry_protocol::{
     item::ItemStack,
