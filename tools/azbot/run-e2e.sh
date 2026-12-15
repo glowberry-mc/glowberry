@@ -215,7 +215,10 @@ case "$mode" in
             exit 1
         fi
         ;;
-    wildlife) grep -Fq "Bat roosted and took flight when the ceiling was removed" bot.txt ;;
+    wildlife)
+        grep -Fq "Bat roosted and took flight when the ceiling was removed" bot.txt
+        grep -Fq "Fed two salt and pepper rabbits and tracked their baby" bot.txt
+        ;;
     piston-entities) grep -Fq "Checked piston lift, honey drag, slime launch and packed shulker" bot.txt ;;
     transform) grep -Fq "Stripped, tilled, flattened, extinguished, scraped and waxed with expected wear" bot.txt ;;
     maps) grep -Fq "explored, zoomed, locked and framed a map and checked both compass targets" bot.txt ;;

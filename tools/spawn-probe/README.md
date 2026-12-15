@@ -433,3 +433,19 @@ To compare dates, run the probe with a process-local clock override and
 check the date and Halloween flag in its first line. In 26.4 the rolls
 matched on 20 October, 31 October, 3 November and 15 December, even when
 the flag was true. See the [roost plots](../mob-probe/README.md#bats).
+
+## Rabbits
+
+```sh
+tools/spawn-probe/run.sh rabbit-spawns > "$ref/rabbit-spawns.txt"
+GLOWBERRY_RABBIT_SPAWNS="$ref/rabbit-spawns.txt" cargo test -p glowberry-server --lib rabbit_spawns
+```
+
+The probe lists every biome, including ones without rabbits. For each pack
+it records the weight and group limits, then fills the largest group for
+32 seeds. The replay checks each member's age, coat, handedness, follow range
+and the next draw from the level stream. The first rabbit is an adult and
+the others are babies with its coat. They still draw their own coat rolls.
+
+Sand, grass, snow blocks and stone are tested at light 0, 8, 9 and 15.
+The replay checks sky and block light separately.

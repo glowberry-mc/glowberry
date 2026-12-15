@@ -148,7 +148,7 @@ impl SpawnWorld<'_> {
         other.yaw = mob.yaw;
         other.head_yaw = mob.yaw;
         if partner == Partner::Strider {
-            super::setup::shared_traits(&mut other, level);
+            other.roll_spawn_traits(level);
         } else {
             if partner == Partner::Piglin {
                 level.next_f32();

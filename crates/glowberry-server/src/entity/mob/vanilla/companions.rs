@@ -248,6 +248,7 @@ static WOLF_TYPE: MobType = MobType {
         item_use: Some(ItemUse::Companion(Companion::Wolf)),
         prey: &[
             "minecraft:sheep",
+            super::rabbit::NAME,
             "minecraft:skeleton",
             "minecraft:stray",
             "minecraft:bogged",

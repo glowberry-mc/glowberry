@@ -1233,3 +1233,21 @@ position, velocity and unwrapped yaw every tick without requiring the two
 servers to choose the same random targets. The [spawn probe](../spawn-probe/README.md#bats)
 checks the ambient packs and the [despawn recording](../spawn-probe/README.md#natural-categories-and-ordinary-spawners)
 checks distances and idle rolls.
+
+## Rabbits
+
+```sh
+tools/mob-probe/run.sh "$ref/rabbits" rabbits
+GLOWBERRY_RABBIT_TRACE="$ref/rabbits/mobs.txt" cargo test -p glowberry-server --lib rabbit
+```
+
+The approach plot records four hops towards ripe carrots. Compare position,
+velocity, yaw and jump sounds each tick. Close plots isolate the bite from
+path selection. Check young carrots, ripe carrots and ripe carrots with
+`mob_griefing` disabled. A bite takes one stage and the break event carries
+the previous state. The saved delay falls by zero to two each tick. Its
+individual draws differ because the server shares a random stream.
+
+The other plots cover feeding adults and babies, the items and quantities
+dropped on death, saved coats and the offspring of a white and a gold rabbit.
+The server test also closes and reopens a world after the first bite.

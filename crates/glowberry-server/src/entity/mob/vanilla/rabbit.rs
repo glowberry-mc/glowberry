@@ -1,0 +1,113 @@
+//! A litter takes its first member's coat, even across a biome boundary.
+use super::*;
+use glowberry_features::random::{Bits, Random};
+
+pub const NAME: &str = "minecraft:rabbit";
+
+pub fn coat(biome: u16, roll: i32) -> u8 {
+    if tags::worldgen_biome::SPAWNS_WHITE_RABBITS.contains(biome) {
+        if roll < 80 { 1 } else { 3 }
+    } else if tags::worldgen_biome::SPAWNS_GOLD_RABBITS.contains(biome) {
+        4
+    } else {
+        match roll {
+            0..50 => 0,
+            50..90 => 5,
+            _ => 2,
+        }
+    }
+}
+
+pub fn litter<B: Bits>(mob: &mut Mob, biome: u16, first: &mut Option<u8>, rng: &mut Random<B>) {
+    // Both rolls still advance the shared stream for every subsequent baby.
+    let variant = coat(biome, rng.below(100));
+    if first.is_some() {
+        rng.next_f32();
+        mob.set_age(BABY_AGE);
+    }
+    mob.variant = *first.get_or_insert(variant);
+}
+
+pub fn offspring(first: &Mob, second: &Mob, biome: u16, rng: &mut Rng) -> u8 {
+    if rng.below(20) == 0 {
+        coat(biome, rng.below(100) as i32)
+    } else if rng.below(2) == 0 {
+        first.variant
+    } else {
+        second.variant
+    }
+}
+
+pub(super) static RABBIT: MobType = MobType {
+    translation: "entity.minecraft.rabbit",
+    max_health: 3.,
+    width: 0.49_f32 as f64,
+    height: 0.6_f32 as f64,
+    eye_height: 0.59_f32 as f64,
+    speed: 0.3_f32 as f64,
+    navigation: &navigation::FARM_GROUND,
+    follow_range: 16.,
+    panic_speed: 2.2,
+    tempt_speed: 1.,
+    hostile: None,
+    natural_spawn: Some(NaturalSpawn::Animal {
+        ground_tag: tags::block::RABBITS_SPAWNABLE_ON,
+    }),
+    breeding: Some(Breeding {
+        baby_width: 0.24_f32 as f64,
+        baby_height: 0.4_f32 as f64,
+        baby_eye_height: 0.39_f32 as f64,
+        follow_speed: 1.,
+        offspring: inherit_appearance,
+        eating_sound: None,
+    }),
+    food: Some(tags::item::RABBIT_FOOD),
+    tempt_item: None,
+    tracking_range: 128.,
+    riding: &Riding::ANIMAL,
+    fall_damage: true,
+    descent_scale: None,
+    appearance: None,
+    voice: None,
+    initial_state: [0; 5],
+    sounds: &MobSounds {
+        step: "",
+        ..sounds!("rabbit")
+    },
+    hooks: MobHooks {
+        rabbit: true,
+        scaled_attributes: &[
+            (
+                "minecraft:armor",
+                |mob| if mob.variant == 99 { 8. } else { 0. },
+            ),
+            ("minecraft:attack_damage", |mob| {
+                if mob.variant == 99 { 8. } else { 3. }
+            }),
+        ],
+        stroll_speed: Some(0.6),
+        voice_volume: 0.4,
+        metadata: Some(|mob, values| values.push((18, EntityData::VarInt(mob.variant.into())))),
+        read_field: Some(|mob, key, value| {
+            let Some(n) = value.as_int() else {
+                return false;
+            };
+            match key {
+                "RabbitType" => {
+                    mob.variant = match n {
+                        0..=5 | 99 => n as u8,
+                        _ => 0,
+                    }
+                }
+                "MoreCarrotTicks" => mob.state[0] = n.clamp(0, 255) as u8,
+                _ => return false,
+            }
+            true
+        }),
+        write_fields: Some(|mob, data| {
+            data.insert("RabbitType", i32::from(mob.variant));
+            data.insert("MoreCarrotTicks", i32::from(mob.state[0]));
+        }),
+        ..MobHooks::DEFAULT
+    },
+};

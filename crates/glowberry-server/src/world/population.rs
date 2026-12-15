@@ -8,7 +8,10 @@ use uuid::Uuid;
 
 use super::chunk::{Chunk, ChunkPos, HEIGHT, MIN_Y};
 use crate::entity::{
-    mob::{Mob, MobRegistry},
+    mob::{
+        Mob, MobRegistry,
+        vanilla::{mounts, rabbit},
+    },
     physics::{self, Terrain},
     saved::StoredEntity,
 };
@@ -40,16 +43,17 @@ pub(super) fn populate(
             let mut mob = Mob::new(ty, uuid, at);
             mob.yaw = yaw;
             mob.head_yaw = yaw;
-            mob.set_generated(
-                biome(at.map(|axis| axis.floor() as i32)),
-                ordinal,
-                glowberry_anvil::Difficulty::Normal,
-                random,
-            );
+            let biome = biome(at.map(|axis| axis.floor() as i32));
             if ordinal == 0 {
                 coat = None;
             }
-            crate::entity::mob::vanilla::mounts::generate(&mut mob, &mut coat, random);
+            if id.name() == rabbit::NAME {
+                rabbit::litter(&mut mob, biome, &mut coat, random);
+                mob.roll_spawn_traits(random);
+            } else {
+                mob.set_generated(biome, ordinal, glowberry_anvil::Difficulty::Normal, random);
+                mounts::generate(&mut mob, &mut coat, random);
+            }
             entries.push(StoredEntity::Mob(mob));
         },
     );
