@@ -152,9 +152,6 @@ fn read(mob: &mut Mob, key: &str, value: &Tag) -> bool {
 fn write(mob: &Mob, nbt: &mut Compound) {
     nbt.insert("weather_state", AGES[usize::from(mob.state[0])]);
     nbt.insert("next_weather_age", mob.golem().next);
-    for key in ["Age", "AgeLocked", "ForcedAge", "InLove"] {
-        nbt.remove(key);
-    }
     let data = mob.golem();
     if let Some(memories) = nbt
         .compound_mut("Brain")

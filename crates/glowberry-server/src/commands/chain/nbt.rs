@@ -71,14 +71,15 @@ impl Address {
         }
     }
 
-    pub(super) fn count(&self, game: &mut Game, path: &str) -> i32 {
+    pub(super) fn count(&self, game: &mut Game, path: &Path) -> i32 {
         let home = game.dimension();
         let data = self.read(game);
         game.enter(home);
-        data.map_or(0, |data| matches_path(&data, path))
+        data.map_or(0, |data| matches_path(&data, &path.nodes))
     }
 
-    pub(super) fn validate_store(&self, game: &Game, path: &str) -> ResultOf<()> {
+    pub(super) fn validate_store(&self, game: &Game, path: &Path) -> ResultOf<()> {
+        let path = path.raw.as_ref();
         let Self::Entity(dim, id) = self else {
             return Ok(());
         };
@@ -113,7 +114,7 @@ impl Address {
         }
     }
 
-    pub(super) fn write(&self, game: &mut Game, path: &str, ty: &str, n: f64) {
+    pub(super) fn write(&self, game: &mut Game, path: &Path, ty: &str, n: f64) {
         let tag = match ty {
             "int" => Tag::from(n as i32),
             "long" => Tag::from(n as i64),
@@ -129,24 +130,24 @@ impl Address {
             let Some(slot) = game.entities.by_id(*id) else {
                 return;
             };
-            if path == "fuse" {
+            if path.raw.as_ref() == "fuse" {
                 game.entities.tnt_mut(slot).fuse = n as i16;
                 return;
             }
             let mob = game.entities.mob_mut(slot);
-            match path {
+            match path.raw.as_ref() {
                 "Health" => mob.health = (n as f32).clamp(0., mob.max_health()),
-                "Age" => mob.set_age(n as i32),
+                "Age" => crate::entity::saved::read_age(mob, n as i32),
                 "NoAI" => mob.no_ai = n as i32 != 0,
                 "Fire" => mob.fire = n as i16,
                 "Rotation[0]" => mob.yaw = n as f32,
                 "Rotation[1]" => mob.pitch = (n as f32).clamp(-90., 90.),
                 _ => {
-                    let (key, Some(index), _) = part(path) else {
+                    let Node::List(key, Index::One(index)) = &path.nodes[0] else {
                         unreachable!()
                     };
-                    let i = index.parse::<usize>().unwrap();
-                    if key == "Motion" {
+                    let i = *index as usize;
+                    if key.as_ref() == "Motion" {
                         mob.vel[i] = if n.abs() > 10. { 0. } else { n };
                     } else {
                         let before = mob.pos;
@@ -158,7 +159,7 @@ impl Address {
             }
             return;
         }
-        if matches!(self, Self::Block(..)) && matches!(path, "id" | "x" | "y" | "z") {
+        if matches!(self, Self::Block(..)) && matches!(path.raw.as_ref(), "id" | "x" | "y" | "z") {
             return;
         }
         if matches!(self, Self::Player(_)) {
@@ -167,7 +168,7 @@ impl Address {
         let Some(mut data) = self.read(game) else {
             return;
         };
-        if !set(&mut data, path, tag) {
+        if !set(&mut data, &path.nodes, tag) {
             return;
         }
         match self {
@@ -181,81 +182,188 @@ impl Address {
     }
 }
 
-/// One compound key, optionally followed by a list subscript.
-fn part(path: &str) -> (&str, Option<&str>, Option<&str>) {
-    let (first, rest) = path
-        .split_once('.')
-        .map_or((path, None), |(key, tail)| (key, Some(tail)));
-    let (key, index) = first
-        .split_once('[')
-        .map_or((first, None), |(key, index)| (key, index.strip_suffix(']')));
-    (key, index, rest)
+/// Parse filters once, before a selector can fork the command.
+pub(in crate::game::commands) struct Path {
+    pub(super) raw: Box<str>,
+    nodes: Vec<Node>,
 }
 
-fn indices(index: &str, len: usize) -> std::ops::Range<usize> {
-    if index.is_empty() {
-        return 0..len;
-    }
-    let Some(i) = index
-        .parse::<isize>()
-        .ok()
-        .and_then(|i| {
-            if i < 0 {
-                len.checked_add_signed(i)
-            } else {
-                Some(i as usize)
+enum Node {
+    Root(Compound),
+    Key(Box<str>, Option<Compound>),
+    List(Box<str>, Index),
+}
+
+enum Index {
+    All,
+    One(i32),
+    Filter(Compound),
+}
+
+impl Path {
+    pub(in crate::game::commands) fn parse(reader: &mut Cursor<'_>) -> ResultOf<Rc<Self>> {
+        const INVALID: &str = "arguments.nbtpath.node.invalid";
+        let start = reader.pos;
+        let mut nodes = Vec::new();
+        loop {
+            if nodes.len() == 64 {
+                return Err(reader.error(INVALID));
             }
-        })
-        .filter(|i| *i < len)
-    else {
-        return 0..0;
-    };
-    i..i + 1
+            let node = if nodes.is_empty() && reader.peek() == Some('{') {
+                Node::Root(arguments::parse_compound(reader)?)
+            } else {
+                let key = reader
+                    .rest()
+                    .split([' ', '.', '[', ']', '{', '}'])
+                    .next()
+                    .unwrap();
+                if key.is_empty() {
+                    return Err(reader.error(INVALID));
+                }
+                reader.pos += key.len();
+                if reader.eat('[') {
+                    let index = match reader.peek() {
+                        Some(']') => Index::All,
+                        Some('{') => Index::Filter(arguments::parse_compound(reader)?),
+                        _ => {
+                            let (n, _) = reader
+                                .rest()
+                                .split_once(']')
+                                .ok_or_else(|| reader.error(INVALID))?;
+                            reader.pos += n.len();
+                            Index::One(n.parse().map_err(|_| reader.error(INVALID))?)
+                        }
+                    };
+                    if !reader.eat(']') {
+                        return Err(reader.error(INVALID));
+                    }
+                    Node::List(key.into(), index)
+                } else {
+                    let filter = (reader.peek() == Some('{'))
+                        .then(|| arguments::parse_compound(reader))
+                        .transpose()?;
+                    Node::Key(key.into(), filter)
+                }
+            };
+            nodes.push(node);
+            if !reader.eat('.') {
+                if !matches!(reader.peek(), None | Some(' ')) {
+                    return Err(reader.error(INVALID));
+                }
+                break;
+            }
+        }
+        Ok(Rc::new(Self {
+            raw: reader.input[start..reader.pos].into(),
+            nodes,
+        }))
+    }
 }
 
-fn matches_path(data: &Compound, path: &str) -> i32 {
-    let (key, index, rest) = part(path);
-    let Some(value) = data.get(key) else { return 0 };
-    let count = |value: &Tag| {
-        rest.map_or(1, |rest| {
-            value.as_compound().map_or(0, |n| matches_path(n, rest))
-        })
+fn matches(filter: &Compound, data: &Compound) -> bool {
+    filter.iter().all(|(k, v)| {
+        data.get(k)
+            .is_some_and(|actual| crate::game::storage::lock::subset(v, actual))
+    })
+}
+
+impl Index {
+    fn range(&self, len: usize) -> std::ops::Range<usize> {
+        let Self::One(i) = *self else { return 0..len };
+        let i = if i < 0 {
+            len.wrapping_add_signed(i as isize)
+        } else {
+            i as usize
+        };
+        if i < len { i..i + 1 } else { 0..0 }
+    }
+
+    fn accepts(&self, value: &Tag) -> bool {
+        match self {
+            Self::Filter(filter) => value.as_compound().is_some_and(|n| matches(filter, n)),
+            _ => true,
+        }
+    }
+}
+
+fn matches_path(data: &Compound, nodes: &[Node]) -> i32 {
+    let Some((node, rest)) = nodes.split_first() else {
+        return 1;
     };
-    match index {
-        None => count(value),
-        Some(i) => value.as_list().map_or(0, |list| {
-            indices(i, list.len()).map(|j| count(&list[j])).sum()
+    let count = |value: &Tag| {
+        if rest.is_empty() {
+            1
+        } else {
+            value.as_compound().map_or(0, |n| matches_path(n, rest))
+        }
+    };
+    match node {
+        Node::Root(filter) => {
+            if matches(filter, data) {
+                matches_path(data, rest)
+            } else {
+                0
+            }
+        }
+        Node::Key(key, filter) => data
+            .get(key)
+            .filter(|v| {
+                filter
+                    .as_ref()
+                    .is_none_or(|f| v.as_compound().is_some_and(|n| matches(f, n)))
+            })
+            .map_or(0, count),
+        Node::List(key, index) => data.list(key).map_or(0, |list| {
+            list[index.range(list.len())]
+                .iter()
+                .filter(|v| index.accepts(v))
+                .map(count)
+                .sum()
         }),
     }
 }
 
-fn set(data: &mut Compound, path: &str, value: Tag) -> bool {
-    let (key, index, rest) = part(path);
-    if let Some(i) = index {
-        let Some(Tag::List(list)) = data.get_mut(key) else {
-            return false;
-        };
-        let mut wrote = false;
-        for j in indices(i, list.len()) {
-            if let Some(rest) = rest {
-                if let Some(child) = list[j].as_compound_mut() {
+fn set(data: &mut Compound, nodes: &[Node], value: Tag) -> bool {
+    let Some((node, rest)) = nodes.split_first() else {
+        return false;
+    };
+    match node {
+        Node::Root(filter) => matches(filter, data) && set(data, rest, value),
+        Node::Key(key, filter) => {
+            if let Some(f) = filter {
+                if !data.contains(key) && !rest.is_empty() {
+                    data.insert(key.as_ref(), f.clone());
+                }
+                if !data.compound(key).is_some_and(|n| matches(f, n)) {
+                    return false;
+                }
+            }
+            if rest.is_empty() {
+                data.insert(key.as_ref(), value);
+                return true;
+            }
+            if !data.contains(key) {
+                data.insert(key.as_ref(), Compound::new());
+            }
+            data.compound_mut(key).is_some_and(|n| set(n, rest, value))
+        }
+        Node::List(key, index) => {
+            let Some(Tag::List(list)) = data.get_mut(key) else {
+                return false;
+            };
+            let mut wrote = false;
+            for i in index.range(list.len()) {
+                if !index.accepts(&list[i]) {
+                    continue;
+                }
+                if rest.is_empty() {
+                    list[i] = value.clone();
+                    wrote = true;
+                } else if let Some(child) = list[i].as_compound_mut() {
                     wrote |= set(child, rest, value.clone());
                 }
-            } else {
-                list[j] = value.clone();
-                wrote = true;
             }
+            wrote
         }
-        return wrote;
     }
-    if let Some(rest) = rest {
-        if !data.contains(key) {
-            data.insert(key, Compound::new());
-        }
-        return data
-            .compound_mut(key)
-            .is_some_and(|child| set(child, rest, value));
-    }
-    data.insert(key, value);
-    true
 }

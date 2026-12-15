@@ -57,11 +57,21 @@ feedback, entity positions and command storage. A failed terminal test reports
 a failure. A branch filtered out before the terminal command has no callback.
 The replay checks ordered callbacks, conditional messages, errors and non-axis
 positions. Vanilla suppresses errors after a fork even with one surviving branch.
-A standalone summon changes the executor and still reports failures.
+This includes errors in a condition with a continuation. A terminal condition
+and a standalone summon still report failures.
 
 The plots compare item counts and slots on vehicles, a frame, a villager, a
-donkey and block containers. They exercise passenger, controller, owner, origin
-and attacker relations. The replay reads the cows' health, position, yaw and
+donkey, piglin, pillager, wandering trader and block containers. They exercise
+passenger, controller, owner, origin and attacker relations, including jockeys
+and vehicles with AI disabled.
+The replay checks root, named and list compound filters and compares command
+storage after both matching and mismatched writes. It reads the same entity
+snapshots for the frame and age queries as it does for `if data`, since
+Glowberry lacks `data get`. The replay records explicit differences for foxes
+and allays, which Glowberry cannot summon, and unsupported live stores for
+`Fuse` on cows and `Invulnerable` on pigs.
+
+The replay reads the cows' health, position, yaw and
 vertical speed, furnace timer, placed block and storage compound from the trace.
 After a restart it checks the storage again and loads the Nether chicken that
 was outside the selector's view when summoned.
@@ -74,5 +84,5 @@ sorted literal completions. Keep the recording and world out of version control.
 
 Run `tools/azbot/run-e2e.sh execute <server> <bot>` on a fresh flat survival world.
 The operator checks that each pig has exactly one tagged cow a block above it,
-that a terminal count reaches the scoreboard and that an emerald block placed
-in the Nether is there after the dimension change.
+that a terminal count reaches the scoreboard and that a tagged chicken summoned in
+the Nether from the overworld is nearby after the dimension change.

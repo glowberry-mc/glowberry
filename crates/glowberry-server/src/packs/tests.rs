@@ -96,7 +96,7 @@ fn a_stock_world_has_no_packs_and_keeps_its_level_dat() {
     assert_eq!(packs, Packs::default());
     assert_eq!(lists, None, "nothing to add to level.dat");
     // A stock server retains no heap for this.
-    assert_eq!(packs.0.capacity(), 0);
+    assert_eq!(packs.listed.capacity(), 0);
 }
 
 /// Vanilla's data pack paths, against the generator's own list of

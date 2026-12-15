@@ -1,5 +1,5 @@
 use super::*;
-mod nbt;
+pub(super) mod nbt;
 pub(super) mod slots;
 mod tree;
 pub(super) use tree::register;
@@ -139,6 +139,12 @@ impl Context<'_> {
             _ => unreachable!("missing {key}"),
         }
     }
+    fn path(&self) -> &Rc<nbt::Path> {
+        let Some(Argument::NbtPath(path)) = self.get("path") else {
+            unreachable!()
+        };
+        path
+    }
     fn selection(&self, key: &str, game: &Game, sender: Sender) -> Vec<Target> {
         let Some(Argument::Entity(selector, _)) = self.get(key) else {
             unreachable!()
@@ -189,7 +195,26 @@ pub(super) fn run(
     while let Some(inner) = step.next.as_deref() {
         forked |= (step.get("targets").is_some() && !step.has_literal("store"))
             || step.has_literal("on")
-            || step.has_literal("function");
+            || step.has_literal("if")
+            || step.has_literal("unless");
+        if step.has_literal("function") {
+            // A missing function ends the branch silently, even for unless.
+            if let Some(branch) = branches.first() {
+                let name = step.word("name");
+                let (prefix, id) = name.strip_prefix('#').map_or(("", name), |id| ("#", id));
+                let id = format!("{prefix}{}", arguments::normalise_id(id));
+                if game.world.packs().has_function(&id) {
+                    let sender = branch.source.enter(game);
+                    sender.reply(
+                        game,
+                        Text::plain(format!("Function execution is unsupported: {name}"))
+                            .color("red"),
+                    );
+                }
+            }
+            branches.clear();
+            break;
+        }
         if !step.has_literal("run") {
             let mut reported = false;
             for branch in branches.drain(..) {
@@ -200,7 +225,7 @@ pub(super) fn run(
                         if !reported {
                             sender.reply(
                                 game,
-                                Text::plain(format!("{}: {}", error.key, step.word("path")))
+                                Text::plain(format!("{}: {}", error.key, step.path().raw))
                                     .color("red"),
                             );
                             reported = true;
@@ -265,10 +290,7 @@ impl Branch {
         out: &mut Vec<Self>,
     ) -> ResultOf<()> {
         let s = &mut self.source;
-        if ctx.has_literal("function") {
-            // Function resources are inert until the pack loader can run them.
-            return Ok(());
-        } else if ctx.has_literal("if") || ctx.has_literal("unless") {
+        if ctx.has_literal("if") || ctx.has_literal("unless") {
             if condition(game, sender, ctx, false)? == 0 {
                 return Ok(());
             }
@@ -381,6 +403,9 @@ fn relations(game: &Game, id: i32, relation: &str) -> Vec<i32> {
                     return players.iter().any(|p| p.entity_id == rider)
                         || pool.by_id(rider).is_some_and(|s| s.is_mob());
                 }
+                if pool.by_id(rider).is_some_and(|s| s.is_mob()) {
+                    return mob.is_some_and(|m| !m.no_ai);
+                }
                 players
                     .iter()
                     .find(|p| p.entity_id == rider)
@@ -464,7 +489,7 @@ fn condition(game: &mut Game, sender: Sender, ctx: &Context<'_>, terminal: bool)
         slots::count(game, sender, ctx)?
     } else if ctx.has_literal("data") {
         counted = true;
-        nbt::Address::bind(game, sender, ctx, "source")?.count(game, ctx.word("path"))
+        nbt::Address::bind(game, sender, ctx, "source")?.count(game, ctx.path())
     } else if ctx.has_literal("blocks") {
         counted = true;
         let result = compare_blocks(
@@ -578,7 +603,7 @@ struct Store {
 
 enum Destination {
     Score(Vec<String>, String),
-    Data(nbt::Address, String, String, f64),
+    Data(nbt::Address, Rc<nbt::Path>, String, f64),
     Bar(String, &'static str),
 }
 
@@ -615,10 +640,10 @@ impl Store {
                 unreachable!()
             };
             let address = nbt::Address::bind(game, sender, ctx, "target")?;
-            address.validate_store(game, ctx.word("path"))?;
+            address.validate_store(game, ctx.path())?;
             Destination::Data(
                 address,
-                ctx.word("path").to_owned(),
+                Rc::clone(ctx.path()),
                 ctx.literals[0].to_owned(),
                 *scale,
             )

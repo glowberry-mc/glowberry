@@ -300,7 +300,7 @@ pub fn summoned(
     if matches!(kind, "minecraft:item_frame" | "minecraft:glow_item_frame") {
         nbt.insert("block_pos", pos.map(|n| n.floor() as i32).to_vec());
         if !nbt.contains("Facing") {
-            nbt.insert("Facing", 3i8);
+            nbt.insert("Facing", 0i8);
         }
         if let Some(item) = nbt.compound_mut("Item") {
             item.insert("count", 1);
@@ -1312,8 +1312,24 @@ fn write_falling_block(entity: FallingBlock) -> Compound {
     nbt
 }
 
+pub(crate) fn read_age(mob: &mut Mob, age: i32) {
+    if saves_age(mob) {
+        // Wandering traders keep a breeding cooldown but cannot become babies.
+        mob.set_age(
+            if mob.type_id.name() == super::mob::vanilla::mounts::WANDERER {
+                age.max(0)
+            } else {
+                age
+            },
+        );
+    }
+}
+
 fn saves_age(mob: &Mob) -> bool {
-    mob.ty.hooks.flight != Some(super::mob::FlightGoal::Roost)
+    !matches!(
+        mob.type_id.name(),
+        "minecraft:iron_golem" | super::mob::vanilla::copper::NAME
+    ) && mob.ty.hooks.flight != Some(super::mob::FlightGoal::Roost)
         && (mob.ty.hostile.is_none() || mob.ty.breeding.is_some())
         && !mob
             .ty
@@ -1347,9 +1363,7 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
         nbt.bool("Silent").unwrap_or(false),
     );
     mob.flags.load(nbt);
-    if saves_age(&mob) {
-        mob.age = nbt.int("Age").unwrap_or(0);
-    }
+    read_age(&mut mob, nbt.int("Age").unwrap_or(0));
     if mob.ty.breeding.is_some() {
         mob.goals.set_in_love(nbt.int("InLove").unwrap_or(0));
     }

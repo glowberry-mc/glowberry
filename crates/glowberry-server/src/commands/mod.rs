@@ -1142,6 +1142,7 @@ enum Argument<'a> {
     GameMode(play::GameMode),
     ItemStack(ItemStack),
     ItemPredicate(chain::slots::Predicate),
+    NbtPath(std::rc::Rc<chain::nbt::Path>),
     NbtCompound(glowberry_nbt::Compound),
     Dimension(Dimension),
 }
@@ -1250,24 +1251,7 @@ fn parse_arg<'a>(
             Argument::String(Cow::Borrowed(axes))
         }
         CommandArgument::Double => Argument::Double(reader.number()?),
-        CommandArgument::NbtPath => {
-            let path = reader.rest().split(' ').next().unwrap_or_default();
-            if path.split('.').count() > 64
-                || path.split('.').any(|part| {
-                    let Some((name, index)) = part.split_once('[') else {
-                        return part.is_empty() || part.contains(']');
-                    };
-                    name.is_empty()
-                        || index
-                            .strip_suffix(']')
-                            .is_none_or(|s| !s.is_empty() && s.parse::<i32>().is_err())
-                })
-            {
-                return Err(reader.error("arguments.nbtpath.node.invalid"));
-            }
-            reader.pos += path.len();
-            Argument::String(Cow::Borrowed(path))
-        }
+        CommandArgument::NbtPath => Argument::NbtPath(chain::nbt::Path::parse(reader)?),
         CommandArgument::LootPredicate if reader.peek() == Some('{') => {
             Argument::NbtCompound(arguments::parse_compound(reader)?)
         }
