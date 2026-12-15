@@ -71,6 +71,7 @@ pub(crate) mod creeper;
 pub(crate) mod cube;
 pub(crate) mod enderman;
 mod endermite;
+pub(crate) mod farm;
 pub(crate) mod frostbite;
 pub(crate) mod ghast;
 pub(crate) mod nether;
@@ -207,6 +208,7 @@ pub(crate) const COW: MobType = MobType {
                 (19, EntityData::CowSound(mob.voice)),
             ]);
         }),
+        farm_item: Some(farm::milk),
         sound: Some(cow_sound),
         voice_volume: 0.4,
         ..MobHooks::DEFAULT
@@ -257,6 +259,8 @@ static SHEEP: MobType = MobType {
         read_field: Some(read_sheep),
         write_fields: Some(write_sheep),
         interact: Some(shear),
+        farm_item: Some(farm::dye),
+        grazes: true,
         generated: Some(generated_sheep),
         ..MobHooks::DEFAULT
     },

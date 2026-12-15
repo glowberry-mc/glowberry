@@ -1173,3 +1173,78 @@ fn variant_spawns_equipment_and_mount_rates() {
     assert_eq!(rows, 6);
     game.world.shutdown();
 }
+
+#[test]
+fn farm_animals_spawn_like_vanilla() {
+    use glowberry_data::{BlockId, SyncedRegistry};
+    let Some(path) = std::env::var_os("GLOWBERRY_FARM_SPAWNS") else {
+        return;
+    };
+    let (mut game, _dir) = flat_game();
+    let pos = BlockPos::new(8, 80, 8);
+    load(&mut game, ChunkPos::of_block(pos));
+    let ty = crate::entity::mob::test_type("minecraft:mooshroom");
+    let kind = ty.natural_spawn().unwrap();
+    let mut floors = 0;
+    let mut herds = 0;
+    for line in std::fs::read_to_string(path).unwrap().lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        match fields[..] {
+            [
+                "mooshroom",
+                "MOTION_BLOCKING_NO_LEAVES",
+                width,
+                height,
+                "ground",
+            ] => {
+                assert_eq!(
+                    ty.dimensions(),
+                    (width.parse().unwrap(), height.parse().unwrap())
+                );
+                assert!(matches!(kind, NaturalSpawn::Animal { .. }));
+            }
+            ["floor", name, light, expected] => {
+                let state = BlockId::from_name(name).unwrap().default_state();
+                game.world.set_block(BlockPos::new(8, 79, 8), state);
+                let world = SpawnWorld {
+                    terrain: &game.world,
+                    entities: &mut game.entities,
+                    next_id: &mut game.next_entity_id,
+                    entity_chunks: &game.entity_chunks,
+                };
+                let light = light.parse::<u8>().unwrap();
+                let allowed =
+                    world.placement_allows(pos, ty, kind, 0, &mut CarverRandom::new(42), || {
+                        (light, light, true, 63)
+                    });
+                assert_eq!(allowed, expected == "true", "{line}");
+                floors += 1;
+            }
+            ["herd", name, weight, min, max, variant] => {
+                let biome = SyncedRegistry::get("minecraft:worldgen/biome")
+                    .unwrap()
+                    .id_of(name)
+                    .unwrap() as u16;
+                let entry = spawns::natural(biome, Category::Creature)
+                    .entries
+                    .iter()
+                    .find(|e| e.entity.name() == "minecraft:mooshroom")
+                    .unwrap();
+                assert_eq!(
+                    [entry.weight, entry.min, entry.max],
+                    [weight, min, max].map(|v| v.parse::<u8>().unwrap())
+                );
+                let mut mob = Mob::new(ty, 1, [8.5, 80., 8.5]);
+                mob.set_generated(biome, 0, Difficulty::Normal, &mut FeatureRandom::new(42));
+                let saved = crate::entity::saved::StoredEntity::Mob(mob)
+                    .into_nbt()
+                    .unwrap();
+                assert_eq!(saved.str("Type"), Some(variant));
+                herds += 1;
+            }
+            _ => panic!("{line}"),
+        }
+    }
+    assert_eq!((floors, herds), (12, 1));
+    game.world.shutdown();
+}

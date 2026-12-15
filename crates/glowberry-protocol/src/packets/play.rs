@@ -1228,18 +1228,60 @@ impl Clientbound for LevelParticles {
         out.put_varint(self.particle_id);
         out.put_bool(self.override_limiter);
         out.put_bool(self.always_show);
-        out.put_f64(self.position[0]);
-        out.put_f64(self.position[1]);
-        out.put_f64(self.position[2]);
-        out.put_f32(self.delta[0]);
-        out.put_f32(self.delta[1]);
-        out.put_f32(self.delta[2]);
-        out.put_f32(self.speed);
-        out.put_f32(self.speed);
-        out.put_f32(self.speed);
-        out.put_varint(self.count);
-        out.put_varint(i32::from(self.uniform));
+        particle_distribution(
+            out,
+            self.position,
+            self.delta,
+            [self.speed; 3],
+            self.count,
+            i32::from(self.uniform),
+        );
     }
+}
+
+/// A uniform burst with a separate initial speed on each axis.
+pub struct DirectedParticles {
+    pub particle_id: i32,
+    pub position: [f64; 3],
+    pub delta: [f32; 3],
+    pub velocity: [f32; 3],
+    pub count: i32,
+}
+
+impl Clientbound for DirectedParticles {
+    const ID: i32 = clientbound::LEVEL_PARTICLES;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.particle_id);
+        if glowberry_data::StaticRegistry::get("minecraft:particle_type")
+            .and_then(|r| r.entries.get(self.particle_id as usize))
+            == Some(&"minecraft:effect")
+        {
+            // Spell particles carry their colour and power before the flags.
+            out.put_u32(0xffff_ffff);
+            out.put_f32(1.);
+        }
+        out.put_bool(false);
+        out.put_bool(false);
+        particle_distribution(out, self.position, self.delta, self.velocity, self.count, 2);
+    }
+}
+
+fn particle_distribution(
+    out: &mut BytesMut,
+    position: [f64; 3],
+    delta: [f32; 3],
+    speed: [f32; 3],
+    count: i32,
+    kind: i32,
+) {
+    for coordinate in position {
+        out.put_f64(coordinate);
+    }
+    for component in delta.into_iter().chain(speed) {
+        out.put_f32(component);
+    }
+    out.put_varint(count);
+    out.put_varint(kind);
 }
 
 /// Explosion particles and sound. Player impulses travel separately.

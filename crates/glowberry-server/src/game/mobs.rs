@@ -13,6 +13,7 @@ mod blaze;
 mod copper;
 mod cube;
 mod enderman;
+mod farm;
 mod frostbite;
 mod ghast;
 mod ranged;
@@ -404,8 +405,14 @@ impl Game {
             .or_else(|| self.jockey_target(slot))
             .or(target);
         let drive = self.drive(slot);
+        let grazing = self.graze(
+            slot,
+            drive.is_some() || target.is_some_and(|t| t.pursuit.is_some()),
+        );
+        let target = if grazing { None } else { target };
         let mob = self.entities.mob_mut(slot);
-        let step = if flight.is_some()
+        let step = if grazing
+            || flight.is_some()
             || mob.vehicle != 0
             || drive.is_some()
             || vanilla::aquatic::playing_dead(mob)
@@ -482,7 +489,8 @@ impl Game {
                     self.mob_drop(pos, stack);
                 }
                 if !silent {
-                    self.entity_sound(drop.sound, pos, 1.0, 1.0);
+                    let pitch = 1.0 + (self.rng.next_f32() - self.rng.next_f32()) * 0.2;
+                    self.entity_sound(drop.sound, pos, 1.0, pitch);
                 }
             }
         }
@@ -958,6 +966,7 @@ impl Game {
             || self.take_from_golem(index, slot, hand)
             || self.offer_piglin_ingot(slot, index, hand)
             || self.use_villager(index, slot, hand == Hand::Main)
+            || self.farm_item(index, slot, hand, &held)
         {
             interacted(self);
             return;
@@ -1006,13 +1015,19 @@ impl Game {
             let effects = level.effects;
             self.apply_effects(effects);
         }
+        let shear = held.item().name() == "minecraft:shears"
+            && self.entities.mob(slot).ty.hooks.farm_item.is_some();
+        if shear && !silent {
+            self.farm_sound(slot, interaction.sound, None);
+        }
         if let Some(kind) = interaction.convert_to {
+            self.farm_particles(slot, "minecraft:explosion", 1);
             self.convert_mob(slot, kind, false);
         }
         for stack in interaction.drops {
             self.mob_drop(pos, stack);
         }
-        if !silent {
+        if !silent && !shear {
             self.entity_sound_from(interaction.sound, pos, 1.0, interaction.pitch, source);
         }
         let off_hand = hand == Hand::Off;

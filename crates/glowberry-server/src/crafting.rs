@@ -42,6 +42,30 @@ fn find(width: usize, height: usize, grid: &[ItemStack]) -> Option<Craft> {
         .find_map(|recipe| assemble(recipe, grid))
 }
 
+pub(crate) fn stew_effect(flower: &ItemStack) -> Option<(crate::effects::EffectId, i32)> {
+    use crate::loot::farm_stack;
+    let grid = [
+        farm_stack("bowl", 1),
+        farm_stack("brown_mushroom", 1),
+        farm_stack("red_mushroom", 1),
+        flower.clone(),
+    ];
+    let stew = find(2, 2, &grid)?.result;
+    let V::List(effects) = value(&stew, "minecraft:suspicious_stew_effects")? else {
+        return None;
+    };
+    let [V::Record(effect)] = effects.as_ref() else {
+        return None;
+    };
+    let [V::VarInt(id), V::VarInt(duration)] = effect.as_ref() else {
+        return None;
+    };
+    let id = crate::effects::EffectId::registry()
+        .entries
+        .get(usize::try_from(*id).ok()?)?;
+    Some((crate::effects::EffectId::named(id)?, *duration))
+}
+
 pub fn grid_recipe(
     width: usize,
     height: usize,

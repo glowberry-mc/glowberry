@@ -11,9 +11,16 @@ pub(super) static MUSHROOM_COW: MobType = MobType {
     translation: "entity.minecraft.mooshroom",
     appearance: None,
     voice: None,
-    natural_spawn: None,
+    natural_spawn: Some(NaturalSpawn::Animal {
+        ground_tag: tags::block::MOOSHROOMS_SPAWNABLE_ON,
+    }),
+    breeding: Some(Breeding {
+        offspring: farm::calf,
+        ..COW.breeding.unwrap()
+    }),
     hooks: MobHooks {
         voice_volume: COW.hooks.voice_volume,
+        farm_item: Some(farm::mooshroom),
         interact: Some(|mob, item, rng| {
             if item.name() != "minecraft:shears" || mob.age < 0 {
                 return None;
@@ -29,6 +36,9 @@ pub(super) static MUSHROOM_COW: MobType = MobType {
         }),
         metadata: Some(|mob, values| values.push((18, EntityData::VarInt(i32::from(mob.variant))))),
         read_field: Some(|mob, key, value| {
+            if key == "stew_effects" {
+                return farm::read_stew(mob, value);
+            }
             if key != "Type" {
                 return false;
             }
@@ -36,6 +46,7 @@ pub(super) static MUSHROOM_COW: MobType = MobType {
             true
         }),
         write_fields: Some(|mob, data| {
+            farm::write_stew(mob, data);
             data.insert("Type", if mob.variant == 0 { "red" } else { "brown" });
         }),
         ..MobHooks::DEFAULT
