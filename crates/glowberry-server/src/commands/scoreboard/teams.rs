@@ -1,13 +1,13 @@
 use super::*;
 use wire::TeamChange;
-pub(super) fn message(game: &mut Game, i: usize, ctx: &Context<'_>) -> ResultOf {
+pub(super) fn message(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf {
     let Some(Argument::Message(message)) = ctx.get("message") else {
         unreachable!()
     };
     let team = game
         .world
         .board()
-        .team(&game.players[i].name)
+        .team(&game.players[i.player()?].name)
         .ok_or_else(|| CommandError::new("commands.teammsg.failed.noteam"))?;
     let players = game
         .all_players()
@@ -15,7 +15,7 @@ pub(super) fn message(game: &mut Game, i: usize, ctx: &Context<'_>) -> ResultOf 
         .map(|p| p.conn)
         .collect();
     game.deliver(
-        i,
+        i.player()?,
         message.raw,
         message.decorated(game, i),
         vanilla::chat_type("minecraft:team_msg_command_incoming"),
@@ -43,7 +43,7 @@ fn members(game: &Game, names: &[String]) -> (&'static str, TranslationArg) {
         ("multiple", (names.len() as i32).into())
     }
 }
-pub(super) fn team(game: &mut Game, i: usize, ctx: &Context<'_>) -> ResultOf {
+pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf {
     let mut r = args(ctx);
     let action = r.token();
     if action == "leave" {
@@ -164,7 +164,7 @@ pub(super) fn team(game: &mut Game, i: usize, ctx: &Context<'_>) -> ResultOf {
         }
         "join" => {
             let names = if r.rest().is_empty() {
-                vec![game.players[i].name.clone()]
+                vec![game.players[i.player()?].name.clone()]
             } else {
                 r.holders(game, i)?
             };

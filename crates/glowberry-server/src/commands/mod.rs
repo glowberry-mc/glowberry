@@ -10,6 +10,7 @@ mod experience;
 mod feedback;
 mod loot;
 mod names;
+pub(super) mod profiles;
 mod recipe;
 mod scoreboard;
 mod summon;
@@ -62,12 +63,12 @@ pub(super) fn probe_tag(snbt: &str) -> glowberry_nbt::Compound {
         .unwrap_or_else(|e| panic!("{} in {snbt}", e.key))
 }
 
-/// World edits can run without a player. Commands that need a connection
-/// retain the player-only signature, so a cart never borrows someone's identity.
+/// Carts can only dispatch world commands. The console has no player identity.
 #[derive(Clone, Copy)]
 pub(super) enum Sender {
     Player(usize),
     Cart([f64; 3]),
+    Console,
 }
 
 impl From<usize> for Sender {
@@ -77,6 +78,52 @@ impl From<usize> for Sender {
 }
 
 impl Sender {
+    fn player(self) -> Result<usize, CommandError> {
+        match self {
+            Self::Player(i) => Ok(i),
+            _ => Err(CommandError::new("permissions.requires.player")),
+        }
+    }
+
+    fn origin(self, game: &Game) -> Origin<'_> {
+        match self {
+            Self::Player(i) => Origin::Player(&game.players[i]),
+            _ => {
+                let [x, y, z] = game.world.spawn().pos;
+                Origin::Block(glowberry_protocol::packets::block::BlockPos { x, y, z })
+            }
+        }
+    }
+
+    /// A cross-dimension command can move the sender or renumber player slots.
+    fn restore(game: &mut Game, conn: Option<ConnId>) -> Self {
+        if let Some(conn) = conn {
+            Self::Player(game.locate(conn).expect("command sender online"))
+        } else {
+            game.enter(Dimension::Overworld);
+            Self::Console
+        }
+    }
+
+    fn conn(self, game: &Game) -> Option<ConnId> {
+        self.player().ok().map(|i| game.players[i].conn)
+    }
+
+    fn name(self, game: &Game) -> Text {
+        self.player().map_or_else(
+            |_| Text::plain("Server"),
+            |i| display_name(game.world.board(), &game.players[i]),
+        )
+    }
+
+    fn reply(self, game: &Game, text: Text) {
+        match self {
+            Self::Player(i) => system(&game.players[i], text),
+            Self::Console => log_message(&text),
+            Self::Cart(_) => {}
+        }
+    }
+
     fn location(self, game: &Game, context: &Context<'_>) -> ([f64; 3], f32, f32) {
         match self {
             Self::Player(i) => {
@@ -87,18 +134,18 @@ impl Sender {
                     player.pitch,
                 )
             }
+            Self::Console => (self.origin(game).position(), 0., 0.),
             Self::Cart(pos) => (pos, 0., 0.),
         }
     }
 }
 
-type WorldExecute = fn(&mut Game, Sender, &Context<'_>) -> Result<(), CommandError>;
-type NativeExecute = fn(&mut Game, usize, &Context<'_>) -> Result<(), CommandError>;
+type NativeExecute = fn(&mut Game, Sender, &Context<'_>) -> Result<(), CommandError>;
 
 #[derive(Clone, Copy)]
 enum Execute {
     Native(NativeExecute),
-    World(WorldExecute),
+    World(NativeExecute),
     #[cfg(feature = "plugins")]
     Plugin {
         slot: usize,
@@ -139,9 +186,9 @@ impl CommandError {
         }
     }
 
-    fn send(self, player: &Player, input: &str) {
+    fn send(self, game: &Game, source: Sender, input: &str) {
         let message = Text::translate(self.key, self.args);
-        system(player, Text::default().color("red").append(message));
+        source.reply(game, Text::default().color("red").append(message));
         if let Some(cursor) = self.cursor {
             let before = &input[..cursor];
             // Java counts UTF-16 units. Keep code points intact at the boundary.
@@ -173,7 +220,7 @@ impl CommandError {
                     .color("red")
                     .italic(),
             );
-            system(player, Text::default().color("red").append(context));
+            source.reply(game, Text::default().color("red").append(context));
         }
     }
 }
@@ -393,7 +440,7 @@ pub(super) fn execute(game: &mut Game, source: usize, input: &str) {
         game.guest_execute_command(source, level, input);
         return;
     }
-    dispatch(game, source, input, level, None);
+    dispatch(game, source.into(), input, level, None);
 }
 
 /// The permission belongs to the trusted sign, even for an operator clicking it.
@@ -406,7 +453,7 @@ pub(super) fn sign_command(
     let origin = [pos.x, pos.y, pos.z].map(|n| f64::from(n) + 0.5);
     dispatch(
         game,
-        source,
+        source.into(),
         input.strip_prefix('/').unwrap_or(input),
         2,
         Some(origin),
@@ -430,7 +477,23 @@ pub(super) fn cart_command(game: &mut Game, pos: [f64; 3], input: &str) -> bool 
     run(game, Sender::Cart(pos), &parsed.context).is_ok()
 }
 
-fn dispatch(game: &mut Game, source: usize, input: &str, level: u8, origin: Option<[f64; 3]>) {
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn console(game: &mut Game, line: &str) {
+    let input = line.trim();
+    if input.is_empty() {
+        return;
+    }
+    game.enter(Dimension::Overworld);
+    dispatch(
+        game,
+        Sender::Console,
+        input.strip_prefix('/').unwrap_or(input),
+        4,
+        None,
+    );
+}
+
+fn dispatch(game: &mut Game, source: Sender, input: &str, level: u8, origin: Option<[f64; 3]>) {
     let mut parsed = game.commands.dispatcher.parse(input, 0, level);
     if let Some(origin) = origin {
         parsed.context.origin = Some(origin);
@@ -449,6 +512,15 @@ fn dispatch(game: &mut Game, source: usize, input: &str, level: u8, origin: Opti
     let teleports = ["teleport", "tp"]
         .iter()
         .any(|name| parsed.context.has_literal(name));
+    #[cfg(not(target_arch = "wasm32"))]
+    if !elsewhere
+        && origin.is_none()
+        && parsed.cursor == input.len()
+        && matches!(parsed.execute, Some(Execute::Native(_)))
+        && profiles::defer(game, source, input, &parsed.context)
+    {
+        return;
+    }
     let result = match parsed.execute {
         Some(Execute::Native(_) | Execute::World(_))
             if elsewhere && !teleports && parsed.cursor == input.len() =>
@@ -457,17 +529,13 @@ fn dispatch(game: &mut Game, source: usize, input: &str, level: u8, origin: Opti
                 "Only teleport can run in another dimension so far",
             ))
         }
-        Some(Execute::World(run)) if parsed.cursor == input.len() => {
-            run(game, Sender::Player(source), &parsed.context)
-        }
-        Some(Execute::Native(run)) if parsed.cursor == input.len() => {
+        Some(Execute::World(run) | Execute::Native(run)) if parsed.cursor == input.len() => {
             run(game, source, &parsed.context)
         }
         #[cfg(feature = "plugins")]
-        Some(Execute::Plugin { slot, handler }) if parsed.cursor == input.len() => {
-            game.plugin_command(source, slot, handler);
-            Ok(())
-        }
+        Some(Execute::Plugin { slot, handler }) if parsed.cursor == input.len() => source
+            .player()
+            .map(|i| game.plugin_command(i, slot, handler)),
         // Direct guest commands have already gone to the guest dispatcher.
         Some(Execute::Guest) => Err(CommandError::new(
             "Fabric commands cannot run through execute",
@@ -481,23 +549,21 @@ fn dispatch(game: &mut Game, source: usize, input: &str, level: u8, origin: Opti
             CommandError::at(key, parsed.cursor)
         })),
     };
-    if let Err(error) = result
-        && let Some(player) = game.players.get(source)
-    {
-        error.send(player, input);
+    if let Err(error) = result {
+        error.send(game, source, input);
     }
 }
 
 #[cfg(feature = "plugins")]
 fn reload_plugin(
     game: &mut Game,
-    source: usize,
+    source: Sender,
     context: &Context<'_>,
 ) -> Result<(), CommandError> {
     let Some(Argument::String(name)) = context.get("plugin") else {
         unreachable!("the parser requires a plugin name");
     };
-    game.reload_plugin(source, name);
+    game.reload_plugin(source.player()?, name);
     Ok(())
 }
 
@@ -668,7 +734,7 @@ impl Builder {
         self
     }
 
-    fn executes_world(mut self, execute: WorldExecute) -> Self {
+    fn executes_world(mut self, execute: NativeExecute) -> Self {
         self.node.execute = Some(Execute::World(execute));
         self
     }
@@ -998,6 +1064,7 @@ enum Argument<'a> {
     Message(Message<'a>),
     Entity(Selector, bool),
     GameProfile(GameProfileTarget),
+    Uuid(Uuid),
     Position(Coordinates<3>),
     Rotation(Coordinates<2>),
     BlockState(BlockState, Option<Box<glowberry_nbt::Compound>>),
@@ -1053,13 +1120,13 @@ impl<'a> Message<'a> {
         Ok(Self { raw, selectors })
     }
 
-    fn decorated(&self, game: &Game, source: usize) -> Option<Text> {
+    fn decorated(&self, game: &Game, source: Sender) -> Option<Text> {
         let mut parts = self.selectors.iter();
         let (first, selector) = parts.next()?;
         let names = |selector: &Selector| {
             list_text(
                 selector
-                    .select_entities(game, Origin::Player(&game.players[source]))
+                    .select_entities(game, source.origin(game))
                     .into_iter()
                     .filter_map(|target| target_name(game, target)),
             )
@@ -1114,6 +1181,13 @@ fn parse_arg<'a>(
             }
             reader.pos += text.len();
             Argument::String(Cow::Borrowed(text))
+        }
+        CommandArgument::Uuid => {
+            let start = reader.pos;
+            Argument::Uuid(
+                Uuid::parse_str(reader.word())
+                    .map_err(|_| CommandError::at("argument.uuid.invalid", start))?,
+            )
         }
         CommandArgument::Word => {
             let start = reader.pos;
@@ -1308,21 +1382,23 @@ pub(super) fn system(player: &Player, text: Text) {
 }
 
 pub(super) fn feedback(game: &Game, source: impl Into<Sender>, text: Text) {
-    let Sender::Player(source) = source.into() else {
-        return;
-    };
-    let player = &game.players[source];
-    send_feedback(
-        game,
-        player.conn,
-        &display_name(game.world.board(), player),
-        text,
-    );
+    let source = source.into();
+    if !matches!(source, Sender::Cart(_)) {
+        send_feedback(game, source.conn(game), &source.name(game), text);
+    }
 }
 
-fn send_feedback(game: &Game, source: ConnId, sender: &Text, text: Text) {
-    if !game.world.game_rules().send_command_feedback() {
-        return;
+fn log_message(text: &Text) {
+    tracing::info!("{}", names::plain(text));
+}
+
+fn send_feedback(game: &Game, source: Option<ConnId>, sender: &Text, text: Text) {
+    let rules = game.world.game_rules();
+    if source.is_none() {
+        log_message(&text);
+        if !game.shared.config.broadcast_console_to_ops {
+            return;
+        }
     }
     let admin = Text::translate(
         "chat.type.admin",
@@ -1330,12 +1406,18 @@ fn send_feedback(game: &Game, source: ConnId, sender: &Text, text: Text) {
     )
     .color("gray")
     .italic();
+    if source.is_some() && rules.get_bool("minecraft:log_admin_commands", true) {
+        log_message(&admin);
+    }
+    if !rules.send_command_feedback() {
+        return;
+    }
     let packet = encode(&play::SystemChat {
         text: &admin,
         overlay: false,
     });
     for player in game.all_players() {
-        if player.conn == source {
+        if Some(player.conn) == source {
             system(player, text.clone());
         } else if game
             .shared

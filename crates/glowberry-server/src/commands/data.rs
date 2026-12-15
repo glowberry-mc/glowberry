@@ -27,7 +27,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     );
 }
 
-fn selected(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn selected(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let Some(Argument::Entity(selector, _)) = context.get("target") else {
         unreachable!()
     };
@@ -45,8 +45,8 @@ fn selected(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(),
         )
     })?;
     let text = snbt(&Tag::compound(item))?;
-    system(
-        &game.players[source],
+    source.reply(
+        game,
         Text::translate(
             "commands.data.entity.query",
             [display_name(game.world.board(), player).into(), text.into()],
@@ -55,7 +55,7 @@ fn selected(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(),
     Ok(())
 }
 
-fn block(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn block(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let pos = world::resolve_block_pos(game, source, context, "pos").unwrap();
     let be = game
         .world
@@ -64,8 +64,8 @@ fn block(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Co
     let text = snbt(&Tag::compound(
         be.data.save_nbt(pos, game.world.game_time()),
     ))?;
-    system(
-        &game.players[source],
+    source.reply(
+        game,
         Text::translate(
             "commands.data.block.query",
             [pos.x.into(), pos.y.into(), pos.z.into(), text.into()],

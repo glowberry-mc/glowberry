@@ -192,6 +192,19 @@ pub fn run(
     }
     #[cfg(feature = "plugins")]
     game.load_plugins();
+    // Stdin may stay open forever. Its sender must not keep the network
+    // event channel alive during shutdown.
+    let (lines, console) = std::sync::mpsc::sync_channel(32);
+    std::thread::Builder::new()
+        .name("console".into())
+        .spawn(move || {
+            for line in std::io::stdin().lines().map_while(Result::ok) {
+                if lines.send(line).is_err() {
+                    break;
+                }
+            }
+        })
+        .expect("starting console");
     let _ = started.send(());
     drop(started);
     let mut next_tick = Instant::now();
@@ -204,6 +217,10 @@ pub fn run(
             if !game.handle_queued(&events) {
                 game.shutdown();
                 return;
+            }
+            commands::profiles::poll(&mut game);
+            for line in console.try_iter().take(32) {
+                commands::console(&mut game, &line);
             }
             let began_tick = Instant::now();
             game.tick();
@@ -232,6 +249,7 @@ pub fn run(
 }
 
 struct Game {
+    profiles: commands::profiles::Profiles,
     shared: Arc<Shared>,
     /// The dimension the game thread is working in: see `dimensions.rs`.
     /// The players, entities and block changes below are that dimension's.
@@ -673,6 +691,7 @@ impl Game {
             #[cfg(not(target_arch = "wasm32"))]
             filter: filter::Worker::new(&shared.config),
             masks: None,
+            profiles: Default::default(),
             shared,
             world,
             players: Vec::new(),
@@ -2826,6 +2845,7 @@ fn is_placement_attempt(item: &ItemStack, mobs: &crate::entity::mob::MobRegistry
 
 #[cfg(test)]
 mod tests {
+    mod admin;
     mod fluids;
     mod scoreboard;
     #[cfg(not(target_arch = "wasm32"))]

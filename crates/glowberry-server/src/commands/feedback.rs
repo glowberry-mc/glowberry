@@ -152,7 +152,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
 
 fn select_players(
     game: &Game,
-    source: usize,
+    source: Sender,
     context: &Context<'_>,
     name: &str,
 ) -> Result<Vec<usize>, CommandError> {
@@ -166,7 +166,7 @@ fn select_players(
     Ok(targets)
 }
 
-fn tellraw(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn tellraw(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let targets = select_players(game, source, context, "targets")?;
     let Some(Argument::Component(text)) = context.get("message") else {
         unreachable!()
@@ -183,7 +183,7 @@ fn tellraw(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), 
 
 fn title_feedback(
     game: &Game,
-    source: usize,
+    source: Sender,
     targets: &[usize],
     single: &'static str,
     multiple: &'static str,
@@ -199,7 +199,7 @@ fn title_feedback(
     feedback(game, source, response);
 }
 
-fn title_clear(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn title_clear(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let targets = select_players(game, source, context, "targets")?;
     let packet = encode(&ClearTitles { reset: false });
     for &index in &targets {
@@ -215,7 +215,7 @@ fn title_clear(game: &mut Game, source: usize, context: &Context<'_>) -> Result<
     Ok(())
 }
 
-fn title_reset(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn title_reset(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let targets = select_players(game, source, context, "targets")?;
     let packet = encode(&ClearTitles { reset: true });
     for &index in &targets {
@@ -231,7 +231,7 @@ fn title_reset(game: &mut Game, source: usize, context: &Context<'_>) -> Result<
     Ok(())
 }
 
-fn title_show(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn title_show(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let targets = select_players(game, source, context, "targets")?;
     let Some(Argument::Component(text)) = context.get("title") else {
         unreachable!()
@@ -262,7 +262,7 @@ fn title_show(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(
     Ok(())
 }
 
-fn title_times(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn title_times(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let targets = select_players(game, source, context, "targets")?;
     let Some(&Argument::Int(fade_in)) = context.get("fadeIn") else {
         unreachable!()
@@ -291,7 +291,7 @@ fn title_times(game: &mut Game, source: usize, context: &Context<'_>) -> Result<
     Ok(())
 }
 
-fn playsound(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn playsound(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let Some(Argument::String(raw_sound)) = context.get("sound") else {
         unreachable!()
     };
@@ -306,12 +306,10 @@ fn playsound(game: &mut Game, source: usize, context: &Context<'_>) -> Result<()
         .find_map(|name| SoundSource::parse(name))
         .expect("playsound source literal");
     let targets = select_players(game, source, context, "targets")?;
-    let sender = &game.players[source];
+    let (origin, yaw, pitch) = source.location(game, context);
     let pos = match context.get("pos") {
-        Some(Argument::Position(coords)) => {
-            coords.position(sender.position, sender.yaw, sender.pitch)
-        }
-        _ => sender.position,
+        Some(Argument::Position(coords)) => coords.position(origin, yaw, pitch),
+        _ => origin,
     };
     let volume = match context.get("volume") {
         Some(&Argument::Float(v)) => v,
@@ -383,7 +381,7 @@ fn playsound(game: &mut Game, source: usize, context: &Context<'_>) -> Result<()
     Ok(())
 }
 
-fn stopsound(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn stopsound(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let targets = select_players(game, source, context, "targets")?;
     let sound_source = context
         .literals
@@ -423,16 +421,14 @@ fn stopsound(game: &mut Game, source: usize, context: &Context<'_>) -> Result<()
     Ok(())
 }
 
-fn particle(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn particle(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let Some(Argument::Particle(particle_id, particle_name)) = context.get("name") else {
         unreachable!()
     };
-    let sender = &game.players[source];
+    let (origin, yaw, pitch) = source.location(game, context);
     let pos = match context.get("pos") {
-        Some(Argument::Position(coords)) => {
-            coords.position(sender.position, sender.yaw, sender.pitch)
-        }
-        _ => sender.position,
+        Some(Argument::Position(coords)) => coords.position(origin, yaw, pitch),
+        _ => origin,
     };
     let delta = match context.get("delta") {
         Some(Argument::Position(coords)) => {

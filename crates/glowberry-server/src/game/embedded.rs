@@ -230,7 +230,11 @@ impl Embedded {
                     return Err("multiplayer.disconnect.server_full".into());
                 }
                 if operator {
-                    admin.op(uuid, name.to_owned());
+                    admin.grant(
+                        uuid,
+                        name.to_owned(),
+                        game.shared.config.op_permission_level,
+                    );
                 } else {
                     admin.deop(uuid);
                 }

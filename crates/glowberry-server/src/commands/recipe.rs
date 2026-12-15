@@ -72,7 +72,7 @@ fn named(context: &Context<'_>) -> Result<Option<Option<u16>>, CommandError> {
 
 fn change(
     game: &mut Game,
-    source: usize,
+    source: Sender,
     context: &Context<'_>,
     giving: bool,
 ) -> Result<(), CommandError> {
@@ -134,10 +134,10 @@ fn change(
     Ok(())
 }
 
-fn give(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn give(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     change(game, source, context, true)
 }
 
-fn take(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn take(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     change(game, source, context, false)
 }

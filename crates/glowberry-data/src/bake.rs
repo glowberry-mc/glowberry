@@ -140,7 +140,30 @@ fn bake_names(source: &dyn Source, out: &mut Writer) -> Result<Span<[Str; 2]>, E
         .ok_or_else(|| Error::new("expected an object in en_us.json"))?
         .iter()
         .filter(|(key, _)| {
-            key.starts_with("entity.") || key.starts_with("item.") || key.starts_with("block.")
+            matches!(
+                key.split('.').next(),
+                Some(
+                    "entity"
+                        | "item"
+                        | "block"
+                        | "commands"
+                        | "command"
+                        | "argument"
+                        | "permissions"
+                        | "chat"
+                        | "parsing"
+                        | "gameMode"
+                        | "multiplayer"
+                        | "options"
+                        | "pack"
+                        | "effect"
+                        | "enchantment"
+                        | "gamerule"
+                        | "advancements"
+                        | "death"
+                        | "team"
+                )
+            )
         })
         .filter_map(|(key, value)| Some((key, value.as_str()?)))
         .collect();
@@ -152,7 +175,7 @@ fn bake_names(source: &dyn Source, out: &mut Writer) -> Result<Span<[Str; 2]>, E
     Ok(out.slice(&pairs))
 }
 
-/// English entity, item and block names used by the server for selector matching.
+/// English text for selector matching and command output.
 pub fn name_translation(key: &str) -> Option<&'static str> {
     static NAMES: OnceLock<View<Span<[Str; 2]>>> = OnceLock::new();
     let view = *NAMES.get_or_init(|| section(|root| root.names));

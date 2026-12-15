@@ -67,9 +67,13 @@ fn suggest_effects(_: &Game, _: usize, prefix: &str) -> Vec<Suggestion> {
         .collect()
 }
 
-fn targets(game: &Game, source: usize, context: &Context<'_>) -> Result<Vec<Living>, CommandError> {
+fn targets(
+    game: &Game,
+    source: Sender,
+    context: &Context<'_>,
+) -> Result<Vec<Living>, CommandError> {
     let Some(Argument::Entity(selector, _)) = context.get("targets") else {
-        return Ok(vec![Living::Player(source)]);
+        return Ok(vec![Living::Player(source.player()?)]);
     };
     let targets = selector.select_living(game, source);
     if targets.is_empty() {
@@ -117,7 +121,7 @@ fn translated(key: String) -> Text {
     ))
 }
 
-fn give(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn give(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let id = effect(context)?.expect("effect argument");
     let amplifier = match context.get("amplifier") {
         Some(Argument::Int(value)) => *value as u8,
@@ -162,7 +166,7 @@ fn give(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
     Ok(())
 }
 
-fn clear(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn clear(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let id = effect(context)?;
     let mut changed = targets(game, source, context)?
         .into_iter()

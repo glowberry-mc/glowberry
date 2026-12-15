@@ -1,0 +1,16 @@
+list
+gamemode creative
+kill
+seed
+op alice
+whitelist add bob
+whitelist list
+whitelist on
+whitelist reload
+ban charlie testing
+ban-ip 192.0.2.1 testing
+banlist
+say hello
+fetchprofile name alice
+fetchprofile id 00000000-0000-0000-0000-000000000001
+stop

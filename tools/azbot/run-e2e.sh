@@ -22,7 +22,7 @@ structures=true
 args=("--$mode")
 case "$mode" in
     scoreboard|chat|sleep|damage|glide|throw|projectiles|enchant-effects|fish|combat|ride|minecart|boat) ;;
-    storm|mounts|village-mobs) structures=false ;;
+    admin|storm|mounts|village-mobs) structures=false ;;
     walk-flat) args=() ;;
     walk-seed-42) level=normal; args=() ;;
     nether|portal-entities) level=normal; structures=false ;;
@@ -77,8 +77,14 @@ JSON
     fi
 
     run_visit() {
+        local input=/dev/null
+        if [[ $mode == admin ]]; then
+            mkfifo console
+            exec 9<>console
+            input=console
+        fi
         GLOWBERRY_BIND="$address" GLOWBERRY_WORLD="$work/world" GLOWBERRY_LEVEL_TYPE="$level" \
-            GLOWBERRY_SEED=42 GLOWBERRY_GENERATE_STRUCTURES="$structures" "$server" > server.log 2>&1 &
+            GLOWBERRY_SEED=42 GLOWBERRY_GENERATE_STRUCTURES="$structures" "$server" < "$input" > server.log 2>&1 &
         pid=$!
         deadline=$((SECONDS + 300))
         until [[ -f server.log ]] && grep -Fq 'listening on' server.log; do
@@ -89,11 +95,12 @@ JSON
             sleep 1
         done
 
-        if [[ ${1:-} == --scoreboard || $mode == chat || $mode == glide || $mode == fish || $mode == combat || ${1:-} == --boat ]]; then
+        if [[ ${1:-} == --scoreboard || $mode == admin || $mode == chat || $mode == glide || $mode == fish || $mode == combat || ${1:-} == --boat ]]; then
             local ready='Watching for a fishing line'
             if [[ $mode == scoreboard ]]; then ready="Ready for scoreboard"; fi
             if [[ $mode == glide ]]; then ready='Watching for a glider'; fi
             if [[ $mode == combat ]]; then ready='Ready for combat'; fi
+            if [[ $mode == admin ]]; then ready="Ready for admin"; fi
             if [[ $mode == chat ]]; then ready="Ready for chat"; fi
             if [[ $mode == boat ]]; then ready='Watching for a boat'; fi
             timeout 90 "$bot" observer "$address" "--$mode-watch" > observer.log 2>&1 &
@@ -129,13 +136,14 @@ JSON
     # Protect the bot during setup, including the fortress trip, until it can set the game rules.
     case "$mode" in
         special-mobs|maps|village|villager|villager-breed|village-mobs|fortress|spider) echo 'difficulty=peaceful' > server.properties ;;
+        admin) printf "enforce-whitelist=true\nop-permission-level=2\n" > server.properties ;;
         chat) echo "chat-spam-threshold-seconds=4" > server.properties ;;
     esac
     if [[ $mode == special-mobs ]]; then
         mkdir -p world/players/stats
         echo '{"stats":{"minecraft:custom":{"minecraft:time_since_rest":1000000000}}}' > world/players/stats/40f5db53-a47a-33ee-b1f6-db0e20deded4.json
     fi
-    if [[ $mode == village || $mode == mounts ]]; then
+    if [[ $mode == admin || $mode == village || $mode == mounts ]]; then
         export GLOWBERRY_VIEW_DISTANCE=3
     fi
     if [[ $mode == storm ]]; then
@@ -212,6 +220,7 @@ case "$mode" in
         grep -Fq 'unloaded claim survived and map points to the village' bot.txt
         ;;
     scoreboard) grep -Fq "Sidebar, team and bossbar survived restart" bot.txt ;;
+    admin) grep -Fq "Permission changes and whitelist disconnect verified" bot.txt ;;
     chat) grep -Fq "Chat spam disconnect" bot.txt ;;
     stats) grep -Fq "Checked mining, pickup and experience" bot.txt ;;
     advancements)

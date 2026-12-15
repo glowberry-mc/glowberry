@@ -31,7 +31,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     commands.register(literal("xp").requires(2).redirect(root));
 }
 
-fn run(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn run(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let Some(Argument::Entity(selector, _)) = context.get("targets") else {
         unreachable!()
     };
@@ -48,9 +48,9 @@ fn run(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Comm
         } else {
             player.experience.points()
         };
-        if game.world.game_rules().send_command_feedback() {
-            system(
-                &game.players[source],
+        if matches!(source, Sender::Console) || game.world.game_rules().send_command_feedback() {
+            source.reply(
+                game,
                 Text::translate(
                     format!("commands.experience.query.{unit}"),
                     [

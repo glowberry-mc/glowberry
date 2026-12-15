@@ -128,8 +128,15 @@ pub(super) fn entity_name_matches(entities: &Entities, slot: Slot, filter: &str)
     }
 }
 
+pub(super) fn plain(message: &Text) -> String {
+    let mut text = String::new();
+    append_text(&message.to_nbt(), &mut text);
+    text
+}
+
 fn append_text(tag: &Tag, text: &mut String) {
     match tag {
+        Tag::Int(n) => text.push_str(&n.to_string()),
         Tag::String(value) => text.push_str(value),
         Tag::List(parts) => {
             for part in parts {
@@ -140,11 +147,36 @@ fn append_text(tag: &Tag, text: &mut String) {
             if let Some(value) = component.str("text") {
                 text.push_str(value);
             } else if let Some(key) = component.str("translate") {
-                text.push_str(
-                    name_translation(key)
-                        .or_else(|| component.str("fallback"))
-                        .unwrap_or(key),
-                );
+                let mut template = name_translation(key)
+                    .or_else(|| component.str("fallback"))
+                    .unwrap_or(key);
+                let args = component.list("with").unwrap_or_default();
+                let mut next = 0;
+                while let Some((before, rest)) = template.split_once('%') {
+                    text.push_str(before);
+                    template = rest;
+                    if let Some(tail) = rest.strip_prefix('%') {
+                        text.push('%');
+                        template = tail;
+                        continue;
+                    }
+                    let (index, tail) = if let Some(tail) = rest.strip_prefix('s') {
+                        next += 1;
+                        (next - 1, tail)
+                    } else if let Some((n, tail)) = rest.split_once("$s")
+                        && let Some(index) = n.parse::<usize>().ok().and_then(|n| n.checked_sub(1))
+                    {
+                        (index, tail)
+                    } else {
+                        text.push('%');
+                        continue;
+                    };
+                    if let Some(value) = args.get(index) {
+                        append_text(value, text);
+                    }
+                    template = tail;
+                }
+                text.push_str(template);
             }
             if let Some(extra) = component.get("extra") {
                 append_text(extra, text);

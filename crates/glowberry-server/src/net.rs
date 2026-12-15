@@ -825,6 +825,15 @@ async fn play(
         let _ =
             tokio::time::timeout(DISCONNECT_TIMEOUT, writer.write_all_buf(&mut write_buf)).await;
     }
+    // Closing with unread movement packets resets TCP and can discard the
+    // disconnect reason. Send FIN first and briefly drain in-flight input.
+    if result.is_ok() && writer.shutdown().await.is_ok() {
+        let _ = tokio::time::timeout(DISCONNECT_TIMEOUT, async {
+            let mut buf = [0; 1024];
+            while let Ok(1..) = reader.read(&mut buf).await {}
+        })
+        .await;
+    }
     result
 }
 

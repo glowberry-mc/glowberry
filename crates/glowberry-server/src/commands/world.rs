@@ -159,8 +159,8 @@ pub(super) fn register(commands: &mut Dispatcher) {
     commands.register(gamerule_root);
 }
 
-fn sender_block_pos(game: &Game, source: usize) -> BlockPos {
-    let p = game.players[source].position;
+fn sender_block_pos(game: &Game, source: Sender) -> BlockPos {
+    let p = source.origin(game).position();
     BlockPos::new(
         p[0].floor() as i32,
         p[1].floor() as i32,
@@ -470,7 +470,7 @@ fn clone_blocks(
 
 fn setworldspawn(
     game: &mut Game,
-    source: usize,
+    source: Sender,
     context: &Context<'_>,
 ) -> Result<(), CommandError> {
     let pos = resolve_block_pos(game, source, context, "pos")
@@ -480,8 +480,8 @@ fn setworldspawn(
     }
     let [yaw, pitch] = match context.get("rotation") {
         Some(Argument::Rotation(rot)) => {
-            let p = &game.players[source];
-            rot.rotation([p.yaw, p.pitch])
+            let (_, yaw, pitch) = source.location(game, context);
+            rot.rotation([yaw, pitch])
         }
         _ => [0.0, 0.0],
     };
@@ -520,7 +520,7 @@ fn setworldspawn(
     Ok(())
 }
 
-fn spawnpoint(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn spawnpoint(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let targets = match context.get("targets") {
         Some(Argument::Entity(selector, _)) => {
             let found = selector.select(game, source);
@@ -529,7 +529,7 @@ fn spawnpoint(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(
             }
             found
         }
-        _ => vec![source],
+        _ => vec![source.player()?],
     };
     let pos = resolve_block_pos(game, source, context, "pos")
         .unwrap_or_else(|| sender_block_pos(game, source));
@@ -538,8 +538,8 @@ fn spawnpoint(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(
     }
     let [yaw, pitch] = match context.get("rotation") {
         Some(Argument::Rotation(rot)) => {
-            let p = &game.players[source];
-            rot.rotation([p.yaw, p.pitch])
+            let (_, yaw, pitch) = source.location(game, context);
+            rot.rotation([yaw, pitch])
         }
         _ => [0.0, 0.0],
     };
@@ -627,7 +627,7 @@ fn time_add(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
     Ok(())
 }
 
-fn time_query(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn time_query(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let (key, value) = if context.has_literal("gametime") {
         (
             "commands.time.query.gametime",
@@ -651,7 +651,7 @@ fn time_query(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(
             (game.world.day_time() % i64::from(i32::MAX)) as i32,
         )
     };
-    system(&game.players[source], Text::translate(key, [value.into()]));
+    source.reply(game, Text::translate(key, [value.into()]));
     Ok(())
 }
 
@@ -691,13 +691,13 @@ fn matched_rule(context: &Context<'_>) -> &'static glowberry_anvil::RuleDef {
 
 fn gamerule_query(
     game: &mut Game,
-    source: usize,
+    source: Sender,
     context: &Context<'_>,
 ) -> Result<(), CommandError> {
     let rule = matched_rule(context);
     let value = game.world.game_rules().get(rule);
-    system(
-        &game.players[source],
+    source.reply(
+        game,
         Text::translate(
             "commands.gamerule.query",
             [rule.id.to_owned().into(), value.to_string().into()],
