@@ -142,14 +142,19 @@ impl AdminLists {
             .is_some_and(|entry| entry.bypasses_player_limit)
     }
 
+    #[cfg(test)]
     pub fn op(&mut self, uuid: Uuid, name: String) -> bool {
+        self.grant(uuid, name, 4)
+    }
+
+    pub fn grant(&mut self, uuid: Uuid, name: String, level: u8) -> bool {
         if self.ops.iter().any(|entry| entry.uuid == uuid) {
             return false;
         }
         self.ops.push(OpEntry {
             uuid,
             name,
-            level: 4,
+            level,
             bypasses_player_limit: false,
         });
         self.write_list(OPS_FILE, &self.ops);
@@ -168,6 +173,12 @@ impl AdminLists {
 
     pub fn op_names(&self) -> Vec<String> {
         self.ops.iter().map(|entry| entry.name.clone()).collect()
+    }
+
+    pub fn allowed(&self, uuid: Uuid) -> bool {
+        !self.whitelist_enabled
+            || self.is_operator(uuid)
+            || self.whitelist.iter().any(|e| e.uuid == uuid)
     }
 
     pub fn set_whitelist_enabled(&mut self, enabled: bool) -> bool {
@@ -289,24 +300,28 @@ impl AdminLists {
         self.banned_ips.clone()
     }
 
-    /// Looks up a player already recorded in ops, whitelist or the ban list.
-    pub fn find_known_profile(&self, name: &str) -> Option<(Uuid, String)> {
+    fn profiles(&self) -> impl Iterator<Item = (Uuid, &str)> {
         self.ops
             .iter()
-            .find(|e| e.name.eq_ignore_ascii_case(name))
-            .map(|e| (e.uuid, e.name.clone()))
-            .or_else(|| {
-                self.whitelist
-                    .iter()
-                    .find(|e| e.name.eq_ignore_ascii_case(name))
-                    .map(|e| (e.uuid, e.name.clone()))
-            })
-            .or_else(|| {
+            .map(|e| (e.uuid, e.name.as_str()))
+            .chain(self.whitelist.iter().map(|e| (e.uuid, e.name.as_str())))
+            .chain(
                 self.banned_players
                     .iter()
-                    .find(|e| e.name.eq_ignore_ascii_case(name))
-                    .map(|e| (e.uuid, e.name.clone()))
-            })
+                    .map(|e| (e.uuid, e.name.as_str())),
+            )
+    }
+
+    pub fn profile_by_id(&self, id: Uuid) -> Option<(Uuid, String)> {
+        self.profiles()
+            .find(|(uuid, _)| *uuid == id)
+            .map(|(_, name)| (id, name.to_owned()))
+    }
+
+    pub fn find_known_profile(&self, name: &str) -> Option<(Uuid, String)> {
+        self.profiles()
+            .find(|(_, n)| n.eq_ignore_ascii_case(name))
+            .map(|(id, n)| (id, n.to_owned()))
     }
 
     /// Checks player bans, whitelist and IP bans in vanilla's login order.

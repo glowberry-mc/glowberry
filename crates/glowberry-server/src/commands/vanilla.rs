@@ -144,7 +144,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     );
 }
 
-fn give(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn give(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let Some(Argument::ItemStack(template)) = context.get("item") else {
         unreachable!("the parser requires an item stack");
     };
@@ -227,17 +227,17 @@ pub(super) fn item_display_name(stack: &ItemStack) -> Text {
     Text::translate("chat.square_brackets", [name.into()])
 }
 
-fn kill(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn kill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     use crate::vitals::DamageKind;
     use arguments::Target;
 
     // Take the whole selection before any of the deaths can add drops.
-    let sender = game.players[source].conn;
+    let sender = source.conn(game);
     let targets = match context.get("targets") {
-        Some(Argument::Entity(selector, _)) => {
-            selector.select_entities(game, Origin::Player(&game.players[source]))
-        }
-        _ => vec![Target::Player(sender)],
+        Some(Argument::Entity(selector, _)) => selector.select_entities(game, source.origin(game)),
+        _ => vec![Target::Player(sender.ok_or_else(|| {
+            CommandError::new("permissions.requires.entity")
+        })?)],
     };
     let count = targets.len();
     if count == 0 {
@@ -304,7 +304,8 @@ fn kill(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
             game.untrack_entities(&gone);
         }
     }
-    if let Some(source) = game.locate(sender) {
+    {
+        let source = Sender::restore(game, sender);
         let response = match name {
             Some(name) => Text::translate("commands.kill.success.single", [name.into()]),
             None => Text::translate("commands.kill.success.multiple", [(count as i32).into()]),
@@ -314,7 +315,7 @@ fn kill(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
     Ok(())
 }
 
-fn gamemode(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn gamemode(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let Some(&Argument::GameMode(mode)) = context.get("gamemode") else {
         unreachable!("the parser requires a game mode");
     };
@@ -322,7 +323,7 @@ fn gamemode(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(),
         .into_iter()
         .map(|index| game.players[index].conn)
         .collect();
-    let source_conn = game.players[source].conn;
+    let source_conn = source.conn(game);
     let key = match mode {
         play::GameMode::Survival => "gameMode.survival",
         play::GameMode::Creative => "gameMode.creative",
@@ -339,7 +340,7 @@ fn gamemode(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(),
             continue;
         }
         let target = &game.players[index];
-        if conn == source_conn {
+        if Some(conn) == source_conn {
             feedback(
                 game,
                 source,
@@ -363,9 +364,10 @@ fn gamemode(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(),
     Ok(())
 }
 
-fn help(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
-    let player = &game.players[source];
-    let level = game.commands.permission(&game.shared, player.uuid);
+fn help(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+    let level = source.player().map_or(4, |i| {
+        game.commands.permission(&game.shared, game.players[i].uuid)
+    });
     let dispatcher = &game.commands.dispatcher;
     let (node, prefix) = if let Some(Argument::String(input)) = context.get("command") {
         let parsed = dispatcher.parse(input, 0, level);
@@ -377,17 +379,17 @@ fn help(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
         (0, "/".to_owned())
     };
     for line in dispatcher.smart_usage(node, level) {
-        system(player, Text::plain(format!("{prefix}{line}")));
+        source.reply(game, Text::plain(format!("{prefix}{line}")));
     }
     Ok(())
 }
 
-fn list(game: &mut Game, source: usize, _: &Context<'_>) -> Result<(), CommandError> {
+fn list(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandError> {
     list_players(game, source, |p| display_name(game.world.board(), p));
     Ok(())
 }
 
-fn list_uuids(game: &mut Game, source: usize, _: &Context<'_>) -> Result<(), CommandError> {
+fn list_uuids(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandError> {
     list_players(game, source, |player| {
         Text::translate(
             "commands.list.nameAndId",
@@ -400,14 +402,14 @@ fn list_uuids(game: &mut Game, source: usize, _: &Context<'_>) -> Result<(), Com
     Ok(())
 }
 
-fn list_players(game: &Game, source: usize, format: impl Fn(&Player) -> Text) {
-    let names = list_text(game.players.iter().map(format));
-    system(
-        &game.players[source],
+fn list_players(game: &Game, source: Sender, format: impl Fn(&Player) -> Text) {
+    let names = list_text(game.all_players().map(format));
+    source.reply(
+        game,
         Text::translate(
             "commands.list.players",
             [
-                (game.players.len() as i32).into(),
+                (game.online() as i32).into(),
                 (game.shared.config.max_players as i32).into(),
                 names.into(),
             ],
@@ -417,12 +419,12 @@ fn list_players(game: &Game, source: usize, format: impl Fn(&Player) -> Text) {
 
 fn select(
     game: &Game,
-    source: usize,
+    source: Sender,
     context: &Context<'_>,
     name: &str,
 ) -> Result<Vec<usize>, CommandError> {
     let Some(Argument::Entity(selector, players_only)) = context.get(name) else {
-        return Ok(vec![source]);
+        return Ok(vec![source.player()?]);
     };
     let targets = selector.select(game, source);
     if targets.is_empty() {
@@ -436,17 +438,17 @@ fn select(
     Ok(targets)
 }
 
-fn say(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn say(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     broadcast_command(game, source, context, "message", "minecraft:say_command")
 }
 
-fn emote(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn emote(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     broadcast_command(game, source, context, "action", "minecraft:emote_command")
 }
 
 fn broadcast_command(
     game: &mut Game,
-    source: usize,
+    source: Sender,
     context: &Context<'_>,
     argument: &str,
     kind: &str,
@@ -454,8 +456,28 @@ fn broadcast_command(
     let Some(Argument::Message(message)) = context.get(argument) else {
         unreachable!()
     };
+    if matches!(source, Sender::Console) {
+        let body = message
+            .decorated(game, source)
+            .unwrap_or_else(|| Text::plain(message.raw.to_owned()));
+        let key = if argument == "action" {
+            "chat.type.emote"
+        } else {
+            "chat.type.announcement"
+        };
+        let text = Text::translate(key, [source.name(game).into(), body.into()]);
+        log_message(&text);
+        let packet = encode(&play::SystemChat {
+            text: &text,
+            overlay: false,
+        });
+        for p in game.all_players() {
+            p.send_bytes(packet.clone());
+        }
+        return Ok(());
+    }
     game.deliver(
-        source,
+        source.player()?,
         message.raw,
         message.decorated(game, source),
         chat_type(kind),
@@ -465,7 +487,7 @@ fn broadcast_command(
     Ok(())
 }
 
-fn message(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn message(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let Some(Argument::Entity(selector, _)) = context.get("targets") else {
         unreachable!()
     };
@@ -476,8 +498,34 @@ fn message(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), 
     let Some(Argument::Message(message)) = context.get("message") else {
         unreachable!()
     };
+    if matches!(source, Sender::Console) {
+        let body = message
+            .decorated(game, source)
+            .unwrap_or_else(|| Text::plain(message.raw.to_owned()));
+        let incoming = Text::translate(
+            "commands.message.display.incoming",
+            [source.name(game).into(), body.clone().into()],
+        )
+        .color("gray")
+        .italic();
+        let packet = encode(&play::SystemChat {
+            text: &incoming,
+            overlay: false,
+        });
+        for p in game.all_players().filter(|p| targets.contains(&p.conn)) {
+            log_message(&Text::translate(
+                "commands.message.display.outgoing",
+                [
+                    display_name(game.world.board(), p).into(),
+                    body.clone().into(),
+                ],
+            ));
+            p.send_bytes(packet.clone());
+        }
+        return Ok(());
+    }
     game.deliver(
-        source,
+        source.player()?,
         message.raw,
         message.decorated(game, source),
         chat_type("minecraft:msg_command_incoming"),
@@ -493,28 +541,32 @@ pub(super) fn chat_type(kind: &str) -> i32 {
         .expect("vanilla command chat type") as i32
 }
 
-fn kick(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn kick(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let reason = match context.get("reason") {
         Some(Argument::Message(message)) => message
             .decorated(game, source)
             .unwrap_or_else(|| Text::plain(message.raw.to_owned())),
         _ => Text::translate("multiplayer.disconnect.kicked", []),
     };
-    let source_conn = game.players[source].conn;
-    let sender = display_name(game.world.board(), &game.players[source]);
-    let targets: Vec<_> = select(game, source, context, "targets")?
-        .into_iter()
-        .map(|index| game.players[index].conn)
-        .collect();
+    let source_conn = source.conn(game);
+    let sender = source.name(game);
+    let Some(Argument::Entity(selector, _)) = context.get("targets") else {
+        unreachable!()
+    };
+    let targets = selector.select_players(game, source);
+    if targets.is_empty() {
+        return Err(CommandError::new("argument.entity.notfound.player"));
+    }
+    let home = game.dimension();
     for conn in targets {
-        let player = game
-            .players
-            .iter()
-            .find(|player| player.conn == conn)
-            .unwrap();
+        let Some(i) = game.locate(conn) else {
+            continue;
+        };
+        let player = &game.players[i];
         let name = display_name(game.world.board(), player);
         player.send(&play::Disconnect(&reason));
         game.leave(conn, None);
+        game.enter(home);
         let text = Text::translate(
             "commands.kick.success",
             [name.into(), reason.clone().into()],
@@ -524,15 +576,10 @@ fn kick(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
     Ok(())
 }
 
-fn teleport(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn teleport(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let mut source = source;
     let targets = select(game, source, context, "targets")?;
-    let player = &game.players[source];
-    let (mut origin, yaw, pitch) = (
-        context.origin.unwrap_or(player.position),
-        player.yaw,
-        player.pitch,
-    );
+    let (mut origin, yaw, pitch) = source.location(game, context);
     // `execute in` scales where the command runs from, as a portal would.
     let dimension = match context.get("dimension") {
         Some(Argument::Dimension(dimension)) => *dimension,
@@ -602,7 +649,7 @@ fn teleport(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(),
     } else {
         // Leaving a dimension renumbers the players left in it.
         let home = game.dimension();
-        let sender = game.players[source].conn;
+        let sender = source.conn(game);
         let conns: Vec<_> = targets.iter().map(|&t| game.players[t].conn).collect();
         for conn in conns {
             game.enter(home);
@@ -616,7 +663,7 @@ fn teleport(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(),
                 facing.apply(game, target);
             }
         }
-        source = game.locate(sender).expect("the sender is still online");
+        source = Sender::restore(game, sender);
     }
     let response = if let Some(name) = location {
         let key = if single {

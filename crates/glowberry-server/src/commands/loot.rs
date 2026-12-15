@@ -57,15 +57,21 @@ pub(super) fn register(commands: &mut Dispatcher) {
 
 fn roll(
     game: &mut Game,
-    source: usize,
+    source: Sender,
     c: &Context<'_>,
 ) -> Result<(String, Vec<ItemStack>), CommandError> {
-    let player = &game.players[source];
-    let luck = player.effects.luck();
+    let player = source.player().ok().map(|i| &game.players[i]);
+    let luck = player.as_ref().map_or(0., |p| p.effects.luck());
     let tool = match c.get("tool") {
         Some(Argument::ItemStack(stack)) => stack,
-        _ if c.has_literal("mainhand") => player.inventory.main_hand(),
-        _ if c.has_literal("offhand") => player.inventory.off_hand(),
+        _ if c.has_literal("mainhand") => player
+            .ok_or_else(|| CommandError::new("permissions.requires.player"))?
+            .inventory
+            .main_hand(),
+        _ if c.has_literal("offhand") => player
+            .ok_or_else(|| CommandError::new("permissions.requires.player"))?
+            .inventory
+            .off_hand(),
         _ => &ItemStack::EMPTY,
     };
     if let Some(Argument::Entity(selector, _)) = c.get("victim") {
@@ -82,7 +88,7 @@ fn roll(
                 None,
             ));
         }
-        let hand = player.inventory.main_hand();
+        let hand = player.map_or(&ItemStack::EMPTY, |p| p.inventory.main_hand());
         let vehicle = game
             .entities
             .by_id(mob.vehicle)
@@ -94,7 +100,7 @@ fn roll(
             vehicle,
             loot::enchantment_level(hand, "minecraft:looting"),
             loot::Killer {
-                player: true,
+                player: matches!(source, Sender::Player(_)),
                 luck,
                 ..Default::default()
             },
@@ -135,7 +141,8 @@ fn roll(
             None,
         ));
     }
-    let pos = origin.unwrap_or_else(|| crate::entity::mob::block_at(player.position));
+    let pos =
+        origin.unwrap_or_else(|| crate::entity::mob::block_at(source.origin(game).position()));
     let biome = SyncedRegistry::get("minecraft:worldgen/biome")
         .and_then(|r| {
             r.entries
@@ -186,7 +193,7 @@ fn slot_id(name: &str) -> Result<usize, CommandError> {
     })
 }
 
-fn run(game: &mut Game, source: usize, c: &Context<'_>) -> Result<(), CommandError> {
+fn run(game: &mut Game, source: Sender, c: &Context<'_>) -> Result<(), CommandError> {
     use crate::entity::{BOATS, CARTS};
     use arguments::Target;
 
@@ -218,7 +225,7 @@ fn run(game: &mut Game, source: usize, c: &Context<'_>) -> Result<(), CommandErr
         None
     };
     let targets = if let Some(Argument::Entity(selector, _)) = c.get("targets") {
-        let targets = selector.select_entities(game, Origin::Player(&game.players[source]));
+        let targets = selector.select_entities(game, source.origin(game));
         if targets.is_empty() {
             return Err(CommandError::new("argument.entity.notfound.entity"));
         }
@@ -257,7 +264,7 @@ fn run(game: &mut Game, source: usize, c: &Context<'_>) -> Result<(), CommandErr
             container.changed(&mut game.world);
         }
     } else if let Some(Argument::Position(coords)) = c.get("spawn") {
-        let (pos, yaw, pitch) = Sender::from(source).location(game, c);
+        let (pos, yaw, pitch) = source.location(game, c);
         let pos = coords.position(pos, yaw, pitch);
         if !valid_teleport_position(pos) {
             return Err(CommandError::new("argument.pos.outofworld"));

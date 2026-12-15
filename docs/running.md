@@ -55,6 +55,9 @@ On first start, Glowberry writes `server.properties` in its working directory wi
 | `level-type`, `level-seed`, `generate-structures` | `minecraft:normal`, random seed, `true` | `GLOWBERRY_LEVEL_TYPE`, `GLOWBERRY_SEED`, `GLOWBERRY_GENERATE_STRUCTURES` |
 | `gamemode` | `survival` | `GLOWBERRY_GAMEMODE` |
 | `difficulty` | `easy` | |
+| `op-permission-level` | `4` (1 to 4) | `GLOWBERRY_OP_PERMISSION_LEVEL` |
+| `enforce-whitelist` | `false` | `GLOWBERRY_ENFORCE_WHITELIST` |
+| `broadcast-console-to-ops` | `true` | `GLOWBERRY_BROADCAST_CONSOLE_TO_OPS` |
 | `max-players` | `20` | |
 | `spawn-protection` | `16` blocks around Overworld spawn with operators present. `0` disables it | |
 | `network-compression-threshold` | `256` bytes. A negative value disables compression | |
@@ -75,6 +78,16 @@ These settings use environment variables only:
 - `GLOWBERRY_TAB_STATS=true`: shows tick time, chunk generation and memory under the player list
 
 For framing bounds, rate limits and queue caps, see [Connection limits](network.md).
+
+## Console and operators
+
+Type one command per line on standard input. A leading slash is optional. The console runs at permission level 4 at the overworld spawn. Give commands such as `gamemode creative alice` an explicit player. Use `list` to see players across dimensions and `stop` to save and shut down. Closing standard input leaves the server running.
+
+Use `op alice` to grant the configured level and `deop alice` to revoke it. Existing entries in `ops.json` keep their level. Only entries with `bypassesPlayerLimit` set to true can join a full server. Operators see console feedback when both `broadcast-console-to-ops` and the `send_command_feedback` game rule are on. The `log_admin_commands` game rule controls logging of player admin feedback.
+
+Use `whitelist add alice`, `whitelist list` and `whitelist remove alice`, or edit `whitelist.json` and run `whitelist reload`. With `enforce-whitelist=true` and the whitelist on, enabling or reloading the list, removing a name or revoking operator access disconnects players who no longer qualify. Bans in `banned-players.json` and `banned-ips.json` apply to operators too. Use `banlist`, `pardon alice` and `pardon-ip 192.0.2.1` to inspect or remove them.
+
+At level 2 or above, use `fetchprofile name alice`, `fetchprofile id <uuid>` or `fetchprofile entity @p`. Online lookups run in the background. Offline mode derives UUIDs from names without contacting the profile service. A UUID alone needs a known profile in offline mode.
 
 ## Worlds and saves
 

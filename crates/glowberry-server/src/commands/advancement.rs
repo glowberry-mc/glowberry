@@ -93,7 +93,7 @@ fn scope(context: &Context<'_>) -> Result<(Vec<u16>, Option<u16>), CommandError>
     Ok((entries, None))
 }
 
-fn change(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+fn change(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let Some(Argument::Entity(selector, _)) = context.get("targets") else {
         unreachable!()
     };
@@ -101,7 +101,7 @@ fn change(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), C
     if targets.is_empty() {
         return Err(CommandError::new("argument.entity.notfound.player"));
     }
-    let sender = game.players[source].conn;
+    let sender = source.conn(game);
     let grant = context.has_literal("grant");
     let (entries, criterion) = scope(context)?;
     let mut changed = false;
@@ -121,9 +121,7 @@ fn change(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), C
             game.flush_advancements(index, false, false);
         }
     }
-    let source = game
-        .locate(sender)
-        .expect("command source is still connected");
+    let source = Sender::restore(game, sender);
     let mut args = Vec::<TranslationArg>::new();
     if let Some(c) = criterion {
         args.push(tree::criterion_name(c).to_owned().into());

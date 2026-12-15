@@ -161,3 +161,81 @@ fn jar_bake_matches_generated_data_and_the_cache_can_open_without_the_jar() {
     assert!(!result.status.success());
     assert!(output(&result).contains("You must agree to the Minecraft EULA"));
 }
+
+#[test]
+fn dedicated_console_matches_admin_probe() {
+    use std::{io::Write, process::Stdio};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    fs::write(
+        path.join("server.properties"),
+        "op-permission-level=2\nlevel-seed=42\n",
+    )
+    .unwrap();
+    let generated = std::env::var_os("GLOWBERRY_DATA_DIR").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/generated"),
+        PathBuf::from,
+    );
+    let mut child = server(path)
+        .env("GLOWBERRY_DATA_DIR", generated.canonicalize().unwrap())
+        .env("GLOWBERRY_EULA", "true")
+        .env("GLOWBERRY_BIND", "127.0.0.1:0")
+        .env("GLOWBERRY_LEVEL_TYPE", "flat")
+        .env("GLOWBERRY_ONLINE_MODE", "false")
+        .env("GLOWBERRY_WHITELIST", "true")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(include_bytes!("../../../tools/admin-probe/commands.txt"))
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    let log = output(&result);
+    assert!(result.status.success(), "{log}");
+    for message in [
+        "There are 0 of a max of 20 players online:",
+        "A player is required to run this command here",
+        "An entity is required to run this command here",
+        "Seed: [42]",
+        "Made alice a server operator",
+        "There are 1 whitelisted player(s): bob",
+        "Reloaded the whitelist",
+        "charlie was banned by Server: testing",
+        "192.0.2.1 was banned by Server: testing",
+        "[Server] hello",
+        "Resolved profile for name alice:",
+        "Failed to resolve profile for ID 00000000-0000-0000-0000-000000000001",
+        "Stopping the server",
+    ] {
+        assert!(log.contains(message), "missing {message} in {log}");
+    }
+
+    let reference = std::env::var_os("GLOWBERRY_ADMIN_PROBE").map(PathBuf::from);
+    for file in [
+        "ops.json",
+        "whitelist.json",
+        "banned-players.json",
+        "banned-ips.json",
+    ] {
+        let read = |dir: &Path| {
+            let mut rows: Vec<serde_json::Value> =
+                serde_json::from_slice(&fs::read(dir.join(file)).unwrap()).unwrap();
+            assert_eq!(rows.len(), 1);
+            rows[0].as_object_mut().unwrap().remove("created");
+            rows
+        };
+        let actual = read(path);
+        if file == "ops.json" {
+            assert_eq!(actual[0]["level"], 2);
+            assert_eq!(actual[0]["bypassesPlayerLimit"], false);
+        }
+        if let Some(dir) = &reference {
+            assert_eq!(actual, read(dir), "{file}");
+        }
+    }
+}

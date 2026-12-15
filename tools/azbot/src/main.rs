@@ -72,6 +72,7 @@ use std::{
 
 use azalea::{ClientInformation, WalkDirection, core::position::ChunkPos, prelude::*};
 
+mod admin;
 mod advancements;
 mod aquatic;
 mod boat;
@@ -205,6 +206,8 @@ async fn main() -> AppExit {
             "--redstone" => state.redstone = true,
             "--glide" => state.glide = Some(glide::Role::Pilot),
             "--glide-watch" => state.glide = Some(glide::Role::Viewer),
+            "--admin" => state.admin = Some(false),
+            "--admin-watch" => state.admin = Some(true),
             "--chat" => state.chat = Some(false),
             "--chat-watch" => state.chat = Some(true),
             "--combat" => state.combat = Some(combat::Role::Attacker),
@@ -317,6 +320,7 @@ pub struct State {
     signs: Option<signs::Wire>,
     mob: bool,
     glide: Option<glide::Role>,
+    admin: Option<bool>,
     chat: Option<bool>,
     combat: Option<combat::Role>,
     breed: bool,
@@ -452,6 +456,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if let Some(role) = state.glide {
         return glide::handle(bot, event, role).await;
+    }
+    if let Some(observer) = state.admin {
+        return admin::handle(bot, event, observer).await;
     }
     if let Some(observer) = state.chat {
         return chat::handle(bot, event, observer).await;

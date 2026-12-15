@@ -22,7 +22,7 @@ fn valid(key: &str) -> bool {
             .is_some_and(|s| COLOURS.contains(&s))
         || crate::player_data::Statistics::criterion(key).is_some()
 }
-pub(super) fn scoreboard(game: &mut Game, i: usize, ctx: &Context<'_>) -> ResultOf {
+pub(super) fn scoreboard(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf {
     game.flush_scores();
     let mut r = args(ctx);
     match r.token() {
@@ -31,7 +31,7 @@ pub(super) fn scoreboard(game: &mut Game, i: usize, ctx: &Context<'_>) -> Result
         _ => Err(syntax()),
     }
 }
-fn objectives(game: &mut Game, i: usize, mut r: Cursor<'_>) -> ResultOf {
+fn objectives(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf {
     let action = r.token();
     let key = r.token();
     let b = game.world.board();
@@ -261,7 +261,7 @@ fn sync(game: &Game, name: &str, id: usize) {
         send(game, b.score_packet(name, score))
     }
 }
-pub(super) fn trigger(game: &mut Game, i: usize, ctx: &Context<'_>) -> ResultOf {
+pub(super) fn trigger(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf {
     let mut r = args(ctx);
     let key = r.token();
     let b = game.world.board();
@@ -269,7 +269,7 @@ pub(super) fn trigger(game: &mut Game, i: usize, ctx: &Context<'_>) -> ResultOf 
     if criterion(&b.objectives[id]) != "trigger" {
         return Err(CommandError::new("commands.trigger.failed.invalid"));
     }
-    let name = game.players[i].name.clone();
+    let name = game.players[i.player()?].name.clone();
     let score = b
         .score(&name, id)
         .filter(|s| s.enabled)
@@ -323,7 +323,7 @@ fn operation(op: &str, a: i32, b: i32) -> ResultOf<i32> {
         _ => return Err(CommandError::new("arguments.operation.invalid")),
     })
 }
-fn players(game: &mut Game, i: usize, mut r: Cursor<'_>) -> ResultOf {
+fn players(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf {
     let action = r.token();
     let b = game.world.board();
     if action == "list" && r.rest().is_empty() {

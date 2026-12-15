@@ -10,7 +10,7 @@ use glowberry_protocol::{
 use smallvec::SmallVec;
 use uuid::Uuid;
 
-use super::{CommandError, ConnId, Dimension, Game, Player};
+use super::{CommandError, ConnId, Dimension, Game, Player, Sender};
 use crate::{
     entity::{Entities, Slot},
     game::effects::Living,
@@ -430,19 +430,19 @@ impl Selector {
         Ok(Self::Name(name))
     }
 
-    pub fn select(&self, game: &Game, source: usize) -> Vec<usize> {
+    pub fn select(&self, game: &Game, source: Sender) -> Vec<usize> {
         self.resolve(
             game.world.board(),
-            Origin::Player(&game.players[source]),
+            source.origin(game),
             game.players.iter().enumerate(),
             std::iter::empty(),
         )
     }
 
-    pub fn select_living(&self, game: &Game, source: usize) -> Vec<Living> {
+    pub fn select_living(&self, game: &Game, source: Sender) -> Vec<Living> {
         self.resolve(
             game.world.board(),
-            Origin::Player(&game.players[source]),
+            source.origin(game),
             game.players
                 .iter()
                 .enumerate()
@@ -462,8 +462,8 @@ impl Selector {
         }
     }
 
-    pub fn select_players(&self, game: &Game, source: usize) -> Vec<ConnId> {
-        self.select_entities(game, Origin::Player(&game.players[source]))
+    pub fn select_players(&self, game: &Game, source: Sender) -> Vec<ConnId> {
+        self.select_entities(game, source.origin(game))
             .into_iter()
             .filter_map(|target| match target {
                 Target::Player(conn) => Some(conn),

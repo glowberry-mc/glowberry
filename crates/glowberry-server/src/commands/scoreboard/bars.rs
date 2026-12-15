@@ -1,6 +1,6 @@
 use super::*;
 use wire::{BossChange, BossEvent};
-pub(super) fn bossbar(game: &mut Game, i: usize, ctx: &Context<'_>) -> ResultOf {
+pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf {
     let mut r = args(ctx);
     let action = r.token();
     let bars = &game.world.board().bars;
@@ -225,7 +225,7 @@ pub(super) fn bossbar(game: &mut Game, i: usize, ctx: &Context<'_>) -> ResultOf 
     reply(game, i, key, values);
     Ok(())
 }
-pub(super) fn waypoint(game: &mut Game, i: usize, ctx: &Context<'_>) -> ResultOf {
+pub(super) fn waypoint(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf {
     let mut r = args(ctx);
     match r.token() {
         "list" => {

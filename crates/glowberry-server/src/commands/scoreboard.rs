@@ -36,7 +36,7 @@ fn send(game: &Game, body: Bytes) {
 }
 fn reply(
     game: &Game,
-    i: usize,
+    i: Sender,
     key: impl Into<Cow<'static, str>>,
     values: impl Into<Vec<TranslationArg>>,
 ) {
@@ -64,7 +64,7 @@ fn title(n: &Compound) -> Text {
     }
     title
 }
-fn list(game: &Game, i: usize, key: &str, items: impl Iterator<Item = Text>) {
+fn list(game: &Game, i: Sender, key: &str, items: impl Iterator<Item = Text>) {
     let items: Vec<_> = items.collect();
     if items.is_empty() {
         reply(game, i, format!("{key}.empty"), [])
@@ -137,13 +137,13 @@ impl<'a> Cursor<'a> {
         self.end()?;
         Ok(value)
     }
-    fn holders(&mut self, game: &Game, i: usize) -> ResultOf<Vec<String>> {
+    fn holders(&mut self, game: &Game, i: Sender) -> ResultOf<Vec<String>> {
         self.skip_whitespace();
         let names = if self.peek() == Some('@') {
             let selector = Selector::parse(self, true, false, false)?;
             self.skip_whitespace();
             selector
-                .select_entities(game, Origin::Player(&game.players[i]))
+                .select_entities(game, i.origin(game))
                 .into_iter()
                 .filter_map(|t| holder(game, t))
                 .collect()

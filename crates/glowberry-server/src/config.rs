@@ -46,6 +46,9 @@ pub struct Config {
     pub text_filtering_version: i32,
     pub allow_flight: bool,
     pub whitelist_enabled: bool,
+    pub enforce_whitelist: bool,
+    pub broadcast_console_to_ops: bool,
+    pub op_permission_level: u8,
     pub spawn_protection: u32,
     pub difficulty: Difficulty,
     /// Where `hasJoined` lives. Not a setting: tests point it at a fake.
@@ -253,6 +256,16 @@ impl Config {
         let generate_structures = boolean(key, &structures)?;
         let (_, game_mode) = get("gamemode", "survival", "GLOWBERRY_GAMEMODE");
         let (_, whitelist) = get("white-list", "true", "GLOWBERRY_WHITELIST");
+        let (key, value) = get("enforce-whitelist", "false", "GLOWBERRY_ENFORCE_WHITELIST");
+        let enforce_whitelist = boolean(key, &value)?;
+        let (key, value) = get(
+            "broadcast-console-to-ops",
+            "true",
+            "GLOWBERRY_BROADCAST_CONSOLE_TO_OPS",
+        );
+        let broadcast_console_to_ops = boolean(key, &value)?;
+        let (key, value) = get("op-permission-level", "4", "GLOWBERRY_OP_PERMISSION_LEVEL");
+        let op_permission_level = parse::<u8>(key, &value)?.clamp(1, 4);
         let world = file.take("level-name", "world");
         let compression = file.take(
             "network-compression-threshold",
@@ -302,6 +315,9 @@ impl Config {
                 &file.take("text-filtering-version", "0"),
             )?,
             allow_flight,
+            enforce_whitelist,
+            broadcast_console_to_ops,
+            op_permission_level,
             whitelist_enabled: whitelist.eq_ignore_ascii_case("true"),
             spawn_protection: parse::<i32>(
                 "spawn-protection",
