@@ -86,3 +86,36 @@ Run `tools/azbot/run-e2e.sh execute <server> <bot>` on a fresh flat survival wor
 The operator checks that each pig has exactly one tagged cow a block above it,
 that a terminal count reaches the scoreboard and that a tagged chicken summoned in
 the Nether from the overworld is nearby after the dimension change.
+
+## World borders
+
+Choose three fresh absolute paths outside the checkout for `ref`, `spawn` and
+`portal`. Keep the worlds and packet recordings outside version control.
+
+```sh
+tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref" border
+GLOWBERRY_BORDER_TRACE="$ref" cargo test -p glowberry-server --lib border
+GLOWBERRY_BORDER_PLOT=1 tools/spawn-probe/run.sh respawn "$spawn"
+GLOWBERRY_RESPAWN_TRACE="$spawn" cargo test -p glowberry-server --lib world_spawn_radius_matches_vanilla
+GLOWBERRY_BORDER_PLOT=1 tools/block-probe/run.sh "$portal" portals
+GLOWBERRY_PORTAL_BLOCKS="$portal/mobs.txt" cargo test -p glowberry-server --lib recorded_portal_creation_in_a_cold_nether
+```
+
+The border fixture isolates the command tree and captures command results,
+feedback, errors and packet bodies for a joining player. It changes the size,
+centre, damage settings and warnings, tries unchanged values and tests the
+dedicated server's size limit. It checks digging across the edge, movement
+from each side and twelve ticks of health at each of five positions.
+
+After 25 ticks of a 100 tick shrink, alice visits the Nether and comes back.
+The Nether has a fixed diameter of 42. The overworld has 75 ticks left to
+shrink from 48.75 to 15. The replay compares the initialisation packets and
+both saved compounds, then opens the saved world again.
+
+The optional spawn plot repeats the dry and flooded columns inside a four
+block border. The portal plot moves the Nether border so the usual exit is
+outside it and checks every block of the replacement frame and opening.
+
+Run `tools/azbot/run-e2e.sh border <server> <bot>` to check an operator in a
+fresh survival world. The bot tries to walk through the border, teleports
+outside it to take damage and rejoins during a timed shrink after a restart.

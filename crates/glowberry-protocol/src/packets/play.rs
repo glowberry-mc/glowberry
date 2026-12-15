@@ -1720,6 +1720,68 @@ impl Clientbound for Disconnect<'_> {
     }
 }
 
+/// All durations on the wire are game ticks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InitializeBorder {
+    pub center: [f64; 2],
+    pub size: f64,
+    pub target: f64,
+    pub ticks: i64,
+    pub limit: i32,
+    pub warning_blocks: i32,
+    pub warning_time: i32,
+}
+
+impl Clientbound for InitializeBorder {
+    const ID: i32 = clientbound::INITIALIZE_BORDER;
+    fn write(&self, out: &mut BytesMut) {
+        SetBorderCenter(self.center).write(out);
+        SetBorderLerpSize(self.size, self.target, self.ticks).write(out);
+        out.put_varint(self.limit);
+        out.put_varint(self.warning_blocks);
+        out.put_varint(self.warning_time);
+    }
+}
+
+pub struct SetBorderCenter(pub [f64; 2]);
+impl Clientbound for SetBorderCenter {
+    const ID: i32 = clientbound::SET_BORDER_CENTER;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_f64(self.0[0]);
+        out.put_f64(self.0[1]);
+    }
+}
+pub struct SetBorderSize(pub f64);
+impl Clientbound for SetBorderSize {
+    const ID: i32 = clientbound::SET_BORDER_SIZE;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_f64(self.0);
+    }
+}
+pub struct SetBorderLerpSize(pub f64, pub f64, pub i64);
+impl Clientbound for SetBorderLerpSize {
+    const ID: i32 = clientbound::SET_BORDER_LERP_SIZE;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_f64(self.0);
+        out.put_f64(self.1);
+        out.put_varlong(self.2);
+    }
+}
+pub struct SetBorderWarningDistance(pub i32);
+impl Clientbound for SetBorderWarningDistance {
+    const ID: i32 = clientbound::SET_BORDER_WARNING_DISTANCE;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.0);
+    }
+}
+pub struct SetBorderWarningDelay(pub i32);
+impl Clientbound for SetBorderWarningDelay {
+    const ID: i32 = clientbound::SET_BORDER_WARNING_DELAY;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -102,6 +102,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     scoreboard::register(commands);
     admin::register(commands);
     world::register(commands);
+    border::register(commands);
     data::register(commands);
     summon::register(commands);
     effects::register(commands);

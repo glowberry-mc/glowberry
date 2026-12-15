@@ -219,7 +219,7 @@ pub fn site(
     axis: Axis,
     (bottom, top): (i32, i32),
     surface: impl Fn(i32, i32) -> i32,
-    border: i32,
+    [[x0, x1], [z0, z1]]: [[i32; 2]; 2],
 ) -> Option<Site> {
     let free = |pos: BlockPos| {
         let data = block_at(pos).data();
@@ -243,8 +243,8 @@ pub fn site(
     let mut cramped: Option<(i64, BlockPos)> = None;
     for (x, z) in columns().map(|(x, z)| (origin.x + x, origin.z + z)) {
         // Both columns of the opening must be inside the border.
-        if !(-border..border - i32::from(axis == Axis::X)).contains(&x)
-            || !(-border..border - i32::from(axis == Axis::Z)).contains(&z)
+        if !(x0..x1 - i32::from(axis == Axis::X)).contains(&x)
+            || !(z0..z1 - i32::from(axis == Axis::Z)).contains(&z)
         {
             continue;
         }
@@ -285,9 +285,9 @@ pub fn site(
     let (lowest, highest) = ((bottom + 1).max(70), top - 9);
     (lowest <= highest).then(|| Site {
         corner: BlockPos::new(
-            (origin.x - i32::from(axis == Axis::X)).max(-border),
+            (origin.x - i32::from(axis == Axis::X)).max(x0),
             origin.y.clamp(lowest, highest),
-            (origin.z - i32::from(axis == Axis::Z)).max(-border),
+            (origin.z - i32::from(axis == Axis::Z)).max(z0),
         ),
         platform: true,
     })

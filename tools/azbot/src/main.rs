@@ -77,6 +77,7 @@ mod advancements;
 mod aquatic;
 mod beacon;
 mod boat;
+mod border;
 mod brew;
 mod buckets;
 mod bundles;
@@ -212,6 +213,8 @@ async fn main() -> AppExit {
             "--redstone" => state.redstone = true,
             "--glide" => state.glide = Some(glide::Role::Pilot),
             "--glide-watch" => state.glide = Some(glide::Role::Viewer),
+            "--border" => state.border = Some(false),
+            "--border-restart" => state.border = Some(true),
             "--execute" => state.execute = true,
             "--admin" => state.admin = Some(false),
             "--admin-watch" => state.admin = Some(true),
@@ -331,6 +334,7 @@ pub struct State {
     signs: Option<signs::Wire>,
     mob: bool,
     glide: Option<glide::Role>,
+    border: Option<bool>,
     execute: bool,
     admin: Option<bool>,
     chat: Option<bool>,
@@ -472,6 +476,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if let Some(role) = state.glide {
         return glide::handle(bot, event, role).await;
+    }
+    if let Some(restart) = state.border {
+        return border::handle(bot, event, restart).await;
     }
     if state.execute {
         return execute::handle(bot, event).await;

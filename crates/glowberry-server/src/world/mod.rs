@@ -57,6 +57,7 @@ pub(crate) mod scheduled;
 pub(crate) mod scoreboard;
 mod sequences;
 pub(crate) use glowberry_block_updates::sky;
+pub(crate) mod border;
 mod spawn;
 mod storage;
 mod timing;
@@ -217,6 +218,7 @@ struct LevelState {
     weather: WeatherData,
     board: scoreboard::Board,
     storage: command_storage::Storage,
+    borders: [border::Border; 3],
     trader: trader::TraderClock,
     rain_level: f32,
     thunder_level: f32,
@@ -610,6 +612,10 @@ impl World {
                 glowberry_anvil::world_state::read_saved_data(&dir.join(path))
                     .map(|data| data.map(|(n, _)| n))
             }),
+            borders: border::Border::load(level.time(), config.max_world_size, |path| {
+                glowberry_anvil::world_state::read_saved_data(&dir.join(path))
+                    .map(|d| d.map(|(n, _)| n))
+            }),
             trader: trader::TraderClock::load(
                 glowberry_anvil::world_state::read_saved_data(&dir.join(trader::FILE))
                     .map(|d| d.map(|(n, _)| n)),
@@ -677,6 +683,7 @@ impl World {
             weather,
             board: Default::default(),
             storage: Default::default(),
+            borders: Default::default(),
             trader: Default::default(),
             rain_level: 0.0,
             thunder_level: 0.0,
@@ -1863,7 +1870,7 @@ impl World {
     /// The portal block nearest `to` within `radius` blocks along x and z,
     /// loaded or not.
     pub fn nearest_portal(&self, to: BlockPos, radius: i32) -> Option<BlockPos> {
-        self.portals.nearest(to, radius)
+        self.portals.nearest_inside(to, radius, self.border())
     }
 
     pub fn nearest_stronghold(&self, from: BlockPos) -> Option<BlockPos> {
@@ -2344,6 +2351,7 @@ impl World {
     pub fn save_level_files(&mut self) {
         self.maps().save();
         self.save_level();
+        self.save_borders();
         self.save_command_storage();
         if self.state().save_sequences && std::mem::take(&mut self.state_mut().sequences_changed) {
             self.save_file(LevelFile::Sequences(self.state().sequences.clone()));
@@ -2354,7 +2362,7 @@ impl World {
         self.save_file(LevelFile::Weather(state.weather.clone()));
         state
             .board
-            .save(|path, data| self.save_file(LevelFile::Scoreboard(path, data)));
+            .save(|path, data| self.save_file(LevelFile::SavedData(path, data)));
         if let Some(data) = state.trader.snapshot() {
             self.save_file(LevelFile::Trader(data));
         }

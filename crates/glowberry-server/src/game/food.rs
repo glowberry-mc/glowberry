@@ -281,11 +281,12 @@ impl Game {
                 self.dismount(index);
             }
             point[1] = point[1].clamp(bottom as f64, top as f64);
-            for axis in [0, 2] {
-                point[axis] = point[axis].clamp(-super::WORLD_BORDER, super::WORLD_BORDER);
+            let border = self.world.border();
+            for (axis, [lo, hi]) in [0, 2].into_iter().zip(border.bounds()) {
+                point[axis] = point[axis].clamp(lo, hi);
             }
             // A clamped centre still fails if the player's hitbox crosses the border.
-            if point[0].abs().max(point[2].abs()) + width * 0.5 > super::WORLD_BORDER {
+            if border.distance(point[0], point[2]) < width * 0.5 {
                 continue;
             }
             // minecraft:consumable_does_not_teleport_to is empty in stock data.

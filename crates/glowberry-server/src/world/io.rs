@@ -199,7 +199,7 @@ pub enum LevelFile {
     Weather(WeatherData),
     Maps(Box<maps::MapSave>),
     Sequences(glowberry_nbt::Compound),
-    Scoreboard(&'static str, glowberry_nbt::Compound),
+    SavedData(&'static str, glowberry_nbt::Compound),
     CommandStorage(String, glowberry_nbt::Compound),
     Trader(glowberry_nbt::Compound),
     EndFight(Box<glowberry_nbt::Compound>),
@@ -219,7 +219,7 @@ impl LevelFile {
                     glowberry_data::WORLD_VERSION,
                 ),
             ),
-            Self::Scoreboard(path, data) => (
+            Self::SavedData(path, data) => (
                 *path,
                 glowberry_anvil::world_state::write_saved_data(
                     &world.join(path),

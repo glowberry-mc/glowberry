@@ -125,7 +125,7 @@ mod vehicle_storage;
 mod villagers;
 mod writing;
 
-const WORLD_BORDER: f64 = 29_999_984.0;
+const WORLD_BORDER: f64 = crate::world::border::LIMIT as f64;
 
 pub type ConnId = u64;
 
@@ -1090,6 +1090,7 @@ impl Game {
             pitch: world_spawn.pitch,
         });
         self.send_time(&player);
+        player.send(&self.world.border().packet);
         self.send_weather(&player);
         player.send(&player.abilities());
         player.send_effects_on_join();
@@ -2075,7 +2076,8 @@ impl Game {
             // Vanilla says this too, oddly, when it ignores the click.
             messages.push(too_high());
         }
-        if messages.is_empty() && player.game_mode == GameMode::Spectator {
+        let can_use = messages.is_empty() && self.world.border().contains(pos);
+        if can_use && player.game_mode == GameMode::Spectator {
             let block = self.world.block(pos).block();
             if crate::block_entity::StorageKind::for_block(block).is_some()
                 || crate::block_entity::furnace::FurnaceKind::from_id(block.name()).is_some()
@@ -2085,7 +2087,6 @@ impl Game {
             }
             return;
         }
-        let can_use = messages.is_empty();
         let (index, handled) = if can_use && self.guest.is_some() {
             let conn = player.conn;
             let handled = self.guest_use_block(index, pos, hit.face, packet.hand);

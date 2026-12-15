@@ -110,6 +110,16 @@ public final class RespawnProbe {
                         }
                         try (var log = new PrintWriter("radius.txt")) {
                             radius(log, world, player);
+                            if (System.getenv("GLOWBERRY_BORDER_PLOT") != null) {
+                                var source = server.createCommandSourceStack();
+                                for (String cmd : List.of("worldborder center 8 8", "worldborder set 4")) {
+                                    server.getCommands().performPrefixedCommand(source, cmd);
+                                }
+                                log.println("border");
+                                radius(log, world, player);
+                                server.getCommands().performPrefixedCommand(source, "worldborder set 59999968");
+                                server.getCommands().performPrefixedCommand(source, "worldborder center 0.0 0.0");
+                            }
                         }
                     } else {
                         sample(out, world, player, "empty", 45, false, false);

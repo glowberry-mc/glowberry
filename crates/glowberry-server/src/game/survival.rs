@@ -315,6 +315,10 @@ impl Game {
     fn start_digging(&mut self, index: usize, pos: BlockPos, direction: Direction) {
         // Vanilla checks this first, creative included, and only says so: the
         // sequence acknowledgement undoes whatever the client predicted.
+        if !self.world.border().contains(pos) {
+            self.resend_block(index, pos);
+            return;
+        }
         if self.spawn_protects(index, pos) {
             self.players[index].send(&play::SystemChat {
                 text: &super::spawn_protection_message(pos),
@@ -570,6 +574,9 @@ impl Game {
     /// wears and the loot drops if the tool was right for it. Returns false
     /// if the block stayed.
     pub(super) fn destroy_block(&mut self, index: usize, pos: BlockPos) -> bool {
+        if !self.world.border().contains(pos) {
+            return false;
+        }
         if self.guest.is_some() && !self.guest_break(index, pos, self.world.block(pos), None) {
             return false;
         }
@@ -1920,6 +1927,16 @@ impl Game {
             && physics::eyes_in_wall(&self.world, [x, y + f64::from(player.eye_height()), z], 0.6)
         {
             self.hurt(index, DamageKind::InWall, 1.0);
+        } else if !player.vitals.is_dead() && !player.game_mode.is_invulnerable() {
+            let border = self.world.border();
+            let excess = -border.distance(x, z) - border.buffer;
+            if excess > 0. && border.damage > 0. {
+                self.hurt(
+                    index,
+                    DamageKind::OutsideBorder,
+                    (excess * border.damage).floor().max(1.) as f32,
+                );
+            }
         }
     }
 

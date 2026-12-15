@@ -151,6 +151,8 @@ impl<const N: usize> Coordinates<N> {
         let local = N == 3 && reader.peek() == Some('^');
         let incomplete = if N == 3 {
             "argument.pos3d.incomplete"
+        } else if auto_center {
+            "argument.pos2d.incomplete"
         } else {
             "argument.rotation.incomplete"
         };
@@ -175,7 +177,7 @@ impl<const N: usize> Coordinates<N> {
                 Some(_) => reader.number()?,
             };
             if auto_center
-                && index != 1
+                && (N == 2 || index != 1)
                 && !relative
                 && !reader.input[number_start..reader.pos].contains('.')
             {
@@ -260,6 +262,10 @@ impl Coordinates<3> {
 }
 
 impl Coordinates<2> {
+    pub fn horizontal(self, [x, _, z]: [f64; 3]) -> [f64; 2] {
+        [self.axes[0].apply(x), self.axes[1].apply(z)]
+    }
+
     pub fn rotation(self, [yaw, pitch]: [f32; 2]) -> [f32; 2] {
         [
             self.axes[0].apply(yaw.into()) as f32,

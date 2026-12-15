@@ -26,7 +26,7 @@ pub(super) struct Search {
 impl Search {
     pub(super) fn new(world: &World, rng: &mut Rng) -> Self {
         let [x, _, z] = world.spawn().pos;
-        let border = super::WORLD_BORDER as i64 - 1 - i64::from(x).abs().max(i64::from(z).abs());
+        let border = world.border().distance(f64::from(x), f64::from(z)).floor() as i64;
         let radius = i64::from(world.game_rules().get_int("minecraft:respawn_radius", 10))
             .min(border)
             .max(0);
@@ -289,10 +289,10 @@ pub(super) fn landing_at(
     }
     let position = [point[0], f64::from(pos.y) + floor, point[2]];
     let body = bounding_box(position, height);
-    let border = super::WORLD_BORDER;
     let within_border = [0, 2]
         .into_iter()
-        .all(|axis| body.min[axis] < border && body.max[axis] - 1e-5 > -border);
+        .zip(terrain.border_bounds())
+        .all(|(axis, [lo, hi])| body.min[axis] < hi && body.max[axis] - 1e-5 > lo);
     (within_border && !physics::is_stuck(terrain, &body)).then_some(position)
 }
 

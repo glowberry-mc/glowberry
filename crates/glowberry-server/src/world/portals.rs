@@ -202,7 +202,17 @@ impl Portals {
     /// The portal block a traveller heading for `to` comes out of: the
     /// nearest within `radius` blocks along both x and z, and the lowest of
     /// those equally near.
-    pub fn nearest(&self, to: BlockPos, radius: i32) -> Option<BlockPos> {
+    #[cfg(test)]
+    pub(super) fn nearest(&self, to: BlockPos, radius: i32) -> Option<BlockPos> {
+        self.nearest_inside(to, radius, super::border::Border::default())
+    }
+
+    pub fn nearest_inside(
+        &self,
+        to: BlockPos,
+        radius: i32,
+        border: super::border::Border,
+    ) -> Option<BlockPos> {
         let distance = |pos: &BlockPos| {
             let [x, y, z] = [pos.x - to.x, pos.y - to.y, pos.z - to.z].map(i64::from);
             x * x + y * y + z * z
@@ -211,6 +221,7 @@ impl Portals {
             .values()
             .flatten()
             .filter(|pos| (pos.x - to.x).abs() <= radius && (pos.z - to.z).abs() <= radius)
+            .filter(|pos| border.contains(**pos))
             .min_by_key(|pos| (distance(pos), pos.y, pos.x, pos.z))
             .copied()
     }

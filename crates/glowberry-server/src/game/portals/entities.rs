@@ -264,7 +264,7 @@ impl Game {
         }
         self.enter(trip.to);
         let (target, turn) = if let Some(gate) = trip.gate {
-            let exit = scaled_exit(pos, trip.from, trip.to);
+            let exit = scaled_exit(pos, trip.from, trip.to, self.world.border());
             let other = match self.exit_gate(exit, gate.axis, &mut trip.held) {
                 Err(()) => return true,
                 Ok(None) => return false,
@@ -907,6 +907,14 @@ mod tests {
         )
         .unwrap();
         assert!(!game.is_open(Dimension::Nether));
+        if trace.starts_with("border\n") {
+            for cmd in [
+                "execute in minecraft:the_nether run worldborder center 6 6",
+                "execute in minecraft:the_nether run worldborder set 8",
+            ] {
+                crate::game::commands::console(&mut game, cmd);
+            }
+        }
         game.tick_entities();
         let deadline = Instant::now() + Duration::from_secs(120);
         while !game.crossings.is_empty() {
@@ -918,6 +926,14 @@ mod tests {
         }
         assert_eq!(game.dimension(), Dimension::Nether);
         assert!(game.world.loaded(ORIGIN).is_some());
+        for row in trace
+            .lines()
+            .filter_map(|line| line.strip_prefix("inside "))
+        {
+            let (x, inside) = row.split_once(' ').unwrap();
+            let pos = BlockPos::new(x.parse().unwrap(), 64, 5);
+            assert_eq!(game.world.border().contains(pos), inside == "true", "{row}");
+        }
         let mut opening = 0;
         for row in trace.lines().filter(|row| row.starts_with("exit ")) {
             let mut fields = row.split_whitespace().skip(1);

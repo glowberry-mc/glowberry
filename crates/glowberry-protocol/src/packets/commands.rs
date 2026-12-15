@@ -51,6 +51,8 @@ pub enum CommandArgument {
     SlotSource,
     ItemPredicate,
     Double,
+    BoundedDouble { min: f64, max: f64 },
+    Vec2,
     Dimension,
 }
 
@@ -100,7 +102,8 @@ impl CommandArgument {
             Self::NbtPath => "minecraft:nbt_path",
             Self::SlotSource => "minecraft:slot_source",
             Self::ItemPredicate => "minecraft:item_predicate",
-            Self::Double => "minecraft:double",
+            Self::Double | Self::BoundedDouble { .. } => "minecraft:double",
+            Self::Vec2 => "minecraft:vec2",
             Self::Dimension => "minecraft:dimension",
         };
         let id = StaticRegistry::get("minecraft:command_argument_type")
@@ -141,6 +144,12 @@ impl CommandArgument {
                 }
             }
             Self::Double => out.put_u8(0),
+            Self::BoundedDouble { min, max } => {
+                out.put_u8(3);
+                out.put_f64(min);
+                out.put_f64(max);
+            }
+            Self::Vec2 => out.put_bool(true),
             Self::Biome => out.put_string("minecraft:worldgen/biome"),
             Self::LootPredicate | Self::SlotSource => {
                 let key = if matches!(self, Self::SlotSource) {

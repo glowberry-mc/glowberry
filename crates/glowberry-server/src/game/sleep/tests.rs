@@ -552,6 +552,11 @@ fn world_spawn_radius_matches_vanilla() {
     spawn.pitch = 24.0;
     game.world.set_spawn(spawn);
     for line in trace.lines() {
+        if line == "border" {
+            crate::game::commands::console(&mut game, "worldborder center 8 8");
+            crate::game::commands::console(&mut game, "worldborder set 4");
+            continue;
+        }
         let fields: Vec<_> = line.split_whitespace().collect();
         let radius = fields[0].parse().unwrap();
         rule(

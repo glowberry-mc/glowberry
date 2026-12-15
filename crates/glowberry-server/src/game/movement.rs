@@ -142,6 +142,9 @@ impl Terrain for Nearby<'_> {
         data.collision.boxes()
     }
 
+    fn border_bounds(&self) -> [[f64; 2]; 2] {
+        self.world.border().bounds()
+    }
     fn piston_world(&self) -> Option<&World> {
         self.world.piston_world()
     }
@@ -348,6 +351,14 @@ impl Player {
             min: std::array::from_fn(|i| bounds.min[i] + delta[i] + 1e-5),
             max: std::array::from_fn(|i| bounds.max[i] + delta[i] - 1e-5),
         };
+        for (axis, [lo, hi]) in [0, 2].into_iter().zip(world.border().bounds()) {
+            let (lo, hi) = (lo.floor(), hi.ceil());
+            if (bounds.min[axis] >= lo - 1e-5 && next.min[axis] < lo)
+                || (bounds.max[axis] <= hi + 1e-5 && next.max[axis] > hi)
+            {
+                return true;
+            }
+        }
         if physics::block_collisions(terrain, &next).any(|shape| !intersects(&shape, &bounds)) {
             return true;
         }
