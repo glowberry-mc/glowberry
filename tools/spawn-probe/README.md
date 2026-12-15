@@ -226,3 +226,17 @@ Set `GLOWBERRY_COMPANION_SPAWNS` to the resulting file for
 The replay compares the complete set of biome names, spawn categories,
 weights and group sizes for wolves, parrots, ocelots and cats, plus the
 swamp hut's creature override. Ocelots occur in the monster list.
+
+## Farm animals
+
+Set `ref` to an absolute directory outside the checkout.
+
+```sh
+tools/spawn-probe/run.sh farm-spawns > "$ref/farm-spawns.txt"
+GLOWBERRY_FARM_SPAWNS="$ref/farm-spawns.txt" cargo test -p glowberry-server --lib farm_animals_spawn_like_vanilla
+```
+
+The probe finds mooshrooms in the biome creature lists and records their pack
+weight, group sizes and initial colour after natural spawning. It checks grass
+blocks, mycelium and stone at four light levels. Mycelium passes at all four.
+See the [mob probe](../mob-probe/README.md#farm-animals) for lightning and breeding.

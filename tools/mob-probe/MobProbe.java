@@ -153,7 +153,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
+            boolean live = List.of("tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -188,6 +188,8 @@ public final class MobProbe {
                     case "bee-spawns" -> nestSpawns(server.overworld());
                     case "copper" -> copper(server.overworld());
                     case "copper-reach" -> copperReach(server.overworld());
+                    case "farm-animals" -> farmAnimals(server.overworld());
+                    case "farm-spawns" -> farmSpawns(server.overworld());
                     case "bees" -> bees(server.overworld());
                     case "bee-farms" -> beeFarms(server.overworld());
                     case "flat" -> flat(server.overworld(), args);
@@ -4867,6 +4869,177 @@ public final class MobProbe {
             dump.printf("%s %s %s %s %s%n", args[i], SpawnPlacements.getHeightmapType(type),
                 type.getWidth(), type.getHeight(), location);
         }
+    }
+
+    static void farmSpawns(ServerLevel world) {
+        placements(new String[]{"placements", "mooshroom"});
+        var point = new BlockPos(8, 80, 8);
+        for (var ground : List.of(Blocks.GRASS_BLOCK, Blocks.MYCELIUM, Blocks.STONE)) {
+            for (int light : new int[]{0, 8, 9, 15}) {
+                var level = (ServerLevelAccessor) Proxy.newProxyInstance(ServerLevelAccessor.class.getClassLoader(),
+                    new Class<?>[]{ServerLevelAccessor.class}, (self, method, args) -> switch (method.getName()) {
+                        case "getBlockState" -> point.below().equals(args[0]) ? ground.defaultBlockState() : Blocks.AIR.defaultBlockState();
+                        case "getMaxLocalRawBrightness", "getEffectiveSkyBrightness", "getBrightness" -> light;
+                        default -> method.invoke(world, args);
+                    });
+                dump.printf("floor %s %d %b%n", BuiltInRegistries.BLOCK.getKey(ground), light,
+                    SpawnPlacements.checkSpawnRules(EntityTypes.MOOSHROOM, level, EntitySpawnReason.NATURAL, point, world.getRandom()));
+            }
+        }
+        var biomes = world.registryAccess().lookupOrThrow(Registries.BIOME);
+        for (var biome : biomes.listElements().toList()) {
+            var entry = biome.value().getAttributes().get(net.minecraft.world.attribute.EnvironmentAttributes.NATURAL_MOB_SPAWNS);
+            if (entry == null) continue;
+            for (var row : entry.applyModifier(net.minecraft.world.level.biome.MobSpawnSettings.EMPTY)
+                    .getMobsToSpawn(MobCategory.CREATURE).unwrap()) {
+                var pack = row.value();
+                if (pack.type() != EntityTypes.MOOSHROOM) continue;
+                world.getChunk(0, 0);
+                world.getServer().getCommands().performPrefixedCommand(world.getServer().createCommandSourceStack(),
+                    "fillbiome 0 76 0 15 83 15 " + biome.getRegisteredName());
+                var mob = EntityTypes.MOOSHROOM.create(world, EntitySpawnReason.NATURAL);
+                mob.setPos(8.5, 80, 8.5);
+                mob.finalizeSpawn(world, world.getCurrentDifficultyAt(mob.blockPosition()), EntitySpawnReason.NATURAL, null);
+                dump.printf("herd %s %d %d %d %s%n", biome.getRegisteredName(), row.weight(),
+                    pack.count().minInclusive(), pack.count().maxInclusive(), saveMob(world, mob).getStringOr("Type", "-"));
+            }
+        }
+    }
+
+    static void farmAnimals(ServerLevel world) throws Exception {
+        flatGround(world);
+        var server = world.getServer();
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        java.util.function.Consumer<String> run = cmd -> server.getCommands().performPrefixedCommand(source, cmd);
+        class FarmClient extends CombatClient {
+            @Override public void send(net.minecraft.network.protocol.Packet<?> packet,
+                    io.netty.channel.ChannelFutureListener listener, boolean flush) {
+                if (packet instanceof net.minecraft.network.protocol.game.ClientboundSoundEntityPacket p) {
+                    events.add("attached:" + p.getSound().value().location().getPath() + ":" + p.getSource());
+                } else if (packet instanceof ClientboundLevelParticlesPacket p) {
+                    var buffer = new RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(), world.registryAccess());
+                    try {
+                        ClientboundLevelParticlesPacket.STREAM_CODEC.encode(buffer, p);
+                        events.add("particles:" + io.netty.buffer.ByteBufUtil.hexDump(buffer));
+                    } finally {
+                        buffer.release();
+                    }
+                } else super.send(packet, listener, flush);
+            }
+        }
+        var client = new FarmClient();
+        var watcher = new FarmClient();
+        var observer = watcher.join(world, "Watcher");
+        observer.setPos(8.5, 80, 12.5);
+        var player = client.join(world, "Farmer");
+        player.setPos(8.5, 80, 10.5);
+        var hand = InteractionHand.MAIN_HAND;
+        var items = net.minecraft.world.entity.item.ItemEntity.class;
+        var red = BuiltInRegistries.ITEM.getValue(Identifier.parse("red_dye"));
+        var blue = BuiltInRegistries.ITEM.getValue(Identifier.parse("blue_dye"));
+        for (String spec : List.of("cow {}", "cow {Age:-24000}", "sheep {}", "sheep {Age:-24000}",
+                "mooshroom {}", "mooshroom {Type:brown}", "mooshroom {Type:brown,Age:-24000}")) {
+            var name = spec.split(" ")[0];
+            run.accept("summon " + name + " 8.5 80 8.5 " + spec.split(" ")[1]);
+            var mob = world.getEntitiesOfClass(Mob.class, PLOT).getFirst();
+            var tools = switch (name) {
+                case "cow" -> List.of(Items.BUCKET, Items.WHEAT);
+                case "sheep" -> List.of(red, red, Items.SHEARS, blue);
+                default -> List.of(Items.BUCKET, Items.BOWL, Items.POPPY, Items.ALLIUM, Items.BOWL, Items.BOWL, Items.SHEARS);
+            };
+            for (var item : tools) {
+                player.setItemInHand(hand, new ItemStack(item));
+                client.drain();
+                watcher.drain();
+                player.interactOn(mob, hand, Vec3.ZERO);
+                var stack = player.getMainHandItem();
+                var tag = saveMob(world, mob);
+                var drops = world.getEntitiesOfClass(items, PLOT);
+                dump.printf("use %s %s %s %d %d %d %b %d %s %s %s %s%n", spec.replace(" ", ""), item,
+                    stack.isEmpty() ? "-" : stack.getItem(), stack.getCount(), stack.getDamageValue(),
+                    tag.getByteOr("Color", (byte)0), tag.getBooleanOr("Sheared", false), tag.getIntOr("Age", 0),
+                    mob.isRemoved() ? world.getEntitiesOfClass(Mob.class, PLOT).getFirst().getType() : "-",
+                    drops.isEmpty() ? "-" : drops.getFirst().getItem().getItem() + ":" + drops.size(),
+                    client.drain(), watcher.drain());
+                drops.forEach(Entity::discard);
+                if (item == Items.POPPY) {
+                    dump.println("stored " + tag.getListOrEmpty("stew_effects"));
+                    mob.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), tag));
+                }
+            }
+            world.getEntitiesOfClass(Mob.class, PLOT).forEach(Entity::discard);
+        }
+        for (var flower : BuiltInRegistries.ITEM.getTagOrEmpty(net.minecraft.tags.TagKey.create(Registries.ITEM, Identifier.parse("small_flowers")))) {
+            run.accept("summon mooshroom 8.5 80 8.5 {Type:brown}");
+            var subject = world.getEntitiesOfClass(Mob.class, PLOT).getFirst();
+            player.setItemInHand(hand, new ItemStack(flower.value()));
+            player.interactOn(subject, hand, Vec3.ZERO);
+            var effect = saveMob(world, subject).getListOrEmpty("stew_effects").getCompoundOrEmpty(0);
+            dump.printf("flower %s %s %d%n", flower.value(), effect.getStringOr("id", "-"), effect.getIntOr("duration", 160));
+            subject.discard();
+        }
+        var mushroom = EntityTypes.MOOSHROOM.create(world, EntitySpawnReason.COMMAND);
+        mushroom.setPos(8.5, 80, 8.5);
+        var bolt = new net.minecraft.world.entity.LightningBolt(EntityTypes.LIGHTNING_BOLT, world);
+        for (int i = 0; i < 3; i++) {
+            client.drain();
+            mushroom.thunderHit(world, i == 2 ? new net.minecraft.world.entity.LightningBolt(EntityTypes.LIGHTNING_BOLT, world) : bolt);
+            dump.printf("bolt %s %s%n", saveMob(world, mushroom).getStringOr("Type", "-"), client.drain());
+        }
+        var mate = EntityTypes.MOOSHROOM.create(world, EntitySpawnReason.COMMAND);
+        for (boolean mixed : List.of(false, true)) {
+            if (mixed) mate.thunderHit(world, bolt);
+            int brown = 0;
+            for (int i = 0; i < 8192; i++) {
+                var child = mushroom.getBreedOffspring(world, mate);
+                if (saveMob(world, child).getStringOr("Type", "-").equals("brown")) brown++;
+            }
+            dump.printf("calves %b %d %d%n", mixed, brown, 8192);
+        }
+        var a = EntityTypes.SHEEP.create(world, EntitySpawnReason.COMMAND);
+        var b = EntityTypes.SHEEP.create(world, EntitySpawnReason.COMMAND);
+        for (var first : net.minecraft.world.item.DyeColor.values()) {
+            a.setColor(first);
+            for (var second : net.minecraft.world.item.DyeColor.values()) {
+                b.setColor(second);
+                int mask = 0;
+                for (int i = 0; i < 24; i++) mask |= 1 << a.getBreedOffspring(world, b).getColor().ordinal();
+                dump.printf("mix %d %d %d%n", first.ordinal(), second.ordinal(), mask);
+            }
+        }
+        for (String variant : List.of("cold", "temperate", "warm")) {
+            run.accept("summon chicken 8.5 80 8.5 {variant:'minecraft:" + variant + "',EggLayTime:2}");
+            var hen = world.getEntitiesOfClass(Mob.class, PLOT).getFirst();
+            hen.tick();
+            var saved = saveMob(world, hen);
+            hen.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), saved));
+            client.drain();
+            hen.tick();
+            var drops = world.getEntitiesOfClass(items, PLOT);
+            dump.printf("egg %s %d %d %s %s%n", variant, saved.getIntOr("EggLayTime", -1),
+                saveMob(world, hen).getIntOr("EggLayTime", -1), drops.getFirst().getItem().getItem(), client.drain());
+            drops.forEach(Entity::discard);
+            hen.discard();
+        }
+        for (boolean grief : List.of(true, false)) for (boolean grass : List.of(true, false)) {
+            world.getGameRules().set(GameRules.MOB_GRIEFING, grief, server);
+            run.accept("setblock 8 79 8 grass_block");
+            run.accept("setblock 8 80 8 " + (grass ? "short_grass" : "air"));
+            run.accept("summon sheep 8.5 80 8.5 {Age:-24000,Sheared:1b,attributes:[{id:'minecraft:movement_speed',base:0.0d}]}");
+            var sheep = world.getEntitiesOfClass(Mob.class, PLOT).getFirst();
+            sheep.getRandom().setSeed(42);
+            int ticks = 0;
+            client.drain();
+            while (saveMob(world, sheep).getBooleanOr("Sheared", true) && ticks < 3000) {
+                world.tickNonPassenger(sheep);
+                ticks++;
+            }
+            dump.printf("graze %b %b %d %d %s %s %s%n", grief, grass, ticks, saveMob(world, sheep).getIntOr("Age", 0),
+                world.getBlockState(new BlockPos(8, 80, 8)).getBlock(), world.getBlockState(new BlockPos(8, 79, 8)).getBlock(), client.drain());
+            sheep.discard();
+        }
+        server.getPlayerList().remove(observer);
+        server.getPlayerList().remove(player);
     }
 
     static void winterData(ServerLevel world) {

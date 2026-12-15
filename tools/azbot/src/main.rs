@@ -13,6 +13,7 @@
 //! With `--storage` it checks shulker drops and the same ender inventory in two dimensions.
 //! With `--hopper` it checks furnace automation, dropped items and redstone locking.
 //! With `--bees` it checks pollination, hive comparators, smoke and harvesting.
+//! With `--farm-animals` it checks milk, stew, dyeing, shearing and grazing.
 //! With `--farm` it tills and waters a plot, grows wheat and composts seeds.
 //! With `--transform` it checks tool transformations, honeycomb and wear.
 //! With `--trees` it grows an oak, a 2x2 spruce and a huge crimson fungus.
@@ -89,6 +90,7 @@ mod enchant_effects;
 mod end;
 mod enderman;
 mod farm;
+mod farm_animals;
 mod fish;
 mod fortress;
 mod ghast;
@@ -194,6 +196,7 @@ async fn main() -> AppExit {
             "--combat-watch" => state.combat = Some(combat::Role::Defender),
             "--mob" => state.mob = true,
             "--breed" => state.breed = true,
+            "--farm-animals" => state.farm_animals = true,
             "--path" => state.path = true,
             "--zombie" => state.zombie = true,
             "--zombie-variants" => state.zombie_variants = true,
@@ -293,6 +296,7 @@ pub struct State {
     glide: Option<glide::Role>,
     combat: Option<combat::Role>,
     breed: bool,
+    farm_animals: bool,
     path: bool,
     zombie: bool,
     zombie_variants: bool,
@@ -384,6 +388,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.survival {
         return survival(bot, event).await;
+    }
+    if state.farm_animals {
+        return farm_animals::handle(bot, event).await;
     }
     if state.breed {
         return breed(bot, event).await;

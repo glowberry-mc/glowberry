@@ -974,3 +974,27 @@ same Rust test command for each.
 The gift replay checks the table separately from the wake-up chance. Exact
 sleep positioning, path choices and random timings are outside these plots.
 Phantom deterrence needs a live phantom type. Track these limits in #24.
+
+## Farm animals
+
+Run the probe in a fresh directory outside the checkout. Set `ref` to its absolute path.
+
+```sh
+tools/mob-probe/run.sh "$ref" farm-animals
+GLOWBERRY_FARM_ANIMALS="$ref/mobs.txt" cargo test -p glowberry-server --lib farm_animals_match_vanilla
+```
+
+Two survival players record the hand, tool wear, age, fleece, drops, conversion
+and both listeners' sounds and particles after each click. The brown mooshroom
+reloads after a poppy, refuses a second flower and gives suspicious stew once.
+The flower rows record each small flower's effect and duration. Two hits from
+one bolt and a hit from a fresh bolt check the colour changes. Each chicken
+variant saves one tick before laying and reloads for the last tick.
+
+The sheep rows record the set of lamb colours from 24 births per ordered pair.
+The mooshroom rows sample 8,192 births per pairing. The replay compares colour
+sets and frequencies, since the two servers draw from different random streams.
+For grazing it subtracts the ordinary ticks of growth before comparing the age
+gain. A lamb gains 1,200 extra ticks and regrows wool either way. With
+`mob_griefing` enabled it removes short grass first, otherwise it turns the
+grass block below to dirt. Disabling the rule leaves both intact.
