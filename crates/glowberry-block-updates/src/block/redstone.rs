@@ -170,6 +170,7 @@ impl<W: Host> BlockWorld<'_, W> {
 
     /// The strong power the block at `pos` offers the neighbour on its
     /// `towards` side.
+    #[inline]
     pub fn strong_power_from(&self, pos: BlockPos, towards: Direction) -> u8 {
         let state = self.block(pos);
         (self.behaviour(state).strong_power)(self, pos, state, towards)

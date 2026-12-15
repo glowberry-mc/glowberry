@@ -137,6 +137,7 @@ impl ChunkTicks {
 
     /// Whether a tick for this block is waiting. Most queues are small
     /// enough that scanning for duplicates saves a separate index.
+    #[inline]
     fn is_queued(&self, kind: Kind, pos: LocalPos, id: u16) -> bool {
         self.queues[kind as usize]
             .iter()
