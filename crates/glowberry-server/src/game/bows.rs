@@ -654,10 +654,7 @@ impl Game {
         for (slot, stack) in player.equipment() {
             let previous = &player.sent_equipment[usize::from(slot)];
             if !same_stack(&stack, previous) {
-                if slot == 2
-                    && (stack.item() != previous.item()
-                        || enchanting::list(previous, false) != enchanting::list(&stack, false))
-                {
+                if slot == 2 {
                     player.boots_changed = true;
                 }
                 player.sync_enchantment_attributes(slot, previous, &stack);

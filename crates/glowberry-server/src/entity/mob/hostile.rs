@@ -310,11 +310,11 @@ impl Mob {
         let equipment = std::sync::Arc::make_mut(self.extra.as_mut().unwrap())
             .compound_mut("equipment")
             .unwrap();
+        if slot == "feet" {
+            self.sync.flags |= super::MobSync::BOOTS_CHANGED;
+        }
         if damage >= max {
             equipment.remove(slot);
-            if slot == "feet" {
-                self.sync.flags |= super::MobSync::BOOTS_CHANGED;
-            }
             return true;
         }
         let saved = equipment.compound_mut(slot).unwrap();
