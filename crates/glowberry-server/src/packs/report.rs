@@ -84,7 +84,8 @@ pub fn classify(rest: &str) -> Kind<'_> {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Report {
-    /// Advancements, block transformers and supported recipes in the same layout as the server jar.
+    /// Advancements, block transformers and supported recipes
+    /// in the same layout as the server jar.
     pub recipes: BTreeMap<String, Vec<u8>>,
     /// Files that stop the world opening, counted by kind.
     pub refused: BTreeMap<String, usize>,
@@ -111,6 +112,12 @@ impl Report {
             let label = match kind {
                 Kind::Element("block_transformer") if is_baked_resource(&path) => {
                     let bytes = resource(pack, &path, &mut archive)?;
+                    glowberry_data::transform::validate(&bytes).map_err(|field| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("{path}: unsupported {field}"),
+                        )
+                    })?;
                     report.recipes.insert(format!("data/{path}"), bytes);
                     continue;
                 }

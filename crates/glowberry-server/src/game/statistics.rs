@@ -70,7 +70,10 @@ impl Statistics {
 
     pub(super) fn interaction(&mut self, held: &ItemStack, result: UseResult) {
         let item = held.item();
-        if matches!(result, UseResult::DefaultAction | UseResult::Done) {
+        if matches!(
+            result,
+            UseResult::DefaultAction | UseResult::Done | UseResult::BlockWear(_)
+        ) {
             return;
         }
         if !held.is_empty()

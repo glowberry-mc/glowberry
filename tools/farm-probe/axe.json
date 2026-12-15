@@ -1,0 +1,21 @@
+[
+  {
+    "block_state_provider": {
+      "type": "minecraft:rule_based",
+      "rules": [
+        {
+          "if_true": {"type": "minecraft:matching_blocks", "blocks": ["minecraft:dirt", "minecraft:oak_log"]},
+          "then": {"id": "minecraft:gold_block"}
+        },
+        {
+          "if_true": {"type": "minecraft:matching_blocks", "blocks": "#minecraft:logs"},
+          "then": {"id": "minecraft:iron_block"}
+        }
+      ],
+      "fallback": {"id": "minecraft:diamond_block"}
+    },
+    "consume_on_use": false,
+    "item_damage_per_use": 2,
+    "sound": "minecraft:item.axe.strip"
+  }
+]

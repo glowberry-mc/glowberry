@@ -813,3 +813,17 @@ fn potions_match_vanilla_pack() {
     }
     assert!(expected.next().is_none());
 }
+
+#[test]
+fn invalid_transformer_names_the_pack_and_field() {
+    let server = Server::new("invalid-transformer");
+    let path = "data/minecraft/block_transformer/axe.json";
+    let mut actions: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../tools/farm-probe/axe.json")).unwrap();
+    actions[0]["transform_type"] = "unknown".into();
+    server.pack("mods/transforms", &[(path, &actions.to_string())]);
+    let error = server.open(None).unwrap_err();
+    for detail in ["mods/transforms", "axe.json", "transform_type", "unknown"] {
+        assert!(error.contains(detail), "{error}");
+    }
+}

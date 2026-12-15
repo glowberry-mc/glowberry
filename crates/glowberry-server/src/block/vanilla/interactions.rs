@@ -286,20 +286,22 @@ pub(super) fn transform_block(
     } else if action.consume {
         UseResult::Consumed
     } else {
-        UseResult::Done
+        UseResult::WoreTool(0)
     })
 }
 
 fn transformer(item: &ItemStack) -> Option<(u32, bool)> {
+    if item.item().name() == "minecraft:honeycomb" {
+        return Some((
+            SyncedRegistry::get(transform::KEY)?.id_of("minecraft:honeycomb")?,
+            true,
+        ));
+    }
     match crate::enchantments::component(item, transform::KEY) {
         Some(Some(Component::Other(ComponentValue::VarInt(id)))) => {
             Some(((*id).try_into().ok()?, false))
         }
         Some(_) => None,
-        None if item.item().name() == "minecraft:honeycomb" => Some((
-            SyncedRegistry::get(transform::KEY)?.id_of("minecraft:honeycomb")?,
-            true,
-        )),
         None => Some((transform::default_id(item.item())?, false)),
     }
 }
@@ -319,13 +321,13 @@ pub(super) fn tool(
             && tags::item::SHOVELS.contains(item.item().0)
         {
             douse(level, pos, state);
-            return Some(UseResult::WoreTool(1));
+            return Some(UseResult::BlockWear(1));
         }
         if state.block() == block::COPPER_GOLEM_STATUE.block()
             && tags::item::AXES.contains(item.item().0)
         {
             level.effects.push(Effect::CopperGolem { pos });
-            return Some(UseResult::WoreTool(1));
+            return Some(UseResult::BlockWear(1));
         }
     }
     if let Some((id, honeycomb)) = transformer(item)

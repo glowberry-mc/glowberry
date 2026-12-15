@@ -26,12 +26,14 @@ fn heard(packets: &mut crate::net::OutboundReceiver) -> String {
     events
 }
 
-fn stack(name: &str, patch: &str) -> ItemStack {
-    let item = ItemStack::new(ItemId::from_name(name).unwrap(), 1, None);
-    if patch == "-" {
+fn stack(name: &str, patch: &str, count: i32, damage: i32) -> ItemStack {
+    let item = ItemStack::new(ItemId::from_name(name).unwrap(), count, None);
+    if patch == "-" && damage == 0 {
         return item;
     }
-    let components = if patch == "removed" {
+    let components = if patch == "-" {
+        Compound::new().with("minecraft:damage", damage)
+    } else if patch == "removed" {
         Compound::new().with(format!("!{}", transform::KEY), Compound::new())
     } else {
         let name = patch.strip_prefix("iron_").unwrap_or(patch);
@@ -40,6 +42,7 @@ fn stack(name: &str, patch: &str) -> ItemStack {
     ItemStack::from_nbt(
         &Compound::new()
             .with("id", item.item().name())
+            .with("count", count)
             .with("components", components),
     )
     .unwrap()
@@ -78,7 +81,18 @@ fn matches_vanilla_transform_trace() {
         player
             .inventory
             .set_slot(crate::inventory::OFF_HAND, ItemStack::EMPTY);
-        player.inventory.set_slot(slot, stack(fields[0], fields[1]));
+        let held = stack(
+            fields[0],
+            fields[1],
+            fields[10].parse().unwrap(),
+            fields[11].parse().unwrap(),
+        );
+        let used_item = held.item().0;
+        let used = glowberry_data::stat_type::USED;
+        let before = player.statistics.get(used, used_item);
+        player.inventory.set_slot(slot, held);
+        let partner = BlockPos::new(P.x + 1, P.y, P.z);
+        game.world.set_block(partner, state(fields[12]));
         let above =
             initial
                 .with(DOUBLE_BLOCK_HALF, TallHalf::Upper)
@@ -123,6 +137,12 @@ fn matches_vanilla_transform_trace() {
         assert_eq!(damage.to_string(), fields[6], "{line}");
         assert_eq!(heard(&mut actor), fields[7], "{line}");
         assert_eq!(heard(&mut observer), fields[8], "{line}");
+        assert_eq!(
+            game.players[0].statistics.get(used, used_item) - before,
+            fields[9].parse::<i32>().unwrap(),
+            "{line}"
+        );
+        assert_eq!(game.world.block(partner), state(fields[13]), "{line}");
         let mut drops = Vec::new();
         game.entities.remove_where(|entities, slot| {
             if slot.pool() != crate::entity::ITEMS {
@@ -136,7 +156,7 @@ fn matches_vanilla_transform_trace() {
             ));
             true
         });
-        assert_eq!(drops, &fields[9..], "{line}");
+        assert_eq!(drops, &fields[14..], "{line}");
     }
     panic!("incomplete transformer recording");
 }

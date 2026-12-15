@@ -42,35 +42,20 @@ struct Rule {
     copy: u8,
 }
 
-fn tag(value: &Value) -> Option<u16> {
-    TagKey::lookup("minecraft:block", value["tag"].as_str()?).map(|key| key.index)
+fn tag(name: &str) -> Result<u16, &'static str> {
+    TagKey::lookup("minecraft:block", name)
+        .map(|key| key.index)
+        .ok_or("tag")
 }
 
-fn rule(value: &Value) -> Option<Rule> {
-    let mut test = &value["if_true"];
-    let mut above = u16::MAX;
-    if test["type"] == "minecraft:all_of" {
-        let [base, top] = test["predicates"].as_array()?.as_slice() else {
-            return None;
-        };
-        if top["type"] != "minecraft:matching_block_tag"
-            || top["offset"] != serde_json::json!([0, 1, 0])
-        {
-            return None;
-        }
-        above = tag(top)?;
-        test = base;
-    }
-    if test.get("offset").is_some() {
-        return None;
-    }
-    let (source, tag) = match test["type"].as_str()? {
-        "minecraft:matching_blocks" => (BlockId::from_name(test["blocks"].as_str()?)?.0, 0),
-        "minecraft:matching_block_tag" => (tag(test)?, 1),
+// A fallback is an unconditional final rule. Expanding lists here keeps the
+// hot path and the size of vanilla's tables independent of pack syntax.
+fn replacement(provider: &Value) -> Option<Rule> {
+    let copy = match provider.get("type") {
+        None => false,
+        Some(kind) if kind == "minecraft:copy_properties" => true,
         _ => return None,
     };
-    let provider = &value["then"];
-    let copy = provider["type"] == "minecraft:copy_properties";
     let state = if copy { &provider["source"] } else { provider };
     let mut target = BlockId::from_name(state["id"].as_str()?)?.default_state();
     if let Some(properties) = state.get("properties") {
@@ -79,35 +64,95 @@ fn rule(value: &Value) -> Option<Rule> {
         }
     }
     Some(Rule {
-        source,
-        tag,
-        above,
+        source: u16::MAX,
+        tag: 0,
+        above: u16::MAX,
         target,
         copy: copy.into(),
     })
 }
 
-fn action(value: &Value, out: &mut Writer) -> Option<Action> {
+fn rule(value: &Value, rules: &mut Vec<Rule>) -> Result<(), &'static str> {
+    let mut test = &value["if_true"];
+    let mut rule = replacement(&value["then"]).ok_or("then")?;
+    if test["type"] == "minecraft:all_of" {
+        let [base, top] = test["predicates"]
+            .as_array()
+            .ok_or("predicates")?
+            .as_slice()
+        else {
+            return Err("predicates");
+        };
+        if top["type"] != "minecraft:matching_block_tag"
+            || top["offset"] != serde_json::json!([0, 1, 0])
+        {
+            return Err("predicates[1].type or offset");
+        }
+        rule.above = tag(top["tag"].as_str().ok_or("tag")?)?;
+        test = base;
+    }
+    if test.get("offset").is_some() {
+        return Err("offset");
+    }
+    match test["type"].as_str() {
+        Some("minecraft:matching_blocks") => {
+            let blocks = &test["blocks"];
+            if let Some(name) = blocks.as_str().and_then(|s| s.strip_prefix('#')) {
+                rule.source = tag(name).map_err(|_| "blocks")?;
+                rule.tag = 1;
+            } else {
+                let names = blocks
+                    .as_array()
+                    .map_or(std::slice::from_ref(blocks), Vec::as_slice);
+                for name in names {
+                    let block = name.as_str().and_then(BlockId::from_name).ok_or("blocks")?;
+                    rules.push(Rule {
+                        source: block.0,
+                        ..rule
+                    });
+                }
+                return Ok(());
+            }
+        }
+        Some("minecraft:matching_block_tag") => {
+            rule.source = tag(test["tag"].as_str().ok_or("tag")?)?;
+            rule.tag = 1;
+        }
+        _ => return Err("if_true.type"),
+    }
+    rules.push(rule);
+    Ok(())
+}
+
+fn action(value: &Value, out: &mut Writer) -> Result<Action, String> {
     let provider = &value["block_state_provider"];
     if provider["type"] != "minecraft:rule_based" {
-        return None;
+        return Err("block_state_provider.type".into());
     }
-    let rules = provider["rules"]
-        .as_array()?
+    let mut rules = Vec::new();
+    for (index, entry) in provider["rules"]
+        .as_array()
+        .ok_or("block_state_provider.rules")?
         .iter()
-        .map(rule)
-        .collect::<Option<Vec<_>>>()?;
+        .enumerate()
+    {
+        rule(entry, &mut rules)
+            .map_err(|field| format!("block_state_provider.rules[{index}].{field}"))?;
+    }
+    if let Some(fallback) = provider.get("fallback") {
+        rules.push(replacement(fallback).ok_or("block_state_provider.fallback")?);
+    }
     let mut blocked = 0;
     if let Some(faces) = value.get("disallowed_faces") {
-        for face in faces.as_array()? {
-            let direction = match face.as_str()? {
+        for face in faces.as_array().ok_or("disallowed_faces")? {
+            let direction = match face.as_str().ok_or("disallowed_faces")? {
                 "down" => Direction::Down,
                 "up" => Direction::Up,
                 "north" => Direction::North,
                 "south" => Direction::South,
                 "west" => Direction::West,
                 "east" => Direction::East,
-                _ => return None,
+                _ => return Err("disallowed_faces".into()),
             };
             blocked |= 1 << direction as u8;
         }
@@ -117,31 +162,56 @@ fn action(value: &Value, out: &mut Writer) -> Option<Action> {
         Some("wax_on") => 3003,
         Some("wax_off") => 3004,
         Some("scrape") => 3005,
-        _ => return None,
+        _ => return Err("particle".into()),
     };
     let mut flags = 0;
     if value["update_from_neighbors"] != false {
         flags |= RESHAPE;
     }
-    if value["transform_type"] == "copper_chest" {
-        flags |= PAIR;
+    match value.get("transform_type") {
+        None => {}
+        Some(kind) if kind == "copper_chest" => flags |= PAIR,
+        Some(kind) => return Err(format!("transform_type {kind}")),
     }
     if value["consume_on_use"] != false {
         flags |= CONSUME;
     }
     let loot = value["loot"].as_str().unwrap_or_default();
     if !loot.is_empty() && value["drop_strategy"] != "clicked_face" {
-        return None;
+        return Err("drop_strategy".into());
     }
-    Some(Action {
+    Ok(Action {
         rules: out.slice(&rules),
         loot: out.str(loot),
-        sound: SoundEventId::from_name(value["sound"].as_str()?)?,
-        damage: value["item_damage_per_use"].as_u64()?.try_into().ok()?,
+        sound: value["sound"]
+            .as_str()
+            .and_then(SoundEventId::from_name)
+            .ok_or("sound")?,
+        damage: value["item_damage_per_use"]
+            .as_u64()
+            .and_then(|n| n.try_into().ok())
+            .ok_or("item_damage_per_use")?,
         event,
         blocked,
         flags,
     })
+}
+
+fn actions(file: &Value, out: &mut Writer) -> Result<Vec<Action>, String> {
+    file.as_array()
+        .ok_or("expected an action list")?
+        .iter()
+        .enumerate()
+        .map(|(index, value)| {
+            action(value, out).map_err(|field| format!("action[{index}].{field}"))
+        })
+        .collect()
+}
+
+/// Check a replacement while the pack that supplied it is still known.
+pub fn validate(bytes: &[u8]) -> Result<(), String> {
+    let file = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    actions(&file, &mut Writer::new()).map(|_| ())
 }
 
 pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<Root, Error> {
@@ -149,14 +219,12 @@ pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<Root, Error>
     let mut entries = Vec::new();
     for name in registry.entries {
         let file = source.json(&resource_path("block_transformer", name))?;
-        let actions = file
-            .as_array()
-            .and_then(|list| {
-                list.iter()
-                    .map(|v| action(v, out))
-                    .collect::<Option<Vec<_>>>()
-            })
-            .ok_or_else(|| Error::new(format!("unsupported block transformer {name}")))?;
+        let actions = actions(&file, out).map_err(|field| {
+            Error::new(format!(
+                "unsupported block transformer {name} in {}: {field}",
+                source.describe()
+            ))
+        })?;
         entries.push(out.slice(&actions));
     }
     let mut defaults = Vec::new();
@@ -204,14 +272,14 @@ pub fn find(
 ) -> Option<Transformation> {
     let data = super::content();
     let entries = data.slice(data.transform.entries);
-    let block_tag = |index| TagKey::new(crate::tags::block::AIR.registry, index);
+    let block_tag = |index| TagKey::new(crate::tags::block::REGISTRY, index);
     for action in data.slice(*entries.get(id as usize)?) {
         if action.blocked & (1 << face as u8) != 0 {
             continue;
         }
         for rule in data.slice(action.rules) {
             let matches = if rule.tag == 0 {
-                state.block().0 == rule.source
+                rule.source == u16::MAX || state.block().0 == rule.source
             } else {
                 block_tag(rule.source).contains(state.block().0)
             };
