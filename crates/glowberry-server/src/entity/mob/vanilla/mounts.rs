@@ -110,6 +110,9 @@ fn read(mob: &mut Mob, key: &str, value: &Tag) -> bool {
             mob.variant = v as u8;
             mob.voice = (v >> 8) as u8;
         }
+        // Vanilla saves these flags on every mount. A false one means the
+        // default, so dropping it keeps wild mounts free of a saved compound.
+        "Tame" | "ChestedHorse" | "Bred" | "EatingHaystack" if value.as_byte() == Some(0) => {}
         _ => return false,
     }
     true

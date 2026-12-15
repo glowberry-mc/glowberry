@@ -1649,9 +1649,12 @@ fn check_wolf_avoidance(distance_squared: f64) {
     }
     let [x, _, z] = game.entities.mob(wolf).pos;
     let distance = (x - 8.5).hypot(z - 4.5);
+    // Vanilla's flee target is random: recorded pairs ended 7.8 to 11.3 blocks
+    // apart, so check the range rather than one recording's value.
     assert!(
-        (distance - distance_squared.sqrt()).abs() < 0.75,
-        "{distance}"
+        (7.5..=11.5).contains(&distance),
+        "{distance}, recorded {}",
+        distance_squared.sqrt()
     );
     game.shutdown();
 }
