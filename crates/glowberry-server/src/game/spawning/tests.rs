@@ -1203,7 +1203,9 @@ fn farm_animals_spawn_like_vanilla() {
                 );
                 assert!(matches!(kind, NaturalSpawn::Animal { .. }));
             }
-            ["floor", name, light, expected] => {
+            ["floor", animal, name, light, expected] => {
+                let ty = crate::entity::mob::test_type(animal);
+                let kind = ty.natural_spawn().unwrap();
                 let state = BlockId::from_name(name).unwrap().default_state();
                 game.world.set_block(BlockPos::new(8, 79, 8), state);
                 let world = SpawnWorld {
@@ -1213,11 +1215,17 @@ fn farm_animals_spawn_like_vanilla() {
                     entity_chunks: &game.entity_chunks,
                 };
                 let light = light.parse::<u8>().unwrap();
-                let allowed =
-                    world.placement_allows(pos, ty, kind, 0, &mut CarverRandom::new(42), || {
-                        (light, light, true, 63)
-                    });
-                assert_eq!(allowed, expected == "true", "{line}");
+                for (sky, block) in [(light, 0), (0, light)] {
+                    let allowed = world.placement_allows(
+                        pos,
+                        ty,
+                        kind,
+                        11,
+                        &mut CarverRandom::new(42),
+                        || (sky, block, true, 63),
+                    );
+                    assert_eq!(allowed, expected == "true", "{line}");
+                }
                 floors += 1;
             }
             ["herd", name, weight, min, max, variant] => {
@@ -1245,6 +1253,6 @@ fn farm_animals_spawn_like_vanilla() {
             _ => panic!("{line}"),
         }
     }
-    assert_eq!((floors, herds), (12, 1));
+    assert_eq!((floors, herds), (60, 1));
     game.world.shutdown();
 }

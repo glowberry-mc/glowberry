@@ -4873,17 +4873,25 @@ public final class MobProbe {
 
     static void farmSpawns(ServerLevel world) {
         placements(new String[]{"placements", "mooshroom"});
+        world.getServer().getCommands().performPrefixedCommand(world.getServer().createCommandSourceStack(), "time set midnight");
         var point = new BlockPos(8, 80, 8);
         for (var ground : List.of(Blocks.GRASS_BLOCK, Blocks.MYCELIUM, Blocks.STONE)) {
             for (int light : new int[]{0, 8, 9, 15}) {
                 var level = (ServerLevelAccessor) Proxy.newProxyInstance(ServerLevelAccessor.class.getClassLoader(),
                     new Class<?>[]{ServerLevelAccessor.class}, (self, method, args) -> switch (method.getName()) {
                         case "getBlockState" -> point.below().equals(args[0]) ? ground.defaultBlockState() : Blocks.AIR.defaultBlockState();
+                        case "getRawBrightness" -> {
+                            if (!point.equals(args[0])) throw new AssertionError(args[0]);
+                            if (!args[1].equals(0)) throw new AssertionError("unexpected sky darkening " + args[1]);
+                            yield light;
+                        }
                         case "getMaxLocalRawBrightness", "getEffectiveSkyBrightness", "getBrightness" -> light;
                         default -> method.invoke(world, args);
                     });
-                dump.printf("floor %s %d %b%n", BuiltInRegistries.BLOCK.getKey(ground), light,
-                    SpawnPlacements.checkSpawnRules(EntityTypes.MOOSHROOM, level, EntitySpawnReason.NATURAL, point, world.getRandom()));
+                for (var animal : List.of(EntityTypes.MOOSHROOM, EntityTypes.COW, EntityTypes.SHEEP, EntityTypes.PIG, EntityTypes.CHICKEN)) {
+                    dump.printf("floor %s %s %d %b%n", BuiltInRegistries.ENTITY_TYPE.getKey(animal), BuiltInRegistries.BLOCK.getKey(ground), light,
+                        SpawnPlacements.checkSpawnRules(animal, level, EntitySpawnReason.NATURAL, point, world.getRandom()));
+                }
             }
         }
         var biomes = world.registryAccess().lookupOrThrow(Registries.BIOME);
@@ -4937,14 +4945,23 @@ public final class MobProbe {
         var items = net.minecraft.world.entity.item.ItemEntity.class;
         var red = BuiltInRegistries.ITEM.getValue(Identifier.parse("red_dye"));
         var blue = BuiltInRegistries.ITEM.getValue(Identifier.parse("blue_dye"));
+        var trigger = net.minecraft.advancements.triggers.CriteriaTriggers.FILLED_BUCKET;
+        var criterion = trigger.createCriterion(new net.minecraft.advancements.triggers.FilledBucketTrigger.TriggerInstance(
+            java.util.Optional.empty(), java.util.Optional.empty()));
+        var check = net.minecraft.advancements.Advancement.Builder.advancement()
+            .addCriterion("fill", criterion).build(Identifier.parse("probe:milk"));
+        var progress = player.getAdvancements();
+        progress.getTriggerMapForType(trigger).put(new net.minecraft.server.PlayerAdvancements.TriggerInstanceKey(check, "fill"),
+            criterion.triggerInstance());
         for (String spec : List.of("cow {}", "cow {Age:-24000}", "sheep {}", "sheep {Age:-24000}",
-                "mooshroom {}", "mooshroom {Type:brown}", "mooshroom {Type:brown,Age:-24000}")) {
+                "bogged {}", "mooshroom {}", "mooshroom {Type:brown}", "mooshroom {Type:brown,Age:-24000}")) {
             var name = spec.split(" ")[0];
             run.accept("summon " + name + " 8.5 80 8.5 " + spec.split(" ")[1]);
             var mob = world.getEntitiesOfClass(Mob.class, PLOT).getFirst();
             var tools = switch (name) {
                 case "cow" -> List.of(Items.BUCKET, Items.WHEAT);
                 case "sheep" -> List.of(red, red, Items.SHEARS, blue);
+                case "bogged" -> List.of(Items.SHEARS);
                 default -> List.of(Items.BUCKET, Items.BOWL, Items.POPPY, Items.ALLIUM, Items.BOWL, Items.BOWL, Items.SHEARS);
             };
             for (var item : tools) {
@@ -4961,6 +4978,9 @@ public final class MobProbe {
                     mob.isRemoved() ? world.getEntitiesOfClass(Mob.class, PLOT).getFirst().getType() : "-",
                     drops.isEmpty() ? "-" : drops.getFirst().getItem().getItem() + ":" + drops.size(),
                     client.drain(), watcher.drain());
+                if (!drops.isEmpty()) dump.printf("height %.5f%n", drops.getFirst().getY() - mob.getY());
+                if (item == Items.BUCKET || item == Items.BOWL || item == red || item == Items.POPPY)
+                    dump.printf("used %s %d%n", item, player.getStats().getValue(net.minecraft.stats.Stats.ITEM_USED.get(item)));
                 drops.forEach(Entity::discard);
                 if (item == Items.POPPY) {
                     dump.println("stored " + tag.getListOrEmpty("stew_effects"));
@@ -4969,6 +4989,42 @@ public final class MobProbe {
             }
             world.getEntitiesOfClass(Mob.class, PLOT).forEach(Entity::discard);
         }
+        dump.println("filled " + progress.getOrStartProgress(check).isDone());
+        trigger.trigger(player, new ItemStack(Items.MILK_BUCKET));
+        if (!progress.getOrStartProgress(check).isDone()) throw new AssertionError("inactive bucket listener");
+
+        player.setGameMode(GameType.CREATIVE);
+        for (var item : List.of(Items.BUCKET, Items.BOWL)) {
+            player.getInventory().clearContent();
+            run.accept("summon mooshroom 8.5 80 8.5 {NoAI:1b}");
+            var animal = world.getEntitiesOfClass(Mob.class, PLOT).getFirst();
+            player.setItemInHand(hand, new ItemStack(item));
+            var result = item == Items.BUCKET ? Items.MILK_BUCKET : Items.MUSHROOM_STEW;
+            for (int click = 1; click <= 2; click++) {
+                player.interactOn(animal, hand, Vec3.ZERO);
+                int count = 0;
+                for (var stack : player.getInventory()) if (stack.is(result)) count += stack.getCount();
+                dump.printf("creative %s %d %s %d%n", item, click, result, count);
+            }
+            animal.discard();
+        }
+        player.setGameMode(GameType.SURVIVAL);
+        player.getInventory().clearContent();
+        run.accept("summon mooshroom 8.5 80 8.5 {NoAI:1b}");
+        run.accept("setblock 8 80 7 dispenser[facing=south]");
+        run.accept("item replace block 8 80 7 container.0 with shears");
+        var dispenser = new BlockPos(8, 80, 7);
+        observer.setPos(40.5, 80 + EntityTypes.MOOSHROOM.getHeight() * .5, 8.5);
+        watcher.drain();
+        client.drain();
+        world.getBlockState(dispenser).tick(world, dispenser, world.getRandom());
+        var mushrooms = world.getEntitiesOfClass(items, PLOT);
+        dump.printf("dispenser %.5f %d %s%n", mushrooms.getFirst().getY() - 80, mushrooms.size(), client.drain());
+        dump.println("range " + watcher.drain());
+        observer.setPos(8.5, 80, 12.5);
+        mushrooms.forEach(Entity::discard);
+        world.getEntitiesOfClass(Mob.class, PLOT).forEach(Entity::discard);
+        run.accept("setblock 8 80 7 air");
         for (var flower : BuiltInRegistries.ITEM.getTagOrEmpty(net.minecraft.tags.TagKey.create(Registries.ITEM, Identifier.parse("small_flowers")))) {
             run.accept("summon mooshroom 8.5 80 8.5 {Type:brown}");
             var subject = world.getEntitiesOfClass(Mob.class, PLOT).getFirst();
@@ -5021,10 +5077,10 @@ public final class MobProbe {
             drops.forEach(Entity::discard);
             hen.discard();
         }
-        for (boolean grief : List.of(true, false)) for (boolean grass : List.of(true, false)) {
+        for (boolean grief : List.of(true, false)) for (String grass : List.of("air", "short_grass", "fern", "short_dry_grass", "tall_dry_grass")) {
             world.getGameRules().set(GameRules.MOB_GRIEFING, grief, server);
             run.accept("setblock 8 79 8 grass_block");
-            run.accept("setblock 8 80 8 " + (grass ? "short_grass" : "air"));
+            run.accept("setblock 8 80 8 " + grass);
             run.accept("summon sheep 8.5 80 8.5 {Age:-24000,Sheared:1b,attributes:[{id:'minecraft:movement_speed',base:0.0d}]}");
             var sheep = world.getEntitiesOfClass(Mob.class, PLOT).getFirst();
             sheep.getRandom().setSeed(42);
@@ -5034,7 +5090,7 @@ public final class MobProbe {
                 world.tickNonPassenger(sheep);
                 ticks++;
             }
-            dump.printf("graze %b %b %d %d %s %s %s%n", grief, grass, ticks, saveMob(world, sheep).getIntOr("Age", 0),
+            dump.printf("graze %b %s %d %d %s %s %s%n", grief, grass, ticks, saveMob(world, sheep).getIntOr("Age", 0),
                 world.getBlockState(new BlockPos(8, 80, 8)).getBlock(), world.getBlockState(new BlockPos(8, 79, 8)).getBlock(), client.drain());
             sheep.discard();
         }

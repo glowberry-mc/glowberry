@@ -19,6 +19,8 @@ pub(super) use predicates::Event;
 use smallvec::SmallVec;
 
 pub(super) struct Progress {
+    #[cfg(test)]
+    pub filled_bucket: bool,
     pub saved: Saved,
     complete: Bits,
     visible: Bits,
@@ -42,6 +44,8 @@ impl Progress {
             }
         }
         Self {
+            #[cfg(test)]
+            filled_bucket: false,
             saved,
             complete,
             visible: Bits::new(tree::count()),
@@ -277,6 +281,10 @@ impl Game {
     }
 
     pub(super) fn trigger(&mut self, index: usize, trigger: &str, event: Event<'_>) {
+        #[cfg(test)]
+        if trigger == "minecraft:filled_bucket" {
+            self.players[index].progress.filled_bucket = true;
+        }
         self.dispatch(index, tree::listeners(trigger), event);
     }
 

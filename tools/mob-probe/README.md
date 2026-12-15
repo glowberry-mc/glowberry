@@ -987,6 +987,10 @@ GLOWBERRY_FARM_ANIMALS="$ref/mobs.txt" cargo test -p glowberry-server --lib farm
 Two survival players record the hand, tool wear, age, fleece, drops, conversion
 and both listeners' sounds and particles after each click. The brown mooshroom
 reloads after a poppy, refuses a second flower and gives suspicious stew once.
+The probe checks item use statistics and installs a bucket advancement
+listener with a positive control. Two creative clicks give one milk bucket
+or two stews. Player and dispenser shearing record drop heights and particle
+bytes, with a second listener exactly 32 blocks from the dispenser particle.
 The flower rows record each small flower's effect and duration. Two hits from
 one bolt and a hit from a fresh bolt check the colour changes. Each chicken
 variant saves one tick before laying and reloads for the last tick.
@@ -996,5 +1000,6 @@ The mooshroom rows sample 8,192 births per pairing. The replay compares colour
 sets and frequencies, since the two servers draw from different random streams.
 For grazing it subtracts the ordinary ticks of growth before comparing the age
 gain. A lamb gains 1,200 extra ticks and regrows wool either way. With
-`mob_griefing` enabled it removes short grass first, otherwise it turns the
-grass block below to dirt. Disabling the rule leaves both intact.
+`mob_griefing` enabled it eats the plant at its feet (short grass, fern,
+short dry grass or tall dry grass). With air at its feet it turns the grass
+block below to dirt. Disabling the rule leaves both intact.

@@ -1241,6 +1241,8 @@ impl Clientbound for LevelParticles {
 
 /// A uniform burst with a separate initial speed on each axis.
 pub struct DirectedParticles {
+    /// Colour and power for spell particles.
+    pub spell: Option<(u32, f32)>,
     pub particle_id: i32,
     pub position: [f64; 3],
     pub delta: [f32; 3],
@@ -1252,13 +1254,9 @@ impl Clientbound for DirectedParticles {
     const ID: i32 = clientbound::LEVEL_PARTICLES;
     fn write(&self, out: &mut BytesMut) {
         out.put_varint(self.particle_id);
-        if glowberry_data::StaticRegistry::get("minecraft:particle_type")
-            .and_then(|r| r.entries.get(self.particle_id as usize))
-            == Some(&"minecraft:effect")
-        {
-            // Spell particles carry their colour and power before the flags.
-            out.put_u32(0xffff_ffff);
-            out.put_f32(1.);
+        if let Some((colour, power)) = self.spell {
+            out.put_u32(colour);
+            out.put_f32(power);
         }
         out.put_bool(false);
         out.put_bool(false);

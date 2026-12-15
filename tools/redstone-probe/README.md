@@ -38,6 +38,10 @@ Other actions are `step`, `sneak` (a crouching step), `mobstep` (a zombie
 with mob griefing off), `stand` on a dripleaf, `attack`, `random`,
 `water`, `splash`, `arrow` and `flame` (a burning arrow).
 
+In `interact_graze` a sheep bites a snowy grass block beside a piston
+powered by quasi-connectivity. The break event names plain grass. The
+piston stays retracted until a stone block updates it three ticks later.
+
 The replay checks ordered writes, sounds and events together, including
 observer pulses and comparator changes. A `u` row gives the click result,
 food, saturation, held item, tool damage and item in slot zero. Each `c`

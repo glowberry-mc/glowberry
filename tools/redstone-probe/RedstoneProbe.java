@@ -357,6 +357,14 @@ public final class RedstoneProbe {
             case "water" -> ((net.minecraft.world.level.block.LiquidBlockContainer) state.getBlock())
                 .placeLiquid(world, pos, state, net.minecraft.world.level.material.Fluids.WATER.defaultFluidState());
             case "step", "sneak" -> state.getBlock().stepOn(world, pos, state, player);
+            case "graze" -> {
+                var sheep = EntityTypes.SHEEP.create(world, EntitySpawnReason.COMMAND);
+                sheep.setPos(Vec3.atBottomCenterOf(pos.above()));
+                var goal = new net.minecraft.world.entity.ai.goal.EatBlockGoal(sheep);
+                goal.start();
+                while (goal.canContinueToUse()) goal.tick();
+                goal.stop();
+            }
             case "mobstep" -> {
                 var zombie = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
                 zombie.setPos(pos.getX() + .5, pos.getY() + 1, pos.getZ() + .5);

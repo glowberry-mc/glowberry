@@ -1,7 +1,7 @@
 //! Hand interactions and the sheep's grazing goal.
 use super::*;
 use crate::{
-    block::{BlockWorld, flags},
+    block::{BlockWorld, HeldItemChange, flags},
     entity::mob::{block_at, vanilla::farm::Action},
 };
 use glowberry_data::block;
@@ -21,11 +21,8 @@ impl Game {
         };
         let (pos, silent) = (mob.pos, mob.flags.silent());
         let player = &mut self.players[index];
-        if matches!(action, Action::Feed | Action::Dye) {
-            player.statistics.used(held.item());
-            if player.game_mode != GameMode::Creative {
-                player.inventory.consume(hand == Hand::Off, 1);
-            }
+        if matches!(action, Action::Feed | Action::Dye) && player.game_mode != GameMode::Creative {
+            player.inventory.consume(hand == Hand::Off, 1);
         }
         match action {
             Action::Milk => {
@@ -41,9 +38,16 @@ impl Game {
                         seed,
                     })
                 });
-                self.finish_bucket(index, hand, loot::farm_stack("milk_bucket", 1));
+                self.change_held_item(
+                    index,
+                    hand,
+                    HeldItemChange::Exchange {
+                        result: loot::farm_stack("milk_bucket", 1),
+                        duplicate_in_creative: true,
+                    },
+                );
             }
-            Action::Dye => self.farm_sound(slot, "minecraft:item.dye.use", Some(index)),
+            Action::Dye => self.attached_sound(slot, "minecraft:item.dye.use", 7, 1., Some(index)),
             Action::Stew(stack) => {
                 if !silent {
                     let sound = if stack.item().name() == "minecraft:suspicious_stew" {
@@ -53,7 +57,14 @@ impl Game {
                     };
                     self.entity_sound(sound, pos, 1., 1.);
                 }
-                self.finish_bucket(index, hand, stack);
+                self.change_held_item(
+                    index,
+                    hand,
+                    HeldItemChange::Exchange {
+                        result: stack,
+                        duplicate_in_creative: false,
+                    },
+                );
             }
             Action::Feed => {
                 self.farm_particles(slot, "minecraft:effect", 4);
@@ -66,17 +77,24 @@ impl Game {
         true
     }
 
-    pub(super) fn farm_sound(&mut self, slot: Slot, name: &str, except: Option<usize>) {
+    pub(super) fn attached_sound(
+        &mut self,
+        slot: Slot,
+        name: &str,
+        source: i32,
+        pitch: f32,
+        except: Option<usize>,
+    ) {
         let mob = self.entities.mob(slot);
         let entity_id = mob.id;
         let sound = SoundEventId::from_name(name).unwrap();
         self.broadcast_entity_sound(mob.pos, 16., except, |seed| {
             encode(&EntitySound {
                 sound,
-                source: 7,
+                source,
                 entity_id,
                 volume: 1.,
-                pitch: 1.,
+                pitch,
                 seed,
             })
         });
@@ -106,19 +124,20 @@ impl Game {
                 particle_id,
                 position,
                 delta: [0.5, 0., 0.5],
+                spell: (name == "minecraft:effect").then_some((0xffff_ffff, 1.)),
                 velocity: [0., 0.2, 0.],
                 count,
             })
         };
         for player in &self.players {
-            if distance_squared(position, player.position) <= 1024. {
+            if distance_squared(position, player.position) < 1024. {
                 player.send_bytes(packet.clone());
             }
         }
     }
 
     fn pasture(&self, feet: BlockPos) -> Option<(BlockPos, BlockState)> {
-        if self.world.block(feet) == block::SHORT_GRASS {
+        if tags::block::EDIBLE_FOR_SHEEP.contains(self.world.block(feet).block().0) {
             return Some((feet, block::AIR));
         }
         let below = BlockPos::new(feet.x, feet.y - 1, feet.z);
@@ -126,7 +145,7 @@ impl Game {
             .then_some((below, block::DIRT))
     }
 
-    pub(super) fn graze(&mut self, slot: Slot, busy: bool) -> bool {
+    pub(in crate::game) fn graze(&mut self, slot: Slot, busy: bool) -> bool {
         let mob = self.entities.mob(slot);
         if !mob.ty.hooks.grazes {
             return false;
@@ -166,10 +185,14 @@ impl Game {
                 .game_rules()
                 .get_bool("minecraft:mob_griefing", true)
             {
-                let state = self.world.block(pos);
+                let (state, updates) = if replacement == block::DIRT {
+                    (block::GRASS_BLOCK, flags::SEND)
+                } else {
+                    (self.world.block(pos), flags::DEFAULT)
+                };
                 let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
                 level.level_event(None, LevelEvent::DESTROY_BLOCK, pos, i32::from(state.id()));
-                level.set_block(pos, replacement, flags::DEFAULT);
+                level.set_block(pos, replacement, updates);
                 let effects = level.effects;
                 self.apply_effects(effects);
             }

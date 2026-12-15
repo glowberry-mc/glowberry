@@ -1001,8 +1001,7 @@ impl Game {
             }
             return;
         };
-        let (pos, silent) = (mob.pos, mob.flags.silent());
-        let source = if mob.ty.hostile.is_some() { 5 } else { 6 };
+        let pos = mob.pos;
         if mob.data::<Golem>().is_some() {
             let event = match interaction.sound {
                 "minecraft:item.honeycomb.wax_on" => 3003,
@@ -1015,30 +1014,43 @@ impl Game {
             let effects = level.effects;
             self.apply_effects(effects);
         }
-        let shear = held.item().name() == "minecraft:shears"
-            && self.entities.mob(slot).ty.hooks.farm_item.is_some();
-        if shear && !silent {
-            self.farm_sound(slot, interaction.sound, None);
-        }
-        if let Some(kind) = interaction.convert_to {
-            self.farm_particles(slot, "minecraft:explosion", 1);
-            self.convert_mob(slot, kind, false);
-        }
-        for stack in interaction.drops {
-            self.mob_drop(pos, stack);
-        }
-        if !silent && !shear {
-            self.entity_sound_from(interaction.sound, pos, 1.0, interaction.pitch, source);
-        }
+        let (consume, tool_damage) = (interaction.consume, interaction.tool_damage);
+        self.finish_mob_interaction(slot, interaction, 7);
         let off_hand = hand == Hand::Off;
-        if interaction.consume || interaction.tool_damage > 0 {
+        if consume || tool_damage > 0 {
             self.players[index].statistics.used(held.item());
         }
-        if interaction.consume && self.players[index].game_mode != GameMode::Creative {
+        if consume && self.players[index].game_mode != GameMode::Creative {
             self.players[index].inventory.consume(off_hand, 1);
         }
         interacted(self);
-        self.damage_held_item(index, off_hand, interaction.tool_damage);
+        self.damage_held_item(index, off_hand, tool_damage);
+    }
+
+    pub(super) fn finish_mob_interaction(
+        &mut self,
+        slot: Slot,
+        result: crate::entity::mob::MobInteraction,
+        source: i32,
+    ) {
+        let mob = self.entities.mob(slot);
+        let mut pos = mob.pos;
+        if let Some(shear) = result.shearing {
+            pos[1] += shear.drop_height;
+            if !mob.flags.silent() {
+                self.attached_sound(slot, result.sound, source, result.pitch, None);
+            }
+            if let Some(kind) = shear.convert_to {
+                self.farm_particles(slot, "minecraft:explosion", 1);
+                self.convert_mob(slot, kind, false);
+            }
+        } else if !mob.flags.silent() {
+            let category = if mob.ty.hostile.is_some() { 5 } else { 6 };
+            self.entity_sound_from(result.sound, pos, 1.0, result.pitch, category);
+        }
+        for stack in result.drops {
+            self.mob_drop(pos, stack);
+        }
     }
 
     pub(super) fn mob_drop(&mut self, pos: [f64; 3], stack: ItemStack) {

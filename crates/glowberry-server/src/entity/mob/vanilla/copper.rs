@@ -202,7 +202,7 @@ fn interact(
         return None;
     };
     Some(MobInteraction {
-        convert_to: None,
+        shearing: None,
         drops: SmallVec::new(),
         sound,
         pitch: 1.0,

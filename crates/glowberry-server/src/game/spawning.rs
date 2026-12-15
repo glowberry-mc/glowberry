@@ -655,7 +655,14 @@ impl SpawnWorld<'_> {
             return false;
         }
         match kind {
-            NaturalSpawn::Animal { ground_tag } => ground_tag.contains(below.block().0),
+            NaturalSpawn::Animal { ground_tag } => {
+                if !ground_tag.contains(below.block().0) {
+                    return false;
+                }
+                // Animal placement uses raw light even at midnight.
+                let (sky, block, _, _) = environment();
+                sky.max(block) > 8
+            }
             NaturalSpawn::AnyLightMonster => true,
             NaturalSpawn::Slime => slime_spawn(
                 self.terrain.seed(),
