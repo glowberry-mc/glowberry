@@ -52,6 +52,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     illager::register(registry);
     aquatic::register(registry);
     companions::register(registry);
+    mounts::register(registry);
 }
 
 macro_rules! sounds {
@@ -79,6 +80,7 @@ pub(crate) mod farm;
 pub(crate) mod frostbite;
 pub(crate) mod ghast;
 pub(crate) mod illager;
+pub(crate) mod mounts;
 pub(crate) mod nether;
 pub(crate) mod phantom;
 mod skeleton;

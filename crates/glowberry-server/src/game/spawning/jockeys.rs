@@ -13,6 +13,7 @@ use std::sync::{Arc, OnceLock};
 enum Partner {
     Chicken,
     NearbyChicken,
+    Zombie,
     Skeleton,
     Strider,
     Piglin,
@@ -20,6 +21,7 @@ enum Partner {
 
 fn roll(kind: Option<Jockey>, baby: bool, random: &mut FeatureRandom) -> Option<Partner> {
     match kind? {
+        Jockey::ZombieHorse => Some(Partner::Zombie),
         Jockey::BabyZombie
         | Jockey::Group(MountedGroup {
             baby_chicken_jockey: true,
@@ -126,6 +128,7 @@ impl SpawnWorld<'_> {
         let name = match partner {
             Partner::Chicken | Partner::NearbyChicken => "minecraft:chicken",
             Partner::Skeleton => "minecraft:skeleton",
+            Partner::Zombie => "minecraft:zombie",
             Partner::Strider => "minecraft:strider",
             Partner::Piglin => nether::ZOMBIFIED,
         };
@@ -249,7 +252,7 @@ mod tests {
                         "minecraft:saddle"
                     );
                 }
-                Partner::NearbyChicken => unreachable!(),
+                Partner::Zombie | Partner::NearbyChicken => unreachable!(),
             }
         }
         game.world.shutdown();

@@ -297,6 +297,14 @@ impl Vehicle {
                     && entities.links.riders(mount.id).next() != Some(id)
                 {
                     let (sin, cos) = f64::from(mount.yaw).to_radians().sin_cos();
+                    // Animal passengers sit further forward on the rear hump.
+                    let distance = if rider
+                        .is_some_and(|r| r.is_mob() && entities.mob(r).ty.hostile.is_none())
+                    {
+                        distance - 0.2
+                    } else {
+                        distance
+                    };
                     point[0] += distance * sin;
                     point[2] -= distance * cos;
                 }
@@ -546,6 +554,7 @@ pub enum Exit {
 
 #[derive(Clone, Copy)]
 pub enum Jockey {
+    ZombieHorse,
     BabyZombie,
     Group(&'static MountedGroup),
     Spider,

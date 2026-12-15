@@ -167,6 +167,20 @@ impl Clientbound for OpenScreen<'_> {
     }
 }
 
+pub struct MountScreenOpen {
+    pub container_id: i32,
+    pub columns: u8,
+    pub entity_id: i32,
+}
+impl Clientbound for MountScreenOpen {
+    const ID: i32 = clientbound::MOUNT_SCREEN_OPEN;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.container_id);
+        out.put_varint(self.columns.into());
+        out.put_i32(self.entity_id);
+    }
+}
+
 /// A map update can replace the decorations, a rectangle of pixels, or both.
 pub struct MapItemData<'a> {
     pub id: i32,

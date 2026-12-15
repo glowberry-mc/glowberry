@@ -57,6 +57,9 @@ impl Game {
         let player = &self.players[index];
         let id = player.open_container.as_ref()?.vehicle_id()?;
         let slot = self.entities.by_id(id)?;
+        if slot.is_mob() && self.entities.mob(slot).health <= 0. {
+            return None;
+        }
         let pos = self.entities.identity(slot).2;
         (!self.entities.removed(slot)
             && (0..3)

@@ -80,6 +80,7 @@ fn modifiers(out: &mut String, ids: &IdMaps) {
         "luck",
         "attack_speed",
         "movement_speed",
+        "jump_strength",
     ] {
         let id = attributes[&format!("minecraft:{name}")];
         writeln!(out, "pub const {}: u16 = {id};", name.to_ascii_uppercase()).unwrap();

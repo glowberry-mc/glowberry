@@ -171,6 +171,7 @@ impl Game {
         let pitch = 0.4 / (self.rng.next_f32() * 0.4 + 0.8);
         let sound = match kind {
             Thrown::Ice => "minecraft:entity.ice_ball.throw",
+            Thrown::Spit => unreachable!("spit is not an item"),
             Thrown::Snow => "minecraft:entity.snowball.throw",
             Thrown::Egg(_) => "minecraft:entity.egg.throw",
             Thrown::Pearl => "minecraft:entity.ender_pearl.throw",
@@ -320,7 +321,11 @@ impl Game {
         }
         let wet = projectile::touches_water(&self.world, self.entities.fireball(slot).hitbox());
         let fireball = self.entities.fireball_mut(slot);
-        fireball.accelerate(wet);
+        // Spit travels one full step before gravity and drag affect the next.
+        let spit = fireball.thrown == Some(Thrown::Spit);
+        if !spit {
+            fireball.accelerate(wet);
+        }
         let end: [f64; 3] = std::array::from_fn(|axis| before[axis] + fireball.velocity[axis]);
 
         let ray = Ray::between(before, end);
@@ -391,6 +396,9 @@ impl Game {
 
         let fireball = self.entities.fireball_mut(slot);
         fireball.has_been_shot = true;
+        if spit {
+            fireball.accelerate(wet);
+        }
         if matches!(thrown, Some(Thrown::Rocket { .. })) {
             let movement = crate::entity::physics::collide(&self.world, &bounds, fireball.velocity);
             fireball.pos = std::array::from_fn(|i| before[i] + movement.delta[i]);
@@ -568,6 +576,7 @@ impl Game {
         let ball = self.entities.fireball(slot);
         let (source_kind, damage) = match (kind, victim) {
             (Thrown::Ice, _) => (DamageKind::Thrown, ball.ice_damage()),
+            (Thrown::Spit, _) => (DamageKind::Thrown, 1.),
             (Thrown::Snow, Living::Mob(target))
                 if self.entities.mob(target).type_id.name() == "minecraft:blaze" =>
             {
@@ -612,6 +621,7 @@ impl Game {
             Thrown::Rocket { .. } => unreachable!("rockets burst on their own timer"),
             Thrown::Splash | Thrown::Lingering => return self.shatter_potion(slot, kind, impact),
             Thrown::Ice | Thrown::Snow => {}
+            Thrown::Spit => return,
             Thrown::Egg(item) => {
                 if self.rng.below(8) == 0 {
                     let variant = ball
@@ -888,7 +898,7 @@ pub(super) fn pairing(fireball: &Fireball) -> [Bytes; 2] {
     });
     let stack;
     let value = if let Some(kind) = fireball.thrown {
-        if kind == Thrown::Wind {
+        if matches!(kind, Thrown::Wind | Thrown::Spit) {
             (play::ENTITY_SHARED_FLAGS, EntityData::Byte(0))
         } else {
             stack = fireball.stack(kind);

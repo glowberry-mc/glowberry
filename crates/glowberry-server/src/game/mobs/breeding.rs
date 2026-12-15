@@ -13,6 +13,25 @@ const LOVE_TICKS: i32 = 600;
 const HEARTS: u8 = 18;
 const COURTSHIP_UPDATES: u8 = 30;
 
+fn compatible(entities: &Entities, a: Slot, b: Slot, courting: bool) -> bool {
+    if a.pool() == b.pool() {
+        return true;
+    }
+    if !courting || !b.is_mob() {
+        return false;
+    }
+    use vanilla::mounts::Kind::*;
+    matches!(
+        (
+            entities.mob(a).ty.hooks.mount,
+            entities.mob(b).ty.hooks.mount
+        ),
+        (Some(Horse), Some(Donkey))
+            | (Some(Donkey), Some(Horse))
+            | (Some(Llama | Trader), Some(Llama | Trader))
+    )
+}
+
 impl Game {
     pub(super) fn feed_mob(&mut self, player: usize, slot: Slot, off_hand: bool, item: ItemId) {
         let mob = self.entities.mob_mut(slot);
@@ -134,7 +153,7 @@ impl Game {
         // Vanilla evaluates these goals every other tick, offset by entity id.
         let update = mob.goal_update();
         let current = self.entities.by_id(mob.goal_target).filter(|&other| {
-            if other.pool() != slot.pool() {
+            if !compatible(&self.entities, slot, other, courting) {
                 return false;
             }
             let other = self.entities.mob(other);
@@ -196,7 +215,7 @@ impl Game {
         let mut nearest = None;
         let mut best = if courting { 64.0 } else { f64::INFINITY };
         self.entities.visit_sections(&area, |other| {
-            if other == slot || other.pool() != slot.pool() {
+            if other == slot || !compatible(&self.entities, slot, other, courting) {
                 return;
             }
             let animal = self.entities.mob(other);
@@ -229,7 +248,19 @@ impl Game {
         let mate = self.entities.mob(second);
         let (pos, id) = (parent.pos, parent.id);
         let registry = self.world.mob_registry();
-        let kind = registry.get(parent.type_id).expect("registered parents");
+        let child_type = if parent
+            .ty
+            .hooks
+            .mount
+            .is_some_and(vanilla::mounts::Kind::llama)
+        {
+            EntityTypeId::from_name("minecraft:llama").unwrap()
+        } else if parent.type_id != mate.type_id {
+            EntityTypeId::from_name("minecraft:mule").unwrap()
+        } else {
+            parent.type_id
+        };
+        let kind = registry.get(child_type).expect("registered offspring");
         let mut child = Mob::new(kind, crate::host::uuid().as_u128(), pos);
         let initialise = parent
             .ty

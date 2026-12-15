@@ -18,6 +18,7 @@ mod farm;
 mod frostbite;
 mod ghast;
 pub(super) mod illager;
+mod mounts;
 mod phantom;
 mod ranged;
 mod silverfish;
@@ -283,6 +284,12 @@ impl Game {
         if self.entities.mob(slot).type_id.name() == storm::HORSE && self.tick_trap(slot) {
             return;
         }
+        if let Some(kind) = self.entities.mob(slot).ty.hooks.mount {
+            self.tick_mount(slot, kind);
+            if self.entities.removed(slot) {
+                return;
+            }
+        }
         self.tick_mob_effects(slot);
         if self.entities.mob(slot).ty.hooks.attack == Some(AttackGoal::Vex) {
             self.tick_vex_life(slot);
@@ -395,7 +402,9 @@ impl Game {
         let target = if mob.ty.breeding.is_some()
             && (mob.age < 0
                 || mob.goals.in_love() > 0
-                || (mob.goal_target != 0 && mob.ty.hooks.swimmer.is_none()))
+                || (mob.goal_target != 0
+                    && mob.ty.hooks.swimmer.is_none()
+                    && mob.ty.hooks.mount.is_none()))
             && (mob.ty.hostile.is_none() || (target.is_none() && !nether::hoglin_pacified(mob)))
         {
             self.animal_goal(slot, target).or(target)
@@ -411,6 +420,7 @@ impl Game {
             target
         };
         let target = self.companion_goal(slot, target);
+        let target = self.mount_goal(slot, target);
         let swimmer = self.entities.mob(slot).ty.hooks.swimmer;
         let target = if let Some(kind) = swimmer {
             self.swimmer_goal(slot, kind, target)
@@ -741,8 +751,10 @@ impl Game {
             if enchanting::immune(&equipment, mask, context) {
                 return false;
             }
-            if uses_armour && (2..=5).contains(&slot) {
-                let [points, toughness] = armour(&equipment, i32::from(slot) + 2);
+            if uses_armour && ((2..=5).contains(&slot) || slot == 6 && mob.ty.hooks.mount.is_some())
+            {
+                let group = if slot == 6 { 9 } else { i32::from(slot) + 2 };
+                let [points, toughness] = armour(&equipment, group);
                 defence[0] += points;
                 defence[1] += toughness;
             }
@@ -822,7 +834,10 @@ impl Game {
         if attacker.is_some() {
             mob.player_damage_ticks = 100;
         }
-        if mob.ty.hostile.is_none() && mob.ty.hooks.flight.is_none() {
+        if !mob.ty.hooks.mount.is_some_and(vanilla::mounts::Kind::llama)
+            && mob.ty.hostile.is_none()
+            && mob.ty.hooks.flight.is_none()
+        {
             mob.flee();
         }
         // A blast pushes with its own impulse, so only direct hits knock back here.
@@ -856,6 +871,18 @@ impl Game {
             );
         }
         self.infested_hit(super::effects::Living::Mob(slot));
+        if !hurt.killed
+            && let Some((_, at)) = attack.cause
+            && self
+                .entities
+                .mob(slot)
+                .ty
+                .hooks
+                .mount
+                .is_some_and(vanilla::mounts::Kind::llama)
+        {
+            self.spit(slot, at);
+        }
         let protected = hurt.killed && self.protect_death(super::effects::Living::Mob(slot), kind);
         hurt.killed &= !protected;
         if hurt.animate && !protected {
@@ -945,9 +972,17 @@ impl Game {
                 } else {
                     Vec::new()
                 };
+                let pack =
+                    (vanilla::mounts::columns(mob) > 0).then(|| vanilla::mounts::Menu::read(mob));
                 let equipped = loot::mob_equipment_drops(mob, drop_bonus, &mut self.rng);
                 for stack in drops.into_iter().chain(carried).chain(equipped) {
                     self.mob_drop(pos, stack);
+                }
+                if let Some(menu) = pack {
+                    self.mob_drop(pos, loot::farm_stack("chest", 1));
+                    for stack in menu.cargo() {
+                        self.mob_drop(pos, stack);
+                    }
                 }
                 self.drop_piglin_inventory(slot, false);
                 let points = loot::mob_experience(self.entities.mob(slot), &mut self.rng);
@@ -1039,6 +1074,7 @@ impl Game {
             );
         };
         if self.lead_interaction(index, slot, hand)
+            || self.use_mount(index, slot, hand, &held)
             || self.riding_interaction(index, slot, hand)
             || self.use_mob_item(index, slot, hand)
             || self.take_from_golem(index, slot, hand)
@@ -1360,6 +1396,25 @@ pub(super) fn pairing(mob: &Mob) -> SmallVec<[Bytes; 3]> {
         velocity: mob.sync.velocity,
     });
     let mut packets: SmallVec<[Bytes; 3]> = smallvec::smallvec![add, metadata(mob, true)];
+    if let Some(kind) = mob.ty.hooks.mount {
+        use glowberry_data::attribute as attr;
+        packets.push(encode(&play::UpdateAttributes {
+            entity_id: mob.id,
+            attributes: &[
+                (
+                    attr::MOVEMENT_SPEED.into(),
+                    mob.attribute("minecraft:movement_speed", mob.ty.speed),
+                    &[],
+                ),
+                (attr::MAX_HEALTH.into(), f64::from(mob.max_health()), &[]),
+                (
+                    attr::JUMP_STRENGTH.into(),
+                    mob.attribute("minecraft:jump_strength", kind.jump()),
+                    &[],
+                ),
+            ],
+        }));
+    }
     mob.effect_attributes(super::effects::AttributeUpdate::Join, |packet| {
         packets.push(packet)
     });
@@ -1606,8 +1661,10 @@ pub(super) fn armour(stack: &ItemStack, group: i32) -> [f32; 2] {
         5 => EquipmentSlot::Legs,
         6 => EquipmentSlot::Chest,
         7 => EquipmentSlot::Head,
+        9 => EquipmentSlot::Body,
         _ => unreachable!("armour group expected"),
     };
+    let groups: &[i32] = if group == 9 { &[0, 9] } else { &[0, group, 8] };
     let [points, toughness] = if stack.item().data().equipment_slot == Some(expected) {
         stack.item().armour()
     } else {
@@ -1617,7 +1674,7 @@ pub(super) fn armour(stack: &ItemStack, group: i32) -> [f32; 2] {
         equipment_attribute(
             stack,
             "minecraft:armor",
-            &[0, group, 8],
+            groups,
             0.0,
             f64::from(points),
             30.0,
@@ -1625,7 +1682,7 @@ pub(super) fn armour(stack: &ItemStack, group: i32) -> [f32; 2] {
         equipment_attribute(
             stack,
             "minecraft:armor_toughness",
-            &[0, group, 8],
+            groups,
             0.0,
             f64::from(toughness),
             20.0,

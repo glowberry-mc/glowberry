@@ -166,6 +166,14 @@ impl Fireball {
     pub fn accelerate(&mut self, wet: bool) {
         if let Some(kind) = self.thrown {
             self.flight_ticks = self.flight_ticks.saturating_add(1);
+            if kind == Thrown::Spit {
+                self.removed |= wet;
+                THROW_FLIGHT.apply_drag(&mut self.velocity, false);
+                if !self.no_gravity {
+                    self.velocity[1] -= 0.06;
+                }
+                return;
+            }
             if matches!(
                 kind,
                 Thrown::Rocket {

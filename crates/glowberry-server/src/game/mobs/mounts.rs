@@ -1,0 +1,387 @@
+//! Mount interactions share the passenger tree, animal goals and menu click path.
+use super::*;
+use crate::container::{OpenContainer, StorageSource};
+use crate::entity::mob::block_at;
+use std::sync::Arc;
+use vanilla::mounts::{self, Kind, Menu};
+
+impl Game {
+    pub(in crate::game) fn open_ridden_inventory(&mut self, index: usize) {
+        let id = self.players[index].controls.vehicle;
+        if let Some(slot) = self.entities.by_id(id).filter(|s| s.is_mob()) {
+            self.open_mount(index, slot);
+        } else {
+            self.open_ridden_boat(index);
+        }
+    }
+
+    fn open_mount(&mut self, index: usize, slot: Slot) {
+        let mob = self.entities.mob(slot);
+        if mob.ty.hooks.mount.is_none() || !mounts::tame(mob) || mob.age < 0 || mob.health <= 0. {
+            return;
+        }
+        let menu = Menu::read(mob);
+        let source = StorageSource::Vehicle {
+            id: mob.id,
+            opened_at: block_at(mob.pos),
+        };
+        self.close_open_container(index, false);
+        let player = &mut self.players[index];
+        player.next_container_id = player.next_container_id % 100 + 1;
+        player.open_container = Some(OpenContainer::open_storage_menu(
+            player.next_container_id,
+            crate::block_entity::StorageKind::Chest,
+            (source, None),
+            crate::game::commands::entity_display_name(&self.entities, slot),
+            &player.inventory,
+            &menu,
+            &mut Player::sink(&player.out),
+        ));
+    }
+
+    pub(in crate::game) fn sync_mount_equipment(&self, slot: Slot) {
+        let mob = self.entities.mob(slot);
+        self.broadcast_entity(
+            mob.id,
+            encode(&play::SetEquipment {
+                entity_id: mob.id,
+                slots: &[(6, mob.equipment("body")), (7, mob.equipment("saddle"))],
+            }),
+        );
+    }
+
+    pub(super) fn use_mount(
+        &mut self,
+        index: usize,
+        slot: Slot,
+        hand: Hand,
+        held: &ItemStack,
+    ) -> bool {
+        let mob = self.entities.mob(slot);
+        let Some(kind) = mob.ty.hooks.mount else {
+            return false;
+        };
+        let player = &self.players[index];
+        let id = mob.id;
+        let tame = mounts::tame(mob);
+        if !tame && kind == Kind::Skeleton {
+            return true;
+        }
+        if kind == Kind::Trader && mob.flags.leashed() && !tame {
+            return true;
+        }
+        if player.sneaking && tame && mob.age >= 0 {
+            self.open_mount(index, slot);
+            return true;
+        }
+        let name = held.item().name();
+        let creative = player.game_mode == GameMode::Creative;
+        if mob.ty.is_food(held.item()) {
+            let breed = match kind {
+                Kind::Camel => true,
+                Kind::Llama | Kind::Trader => name == "minecraft:hay_block",
+                Kind::Horse | Kind::Donkey => tags::item::HORSE_TEMPT_ITEMS.contains(held.item().0),
+                _ => false,
+            };
+            let love = tame && breed && mob.age == 0 && mob.goals.in_love() <= 0;
+            let (heal, growth, temper) = match name {
+                "minecraft:hay_block" if kind.llama() => (10., 180, 6),
+                "minecraft:hay_block" => (20., 180, 0),
+                "minecraft:sugar" => (1., 30, 3),
+                "minecraft:apple" => (3., 60, 3),
+                "minecraft:golden_carrot" => (4., 60, 5),
+                "minecraft:golden_apple" | "minecraft:enchanted_golden_apple" => (10., 240, 10),
+                "minecraft:cactus" | "minecraft:rabbit_foot" => (2., 10, 0),
+                _ => (2., 20, 3),
+            };
+            let mob = self.entities.mob_mut(slot);
+            if mob.health >= mob.max_health()
+                && mob.age >= 0
+                && !love
+                && (tame || temper == 0 || u32::from(mob.state[0]) >= kind.max_temper())
+            {
+                return true;
+            }
+            mob.health = (mob.health + heal).min(mob.max_health());
+            if mob.age < 0 {
+                mob.set_age((mob.age + growth * 20).min(0));
+            }
+            if !tame {
+                mob.state[0] = (mob.state[0] + temper).min(kind.max_temper() as u8);
+            }
+            if love {
+                self.feed_mob(index, slot, hand == Hand::Off, held.item());
+                return true;
+            }
+            self.broadcast_entity(id, metadata(self.entities.mob(slot), false));
+        } else if mob.age < 0 {
+            return true;
+        } else if tame && kind.pack() && mounts::columns(mob) == 0 && name == "minecraft:chest" {
+            // Adding columns changes every player slot number in this menu.
+            for i in 0..self.players.len() {
+                if self.players[i]
+                    .open_container
+                    .as_ref()
+                    .and_then(OpenContainer::vehicle_id)
+                    == Some(id)
+                {
+                    self.close_open_container(i, true);
+                }
+            }
+            let mob = self.entities.mob_mut(slot);
+            Arc::make_mut(mob.extra.get_or_insert_with(Default::default))
+                .insert("ChestedHorse", true);
+            let packet = metadata(mob, false);
+            self.broadcast_entity(id, packet);
+        } else if tame
+            && !held.is_empty()
+            && crate::inventory::equipment::wearable(held, mob.type_id).is_some()
+            && crate::inventory::equipment_slot(held) == Some(glowberry_data::EquipmentSlot::Body)
+            && mob.equipment("body").is_empty()
+        {
+            self.entities
+                .mob_mut(slot)
+                .equip_loot("body", &held.with_count(1));
+            self.sync_mount_equipment(slot);
+        } else {
+            if tame && !kind.llama() && self.riding_interaction(index, slot, hand) {
+                return true;
+            }
+            let player = &self.players[index];
+            if (!tame && !held.is_empty())
+                || player.sneaking
+                || player.sleep.bed.is_some()
+                || player.controls.vehicle != 0
+                || self.entities.links.riders(id).count() > usize::from(kind.camel())
+            {
+                return true;
+            }
+            self.board_player(index, id);
+            self.send_seats(id);
+            let player = &mut self.players[index];
+            player.last_tick_position = player.position;
+            player.known_movement = [0.; 3];
+            player.vitals.fall_distance = 0.;
+            return true;
+        }
+        if !creative {
+            self.players[index].inventory.consume(hand == Hand::Off, 1);
+        }
+        true
+    }
+
+    pub(in crate::game) fn tick_mount(&mut self, slot: Slot, kind: Kind) {
+        let mob = self.entities.mob(slot);
+        if mob.health <= 0. {
+            return;
+        }
+        let id = mob.id;
+        let rider = self.entities.links.riders(id).next();
+        let player = rider.and_then(|r| self.players.iter().position(|p| p.entity_id == r));
+        if kind.camel() {
+            let stand = player.is_some_and(|i| self.players[i].controls.input.0 & 1 != 0)
+                || mob.hurt_ticks > 0
+                || mob.flags.leashed();
+            let now = self.world.game_time().max(1);
+            let sitting = mounts::sitting(mob);
+            let change = if sitting {
+                stand || (!mob.no_ai && self.rng.below(1000) == 0)
+            } else {
+                !mob.no_ai
+                    && rider.is_none()
+                    && !stand
+                    && mob.on_ground
+                    && self.rng.below(2000) == 0
+            };
+            let mob = self.entities.mob_mut(slot);
+            mob.state[2] = mob.state[2].saturating_sub(1);
+            if change {
+                Arc::make_mut(mob.extra.get_or_insert_with(Default::default))
+                    .insert("LastPoseTick", if sitting { now } else { -now });
+                mob.reset_navigation();
+            }
+            if change || matches!(mob.state[2], 54 | 45) {
+                let packet = metadata(mob, false);
+                self.broadcast_entity(id, packet);
+            }
+            return;
+        }
+        if mob.no_ai || mounts::tame(mob) || kind == Kind::Skeleton {
+            return;
+        }
+        if kind == Kind::Trader && rider.is_none() {
+            let delay = if let Some(i) = self.entities.links.lead(id) {
+                let holder = self.entities.links.leads[i].holder;
+                let Some(trader) = self
+                    .entities
+                    .by_id(holder)
+                    .filter(|s| s.is_mob())
+                    .map(|s| self.entities.mob(s))
+                else {
+                    return;
+                };
+                if trader.type_id.name() != mounts::WANDERER {
+                    return;
+                }
+                trader
+                    .extra
+                    .as_ref()
+                    .and_then(|n| n.int("DespawnDelay"))
+                    .unwrap_or(0)
+            } else {
+                mob.extra
+                    .as_ref()
+                    .and_then(|n| n.int("DespawnDelay"))
+                    .unwrap_or(47999)
+            };
+            let mob = self.entities.mob_mut(slot);
+            if delay <= 1 {
+                mob.death_ticks = 20;
+                return;
+            }
+            Arc::make_mut(mob.extra.get_or_insert_with(Default::default))
+                .insert("DespawnDelay", delay - 1);
+        }
+        if let Some(index) = player
+            && self.rng.below(50) == 0
+        {
+            let mob = self.entities.mob_mut(slot);
+            let success = self.rng.below(kind.max_temper()) < u32::from(mob.state[0]);
+            if success {
+                vanilla::companions::tame(mob, self.players[index].uuid);
+                Arc::make_mut(mob.extra.get_or_insert_with(Default::default)).insert("Tame", true);
+                let packet = metadata(mob, false);
+                self.broadcast_entity(id, packet);
+                self.trigger(
+                    index,
+                    "minecraft:tame_animal",
+                    crate::game::advancements::Event {
+                        mob: Some(slot),
+                        ..Default::default()
+                    },
+                );
+            } else {
+                mob.state[0] = (mob.state[0] + 5).min(kind.max_temper() as u8);
+                self.dismount(index);
+            }
+            self.broadcast_entity(
+                id,
+                encode(&play::EntityEvent {
+                    entity_id: id,
+                    event: if success { 7 } else { 6 },
+                }),
+            );
+        }
+    }
+}
+
+impl Game {
+    fn caravan_depth(&self, mut slot: Slot) -> Option<u8> {
+        for depth in 0..8 {
+            let mob = self.entities.mob(slot);
+            if mob.health <= 0. || !mob.ty.hooks.mount.is_some_and(Kind::llama) {
+                return None;
+            }
+            if mob.flags.leashed() {
+                return Some(depth);
+            }
+            slot = self
+                .entities
+                .by_id(mob.goal_target)
+                .filter(|s| s.is_mob())?;
+        }
+        None
+    }
+    pub(super) fn mount_goal(&mut self, slot: Slot, target: Option<Target>) -> Option<Target> {
+        let mob = self.entities.mob(slot);
+        let Some(kind) = mob.ty.hooks.mount else {
+            return target;
+        };
+        if mounts::sitting(mob) {
+            return Some(Target {
+                feet: mob.pos,
+                eyes: None,
+                pursuit: Some(Pursuit::Hold),
+            });
+        }
+        if !kind.llama() || mob.no_ai || mob.age < 0 || mob.goals.in_love() > 0 {
+            return target;
+        }
+        if mob.flags.leashed() {
+            self.entities.mob_mut(slot).goal_target = 0;
+            return target;
+        }
+        let mut head = self.entities.by_id(mob.goal_target).filter(|s| {
+            s.is_mob()
+                && self.caravan_depth(*s).is_some()
+                && distance_squared(mob.pos, self.entities.mob(*s).pos) < 676.
+        });
+        if head.is_none() && mob.goal_update() {
+            let mut nearest = 100.;
+            let mut area = mob.bbox();
+            for (i, r) in [9., 4., 9.].into_iter().enumerate() {
+                area.min[i] -= r;
+                area.max[i] += r;
+            }
+            self.entities.visit_sections(&area, |s| {
+                if s == slot || !s.is_mob() || self.caravan_depth(s).is_none_or(|d| d >= 7) {
+                    return;
+                }
+                let other = self.entities.mob(s);
+                let d = distance_squared(mob.pos, other.pos);
+                if d < 4.
+                    || d >= nearest
+                    || self.entities.mob_slots().any(|t| {
+                        let tail = self.entities.mob(t);
+                        tail.ty.hooks.mount.is_some_and(Kind::llama) && tail.goal_target == other.id
+                    })
+                {
+                    return;
+                }
+                nearest = d;
+                head = Some(s);
+            });
+        }
+        let Some(head) = head else {
+            self.entities.mob_mut(slot).goal_target = 0;
+            return target;
+        };
+        let other = self.entities.mob(head);
+        let (id, feet) = (other.id, other.pos);
+        self.entities.mob_mut(slot).goal_target = id;
+        Some(Target {
+            feet,
+            eyes: None,
+            pursuit: Some(Pursuit::Visit {
+                speed: 2.1,
+                close: 2.,
+            }),
+        })
+    }
+
+    pub(super) fn spit(&mut self, slot: Slot, at: [f64; 3]) {
+        let mob = self.entities.mob(slot);
+        if mob.no_ai || distance_squared(mob.pos, at) > 400. {
+            return;
+        }
+        let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
+        let [x, y, z] = mob.pos;
+        let pos = [
+            x - sin * (mob.ty.width + 1.) * 0.5,
+            y + mob.dimensions()[2] - 0.1,
+            z + cos * (mob.ty.width + 1.) * 0.5,
+        ];
+        let mut dir = std::array::from_fn(|i| at[i] - pos[i]);
+        dir[1] += 0.6 + dir[0].hypot(dir[2]) * 0.2;
+        let mut ball =
+            crate::entity::fireball::Fireball::new(crate::host::uuid().as_u128(), pos, dir);
+        ball.id = self.next_entity_id;
+        self.next_entity_id += 1;
+        ball.owner = mob.uuid.as_u128();
+        ball.owner_id = mob.id;
+        ball.thrown = Some(projectile::Thrown::Spit);
+        ball.velocity = projectile::launch(dir, 1.5, 10., &mut self.rng);
+        ball.rotation = projectile::angles(ball.velocity);
+        self.entities.add_fireball(ball);
+    }
+}

@@ -109,7 +109,7 @@ pub(super) static WITCH_TYPE: MobType = MobType {
     ..skeleton::SKELETON
 };
 
-pub(super) static SKELETON_HORSE: MobType = MobType {
+pub(super) const SKELETON_HORSE: MobType = MobType {
     riding: &Riding {
         height: |_| 1.31875,
         saddle: Some(Saddle {
@@ -133,6 +133,7 @@ pub(super) static SKELETON_HORSE: MobType = MobType {
     food: None,
     sounds: &sounds!("skeleton_horse"),
     hooks: MobHooks {
+        mount: Some(mounts::Kind::Skeleton),
         metadata: Some(|mob, values| {
             let tame = mob
                 .extra

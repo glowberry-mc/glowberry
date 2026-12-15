@@ -8,7 +8,7 @@ use super::{
 use crate::entity::{
     BOATS, CARTS, Slot, boat,
     item::BLOCK_DROP_DELAY,
-    mob::{Hazard, Mob, Pursuit, Target, block_at},
+    mob::{Hazard, Mob, Pursuit, Target, block_at, vanilla::mounts},
     physics,
     riding::{Drive, Exit, Steering, Vehicle, put_on_saddle},
     saved::{EntityTree, read_uuid, uuid_words},
@@ -42,7 +42,7 @@ fn controls(player: &Player, mob: &Mob) -> bool {
         return false;
     }
     match steering(mob) {
-        Some(Steering::Jump) => true,
+        Some(Steering::Jump) => mounts::tame(mob) && !mounts::sitting(mob),
         Some(Steering::Stick { item, .. }) => {
             [player.inventory.main_hand(), player.inventory.off_hand()]
                 .iter()
@@ -83,7 +83,11 @@ fn steering_speed(mob: &mut Mob) -> f32 {
 }
 
 fn jump_velocity(mob: &Mob, power: f64) -> f64 {
-    power * mob.attribute("minecraft:jump_strength", 0.7)
+    power
+        * mob.attribute(
+            "minecraft:jump_strength",
+            mob.ty.hooks.mount.map_or(0.7, mounts::Kind::jump),
+        )
 }
 
 pub(super) fn contact_push(from: [f64; 3], to: [f64; 3]) -> Option<[f64; 2]> {
@@ -195,13 +199,7 @@ impl Game {
             return false;
         };
         let horse = matches!(rules.steering, Steering::Jump);
-        if mob.age < 0
-            || horse
-                && !mob
-                    .extra
-                    .as_ref()
-                    .is_some_and(|n| n.bool("Tame") == Some(true))
-        {
+        if mob.age < 0 || horse && !mounts::tame(mob) {
             return false;
         }
         let tool = match hand {
@@ -264,14 +262,23 @@ impl Game {
 
     pub(super) fn board_player(&mut self, index: usize, id: i32) {
         let player = &mut self.players[index];
-        // Boarding a boat puts the first player ahead of a mob already aboard.
-        let first = self.entities.by_id(id).is_some_and(|s| s.pool() == BOATS)
-            && self
-                .entities
-                .links
-                .riders(id)
-                .next()
-                .is_some_and(|r| self.entities.by_id(r).is_some());
+        // Boarding a boat or camel puts the first player ahead of a mob already aboard.
+        let first = self.entities.by_id(id).is_some_and(|s| {
+            s.pool() == BOATS
+                || s.is_mob()
+                    && self
+                        .entities
+                        .mob(s)
+                        .ty
+                        .hooks
+                        .mount
+                        .is_some_and(mounts::Kind::camel)
+        }) && self
+            .entities
+            .links
+            .riders(id)
+            .next()
+            .is_some_and(|r| self.entities.by_id(r).is_some());
         self.entities
             .links
             .board_player(id, player.entity_id, first);
@@ -400,6 +407,12 @@ impl Game {
     pub(super) fn charge_jump(&mut self, index: usize, strength: u8) {
         if let Some(Vehicle::Mob(slot)) = self.vehicle(index)
             && matches!(steering(self.entities.mob(slot)), Some(Steering::Jump))
+            && self
+                .entities
+                .links
+                .riders(self.entities.mob(slot).id)
+                .next()
+                == Some(self.players[index].entity_id)
             && controls(&self.players[index], self.entities.mob(slot))
         {
             self.players[index].controls.jump = Some(strength);
@@ -462,7 +475,9 @@ impl Game {
                 forward *= 0.25;
             }
             sideways = (key(4) - key(8)) * 0.5;
+            let camel = mob.ty.hooks.mount.is_some_and(mounts::Kind::camel);
             if let Some(charge) = player.controls.jump.take()
+                && (!camel || mob.state[2] == 0)
                 && mob.on_ground
             {
                 let power = if charge >= 90 {
@@ -470,8 +485,17 @@ impl Game {
                 } else {
                     0.4 + f64::from(charge) / 225.
                 };
-                mob.vel[1] = jump_velocity(mob, power);
-                if forward > 0. {
+                if camel {
+                    let [x, z] = player.forward();
+                    let distance = 22.2222 * mob.speed() * power;
+                    mob.vel[0] += distance * x;
+                    mob.vel[2] += distance * z;
+                    mob.vel[1] = jump_velocity(mob, power) * 1.4285;
+                    mob.state[2] = 55;
+                } else {
+                    mob.vel[1] = jump_velocity(mob, power);
+                }
+                if !camel && forward > 0. {
                     let [x, z] = player.forward();
                     mob.vel[0] += 0.4 * x * power;
                     mob.vel[2] += 0.4 * z * power;
@@ -511,7 +535,10 @@ impl Game {
         };
         let player = &self.players[index];
         let mob = self.entities.mob(slot);
-        if player.awaiting_teleport.is_some() || !controls(player, mob) {
+        if self.entities.links.riders(mob.id).next() != Some(player.entity_id)
+            || player.awaiting_teleport.is_some()
+            || !controls(player, mob)
+        {
             return;
         }
         let before = mob.pos;

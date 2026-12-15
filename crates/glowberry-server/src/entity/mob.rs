@@ -297,6 +297,7 @@ pub enum ItemUse {
 }
 
 pub struct MobHooks {
+    pub mount: Option<vanilla::mounts::Kind>,
     pub item_use: Option<ItemUse>,
     pub avoids: Option<(f64, &'static [vanilla::companions::Companion])>,
     pub prey: &'static [&'static str],
@@ -436,6 +437,7 @@ impl MobHooks {
     pub const DEFAULT: Self = Self {
         scaled_attributes: &[],
         item_use: None,
+        mount: None,
         avoids: None,
         prey: &[],
 
@@ -507,7 +509,15 @@ impl MobType {
     }
 
     pub fn tempts(&self, item: ItemId) -> bool {
-        self.tempt_item.is_some_and(|name| item.name() == name) || self.is_food(item)
+        match self.hooks.mount {
+            Some(
+                vanilla::mounts::Kind::Horse
+                | vanilla::mounts::Kind::Donkey
+                | vanilla::mounts::Kind::Mule,
+            ) => glowberry_data::tags::item::HORSE_TEMPT_ITEMS.contains(item.0),
+            Some(k) if k.llama() => glowberry_data::tags::item::LLAMA_TEMPT_ITEMS.contains(item.0),
+            _ => self.tempt_item.is_some_and(|name| item.name() == name) || self.is_food(item),
+        }
     }
 
     pub fn is_food(&self, item: ItemId) -> bool {
@@ -1002,7 +1012,15 @@ impl Mob {
 
     pub fn dimensions(&self) -> [f64; 3] {
         let ty = self.ty;
-        let base = if self.age >= 0 {
+        let base = if vanilla::mounts::sitting(self) {
+            let scale = if self.age < 0 { 0.5 } else { 1. };
+            [
+                ty.width,
+                ty.height - 1.43_f32 as f64,
+                ty.eye_height - 1.43_f32 as f64,
+            ]
+            .map(|v| v * scale)
+        } else if self.age >= 0 {
             [ty.width, ty.height, ty.eye_height]
         } else if let Some(baby) = ty.hooks.baby_dimensions {
             baby
@@ -1032,7 +1050,12 @@ impl Mob {
         let adjustment = crate::effects::freezing_slowdown(self.frozen_ticks)
             + f64::from(self.effects.location_speed());
         let Some(hostile) = &self.ty.hostile else {
-            return (self.ty.speed
+            let base = if self.ty.hooks.mount.is_some() {
+                self.attribute("minecraft:movement_speed", self.ty.speed)
+            } else {
+                self.ty.speed
+            };
+            return (base
                 + self.ty.hooks.speed_bonus.map_or(0.0, |bonus| bonus(self))
                 + adjustment)
                 * self.effects.move_multiplier();
