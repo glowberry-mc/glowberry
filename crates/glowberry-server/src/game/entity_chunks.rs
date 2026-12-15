@@ -109,6 +109,7 @@ impl Game {
                 self.entities.add_eye(entity)
             }
             StoredEntity::Mob(mut mob) => {
+                crate::entity::mob::vanilla::mounts::start_pose(&mut mob, self.world.game_time());
                 if let Some(villager) = mob.villager_mut() {
                     self.restore_villager_claims(villager);
                 }

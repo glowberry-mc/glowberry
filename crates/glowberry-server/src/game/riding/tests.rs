@@ -1498,6 +1498,8 @@ fn idle_mounts_match_vanilla() {
     let mut game = open_game_with_mobs(&dir.0, MobRegistry::vanilla(), false);
     load(&mut game, WEST);
     game.rng = crate::rng::Rng::seeded(25);
+    let start = 100_000;
+    game.world.tick_at(start);
     let mut camels = Vec::new();
     let mut expected = [Vec::new(), Vec::new()];
     let mut previous = 0;
@@ -1509,6 +1511,7 @@ fn idle_mounts_match_vanilla() {
                 .summon_command("minecraft:camel", [8.5, -60., 8.5], None)
                 .unwrap();
             game.entities.mob_mut(s).on_ground = true;
+            assert_eq!(mounts::pose(game.entities.mob(s)), start + time);
             camels.push(s);
         } else {
             expected[usize::from(row[4] == "true")].push(time - previous);
@@ -1518,7 +1521,7 @@ fn idle_mounts_match_vanilla() {
     assert_eq!(camels.len(), 30);
     let mut actual = [Vec::new(), Vec::new()];
     for tick in 1..=7200 {
-        game.world.tick_at(tick);
+        game.world.tick_at(start + tick);
         for &s in &camels {
             let last = mounts::pose(game.entities.mob(s));
             game.tick_mount(s, mounts::Kind::Camel);
@@ -1646,6 +1649,9 @@ fn check_wolf_avoidance(distance_squared: f64) {
     }
     let [x, _, z] = game.entities.mob(wolf).pos;
     let distance = (x - 8.5).hypot(z - 4.5);
-    assert!(distance > 3. && distance_squared > 9., "{distance}");
+    assert!(
+        (distance - distance_squared.sqrt()).abs() < 0.75,
+        "{distance}"
+    );
     game.shutdown();
 }
