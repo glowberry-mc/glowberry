@@ -26,7 +26,7 @@ use glowberry_protocol::{
 use crate::{
     block::{DirectionExt, relative},
     block_entity::{
-        STORAGE_SLOTS, StorageKind,
+        STORAGE_SLOTS, StorageItems, StorageKind,
         furnace::{self, Furnace, FurnaceKind},
     },
     crafting,
@@ -69,6 +69,9 @@ pub trait BlockEntityStore {
         None
     }
 
+    fn crafter(&self, _pos: BlockPos) -> Option<&StorageItems> {
+        None
+    }
     fn brewing(&self, _pos: BlockPos) -> Option<[i16; 4]> {
         None
     }
@@ -105,6 +108,10 @@ impl BlockEntityStore for World {
             crate::block_entity::display::Contents::Disc { position, .. } => Some(*position as i16),
             _ => None,
         }
+    }
+
+    fn crafter(&self, pos: BlockPos) -> Option<&StorageItems> {
+        Some(&self.block_entity(pos)?.as_storage()?.items)
     }
 
     fn brewing(&self, pos: BlockPos) -> Option<[i16; 4]> {
@@ -200,7 +207,7 @@ pub enum ContainerKind {
         primary: StorageSource,
         /// The `LEFT` half (slots 27..54) of a double chest, if paired.
         secondary: Option<MenuBlock>,
-        properties: [i16; 4],
+        properties: [i16; 10],
     },
 }
 
@@ -380,7 +387,11 @@ impl OpenContainer {
             _ => "minecraft:generic_9x3",
         });
         let storage_slots = store.mount().map_or_else(
-            || menu_slots(kind) + usize::from(secondary.is_some()) * STORAGE_SLOTS,
+            || {
+                kind.slots()
+                    + usize::from(kind == StorageKind::Crafter)
+                    + usize::from(secondary.is_some()) * STORAGE_SLOTS
+            },
             |m| m.slot_count(),
         );
         if let Some(m) = store.mount() {
@@ -406,7 +417,7 @@ impl OpenContainer {
                 kind,
                 primary,
                 secondary,
-                properties: [0; 4],
+                properties: [0; 10],
             },
         };
         container.send_all(inventory, store, send);
@@ -491,6 +502,7 @@ impl OpenContainer {
                 block, properties, ..
             } => {
                 let view = StorageReadView {
+                    preview: ItemStack::EMPTY,
                     primary: block.pos,
                     secondary: None,
                     store,
@@ -523,6 +535,7 @@ impl OpenContainer {
                 properties,
             } => {
                 let view = StorageReadView {
+                    preview: preview(store, *kind, primary.pos()),
                     primary: primary.pos(),
                     secondary: secondary.map(|block| block.pos),
                     store,
@@ -530,21 +543,7 @@ impl OpenContainer {
                     kind: Some(*kind),
                 };
                 self.sync.send_all(&view, &self.carried, send);
-                if *kind == StorageKind::BrewingStand
-                    && let Some(values) = store.brewing(primary.pos())
-                {
-                    sync_properties(self.sync.container_id, properties, values, true, send);
-                } else if kind.is_chest()
-                    && secondary.is_none()
-                    && let Some(value) = store.playlist(primary.pos())
-                {
-                    properties[0] = value;
-                    send(encode(&ContainerSetData {
-                        container_id: self.sync.container_id,
-                        id: 0,
-                        value,
-                    }));
-                }
+                view.sync_data(self.sync.container_id, properties, true, send);
             }
         }
     }
@@ -596,6 +595,7 @@ impl OpenContainer {
                 block, properties, ..
             } => {
                 let view = StorageReadView {
+                    preview: ItemStack::EMPTY,
                     primary: block.pos,
                     secondary: None,
                     store,
@@ -628,6 +628,7 @@ impl OpenContainer {
                 properties,
             } => {
                 let view = StorageReadView {
+                    preview: preview(store, *kind, primary.pos()),
                     primary: primary.pos(),
                     secondary: secondary.map(|block| block.pos),
                     store,
@@ -635,22 +636,7 @@ impl OpenContainer {
                     kind: Some(*kind),
                 };
                 self.sync.send_changes(&view, &self.carried, send);
-                if *kind == StorageKind::BrewingStand
-                    && let Some(values) = store.brewing(primary.pos())
-                {
-                    sync_properties(self.sync.container_id, properties, values, false, send);
-                } else if kind.is_chest()
-                    && secondary.is_none()
-                    && let Some(value) = store.playlist(primary.pos())
-                    && properties[0] != value
-                {
-                    properties[0] = value;
-                    send(encode(&ContainerSetData {
-                        container_id: self.sync.container_id,
-                        id: 0,
-                        value,
-                    }));
-                }
+                view.sync_data(self.sync.container_id, properties, false, send);
             }
         }
     }
@@ -729,6 +715,7 @@ impl OpenContainer {
                 ..
             } => {
                 let mut view = StorageView {
+                    preview: preview(store, *kind, primary.pos()),
                     primary: primary.pos(),
                     kind: *kind,
                     secondary: secondary.map(|block| block.pos),
@@ -1227,12 +1214,21 @@ impl MenuSlots for CraftingView<'_> {
     }
 }
 
-fn menu_slots(kind: StorageKind) -> usize {
-    // The crafter's last slot is a preview and never belongs to the inventory.
-    kind.slots() + usize::from(kind == StorageKind::Crafter)
+// Vanilla appends the read-only preview after the player's hotbar.
+const PREVIEW: usize = 9 + PLAYER_SLOTS;
+
+fn preview(store: &impl BlockEntityStore, kind: StorageKind, pos: BlockPos) -> ItemStack {
+    if kind == StorageKind::Crafter
+        && let Some(StorageItems::Crafter { slots, .. }) = store.crafter(pos)
+        && let Some(recipe) = crafting::automatic(slots)
+    {
+        return recipe.result;
+    }
+    ItemStack::EMPTY
 }
 
 struct StorageReadView<'a, S: BlockEntityStore> {
+    preview: ItemStack,
     primary: BlockPos,
     kind: Option<StorageKind>,
     secondary: Option<BlockPos>,
@@ -1241,9 +1237,37 @@ struct StorageReadView<'a, S: BlockEntityStore> {
 }
 
 impl<S: BlockEntityStore> StorageReadView<'_, S> {
+    fn sync_data(&self, id: i32, known: &mut [i16; 10], full: bool, send: &mut impl FnMut(Bytes)) {
+        match self.kind {
+            Some(StorageKind::BrewingStand) => {
+                if let Some(values) = self.store.brewing(self.primary) {
+                    sync_properties(id, known.first_chunk_mut().unwrap(), values, full, send);
+                }
+            }
+            Some(StorageKind::Crafter) => {
+                if let Some(StorageItems::Crafter {
+                    disabled,
+                    triggered,
+                    ..
+                }) = self.store.crafter(self.primary)
+                {
+                    let mut values = std::array::from_fn(|i| i16::from(disabled & (1 << i) != 0));
+                    values[9] = i16::from(*triggered);
+                    sync_properties(id, known, values, full, send);
+                }
+            }
+            Some(kind) if kind.is_chest() && self.secondary.is_none() => {
+                if let Some(value) = self.store.playlist(self.primary) {
+                    sync_properties(id, known.first_chunk_mut().unwrap(), [value], full, send);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn primary_slots(&self) -> usize {
         self.store.mount().map_or_else(
-            || self.kind.map_or(furnace::SLOTS, menu_slots),
+            || self.kind.map_or(furnace::SLOTS, StorageKind::slots),
             |m| m.slot_count(),
         )
     }
@@ -1255,10 +1279,13 @@ impl<S: BlockEntityStore> StorageReadView<'_, S> {
 
 impl<S: BlockEntityStore> MenuSlots for StorageReadView<'_, S> {
     fn len(&self) -> usize {
-        self.container_slots() + PLAYER_SLOTS
+        self.container_slots() + PLAYER_SLOTS + usize::from(self.kind == Some(StorageKind::Crafter))
     }
 
     fn get(&self, slot: usize) -> &ItemStack {
+        if self.kind == Some(StorageKind::Crafter) && slot == PREVIEW {
+            return &self.preview;
+        }
         let n = self.container_slots();
         if slot < self.primary_slots() {
             match self.kind {
@@ -1293,6 +1320,7 @@ impl<S: BlockEntityStore> MenuSlots for StorageReadView<'_, S> {
 }
 
 struct StorageView<'a, S: BlockEntityStore> {
+    preview: ItemStack,
     primary: BlockPos,
     kind: StorageKind,
     secondary: Option<BlockPos>,
@@ -1304,7 +1332,7 @@ impl<S: BlockEntityStore> StorageView<'_, S> {
     fn primary_slots(&self) -> usize {
         self.store
             .mount()
-            .map_or_else(|| menu_slots(self.kind), |m| m.slot_count())
+            .map_or_else(|| self.kind.slots(), |m| m.slot_count())
     }
 
     fn container_slots(&self) -> usize {
@@ -1314,10 +1342,13 @@ impl<S: BlockEntityStore> StorageView<'_, S> {
 
 impl<S: BlockEntityStore> MenuSlots for StorageView<'_, S> {
     fn len(&self) -> usize {
-        self.container_slots() + PLAYER_SLOTS
+        self.container_slots() + PLAYER_SLOTS + usize::from(self.kind == StorageKind::Crafter)
     }
 
     fn get(&self, slot: usize) -> &ItemStack {
+        if self.kind == StorageKind::Crafter && slot == PREVIEW {
+            return &self.preview;
+        }
         let n = self.container_slots();
         if self.kind == StorageKind::EnderChest && slot < n {
             &self.inventory.ender.as_ref().expect("open ender chest")[slot]
@@ -1333,6 +1364,9 @@ impl<S: BlockEntityStore> MenuSlots for StorageView<'_, S> {
 
     fn set(&mut self, slot: usize, stack: ItemStack) {
         let n = self.container_slots();
+        if self.kind == StorageKind::Crafter && slot == PREVIEW {
+            return;
+        }
         if self.kind == StorageKind::EnderChest && slot < n {
             self.inventory.ender.as_mut().expect("open ender chest")[slot] = stack;
         } else if slot < self.primary_slots() {
@@ -1344,6 +1378,9 @@ impl<S: BlockEntityStore> MenuSlots for StorageView<'_, S> {
                 self.inventory.took_potion = true;
             }
             self.store.set_storage_slot(self.primary, slot, stack);
+            if self.kind == StorageKind::Crafter {
+                self.preview = preview(self.store, self.kind, self.primary);
+            }
         } else if slot < n {
             let sec = self.secondary.expect("double chest has secondary");
             self.store
@@ -1354,6 +1391,9 @@ impl<S: BlockEntityStore> MenuSlots for StorageView<'_, S> {
     }
 
     fn accepts(&self, slot: usize, stack: &ItemStack) -> bool {
+        if self.kind == StorageKind::Crafter && slot == PREVIEW {
+            return false;
+        }
         if slot >= self.container_slots() {
             return true;
         }
@@ -1362,21 +1402,19 @@ impl<S: BlockEntityStore> MenuSlots for StorageView<'_, S> {
         }
         match self.kind {
             StorageKind::ShulkerBox => !tags::item::SHULKER_BOXES.contains(stack.item().0),
-            StorageKind::Crafter => {
-                slot < self.kind.slots()
-                    && !self
-                        .store
-                        .metadata(self.primary)
-                        .and_then(|data| data.int_array("disabled_slots"))
-                        .is_some_and(|disabled| disabled.contains(&(slot as i32)))
-            }
+            StorageKind::Crafter => matches!(self.store.crafter(self.primary),
+                Some(StorageItems::Crafter { disabled, .. }) if disabled & (1 << slot) == 0),
             StorageKind::BrewingStand => crate::block_entity::brewing::accepts(slot, stack),
             _ => true,
         }
     }
 
     fn can_take(&self, slot: usize) -> bool {
-        self.kind != StorageKind::Crafter || slot != self.kind.slots()
+        self.kind != StorageKind::Crafter || slot != PREVIEW
+    }
+
+    fn can_gather(&self, slot: usize) -> bool {
+        self.can_take(slot)
     }
 
     fn limit(&self, slot: usize, stack: &ItemStack) -> i32 {
@@ -1545,6 +1583,7 @@ mod tests {
             let mut inventory = Inventory::new();
             inventory.set_slot(9, moving.clone());
             let mut view = StorageView {
+                preview: ItemStack::EMPTY,
                 primary: pos,
                 kind: StorageKind::BrewingStand,
                 secondary: None,

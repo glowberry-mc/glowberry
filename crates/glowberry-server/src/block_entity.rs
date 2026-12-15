@@ -174,12 +174,18 @@ enum Cooldown {
     Ready,
 }
 
-/// Five-slot machines use the spare space in the inventory allocation for
+/// Machines with smaller grids use the spare space in the inventory allocation for
 /// their timers. Even a chest still fits in the original 27 slots and one word.
 #[derive(Clone, Debug)]
 #[allow(clippy::large_enum_variant)]
 pub enum StorageItems {
     Ordinary([ItemStack; STORAGE_SLOTS]),
+    Crafter {
+        slots: [ItemStack; 9],
+        disabled: u16,
+        triggered: bool,
+        remaining: i32,
+    },
     Hopper {
         slots: [ItemStack; 5],
         /// Remaining ticks off-world, and an absolute game tick while loaded.
@@ -197,6 +203,7 @@ impl Deref for StorageItems {
     fn deref(&self) -> &Self::Target {
         match self {
             Self::Ordinary(slots) => slots,
+            Self::Crafter { slots, .. } => slots,
             Self::Hopper { slots, .. } | Self::Stand { slots, .. } => slots,
         }
     }
@@ -206,6 +213,7 @@ impl DerefMut for StorageItems {
     fn deref_mut(&mut self) -> &mut Self::Target {
         match self {
             Self::Ordinary(slots) => slots,
+            Self::Crafter { slots, .. } => slots,
             Self::Hopper { slots, .. } | Self::Stand { slots, .. } => slots,
         }
     }
@@ -216,6 +224,12 @@ impl StorageBlockEntity {
         Self {
             kind,
             items: Box::new(match kind {
+                StorageKind::Crafter => StorageItems::Crafter {
+                    slots: Default::default(),
+                    disabled: 0,
+                    triggered: false,
+                    remaining: 0,
+                },
                 StorageKind::Hopper => StorageItems::Hopper {
                     slots: Default::default(),
                     cooldown: -1,
@@ -553,6 +567,7 @@ impl BlockEntityData {
                 })
         ) || matches!(self, Self::Display(d) if matches!(&d.contents, display::Contents::Disc { item, .. } if !item.is_empty()))
             || matches!(self, Self::Hive(hive) if !hive.occupants().is_empty())
+            || matches!(self, Self::Storage(s) if matches!(&*s.items, StorageItems::Crafter { remaining: 1.., .. }))
     }
 
     pub fn from_nbt(nbt: Box<Compound>) -> Self {
@@ -694,6 +709,33 @@ fn parse_storage(kind: StorageKind, nbt: Compound) -> StorageBlockEntity {
             }
         }
     }
+    if let StorageItems::Crafter {
+        slots,
+        disabled,
+        remaining,
+        triggered,
+    } = &mut *storage.items
+    {
+        *remaining = extra
+            .int("crafting_ticks_remaining")
+            .unwrap_or_default()
+            .max(0);
+        *triggered = extra.int("triggered") == Some(1);
+        for &slot in extra.int_array("disabled_slots").unwrap_or_default() {
+            if (0..9).contains(&slot) && slots[slot as usize].is_empty() {
+                *disabled |= 1 << slot;
+            }
+        }
+        for key in ["disabled_slots", "triggered", "crafting_ticks_remaining"] {
+            extra.remove(key);
+        }
+        if extra.byte("keepPacked") == Some(0) {
+            extra.remove("keepPacked");
+        }
+        if extra.compound("components").is_some_and(Compound::is_empty) {
+            extra.remove("components");
+        }
+    }
     if let StorageItems::Stand { slots, progress } = &mut *storage.items {
         *progress = brewing::Progress::load(&mut extra, slots);
     }
@@ -759,6 +801,28 @@ impl BlockEntityData {
                     nbt.insert("components", Compound::new());
                 }
                 save_items(&mut nbt, &storage.items);
+                if let StorageItems::Crafter {
+                    disabled,
+                    remaining,
+                    triggered,
+                    ..
+                } = &*storage.items
+                {
+                    nbt.insert("components", Compound::new());
+                    if !nbt.contains("Items") {
+                        nbt.insert("Items", Tag::list(Vec::new()));
+                    }
+                    nbt.insert("triggered", i32::from(*triggered));
+                    nbt.insert("crafting_ticks_remaining", *remaining);
+                    nbt.insert(
+                        "disabled_slots",
+                        Tag::int_array(
+                            (0..9)
+                                .filter(|i| disabled & (1 << i) != 0)
+                                .collect::<Vec<_>>(),
+                        ),
+                    );
+                }
                 if let StorageItems::Stand { progress, .. } = &*storage.items {
                     if !nbt.contains("Items") {
                         nbt.insert("Items", Tag::list(Vec::new()));

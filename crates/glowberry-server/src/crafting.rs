@@ -23,11 +23,15 @@ use crate::{
     recipe_book::RecipeBook,
 };
 
-struct Craft {
+pub(crate) struct Craft {
     recipe: &'static CraftingRecipe,
-    result: ItemStack,
+    pub result: ItemStack,
     /// A book or patterned banner remains in its original cell.
-    keep: Option<usize>,
+    pub keep: Option<usize>,
+}
+
+pub(crate) fn automatic(grid: &[ItemStack; 9]) -> Option<Craft> {
+    find(3, 3, grid)
 }
 
 fn find(width: usize, height: usize, grid: &[ItemStack]) -> Option<Craft> {

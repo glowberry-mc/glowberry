@@ -401,8 +401,21 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
 }
 
 fn drain_trace(out: &mut String, prefix: &str, layout: &Layout<'_>, game: &mut Game) {
+    use glowberry_terrain::random::{Legacy, Rng};
+    let mut random = Legacy::new(42);
     for traced in game.world.trace.iter_mut().flat_map(|v| v.drain(..)) {
         match traced {
+            Traced::Eject(pos, facing, item, count) if layout.name.starts_with("craft_") => {
+                let ([x, y, z], [vx, vy, vz]) =
+                    super::ejection(pos, facing, || random.next_double());
+                writeln!(
+                    out,
+                    "{prefix}eject {count} {} {x} {} {z} {vx} {vy} {vz}",
+                    item.name(),
+                    y - f64::from(layout.y)
+                )
+                .unwrap();
+            }
             Traced::Set(pos, state) if layout.inside(pos) => {
                 writeln!(out, "{prefix}s {}={}", layout.at(pos), state.id()).unwrap();
             }
@@ -899,6 +912,41 @@ fn run(layouts: &[Layout<'_>]) -> String {
                     out.push('\n');
                 }
             }
+            if layout.name.starts_with("craft_") {
+                let pos = BlockPos::new(layout.bounds[0] + 4, layout.y, 4);
+                let data = game
+                    .world
+                    .block_entity(pos)
+                    .unwrap()
+                    .data
+                    .save_nbt(pos, game.world.game_time());
+                writeln!(
+                    out,
+                    "{prefix}craft {} {} {:?}",
+                    data.int("crafting_ticks_remaining").unwrap(),
+                    data.int("triggered").unwrap(),
+                    data.int_array("disabled_slots").unwrap()
+                )
+                .unwrap();
+                for at in [pos, BlockPos::new(pos.x + 1, pos.y, pos.z)] {
+                    if StorageKind::for_block(game.world.block(at).block()).is_none() {
+                        continue;
+                    }
+                    write!(out, "{prefix}grid {}", layout.at(at)).unwrap();
+                    if let Some(storage) = game.world.block_entity(at).and_then(|e| e.as_storage())
+                    {
+                        for (i, stack) in storage
+                            .items
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, s)| !s.is_empty())
+                        {
+                            write!(out, " {i}={}x{}", stack.item().name(), stack.count()).unwrap();
+                        }
+                    }
+                    out.push('\n');
+                }
+            }
             if layout.name.starts_with("dispense_") {
                 let mut seen = std::collections::HashSet::new();
                 for action in &layout.actions {
@@ -1072,6 +1120,13 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
                 .collect::<Vec<_>>()
                 .join(" ");
         }
+        if kind == "eject" {
+            let mut parts: Vec<_> = rest.split_whitespace().map(str::to_owned).collect();
+            for field in &mut parts[2..] {
+                *field = format!("{:.10}", field.parse::<f64>().unwrap());
+            }
+            rest = parts.join(" ");
+        }
         if kind == "n" && case != "rocket_dispensers" {
             rest = entity_summary(case, &rest);
         }
@@ -1082,7 +1137,9 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
             rest = format!("{height:.3} {}", fields[3]);
         }
         // Keep container effects in order relative to block writes and events.
-        let kind = if (case.starts_with("lectern_") && matches!(kind, "s" | "l" | "p"))
+        let kind = if (case.starts_with("craft_")
+            && matches!(kind, "s" | "l" | "e" | "p" | "eject"))
+            || (case.starts_with("lectern_") && matches!(kind, "s" | "l" | "p"))
             || ((case.starts_with("dispense_")
                 || case == "dispensers"
                 || case.starts_with("shulker_")
@@ -1132,7 +1189,8 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
                 items.push("wool".into());
             }
         }
-        if *name == "shulker_colours"
+        if name.starts_with("craft_")
+            || *name == "shulker_colours"
             || name.starts_with("interact_")
             || name.starts_with("dispense_")
         {

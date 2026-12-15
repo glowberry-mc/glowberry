@@ -53,6 +53,7 @@ public final class StorageProbe {
                 if (args.length > 0 && args[0].equals("boats")) probe.boats();
                 else if (args.length > 0 && args[0].equals("bundles")) probe.bundles();
                 else if (args.length > 0 && args[0].equals("beacon")) probe.beacon();
+                else if (args.length > 0 && args[0].equals("crafter")) probe.crafter();
                 else if (args.length > 0 && args[0].equals("jukebox")) probe.jukebox();
                 else if (args.length > 0 && args[0].equals("archaeology")) probe.archaeology(Path.of(args[1]));
                 else if (args.length > 0 && args[0].equals("archextra")) probe.archextra();
@@ -127,6 +128,11 @@ public final class StorageProbe {
                         ClientboundLevelParticlesPacket.STREAM_CODEC.encode(buffer, e);
                         out.println("particles " + ByteBufUtil.hexDump(buffer));
                     }
+                }
+                if (recording && name.equals("crafter")) {
+                    if (packet instanceof ClientboundContainerSetDataPacket data) out.println("data " + data.getId() + " " + data.getValue());
+                    if (packet instanceof ClientboundContainerSetSlotPacket slot) out.println("slot " + slot.getSlot() + " " + slot.getItem());
+                    if (packet instanceof ClientboundContainerSetContentPacket full) out.println("slots " + full.items().size());
                 }
                 if (recording && name.equals("beacon")) {
                     if (packet instanceof ClientboundContainerSetDataPacket data) out.println("data " + data.getId() + " " + data.getValue());
@@ -874,6 +880,31 @@ public final class StorageProbe {
             item("drop", drop.getItem());
             drop.discard();
         }
+    }
+
+    private void crafter() throws Exception {
+        awaitTickingChunk();
+        var player = reader("crafter");
+        world.setBlockAndUpdate(pos, Blocks.CRAFTER.defaultBlockState());
+        recording = true;
+        world.getBlockState(pos).useWithoutItem(world, player,
+            new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false));
+        var menu = player.containerMenu;
+        new ServerboundContainerSlotStateChangedPacket(0, menu.containerId, false).handle(player.connection);
+        menu.broadcastChanges();
+        menu.getSlot(10).set(new ItemStack(Items.OAK_LOG, 4));
+        menu.broadcastChanges();
+        menu.quickMoveStack(player, 10);
+        menu.broadcastChanges();
+        new ServerboundContainerSlotStateChangedPacket(1, menu.containerId, false).handle(player.connection);
+        menu.broadcastChanges();
+        world.setBlockAndUpdate(pos.east(), Blocks.REDSTONE_BLOCK.defaultBlockState());
+        for (int tick = 1; tick <= 10; tick++) {
+            world.tick(() -> true);
+            menu.broadcastChanges();
+            out.println("tick " + tick + " " + world.getBlockEntity(pos).saveWithoutMetadata(world.registryAccess()));
+        }
+        world.getServer().getPlayerList().remove(player);
     }
 
     private void jukebox() throws Exception {

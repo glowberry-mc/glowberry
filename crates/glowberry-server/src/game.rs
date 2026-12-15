@@ -1728,6 +1728,11 @@ impl Game {
             }
             play::Serverbound::SetBeacon(powers) => self.select_beacon(index, powers),
             play::Serverbound::SelectTrade(trade) => self.select_trade(index, trade),
+            play::Serverbound::ContainerSlotStateChanged {
+                slot,
+                container_id,
+                enabled,
+            } => self.set_crafter_slot(index, container_id, slot, enabled),
             play::Serverbound::ContainerButtonClick {
                 container_id,
                 button,

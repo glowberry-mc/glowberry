@@ -959,3 +959,112 @@ fn picked_bundle_crosses_menus_with_its_removals_and_hash() {
     click(&mut game, 0, 54, ContainerInput::Pickup);
     assert_eq!(game.players[0].inventory.main_hand().count(), 20);
 }
+
+#[test]
+fn crafter_menu_matches_vanilla() {
+    use glowberry_protocol::{
+        Reader,
+        packets::inventory::{ContainerSetContent, ContainerSetData, ContainerSetSlot},
+    };
+    let (_dir, mut game, mut packets) = plot();
+    for x in -1..=1 {
+        for z in -1..=1 {
+            entity_chunks::tests::load(&mut game, ChunkPos { x, z });
+        }
+    }
+    while packets.try_recv().is_ok() {}
+    game.world.set_block(POS, block::CRAFTER);
+    game.open_menu(0, POS);
+    let container_id = game.players[0].open_container.as_ref().unwrap().id();
+    let toggle = |slot| play::Serverbound::ContainerSlotStateChanged {
+        slot,
+        container_id,
+        enabled: false,
+    };
+    game.handle_packet(0, toggle(0));
+    game.tick_dimension();
+    game.players[0].inventory.set_slot(10, stack("oak_log", 4));
+    game.tick_dimension();
+    click(&mut game, 0, 10, ContainerInput::QuickMove);
+    game.handle_packet(0, toggle(1));
+    click(&mut game, 0, 45, ContainerInput::QuickMove);
+    assert!(
+        game.players[0]
+            .open_container
+            .as_ref()
+            .unwrap()
+            .carried
+            .is_empty()
+    );
+    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    level.set_block(
+        relative(POS, Direction::East),
+        block::REDSTONE_BLOCK,
+        crate::block::flags::DEFAULT,
+    );
+    let effects = level.effects;
+    game.apply_effects(effects);
+    for _ in 0..10 {
+        game.world.tick();
+        game.tick_dimension();
+    }
+    let saved = game
+        .world
+        .block_entity(POS)
+        .unwrap()
+        .data
+        .save_nbt(POS, game.world.game_time());
+    assert_eq!(saved.int_array("disabled_slots").unwrap(), &[0]);
+    let restored = BlockEntityData::from_nbt(Box::new(saved));
+    assert!(!restored.ticks_in_order());
+    assert!(matches!(&restored, BlockEntityData::Storage(s) if s.extra.is_none()));
+    let storage = game.world.block_entity(POS).unwrap().as_storage().unwrap();
+    assert_eq!(storage.items[1].count(), 3);
+    assert!(game.players[0].inventory.slot(10).is_empty());
+    let Some(path) = std::env::var_os("GLOWBERRY_CRAFTER_MENU") else {
+        return;
+    };
+    let mut rows = Vec::new();
+    while let Ok(body) = packets.try_recv() {
+        let mut r = Reader::new(&body);
+        let id = r.varint().unwrap();
+        if id == OpenScreen::ID {
+            rows.push(format!(
+                "menu\t{}",
+                body[1..]
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            ));
+        } else if matches!(
+            id,
+            ContainerSetContent::ID | ContainerSetData::ID | ContainerSetSlot::ID
+        ) && r.varint().unwrap() == container_id
+        {
+            if id == ContainerSetData::ID {
+                rows.push(format!("data {} {}", r.u16().unwrap(), r.u16().unwrap()));
+            } else {
+                r.varint().unwrap();
+                if id == ContainerSetContent::ID {
+                    rows.push(format!("slots {}", r.varint().unwrap()));
+                } else {
+                    let slot = r.u16().unwrap();
+                    let item = ItemStack::decode_optional(&mut r, StackCodec::Trusted).unwrap();
+                    rows.push(format!(
+                        "slot {slot} {} {}",
+                        item.count(),
+                        item.item().name()
+                    ));
+                }
+            }
+        }
+    }
+    let reference = std::fs::read_to_string(path).unwrap();
+    assert_eq!(
+        rows,
+        reference
+            .lines()
+            .filter(|row| !row.starts_with("tick "))
+            .collect::<Vec<_>>()
+    );
+}

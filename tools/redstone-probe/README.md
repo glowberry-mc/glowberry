@@ -427,3 +427,29 @@ layout="$PWD/tools/redstone-probe/pots.txt"
 tools/redstone-probe/run.sh "$work" "$layout"
 GLOWBERRY_REDSTONE_LAYOUTS="$layout" GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
 ```
+
+## Crafters
+
+Record the complete suite with `tools/redstone-probe/run.sh "$work"`.
+For just the automatic crafting plots, use a fresh directory and run:
+
+```sh
+awk '/^case / {keep=$2 ~ /^craft_/} keep' tools/redstone-probe/layouts.txt > "$work/layouts.txt"
+tools/redstone-probe/run.sh "$work" "$work/layouts.txt"
+GLOWBERRY_REDSTONE_LAYOUTS="$work/layouts.txt" GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
+  cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
+```
+
+Each plot has a crafter four blocks east and four south of its corner.
+The probe records its saved countdown, power and disabled slots and both
+inventories after each tick. A comparator and wire show the signal. The
+pulse plots cover held and short pulses, a reload during the animation
+and a reload while another pulse is pending. Other plots check hopper and
+dropper balancing, chained crafters, mirrored axes, rockets, invalid grids,
+cake buckets and honey bottles. A solid block and full and nearly full
+hoppers exercise ejection. The probe records each item as it enters the
+world, before collision or merging. For those draws the replay supplies
+the same seed to the dispenser motion calculation. Ejections, block writes,
+events and sounds share one ordered comparison.
+
+See the [storage probe](../storage-probe/README.md#crafter) for the menu packets.

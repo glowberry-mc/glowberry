@@ -57,6 +57,11 @@ pub enum Serverbound {
         index: i32,
     },
     ContainerClick(ContainerClick),
+    ContainerSlotStateChanged {
+        slot: i32,
+        container_id: i32,
+        enabled: bool,
+    },
     ContainerButtonClick {
         container_id: i32,
         button: i32,
@@ -221,6 +226,11 @@ impl Serverbound {
             serverbound::SET_CREATIVE_MODE_SLOT => {
                 Self::SetCreativeModeSlot(SetCreativeModeSlot::read(&mut r)?)
             }
+            serverbound::CONTAINER_SLOT_STATE_CHANGED => Self::ContainerSlotStateChanged {
+                slot: r.varint()?,
+                container_id: r.varint()?,
+                enabled: r.bool()?,
+            },
             serverbound::CONTAINER_BUTTON_CLICK => Self::ContainerButtonClick {
                 container_id: r.varint()?,
                 button: r.varint()?,

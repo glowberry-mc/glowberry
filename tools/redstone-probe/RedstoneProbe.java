@@ -98,10 +98,23 @@ public final class RedstoneProbe {
             }
         }
 
+        public static void spawn(Object object) {
+            if (out == null || !layout.name().startsWith("craft_") || !(object instanceof ItemEntity item)) return;
+            var v = item.getDeltaMovement();
+            line("eject " + item.getItem() + " " + item.getX() + " " + (item.getY() - layout.y()) + " "
+                + item.getZ() + " " + v.x + " " + v.y + " " + v.z);
+        }
+
         public static void set(Object chunk, Object position, Object state) {
             if (out == null) return;
             var pos = (BlockPos) position;
             if (inside(pos) && ((LevelChunk) chunk).getBlockState(pos) != state) {
+                // Seed at the animation edge. Other forced chunks can draw
+                // from the same random source earlier in this tick.
+                if (layout.name().startsWith("craft_") && ((BlockState) state).is(net.minecraft.world.level.block.Blocks.CRAFTER)
+                        && ((BlockState) state).getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.CRAFTING)) {
+                    ((LevelChunk) chunk).getLevel().getRandom().setSeed(42);
+                }
                 line("s " + at(pos) + "=" + Block.getId((BlockState) state));
             }
         }
@@ -301,6 +314,23 @@ public final class RedstoneProbe {
                                 var slot = items.getCompoundOrEmpty(i);
                                 row.append(" ").append(slot.getByteOr("Slot", (byte)-1))
                                     .append("=").append(slot.getStringOr("id", "?"));
+                            }
+                            Recorder.line(row.toString());
+                        }
+                    }
+                    if (layout.name().startsWith("craft_")) {
+                        var pos = new BlockPos(bounds[0] + 4, layout.y(), 4);
+                        var saved = world.getBlockEntity(pos).saveWithFullMetadata(world.registryAccess());
+                        Recorder.line("craft " + saved.getIntOr("crafting_ticks_remaining", -1)
+                            + " " + saved.getIntOr("triggered", -1) + " "
+                            + java.util.Arrays.toString(saved.getIntArray("disabled_slots").orElseThrow()));
+                        for (var at : List.of(pos, pos.east())) {
+                            if (!(world.getBlockEntity(at) instanceof net.minecraft.world.Container grid)) continue;
+                            var row = new StringBuilder("grid " + Recorder.at(at));
+                            for (int i = 0; i < grid.getContainerSize(); i++) {
+                                var stack = grid.getItem(i);
+                                if (!stack.isEmpty()) row.append(" ").append(i).append("=")
+                                    .append(stack.getItem()).append("x").append(stack.getCount());
                             }
                             Recorder.line(row.toString());
                         }

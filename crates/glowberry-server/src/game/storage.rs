@@ -34,6 +34,15 @@ impl Game {
         let block = self.world.block(pos).block();
         if let Some(kind) = StorageKind::for_block(block) {
             let mut storage = StorageBlockEntity::new(kind);
+            if let crate::block_entity::StorageItems::Crafter { triggered, .. } =
+                &mut *storage.items
+            {
+                *triggered = self
+                    .world
+                    .block(pos)
+                    .get(glowberry_data::property::TRIGGERED)
+                    == Some(true);
+            }
             if let Some(stack) = stack {
                 storage.unpack_item(stack);
             }
@@ -264,6 +273,58 @@ impl Game {
         self.change_viewers(kind, primary, secondary, true);
         if super::mobs::nether::piglin_guarded(state.block()) {
             self.anger_piglins_near_player(index, true);
+        }
+    }
+
+    pub(super) fn set_crafter_slot(&mut self, index: usize, id: i32, slot: i32, enabled: bool) {
+        use crate::{
+            block_entity::StorageItems,
+            container::{ContainerKind, StorageSource},
+        };
+        let player = &self.players[index];
+        let Some(menu) = &player.open_container else {
+            return;
+        };
+        let ContainerKind::Storage {
+            kind: StorageKind::Crafter,
+            primary: StorageSource::Block(block),
+            ..
+        } = menu.kind
+        else {
+            return;
+        };
+        if menu.id() != id
+            || player.vitals.is_dead()
+            || player.game_mode == GameMode::Spectator
+            || !(0..9).contains(&slot)
+            || !menu.still_valid(player.position, &self.world)
+        {
+            return;
+        }
+        let pos = block.pos;
+        let Some(storage) = self.world.block_entity(pos).and_then(|e| e.as_storage()) else {
+            return;
+        };
+        let StorageItems::Crafter {
+            slots, disabled, ..
+        } = &*storage.items
+        else {
+            return;
+        };
+        let mask = 1 << slot;
+        if !slots[slot as usize].is_empty() || (*disabled & mask == 0) == enabled {
+            return;
+        }
+        let storage = self
+            .world
+            .block_entity_mut(pos)
+            .unwrap()
+            .as_storage_mut()
+            .unwrap();
+        if let StorageItems::Crafter { disabled, .. } = &mut *storage.items {
+            *disabled ^= mask;
+            self.world.container_changes.push(pos);
+            self.notify_container_changes();
         }
     }
 

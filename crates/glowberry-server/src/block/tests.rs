@@ -312,7 +312,6 @@ const UNMODELLED: &[&str] = &[
     "pink_petals",
     "pointed_dripstone",
     "scaffolding",
-    "crafter",
     "vine",
     "glow_lichen",
     "sculk_vein",

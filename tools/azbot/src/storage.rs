@@ -51,6 +51,10 @@ pub(super) async fn handle(bot: Client, event: Event, visit: Visit) -> Result<()
 }
 
 pub(super) async fn open(bot: &Client, pos: BlockPos) -> Result<ContainerHandle> {
+    open_menu(bot, pos, 63).await
+}
+
+pub(super) async fn open_menu(bot: &Client, pos: BlockPos, size: usize) -> Result<ContainerHandle> {
     // A teleport can still be awaiting acknowledgement after the chunk arrives.
     let mut attempts = 0;
     let handle = loop {
@@ -64,8 +68,8 @@ pub(super) async fn open(bot: &Client, pos: BlockPos) -> Result<ContainerHandle>
         }
         bot.wait_ticks(5).await;
     };
-    wait_for(bot, "expected a 27 slot menu", || {
-        Ok(handle.slots().is_some_and(|slots| slots.len() == 63))
+    wait_for(bot, "unexpected menu size", || {
+        Ok(handle.slots().is_some_and(|slots| slots.len() == size))
     })
     .await?;
     Ok(handle)

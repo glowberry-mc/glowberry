@@ -89,6 +89,7 @@ mod combat;
 mod companions;
 mod consume;
 mod copper;
+mod crafter;
 mod creeper;
 mod damage;
 mod effects;
@@ -187,6 +188,7 @@ async fn main() -> AppExit {
             "--storage" => state.storage = Some(storage::Visit::Store),
             "--storage-restart" => state.storage = Some(storage::Visit::Restart),
             "--hopper" => state.hopper = true,
+            "--crafter" => state.crafter = true,
             "--shelves" => state.shelves = true,
             "--aquatic" => state.aquatic = true,
             "--bucket" => state.bucket = true,
@@ -315,6 +317,7 @@ pub struct State {
     drank: Arc<AtomicBool>,
     smelt: bool,
     hopper: bool,
+    crafter: bool,
     shelves: bool,
     storage: Option<storage::Visit>,
     bundles: Option<bool>,
@@ -632,6 +635,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.shelves {
         return shelves::handle(bot, event).await;
+    }
+    if state.crafter {
+        return crafter::handle(bot, event).await;
     }
     if state.hopper {
         return hopper::handle(bot, event).await;

@@ -214,3 +214,56 @@ impl<W: Host> Behaviour<W> {
         ..Behaviour::DEFAULT
     };
 }
+
+impl<W: Host> Behaviour<W> {
+    pub const CRAFTER: Self = Behaviour {
+        placement: |context, block| {
+            use Direction::*;
+            use glowberry_data::property::{FaceAlignment::*, ORIENTATION, TRIGGERED};
+            let alignment = match (context.look_nearest().opposite(), context.look_horizontal()) {
+                (North, _) => NorthUp,
+                (South, _) => SouthUp,
+                (West, _) => WestUp,
+                (East, _) => EastUp,
+                (Up, North) => UpNorth,
+                (Up, South) => UpSouth,
+                (Up, East) => UpEast,
+                (Up, West) => UpWest,
+                (Down, North) => DownSouth,
+                (Down, South) => DownNorth,
+                (Down, East) => DownWest,
+                (Down, West) => DownEast,
+                _ => unreachable!(),
+            };
+            let state = set(block.default_state(), ORIENTATION, alignment);
+            Some(set(
+                state,
+                TRIGGERED,
+                context.level.is_powered(context.pos()),
+            ))
+        },
+        on_write: |level, pos, state, old| {
+            if old.block() != state.block()
+                && state.get(glowberry_data::property::TRIGGERED) == Some(true)
+            {
+                level.schedule_tick(pos, DELAY);
+            }
+        },
+        neighbour_changed: |level, pos, state| {
+            use glowberry_data::property::{CRAFTING, TRIGGERED};
+            let powered = level.is_powered(pos);
+            if state.get(TRIGGERED) == Some(powered) {
+                return;
+            }
+            let mut next = set(state, TRIGGERED, powered);
+            if powered {
+                level.schedule_tick(pos, DELAY);
+            } else {
+                next = set(next, CRAFTING, false);
+            }
+            level.set_block(pos, next, flags::SEND);
+        },
+        scheduled_tick: W::dispense,
+        ..Self::DEFAULT
+    };
+}
