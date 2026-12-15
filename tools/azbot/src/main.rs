@@ -986,21 +986,22 @@ async fn mob(bot: Client, event: Event) -> eyre::Result<()> {
                 }
                 eyre::ensure!(arrived()?, "did not teleport to the pig");
                 pig.attack();
-                for _ in 0..15 {
-                    if pig.health()? == 0.0 {
+                // Azalea can remove the pig before we see zero health. Follow
+                // the drop instead, unless it has already been picked up.
+                for _ in 0..30 {
+                    if let Some(item) = bot.nearest_entity_by::<(), With<Item>>(|_| true)? {
+                        let id = item.minecraft_id()?;
+                        bot.wait_ticks(15).await;
+                        if let Some(item) = bot.entity_by_minecraft_id(id)? {
+                            let resting = item.position()?;
+                            bot.write_command_packet(&format!("tp @s {:.5} {:.5} {:.5}", resting.x, resting.y, resting.z));
+                        }
+                        break;
+                    }
+                    if bot.menu()?.slots().into_iter().any(|stack| stack.kind() == ItemKind::Porkchop) {
                         break;
                     }
                     bot.wait_ticks(1).await;
-                }
-                eyre::ensure!(pig.health()? == 0.0, "second sword hit did not kill the pig");
-                // Observe the drop before it can be collected at the bot's feet.
-                let item = bot.nearest_entity_by::<(), With<Item>>(|_| true)?
-                    .ok_or_else(|| eyre::eyre!("pig dropped no item"))?;
-                let item_id = item.minecraft_id()?;
-                bot.wait_ticks(15).await;
-                if let Some(item) = bot.entity_by_minecraft_id(item_id)? {
-                    let resting = item.position()?;
-                    bot.write_command_packet(&format!("tp @s {:.5} {:.5} {:.5}", resting.x, resting.y, resting.z));
                 }
                 bot.wait_ticks(20).await;
                 eyre::ensure!(bot.entity_by_minecraft_id(id)?.is_none(), "dead pig is still tracked");
@@ -1008,7 +1009,7 @@ async fn mob(bot: Client, event: Event) -> eyre::Result<()> {
                     .find(|stack| stack.kind() == ItemKind::Porkchop)
                     .map_or(0, |stack| stack.count());
                 eyre::ensure!((1..=3).contains(&pork), "expected porkchop x1 to x3, got {pork}");
-                println!("[{}] pig health 10 -> 4 -> 0, moved then removed, collected minecraft:porkchop x{pork}", bot.username());
+                println!("[{}] pig health 10 -> 4, moved then killed and removed, collected minecraft:porkchop x{pork}", bot.username());
                 let second = spider::summoned::<Pig>(&bot, "summon pig ~ ~ ~3").await?;
                 let id = second.minecraft_id()?;
                 bot.write_command_packet("kill @e[type=pig]");
