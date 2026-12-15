@@ -7,6 +7,7 @@ pub(crate) struct Wearable {
     pub swappable: bool,
     pub equip_on_interact: bool,
     pub damage_on_hurt: bool,
+    pub shear: Option<SoundEventId>,
     pub sound: Option<SoundEventId>,
 }
 
@@ -34,6 +35,17 @@ pub(crate) fn wearable(stack: &ItemStack, wearer: EntityTypeId) -> Option<Wearab
                 equip_on_interact: data["equip_on_interact"].as_bool().unwrap_or(false),
                 swappable: data["swappable"].as_bool().unwrap_or(true),
                 damage_on_hurt: data["damage_on_hurt"].as_bool().unwrap_or(true),
+                shear: data["can_be_sheared"]
+                    .as_bool()
+                    .unwrap_or(false)
+                    .then(|| {
+                        SoundEventId::from_name(
+                            data["shearing_sound"]
+                                .as_str()
+                                .unwrap_or("minecraft:item.shears.snip"),
+                        )
+                    })
+                    .flatten(),
                 sound: data["equip_sound"]
                     .as_str()
                     .and_then(SoundEventId::from_name),
@@ -50,7 +62,8 @@ pub(crate) fn wearable(stack: &ItemStack, wearer: EntityTypeId) -> Option<Wearab
                 Value::Bool(swappable),
                 Value::Bool(damage_on_hurt),
                 Value::Bool(equip_on_interact),
-                ..,
+                Value::Bool(shear),
+                Value::Optional(shear_sound),
             ] = fields.as_ref()
             else {
                 return None;
@@ -67,6 +80,14 @@ pub(crate) fn wearable(stack: &ItemStack, wearer: EntityTypeId) -> Option<Wearab
                 equip_on_interact: *equip_on_interact,
                 swappable: *swappable,
                 damage_on_hurt: *damage_on_hurt,
+                shear: if *shear {
+                    match shear_sound.as_deref() {
+                        Some(Value::VarInt(id)) => Some(SoundEventId((id - 1) as u16)),
+                        _ => SoundEventId::from_name("minecraft:item.shears.snip"),
+                    }
+                } else {
+                    None
+                },
                 sound: match sound.as_deref() {
                     Some(Value::VarInt(id)) => Some(SoundEventId((id - 1) as u16)),
                     _ => None,

@@ -1594,8 +1594,6 @@ fn mount_groups_match_vanilla() {
     let Some(path) = std::env::var_os("GLOWBERRY_MOUNT_SPAWNS") else {
         return;
     };
-    use crate::entity::mob::vanilla::mounts;
-    use glowberry_features::random::CarverRandom;
     let trace = std::fs::read_to_string(path).unwrap();
     let (mut game, _dir) = flat_game();
     let mut coat = None;
@@ -1611,18 +1609,23 @@ fn mount_groups_match_vanilla() {
             groups += 1;
         }
         let id = format!("minecraft:{name}");
-        let slot = game
-            .summon(&id, [8.5, 50., 8.5], Default::default())
+        let ty = game
+            .world
+            .mob_registry()
+            .get(glowberry_data::EntityTypeId::from_name(&id).unwrap())
             .unwrap();
-        let mob = game.entities.mob_mut(slot);
-        let mut rng = CarverRandom::new(800 + index);
-        // The zombie encounter rolls its rider before the horse attributes.
-        if name == "zombie_horse" {
-            for _ in 0..10 {
-                rng.next_i32();
-            }
+        let mut mob = Mob::new(ty, crate::host::uuid().as_u128(), [8.5, 50., 8.5]);
+        mob.id = game.next_entity_id;
+        let mut individual = FeatureRandom::new(700 + index);
+        mob.set_generated(0, index as u8, game.world.difficulty(), &mut individual);
+        let slot = SpawnWorld {
+            terrain: &game.world,
+            entities: &mut game.entities,
+            next_id: &mut game.next_entity_id,
+            entity_chunks: &game.entity_chunks,
         }
-        mounts::generate(mob, &mut coat, &mut rng);
+        .finish_spawn(mob, 0, &mut individual, &mut coat, 800 + index);
+        let mob = game.entities.mob(slot);
         for (actual, expected) in [
             (f64::from(mob.max_health()), health),
             (mob.speed(), speed),
@@ -1640,13 +1643,6 @@ fn mount_groups_match_vanilla() {
             );
         }
         let vehicle = mob.id;
-        SpawnWorld {
-            terrain: &game.world,
-            entities: &mut game.entities,
-            next_id: &mut game.next_entity_id,
-            entity_chunks: &game.entity_chunks,
-        }
-        .jockey(slot, 0, &mut FeatureRandom::new(700 + index));
         let passengers = game
             .entities
             .links

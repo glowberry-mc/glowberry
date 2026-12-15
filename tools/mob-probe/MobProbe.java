@@ -178,6 +178,7 @@ public final class MobProbe {
                     case "water-spawns" -> waterSpawns(server.overworld());
                     case "aquatic" -> aquatic(server.overworld());
                     case "aquatic-reload" -> aquaticReload(server.overworld());
+                    case "camel-idle" -> camelIdle(server.overworld());
                     case "mounts", "mount-spawns" -> mounts(server.overworld(), args[0].equals("mount-spawns"));
                     case "riding" -> riding(server.overworld());
                     case "jockeys" -> jockeys(server.overworld());
@@ -2882,6 +2883,33 @@ public final class MobProbe {
         }
     }
 
+    static void camelIdle(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        var server = world.getServer();
+        var source = server.createCommandSourceStack();
+        server.getCommands().performPrefixedCommand(source, "fill 0 99 0 15 99 15 stone");
+        server.getCommands().performPrefixedCommand(source, "fill 0 100 0 15 102 15 glass outline");
+        server.getCommands().performPrefixedCommand(source, "fill 1 102 1 14 102 14 air");
+        for (int i = 0; i < 30; i++) {
+            server.getCommands().performPrefixedCommand(source, "summon camel 8.5 100 8.5");
+            var camel = world.getEntitiesOfClass(net.minecraft.world.entity.animal.camel.Camel.class,
+                new net.minecraft.world.phys.AABB(0, 99, 0, 16, 105, 16)).getFirst();
+            long start = world.getGameTime();
+            long last = saveMob(world, camel).getLongOr("LastPoseTick", 0);
+            dump.println("idle " + i + " 0 " + (last - start));
+            for (int tick = 1; tick <= 7200; tick++) {
+                server.getWorldData().overworldData().setGameTime(start + tick);
+                camel.tickCount++;
+                camel.tick();
+                if (tick % 20 != 0) continue;
+                long pose = saveMob(world, camel).getLongOr("LastPoseTick", 0);
+                if (pose != last) dump.println("idle " + i + " " + tick + " " + (Math.abs(pose) - start) + " " + (pose < 0));
+                last = pose;
+            }
+            camel.discard();
+        }
+    }
+
     static void mounts(ServerLevel world, boolean groups) throws Exception {
         forceArea(world, 0);
         var player = anchor(world, 700, 8.5, 100, 8.5, false);
@@ -2895,7 +2923,16 @@ public final class MobProbe {
             var name = BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath();
             net.minecraft.world.entity.SpawnGroupData group = null;
             for (int i = 0; i < (groups ? 8 : 1); i++) {
-                var mob = type.create(world, EntitySpawnReason.COMMAND);
+                var server = world.getServer();
+                if (!groups) {
+                    String tag = name.endsWith("llama") ? "{Strength:2}" : "{}";
+                    server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                        "summon " + name + " 8.5 100 8.5 " + tag);
+                    if (name.endsWith("llama")) dump.println("strength " + name + " 2");
+                }
+                var mob = groups ? type.create(world, EntitySpawnReason.NATURAL)
+                    : world.getEntitiesOfClass(net.minecraft.world.entity.animal.equine.AbstractHorse.class,
+                        player.getBoundingBox().inflate(32), m -> m.getType() == type).getFirst();
                 mob.setPos(8.5, 100, 8.5);
                 mob.setOnGround(true);
                 mob.getRandom().setSeed(700 + i);
@@ -2913,8 +2950,6 @@ public final class MobProbe {
                 dump.println("wild " + name + " " + player.isPassenger() + " " + mob.isTamed() + " " + mob.getMaxTemper()
                     + " " + mob.getMaxHealth() + " " + mob.getAttributeValue(Attributes.MOVEMENT_SPEED)
                     + " " + mob.getAttributeValue(Attributes.JUMP_STRENGTH) + " " + mob.canBeLeashed());
-                if (mob instanceof net.minecraft.world.entity.animal.equine.Llama)
-                    mob.finalizeSpawn(world, world.getCurrentDifficultyAt(mob.blockPosition()), EntitySpawnReason.NATURAL, null);
                 mob.setTemper(mob.getMaxTemper());
                 for (int tick = 0; tick < 300 && player.isPassenger() && !mob.isTamed(); tick++) mob.tick();
                 dump.println("tame " + name + " " + mob.isTamed());
@@ -2964,6 +2999,15 @@ public final class MobProbe {
                     dump.println("sit " + name + " " + camel.getJumpCooldown() + " "
                         + saveMob(world, camel).getLongOr("LastPoseTick", 0L) + " " + camel.getBbHeight());
                 }
+                if (!mob.getItemBySlot(EquipmentSlot.BODY).isEmpty()) {
+                    player.setItemInHand(hand, new ItemStack(Items.SHEARS));
+                    for (int cut = 1; cut <= 2; cut++) {
+                        player.interactOn(mob, hand, Vec3.ZERO);
+                        player.stopRiding();
+                        dump.println("shear " + name + " " + cut + " " + mob.getItemBySlot(EquipmentSlot.BODY).getCount()
+                            + " " + mob.getItemBySlot(EquipmentSlot.SADDLE).getCount() + " " + player.getMainHandItem().getDamageValue());
+                    }
+                }
                 var mate = type.create(world, EntitySpawnReason.COMMAND);
                 mate.setTamed(true);
                 mob.getRandom().setSeed(909);
@@ -2975,6 +3019,7 @@ public final class MobProbe {
             }
         }
         if (!groups) {
+            llamaTargets(world);
             caravan(world, player);
             var trader = EntityTypes.WANDERING_TRADER.create(world, EntitySpawnReason.COMMAND);
             var animal = EntityTypes.TRADER_LLAMA.create(world, EntitySpawnReason.COMMAND);
@@ -2992,17 +3037,69 @@ public final class MobProbe {
         }
     }
 
+    static void llamaTargets(ServerLevel world) throws Exception {
+        var player = new CombatClient().join(world, "LlamaTarget");
+        var server = world.getServer();
+        server.setDifficulty(Difficulty.NORMAL, true);
+        var source = server.createCommandSourceStack();
+        java.util.function.Consumer<String> run = cmd -> server.getCommands().performPrefixedCommand(source, cmd);
+        var area = new net.minecraft.world.phys.AABB(-16, 80, -16, 32, 120, 32);
+        run.accept("fill -8 99 -8 24 99 24 stone");
+        for (var scenario : List.of("creative", "survival", "mob", "trader", "wolf")) {
+            player.setGameMode(scenario.equals("creative") ? GameType.CREATIVE : GameType.SURVIVAL);
+            player.setPos(8.5, 100, 10.5);
+            boolean trader = scenario.equals("trader");
+            run.accept("summon " + (trader ? "trader_llama" : "llama") + " 8.5 100 8.5");
+            var llama = world.getEntitiesOfClass(net.minecraft.world.entity.animal.equine.Llama.class, area).getFirst();
+            Mob victim = llama;
+            if (trader) {
+                run.accept("summon wandering_trader 6 100 8 {NoAI:1b,DespawnDelay:600}");
+                victim = world.getEntitiesOfClass(Mob.class, area, m -> m.getType() == EntityTypes.WANDERING_TRADER).getFirst();
+                llama.setLeashedTo(victim, false);
+            }
+            // World ticks advance the victim's attack timestamp before the first hit.
+            for (int t = 0; t < 10; t++) world.tick(() -> true);
+            if (trader || scenario.equals("mob")) {
+                run.accept("summon zombie 8 100 12 {NoAI:1b}");
+                var zombie = world.getEntitiesOfClass(Mob.class, area, m -> m.getType() == EntityTypes.ZOMBIE).getFirst();
+                victim.hurtServer(world, world.damageSources().mobAttack(zombie), 1);
+            } else if (scenario.equals("wolf")) {
+                run.accept("summon wolf 8.5 100 11.5");
+            } else {
+                player.attack(llama);
+            }
+            // Leave each projectile in place so all shots can be counted.
+            for (int i = 0; i < 110; i++) {
+                server.getWorldData().overworldData().setGameTime(world.getGameTime() + 1);
+                llama.tickCount++;
+                llama.tick();
+            }
+            dump.println("target " + scenario + " " + world.getEntitiesOfClass(Entity.class, area,
+                e -> e.getType() == EntityTypes.LLAMA_SPIT).size());
+            for (var e : world.getEntitiesOfClass(Entity.class, area)) if (!(e instanceof ServerPlayer)) e.discard();
+        }
+        run.accept("summon llama 8.5 100 8.5 {Strength:5,NoAI:1b}");
+        run.accept("summon wolf 8.5 100 11.5");
+        var wolf = world.getEntitiesOfClass(Mob.class, area, m -> m.getType() == EntityTypes.WOLF).getFirst();
+        for (int i = 0; i < 40; i++) world.tick(() -> true);
+        dump.println("avoid " + wolf.distanceToSqr(8.5, 100, 8.5));
+        for (var e : world.getEntitiesOfClass(Entity.class, area)) if (!(e instanceof ServerPlayer)) e.discard();
+        server.getPlayerList().remove(player);
+    }
+
     static void caravan(ServerLevel world, ServerPlayer player) {
         var leader = EntityTypes.LLAMA.create(world, EntitySpawnReason.COMMAND);
-        var tail = EntityTypes.LLAMA.create(world, EntitySpawnReason.COMMAND);
+        var server = world.getServer();
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), "summon llama 8.5 100 5.5");
+        var tail = world.getEntitiesOfClass(net.minecraft.world.entity.animal.equine.Llama.class,
+            player.getBoundingBox().inflate(32)).getFirst();
         leader.setPos(8.5, 100, 11.5);
         tail.setPos(8.5, 100, 5.5);
         leader.setNoAi(true);
         player.setPos(8.5, 100, 13.5);
         leader.setLeashedTo(player, false);
         world.addFreshEntity(leader);
-        world.addFreshEntity(tail);
-        for (int i = 0; i < 40; i++) tail.tick();
+        for (int i = 0; i < 40; i++) { tail.tickCount++; tail.tick(); }
         dump.println("caravan " + tail.inCaravan() + " " + vector(tail.position()));
         tail.setYRot(0);
         tail.setYBodyRot(0);

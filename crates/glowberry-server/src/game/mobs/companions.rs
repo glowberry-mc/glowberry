@@ -219,6 +219,16 @@ impl Game {
             return Some(hold(pos));
         }
         if kind == Wolf
+            && owner(mob).is_none()
+            && mob.goal_update()
+            && let Some(llama) = self.nearby_companion(pos, 24., |m| {
+                m.ty.hooks.mount.is_some_and(vanilla::mounts::Kind::llama)
+            })
+            && u32::from(self.entities.mob(llama).state[1]) >= self.rng.below(5)
+        {
+            return Some(flee(pos, self.entities.mob(llama).pos, 1.3));
+        }
+        if kind == Wolf
             && let Some(goal) = self.wolf_target(slot)
         {
             return Some(goal);
@@ -327,7 +337,7 @@ impl Game {
         })
     }
 
-    fn nearby_companion(
+    pub(super) fn nearby_companion(
         &self,
         pos: [f64; 3],
         range: f64,
