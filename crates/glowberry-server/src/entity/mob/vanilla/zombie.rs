@@ -416,21 +416,46 @@ pub fn infects(name: &str) -> bool {
     )
 }
 
+// Zombie villagers have no appearance or sound variants. The last state
+// byte follows the two conversion timers. Level zero means unset.
+const FINALIZED: u8 = 8;
+
+pub(crate) fn set_infected(mob: &mut Mob, kind: u8, profession: u8, level: i32, finalized: bool) {
+    mob.voice = kind;
+    mob.variant = profession;
+    mob.state[4] = level.clamp(1, 5) as u8 | if finalized { FINALIZED } else { 0 };
+}
+
+pub(crate) fn infected_level(mob: &Mob) -> i32 {
+    i32::from((mob.state[4] & 7).max(1))
+}
+
+pub(crate) fn finalized(mob: &Mob) -> bool {
+    mob.state[4] & FINALIZED != 0
+}
+
 pub(crate) fn settle_infected(mob: &mut Mob, biome: u16, roll: impl FnOnce(usize) -> usize) {
-    use crate::entity::mob::villager::{biome_name, kind_for_biome};
-    let nbt = std::sync::Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
-    if nbt.contains("VillagerData") {
+    use crate::entity::mob::villager::{biome_name, kind_for_biome, registry_id};
+    if mob.state[4] & 7 != 0
+        || mob
+            .extra
+            .as_ref()
+            .is_some_and(|n| n.contains("VillagerData"))
+    {
         return;
     }
     let jobs = glowberry_data::StaticRegistry::get("minecraft:villager_profession")
         .unwrap()
         .entries;
-    let data = Compound::new()
-        .with("type", kind_for_biome(biome_name(biome)))
-        .with("profession", jobs[roll(jobs.len())])
-        .with("level", 1);
-    nbt.insert("VillagerData", data);
-    nbt.insert("VillagerDataFinalized", true);
+    let kind = registry_id("minecraft:villager_type", kind_for_biome(biome_name(biome))).unwrap();
+    set_infected(mob, kind, roll(jobs.len()) as u8, 1, true);
+}
+
+pub(crate) fn keeps_villager(mob: &Mob) -> bool {
+    mob.extra.as_ref().is_some_and(|n| {
+        mob.type_id.name() == INFECTED
+            && (n.int("ConversionTime").is_some_and(|t| t >= 0) || n.int("Xp").unwrap_or(0) > 0)
+    })
 }
 
 pub(super) const ZOMBIE_VILLAGER: MobType = MobType {
@@ -438,10 +463,54 @@ pub(super) const ZOMBIE_VILLAGER: MobType = MobType {
     sounds: &sounds!("zombie_villager"),
     hooks: MobHooks {
         water_conversion: None,
-        persistent: Some(|mob| {
-            mob.extra.as_ref().is_some_and(|n| {
-                n.int("ConversionTime").is_some_and(|t| t >= 0) || n.int("Xp").unwrap_or(0) > 0
-            })
+        read_field: Some(|mob, key, value| match key {
+            "VillagerData" => {
+                use crate::entity::mob::villager::registry_id;
+                let Some(data) = value.as_compound() else {
+                    return false;
+                };
+                let (Some(kind), Some(job)) = (
+                    registry_id(
+                        "minecraft:villager_type",
+                        data.str("type").unwrap_or("minecraft:plains"),
+                    ),
+                    registry_id(
+                        "minecraft:villager_profession",
+                        data.str("profession").unwrap_or("minecraft:none"),
+                    ),
+                ) else {
+                    return false;
+                };
+                let level = data.int("level").unwrap_or(1);
+                set_infected(mob, kind, job, level, finalized(mob));
+                data.len() == 3 && (1..=5).contains(&level)
+            }
+            "VillagerDataFinalized" => {
+                if value.as_byte() == Some(1) {
+                    mob.state[4] |= FINALIZED;
+                }
+                matches!(value, Tag::Byte(0 | 1))
+            }
+            "Xp" => value.as_int() == Some(0),
+            "ConversionTime" => value.as_int() == Some(-1),
+            _ => ZOMBIE.hooks.read_field.unwrap()(mob, key, value),
+        }),
+        write_fields: Some(|mob, nbt| {
+            use crate::entity::mob::villager::registry_name;
+            ZOMBIE.hooks.write_fields.unwrap()(mob, nbt);
+            nbt.insert(
+                "VillagerData",
+                Compound::new()
+                    .with("type", registry_name("minecraft:villager_type", mob.voice))
+                    .with(
+                        "profession",
+                        registry_name("minecraft:villager_profession", mob.variant),
+                    )
+                    .with("level", infected_level(mob)),
+            );
+            nbt.insert("VillagerDataFinalized", finalized(mob));
+            nbt.insert("ConversionTime", -1);
+            nbt.insert("Xp", 0);
         }),
         generated: Some(|mob, biome, difficulty, rng| {
             ZOMBIE.hooks.generated.unwrap()(mob, biome, difficulty, rng);
@@ -450,19 +519,7 @@ pub(super) const ZOMBIE_VILLAGER: MobType = MobType {
         metadata: Some(|mob, values| {
             ZOMBIE.hooks.metadata.unwrap()(mob, values);
             let nbt = mob.extra.as_deref();
-            let data = nbt.and_then(|n| n.compound("VillagerData"));
-            values.push((
-                22,
-                EntityData::Bool(
-                    nbt.and_then(|n| n.bool("VillagerDataFinalized"))
-                        .unwrap_or(data.is_some()),
-                ),
-            ));
-            let id = |registry, field: &str, default| {
-                glowberry_data::StaticRegistry::get(registry)
-                    .and_then(|r| r.id_of(data.and_then(|d| d.str(field)).unwrap_or(default)))
-                    .unwrap_or(0) as u8
-            };
+            values.push((22, EntityData::Bool(finalized(mob))));
             values.push((
                 20,
                 EntityData::Bool(
@@ -473,13 +530,9 @@ pub(super) const ZOMBIE_VILLAGER: MobType = MobType {
             values.push((
                 21,
                 EntityData::VillagerData {
-                    kind: id("minecraft:villager_type", "type", "minecraft:plains"),
-                    profession: id(
-                        "minecraft:villager_profession",
-                        "profession",
-                        "minecraft:none",
-                    ),
-                    level: data.and_then(|d| d.int("level")).unwrap_or(1),
+                    kind: mob.voice,
+                    profession: mob.variant,
+                    level: infected_level(mob),
                 },
             ));
         }),

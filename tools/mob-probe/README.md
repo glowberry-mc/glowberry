@@ -1128,10 +1128,14 @@ times start when item use begins.
 Keep `stock.nbt` beside `mobs.txt`. The replay compares all nine seed 42
 offers in order, including the item components, stack sizes, prices and use
 limits. The trader plots also check return after displacement, flight from a
-zombie and panic after a hit. Drink times count the trader's own ticks.
+zombie and panic after a hit. Each avoidance goal gets a threat half a block
+inside and outside its range. Drink times count the trader's own ticks.
+The replay accepts the observed 32 to 36 ticks.
 
 The defender plots try 40 summons on each surface, including a stepped hill
-and a field of single-block pits. They measure which distances provoke a
+and a field of single-block pits. The last column counts summons below the
+roof on the glass and leaf plots, or below the usual floor elsewhere.
+The plots also measure which distances provoke a
 defender, the mean velocity of 400 snowballs over six blocks, and the lift
 from an iron golem hit. Build both patterns in all six directions and check
 the spawn position, cleared blocks and Hired Help. The snow plots use glass,

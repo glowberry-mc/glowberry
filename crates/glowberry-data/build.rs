@@ -175,7 +175,7 @@ fn gen_dimension_types(out: &mut String, root: &Path) {
             out,
             "pub const {constant}_TYPE: DimensionType = DimensionType {{ min_y: {}, height: {}, \
              has_skylight: {}, coordinate_scale: {:?}, logical_height: {}, has_fixed_time: {}, \
-             water_evaporates: {}, fast_lava: {}, infiniburn: tags::block::{} }};",
+             water_evaporates: {}, snow_golem_melts: {}, fast_lava: {}, infiniburn: tags::block::{} }};",
             json["min_y"].as_i64().unwrap(),
             json["height"].as_i64().unwrap(),
             json["has_skylight"].as_bool().unwrap(),
@@ -183,6 +183,9 @@ fn gen_dimension_types(out: &mut String, root: &Path) {
             json["logical_height"].as_i64().unwrap(),
             json["has_fixed_time"].as_bool().unwrap_or(false),
             json["attributes"]["minecraft:gameplay/water_evaporates"]
+                .as_bool()
+                .unwrap_or(false),
+            json["attributes"]["minecraft:gameplay/snow_golem_melts"]
                 .as_bool()
                 .unwrap_or(false),
             json["attributes"]["minecraft:gameplay/fast_lava"]

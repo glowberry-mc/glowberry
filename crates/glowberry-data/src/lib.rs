@@ -337,6 +337,7 @@ pub struct DimensionType {
     pub logical_height: i32,
     pub has_fixed_time: bool,
     pub water_evaporates: bool,
+    pub snow_golem_melts: bool,
     pub fast_lava: bool,
     pub infiniburn: TagKey,
 }
