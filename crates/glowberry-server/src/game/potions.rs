@@ -51,7 +51,7 @@ fn splash_effect(mut effect: Effect, scale: f32, strength: f64) -> Option<Effect
 }
 
 impl Game {
-    fn potion_targets(&self, bounds: Aabb) -> SmallVec<[(Living, [f64; 3], Aabb); 4]> {
+    pub(super) fn living_targets(&self, bounds: Aabb) -> SmallVec<[(Living, [f64; 3], Aabb); 4]> {
         let mut targets = SmallVec::new();
         for (i, player) in self.players.iter().enumerate() {
             if player.game_mode != GameMode::Spectator
@@ -135,7 +135,7 @@ impl Game {
             max: std::array::from_fn(|i| bounds.max[i] + [4.0, 2.0, 4.0][i]),
         };
         let scale = potion::scale(&stack);
-        for (target, feet, hitbox) in self.potion_targets(area) {
+        for (target, feet, hitbox) in self.living_targets(area) {
             if water {
                 // Water measures to the entity position, even on a direct hit.
                 let offset = std::array::from_fn(|i| feet[i] - pos[i]);
@@ -218,7 +218,7 @@ impl Game {
             cause: self.fireball_shooter(owner),
             ..Default::default()
         };
-        for (target, pos, _) in self.potion_targets(bounds) {
+        for (target, pos, _) in self.living_targets(bounds) {
             let recipient = target.id(self);
             if self.entities.cloud_mut(slot).dose(recipient, pos) {
                 for effect in &dose {

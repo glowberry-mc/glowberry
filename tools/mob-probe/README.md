@@ -1003,3 +1003,23 @@ gain. A lamb gains 1,200 extra ticks and regrows wool either way. With
 `mob_griefing` enabled it eats the plant at its feet (short grass, fern,
 short dry grass or tall dry grass). With air at its feet it turns the grass
 block below to dirt. Disabling the rule leaves both intact.
+
+## Illagers and witches
+
+Use a fresh directory. The probe saves each mob through vanilla's entity
+writer and records its dimensions, attributes, tracking range and held item.
+It ticks one attacker at a time on a stone floor. It removes projectiles
+and summoned vexes as it records them so they cannot kill the target or
+change the next attack. The ravager plot ends when the roar ends, before
+ordinary melee resumes. The vex has three ticks of life remaining.
+
+```sh
+tools/mob-probe/run.sh "$ref" illagers
+GLOWBERRY_ILLAGER_TRACE="$ref/mobs.txt" cargo test -p glowberry-server --lib game::mobs::illager
+```
+
+The replay reads the vanilla saves, checks the rider height, compares the
+stun, roar and life counters each tick, and checks spell timing, fang
+positions, the first splash potion and melee damage. Crossbow release times
+vary, so the replay checks the interval range for both runs. Use the
+[patrol probe](../spawn-probe/README.md#outposts-and-patrols) for captains.

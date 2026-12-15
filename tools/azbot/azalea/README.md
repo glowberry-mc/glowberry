@@ -43,3 +43,5 @@ again.
   a charged crossbow and the empty NBT marker on Multishot copies.
 - `0320-read-bundle-contents.patch` reads bundle entries as stack templates,
   with the item id before the count.
+- `0330-read-tooltip-lines.patch` reads the line splitting flag before
+  tooltip visibility and the list of hidden components on ominous banners.

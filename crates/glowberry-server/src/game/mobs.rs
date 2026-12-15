@@ -16,10 +16,12 @@ mod enderman;
 mod farm;
 mod frostbite;
 mod ghast;
+pub(super) mod illager;
 mod ranged;
 mod spider;
 #[cfg(test)]
 mod variants;
+mod witch;
 
 use bytes::Bytes;
 use glowberry_data::{
@@ -230,6 +232,7 @@ impl Game {
             crate::entity::FRAMES => self.tick_frame(slot),
             crate::entity::CRYSTALS => self.tick_crystal(slot),
             EYES => self.tick_eye(slot),
+            crate::entity::FANGS => self.tick_fangs(slot),
             _ => self.tick_mob(slot, shade),
         }
         let Some(vehicle) = Vehicle::of(slot) else {
@@ -265,6 +268,9 @@ impl Game {
             return;
         }
         self.tick_mob_effects(slot);
+        if self.entities.mob(slot).ty.hooks.attack == Some(AttackGoal::Vex) {
+            self.tick_vex_life(slot);
+        }
         if self.tick_zombification(slot) {
             return;
         }
@@ -316,6 +322,7 @@ impl Game {
         let [width, _, eyes] = mob.dimensions();
         let [x, y, z] = mob.pos;
         if mob.health > 0.0
+            && mob.ty.hooks.flight != Some(FlightGoal::Charge)
             && physics::eyes_in_wall(
                 &self.world,
                 [x, y + f64::from(eyes as f32), z],
@@ -581,6 +588,21 @@ impl Game {
         // Credit a player for their projectiles independently of which item hit.
         let player_attack = melee || ((arrow || thrown) && attacker.is_some());
         let victim = self.entities.mob(slot).type_id.name();
+        let amount = if victim == storm::WITCH {
+            if attack
+                .cause
+                .is_some_and(|(id, _)| id == self.entities.mob(slot).id)
+            {
+                return false;
+            }
+            if enchanting::damage_tag(source, tags::damage_type::WITCH_RESISTANT_TO) {
+                amount * 0.15
+            } else {
+                amount
+            }
+        } else {
+            amount
+        };
         let amount = if glowberry_data::tags::entity_type::FREEZE_HURTS_EXTRA_TYPES
             .contains(self.entities.mob(slot).type_id.0)
             && crate::enchantments::damage_tag(

@@ -1,5 +1,6 @@
 //! Natural spawning runs after scheduled ticks and before random block ticks.
 mod jockeys;
+mod patrol;
 
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasherDefault;
@@ -54,6 +55,7 @@ impl Anchor {
 }
 
 pub(super) struct Cycle {
+    patrol_delay: u16,
     categories: u8,
     anchors: Vec<Anchor>,
     centres: Vec<ChunkPos>,
@@ -66,6 +68,7 @@ impl Cycle {
     pub(super) fn new(categories: u8) -> Self {
         Self {
             categories,
+            patrol_delay: 0,
             anchors: Vec::new(),
             centres: Vec::new(),
             cap_chunks: HashSet::default(),
@@ -273,6 +276,7 @@ impl Game {
             return;
         }
         self.try_cat();
+        self.try_patrol();
         // The buffers survive every pass, including ticks with no attempts.
         self.spawning.run(
             &mut SpawnWorld {
@@ -513,7 +517,8 @@ impl Cycle {
                         world.terrain.difficulty(),
                         &mut individual,
                     ),
-                    NaturalSpawn::AnyLightMonster
+                    NaturalSpawn::Outpost
+                    | NaturalSpawn::AnyLightMonster
                     | NaturalSpawn::Slime
                     | NaturalSpawn::Ghast
                     | NaturalSpawn::LavaCreature => {
@@ -681,6 +686,7 @@ impl SpawnWorld<'_> {
                 sky.max(block) > 8
             }
             NaturalSpawn::AnyLightMonster => true,
+            NaturalSpawn::Outpost => patrol::light_allows(self.terrain.block_light(pos)),
             NaturalSpawn::Slime => slime_spawn(
                 self.terrain.seed(),
                 pos,

@@ -2,7 +2,13 @@
 
 use glowberry_protocol::packets::block::Hand;
 
-use super::{Game, Mob, Pursuit, Slot, Target, distance_squared};
+use super::{
+    Compound, Game, ItemStack, Mob, Pursuit, Slot, Target, ValueKind, distance_squared, encode,
+    play,
+};
+use crate::enchantments::projectile_value;
+use crate::entity::mob::vanilla::illager::PILLAGER;
+use crate::game::{bows, effects::Living};
 use crate::{
     entity::mob::{
         hostile::Ranged,
@@ -12,6 +18,7 @@ use crate::{
     rng::Rng,
     vitals::Difficulty,
 };
+use std::sync::Arc;
 
 const CLOCKWISE: u8 = 1;
 const BACKWARDS: u8 = 2;
@@ -50,7 +57,7 @@ fn bow_strafe(
 }
 
 pub(super) fn hand_state(mob: &Mob) -> u8 {
-    if mob.type_id.name() == PIGLIN {
+    if matches!(mob.type_id.name(), PIGLIN | PILLAGER) {
         return u8::from(mob.state[3] != 0);
     }
     if mob.state[2] == 0 {
@@ -64,16 +71,46 @@ pub(super) fn clear(mob: &mut Mob) {
     mob.sync.dirty |= hand_state(mob) != 0;
     if mob.type_id.name() == PIGLIN {
         mob.state[3..].fill(0);
+    } else if mob.type_id.name() == PILLAGER {
+        mob.state.fill(0);
     } else {
         mob.state[..4].fill(0);
     }
 }
 
 impl Game {
+    pub(super) fn mob_hand(&mut self, slot: Slot, hand: Hand, stack: ItemStack) {
+        let mob = self.entities.mob_mut(slot);
+        let id = mob.id;
+        let (name, index) = if hand == Hand::Main {
+            ("mainhand", 0)
+        } else {
+            ("offhand", 1)
+        };
+        let data = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
+        if data.compound("equipment").is_none() {
+            data.insert("equipment", Compound::new());
+        }
+        let gear = data.compound_mut("equipment").unwrap();
+        if stack.is_empty() {
+            gear.remove(name);
+        } else {
+            gear.insert(name, stack.to_nbt(|_| {}).unwrap());
+        }
+        mob.sync.dirty = true;
+        self.broadcast_entity(
+            id,
+            encode(&play::SetEquipment {
+                entity_id: id,
+                slots: &[(index, stack)],
+            }),
+        );
+    }
+
     pub(super) fn ranged_goal(
         &mut self,
         slot: Slot,
-        player: usize,
+        player: Living,
         ranged: &Ranged,
         hand: Hand,
         visible: bool,
@@ -168,7 +205,7 @@ impl Game {
     fn crossbow_goal(
         &mut self,
         slot: Slot,
-        player: usize,
+        player: Living,
         ranged: &Ranged,
         hand: Hand,
         visible: bool,
@@ -176,24 +213,67 @@ impl Game {
     ) -> Target {
         let mob = self.entities.mob_mut(slot);
         mob.set_aggressive(true);
-        if !visible || distance_squared(mob.pos, target.feet) > ranged.range.powi(2) {
+        let outside = distance_squared(mob.pos, target.feet) > ranged.range.powi(2);
+        if mob.type_id.name() == PILLAGER {
+            mob.state[0] = if visible {
+                mob.state[0].saturating_add(1)
+            } else {
+                0
+            };
+            let approach = (outside || mob.state[0] < 5) && mob.state[4] == 0;
+            target.pursuit = Some(if approach {
+                Pursuit::Ranged
+            } else {
+                Pursuit::Hold
+            });
+            if approach && mob.state[3] == 0 || !visible && mob.state[4] == 1 {
+                return target;
+            }
+        } else if !visible || outside {
             clear(mob);
             target.pursuit = Some(Pursuit::Ranged);
             return target;
         }
+        let pillager = mob.type_id.name() == PILLAGER;
+        let slot_name = if hand == Hand::Main {
+            "mainhand"
+        } else {
+            "offhand"
+        };
         let was_using = hand_state(mob) != 0;
+        if pillager && !was_using && mob.state[4] == 0 {
+            mob.state[1] = bows::charge_ticks(&mob.equipment(slot_name)).clamp(1, 255) as u8;
+        }
+        let draw = if pillager { mob.state[1] } else { ranged.draw };
         let delay = mob.state[4];
         let release = delay == 1;
         if delay != 0 {
             mob.state[4] -= 1;
-        } else if mob.state[3] == ranged.draw {
+        } else if mob.state[3] == draw {
             mob.state[4] = 20 + self.rng.below(20) as u8;
             mob.state[3] = 0;
         } else {
             mob.state[3] += 1;
         }
         mob.sync.dirty |= was_using != (hand_state(mob) != 0);
+        if pillager && was_using && mob.state[3] == 0 {
+            let weapon = mob.equipment(slot_name);
+            let count =
+                projectile_value(&weapon, ValueKind::ProjectileCount, 1.).clamp(1., 1024.) as usize;
+            let loaded = bows::load_shots(&weapon, (ranged.ammunition)(&weapon), count, false);
+            self.mob_hand(slot, hand, loaded);
+        }
         if release {
+            if pillager {
+                let weapon = self.entities.mob(slot).equipment(slot_name).with_component(
+                    glowberry_protocol::item::ComponentType::from_name(
+                        "minecraft:charged_projectiles",
+                    )
+                    .unwrap(),
+                    None,
+                );
+                self.mob_hand(slot, hand, weapon);
+            }
             self.shoot_mob_arrow(slot, player, ranged, hand, target.feet);
         }
         target
@@ -202,7 +282,7 @@ impl Game {
     fn shoot_mob_arrow(
         &mut self,
         slot: Slot,
-        player: usize,
+        player: Living,
         ranged: &Ranged,
         hand: Hand,
         feet: [f64; 3],
@@ -211,9 +291,9 @@ impl Game {
         let difficulty = self.world.difficulty();
         let [x, y, z] = mob.pos;
         let position = [x, y + mob.dimensions()[2] - f64::from(0.1_f32), z];
-        let player = &self.players[player];
+        let (_, _, bounds) = self.melee_target(player);
         let mut direction = [feet[0] - x, feet[1] - position[1], feet[2] - z];
-        direction[1] += (player.hitbox().max[1] - feet[1]) / 3.0;
+        direction[1] += (bounds.max[1] - feet[1]) / 3.0;
         direction[1] += direction[0].hypot(direction[2]) * ranged.aim_lift;
         let weapon = mob.equipment(if hand == Hand::Main {
             "mainhand"
@@ -223,22 +303,61 @@ impl Game {
         let base_damage = (ranged.base_damage)(difficulty, &mut self.rng);
         let (source, silent) = (mob.pos, mob.flags.silent());
         let owner = (mob.id, mob.uuid.as_u128());
-        self.launch_projectile(
-            ranged.projectile,
-            Shot {
-                owner,
-                position,
-                direction,
-                inherited: [0.0; 3],
-                speed: ranged.velocity,
-                spread: (ranged.spread)(difficulty),
-                base_damage,
-                critical: false,
-                pickup: crate::entity::arrow::Pickup::Disallowed,
-                ammunition: (ranged.ammunition)(&weapon),
-                weapon,
-            },
-        );
+        let pillager = mob.type_id.name() == PILLAGER;
+        let count = if pillager {
+            projectile_value(&weapon, ValueKind::ProjectileCount, 1.).clamp(1., 1024.) as usize
+        } else {
+            1
+        };
+        let spread = if count > 1 {
+            projectile_value(&weapon, ValueKind::ProjectileSpread, 0.).to_radians() as f64
+        } else {
+            0.
+        };
+        for i in 0..count {
+            let angle = if i == 0 {
+                0.
+            } else if i % 2 == 1 {
+                -spread
+            } else {
+                spread
+            };
+            let (sin, cos) = angle.sin_cos();
+            let [dx, dy, dz] = direction;
+            let aim = [dx * cos - dz * sin, dy, dx * sin + dz * cos];
+            self.launch_projectile(
+                ranged.projectile,
+                Shot {
+                    owner,
+                    position,
+                    direction: aim,
+                    inherited: [0.0; 3],
+                    speed: ranged.velocity,
+                    spread: (ranged.spread)(difficulty),
+                    base_damage,
+                    critical: false,
+                    pickup: crate::entity::arrow::Pickup::Disallowed,
+                    ammunition: (ranged.ammunition)(&weapon),
+                    weapon: weapon.clone(),
+                },
+            );
+
+            if pillager {
+                let name = if hand == Hand::Main {
+                    "mainhand"
+                } else {
+                    "offhand"
+                };
+                if self
+                    .entities
+                    .mob_mut(slot)
+                    .wear_armour(name, 1, &mut self.rng)
+                {
+                    self.mob_hand(slot, hand, ItemStack::default());
+                    break;
+                }
+            }
+        }
         if !silent {
             let pitch = 1.0 / (self.rng.next_f32() * 0.4 + 0.8);
             self.entity_sound(ranged.sound, source, 1.0, pitch);

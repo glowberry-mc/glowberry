@@ -79,6 +79,7 @@ pub(crate) fn mansion_mob(world: &mut impl World, pos: [i32; 3], id: &'static st
         world.random().next_float();
     }
     let mob = body(id, pos, left_handed)
+        .with("Motion", vec![Tag::Double(0.0); 3])
         .with("Health", if allay { 20.0f32 } else { 24.0f32 })
         .with("PersistenceRequired", true);
     let mob = match id {

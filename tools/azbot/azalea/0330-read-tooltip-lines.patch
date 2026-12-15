@@ -1,0 +1,12 @@
+diff --git a/azalea-registry/src/item/components/mod.rs b/azalea-registry/src/item/components/mod.rs
+index 771f9e2..ca6fe80 100644
+--- a/azalea-registry/src/item/components/mod.rs
++++ b/azalea-registry/src/item/components/mod.rs
+@@ -1278,5 +1278,7 @@ pub struct ShulkerColor {
+ #[derive(AzBuf, Clone, Debug, PartialEq, Codec)]
+ pub struct TooltipDisplay {
++    #[codec(optional)]
++    pub split_lines: bool,
+     #[codec(optional)]
+     pub hide_tooltip: bool,
+     #[codec(optional)]

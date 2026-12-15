@@ -249,3 +249,18 @@ then repeats the ocelot check on grass with 32 seeds. At sea level 21 pass.
 One block below sea level none pass.
 
 See the [mob probe](../mob-probe/README.md#farm-animals) for lightning and breeding.
+
+## Outposts and patrols
+
+```sh
+tools/spawn-probe/run.sh patrols > "$ref/patrols.txt"
+GLOWBERRY_PATROL_TRACE="$ref/patrols.txt" cargo test -p glowberry-server --lib illager_patrols_match_vanilla
+```
+
+The probe reads the outpost's monster override, varies block light under
+full skylight, and counts captains among 2,000 natural pillagers. On a
+flat world at noon on day five it tries fresh patrol spawners with
+`spawn_patrols` off and on, recording the first group and its saved equipment.
+The replay checks the light limit, captain frequency, group size, banner,
+drop chance and saved patrol destination. The [mob probe](../mob-probe/README.md#illagers-and-witches)
+covers combat and saves.

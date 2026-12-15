@@ -98,6 +98,7 @@ mod ghast;
 mod glide;
 mod gravity;
 mod hopper;
+mod illagers;
 mod loot;
 mod maps;
 mod minecart;
@@ -203,6 +204,7 @@ async fn main() -> AppExit {
             "--path" => state.path = true,
             "--zombie" => state.zombie = true,
             "--zombie-variants" => state.zombie_variants = true,
+            "--illagers" => state.illagers = true,
             "--storm" => state.storm = true,
             "--creeper" => state.creeper = true,
             "--skeleton" => state.skeleton = true,
@@ -304,6 +306,7 @@ pub struct State {
     path: bool,
     zombie: bool,
     zombie_variants: bool,
+    illagers: bool,
     storm: bool,
     creeper: bool,
     skeleton: bool,
@@ -452,6 +455,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.villager_breed {
         return villager_breed::handle(bot, event, state.villager_breed_wire).await;
+    }
+    if state.illagers {
+        return illagers::handle(bot, event).await;
     }
     if state.zombie_variants {
         return zombie_variants::handle(bot, event).await;

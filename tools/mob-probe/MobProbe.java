@@ -153,7 +153,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
+            boolean live = List.of("illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -221,6 +221,8 @@ public final class MobProbe {
                     case "companionDetails" -> companionDetails(server.overworld());
                     case "zombie-variants" -> zombieVariants(server.overworld());
                     case "variant-groups" -> variantGroups(server.overworld());
+                    case "illagers" -> illagers(server.overworld());
+                    case "patrols" -> patrols(server.overworld());
                     case "frostbite" -> frostbite(server.overworld());
                     case "winter-data" -> winterData(server.overworld());
                     case "winter-review" -> winterReview(server.overworld());
@@ -6471,6 +6473,123 @@ public final class MobProbe {
             for (int t = 0; t < 80 && !mob.isOnFire(); t++) world.tickNonPassenger(mob);
             dump.printf("sun %s %s%n", BuiltInRegistries.ENTITY_TYPE.getKey(type), mob.isOnFire());
             mob.discard();
+        }
+    }
+
+    static void illagers(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        world.getServer().setDifficulty(Difficulty.NORMAL, true);
+        for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++)
+            world.setBlockAndUpdate(new BlockPos(x, 79, z), Blocks.STONE.defaultBlockState());
+        var victim = placeMob(world, EntityTypes.IRON_GOLEM.create(world, EntitySpawnReason.COMMAND), 11.5, 80, 8.5);
+        victim.setNoAi(true);
+        for (var type : List.of(EntityTypes.PILLAGER, EntityTypes.VINDICATOR, EntityTypes.EVOKER,
+                EntityTypes.WITCH, EntityTypes.RAVAGER, EntityTypes.VEX, EntityTypes.GIANT, EntityTypes.ILLUSIONER)) {
+            var mob = placeMob(world, (Mob) type.create(world, EntitySpawnReason.COMMAND), 3.5, 80, 8.5);
+            mob.finalizeSpawn(world, world.getCurrentDifficultyAt(mob.blockPosition()), EntitySpawnReason.COMMAND, null);
+            var id = BuiltInRegistries.ENTITY_TYPE.getKey(type);
+            dump.printf("type %s %s %s %s %s %s %s %s %s%n", id, mob.getMaxHealth(), mob.getBbWidth(),
+                mob.getBbHeight(), mob.getEyeHeight(), mob.getAttributeValue(Attributes.MOVEMENT_SPEED),
+                mob.getAttributeBaseValue(Attributes.FOLLOW_RANGE), type.clientTrackingRange() * 16, mob.getMainHandItem().getItem());
+            if (mob instanceof net.minecraft.world.entity.monster.Vex vex) {
+                vex.setOwner(victim);
+                vex.setLimitedLife(3);
+                vex.setBoundOrigin(vex.blockPosition());
+                vex.setNoAi(true);
+                for (int t = 1; t <= 24; t++) {
+                    world.tickNonPassenger(vex);
+                    dump.printf("life %d %s %s%n", t, vex.getHealth(), saveMob(world, vex).getIntOr("life_ticks", -1));
+                }
+            }
+            if (mob instanceof net.minecraft.world.entity.monster.Ravager beast) {
+                var rider = placeMob(world, EntityTypes.PILLAGER.create(world, EntitySpawnReason.COMMAND), 4, 80, 8);
+                rider.startRiding(beast, true, false);
+                beast.positionRider(rider);
+                dump.printf("seat %s%n", rider.getY() - beast.getY());
+                rider.discard();
+                var data = saveMob(world, beast);
+                data.putInt("StunTick", 40);
+                beast.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), data));
+                var bystander = placeMob(world, EntityTypes.IRON_GOLEM.create(world, EntitySpawnReason.COMMAND), 5.5, 80, 8.5);
+                bystander.setNoAi(true);
+                for (int t = 1; t <= 60; t++) {
+                    world.tickNonPassenger(beast);
+                    dump.printf("stun %d %d %d %s%n", t, beast.getStunnedTick(), beast.getRoarTick(), bystander.getHealth());
+                }
+                bystander.discard();
+            }
+            var bytes = new java.io.ByteArrayOutputStream();
+            NbtIo.write(saveMob(world, mob), new java.io.DataOutputStream(bytes));
+            dump.printf("save %s %s%n", id, java.util.HexFormat.of().formatHex(bytes.toByteArray()));
+            if (type == EntityTypes.PILLAGER || type == EntityTypes.EVOKER || type == EntityTypes.WITCH || type == EntityTypes.VINDICATOR) {
+                victim.setHealth(100);
+                mob.setOnGround(true);
+                mob.setTarget(victim);
+                mob.setNoGravity(false);
+                if (type == EntityTypes.WITCH) victim.setPos(9.5, 80, 8.5);
+                var area = mob.getBoundingBox().inflate(20);
+                for (int t = 1; t <= 200; t++) {
+                    if (t == 101 && type == EntityTypes.WITCH) mob.setHealth(8);
+                    world.tickNonPassenger(mob);
+                    if (t % 10 == 0) dump.printf("combat %s %d %.3f %s %s %s%n", id, t, mob.getX(), victim.getHealth(), mob.getHealth(), mob.getMainHandItem());
+                    for (var e : world.getEntities(mob, area, e -> e != victim)) {
+                        var out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+                        e.saveWithoutId(out);
+                        dump.printf("shot %s %d %s %.3f %.3f %s%n", id, t, BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()), e.getX(), e.getZ(), out.buildResult());
+                        e.discard();
+                    }
+                }
+            }
+            mob.discard();
+        }
+    }
+
+    static void patrols(ServerLevel world) throws Exception {
+        forceArea(world, 5);
+        var server = world.getServer();
+        server.setDifficulty(Difficulty.NORMAL, true);
+        var at = new BlockPos(0, -60, 0);
+        var player = anchor(world, 1, 0, -60, 0, false);
+        var registry = world.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.STRUCTURE);
+        var outpost = registry.getValue(net.minecraft.world.level.levelgen.structure.BuiltinStructures.PILLAGER_OUTPOST);
+        var monsters = outpost.spawnOverrides().get(net.minecraft.world.entity.MobCategory.MONSTER);
+        for (var entry : monsters.spawns().unwrap()) dump.printf("outpost %s %s%n", monsters.boundingBox(), entry);
+        for (int light = 0; light <= 15; light++) {
+            int blockLight = light;
+            var level = (ServerLevelAccessor) Proxy.newProxyInstance(ServerLevelAccessor.class.getClassLoader(),
+                new Class<?>[] {ServerLevelAccessor.class}, (self, method, values) -> switch (method.getName()) {
+                    case "getBrightness" -> values[0] == LightLayer.SKY ? 15 : blockLight;
+                    case "getBlockState" -> at.below().equals(values[0]) ? Blocks.GRASS_BLOCK.defaultBlockState() : Blocks.AIR.defaultBlockState();
+                    default -> method.isDefault() ? java.lang.reflect.InvocationHandler.invokeDefault(self, method, values)
+                        : method.invoke(world, values);
+                });
+            dump.printf("light %d %s%n", light, SpawnPlacements.checkSpawnRules(EntityTypes.PILLAGER,
+                level, EntitySpawnReason.NATURAL, at, new LegacyRandomSource(42)));
+        }
+        int leaders = 0;
+        for (int i = 0; i < 2000; i++) {
+            var m = EntityTypes.PILLAGER.create(world, EntitySpawnReason.NATURAL);
+            m.finalizeSpawn(world, world.getCurrentDifficultyAt(at), EntitySpawnReason.NATURAL, null);
+            if (m.isPatrolLeader()) leaders++;
+        }
+        dump.printf("leaders %d 2000%n", leaders);
+        for (var enabled : List.of(false, true)) {
+            for (var command : List.of("time set 126000", "gamerule spawn_patrols " + enabled))
+                server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), command);
+            int groups = 0;
+            for (int i = 0; i < 100; i++) {
+                new net.minecraft.world.level.levelgen.PatrolSpawner().tick(world, true);
+                var pack = world.getEntitiesOfClass(net.minecraft.world.entity.monster.PatrollingMonster.class, player.getBoundingBox().inflate(96));
+                if (pack.isEmpty()) continue;
+                groups++;
+                dump.printf("pack %s %d %d%n", enabled, pack.size(), pack.stream().filter(m -> m.isPatrolLeader()).count());
+                for (var m : pack) {
+                    dump.printf("member %s %s%n", m.position(), saveMob(world, m));
+                    m.discard();
+                }
+                break;
+            }
+            dump.printf("groups %s %d%n", enabled, groups);
         }
     }
 

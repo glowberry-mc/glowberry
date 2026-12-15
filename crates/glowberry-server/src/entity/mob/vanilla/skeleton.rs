@@ -4,7 +4,7 @@ use super::*;
 use crate::entity::{arrow, projectile};
 use hostile::{Despawn, Hostile, Melee, PlayerTargeting, Ranged};
 
-const BOW: Ranged = Ranged {
+pub(super) const BOW: Ranged = Ranged {
     weapon: "minecraft:bow",
     projectile: &projectile::ARROW,
     ammunition: |_| arrow::plain_arrow(),

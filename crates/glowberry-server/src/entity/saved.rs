@@ -127,6 +127,7 @@ pub enum StoredEntity {
     Crystal(Crystal),
     Frame(super::frame::Frame),
     Eye(Eye),
+    Fangs(super::Fangs),
     Mob(Mob),
     Tree(Box<EntityTree>),
     Raw(Arc<[u8]>),
@@ -148,6 +149,7 @@ impl StoredEntity {
             Self::Frame(entity) => entity.uuid,
             Self::Crystal(entity) => entity.uuid,
             Self::Eye(entity) => entity.uuid,
+            Self::Fangs(entity) => entity.uuid,
             Self::Tree(tree) => return tree.entity.uuid(),
             Self::Raw(_) => return None,
         })
@@ -195,6 +197,17 @@ impl StoredEntity {
                 read_frame(nbt, base).map(Self::Frame)
             }
             crystal::NAME => read_crystal(nbt, base).map(Self::Crystal),
+            "minecraft:evoker_fangs" if base.velocity == [0.; 3] => {
+                Some(Self::Fangs(super::Fangs {
+                    id: 0,
+                    uuid: base.uuid,
+                    pos: base.pos,
+                    yaw: base.rotation[0],
+                    owner: read_uuid(nbt, "Owner").unwrap_or(0),
+                    warmup: nbt.int("Warmup").unwrap_or(0),
+                    saved: SavedFields::read(nbt, &["Warmup", "Owner"], None),
+                }))
+            }
             eye::NAME => read_eye(nbt, base).map(Self::Eye),
             name if let Some(kind) = Kind::parse(name) => {
                 Some(Self::Cart(read_cart(kind, nbt, base)))
@@ -224,6 +237,22 @@ impl StoredEntity {
             Self::Frame(entity) => Ok(write_frame(entity)),
             Self::Crystal(entity) => Ok(write_crystal(entity)),
             Self::Eye(entity) => Ok(write_eye(entity)),
+            Self::Fangs(f) => {
+                let mut nbt = Base {
+                    uuid: f.uuid,
+                    pos: f.pos,
+                    velocity: [0.; 3],
+                    rotation: [f.yaw, 0.],
+                    on_ground: false,
+                }
+                .write("minecraft:evoker_fangs", f.saved);
+                nbt.remove("Health");
+                nbt.insert("Warmup", f.warmup);
+                if f.owner != 0 {
+                    nbt.insert("Owner", uuid_words(f.owner));
+                }
+                Ok(nbt)
+            }
             Self::Mob(mob) => Ok(write_mob(mob)),
             Self::Tree(tree) => tree.into_nbt(),
             Self::Raw(bytes) => Ok(glowberry_nbt::read_disk_compound_slice(
@@ -304,9 +333,12 @@ impl Base {
         }
         let velocity = doubles(nbt, "Motion")
             .or_else(|| {
-                // Earlier experimental spikes saved stationary crystals without motion.
-                (nbt.str("id") == Some(crystal::NAME) && !nbt.contains("Motion"))
-                    .then_some([0.0; 3])
+                // Earlier generators omitted motion on crystals and mansion occupants.
+                (matches!(
+                    nbt.str("id")?,
+                    crystal::NAME | "minecraft:vindicator" | "minecraft:evoker"
+                ) && !nbt.contains("Motion"))
+                .then_some([0.0; 3])
             })?
             .map(|v| {
                 if v.is_finite() && v.abs() <= 10.0 {
@@ -1784,6 +1816,7 @@ mod tests {
                         | StoredEntity::Crystal(_)
                         | StoredEntity::Frame(_)
                         | StoredEntity::Eye(_)
+                        | StoredEntity::Fangs(_)
                         | StoredEntity::Cart(_)
                         | StoredEntity::Boat(_)
                         | StoredEntity::Tnt(_) => {}
