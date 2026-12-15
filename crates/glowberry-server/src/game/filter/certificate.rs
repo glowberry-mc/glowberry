@@ -39,17 +39,15 @@ impl Certificate {
         config["applicationId"].as_str()?;
         config["scope"].as_str()?;
         config["apiPath"].as_str()?;
+        let path = config["certificatePath"].as_str()?;
+        if path.starts_with('-') {
+            return None;
+        }
         // Only this opt-in service needs a PKCS#12 reader. Neither the password
         // nor the unpacked key goes in the argument list or a temporary file.
         let mut child = Command::new("openssl")
             .args([
-                "pkcs12",
-                "-nodes",
-                "-clcerts",
-                "-passin",
-                "stdin",
-                "-in",
-                config["certificatePath"].as_str()?,
+                "pkcs12", "-nodes", "-clcerts", "-passin", "stdin", "-in", path,
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

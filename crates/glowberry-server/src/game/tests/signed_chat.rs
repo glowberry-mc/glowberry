@@ -236,7 +236,7 @@ fn filter_worker_preserves_sender_echo_and_hides_the_message_from_a_filtered_rea
     let service = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let config = &mut Arc::get_mut(&mut game.shared).unwrap().config;
     config.text_filtering_config = serde_json::json!({
-        "apiServer": format!("http://{}", service.local_addr().unwrap()),
+        "apiServer": format!("http://{}/ignored", service.local_addr().unwrap()),
         "apiKey": "test"
     })
     .to_string();
@@ -297,5 +297,76 @@ fn filter_worker_preserves_sender_echo_and_hides_the_message_from_a_filtered_rea
     assert!(
         String::from_utf8_lossy(&next(&mut alice, out::SYSTEM_CHAT)).contains("chat.filtered_full")
     );
+    assert!(bob.try_recv().is_err());
+}
+
+#[test]
+fn refused_whispers_count_towards_command_spam() {
+    let (_dir, mut game, mut alice, _bob) = online();
+    let burst: Vec<_> = (0..12)
+        .map(|_| Event::Packet {
+            conn: 1,
+            packet: play::Serverbound::ChatCommand("msg bob hi".into()),
+            permit: alice.try_admit(32).unwrap(),
+        })
+        .collect();
+    for (i, event) in burst.into_iter().enumerate() {
+        game.handle(event);
+        assert_eq!(game.online(), if i < 9 { 2 } else { 1 });
+    }
+    for _ in 0..10 {
+        assert!(
+            String::from_utf8_lossy(&next(&mut alice, out::SYSTEM_CHAT))
+                .contains("chat.disabled.invalid_command_signature")
+        );
+    }
+    assert!(
+        String::from_utf8_lossy(&next(&mut alice, out::DISCONNECT)).contains("disconnect.spam")
+    );
+}
+
+#[test]
+fn stalled_filter_preserves_order_without_blocking_another_players_commands() {
+    let (_dir, mut game, mut alice) = joined_game();
+    let mut bob = join_reader(&mut game, 2, "bob");
+    game.players[1].client.text_filtering = true;
+    // Leave the listening socket unanswered until after the queue overflows.
+    let service = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let config = &mut Arc::get_mut(&mut game.shared).unwrap().config;
+    config.command_spam_threshold_seconds = 0;
+    config.text_filtering_config = serde_json::json!({
+        "apiServer": format!("http://{}", service.local_addr().unwrap()),
+        "apiKey": "test"
+    })
+    .to_string();
+    game.filter = filter::Worker::new(config);
+    while alice.try_recv().is_ok() {}
+    while bob.try_recv().is_ok() {}
+    let command = |conn, rx: &OutboundReceiver, cmd: &str| Event::Packet {
+        conn,
+        packet: play::Serverbound::ChatCommand(cmd.into()),
+        permit: rx.try_admit(64).unwrap(),
+    };
+    game.handle(command(1, &alice, "me first"));
+    game.handle(command(1, &alice, "list"));
+    game.handle(command(2, &bob, "list"));
+    assert!(
+        String::from_utf8_lossy(&next(&mut bob, out::SYSTEM_CHAT))
+            .contains("commands.list.players")
+    );
+    assert!(alice.try_recv().is_err());
+    for i in 0..40 {
+        game.handle(command(1, &alice, &format!("me later{i}")));
+    }
+    assert_eq!(game.online(), 2);
+    assert!(String::from_utf8_lossy(&next(&mut alice, out::PLAYER_CHAT)).contains("first"));
+    assert!(
+        String::from_utf8_lossy(&next(&mut alice, out::SYSTEM_CHAT)).contains("chat.filtered_full")
+    );
+    assert!(
+        String::from_utf8_lossy(&next(&mut alice, out::SYSTEM_CHAT))
+            .contains("commands.list.players")
+    );
+    assert!(String::from_utf8_lossy(&next(&mut alice, out::PLAYER_CHAT)).contains("later0"));
     assert!(bob.try_recv().is_err());
 }
