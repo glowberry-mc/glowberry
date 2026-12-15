@@ -71,9 +71,6 @@ impl SpawnWorld<'_> {
             *self.next_id += 1;
             other.yaw = yaw;
             other.head_yaw = yaw;
-            if name == "minecraft:zombie_nautilus" {
-                level.below(1201);
-            }
             super::setup::Group::default().prepare(
                 self.terrain,
                 &mut other,
@@ -91,6 +88,7 @@ impl SpawnWorld<'_> {
         if let Some(equip) = group.equip {
             equip(self.entities.mob_mut(rider));
         }
+        self.entities.mob_mut(rider).flags.set_breaks_doors(false);
         self.entities.mount(mount, rider);
         if let Some(passenger) = passenger {
             self.entities.mount(mount, passenger);

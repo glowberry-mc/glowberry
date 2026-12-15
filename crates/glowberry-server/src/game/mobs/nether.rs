@@ -271,6 +271,7 @@ impl Game {
         replacement.fall = mob.fall;
         replacement.hurt_ticks = mob.hurt_ticks;
         replacement.flags = mob.flags;
+        replacement.flags.clear_damage_cooldown();
         replacement.set_aggressive(false);
         replacement.player_damage_ticks = mob.player_damage_ticks;
         replacement.effects = std::mem::take(&mut mob.effects);
@@ -304,16 +305,10 @@ impl Game {
         }
         replacement.set_portal_cooldown(mob.portal_cooldown());
         use crate::entity::mob::vanilla::frostbite;
-        if replacement.ty.hooks.preferred_weapons.is_some()
-            && mob
-                .extra
-                .as_ref()
-                .is_some_and(|nbt| nbt.bool("CanPickUpLoot") == Some(true))
-        {
-            frostbite::set_pickup(&mut replacement, true);
-        } else if mob.type_id.name() == frostbite::NAME && frostbite::picks_up_loot(mob) {
-            std::sync::Arc::make_mut(replacement.extra.get_or_insert_with(Default::default))
-                .insert("CanPickUpLoot", true);
+        if replacement.ty.hooks.preferred_weapons.is_some() {
+            frostbite::set_pickup(&mut replacement, mob.picks_up_loot());
+        } else if mob.type_id.name() == frostbite::NAME {
+            replacement.flags.set_pickup(mob.picks_up_loot());
         }
         if mob.type_id.name() == crate::entity::mob::vanilla::storm::MOOSHROOM {
             replacement.no_ai = mob.no_ai;

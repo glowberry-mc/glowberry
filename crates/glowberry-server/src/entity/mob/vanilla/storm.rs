@@ -90,11 +90,6 @@ pub(super) static WITCH_TYPE: MobType = MobType {
     },
     hooks: MobHooks {
         attack: Some(AttackGoal::Witch),
-        generated: Some(|mob, _, _, rng| {
-            if rng.next_f32() < 0.06 {
-                illager::banner(mob);
-            }
-        }),
         summoned: Some(|mob, nbt, _| {
             if !nbt.contains("CanJoinRaid") {
                 mob.state[2] = 1;
@@ -133,6 +128,7 @@ pub(super) const SKELETON_HORSE: MobType = MobType {
     food: None,
     sounds: &sounds!("skeleton_horse"),
     hooks: MobHooks {
+        cluster_limit: 6,
         mount: Some(mounts::Kind::Skeleton),
         metadata: Some(|mob, values| {
             let tame = mob

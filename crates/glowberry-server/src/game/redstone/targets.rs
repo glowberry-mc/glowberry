@@ -107,14 +107,7 @@ impl Game {
                     7 => "legs",
                     _ => "feet",
                 };
-                let accepts = if mob.type_id.name() == "minecraft:frostbite" {
-                    crate::entity::mob::vanilla::frostbite::picks_up_loot(mob)
-                } else {
-                    mob.extra
-                        .as_ref()
-                        .and_then(|nbt| nbt.bool("CanPickUpLoot"))
-                        .unwrap_or(mob.ty.hooks.picks_up_loot)
-                };
+                let accepts = mob.picks_up_loot();
                 if !accepts || mob.ty.hostile.is_none() || !mob.equipment(name).is_empty() {
                     continue;
                 }

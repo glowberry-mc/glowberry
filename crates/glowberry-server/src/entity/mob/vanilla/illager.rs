@@ -143,6 +143,7 @@ const ARCHER: MobType = MobType {
     }),
     sounds: &sounds!("pillager"),
     hooks: MobHooks {
+        cluster_limit: 1,
         attack: Some(AttackGoal::Raider(Role::Pillager)),
         generated: Some(|mob, _, _, rng| {
             equip(mob);

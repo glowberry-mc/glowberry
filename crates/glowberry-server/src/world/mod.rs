@@ -1431,6 +1431,17 @@ impl World {
     }
 
     #[cfg(test)]
+    pub fn settle_test_light(&mut self) {
+        self.light.drain(&mut Loaded(&mut self.chunks));
+        self.light_updates(|_| false);
+    }
+
+    #[cfg(test)]
+    pub fn set_test_inhabited(&mut self, pos: ChunkPos, time: i64) {
+        self.chunks.get_mut(&pos).unwrap().inhabited_time = time;
+    }
+
+    #[cfg(test)]
     pub fn fill_test_biome(&mut self, pos: ChunkPos, biome: u16) {
         self.chunks.get_mut(&pos).unwrap().fill_biome(biome);
     }

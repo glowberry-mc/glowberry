@@ -373,6 +373,7 @@ pub(super) static CAMEL: MobType = MobType {
         write_fields: Some(|_, nbt| {
             nbt.insert("Tame", true);
         }),
+        cluster_limit: 6,
         mount: Some(mounts::Kind::Husk),
         metadata: Some(mounts::metadata),
         loot_table: Some("minecraft:entities/camel_husk"),

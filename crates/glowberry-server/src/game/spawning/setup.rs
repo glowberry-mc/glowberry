@@ -7,28 +7,26 @@ use crate::entity::{
     riding::Jockey,
 };
 use crate::world::World;
-use std::sync::Arc;
 
 #[derive(Default)]
 pub(super) struct Group {
     coat: Option<u8>,
     baby: bool,
     school: aquatic::Group,
+    pub(super) solitary: bool,
 }
 
 pub(super) fn shared_traits(mob: &mut Mob, rng: &mut CarverRandom) {
     mob.follow_bonus = (rng.next_f64() - rng.next_f64()) * 0.11485;
-    if rng.next_f32() < 0.05 {
-        Arc::make_mut(mob.extra.get_or_insert_with(Default::default)).insert("LeftHanded", true);
-    }
+    mob.flags.set_left_handed(rng.next_f32() < 0.05);
 }
 
 fn pickup(mob: &mut Mob, rng: &mut CarverRandom, factor: f32) {
     let enabled = rng.next_f32() < 0.55 * factor;
     if mob.ty.hooks.preferred_weapons.is_some() {
         frostbite::set_pickup(mob, enabled);
-    } else if enabled {
-        Arc::make_mut(mob.extra.get_or_insert_with(Default::default)).insert("CanPickUpLoot", true);
+    } else {
+        mob.flags.set_pickup(enabled);
     }
 }
 
@@ -45,7 +43,7 @@ fn armour(mob: &mut Mob, rng: &mut CarverRandom, hard: bool, factor: f32) {
     }
     let mut tier = rng.below(3) as usize;
     for _ in 0..3 {
-        tier += usize::from(rng.next_f32() < 0.095);
+        tier += usize::from(rng.next_f32() < 0.1087);
     }
     let material = [
         "leather",
@@ -55,8 +53,8 @@ fn armour(mob: &mut Mob, rng: &mut CarverRandom, hard: bool, factor: f32) {
         "iron",
         "diamond",
     ][tier];
-    for (slot, piece) in ARMOUR {
-        if slot != "feet" && rng.next_f32() < if hard { 0.1 } else { 0.25 } {
+    for (slot, piece) in ARMOUR.into_iter().rev() {
+        if slot != "head" && rng.next_f32() < if hard { 0.1 } else { 0.25 } {
             break;
         }
         mob.set_equipment(
@@ -114,15 +112,7 @@ fn piglin(mob: &mut Mob, rng: &mut CarverRandom, factor: f32) {
 
 fn undead_gear(mob: &mut Mob, hard: bool, factor: f32, rng: &mut CarverRandom) {
     let name = mob.type_id.name();
-    let doors = rng.next_f32() < 0.1 * factor;
-    if doors
-        && matches!(
-            name,
-            "minecraft:zombie" | "minecraft:husk" | zombie::INFECTED
-        )
-    {
-        Arc::make_mut(mob.extra.get_or_insert_with(Default::default)).insert("CanBreakDoors", true);
-    }
+    mob.flags.set_breaks_doors(rng.next_f32() < 0.1 * factor);
     match name {
         nether::ZOMBIFIED => {
             if rng.below(20) == 0 {
@@ -196,11 +186,11 @@ impl Group {
             shared_traits(mob, rng);
         }
         if let Some(Jockey::Group(group)) = kind
-            && mob.age >= 0
             && group
                 .requires
                 .is_none_or(|item| mob.equipment("mainhand").item().name() == item)
             && rng.next_f32() < group.chance
+            && (mob.age >= 0 || mob.type_id.name() != "minecraft:drowned")
         {
             world.mounted_group(slot, biome, &mut individual, group, rng);
         }
@@ -213,7 +203,11 @@ impl Group {
         }
         let chance = match mob.type_id.name() {
             "minecraft:ocelot" => 1.,
-            "minecraft:camel" | "minecraft:donkey" | "minecraft:zombie_horse" => 0.2,
+            "minecraft:camel"
+            | "minecraft:donkey"
+            | "minecraft:mule"
+            | "minecraft:skeleton_horse"
+            | "minecraft:zombie_horse" => 0.2,
             _ => 0.05,
         };
         if index > 0 && rng.next_f32() <= chance {
@@ -267,16 +261,40 @@ impl Group {
                 initialise(mob);
                 return None;
             }
-            "minecraft:pillager" | "minecraft:witch" => {
-                if name == "minecraft:pillager" {
-                    illager::equip(mob);
+            "minecraft:camel_husk" | "minecraft:zombie_nautilus" => {
+                if name == "minecraft:zombie_nautilus" {
+                    rng.below(1);
+                    rng.below(1201);
                 }
-                if rng.next_f32() < 0.06 {
-                    illager::banner(mob);
+                if index > 0 {
+                    rng.next_f32();
                 }
+            }
+            "minecraft:cat" | "minecraft:bee" => self.animal(mob, index, rng),
+            nether::BRUTE => nether::equip_brute(mob),
+            nether::ZOGLIN => {
+                if rng.next_f32() < 0.2 {
+                    mob.set_age(BABY_AGE);
+                }
+            }
+            illager::VEX => {
+                illager::equip(mob);
+                enchant(mob, rng, factor());
+            }
+            "minecraft:pillager"
+            | "minecraft:witch"
+            | "minecraft:vindicator"
+            | "minecraft:illusioner"
+            | "minecraft:evoker"
+            | "minecraft:ravager" => {
+                illager::equip(mob);
                 if name == "minecraft:pillager" {
+                    enchant(mob, rng, factor());
                     rng.below(300);
-                    crate::game::mobs::illager::enchant_weapon(mob, factor(), rng);
+                }
+                if rng.next_f32() < 0.06 && !matches!(name, "minecraft:witch" | "minecraft:ravager")
+                {
+                    illager::banner(mob);
                 }
             }
             nether::PIGLIN => piglin(mob, rng, factor()),
@@ -340,6 +358,20 @@ impl Group {
                 partner = jockeys::roll(kind, true, rng);
             }
             undead_gear(mob, hard, factor, rng);
+            // The follow modifier uses the individual's stream, independently
+            // of the level draws for armour and the pack's baby roll.
+            let mut traits = CarverRandom::new(mob.uuid.as_u128() as i64);
+            traits.next_f64();
+            if name != nether::ZOMBIFIED {
+                traits.next_f64();
+            }
+            let extra = traits.next_f64() * 1.5 * f64::from(factor);
+            if extra > 1. {
+                mob.follow_bonus += (1. + mob.follow_bonus) * extra;
+            }
+            if traits.next_f32() < 0.05 * factor {
+                mob.flags.set_breaks_doors(true);
+            }
             if name == zombie::INFECTED {
                 zombie::settle_infected(mob, biome, |n| individual.below(n as i32) as usize);
             }
@@ -352,6 +384,20 @@ impl Group {
                     enchant(mob, rng, factor);
                     pickup(mob, rng, factor);
                 }
+                "minecraft:vindicator" => enchant(mob, rng, factor()),
+                "minecraft:cat" => {
+                    let full = terrain.day_time().div_euclid(24000).rem_euclid(8) == 0;
+                    let variants =
+                        glowberry_data::SyncedRegistry::get("minecraft:cat_variant").unwrap();
+                    let mut choices = variants
+                        .entries
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, id)| full || **id != "minecraft:all_black");
+                    let count = choices.clone().count();
+                    mob.variant = choices.nth(rng.below(count as i32) as usize).unwrap().0 as u8;
+                    mob.voice = rng.below(2) as u8;
+                }
                 "minecraft:wither_skeleton" => pickup(mob, rng, factor()),
                 "minecraft:slime" | "minecraft:magma_cube" => cube::roll_size(mob, factor(), rng),
                 "minecraft:spider" => {
@@ -362,7 +408,7 @@ impl Group {
                 }
                 _ if mob.ty.hooks.swimmer.is_some() && name != "minecraft:axolotl" => {
                     if name == "minecraft:tropical_fish" {
-                        self.school.live_pattern(mob, rng);
+                        self.solitary = self.school.live_pattern(mob, rng);
                     }
                     self.school.join(mob, index, rng);
                 }

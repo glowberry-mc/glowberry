@@ -349,6 +349,7 @@ pub const fn definition(
         },
         hooks: MobHooks {
             swimmer: Some(kind),
+            cluster_limit: kind.cluster,
             baby_dimensions: if kind.jet {
                 Some([0.5, 0.5, 0.25])
             } else {
@@ -492,9 +493,10 @@ impl Group {
         &mut self,
         mob: &mut Mob,
         rng: &mut glowberry_features::random::CarverRandom,
-    ) {
+    ) -> bool {
         if self.colour.is_none() {
-            let packed = if rng.next_f32() < 0.9 {
+            let common = rng.next_f32() < 0.9;
+            let packed = if common {
                 COMMON[rng.below(COMMON.len() as i32) as usize]
             } else {
                 let pattern = rng.below(12) as u8;
@@ -506,7 +508,9 @@ impl Group {
                 ])
             };
             set_pattern(mob, packed);
+            return !common;
         }
+        false
     }
 
     pub fn join(

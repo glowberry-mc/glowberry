@@ -244,6 +244,7 @@ static WOLF_TYPE: MobType = MobType {
     fall_damage: true,
     panic_speed: 0.,
     hooks: MobHooks {
+        cluster_limit: 8,
         item_use: Some(ItemUse::Companion(Companion::Wolf)),
         prey: &[
             "minecraft:sheep",

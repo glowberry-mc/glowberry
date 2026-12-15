@@ -364,6 +364,22 @@ through two members of each group on Easy, Normal and Hard. It also records
 every density decision, placement and next draw across six biomes and all
 seven categories. The river and lush cave plots use shallow water over clay.
 
+To replay equipment at regional difficulties, run the setup plots separately.
+
+```sh
+GLOWBERRY_REGIONAL_SETUP=1 tools/mob-probe/run.sh "$ref/regional" natural 1 0 1 10 passes
+GLOWBERRY_PASS_TRACE="$ref/regional/mobs.txt" cargo test -p glowberry-server --lib live_setup_matches_vanilla
+```
+
+The probe seeds the level and the individual separately. It starts with a
+fresh chunk and a fully inhabited one, then varies inhabited time across
+eight moon phases in a mature world and repeats the full moon with maximum
+inhabited time. Each plot covers Easy, Normal and Hard. The replay checks
+every registered species, including those absent from biome lists. It
+compares all equipped items and enchantments, age, handedness, pickup,
+door breaking, follow range and the next level draw. The second plot
+includes 150 two-member groups per difficulty and species.
+
 The cap plots fill the first player's neighbourhood, then try chunks beside
 each player and between them. The two spacings change which chunks both
 players can reach. The recording includes the server's spawnable area,
@@ -375,4 +391,5 @@ Each equipment table starts with a named sequence seeded with 42 and its
 own id. Reseeding the level before each attempt leaves that sequence alone.
 The replay compares complete equipment and drop chance compounds, including
 trims and enchantments, as well as positions, ages, delays and the next draw.
+Seed 10577660 puts the candidate inside the player in all three search modes.
 A blocked attempt retries on the next tick. A full nearby cap resets the delay.

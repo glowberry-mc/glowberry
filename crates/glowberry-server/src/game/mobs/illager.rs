@@ -48,10 +48,7 @@ impl Game {
         ) {
             return;
         }
-        if (mob.ty.hooks.attack == Some(AttackGoal::Witch)
-            || tags::entity_type::ILLAGER.contains(mob.type_id.0))
-            && self.rng.next_f32() < 0.06
-        {
+        if tags::entity_type::ILLAGER.contains(mob.type_id.0) && self.rng.next_f32() < 0.06 {
             illager::banner(mob);
         }
         let factor = self

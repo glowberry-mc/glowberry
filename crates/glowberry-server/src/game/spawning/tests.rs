@@ -1807,6 +1807,17 @@ fn aborted_ambient_packs_match_vanilla() {
             load(&mut game, ChunkPos { x, z });
         }
     }
+    for row in trace.lines().filter_map(|line| line.strip_prefix("type ")) {
+        let mut fields = row.split_whitespace();
+        let id = glowberry_data::EntityTypeId::from_name(fields.next().unwrap()).unwrap();
+        if let Some(ty) = game.world.mob_registry().get(id) {
+            assert_eq!(
+                ty.cluster_limit(),
+                fields.nth(1).unwrap().parse::<u8>().unwrap(),
+                "{row}"
+            );
+        }
+    }
     let mut attempts = 0;
     for row in trace
         .lines()
@@ -1870,14 +1881,36 @@ fn live_passes_match_vanilla() {
     let mut passes = 0;
     let mut failures = 0;
     for plot in trace.split("\nplot ").skip(1) {
-        let (name, rows) = plot.split_once('\n').unwrap();
+        let (header, rows) = plot.split_once('\n').unwrap();
+        let h = header.split_whitespace().collect::<Vec<_>>();
+        let name = h[0];
         let biome = biomes.id_of(name).unwrap() as u16;
         for x in 1..=7 {
             for z in -3..=3 {
                 game.world.fill_test_biome(ChunkPos { x, z }, biome);
             }
         }
-        if name == "minecraft:river" {
+        if h.len() == 4 {
+            let floor: BlockState = h[1].parse().unwrap_or_else(|_| panic!("{}", h[1]));
+            let bottom: i32 = h[2].parse().unwrap();
+            let top: i32 = h[3].parse().unwrap();
+            for x in 16..128 {
+                for z in -48..64 {
+                    for y in -64..=-58 {
+                        game.world.set_block(BlockPos::new(x, y, z), block::AIR);
+                    }
+                    if bottom > -64 {
+                        game.world.set_block(BlockPos::new(x, bottom - 1, z), floor);
+                    }
+                    for y in bottom..=top {
+                        game.world.set_block(BlockPos::new(x, y, z), block::WATER);
+                    }
+                }
+            }
+            if trace.contains("lightcheck ") {
+                game.world.settle_test_light();
+            }
+        } else if name == "minecraft:river" {
             for x in 16..128 {
                 for z in -48..64 {
                     for (y, state) in [(-61, block::CLAY), (-60, block::WATER), (-59, block::WATER)]
@@ -1906,7 +1939,9 @@ fn live_passes_match_vanilla() {
             );
             let actual = cycle.trace.take().unwrap();
             let draw = cycle.random.next_i32();
-            if !actual.iter().eq(expected.lines()) || draw != next.trim().parse::<i32>().unwrap() {
+            if !actual.iter().eq(expected.lines())
+                || draw != next.lines().next().unwrap().parse::<i32>().unwrap()
+            {
                 failures += 1;
                 eprintln!("{name} {header}: {actual:?} {draw} expected {events:?}");
             }
@@ -1916,6 +1951,54 @@ fn live_passes_match_vanilla() {
     assert!(passes > 0);
     assert_eq!(failures, 0, "of {passes}");
     game.world.shutdown();
+}
+
+fn setup_gear(mob: &Mob) -> String {
+    use glowberry_protocol::item::{Component, ComponentType};
+    let kind = ComponentType::from_name("minecraft:enchantments").unwrap();
+    let names = glowberry_data::SyncedRegistry::get("minecraft:enchantment").unwrap();
+    let mut out = String::new();
+    for slot in [
+        "mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle",
+    ] {
+        let stack = mob.equipment(slot);
+        if stack.is_empty() {
+            continue;
+        }
+        out.push_str(&format!("{slot}={}", stack.item().name()));
+        let mut list = Vec::new();
+        if let Some(Some(Component::Enchantments(e))) = stack.patch().and_then(|p| p.get(kind)) {
+            for e in e.iter() {
+                list.push(format!("{}:{}", names.entries[e.id as usize], e.level));
+            }
+        }
+        list.sort();
+        for e in list {
+            out.push_str(&format!("+{e}"));
+        }
+        out.push(';');
+    }
+    if out.is_empty() { "-".into() } else { out }
+}
+
+fn normalise_gear(s: &str) -> String {
+    if s == "-" {
+        return s.into();
+    }
+    let mut out = String::new();
+    for part in s.split(';').filter(|p| !p.is_empty()) {
+        let mut pieces = part.split('+');
+        let head = pieces.next().unwrap();
+        let mut rest = pieces.collect::<Vec<_>>();
+        rest.sort();
+        out.push_str(head);
+        for r in rest {
+            out.push('+');
+            out.push_str(r);
+        }
+        out.push(';');
+    }
+    out
 }
 
 #[test]
@@ -1929,8 +2012,38 @@ fn live_setup_matches_vanilla() {
     let mut group = setup::Group::default();
     let mut failures = 0;
     let mut cases = 0;
-    for row in trace.lines().filter(|row| row.starts_with("setup ")) {
+    let mut recorded = std::collections::HashSet::new();
+    let mut rows = trace.lines().peekable();
+    game.world.set_day_time(18000);
+    while let Some(row) = rows.next() {
+        if let Some(region) = row.strip_prefix("region ") {
+            let (time, inhabited) = region.split_once(' ').unwrap();
+            game.world.set_day_time(time.parse().unwrap());
+            game.world
+                .set_test_inhabited(ChunkPos { x: 4, z: 0 }, inhabited.parse().unwrap());
+            continue;
+        }
+        if let Some(region) = row.strip_prefix("inhabited ") {
+            game.world.set_test_inhabited(
+                ChunkPos { x: 4, z: 0 },
+                region.split_whitespace().next().unwrap().parse().unwrap(),
+            );
+            continue;
+        }
+        if !row.starts_with("setup ") {
+            continue;
+        }
         let f = row.split_whitespace().collect::<Vec<_>>();
+        let gear = rows
+            .next()
+            .expect("missing equipment row")
+            .split_whitespace()
+            .collect::<Vec<_>>();
+        assert_eq!(gear[0], "gear-setup");
+        assert_eq!(gear[1..5], f[1..5]);
+        let doors = gear.get(6).map(|value| value.parse::<bool>().unwrap());
+        let gear = normalise_gear(gear[5]);
+        recorded.insert(f[2]);
         let Some(ty) = game
             .world
             .mob_registry()
@@ -1960,20 +2073,10 @@ fn live_setup_matches_vanilla() {
         cycle.random.reseed(f[3].parse().unwrap());
         let slot = group.place(&mut world, mob, biome, index, &mut cycle.random);
         let mob = world.entities.mob(slot);
-        let left = mob
-            .extra
-            .as_deref()
-            .and_then(|n| n.bool("LeftHanded"))
-            .unwrap_or(false);
+        let left = mob.flags.left_handed();
         let draw = cycle.random.next_i32();
-        let pickup = if mob.ty.hooks.preferred_weapons.is_some() {
-            frostbite::picks_up_loot(mob)
-        } else {
-            mob.extra
-                .as_deref()
-                .and_then(|n| n.bool("CanPickUpLoot"))
-                .unwrap_or(mob.ty.hooks.picks_up_loot)
-        };
+        let pickup = mob.picks_up_loot();
+        let actual = setup_gear(mob);
         let hand = mob.equipment("mainhand").item().name();
         let bonus = if mob.follow_bonus.is_finite() {
             mob.follow_bonus
@@ -1982,6 +2085,8 @@ fn live_setup_matches_vanilla() {
         };
         if (bonus - f[10].parse::<f64>().unwrap()).abs() > 1e-10
             || pickup != (f[7] == "true")
+            || gear != actual
+            || doors.is_some_and(|expected| expected != mob.flags.breaks_doors())
             || hand != f[8]
             || draw != f[9].parse::<i32>().unwrap()
             || left != (f[6] == "true")
@@ -1989,13 +2094,20 @@ fn live_setup_matches_vanilla() {
         {
             failures += 1;
             eprintln!(
-                "{row} got {draw} left {left} pickup {pickup} {hand} {bonus} baby {}",
+                "{row} got {draw} left {left} pickup {pickup} {hand} {bonus} gear {actual} want {gear} doors {} want {doors:?} baby {}",
+                mob.flags.breaks_doors(),
                 mob.age < 0
             );
         }
         cases += 1;
     }
     assert!(cases > 0);
+    if trace.contains("region ") {
+        for name in game.world.mob_registry().names() {
+            assert!(recorded.contains(name), "no setup recorded for {name}");
+        }
+    }
+    eprintln!("replayed {cases} registered mobs");
     assert_eq!(failures, 0, "of {cases}");
     game.world.shutdown();
 }

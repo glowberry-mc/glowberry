@@ -320,6 +320,7 @@ pub(super) const CAMEL_RIDING: Riding = Riding {
 };
 const fn hooks(kind: Kind) -> MobHooks {
     MobHooks {
+        cluster_limit: 6,
         mount: Some(kind),
         metadata: Some(metadata),
         read_field: Some(read),

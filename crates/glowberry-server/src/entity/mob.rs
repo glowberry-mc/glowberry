@@ -68,6 +68,22 @@ impl RegisteredMob {
         )
     }
 
+    pub fn initial_box(self, at: [f64; 3]) -> glowberry_data::Aabb {
+        let radius = self.definition.width * 0.5;
+        glowberry_data::Aabb {
+            min: [at[0] - radius, at[1], at[2] - radius],
+            max: [
+                at[0] + radius,
+                at[1] + self.definition.height,
+                at[2] + radius,
+            ],
+        }
+    }
+
+    pub fn cluster_limit(self) -> u8 {
+        self.definition.hooks.cluster_limit
+    }
+
     pub fn despawns_on_peaceful(self) -> bool {
         self.definition
             .hostile
@@ -353,6 +369,7 @@ pub struct MobHooks {
     pub scale: Option<fn(&Mob) -> f32>,
     /// Multiplies the box a spawn has to fit in, before it knows its size.
     pub spawn_scale: f32,
+    pub cluster_limit: u8,
     /// What it leaves behind when it dies, as smaller mobs of its own type.
     pub split: Option<Split>,
     /// Climbs whatever it walks into, as a spider does.
@@ -469,6 +486,7 @@ impl MobHooks {
         hit_effect: None,
         scale: None,
         spawn_scale: 1.0,
+        cluster_limit: 4,
         split: None,
         climbs_walls: false,
         ignores_webs: false,
@@ -571,7 +589,6 @@ pub struct Mob {
     pub effects: crate::effects::Effects,
     pub fall: f64,
     last_damage: f32,
-    cooldown: u8,
     pub spawn_protection: u8,
     pub hurt_ticks: u8,
     pub death_ticks: u8,
@@ -635,22 +652,57 @@ impl GoalMemory {
     }
 }
 
-/// All eight bits are in use. Tracking changes have their own byte in MobSync.
+/// Persistent and simulation flags. Tracking changes have their own byte in MobSync.
 #[derive(Clone, Copy, Default)]
-pub struct MobFlags(u8);
+pub struct MobFlags(u16);
 
 impl MobFlags {
-    const INVULNERABLE: u8 = 1;
-    const SILENT: u8 = 2;
-    const AGGRESSIVE: u8 = 4;
-    const CLIMBING: u8 = 8;
-    const IN_BUSH: u8 = 16;
-    const NO_GRAVITY: u8 = 32;
-    const AGE_LOCKED: u8 = 64;
-    const LEASHED: u8 = 128;
+    const INVULNERABLE: u16 = 1;
+    const SILENT: u16 = 2;
+    const AGGRESSIVE: u16 = 4;
+    const CLIMBING: u16 = 8;
+    const IN_BUSH: u16 = 16;
+    const NO_GRAVITY: u16 = 32;
+    const AGE_LOCKED: u16 = 64;
+    const LEASHED: u16 = 128;
+
+    const LEFT: u16 = 256;
+    const PICKUP: u16 = 512;
+    const BREAK_DOORS: u16 = 1024;
+    // Damage immunity lasts at most 20 ticks. The upper five bits hold
+    // its countdown so the new spawn flags fit in the same two bytes.
+    const DAMAGE_TICK: u16 = 1 << 11;
+
+    pub fn clear_damage_cooldown(&mut self) {
+        self.0 &= Self::DAMAGE_TICK - 1;
+    }
+
+    pub fn set_left_handed(&mut self, left: bool) {
+        self.0 = (self.0 & !Self::LEFT) | (u16::from(left) * Self::LEFT);
+    }
+
+    pub fn left_handed(self) -> bool {
+        self.0 & Self::LEFT != 0
+    }
+
+    pub fn set_pickup(&mut self, enabled: bool) {
+        self.0 = (self.0 & !Self::PICKUP) | (u16::from(enabled) * Self::PICKUP);
+    }
+
+    pub fn pickup(self) -> bool {
+        self.0 & Self::PICKUP != 0
+    }
+
+    pub fn set_breaks_doors(&mut self, enabled: bool) {
+        self.0 = (self.0 & !Self::BREAK_DOORS) | (u16::from(enabled) * Self::BREAK_DOORS);
+    }
+
+    pub fn breaks_doors(self) -> bool {
+        self.0 & Self::BREAK_DOORS != 0
+    }
 
     pub fn set_leashed(&mut self, attached: bool) {
-        self.0 = (self.0 & !Self::LEASHED) | (u8::from(attached) * Self::LEASHED);
+        self.0 = (self.0 & !Self::LEASHED) | (u16::from(attached) * Self::LEASHED);
     }
 
     pub fn leashed(self) -> bool {
@@ -675,7 +727,7 @@ impl MobFlags {
     }
 
     pub fn new(invulnerable: bool, silent: bool) -> Self {
-        Self((u8::from(invulnerable) * Self::INVULNERABLE) | (u8::from(silent) * Self::SILENT))
+        Self((u16::from(invulnerable) * Self::INVULNERABLE) | (u16::from(silent) * Self::SILENT))
     }
 
     pub fn invulnerable(self) -> bool {
@@ -880,6 +932,17 @@ pub struct Hurt {
 }
 
 impl Mob {
+    pub fn picks_up_loot(&self) -> bool {
+        if self.ty.hooks.preferred_weapons.is_some() {
+            vanilla::frostbite::picks_up_loot(self)
+        } else {
+            self.extra
+                .as_deref()
+                .and_then(|n| n.bool("CanPickUpLoot"))
+                .unwrap_or(self.flags.pickup() || self.ty.hooks.picks_up_loot)
+        }
+    }
+
     // Nine bits cover every portal exit. Only longer, custom NBT timers
     // need saved extras. Move them inline as soon as they fit.
     pub fn portal_cooldown(&self) -> u16 {
@@ -934,7 +997,6 @@ impl Mob {
             head_yaw: 0.0,
             fall: 0.0,
             last_damage: 0.0,
-            cooldown: 0,
             spawn_protection: 0,
             hurt_ticks: 0,
             death_ticks: 0,
@@ -1199,9 +1261,10 @@ impl Mob {
         {
             return None;
         }
-        let animate = self.cooldown <= 10 || bypass;
+        let animate = self.flags.0 / MobFlags::DAMAGE_TICK <= 10 || bypass;
         let taken = if animate {
-            self.cooldown = 20;
+            self.flags.clear_damage_cooldown();
+            self.flags.0 |= 20 * MobFlags::DAMAGE_TICK;
             self.hurt_ticks = 10;
             damage
         } else {
@@ -1391,7 +1454,9 @@ impl Mob {
         self.ticks = self.ticks.wrapping_add(1);
         self.hurt_ticks = self.hurt_ticks.saturating_sub(1);
         self.spawn_protection = self.spawn_protection.saturating_sub(1);
-        self.cooldown = self.cooldown.saturating_sub(1);
+        if self.flags.0 >= MobFlags::DAMAGE_TICK {
+            self.flags.0 -= MobFlags::DAMAGE_TICK;
+        }
         self.player_damage_ticks = self.player_damage_ticks.saturating_sub(1);
         self.sync.tick_arrows();
         let mut result = MobTick::default();
