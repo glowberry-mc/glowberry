@@ -1,4 +1,4 @@
-//! The shared level clock keeps shrinking borders moving even while a dimension is closed.
+//! Each border advances at the start of its dimension’s turn, even when closed.
 use super::{Dimension, World};
 use glowberry_nbt::Compound;
 use glowberry_protocol::packets::{block::BlockPos, play::InitializeBorder};
@@ -160,8 +160,12 @@ impl Border {
 }
 
 impl World {
+    pub(crate) fn tick_border(&mut self, dimension: Dimension, time: i64) {
+        self.state_mut().border_time[dimension as usize] = time;
+    }
+
     pub(crate) fn border_in(&self, dimension: Dimension) -> Border {
-        self.state().borders[dimension as usize].at(self.state().border_time)
+        self.state().borders[dimension as usize].at(self.state().border_time[dimension as usize])
     }
     pub(crate) fn border(&self) -> Border {
         self.border_in(self.dimension)
@@ -184,13 +188,13 @@ impl World {
             let border = self.state().borders[index];
             match border.save {
                 Save::Unreadable | Save::Clean => continue,
-                Save::Moving(time) if time == self.state().border_time => continue,
+                Save::Moving(time) if time == self.state().border_time[index] => continue,
                 _ => {}
             }
-            let current = border.at(self.state().border_time);
+            let current = border.at(self.state().border_time[index]);
             self.save_file(super::LevelFile::SavedData(path, current.snapshot()));
             self.state_mut().borders[index].save = if current.packet.ticks > 0 {
-                Save::Moving(self.state().border_time)
+                Save::Moving(self.state().border_time[index])
             } else {
                 Save::Clean
             };

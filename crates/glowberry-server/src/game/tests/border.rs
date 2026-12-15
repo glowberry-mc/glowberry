@@ -148,6 +148,11 @@ fn border_edges_match_vanilla() {
                 check(pos[0], px);
                 check(pos[2], pz);
             }
+            ["owner", x, y, z] => {
+                for (actual, expected) in game.players[0].position.into_iter().zip([x, y, z]) {
+                    check(actual, expected);
+                }
+            }
             ["ent", kind, t, x, z, vx] => {
                 if game.world.border().packet.size == 5. {
                     commands::console(&mut game, "worldborder center 0.0 0.0");
@@ -208,8 +213,7 @@ fn border_edges_match_vanilla() {
         }
         rows += 1;
     }
-    assert_eq!(rows, 9 + 6 + 4 + 4 + 18 + 45);
-    assert!((29.0..30.0).contains(&game.players[0].position[0]));
+    assert_eq!(rows, 9 + 6 + 4 + 4 + 18 + 45 + 1);
 }
 
 #[test]
@@ -238,4 +242,144 @@ fn border_save_leaves_static_and_unreadable_files_alone() {
         SystemTime::UNIX_EPOCH
     );
     assert_eq!(fs::read(end).unwrap(), b"broken");
+}
+
+#[test]
+fn border_shots_match_vanilla() {
+    let Some(file) = std::env::var_os("GLOWBERRY_BORDER_SHOTS") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(file).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    for x in -1..=2 {
+        for z in -2..=2 {
+            load(&mut game, ChunkPos { x, z });
+        }
+    }
+    for (label, x, z, speed, ticks) in [
+        ("frac_arrow", 0.5, -1.5, 1.5, 4),
+        ("frac_snow", 0.5, -0.5, 1.5, 2),
+        ("frac_arrow_west", 0.5, 0.5, -1.5, 4),
+        ("frac_snow_west", 0.5, 1.5, -1.5, 2),
+        ("frac_arrow_north", 1.5, 0.5, -1.5, 4),
+        ("out_arrow", 33.5, 26.5, -1.5, 6),
+        ("out_snow", 33.5, 24.5, -1.5, 6),
+    ] {
+        let outside = label.starts_with("out");
+        let mut border = game.world.border();
+        border.packet.center = if outside { [0.5; 2] } else { [0.25; 2] };
+        border.packet.size = if outside { 60. } else { 5. };
+        game.world.set_border(border);
+        let axis = if label.ends_with("north") { 2 } else { 0 };
+        let mut velocity = [0.; 3];
+        velocity[axis] = speed;
+        let pos = [x, 141.5, z];
+        let snow = label.contains("snow");
+        let slot = if snow {
+            let mut ball = Fireball::new(42, pos, velocity);
+            ball.thrown = Some(Thrown::Snow);
+            ball.velocity = velocity;
+            ball.no_gravity = true;
+            game.entities.add_fireball(ball)
+        } else {
+            let mut arrow = Arrow::new(42, pos, velocity);
+            arrow.no_gravity = true;
+            game.entities.add_arrow(arrow)
+        };
+        let mut count = 0;
+        for row in trace
+            .lines()
+            .filter(|row| row.split('\t').nth(1) == Some(label))
+        {
+            let fields: Vec<_> = row.split('\t').collect();
+            let (pos, velocity, removed) = if snow {
+                game.tick_fireball(slot);
+                let ball = game.entities.fireball(slot);
+                (ball.pos, ball.velocity, ball.removed)
+            } else {
+                game.tick_arrow(slot);
+                let arrow = game.entities.arrow(slot);
+                (arrow.pos, arrow.velocity, arrow.removed)
+            };
+            for (actual, expected) in [pos[0], pos[2], velocity[axis]]
+                .into_iter()
+                .zip(&fields[3..6])
+            {
+                assert!(
+                    (actual - expected.parse::<f64>().unwrap()).abs() < 1e-7,
+                    "{row}: {actual}"
+                );
+            }
+            assert_eq!(removed, fields[6].parse::<bool>().unwrap(), "{row}");
+            count += 1;
+        }
+        assert_eq!(count, ticks, "{label}");
+    }
+}
+
+#[test]
+fn failed_border_write_retries_on_next_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    let path = Dimension::Overworld
+        .folder(dir.path())
+        .join("data/minecraft/world_border.dat");
+    std::fs::create_dir_all(&path).unwrap();
+    commands::console(&mut game, "worldborder set 80");
+    game.save_and_flush();
+    std::fs::remove_dir(&path).unwrap();
+    game.save_and_flush();
+    drop(game);
+    assert_eq!(open_game(dir.path()).world.border().packet.size, 80.);
+}
+
+#[test]
+fn border_restarts_from_last_completed_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = |game: &Game| {
+        let p = game.world.border().packet;
+        (game.world.game_time(), p.size, p.target, p.ticks, p.center)
+    };
+    let mut game = open_game(dir.path());
+    commands::console(&mut game, "worldborder set 60");
+    commands::console(&mut game, "worldborder set 10 5s");
+    let t0 = game.world.game_time();
+    game.world.tick_at(t0 + 20);
+    game.save_and_flush();
+    let saved = state(&game);
+    game.world.tick_at(t0 + 27);
+    drop(game);
+    let mut game = open_game(dir.path());
+    assert_eq!(state(&game), saved, "first restart");
+    assert_eq!(saved.3, 80);
+    // No command since load: the moving border must still be rewritten.
+    let t1 = game.world.game_time();
+    game.world.tick_at(t1 + 30);
+    game.save_and_flush();
+    let saved = state(&game);
+    game.world.tick_at(t1 + 35);
+    drop(game);
+    let mut game = open_game(dir.path());
+    assert_eq!(state(&game), saved, "second restart");
+    assert_eq!(saved.3, 50);
+    // Finish the lerp, save, restart.
+    let t2 = game.world.game_time();
+    game.world.tick_at(t2 + 60);
+    game.save_and_flush();
+    drop(game);
+    let mut game = open_game(dir.path());
+    let s = state(&game);
+    assert_eq!((s.1, s.3), (10., 0), "third restart");
+    // A plain save after a static change, then a crash.
+    commands::console(&mut game, "worldborder center 5.0 -5.0");
+    let t3 = game.world.game_time();
+    game.world.tick_at(t3 + 1);
+    game.save_and_flush();
+    commands::console(&mut game, "worldborder damage amount 3");
+    game.save_and_flush();
+    drop(game);
+    let game = open_game(dir.path());
+    assert_eq!(state(&game).4, [5., -5.], "fourth restart");
+    assert_eq!(game.world.border().damage, 3.);
 }

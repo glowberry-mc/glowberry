@@ -516,6 +516,8 @@ public final class ScoreboardProbe {
                 e.setPos(spec.x(), spec.y(), spec.z());
                 e.setDeltaMovement(spec.speed(), 0, 0);
                 e.setNoGravity(spec.floating());
+                if (e instanceof net.minecraft.world.entity.projectile.Projectile projectile
+                        && spec.type() == net.minecraft.world.entity.EntityTypes.ENDER_PEARL) projectile.setOwner(alice);
                 ents.add(e);
             }
             for (String c : List.of("worldborder center 0.25 0.25", "worldborder set 5", "fill -6 139 -1 6 139 6 stone", "fill -6 140 -1 6 142 6 air")) cmds.performPrefixedCommand(src, c);
@@ -538,9 +540,18 @@ public final class ScoreboardProbe {
                     x.printf("ent\t%s\t%d\t%.12f\t%.12f\t%.12f%n", e.getType().builtInRegistryHolder().key().identifier(), t, e.getX(), e.getZ(), e.getDeltaMovement().x);
                 }
             }
-            cmds.performPrefixedCommand(src, "worldborder set 15 5s");
+            x.printf("owner\t%s\t%s\t%s%n", alice.getX(), alice.getY(), alice.getZ());
+            awaitChunk();
+            cmds.performPrefixedCommand(src, "gamerule command_blocks_work true");
             cmds.performPrefixedCommand(src, "execute in minecraft:the_nether run worldborder set 60");
-            cmds.performPrefixedCommand(src, "execute in minecraft:the_nether run worldborder set 15 5s");
+            for (int i = 0; i < 2; i++) {
+                String prefix = i == 0 ? "" : "execute in minecraft:the_nether run ";
+                cmds.performPrefixedCommand(src, "setblock " + i + " 145 0 command_block{auto:1b,Command:'" + prefix + "worldborder set 15 5s'}");
+            }
+            var nether = server.getLevel(net.minecraft.world.level.Level.NETHER);
+            world.tick(() -> true);
+            x.printf("during\t%s\t%s%n", world.getWorldBorder().getSize(), nether.getWorldBorder().getSize());
+            nether.tick(() -> true);
             for (int tick = 0; tick <= 101; tick++) {
                 for (var level : List.of(world, server.getLevel(net.minecraft.world.level.Level.NETHER))) {
                     var edge = level.getWorldBorder();
@@ -549,6 +560,82 @@ public final class ScoreboardProbe {
                     cmds.performPrefixedCommand(src.withLevel(level), "worldborder get");
                 }
             }
+        }
+    }
+
+    private void borderShots(ServerPlayer alice) throws Exception {
+        var server = world.getServer();
+        try (var x = new PrintWriter("shots.tsv")) {
+            var cmds = server.getCommands();
+            var src = server.createCommandSourceStack();
+            for (String c : List.of("forceload add -16 -16 63 47", "gamerule mob_griefing true", "fill -8 139 -8 40 139 40 stone", "fill -8 140 -8 40 150 40 air")) cmds.performPrefixedCommand(src, c);
+            alice.setPos(0.5, 200, 30.5);
+            record Shot(String label, net.minecraft.world.entity.EntityType<?> type, double x, double z, double speed) {}
+            java.util.function.BiConsumer<List<Shot>, Integer> fly = (shots, ticks) -> {
+                var ents = new java.util.ArrayList<net.minecraft.world.entity.Entity>();
+                for (var s : shots) {
+                    var e = s.type().create(world, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+                    e.setPos(s.x(), 141.5, s.z());
+                    if (s.label().endsWith("_north")) e.setDeltaMovement(0, 0, s.speed());
+                    else e.setDeltaMovement(s.speed(), 0, 0);
+                    e.setNoGravity(true);
+                    if (e instanceof net.minecraft.world.entity.projectile.hurtingprojectile.AbstractHurtingProjectile h) h.accelerationPower = 0;
+                    ents.add(e);
+                }
+                for (int t = 0; t < ticks; t++) {
+                    for (int i = 0; i < ents.size(); i++) {
+                        var e = ents.get(i);
+                        if (e.isRemoved()) continue;
+                        world.tickNonPassenger(e);
+                        x.printf("shot\t%s\t%d\t%.12f\t%.12f\t%.12f\t%b%n", shots.get(i).label(), t, e.getX(), e.getZ(), shots.get(i).label().endsWith("_north") ? e.getDeltaMovement().z : e.getDeltaMovement().x, e.isRemoved());
+                    }
+                }
+            };
+            // Fractional border, edges -2.25 and 2.75.
+            for (String c : List.of("worldborder center 0.25 0.25", "worldborder set 5")) cmds.performPrefixedCommand(src, c);
+
+            fly.accept(List.of(
+                new Shot("frac_arrow", net.minecraft.world.entity.EntityTypes.ARROW, 0.5, -1.5, 1.5),
+                new Shot("frac_snow", net.minecraft.world.entity.EntityTypes.SNOWBALL, 0.5, -0.5, 1.5),
+                new Shot("frac_arrow_north", net.minecraft.world.entity.EntityTypes.ARROW, 1.5, 0.5, -1.5),
+                new Shot("frac_arrow_west", net.minecraft.world.entity.EntityTypes.ARROW, 0.5, 0.5, -1.5),
+                new Shot("frac_snow_west", net.minecraft.world.entity.EntityTypes.SNOWBALL, 0.5, 1.5, -1.5)), 4);
+            for (String c : List.of("worldborder center 0 0", "worldborder set 60")) cmds.performPrefixedCommand(src, c);
+            fly.accept(List.of(
+                new Shot("small_fireball", net.minecraft.world.entity.EntityTypes.SMALL_FIREBALL, 26.5, 0.5, 1.5),
+                new Shot("wind_charge", net.minecraft.world.entity.EntityTypes.WIND_CHARGE, 26.5, 8.5, 1.5),
+                new Shot("egg", net.minecraft.world.entity.EntityTypes.EGG, 26.5, 12.5, 1.5),
+                new Shot("trident", net.minecraft.world.entity.EntityTypes.TRIDENT, 26.5, 16.5, 1.5),
+                new Shot("spectral", net.minecraft.world.entity.EntityTypes.SPECTRAL_ARROW, 26.5, 20.5, 1.5),
+                new Shot("out_snow", net.minecraft.world.entity.EntityTypes.SNOWBALL, 33.5, 24.5, -1.5),
+                new Shot("out_arrow", net.minecraft.world.entity.EntityTypes.ARROW, 33.5, 26.5, -1.5)), 6);
+            for (int bx = 25; bx <= 34; bx++) for (int bz = -2; bz <= 3; bz++) for (int by = 139; by <= 143; by++) {
+                var st = world.getBlockState(new net.minecraft.core.BlockPos(bx, by, bz));
+                if (!st.isAir() && !st.is(net.minecraft.world.level.block.Blocks.STONE)) x.printf("block\t%d\t%d\t%d\t%s%n", bx, by, bz, st);
+            }
+            cmds.performPrefixedCommand(src, "fill 28 139 2 33 139 7 dirt");
+            var pigs = new java.util.ArrayList<net.minecraft.world.entity.Entity>();
+            cmds.performPrefixedCommand(src, "setblock 9 141 -11 stone");
+            for (String c : List.of("setblock 30 143 4 tnt", "setblock 30 143 20 tnt", "setblock 8 143 -11 tnt", "setblock 8 143 -21 tnt", "setblock 29 140 4 glass", "setblock 8 140 -11 glass"))
+                cmds.performPrefixedCommand(src.withCallback((ok, v) -> x.println("cmd\t" + c + "\t" + ok)), c);
+            cmds.performPrefixedCommand(src.withCallback((ok, v) -> x.println("griefing\t" + ok + "\t" + v)), "gamerule mob_griefing");
+            cmds.performPrefixedCommand(src, "setblock 9 141 -21 stone");
+            for (double[] pp : new double[][]{{30.0, 5.6}, {30.0, 21.6}, {8.0, -9.4}, {8.0, -19.4}}) { double pz = pp[1];
+                var pig = net.minecraft.world.entity.EntityTypes.PIG.create(world, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+                pig.setPos(pp[0], 141.0, pz);
+                ((net.minecraft.world.entity.Mob) pig).setNoAi(true);
+                world.addFreshEntity(pig);
+                pigs.add(pig);
+            }
+            fly.accept(List.of(new Shot("large_fireball", net.minecraft.world.entity.EntityTypes.FIREBALL, 26.5, 4.5, 1.5),
+                new Shot("wind_charge2", net.minecraft.world.entity.EntityTypes.WIND_CHARGE, 26.5, 20.5, 1.5),
+                new Shot("control_fireball", net.minecraft.world.entity.EntityTypes.FIREBALL, 5.5, -10.5, 1.5),
+                new Shot("control_wind", net.minecraft.world.entity.EntityTypes.WIND_CHARGE, 5.5, -20.5, 1.5)), 6);
+            for (var pig : pigs) x.printf("pig\t%s\t%s\t%s\t%s%n", pig.getX(), pig.getZ(), ((net.minecraft.world.entity.LivingEntity) pig).getHealth(), pig.getDeltaMovement());
+            int holes = 0;
+            for (int bx = 20; bx <= 34; bx++) for (int bz = 0; bz <= 9; bz++) if (world.getBlockState(new net.minecraft.core.BlockPos(bx, 139, bz)).isAir()) holes++;
+            x.printf("holes\t%d%n", holes);
+            for (int[] b : new int[][]{{30,143,4},{30,143,20},{8,143,-11},{8,143,-21},{29,140,4},{8,140,-11}}) x.printf("after\t%d %d %d\t%s%n", b[0], b[1], b[2], world.getBlockState(new net.minecraft.core.BlockPos(b[0], b[1], b[2])));
         }
     }
 
@@ -584,6 +671,12 @@ public final class ScoreboardProbe {
                 return !((CommandNode<CommandSourceStack>) node).canUse(bob.createCommandSourceStack());
             }
         };
+        if (mode.equals("border-shots")) {
+            borderShots(alice);
+            server.getPlayerList().remove(bob);
+            server.getPlayerList().remove(alice);
+            return;
+        }
         if (mode.equals("border-extra")) {
             borderEdges(alice);
             server.getPlayerList().remove(bob);

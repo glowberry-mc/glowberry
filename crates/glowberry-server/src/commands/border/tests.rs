@@ -248,6 +248,16 @@ fn border_sizes_match_each_tick() {
         "execute in minecraft:the_nether run worldborder set 15 5s",
     );
     let mut rows = trace.lines();
+    let during = rows.find_map(|row| row.strip_prefix("during\t")).unwrap();
+    for (dimension, expected) in [Dimension::Overworld, Dimension::Nether]
+        .into_iter()
+        .zip(during.split('\t'))
+    {
+        assert_eq!(
+            game.world.border_in(dimension).packet.size,
+            expected.parse::<f64>().unwrap()
+        );
+    }
     let mut count = 0;
     while let Some(row) = rows.next() {
         let Some(size) = row.strip_prefix("size\t") else {
@@ -262,10 +272,13 @@ fn border_sizes_match_each_tick() {
                 }
                 (Dimension::Overworld, "worldborder get")
             }
-            "nether" => (
-                Dimension::Nether,
-                "execute in minecraft:the_nether run worldborder get",
-            ),
+            "nether" => {
+                game.world.tick_border(Dimension::Nether, start + tick);
+                (
+                    Dimension::Nether,
+                    "execute in minecraft:the_nether run worldborder get",
+                )
+            }
             _ => panic!("{row}"),
         };
         let expected = fields.next().unwrap().parse::<f64>().unwrap();
