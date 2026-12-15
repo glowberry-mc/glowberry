@@ -154,6 +154,9 @@ impl Pushes {
                         .piston_velocity(axis, if moved.collided[axis] { 0. } else { sign });
                 }
                 player.position[axis] += moved.delta[axis];
+                if moved.delta[axis] != 0. {
+                    player.motion.mark_piston_push();
+                }
                 player.moved = true;
                 // The player recordings retain ground contact on sideways pushes.
                 if axis == 1 {

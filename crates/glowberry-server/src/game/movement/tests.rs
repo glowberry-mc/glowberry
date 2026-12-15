@@ -620,3 +620,44 @@ fn player_packets_and_flight_match_vanilla() {
     assert_eq!(flights, 82);
     game.shutdown();
 }
+
+#[test]
+fn late_lift_report_keeps_the_player_above_the_moving_block() {
+    use crate::block_entity::{BlockEntityData, MovingBlock};
+    use glowberry_data::property::Direction;
+
+    let (_dir, mut game) = fixture();
+    game.world.set_block(FEET, blocks::MOVING_PISTON);
+    game.world.set_block_entity(
+        FEET,
+        BlockEntityData::Moving(MovingBlock {
+            state: blocks::STONE,
+            facing: Direction::Up,
+            extending: true,
+            source: false,
+            steps: 0,
+            saved_steps: 0,
+            ticked: game.world.game_time() as u32,
+        }),
+    );
+    game.world.tick();
+    game.tick_moving_blocks();
+    let half = game.players[0].position;
+    assert_eq!(half[1], 100.51);
+    game.world.tick();
+    game.tick_movement(0);
+    game.tick_player_use(0);
+    game.tick_moving_blocks();
+    let top = game.players[0].position;
+    assert_eq!(top[1], 101.01);
+
+    report(&mut game, half[1], 8.5, false);
+    assert!(game.players[0].awaiting_teleport.is_none());
+    assert_eq!(game.players[0].position, top);
+
+    // The same move into solid stone without a push needs a correction.
+    game.world.set_block(FEET, blocks::STONE);
+    game.tick_movement(0);
+    report(&mut game, half[1], 8.5, false);
+    assert!(game.players[0].awaiting_teleport.is_some());
+}

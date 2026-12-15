@@ -165,6 +165,7 @@ pub(super) struct Motion {
 const SWIMMING: u8 = 1;
 const GLIDE_SENT: u8 = 2;
 const SUBMERGED: u8 = 4;
+const PISTON_PUSH: u8 = 8;
 
 impl Motion {
     pub(super) fn swimming(&self) -> bool {
@@ -173,8 +174,13 @@ impl Motion {
 
     pub(super) fn reset_position(&mut self) {
         self.velocity = [0.; 3];
+        self.flags &= !PISTON_PUSH;
         self.packets = 0;
         self.floating = 0;
+    }
+
+    pub(super) fn mark_piston_push(&mut self) {
+        self.flags |= PISTON_PUSH;
     }
 
     // The client predicts the launch from the block event.
@@ -476,7 +482,16 @@ impl Game {
         }
         let (from, was_on_ground) = (player.position, player.on_ground);
         player.motion.packets = player.motion.packets.saturating_add(1);
-        let position = movement.position.unwrap_or(from);
+        let mut position = movement.position.unwrap_or(from);
+        // Pistons move after the tick position is saved. The first report
+        // can still be that exact position, now inside the moving block.
+        // Keep the push and validate every other destination as usual.
+        if movement.position.is_some() && player.motion.flags & PISTON_PUSH != 0 {
+            player.motion.flags &= !PISTON_PUSH;
+            if position == player.last_tick_position {
+                position = from;
+            }
+        }
         if position != from {
             if player.too_fast(&self.world, position) {
                 player.send_teleport(from, [player.yaw, player.pitch], 0);
