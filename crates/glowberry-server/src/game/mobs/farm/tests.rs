@@ -35,8 +35,12 @@ fn events(rx: &mut OutboundReceiver) -> String {
                 let id = SoundEventId((reader.varint().unwrap() - 1) as u16);
                 let name = id.name().trim_start_matches("minecraft:");
                 if kind == ids::SOUND_ENTITY {
-                    assert_eq!(reader.varint().unwrap(), 7);
-                    events.push(format!("attached:{name}:PLAYERS"));
+                    let source = match reader.varint().unwrap() {
+                        7 => "PLAYERS",
+                        Sound::BLOCKS => "BLOCKS",
+                        other => panic!("unexpected sound source {other}"),
+                    };
+                    events.push(format!("attached:{name}:{source}"));
                 } else {
                     events.push(name.to_owned());
                 }
@@ -109,7 +113,15 @@ fn interact(game: &mut Game, slot: Slot, rx: &mut [OutboundReceiver; 2], row: &[
     }
     let items = drops(game);
     if let Some((name, count)) = row[10].rsplit_once(':') {
-        assert!(items.iter().all(|item| *item == name));
+        if row[1].starts_with("bogged") {
+            // Each mushroom rolls its own colour.
+            assert!(items.iter().all(|item| matches!(
+                *item,
+                "minecraft:red_mushroom" | "minecraft:brown_mushroom"
+            )));
+        } else {
+            assert!(items.iter().all(|item| *item == name));
+        }
         if name.ends_with("_wool") {
             assert!((1..=3).contains(&items.len()));
         } else {
@@ -120,6 +132,19 @@ fn interact(game: &mut Game, slot: Slot, rx: &mut [OutboundReceiver; 2], row: &[
     }
     for (channel, expected) in rx.iter_mut().zip(&row[11..]) {
         assert_eq!(events(channel), *expected, "{row:?}");
+    }
+}
+
+fn check_height(game: &mut Game, expected: &str) {
+    assert!(!drops(game).is_empty());
+    for slot in (0..game.entities.len())
+        .map(|i| game.entities.at(i))
+        .filter(|s| s.pool() == ITEMS)
+    {
+        assert_eq!(
+            format!("{:.5}", game.entities.item(slot).pos[1] - AT[1]),
+            expected
+        );
     }
     game.entities.remove_where(|_, s| s.pool() == ITEMS);
 }
@@ -134,11 +159,9 @@ fn grazing(game: &mut Game, row: &[&str]) {
     game.world.set_block(floor, block::GRASS_BLOCK);
     game.world.set_block(
         feet,
-        if row[2] == "true" {
-            block::SHORT_GRASS
-        } else {
-            block::AIR
-        },
+        glowberry_data::BlockId::from_name(&format!("minecraft:{}", row[2]))
+            .unwrap()
+            .default_state(),
     );
     let slot = game
         .summon(
@@ -211,6 +234,63 @@ fn farm_animals_match_vanilla() {
                     current = game.summon(&format!("minecraft:{kind}"), AT, nbt).ok();
                 }
                 interact(&mut game, current.unwrap(), &mut rx, &row);
+            }
+            "used" => {
+                let item = ItemId::from_name(row[1]).unwrap();
+                assert_eq!(
+                    game.players[0]
+                        .statistics
+                        .get(glowberry_data::stat_type::USED, item.0),
+                    row[2].parse::<i32>().unwrap(),
+                    "{line}"
+                );
+            }
+            "filled" => assert_eq!(game.players[0].progress.filled_bucket, row[1] == "true"),
+            "height" => check_height(&mut game, row[1]),
+            "creative" => {
+                if row[2] == "1" {
+                    game.entities.remove_where(|_, _| true);
+                    game.set_game_mode(0, GameMode::Creative);
+                    let slot = game.summon(storm::MOOSHROOM, AT, Compound::new()).unwrap();
+                    current = Some(slot);
+                    let id = game.entities.mob(slot).id;
+                    game.players[0].tracking.insert(id);
+                    game.players[0].inventory.set_slot(
+                        HOTBAR.start,
+                        ItemStack::new(ItemId::from_name(row[1]).unwrap(), 1, None),
+                    );
+                }
+                let id = game.entities.mob(current.unwrap()).id;
+                game.interact_mob(0, id, Hand::Main);
+                let inventory = &game.players[0].inventory;
+                assert_eq!(inventory.main_hand().item().name(), row[1]);
+                let count = HOTBAR
+                    .chain(crate::inventory::MAIN)
+                    .map(|i| inventory.slot(i))
+                    .filter(|s| s.item().name() == row[3])
+                    .map(ItemStack::count)
+                    .sum::<i32>();
+                assert_eq!(count, row[4].parse::<i32>().unwrap(), "{line}");
+            }
+            "dispenser" => {
+                game.set_game_mode(0, GameMode::Survival);
+                game.entities.remove_where(|_, _| true);
+                game.summon(storm::MOOSHROOM, AT, Compound::new()).unwrap();
+                game.players[1].position = [40.5, 80. + f64::from(1.4_f32) * 0.5, 8.5];
+                events(&mut rx[0]);
+                events(&mut rx[1]);
+                assert!(game.dispenser_target(
+                    block_at(AT),
+                    crate::block::dispenser::Target::Shear,
+                    &loot::farm_stack("shears", 1)
+                ));
+                assert_eq!(events(&mut rx[0]), row[3]);
+                assert_eq!(drops(&game).len(), row[2].parse::<usize>().unwrap());
+                check_height(&mut game, row[1]);
+            }
+            "range" => {
+                assert_eq!(events(&mut rx[1]), row[1]);
+                game.players[1].position = [8.5, 80., 12.5];
             }
             "stored" => {
                 let data = reload(&mut game, current.unwrap());

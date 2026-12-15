@@ -172,7 +172,10 @@ pub(super) static BOGGED: MobType = MobType {
             mob.state[4] = 1;
             mob.sync.dirty = true;
             Some(MobInteraction {
-                convert_to: None,
+                shearing: Some(Shearing {
+                    drop_height: mob.ty.height,
+                    convert_to: None,
+                }),
                 drops: rng.shear(mob),
                 sound: "minecraft:entity.bogged.shear",
                 pitch: 1.0,

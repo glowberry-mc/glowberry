@@ -198,7 +198,7 @@ fn ignite(
     };
     set(mob, IGNITED, true);
     Some(MobInteraction {
-        convert_to: None,
+        shearing: None,
         drops: SmallVec::new(),
         sound,
         pitch: rng.fraction() * 0.4 + 0.8,

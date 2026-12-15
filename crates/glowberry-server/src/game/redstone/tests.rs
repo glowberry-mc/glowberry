@@ -474,6 +474,16 @@ fn touch(game: &mut Game, pos: BlockPos, action: &str, out: &mut String, prefix:
         "stand" | "stand:sneak" => {
             level.behaviour(state).stood_on.unwrap()(&mut level, pos, state, 0.9375);
         }
+        "graze" => {
+            let feet = [pos.x as f64 + 0.5, pos.y as f64 + 1., pos.z as f64 + 0.5];
+            let sheep = game
+                .summon("minecraft:sheep", feet, Default::default())
+                .unwrap();
+            game.entities.mob_mut(sheep).state[1] = 5;
+            assert!(game.graze(sheep, false));
+            game.entities.remove_where(|_, slot| slot == sheep);
+            return;
+        }
         "step" | "sneak" | "mobstep" => {
             let feet = [pos.x as f64 + 0.5, pos.y as f64 + 1.0, pos.z as f64 + 0.5];
             if action == "mobstep" {

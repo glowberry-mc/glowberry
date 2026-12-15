@@ -489,7 +489,10 @@ fn shear(
     mob.state[0] |= SHEARED;
     mob.sync.dirty = true;
     Some(MobInteraction {
-        convert_to: None,
+        shearing: Some(Shearing {
+            drop_height: 1.,
+            convert_to: None,
+        }),
         drops,
         sound: "minecraft:entity.sheep.shear",
         pitch: 1.0,

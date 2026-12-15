@@ -26,7 +26,10 @@ pub(super) static MUSHROOM_COW: MobType = MobType {
                 return None;
             }
             Some(MobInteraction {
-                convert_to: Some("minecraft:cow"),
+                shearing: Some(Shearing {
+                    drop_height: mob.ty.height,
+                    convert_to: Some("minecraft:cow"),
+                }),
                 drops: rng.shear(mob),
                 sound: "minecraft:entity.mooshroom.shear",
                 pitch: 1.,

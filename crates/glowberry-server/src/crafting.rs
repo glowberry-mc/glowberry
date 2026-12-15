@@ -42,6 +42,8 @@ fn find(width: usize, height: usize, grid: &[ItemStack]) -> Option<Craft> {
         .find_map(|recipe| assemble(recipe, grid))
 }
 
+/// Uses the baked recipe as a proxy for the flower block's effect. A pack
+/// overriding the recipe can therefore also change mooshroom stew.
 pub(crate) fn stew_effect(flower: &ItemStack) -> Option<(crate::effects::EffectId, i32)> {
     use crate::loot::farm_stack;
     let grid = [

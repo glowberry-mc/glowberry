@@ -500,8 +500,13 @@ pub struct MobDrop {
     pub sound: &'static str,
 }
 
-pub struct MobInteraction {
+pub struct Shearing {
+    pub drop_height: f64,
     pub convert_to: Option<&'static str>,
+}
+
+pub struct MobInteraction {
+    pub shearing: Option<Shearing>,
     pub drops: SmallVec<[ItemStack; 5]>,
     pub sound: &'static str,
     pub pitch: f32,

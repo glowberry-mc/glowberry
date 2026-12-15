@@ -16,13 +16,13 @@ use glowberry_protocol::{
     encode,
     item::{Component, ItemStack},
     packets::{
-        block::{BlockPos, EntitySound, Sound},
+        block::{BlockPos, Sound},
         play::SetEquipment,
     },
 };
 
 impl Game {
-    pub(super) fn dispenser_target(
+    pub(in crate::game) fn dispenser_target(
         &mut self,
         at: BlockPos,
         target: Target,
@@ -80,31 +80,7 @@ impl Game {
                 else {
                     continue;
                 };
-                let height = if result.convert_to.is_some() {
-                    mob.ty.height
-                } else {
-                    1.
-                };
-                if !mob.flags.silent()
-                    && let Some(sound) = SoundEventId::from_name(result.sound)
-                {
-                    self.broadcast_entity_sound(pos, 16., None, |seed| {
-                        encode(&EntitySound {
-                            sound,
-                            source: Sound::BLOCKS,
-                            entity_id: id,
-                            volume: 1.,
-                            pitch: result.pitch,
-                            seed,
-                        })
-                    });
-                }
-                if let Some(kind) = result.convert_to {
-                    self.convert_mob(slot, kind, false);
-                }
-                for drop in result.drops {
-                    self.mob_drop([pos[0], pos[1] + height, pos[2]], drop);
-                }
+                self.finish_mob_interaction(slot, result, Sound::BLOCKS);
                 return true;
             }
             let (network, sound) = if let Some(rules) = &mob.ty.riding.saddle {
