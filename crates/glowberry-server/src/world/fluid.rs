@@ -31,6 +31,7 @@ impl World {
     pub(super) fn fluid_block_changed(&mut self, pos: BlockPos, old: BlockState, new: BlockState) {
         glowberry_block_updates::block::fluid::changed(self, pos, old, new)
     }
+    #[inline]
     pub(crate) fn schedule_fluid(&mut self, pos: BlockPos, state: BlockState) {
         if state.data().fluid.is_water() || state.data().fluid.is_lava() {
             let id = state.data().fluid.kind();

@@ -177,6 +177,7 @@ impl SettledWires {
 }
 
 impl Changes {
+    #[inline]
     pub fn record(&mut self, pos: BlockPos, send: bool) {
         let changed = self.chunks.entry(ChunkPos::of_block(pos)).or_default();
         if send {
