@@ -20,7 +20,7 @@ pub(super) static MUSHROOM_COW: MobType = MobType {
     }),
     hooks: MobHooks {
         voice_volume: COW.hooks.voice_volume,
-        farm_item: Some(farm::mooshroom),
+        item_use: Some(ItemUse::Farm(farm::mooshroom)),
         interact: Some(|mob, item, rng| {
             if item.name() != "minecraft:shears" || mob.age < 0 {
                 return None;

@@ -310,7 +310,9 @@ fn farm_animals_match_vanilla() {
             "flower" => {
                 let mut mob = Mob::new(test_type(storm::MOOSHROOM), 1, AT);
                 mob.variant = 1;
-                let use_item = mob.ty.hooks.farm_item.unwrap();
+                let Some(ItemUse::Farm(use_item)) = mob.ty.hooks.item_use else {
+                    panic!()
+                };
                 let flower = ItemStack::new(ItemId::from_name(row[1]).unwrap(), 1, None);
                 assert!(
                     matches!(use_item(&mut mob, &flower), Some(Action::Feed)),

@@ -6,11 +6,14 @@ use std::sync::Arc;
 use vanilla::{companions::*, nether as neutral};
 
 impl Game {
-    pub(super) fn use_companion(&mut self, index: usize, slot: Slot, hand: Hand) -> bool {
+    pub(super) fn use_companion(
+        &mut self,
+        index: usize,
+        slot: Slot,
+        hand: Hand,
+        kind: Companion,
+    ) -> bool {
         let mob = self.entities.mob(slot);
-        let Some(kind) = mob.ty.hooks.companion else {
-            return false;
-        };
         let player = &self.players[index];
         let off = hand == Hand::Off;
         let stack = if off {
@@ -202,12 +205,12 @@ impl Game {
         if let Some((range, threats)) = mob.ty.hooks.avoids {
             return self
                 .nearby_companion(pos, range, |m| {
-                    m.ty.hooks.companion.is_some_and(|c| threats.contains(&c))
+                    m.ty.hooks.companion().is_some_and(|c| threats.contains(&c))
                 })
                 .map(|s| flee(pos, self.entities.mob(s).pos))
                 .or(target);
         }
-        let Some(kind) = mob.ty.hooks.companion else {
+        let Some(kind) = mob.ty.hooks.companion() else {
             return target;
         };
         if mob.state[0] & SIT != 0 {
@@ -374,7 +377,7 @@ impl Game {
         let victim = self.entities.mob(slot);
         let pos = victim.pos;
         let player = &self.players[index];
-        let pack = victim.ty.hooks.companion == Some(Wolf) && hostile::attackable(player);
+        let pack = victim.ty.hooks.companion() == Some(Wolf) && hostile::attackable(player);
         if matches!(
             victim.type_id.name(),
             "minecraft:creeper" | "minecraft:ghast"
@@ -394,7 +397,7 @@ impl Game {
                     return;
                 }
                 let mob = self.entities.mob(s);
-                if mob.ty.hooks.companion != Some(Wolf) || mob.state[0] & SIT != 0 || mob.no_ai {
+                if mob.ty.hooks.companion() != Some(Wolf) || mob.state[0] & SIT != 0 || mob.no_ai {
                     return;
                 }
                 match owner(mob) {
@@ -489,7 +492,7 @@ impl Game {
     pub(in crate::game) fn cat_gift(&mut self, index: usize) {
         let player = &self.players[index];
         let Some(slot) = self.nearby_companion(player.position, 2.5, |m| {
-            m.ty.hooks.companion == Some(Cat)
+            m.ty.hooks.companion() == Some(Cat)
                 && !m.no_ai
                 && m.state[0] & SIT == 0
                 && owner(m) == Some(player.uuid)
