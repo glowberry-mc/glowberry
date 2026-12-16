@@ -960,10 +960,9 @@ fn picked_bundle_crosses_menus_with_its_removals_and_hash() {
     assert_eq!(game.players[0].inventory.main_hand().count(), 20);
 }
 
-#[test]
-fn crafter_previews_the_source_map_and_delivers_a_new_scaled_map() {
-    use crate::{container::BlockEntityStore, crafting::maps};
-    let (_dir, mut game, _packets) = plot();
+fn map_crafter() -> (TestWorld, Game, OutboundReceiver, i32, BlockPos) {
+    use crate::container::BlockEntityStore;
+    let (dir, mut game, packets) = plot();
     for x in -1..=1 {
         for z in -1..=1 {
             entity_chunks::tests::load(&mut game, ChunkPos { x, z });
@@ -997,17 +996,71 @@ fn crafter_previews_the_source_map_and_delivers_a_new_scaled_map() {
         };
         game.world.set_storage_slot(POS, slot, item);
     }
-    game.open_menu(0, POS);
-    let menu = game.players[0].open_container.as_ref().unwrap();
-    assert!(matches!(&menu.sync.known[45], Known::Stack(item) if maps::id(item) == Some(source)));
+    (dir, game, packets, source, output)
+}
+
+fn power_crafter(game: &mut Game, power: glowberry_data::BlockState) {
     let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
     level.set_block(
         relative(POS, Direction::North),
-        block::REDSTONE_BLOCK,
+        power,
         crate::block::flags::DEFAULT,
     );
     let effects = level.effects;
     game.apply_effects(effects);
+}
+
+#[test]
+fn crafter_requests_a_late_map_and_retries_on_the_next_pulse() {
+    use crate::{container::BlockEntityStore, crafting::maps};
+    use glowberry_protocol::{Clientbound, Reader, packets::block::LevelEvent};
+    let (_dir, mut game, mut packets, source, output) = map_crafter();
+    let centre = game.world.storage_slot(POS, 4).clone();
+    game.world.maps().evict(source);
+    game.world.set_storage_slot(POS, 4, ItemStack::EMPTY);
+    power_crafter(&mut game, block::REDSTONE_BLOCK);
+    game.world.set_storage_slot(POS, 4, centre);
+    for _ in 0..4 {
+        game.world.tick();
+        game.tick_dimension();
+    }
+    assert!(std::iter::from_fn(|| packets.try_recv().ok()).any(|bytes| {
+        let mut reader = Reader::new(&bytes);
+        reader.varint().unwrap() == LevelEvent::ID
+            && reader.bytes(4).unwrap() == 1050i32.to_be_bytes()
+            && reader.i64().unwrap() == POS.packed()
+    }));
+    for slot in 0..9 {
+        assert_eq!(game.world.storage_slot(POS, slot).count(), 1);
+    }
+    assert!(game.world.storage_slot(output, 0).is_empty());
+    power_crafter(&mut game, block::AIR);
+    // Only poll the cache here. A lookup that requests the map would mask a missed request.
+    let start = std::time::Instant::now();
+    while game.world.cached_map_extension(source).is_none() {
+        assert!(start.elapsed().as_secs() < 5, "map header never arrived");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        game.world.tick();
+    }
+    power_crafter(&mut game, block::REDSTONE_BLOCK);
+    for _ in 0..4 {
+        game.world.tick();
+        game.tick_dimension();
+    }
+    assert_eq!(
+        maps::id(game.world.storage_slot(output, 0)),
+        Some(source + 1)
+    );
+}
+
+#[test]
+fn crafter_previews_the_source_map_and_delivers_a_new_scaled_map() {
+    use crate::{container::BlockEntityStore, crafting::maps};
+    let (_dir, mut game, _packets, source, output) = map_crafter();
+    game.open_menu(0, POS);
+    let menu = game.players[0].open_container.as_ref().unwrap();
+    assert!(matches!(&menu.sync.known[45], Known::Stack(item) if maps::id(item) == Some(source)));
+    power_crafter(&mut game, block::REDSTONE_BLOCK);
     for _ in 0..5 {
         game.world.tick();
         game.tick_dimension();
@@ -1019,6 +1072,22 @@ fn crafter_previews_the_source_map_and_delivers_a_new_scaled_map() {
         &crate::game::commands::probe_item(&format!("filled_map[map_id={}]", source + 1))
     ));
     assert!(game.world.maps().has_header(source + 1));
+}
+
+#[test]
+fn open_crafter_refreshes_the_preview_after_an_external_slot_change() {
+    use crate::container::BlockEntityStore;
+    let (_dir, mut game, _packets) = plot();
+    game.world.set_block(POS, block::CRAFTER);
+    game.open_menu(0, POS);
+    for (log, planks) in [("oak_log", "oak_planks"), ("birch_log", "birch_planks")] {
+        game.world.set_storage_slot(POS, 0, stack(log, 1));
+        game.tick_dimension();
+        let menu = game.players[0].open_container.as_ref().unwrap();
+        assert!(
+            matches!(&menu.sync.known[45], Known::Stack(item) if crate::inventory::same_stack(item, &stack(planks, 4)))
+        );
+    }
 }
 
 #[test]

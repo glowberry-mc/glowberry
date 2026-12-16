@@ -16,6 +16,7 @@ use glowberry_data::Aabb;
 use glowberry_data::property::Direction;
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
+use glowberry_terrain::random::Rng as _;
 use smallvec::SmallVec;
 
 impl BlockEntityStore for Cargo {
@@ -168,11 +169,15 @@ impl Game {
                 vehicles.push(s);
             }
         });
-        let slot = match vehicles.as_slice() {
-            [] => return None,
-            [one] => *one,
-            _ => vehicles[self.rng.below(vehicles.len() as u32) as usize],
-        };
+        if vehicles.is_empty() {
+            return None;
+        }
+        // Even a single candidate advances the level random before ejection.
+        let index = self
+            .world
+            .block_random
+            .next_int_below(vehicles.len() as i32);
+        let slot = vehicles[index as usize];
         self.unpack_vehicle(slot, 0.);
         Some(slot)
     }

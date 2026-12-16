@@ -324,6 +324,12 @@ impl Maps {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn evict(&mut self, id: i32) {
+        self.active.remove(&id);
+        self.headers.retain(|(key, _)| *key != id);
+    }
+
     pub(super) fn loaded(&mut self, id: i32, data: Option<MapFile>) {
         if self.pending.remove(&id) == Some(true) {
             self.request(id);
