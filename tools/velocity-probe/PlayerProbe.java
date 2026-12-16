@@ -951,9 +951,11 @@ public class PlayerProbe {
                 out.printf("limit %s %s %s%n", check, distance, pilot.correction != null);
             }
         }
-        for (String name : List.of("stone", "sneak", "slime", "honey", "web", "ladder", "berry", "powder")) {
+        for (String name : List.of("stone", "sneak", "slime", "bed", "bed_sneak", "honey", "web", "ladder", "berry", "powder")) {
             var soil = switch (name) {
                 case "slime", "sneak" -> Blocks.SLIME_BLOCK;
+                case "bed", "bed_sneak" -> BuiltInRegistries.BLOCK.getValue(
+                    net.minecraft.resources.Identifier.parse("minecraft:white_bed"));
                 case "honey" -> Blocks.HONEY_BLOCK;
                 default -> Blocks.STONE;
             };
@@ -967,17 +969,18 @@ public class PlayerProbe {
             world.setBlock(floor, soil.defaultBlockState(), 2);
             world.setBlock(feet, cover.defaultBlockState(), 2);
             pilot.reset(8.5, false);
-            pilot.shift(name.equals("sneak"));
+            pilot.shift(name.endsWith("sneak"));
             p.setPos(8.5, 110, 8.5);
             p.setDeltaMovement(Vec3.ZERO);
             for (int t = 0; t < 22; t++) pilot.step();
             p.fallDistance = 0;
             p.setDeltaMovement(Vec3.ZERO);
             double speed = 0;
-            for (double y = 110; y > 100;) {
+            double top = name.startsWith("bed") ? 99.5625 : 100;
+            for (double y = 110; y > top;) {
                 speed = (speed - 0.08) * 0.98;
-                y = Math.max(100, y + speed);
-                pilot.move(y, 8.5, y == 100);
+                y = Math.max(top, y + speed);
+                pilot.move(y, 8.5, y == top);
                 pilot.step();
             }
             out.printf("fall %s %s %s %s%n", name, p.getY(), 20 - p.getHealth(), p.getDeltaMovement().y);

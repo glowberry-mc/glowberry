@@ -160,6 +160,10 @@ impl ChangeLog {
 
 /// Read access to blocks, so physics runs against the world or a test grid.
 pub trait Terrain {
+    fn landing_rule(&self, _state: BlockState) -> crate::block::LandingRule {
+        crate::block::LandingRule::Normal
+    }
+
     fn border_bounds(&self) -> [[f64; 2]; 2] {
         let limit = f64::from(crate::world::border::LIMIT);
         [[-limit, limit]; 2]
@@ -225,6 +229,10 @@ pub trait Terrain {
 }
 
 impl Terrain for crate::world::World {
+    fn landing_rule(&self, state: BlockState) -> crate::block::LandingRule {
+        self.block_rules.landing(state)
+    }
+
     fn border_bounds(&self) -> [[f64; 2]; 2] {
         self.border().bounds()
     }

@@ -415,9 +415,11 @@ impl Player {
         (wet, cushioned)
     }
 
-    pub(super) fn bounce(&mut self) {
+    pub(super) fn bounce(&mut self, rule: crate::block::LandingRule) {
+        // A landing packet may arrive before the sweep predicts contact.
+        // Never reverse a rebound the sweep has already applied.
         if !self.sneaking && self.motion.velocity[1] < 0. {
-            self.motion.velocity[1] *= -1.;
+            self.motion.velocity[1] = rule.rebound(f64::from(self.motion.velocity[1]), 0.) as f32;
         }
     }
 
@@ -646,14 +648,13 @@ impl Game {
                     if travel.landed(down) {
                         let [x, y, z] = p.position;
                         let floor = block_at([x, y + travel.delta[1] - 0.2, z]);
-                        *vy = if !p.sneaking && terrain.block(floor) == blocks::SLIME_BLOCK {
-                            // Apply gravity and drag up to the instant of contact
-                            // before reversing the speed. The reported position
-                            // can still be above the block at this point.
-                            let fraction = (travel.delta[1] / down) as f32;
-                            (0.08 * fraction - *vy) * (1. - 0.02 * fraction)
-                        } else {
+                        *vy = if p.sneaking {
                             0.
+                        } else {
+                            self.world
+                                .block_rules
+                                .landing(terrain.block(floor))
+                                .rebound(down, travel.delta[1]) as f32
                         };
                     }
                 }

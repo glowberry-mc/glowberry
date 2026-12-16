@@ -43,7 +43,8 @@ use glowberry_protocol::{
 };
 
 use super::{
-    Actor, Behaviour, BlockWorld, ItemPlacement, Placing, Rules, UseResult, level::flags, relative,
+    Actor, Behaviour, BlockWorld, ItemPlacement, LandingRule, Placing, Rules, UseResult,
+    level::flags, relative,
 };
 
 pub use glowberry_block_updates::block::vanilla::{Family, has, snow_rests_on};
@@ -68,6 +69,13 @@ impl Rules {
                 "jukebox" => rules.register(block, &display::JUKEBOX),
                 "chiseled_bookshelf" => rules.register(block, &display::BOOKS),
                 _ if name.ends_with("_shelf") => rules.register(block, &display::SHELF),
+                "hay_block" | "honey_block" => {
+                    rules.register_landing(block, LandingRule::Cushioned)
+                }
+                "slime_block" => rules.register_landing(block, LandingRule::Slime),
+                _ if glowberry_data::tags::block::BEDS.contains(block.0) => {
+                    rules.register_landing(block, LandingRule::Bed)
+                }
                 _ => {}
             }
             usable::register(&mut rules, block, name);

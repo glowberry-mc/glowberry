@@ -1658,3 +1658,83 @@ fn check_wolf_avoidance(distance_squared: f64) {
     );
     game.shutdown();
 }
+
+#[test]
+fn bounces_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_BOUNCE_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let dir = world();
+    let mut game = open_game(&dir.0);
+    load(&mut game, WEST);
+    game.world
+        .set_difficulty(glowberry_anvil::Difficulty::Normal);
+    let start = [1.5, 100., 8.5];
+    let _rx = join_probe(&mut game, start);
+    let mut drops = 0;
+    for plot in trace.split("drop ").skip(1) {
+        let (header, ticks) = plot.split_once('\n').unwrap();
+        let mut fields = header.split_whitespace();
+        let floor = match fields.next().unwrap() {
+            "slime_block" => block::SLIME_BLOCK,
+            "white_bed" => block::WHITE_BED,
+            _ => panic!("{header}"),
+        };
+        game.world.set_block(BlockPos::new(8, 99, 8), floor);
+        let kind = fields.next().unwrap();
+        let ridden = kind == "ridden";
+        let height = fields.next().unwrap().parse::<f64>().unwrap();
+        let name = if ridden { "pig" } else { kind };
+        let mut data = Compound::new().with("NoAI", true);
+        if kind == "slime" {
+            data.insert("Size", 3);
+            data.insert("Health", 16_f32);
+        }
+        let slot = game
+            .summon(
+                &format!("minecraft:{name}"),
+                [8.5, 100. + height, 8.5],
+                data,
+            )
+            .unwrap();
+        if ridden {
+            game.board_player(0, game.entities.identity(slot).0);
+        }
+        let mut grounded = 0;
+        for (tick, line) in ticks.lines().enumerate() {
+            let mut fields = line.split_whitespace();
+            assert_eq!(fields.next(), Some("tick"));
+            assert_eq!(fields.next().unwrap().parse::<usize>().unwrap(), tick);
+            game.tick_entities();
+            let mob = game.entities.mob(slot);
+            let check = |actual: f64, expected: &str| {
+                assert!(
+                    (actual - expected.parse::<f64>().unwrap()).abs() < 1e-6,
+                    "{header}: {line}, got {actual} for {expected}"
+                );
+            };
+            check(mob.pos[1], fields.next().unwrap());
+            check(mob.vel[1], fields.next().unwrap());
+            assert_eq!(
+                mob.on_ground,
+                fields.next() == Some("true"),
+                "{header}: {line}"
+            );
+            grounded = if mob.on_ground { grounded + 1 } else { 0 };
+            if ridden {
+                check(game.players[0].position[1], fields.next().unwrap());
+                check(game.players[0].motion.velocity()[1], fields.next().unwrap());
+            }
+        }
+        assert_eq!(grounded, 5, "{header}");
+        if ridden {
+            game.unseat(game.players[0].entity_id);
+            game.players[0].position = start;
+        }
+        game.entities.remove_where(|_, _| true);
+        drops += 1;
+    }
+    assert_eq!(drops, 24);
+    game.shutdown();
+}

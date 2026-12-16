@@ -113,7 +113,7 @@ mod tests {
         assert!(
             rises
                 .iter()
-                .any(|rise| (rise - (0.2 - 0.08) * 0.98).abs() < 1.0e-9),
+                .any(|rise| (rise - (0.2 - 0.08) * f64::from(0.98_f32)).abs() < 1.0e-9),
             "{rises:?}"
         );
         assert!(spider.pos[1] > 65.0, "{climbed:?}");
