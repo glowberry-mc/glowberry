@@ -2451,6 +2451,14 @@ impl World {
         self.shutdown_checked();
     }
 
+    /// A marked chunk still holds the previous snapshot. The first edit
+    /// copies it to IO and clears its mark. Leave all other live state alone.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn finish_pending_save(mut self) {
+        self.chunks.finish_save();
+        self.io.finish(self.time);
+    }
+
     /// Offline generation needs to know about errors even after unload
     /// has removed the failed positions from the live chunk set.
     fn shutdown_checked(mut self) -> bool {
