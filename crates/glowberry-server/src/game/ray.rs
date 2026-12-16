@@ -18,6 +18,7 @@ enum Shape {
     Collision,
     Selection,
     Visual,
+    Vibration,
 }
 
 enum Fluids {
@@ -30,6 +31,21 @@ pub(super) struct Ray {
     origin: [f64; 3],
     direction: [f64; 3],
     reach: f64,
+}
+
+/// Wool must cover all six slightly offset rays to silence an event.
+pub(crate) fn vibration_blocked(
+    world: &block::BlockView<'_>,
+    from: [f64; 3],
+    to: [f64; 3],
+) -> bool {
+    (0..6).all(|side| {
+        let mut start = from;
+        start[side / 2] += if side % 2 == 0 { 1e-5 } else { -1e-5 };
+        Ray::between(start, to)
+            .trace(world, Fluids::Ignore, Shape::Vibration)
+            .is_some()
+    })
 }
 
 impl Ray {
@@ -176,7 +192,14 @@ impl Ray {
             // The block data currently supplies collision boxes. Powder snow
             // has no ordinary collision but is fully selectable.
             let mut snow = UNIT_BOX;
-            let boxes = if shape == Shape::Visual {
+            let boxes = if shape == Shape::Vibration {
+                if glowberry_data::tags::block::OCCLUDES_VIBRATION_SIGNALS.contains(state.block().0)
+                {
+                    std::slice::from_ref(&UNIT_BOX)
+                } else {
+                    &[][..]
+                }
+            } else if shape == Shape::Visual {
                 let name = state.block().name();
                 if name.ends_with("glass")
                     || name.ends_with("glass_pane")

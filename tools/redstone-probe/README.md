@@ -27,6 +27,34 @@ trace recorded from it, to run a few cases, and `GLOWBERRY_REDSTONE_ACTUAL` to a
 scratch file to keep Glowberry's trace for a diff. Keep traces and test worlds outside the
 repository.
 
+## Sculk sensors
+
+The `sculk_` layouts use `emit x y z event` to send a registry event at
+the block centre. Add `:sneak` for a crouching source or `:affected` to
+include the block state at the source. The frequency plot sends each member
+of the vibration tag to both sensor types. Comparators drive a wire so the
+trace includes the frequency as well as the distance-dependent signal.
+The other plots cover a powered calibration input, wool, a carpet, competing
+events, cooldown, a wet sensor reached through amethyst, a chunk boundary
+and live clicks on a note block, lever and chest.
+
+The calibration plot reloads the block entity during travel. Run the full
+server restart separately in a fresh directory. The second visit checks
+both the remaining delay and a new vibration after cooldown.
+
+```sh
+work="$(mktemp -d)"
+layouts="$PWD/tools/redstone-probe/sculk-reload.txt"
+tools/redstone-probe/run.sh "$work" "$layouts"
+GLOWBERRY_REDSTONE_LAYOUTS="$layouts" GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
+  cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
+```
+
+Run `tools/azbot/run-e2e.sh sculk <server> <bot>` to walk past a sensor,
+watch its lamp, sneak back and blow a goat horn while crouching.
+The ignored `vibration_dispatch_benchmark` measures step dispatch without
+listeners in a world with 1,000 pigs.
+
 ## Block interactions
 
 The `interact_` layouts use a survival player. Each `touch x y z item`

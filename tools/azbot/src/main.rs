@@ -121,6 +121,7 @@ mod recipe;
 mod redstone;
 mod ride;
 mod scoreboard;
+mod sculk;
 mod shelves;
 mod signs;
 mod skeleton;
@@ -223,6 +224,7 @@ async fn main() -> AppExit {
             "--signs" => state.signs = Some(Default::default()),
             "--piston-entities" => state.piston_entities = true,
             "--redstone" => state.redstone = true,
+            "--sculk" => state.sculk = true,
             "--glide" => state.glide = Some(glide::Role::Pilot),
             "--glide-watch" => state.glide = Some(glide::Role::Viewer),
             "--border" => state.border = Some(false),
@@ -350,6 +352,7 @@ pub struct State {
     suffocate_hits: suffocate::Hits,
     piston_entities: bool,
     redstone: bool,
+    sculk: bool,
     signs: Option<signs::Wire>,
     mob: bool,
     glide: Option<glide::Role>,
@@ -560,6 +563,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.piston_entities {
         return piston_entities::handle(bot, event).await;
+    }
+    if state.sculk {
+        return sculk::handle(bot, event).await;
     }
     if state.redstone {
         return redstone::handle(bot, event).await;

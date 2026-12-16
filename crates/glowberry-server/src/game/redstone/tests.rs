@@ -60,6 +60,7 @@ enum Kind<'a> {
     /// Set, but shaped by the neighbours first, as a builder's block is.
     Place([i32; 3], [i32; 3], BlockState, &'a str),
     Use([i32; 3]),
+    Emit([i32; 3], &'a str),
     Touch([i32; 3], &'a str),
     Stand([i32; 3]),
     Reload([i32; 3]),
@@ -167,6 +168,7 @@ fn parse(layouts: &str) -> Vec<Layout<'_>> {
             "unload" => Kind::Unload,
             "restart" => Kind::Restart,
             "reload" => Kind::Reload([number(2), number(3), number(4)]),
+            "emit" => Kind::Emit([number(2), number(3), number(4)], fields[5]),
             "touch" => Kind::Touch([number(2), number(3), number(4)], fields[5]),
             "use" => Kind::Use([number(2), number(3), number(4)]),
             "book" => Kind::Book(
@@ -258,6 +260,24 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
         Kind::Use([x, y, z]) => {
             let pos = BlockPos::new(x, layout.y + y, z);
             level.use_empty_hand(pos);
+        }
+        Kind::Emit([x, y, z], text) => {
+            let name = text.split(':').next().unwrap();
+            let id = glowberry_data::StaticRegistry::get("minecraft:game_event")
+                .unwrap()
+                .id_of(&format!("minecraft:{name}"))
+                .unwrap();
+            let pos = BlockPos::new(x, layout.y + y, z);
+            let source = crate::world::vibrations::centre(pos);
+            let affected = text.ends_with(":affected").then(|| game.world.block(pos));
+            game.world.game_event(
+                &game.rules,
+                id as u16,
+                source,
+                text.ends_with(":sneak"),
+                affected,
+            );
+            return;
         }
         Kind::Viewer([x, y, z], opening) => {
             let pos = BlockPos::new(x, layout.y + y, z);
@@ -1913,4 +1933,53 @@ fn jukebox_listeners_match_storage_probe() {
             assert_eq!(actual, expected, "{cover} {name}");
         }
     }
+}
+
+#[test]
+#[ignore = "time step dispatch with no listeners in an occupied world"]
+fn vibration_dispatch_benchmark() {
+    use std::{hint::black_box, time::Instant};
+    const MOBS: usize = 1000;
+    let dir =
+        TestWorld(std::env::temp_dir().join(format!("glowberry-vibrations-{}", Uuid::new_v4())));
+    let mut game = open_game(&dir.0);
+    for x in -2..10 {
+        for z in -2..7 {
+            load(&mut game, ChunkPos { x, z });
+        }
+    }
+    for i in 0..MOBS {
+        let pos = [(i % 40 * 3) as f64 + 0.5, -60., (i / 40 * 3) as f64 + 0.5];
+        game.summon("minecraft:pig", pos, glowberry_nbt::Compound::new())
+            .unwrap();
+    }
+    assert!(!game.world.listening());
+    let positions: Vec<_> = game
+        .entities
+        .mob_slots()
+        .map(|slot| game.entities.mob(slot).pos)
+        .collect();
+    assert_eq!(positions.len(), MOBS);
+    let mut samples = [0u128; 11];
+    for sample in &mut samples {
+        step(&mut game);
+        let start = Instant::now();
+        for _ in 0..1000 {
+            for &pos in &positions {
+                black_box(&mut game.world).game_event(
+                    &game.rules,
+                    glowberry_data::game_event::STEP,
+                    pos,
+                    false,
+                    None,
+                );
+            }
+        }
+        *sample = start.elapsed().as_nanos();
+    }
+    samples.sort_unstable();
+    eprintln!(
+        "median {:.3} ns per step (1000 pigs, 108 chunks)",
+        samples[5] as f64 / 1_000_000.
+    );
 }

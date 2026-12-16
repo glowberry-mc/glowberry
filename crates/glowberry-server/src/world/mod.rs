@@ -23,6 +23,7 @@ pub mod bench;
 pub mod chunk;
 mod chunks;
 mod powers;
+pub(crate) mod vibrations;
 pub use powers::{BeaconTick, ConduitTick};
 mod claims;
 mod dimension;
@@ -543,6 +544,7 @@ pub struct World {
     /// Block changes and block events in the order they happened.
     #[cfg(test)]
     pub(crate) trace: Option<Vec<Traced>>,
+    listeners: vibrations::Listeners,
     /// Loaded daylight detectors, which look at the sky once a second.
     daylight_detectors: Vec<BlockPos>,
     pub(crate) hearts: Vec<Heart>,
@@ -918,6 +920,7 @@ impl World {
             torch_toggles: Vec::new(),
             #[cfg(test)]
             trace: None,
+            listeners: vibrations::Listeners::default(),
             daylight_detectors: Vec::new(),
             hearts: Vec::new(),
             portals,
@@ -1274,12 +1277,16 @@ impl World {
                             running_clock.then(|| self.time.saturating_sub(1));
                         let [
                             has_hopper,
+                            has_sensor,
+                            has_calibrated,
                             has_daylight,
                             has_portal,
                             has_lodestone,
                             has_heart,
                         ] = chunk.has_any_blocks([
                             block::HOPPER.block(),
+                            block::SCULK_SENSOR.block(),
+                            block::CALIBRATED_SCULK_SENSOR.block(),
                             block::DAYLIGHT_DETECTOR.block(),
                             block::NETHER_PORTAL.block(),
                             block::LODESTONE.block(),
@@ -1319,6 +1326,21 @@ impl World {
                                     ..Default::default()
                                 });
                             });
+                        }
+                        for (present, kind) in [
+                            (has_sensor, block::SCULK_SENSOR),
+                            (has_calibrated, block::CALIBRATED_SCULK_SENSOR),
+                        ] {
+                            if present {
+                                chunk.block_positions(pos, kind.block(), |at| {
+                                    let local = LocalPos::from_block(at).unwrap();
+                                    let pending = matches!(
+                                        chunk.block_entity(local).map(|be| &be.data),
+                                        Some(BlockEntityData::Sensor(sensor)) if sensor.reading().remaining > 0
+                                    );
+                                    self.listeners.add(at, pending.then_some(self.time));
+                                });
+                            }
                         }
                         if has_daylight {
                             chunk.block_positions(pos, block::DAYLIGHT_DETECTOR.block(), |at| {
@@ -1885,6 +1907,12 @@ impl World {
             }
         }
         if old.block() != state.block() {
+            if vibrations::is_sensor(old) {
+                self.listeners.remove(pos);
+            }
+            if vibrations::is_sensor(state) {
+                self.listeners.add(pos, None);
+            }
             if state.block() == block::CREAKING_HEART.block() {
                 self.hearts.push(Heart {
                     pos,
@@ -1903,6 +1931,13 @@ impl World {
                 let removed = chunk.remove_block_entity(local);
                 if let Some(kind) = state.block().data().block_entity_type() {
                     match kind.name() {
+                        "minecraft:sculk_sensor" | "minecraft:calibrated_sculk_sensor" => chunk
+                            .set_block_entity(
+                                local,
+                                BlockEntityData::Sensor(vibrations::Sensor::Plain(
+                                    vibrations::Reading::new(state),
+                                )),
+                            ),
                         "minecraft:decorated_pot"
                         | "minecraft:shelf"
                         | "minecraft:chiseled_bookshelf"
@@ -2404,6 +2439,7 @@ impl World {
         let unload: Vec<_> = self.chunks.keys().filter(|&p| !keep(p)).collect();
         for pos in unload {
             self.ticking.remove(&pos);
+            self.listeners.unload(pos);
             self.chunks.unload(pos, self.time);
             self.block_revision = self.block_revision.wrapping_add(1);
             let change = crate::entity::physics::TerrainChange::Chunk(pos);

@@ -128,6 +128,9 @@ fn place(
         };
     };
     let result = place_chosen(level, item, placement, pos, state);
+    if matches!(result, UseResult::Placed(_)) {
+        level.emit_game_event(pos, glowberry_data::game_event::BLOCK_PLACE, state);
+    }
     // Powder snow plays its bucket sound during the inventory exchange.
     // A wet sponge may already be dry by the time placement finishes.
     let group = level.block(pos).block().data().sound_group();
@@ -210,6 +213,9 @@ pub fn player_break(
         id,
     );
     let removed = level.clear_block(pos);
+    if removed {
+        level.emit_game_event(pos, glowberry_data::game_event::BLOCK_DESTROY, state);
+    }
     if removed && !actor.creative {
         (level.rules.behaviour(state).after_break)(level, pos, state, actor);
     }

@@ -522,6 +522,7 @@ pub enum BlockEntityData {
     Conduit(Box<Compound>, TickScratch),
     /// A comparator's output level, which vanilla keeps beside the block.
     Comparator(u8),
+    Sensor(crate::world::vibrations::Sensor),
     Moving(MovingBlock),
     EndPortal,
     Sign(Box<Sign>),
@@ -538,6 +539,7 @@ impl BlockEntityData {
             BlockEntityData::Storage(storage) => storage.extra.as_deref(),
             BlockEntityData::Furnace(furnace) => Some(&furnace.extra),
             BlockEntityData::Hive(hive) => Some(&hive.data),
+            Self::Sensor(sensor) => sensor.extra(),
             Self::Beacon(beacon) => beacon.extra.as_deref(),
             Self::Conduit(nbt, _) | Self::Unmodelled(nbt) => Some(nbt),
             _ => None,
@@ -621,6 +623,11 @@ impl BlockEntityData {
             Self::Hive(Box::new(Hive::new(*nbt)))
         } else if id == "minecraft:lectern" {
             Self::Lectern(Box::new(Lectern::load(*nbt)))
+        } else if matches!(
+            id,
+            "minecraft:sculk_sensor" | "minecraft:calibrated_sculk_sensor"
+        ) {
+            crate::world::vibrations::Reading::load(*nbt)
         } else if id == COMPARATOR_ID {
             Self::Comparator(nbt.int("OutputSignal").unwrap_or(0).clamp(0, 15) as u8)
         } else if id == MOVING_ID
@@ -873,6 +880,11 @@ impl BlockEntityData {
                 furnace.write_nbt(&mut nbt);
                 nbt
             }
+            Self::Sensor(sensor) => {
+                sensor
+                    .reading()
+                    .save(pos, base(sensor.reading().id()), sensor.extra())
+            }
             Self::Comparator(output) => {
                 base(COMPARATOR_ID).with("OutputSignal", i32::from(*output))
             }
@@ -932,6 +944,9 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
                 .map(|id| id as i32),
             BlockEntityData::Furnace(furnace) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of(furnace.kind.id()))
+                .map(|id| id as i32),
+            BlockEntityData::Sensor(sensor) => StaticRegistry::get("minecraft:block_entity_type")
+                .and_then(|r| r.id_of(sensor.reading().id()))
                 .map(|id| id as i32),
             BlockEntityData::Comparator(_) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of(COMPARATOR_ID))

@@ -369,6 +369,15 @@ impl Game {
                 let sound = SoundEventId::from_name(if opening { open } else { close }).unwrap();
                 let pitch = 0.9 + self.rng.next_f32() * 0.1;
                 let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                level.emit_game_event(
+                    pos,
+                    if opening {
+                        glowberry_data::game_event::CONTAINER_OPEN
+                    } else {
+                        glowberry_data::game_event::CONTAINER_CLOSE
+                    },
+                    state,
+                );
                 level.emit(Effect::Sound {
                     except: None,
                     sound: Sound {
