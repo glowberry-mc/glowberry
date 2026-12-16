@@ -155,7 +155,7 @@ impl Game {
     ) {
         let player = &self.players[index];
         let held = player.inventory.slot(hand_slot(player, hand));
-        if !face.is_horizontal() || !player.game_mode.may_build() {
+        if !face.is_horizontal() || !player.can_place(&self.world, support, held) {
             return;
         }
         let Some(variant) = Variant::get(0) else {

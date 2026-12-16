@@ -64,7 +64,7 @@ impl Game {
     pub(super) fn place_cart(&mut self, index: usize, pos: BlockPos, hand: Hand) -> bool {
         let player = &self.players[index];
         let state = self.world.block(pos);
-        if !rails::is_rail(state) || !player.game_mode.may_build() {
+        if !rails::is_rail(state) {
             return false;
         }
         let held = if hand == Hand::Main {
@@ -72,6 +72,9 @@ impl Game {
         } else {
             player.inventory.off_hand()
         };
+        if !player.can_place(&self.world, pos, held) {
+            return false;
+        }
         let Some(cart) = Cart::from_item(held, pos, state) else {
             return false;
         };

@@ -391,7 +391,7 @@ impl World {
                 let (terrain, settings, spawn) = new_terrain(config, seed);
                 files.write_data(SETTINGS, settings.data);
                 let mut level = LevelData::new("world", VERSION_NAME, WORLD_VERSION, spawn);
-                level.data.insert("GameType", config.game_mode as i32);
+                level.set_game_type(config.game_mode as i32);
                 level.set_hardcore(config.hardcore);
                 level.set_difficulty(config.difficulty);
                 (

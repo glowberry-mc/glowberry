@@ -196,6 +196,15 @@ impl LevelData {
             .unwrap_or_default()
     }
 
+    /// Default game mode id, falling back to survival for older worlds.
+    pub fn game_type(&self) -> i32 {
+        self.data.int("GameType").unwrap_or(0)
+    }
+
+    pub fn set_game_type(&mut self, mode: i32) {
+        self.data.insert("GameType", mode);
+    }
+
     pub fn hardcore(&self) -> bool {
         self.data
             .compound("difficulty_settings")

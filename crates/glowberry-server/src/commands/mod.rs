@@ -22,6 +22,7 @@ mod world;
 mod writing;
 pub(super) use arguments::Origin;
 pub(crate) use arguments::json_to_nbt;
+pub(super) use vanilla::change_game_mode;
 pub(super) use writing::resolve_book;
 
 use std::borrow::Cow;

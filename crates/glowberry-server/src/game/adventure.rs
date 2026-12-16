@@ -9,6 +9,11 @@ use glowberry_protocol::{
 };
 
 impl Player {
+    pub(super) fn can_place(&self, world: &World, pos: BlockPos, item: &ItemStack) -> bool {
+        self.game_mode.may_build()
+            || (self.game_mode == GameMode::Adventure && can_place(world, pos, item))
+    }
+
     pub(super) fn can_break(&self, world: &World, pos: BlockPos) -> bool {
         self.game_mode.may_build()
             || (self.game_mode == GameMode::Adventure
@@ -26,10 +31,9 @@ pub(crate) fn can_place(world: &World, pos: BlockPos, item: &ItemStack) -> bool 
 }
 
 fn allows(world: &World, pos: BlockPos, item: &ItemStack, key: &str) -> bool {
-    let Some(tests) = item.patch().and_then(|patch| patch.saved_value(key)) else {
+    let Some(tests) = item.patch().and_then(|patch| patch.block_predicates(key)) else {
         return false;
     };
-    let tests = tests.as_ref();
     let state = world.block(pos);
     let entity = std::cell::OnceCell::new();
     tests
@@ -43,41 +47,16 @@ fn allows(world: &World, pos: BlockPos, item: &ItemStack, key: &str) -> bool {
             if !advancements::block(test, state) {
                 return false;
             }
-            test.iter().all(|(field, expected)| {
-                if matches!(field, "blocks" | "state") {
-                    return true;
-                }
-                let Some(nbt) = entity.get_or_init(|| {
-                    world
-                        .block_entity(pos)
-                        .map(|be| Tag::compound(be.data.save_nbt(pos, world.game_time())))
-                }) else {
-                    return false;
-                };
-                match field {
-                    "nbt" => lock::subset(expected, nbt),
-                    "components" | "predicates" => expected.as_compound().is_some_and(|tests| {
-                        let data = nbt.as_compound().unwrap();
-                        tests.iter().all(|(name, expected)| {
-                            let actual = data
-                                .compound("components")
-                                .and_then(|c| c.get(name))
-                                .or_else(|| match name {
-                                    "minecraft:custom_name" => data.get("CustomName"),
-                                    "minecraft:lock" => data.get("lock"),
-                                    _ => None,
-                                });
-                            actual.is_some_and(|value| {
-                                if field == "components" {
-                                    value == expected
-                                } else {
-                                    lock::predicate(name, expected, &ItemStack::EMPTY, value)
-                                }
-                            })
-                        })
-                    }),
-                    _ => false,
-                }
+            // Vanilla ignores component filters here, even on named chests.
+            test.get("nbt").is_none_or(|expected| {
+                entity
+                    .get_or_init(|| {
+                        world
+                            .block_entity(pos)
+                            .map(|be| Tag::compound(be.data.save_nbt(pos, world.game_time())))
+                    })
+                    .as_ref()
+                    .is_some_and(|nbt| lock::subset(expected, nbt))
             })
         })
 }

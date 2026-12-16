@@ -32,16 +32,23 @@ impl ComponentType {
 }
 
 impl ComponentPatch {
-    /// Read a single saved value without serialising unrelated components
-    /// such as container contents or written books.
-    pub fn saved_value(&self, key: &str) -> Option<std::borrow::Cow<'_, Tag>> {
-        if let Some(tag) = self.kept().get(key) {
-            return Some(std::borrow::Cow::Borrowed(tag));
+    pub(super) fn cache_block_predicates(&mut self) {
+        for &(ty, ref value) in &self.added {
+            if matches!(ty.name(), "minecraft:can_break" | "minecraft:can_place_on")
+                && let Some(tag) = component_value(ty, value).and_then(|v| v.to_nbt())
+            {
+                self.block_predicates
+                    .get_or_insert_with(Default::default)
+                    .insert(ty.name(), tag);
+            }
         }
-        let ty = ComponentType::from_name(key)?;
-        Some(std::borrow::Cow::Owned(
-            component_value(ty, self.get(ty)??)?.to_nbt()?,
-        ))
+    }
+
+    /// Borrow the saved predicate without serialising it on every click.
+    pub fn block_predicates(&self, key: &str) -> Option<&Tag> {
+        self.kept
+            .get(key)
+            .or_else(|| self.block_predicates.as_ref()?.get(key))
     }
 }
 
@@ -883,7 +890,7 @@ fn effect_details(saved: &Compound, depth: u8) -> Option<ComponentValue> {
 
 fn registry_id(registry: &str, name: &str) -> Option<i32> {
     let qualified;
-    let name = if registry == "minecraft:block" && !name.contains(':') {
+    let name = if !name.contains(':') {
         qualified = format!("minecraft:{name}");
         &qualified
     } else {

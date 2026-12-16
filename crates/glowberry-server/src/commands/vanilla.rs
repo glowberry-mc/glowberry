@@ -363,6 +363,16 @@ fn gamemode(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
         .into_iter()
         .map(|index| game.players[index].conn)
         .collect();
+    change_game_mode(game, source, mode, targets);
+    Ok(())
+}
+
+pub(in crate::game) fn change_game_mode(
+    game: &mut Game,
+    source: Sender,
+    mode: play::GameMode,
+    targets: impl IntoIterator<Item = ConnId>,
+) {
     let source_conn = source.conn(game);
     let key = match mode {
         play::GameMode::Survival => "gameMode.survival",
@@ -401,7 +411,6 @@ fn gamemode(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
             feedback(game, source, text);
         }
     }
-    Ok(())
 }
 
 fn help(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {

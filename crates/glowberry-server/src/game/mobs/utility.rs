@@ -124,7 +124,7 @@ impl Game {
     ) {
         let p = &self.players[index];
         let held = p.inventory.slot(hand_slot(p, hand));
-        if !p.game_mode.may_build() || p.vitals.is_dead() || p.cooldowns.blocks(held) {
+        if !p.can_place(&self.world, hit, held) || p.vitals.is_dead() || p.cooldowns.blocks(held) {
             return;
         }
         let held = held.clone();

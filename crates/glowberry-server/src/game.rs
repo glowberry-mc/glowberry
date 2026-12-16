@@ -1982,7 +1982,8 @@ impl Game {
             },
             play::Serverbound::ChangeGameMode(mode) => {
                 if self.commands.permission(&self.shared, player.uuid) >= 2 {
-                    commands::execute(self, index, &format!("gamemode {}", mode.name()));
+                    let conn = player.conn;
+                    commands::change_game_mode(self, index.into(), mode, [conn]);
                 }
             }
             play::Serverbound::LockDifficulty(locked) => {

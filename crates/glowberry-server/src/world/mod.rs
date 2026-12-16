@@ -617,7 +617,7 @@ impl World {
         open(recipes)?;
         let (mut level, terrain, seed) = match saved {
             Some(mut level) => {
-                level.data.insert("GameType", config.game_mode as i32);
+                level.set_game_type(config.game_mode as i32);
                 level.set_difficulty(config.difficulty);
                 let (terrain, seed) = existing_terrain(dir)?;
                 (level, terrain, seed)
@@ -1157,16 +1157,11 @@ impl World {
     }
 
     pub fn default_game_mode(&self) -> GameMode {
-        self.state()
-            .level
-            .data
-            .int("GameType")
-            .and_then(GameMode::from_id)
-            .unwrap_or(GameMode::Survival)
+        GameMode::from_id(self.state().level.game_type()).unwrap_or(GameMode::Survival)
     }
 
     pub fn set_default_game_mode(&mut self, mode: GameMode) {
-        self.state_mut().level.data.insert("GameType", mode as i32);
+        self.state_mut().level.set_game_type(mode as i32);
         self.save_level();
     }
 
@@ -2635,7 +2630,7 @@ fn create(dir: &Path, config: &Config) -> Result<(LevelData, Terrain, i64), Stri
         .map_or("world".into(), |n| n.to_string_lossy());
     let mut level = LevelData::new(&name, VERSION_NAME, WORLD_VERSION, spawn);
     level.set_hardcore(config.hardcore);
-    level.data.insert("GameType", config.game_mode as i32);
+    level.set_game_type(config.game_mode as i32);
     level.set_difficulty(config.difficulty);
     level.mark_saved(0, BRAND);
     level
