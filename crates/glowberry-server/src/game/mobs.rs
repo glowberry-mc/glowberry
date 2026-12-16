@@ -644,6 +644,16 @@ impl Game {
         if result.ambient {
             self.mob_sound(slot, MobSound::Ambient, 1.0);
         }
+        if result.step && self.world.listening() {
+            let mob = self.entities.mob(slot);
+            self.world.game_event(
+                &self.rules,
+                glowberry_data::game_event::STEP,
+                mob.pos,
+                false,
+                None,
+            );
+        }
         if result.step && hooks.block_steps {
             let mob = self.entities.mob(slot);
             let floor = self.step_floor(mob, before);
@@ -1050,6 +1060,22 @@ impl Game {
         }
         let protected = hurt.killed && self.protect_death(super::effects::Living::Mob(slot), kind);
         hurt.killed &= !protected;
+        self.world.game_event(
+            &self.rules,
+            glowberry_data::game_event::ENTITY_DAMAGE,
+            pos,
+            false,
+            None,
+        );
+        if hurt.killed {
+            self.world.game_event(
+                &self.rules,
+                glowberry_data::game_event::ENTITY_DIE,
+                pos,
+                false,
+                None,
+            );
+        }
         if hurt.killed
             && victim == "minecraft:villager"
             && let Some((id, _)) = attack.cause

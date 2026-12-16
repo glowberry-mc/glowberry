@@ -165,6 +165,9 @@ impl Budget {
             BlockEntityData::Conduit(data, _) | BlockEntityData::Unmodelled(data) => {
                 self.fields(data, 0)
             }
+            BlockEntityData::Sensor(sensor) => {
+                sensor.extra().map_or(Ok(()), |extra| self.fields(extra, 0))
+            }
             BlockEntityData::Comparator(_)
             | BlockEntityData::Moving(_)
             | BlockEntityData::EndPortal => Ok(()),

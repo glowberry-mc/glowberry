@@ -1,5 +1,6 @@
 use super::{self as redstone, super::set};
 use crate::block::{Actor, Behaviour, BlockWorld, Host, flags};
+use glowberry_data::game_event::{BLOCK_ACTIVATE, BLOCK_DEACTIVATE};
 use glowberry_data::{
     BlockState,
     property::{COMPARATOR_MODE, Comparison, DELAY, INVERTED, POWERED},
@@ -37,6 +38,15 @@ pub fn pull_lever<W: Host>(
     let pulled = set(state, POWERED, !powered);
     level.set_block(pos, pulled, flags::DEFAULT);
     redstone::notify_switch(level, pos, pulled);
+    level.emit_game_event(
+        pos,
+        if powered {
+            BLOCK_DEACTIVATE
+        } else {
+            BLOCK_ACTIVATE
+        },
+        state,
+    );
     let pitch = if powered { 0.5 } else { 0.6 };
     level.play_sound(None, pos, "minecraft:block.lever.click", 0.3, pitch);
     true
@@ -84,6 +94,7 @@ pub fn press_button<W: Host>(
             redstone::notify_switch(level, pos, pressed);
             level.schedule_tick(pos, press_ticks(state));
             // The presser's client plays the click itself.
+            level.emit_game_event(pos, BLOCK_ACTIVATE, state);
             let sound = button_sound(state, true);
             level.play_sound(except, pos, &sound, 1.0, 1.0);
             true
@@ -97,6 +108,7 @@ fn release_button<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: 
         let released = set(state, POWERED, false);
         level.set_block(pos, released, flags::DEFAULT);
         redstone::notify_switch(level, pos, released);
+        level.emit_game_event(pos, BLOCK_DEACTIVATE, state);
         let sound = button_sound(state, false);
         level.play_sound(None, pos, &sound, 1.0, 1.0);
     }

@@ -119,6 +119,16 @@ fn check<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockStat
         notify(level, pos, state);
     }
     if (now > 0) != (before > 0) {
+        use glowberry_data::game_event::{BLOCK_ACTIVATE, BLOCK_DEACTIVATE};
+        level.emit_game_event(
+            pos,
+            if now > 0 {
+                BLOCK_ACTIVATE
+            } else {
+                BLOCK_DEACTIVATE
+            },
+            state,
+        );
         let click = if now > 0 { "click_on" } else { "click_off" };
         let sound = format!(
             "minecraft:block.{}_pressure_plate.{click}",

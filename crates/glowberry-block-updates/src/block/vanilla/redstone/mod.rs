@@ -14,6 +14,7 @@ mod plate;
 mod rod;
 mod simple;
 pub use rod::strike_rod;
+pub mod sensor;
 mod target;
 mod torch;
 mod tripwire;

@@ -48,6 +48,8 @@ impl Game {
     pub(super) fn tick_block_entities(&mut self) {
         self.tick_moving_blocks();
         self.tick_shulker_lids();
+        let effects = self.world.tick_vibrations(&self.rules, &mut self.changes);
+        self.apply_effects(effects);
         let count = self.world.begin_inventory_ticks();
         for index in 0..count {
             if !self.world.inventory_active(index) {

@@ -474,7 +474,7 @@ fn gen_static_registries(out: &mut String, registries: &Value) -> IdMaps {
         );
     }
     out.push_str("];\n\n");
-    for registry in ["stat_type", "custom_stat"] {
+    for registry in ["stat_type", "custom_stat", "game_event"] {
         writeln!(out, "pub mod {registry} {{").unwrap();
         let mut entries: Vec<_> = maps[&format!("minecraft:{registry}")].iter().collect();
         entries.sort();

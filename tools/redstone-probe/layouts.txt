@@ -2255,3 +2255,140 @@ case cart_dip 96 40 -1 3 8448 0 8463 15
 0 8449 1 5 8452 1 5 rail[shape=east_west]
 0 8453 0 5 rail[shape=ascending_west]
 1 summon minecart 8449.5 1 5.5 {Motion:[0.5d,0.0d,0.0d]}
+
+case sculk_frequencies 96 2688 -1 1 8512 0 8527 7
+0 8512 -1 0 8527 -1 7 stone
+0 8514 0 2 sculk_sensor
+0 8514 0 3 comparator[facing=north]
+0 place 8514 0 4 redstone_wire
+0 8523 0 2 calibrated_sculk_sensor[facing=west]
+0 8523 0 3 comparator[facing=north]
+0 place 8523 0 4 redstone_wire
+1 emit 8515 0 2 block_attach
+49 emit 8516 0 2 block_change
+97 emit 8517 0 2 block_close
+145 emit 8518 0 2 block_destroy
+193 emit 8519 0 2 block_detach
+241 emit 8515 0 2 block_open
+289 emit 8516 0 2 block_place
+337 emit 8517 0 2 block_activate
+385 emit 8518 0 2 block_deactivate
+433 emit 8519 0 2 bounce
+481 emit 8515 0 2 container_close
+529 emit 8516 0 2 container_open
+577 emit 8517 0 2 drink
+625 emit 8518 0 2 eat
+673 emit 8519 0 2 elytra_glide
+721 emit 8515 0 2 entity_damage
+769 emit 8516 0 2 entity_die
+817 emit 8517 0 2 entity_dismount
+865 emit 8518 0 2 entity_interact
+913 emit 8519 0 2 entity_mount
+961 emit 8515 0 2 entity_place
+1009 emit 8516 0 2 entity_action
+1057 emit 8517 0 2 equip
+1105 emit 8518 0 2 explode
+1153 emit 8519 0 2 fluid_pickup
+1201 emit 8515 0 2 fluid_place
+1249 emit 8516 0 2 hit_ground
+1297 emit 8517 0 2 instrument_play
+1345 emit 8518 0 2 item_interact_finish
+1393 emit 8519 0 2 lightning_strike
+1441 emit 8515 0 2 note_block_play
+1489 emit 8516 0 2 prime_fuse
+1537 emit 8517 0 2 projectile_land
+1585 emit 8518 0 2 projectile_shoot
+1633 emit 8519 0 2 shear
+1681 emit 8515 0 2 splash
+1729 emit 8516 0 2 step
+1777 emit 8517 0 2 swim
+1825 emit 8518 0 2 teleport
+1873 emit 8519 0 2 unequip
+1921 emit 8515 0 2 resonate_1
+1969 emit 8516 0 2 resonate_2
+2017 emit 8517 0 2 resonate_3
+2065 emit 8518 0 2 resonate_4
+2113 emit 8519 0 2 resonate_5
+2161 emit 8515 0 2 resonate_6
+2209 emit 8516 0 2 resonate_7
+2257 emit 8517 0 2 resonate_8
+2305 emit 8518 0 2 resonate_9
+2353 emit 8519 0 2 resonate_10
+2401 emit 8515 0 2 resonate_11
+2449 emit 8516 0 2 resonate_12
+2497 emit 8517 0 2 resonate_13
+2545 emit 8518 0 2 resonate_14
+2593 emit 8519 0 2 resonate_15
+2641 emit 8515 0 2 flap
+
+case sculk_filter 96 105 -1 1 8544 0 8559 7
+0 8544 -1 0 8559 -1 7 stone
+0 8546 0 2 calibrated_sculk_sensor[facing=west]
+0 8547 0 2 redstone_block
+1 emit 8557 0 2 step
+15 emit 8557 0 2 explode
+19 reload 8546 0 2
+60 emit 8557 0 2 entity_die
+
+case sculk_wool 96 95 -1 1 8576 0 8591 7
+0 8576 -1 0 8591 -1 7 stone
+0 8578 0 2 sculk_sensor
+0 8580 0 2 white_wool
+1 emit 8582 0 2 step
+10 emit 8579 0 2 step:sneak
+20 emit 8579 0 2 step
+25 emit 8579 0 2 step
+52 emit 8579 0 2 step
+55 emit 8579 0 2 step
+
+case sculk_resonance 96 70 -1 2 8608 0 8623 7
+0 8608 -1 0 8623 -1 7 stone
+0 8611 0 2 sculk_sensor
+0 8612 0 2 amethyst_block
+0 8619 0 2 sculk_sensor[waterlogged=true]
+0 8618 0 2 glass
+0 8620 0 2 glass
+0 8619 0 1 glass
+0 8619 0 3 glass
+1 emit 8609 0 2 eat
+
+case sculk_actions 96 150 -1 2 8640 0 8655 7
+0 8640 -1 0 8655 -1 7 stone
+0 8644 0 2 sculk_sensor
+0 8644 0 3 redstone_lamp
+0 8646 0 2 note_block
+0 8642 0 2 lever[face=floor]
+0 8641 0 3 chest
+1 use 8646 0 2
+50 use 8642 0 2
+100 open 8641 0 3 0
+104 close 8641 0 3 0
+
+case sculk_choice 96 90 -1 1 8672 0 8687 7
+0 8672 -1 0 8687 -1 7 stone
+0 8675 0 2 sculk_sensor
+0 8675 0 3 comparator[facing=north]
+0 place 8675 0 4 redstone_wire
+1 emit 8682 0 2 explode
+1 emit 8678 0 2 step
+1 emit 8672 0 2 eat
+2 emit 8676 0 2 explode
+50 emit 8683 0 2 step
+
+case sculk_border 96 98 -1 1 8704 0 8735 7
+0 8704 -1 0 8735 -1 7 stone
+0 8717 0 2 calibrated_sculk_sensor[facing=west]
+0 8716 0 2 redstone_lamp
+0 8718 0 2 redstone_lamp
+0 8723 0 2 sculk_sensor
+0 8724 0 2 redstone_lamp
+1 emit 8720 0 2 block_place
+50 emit 8733 0 2 projectile_land
+
+case sculk_damping 96 80 -1 1 8768 0 8783 7
+0 8768 -1 0 8783 -1 7 stone
+0 8770 0 2 sculk_sensor
+0 8773 0 2 white_carpet
+1 emit 8773 0 2 block_place:affected
+10 emit 8774 0 2 projectile_shoot:sneak
+20 emit 8774 0 2 instrument_play:sneak

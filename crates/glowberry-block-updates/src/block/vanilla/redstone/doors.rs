@@ -205,6 +205,7 @@ impl<W: Host> Behaviour<W> {
                 _ => gate,
             };
             level.set_block(pos, set(gate, OPEN, !open), flags::SEND);
+            level.emit_game_event(pos, super::openable::swing_event(!open), gate);
             let sound = redstone::swing_sound(gate, "fence_gate", !open);
             level.play_sound(Some(actor.entity_id), pos, &sound, 1.0, 1.0);
             true
@@ -281,6 +282,7 @@ pub fn toggle_open<W: Host>(
         "door"
     };
     // The player who swung it hears their own client's sound.
+    level.emit_game_event(pos, super::openable::swing_event(!open), state);
     let sound = redstone::swing_sound(state, kind, !open);
     level.play_sound(Some(actor.entity_id), pos, &sound, 1.0, 1.0);
     true

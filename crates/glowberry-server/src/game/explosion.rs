@@ -127,6 +127,13 @@ impl Game {
         if !blast.power.is_finite() || !blast.centre.iter().all(|v| v.is_finite()) {
             return;
         }
+        self.world.game_event(
+            &self.rules,
+            glowberry_data::game_event::EXPLODE,
+            blast.centre,
+            false,
+            None,
+        );
         #[cfg(test)]
         if let Some(trace) = &mut self.world.trace {
             trace.push(crate::world::Traced::Explosion(blast.centre, blast.power));

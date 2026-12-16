@@ -616,6 +616,17 @@ public final class RedstoneProbe {
                     world.setBlock(pos, Block.updateFromNeighbourShapes(action.state(), world, pos), Block.UPDATE_ALL);
                 }
             }
+            case "emit" -> {
+                var args = action.text().split(":");
+                var name = net.minecraft.resources.Identifier.withDefaultNamespace(args[0]);
+                var event = BuiltInRegistries.GAME_EVENT.get(name).orElseThrow();
+                player.setShiftKeyDown(action.text().endsWith(":sneak"));
+                if (action.text().endsWith(":affected")) {
+                    world.gameEvent(event, action.min(), net.minecraft.world.level.gameevent.GameEvent.Context.of(
+                        player, world.getBlockState(action.min())));
+                } else world.gameEvent(player, event, action.min());
+                player.setShiftKeyDown(false);
+            }
             case "touch" -> contact(world, (ServerPlayer) viewers[2], action.min(), action.text());
             case "use" -> {
                 var pos = action.min();
@@ -829,7 +840,7 @@ public final class RedstoneProbe {
             } else if (fields[1].equals("stand") || fields[1].equals("use") || fields[1].equals("reload")) {
                 var pos = position(fields, 2, layout.y());
                 layout.actions().add(new Action(tick, period, fields[1], pos, pos, null, null));
-            } else if (List.of("book", "button", "open", "close", "touch").contains(fields[1])) {
+            } else if (List.of("book", "button", "open", "close", "touch", "emit").contains(fields[1])) {
                 var pos = position(fields, 2, layout.y());
                 layout.actions().add(new Action(tick, period, fields[1], pos, pos, null, fields[5]));
             } else if (fields[1].equals("data")) {
