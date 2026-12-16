@@ -3,6 +3,7 @@ use glowberry_features::random::CarverRandom;
 use hostile::{Baby, Despawn, Hostile, Melee, PlayerTargeting};
 
 pub(super) const ZOMBIE: MobType = MobType {
+    attributes: &[(Attribute::SpawnReinforcements, 0.)],
     riding: &Riding {
         height: |_| 2.0125,
         ..UNDEAD_RIDER
@@ -239,6 +240,10 @@ pub(super) static HUSK: MobType = MobType {
 };
 
 pub(super) static DROWNED: MobType = MobType {
+    attributes: &[
+        (Attribute::SpawnReinforcements, 0.),
+        (Attribute::StepHeight, 1.),
+    ],
     translation: "entity.minecraft.drowned",
     riding: &Riding {
         jockey: Some(Jockey::Group(&crate::entity::riding::MountedGroup {
@@ -333,6 +338,7 @@ pub(super) static DROWNED: MobType = MobType {
 
 // These mounts take their destination from the first passenger.
 const MOUNT: MobType = MobType {
+    attributes: &[TEMPT_RANGE],
     follow_range: 16.0,
     natural_spawn: None,
     initial_state: [0; 5],
@@ -384,6 +390,7 @@ pub(super) static CAMEL: MobType = MobType {
 };
 
 pub(super) static NAUTILUS: MobType = MobType {
+    attributes: &[(Attribute::AttackDamage, 3.), TEMPT_RANGE],
     translation: "entity.minecraft.zombie_nautilus",
     max_health: 15.0,
     width: 0.875,

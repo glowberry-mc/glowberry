@@ -283,6 +283,17 @@ pub const fn definition(
     let hunter = matches!(kind.goal, SwimGoal::Hunt);
     let larva = matches!(kind.growth, Growth::Larva);
     MobType {
+        attributes: if hunter {
+            &[
+                (Attribute::AttackDamage, 2.),
+                TEMPT_RANGE,
+                (Attribute::StepHeight, 1.),
+            ]
+        } else if larva {
+            &[TEMPT_RANGE]
+        } else {
+            &[]
+        },
         translation,
         width: width as f64,
         height: height as f64,

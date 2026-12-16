@@ -8,6 +8,7 @@ use hostile::{Baby, Despawn, Hostile, Melee, PlayerTargeting};
 pub const ZOMBIFIED: &str = "minecraft:zombified_piglin";
 
 pub(super) static ZOMBIFIED_PIGLIN: MobType = MobType {
+    attributes: &[(Attribute::SpawnReinforcements, 0.)],
     riding: &Riding {
         height: |_| 2.,
         ..UNDEAD_RIDER
@@ -206,6 +207,7 @@ const TUSKED_HOSTILE: Hostile = Hostile {
 };
 
 pub(super) const HOGLIN_TYPE: MobType = MobType {
+    attributes: &[(Attribute::AttackKnockback, 1.)],
     riding: &Riding {
         height: |_| 1.49375,
         ..Riding::ANIMAL
@@ -392,6 +394,7 @@ pub(super) const PIGLIN_HOSTILE: Hostile = Hostile {
 };
 
 pub(super) const PIGLIN_TYPE: MobType = MobType {
+    attributes: &[],
     riding: &Riding {
         height: |_| 2.0125,
         ..SKELETON_RIDER

@@ -137,6 +137,7 @@ fn metadata(mob: &Mob, values: &mut Metadata<'_>) {
 }
 
 const BASE: MobType = MobType {
+    attributes: &[(Attribute::AttackDamage, 3.), TEMPT_RANGE],
     translation: "entity.minecraft.ocelot",
     max_health: 10.,
     width: 0.6_f32 as f64,
@@ -223,6 +224,7 @@ static CAT_TYPE: MobType = MobType {
     ..BASE
 };
 static WOLF_TYPE: MobType = MobType {
+    attributes: &[(Attribute::AttackDamage, 4.), TEMPT_RANGE],
     translation: "entity.minecraft.wolf",
     natural_spawn: Some(NaturalSpawn::Animal {
         ground_tag: tags::block::WOLVES_SPAWNABLE_ON,
@@ -260,6 +262,11 @@ static WOLF_TYPE: MobType = MobType {
     ..BASE
 };
 static PARROT_TYPE: MobType = MobType {
+    attributes: &[
+        (Attribute::AttackDamage, 3.),
+        TEMPT_RANGE,
+        (Attribute::FlyingSpeed, 0.4_f32 as f64),
+    ],
     translation: "entity.minecraft.parrot",
     max_health: 6.,
     width: 0.5,

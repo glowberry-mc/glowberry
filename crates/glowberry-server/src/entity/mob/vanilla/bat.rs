@@ -5,6 +5,7 @@ use super::*;
 pub const NAME: &str = "minecraft:bat";
 
 pub(super) static BAT: MobType = MobType {
+    attributes: &[],
     translation: "entity.minecraft.bat",
     max_health: 6.0,
     width: 0.5,

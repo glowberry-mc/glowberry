@@ -333,6 +333,7 @@ pub(super) mod tests {
     fn registered_mob_can_be_summoned_and_reloaded() {
         const TYPE: &str = "minecraft:goat";
         static TEST_MOB: MobType = MobType {
+            attributes: &[],
             translation: "entity.minecraft.goat",
             max_health: 12.0,
             width: 0.9,

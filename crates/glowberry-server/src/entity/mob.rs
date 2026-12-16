@@ -169,7 +169,20 @@ impl MobRegistry {
     }
 }
 
+/// Bases that vary independently of the mob's movement and combat settings.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Attribute {
+    AttackDamage,
+    AttackKnockback,
+    CameraDistance,
+    FlyingSpeed,
+    SpawnReinforcements,
+    StepHeight,
+    TemptRange,
+}
+
 pub struct MobType {
+    pub attributes: &'static [(Attribute, f64)],
     pub translation: &'static str,
     pub max_health: f32,
     pub width: f64,
@@ -533,6 +546,13 @@ impl MobHooks {
 }
 
 impl MobType {
+    fn attribute_base(&self, key: Attribute) -> Option<f64> {
+        self.attributes
+            .iter()
+            .find(|(attr, _)| *attr == key)
+            .map(|&(_, base)| base)
+    }
+
     fn variant(&self, sound: bool) -> Option<&Variant> {
         if sound {
             self.voice.as_ref()

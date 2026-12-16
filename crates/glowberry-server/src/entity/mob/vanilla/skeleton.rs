@@ -44,6 +44,7 @@ const HOSTILE: Hostile = Hostile {
 };
 
 pub(super) const SKELETON: MobType = MobType {
+    attributes: &[],
     riding: &SKELETON_RIDER,
     translation: "entity.minecraft.skeleton",
     max_health: 20.0,

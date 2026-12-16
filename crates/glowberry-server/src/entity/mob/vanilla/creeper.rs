@@ -8,6 +8,7 @@ const DEFAULT_FUSE: i16 = 30;
 const DEFAULT_RADIUS: i8 = 3;
 
 pub(super) static CREEPER: MobType = MobType {
+    attributes: &[(Attribute::AttackDamage, 2.)],
     riding: &Riding::DEFAULT,
     translation: "entity.minecraft.creeper",
     max_health: 20.0,

@@ -11,6 +11,7 @@ const STARED_AT: u8 = 2;
 pub const SETTLE_TICKS: u16 = 600;
 
 pub(super) static ENDERMAN: MobType = MobType {
+    attributes: &[],
     riding: &Riding {
         height: |_| 2.80625,
         ..Riding::DEFAULT

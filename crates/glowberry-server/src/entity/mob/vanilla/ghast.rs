@@ -12,6 +12,10 @@ pub struct Flight {
 }
 
 pub(super) static GHAST: MobType = MobType {
+    attributes: &[
+        (Attribute::FlyingSpeed, 0.06),
+        (Attribute::CameraDistance, 8.),
+    ],
     riding: &Riding {
         height: |_| 4.0625,
         ..Riding::DEFAULT

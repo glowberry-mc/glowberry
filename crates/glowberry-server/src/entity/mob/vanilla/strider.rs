@@ -8,6 +8,7 @@ pub const NAME: &str = "minecraft:strider";
 const SPEED: f64 = 0.175_f32 as f64;
 
 pub(super) static STRIDER: MobType = MobType {
+    attributes: &[TEMPT_RANGE],
     riding: &Riding {
         saddle: Some(Saddle {
             distance_stat: glowberry_data::custom_stat::STRIDER_ONE_CM,
