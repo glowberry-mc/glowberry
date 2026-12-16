@@ -245,9 +245,11 @@ impl ItemId {
         self.data().tool()
     }
 
-    /// Whether the item's default damage resistance covers fire.
-    pub fn fireproof(self) -> bool {
-        FIREPROOF_ITEMS.binary_search(&self.0).is_ok()
+    pub fn damage_resistance(self) -> Option<crate::TagKey> {
+        let index = ITEM_DAMAGE_TAGS
+            .binary_search_by_key(&self.0, |entry| entry.0)
+            .ok()?;
+        crate::TagKey::lookup("minecraft:damage_type", ITEM_DAMAGE_TAGS[index].1)
     }
 
     /// The block this item places. Other blocks may map back to the same item.

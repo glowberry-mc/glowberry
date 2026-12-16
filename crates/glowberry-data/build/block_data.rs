@@ -345,7 +345,7 @@ pub fn generate(
     let mut spears = Vec::new();
     let mut armour = Vec::new();
     let mut villager_food = Vec::new();
-    let mut fireproof = Vec::new();
+    let mut damage_tags = Vec::new();
     let mut name_keys = String::new();
     let mut name_offsets = vec![0u32];
     // Intern defaults and whole sets of defaults. Registry ids and offsets
@@ -365,6 +365,13 @@ pub fn generate(
         assert!(item.block == -1 || (0..data.blocks.len() as i32).contains(&item.block));
         let defaults = item_defaults(components_dir, &item.name, blocks, block_tags, &mut tools);
         let parts = &defaults.components;
+        if let Some(tag) = parts
+            .get("minecraft:damage_resistant")
+            .and_then(|value| value["types"].as_str())
+            .and_then(|tag| tag.strip_prefix('#'))
+        {
+            damage_tags.push((id as u16, tag.to_owned()));
+        }
         for modifier in parts["minecraft:attribute_modifiers"]
             .as_array()
             .into_iter()
@@ -433,9 +440,6 @@ pub fn generate(
         if let Some(nutrition) = defaults.villager_food {
             villager_food.push((id, nutrition));
         }
-        if defaults.fireproof {
-            fireproof.push(id as u16);
-        }
         writeln!(
             out,
             "ItemData {{ block: {}, max_damage: {}, max_stack_size: {}, equipment_slot: {}, creative_breaking: {}, tool: {} }},",
@@ -474,7 +478,11 @@ pub fn generate(
         item_rows.len()
     )
     .unwrap();
-    writeln!(out, "static FIREPROOF_ITEMS: &[u16] = &{fireproof:?};").unwrap();
+    writeln!(
+        out,
+        "static ITEM_DAMAGE_TAGS: &[(u16, &str)] = &{damage_tags:?};"
+    )
+    .unwrap();
     writeln!(out, "static ITEM_NAME_KEYS: &str = {name_keys:?};").unwrap();
     writeln!(out, "static ITEM_NAME_OFFSETS: &[u32] = &{name_offsets:?};").unwrap();
     writeln!(
@@ -616,7 +624,6 @@ struct ItemDefaults {
     melee: (f64, f64, u8, u16),
     armour: (f32, f32),
     villager_food: Option<i32>,
-    fireproof: bool,
 }
 
 /// The default components the server needs to judge inventory clicks,
@@ -775,7 +782,6 @@ fn item_defaults(
         villager_food: components["minecraft:villager_food"]["nutrition"]
             .as_i64()
             .map(|nutrition| i32::try_from(nutrition).expect("villager food nutrition")),
-        fireproof: components["minecraft:damage_resistant"]["types"] == "#minecraft:is_fire",
     }
 }
 

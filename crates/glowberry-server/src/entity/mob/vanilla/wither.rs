@@ -7,7 +7,22 @@ pub const CHARGE: i32 = 220;
 #[derive(Clone, Default)]
 pub struct Heads {
     pub targets: [i32; 3],
+    pub last_progress: Option<f32>,
+    pub idle: [u8; 2],
     pub cooldown: [u8; 3],
+}
+
+impl Heads {
+    // The idle plots average one blue skull per side every 250 ticks.
+    pub fn idle_shot(&mut self, head: usize, rng: &mut Rng) -> bool {
+        if self.cooldown[head] != 0 {
+            return false;
+        }
+        self.cooldown[head] = 11 + rng.below(10) as u8;
+        let idle = &mut self.idle[head - 1];
+        *idle = (*idle + 1) % 16;
+        *idle == 0
+    }
 }
 
 pub(super) static WITHER: MobType = MobType {
@@ -59,6 +74,29 @@ pub(super) static WITHER: MobType = MobType {
         step: "",
     },
     hooks: MobHooks {
+        boss_bar: Some(&BossBar {
+            colour: 5,
+            overlay: 0,
+            flags: 1,
+            progress,
+            last_progress: |mob| &mut mob.data_mut::<Heads>().unwrap().last_progress,
+        }),
+        immune: Some(|mob, kind| {
+            remaining(mob) > 0
+                || kind.has(tags::damage_type::WITHER_IMMUNE_TO)
+                || (mob.health <= mob.max_health() / 2.
+                    && matches!(
+                        kind.registry_name(),
+                        "minecraft:arrow" | "minecraft:trident"
+                    ))
+        }),
+        // A freshly dropped star lasts twice as long as ordinary loot.
+        death_drop: Some(|_| {
+            (
+                crate::loot::farm_stack("nether_star", 1),
+                -crate::entity::item::LIFETIME,
+            )
+        }),
         data: Some(|| Box::<Heads>::default()),
         metadata: Some(|mob, values| {
             for (index, id) in mob.data::<Heads>().unwrap().targets.into_iter().enumerate() {
@@ -91,7 +129,7 @@ pub fn set_charge(mob: &mut Mob, ticks: i32) {
     mob.sync.dirty = true;
 }
 
-pub fn progress(mob: &Mob) -> f32 {
+fn progress(mob: &Mob) -> f32 {
     let ticks = remaining(mob);
     if ticks > 0 {
         (1. - ticks as f32 / CHARGE as f32).max(0.)

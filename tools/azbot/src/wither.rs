@@ -23,6 +23,7 @@ struct Seen {
     bar: bool,
     charging: bool,
     blast: bool,
+    hurt: bool,
     damaged: bool,
 }
 
@@ -59,6 +60,7 @@ pub(super) async fn handle(bot: Client, event: Event) -> Result<()> {
                     }
                     _ => (),
                 },
+                Packet::SetHealth(h) if seen.charging && h.health < 20. => seen.hurt = true,
                 Packet::Explode(blast) if seen.charging && blast.radius == 7. => seen.blast = true,
                 _ => (),
             }
@@ -142,14 +144,18 @@ async fn check(bot: &Client) -> Result<()> {
         Ok(seen.charging && seen.invulnerable)
     })
     .await?;
-    bot.write_command_packet("tp @s 41.5 -60 24.5");
+    bot.write_command_packet("tp @s 41.5 -60 30.5");
     for _ in 0..60 {
         if SEEN.lock().unwrap().blast {
             break;
         }
         bot.wait_ticks(5).await;
     }
-    wait_for(bot, "spawn explosion", || Ok(SEEN.lock().unwrap().blast)).await?;
+    wait_for(bot, "spawn explosion damage", || {
+        let seen = SEEN.lock().unwrap();
+        Ok(seen.blast && seen.hurt)
+    })
+    .await?;
     bot.write_command_packet("effect give @e[type=wither,limit=1] instant_health 1 2");
     wait_for(bot, "boss health", || Ok(SEEN.lock().unwrap().damaged)).await?;
     println!("Wither charged, exploded and took damage");

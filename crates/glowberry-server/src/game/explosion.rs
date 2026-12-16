@@ -248,7 +248,7 @@ impl Game {
                     let impact =
                         blast.impact(&self.world, pos, ITEM_HEIGHT * 0.85, item.bbox(), 0.0);
                     let item = self.entities.item_mut(slot);
-                    if !wind && item.stack.item().name() != "minecraft:nether_star" {
+                    if !wind && !super::cauldrons::item_resists(&item.stack, kind.registry_name()) {
                         item.removed = item.saved.hurt(impact.damage) == Some(true);
                     }
                     push(&mut item.vel, impact.impulse);
@@ -663,6 +663,7 @@ fn trace(
                             if matches!(interaction, Interaction::BlueSkull)
                                 && !tags::block::WITHER_IMMUNE.contains(state.block().0)
                             {
+                                // Blue skulls cap resistance at 0.8 before converting it to ray loss.
                                 loss.min((0.8 + 0.3) * 0.3)
                             } else {
                                 loss

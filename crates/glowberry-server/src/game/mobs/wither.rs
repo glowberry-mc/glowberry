@@ -1,46 +1,13 @@
 use super::*;
 use crate::entity::mob::{block_at, vanilla::wither};
-use glowberry_protocol::packets::{
-    block::LevelEvent,
-    scoreboard::{BossChange, BossEvent},
-};
-
-pub(super) fn bar(mob: &Mob) -> Bytes {
-    let title = custom_name(mob).unwrap_or_else(|| Text::translate(mob.ty.translation, vec![]));
-    encode(&BossEvent(
-        mob.uuid,
-        BossChange::Add {
-            title: &title.to_nbt(),
-            progress: wither::progress(mob),
-            colour: 5,
-            overlay: 0,
-            flags: 1,
-        },
-    ))
-}
-
-pub(super) fn progress(mob: &Mob) -> Bytes {
-    encode(&BossEvent(
-        mob.uuid,
-        BossChange::Progress(wither::progress(mob)),
-    ))
-}
-
-impl Player {
-    pub(in crate::game) fn remove_untracked_bars(&mut self) {
-        for index in (0..self.bossbars.len()).rev() {
-            if !self.tracking.contains(&self.bossbars[index].0) {
-                let (_, uuid) = self.bossbars.swap_remove(index);
-                self.send(&BossEvent(uuid, BossChange::Remove));
-            }
-        }
-    }
-}
+use glowberry_protocol::packets::block::LevelEvent;
 
 impl Game {
     pub(in crate::game) fn build_wither(&mut self, head: BlockPos) {
         use glowberry_nbt::Tag;
-        let Some(pattern) = crate::block::wither::find(&self.world, head, true) else {
+        let Some(pattern) =
+            crate::block::wither::find(&self.world, head, crate::block::wither::Check::Complete)
+        else {
             return;
         };
         let nbt = Compound::new()
@@ -133,7 +100,7 @@ impl Game {
     }
 
     fn wither_attack(&mut self, slot: Slot, tick: u32) {
-        use crate::entity::fireball::Blast;
+        use glowberry_anvil::Difficulty;
         use wither::Heads;
         if tick % 10 == 1 {
             let targets = self.wither_targets(slot);
@@ -154,7 +121,10 @@ impl Game {
             }
         }
         let boss = self.entities.mob_mut(slot);
-        let owner = (boss.id, boss.uuid.as_u128());
+        let idle_shots = matches!(
+            self.world.difficulty(),
+            Difficulty::Normal | Difficulty::Hard
+        );
         let [x, y, z] = boss.pos;
         let heads = boss.data_mut::<Heads>().unwrap();
         for ticks in &mut heads.cooldown {
@@ -162,6 +132,22 @@ impl Game {
         }
         for (head, id) in heads.targets.into_iter().enumerate() {
             if id == 0 {
+                if head != 0
+                    && idle_shots
+                    && self
+                        .entities
+                        .mob_mut(slot)
+                        .data_mut::<Heads>()
+                        .unwrap()
+                        .idle_shot(head, &mut self.rng)
+                {
+                    let aim = [
+                        x + self.rng.between_f64(-10., 10.),
+                        y + self.rng.between_f64(-5., 5.),
+                        z + self.rng.between_f64(-10., 10.),
+                    ];
+                    self.fire_skull(slot, head, aim, true);
+                }
                 continue;
             }
             let aim = if let Some(p) = self
@@ -205,34 +191,45 @@ impl Game {
             {
                 continue;
             }
-            let (sin, cos) = f64::from(boss.yaw).to_radians().sin_cos();
-            let offset = [0., 1.3, -1.3][head];
-            let pos = [
-                x + cos * offset,
-                y + if head == 0 { 3. } else { 2.2 },
-                z + sin * offset,
-            ];
             boss.data_mut::<Heads>().unwrap().cooldown[head] = if head == 0 {
                 40
             } else {
                 40 + self.rng.below(20) as u8
             };
             let blue = head == 0 && self.rng.next_f32() < 0.001;
-            if !boss.flags.silent() {
-                self.broadcast(&LevelEvent {
-                    event: 1024,
-                    pos: block_at([x, y, z]),
-                    data: 0,
-                    global: false,
-                });
+            if head != 0 {
+                boss.data_mut::<Heads>().unwrap().idle[head - 1] = 0;
             }
-            self.launch_fireball(
-                owner,
-                pos,
-                std::array::from_fn(|i| aim[i] - pos[i]),
-                Some(Blast::Skull { blue }),
-            );
+            self.fire_skull(slot, head, aim, blue);
         }
+    }
+
+    fn fire_skull(&mut self, slot: Slot, head: usize, aim: [f64; 3], blue: bool) {
+        use crate::entity::fireball::Blast;
+        let boss = self.entities.mob(slot);
+        let owner = (boss.id, boss.uuid.as_u128());
+        let [x, y, z] = boss.pos;
+        let (sin, cos) = f64::from(boss.yaw).to_radians().sin_cos();
+        let offset = [0., 1.3, -1.3][head];
+        let pos = [
+            x + cos * offset,
+            y + if head == 0 { 3. } else { 2.2 },
+            z + sin * offset,
+        ];
+        if !boss.flags.silent() {
+            self.broadcast(&LevelEvent {
+                event: 1024,
+                pos: block_at([x, y, z]),
+                data: 0,
+                global: false,
+            });
+        }
+        self.launch_fireball(
+            owner,
+            pos,
+            std::array::from_fn(|i| aim[i] - pos[i]),
+            Some(Blast::Skull { blue }),
+        );
     }
 }
 
@@ -270,18 +267,22 @@ mod tests {
                         }
                     }
                     game.world.set_block(BlockPos::new(8, 79, 8), block::STONE);
-                    game.world
-                        .set_block(BlockPos::new(8, 80, 8), block::SOUL_SOIL);
+                    let at = |side, height| match *plot {
+                        "flat" => BlockPos::new(8 + side, 81, 8 + height),
+                        "flat_z" => BlockPos::new(8 + height, 81, 8 + side),
+                        "vertical_x" => BlockPos::new(8 + height, 81 + side, 8),
+                        "vertical" => BlockPos::new(8, 81 + side, 8 + height),
+                        "inverted" => BlockPos::new(8 + side, 81 - height, 8),
+                        "z" => BlockPos::new(8, 81 + height, 8 + side),
+                        _ => BlockPos::new(8 + side, 81 + height, 8),
+                    };
+                    game.world.set_block(at(0, -1), block::SOUL_SOIL);
                     if *plot == "blocked" {
-                        game.world.set_block(BlockPos::new(7, 80, 8), block::STONE);
+                        game.world.set_block(at(-1, -1), block::STONE);
                     }
-                    let z = *plot == "z";
                     let before = game.entities.len();
                     for i in -1..=1 {
-                        let x = if z { 8 } else { 8 + i };
-                        let z = if z { 8 + i } else { 8 };
-                        game.world
-                            .set_block(BlockPos::new(x, 81, z), block::SOUL_SAND);
+                        game.world.set_block(at(i, 0), block::SOUL_SAND);
                         if i == 0 && *plot == "missing" {
                             continue;
                         }
@@ -292,7 +293,11 @@ mod tests {
                         } else {
                             block::WITHER_SKELETON_SKULL
                         };
-                        level.set_block(BlockPos::new(x, 82, z), skull, flags::DEFAULT);
+                        let pos = at(i, 1);
+                        level.set_block(pos, skull, flags::DEFAULT);
+                        if i == 1 {
+                            (level.behaviour(skull).after_place)(&mut level, pos, skull);
+                        }
                         let effects = level.effects;
                         game.apply_effects(effects);
                     }
@@ -368,6 +373,39 @@ mod tests {
                         })
                         .sum::<i32>();
                     assert_eq!(stars, count.parse::<i32>().unwrap());
+                }
+                ["idle", difficulty, black, blue] => {
+                    let (_dir, mut game) = setup();
+                    game.world.set_difficulty(match *difficulty {
+                        "easy" => Difficulty::Easy,
+                        "normal" => Difficulty::Normal,
+                        "hard" => Difficulty::Hard,
+                        _ => unreachable!(),
+                    });
+                    let slot = game
+                        .summon(wither::NAME, [8.5, 200., 8.5], Compound::new())
+                        .unwrap();
+                    for _ in 0..4000 {
+                        game.tick_mob(slot, 0);
+                    }
+                    let mut counts = [0usize; 2];
+                    for i in 0..game.entities.len() {
+                        let shot = game.entities.at(i);
+                        if shot.pool() == LARGE_FIREBALLS {
+                            let Some(crate::entity::fireball::Blast::Skull { blue }) =
+                                game.entities.fireball(shot).blast
+                            else {
+                                panic!("expected skull")
+                            };
+                            counts[usize::from(blue)] += 1;
+                        }
+                    }
+                    assert_eq!(counts[0], black.parse::<usize>().unwrap());
+                    let expected = blue.parse::<usize>().unwrap();
+                    assert!(
+                        counts[1].abs_diff(expected) <= expected / 5,
+                        "{line}: {counts:?}"
+                    );
                 }
                 ["hit", difficulty, health, duration, level] => {
                     let (_dir, mut game) = setup();

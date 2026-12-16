@@ -217,6 +217,7 @@ impl Fireball {
         let inertia = if wet {
             WATER_INERTIA
         } else if matches!(self.blast, Some(Blast::Skull { blue: true })) {
+            // Fraction of velocity retained each tick by a blue skull in air.
             0.73_f32 as f64
         } else {
             AIR_INERTIA

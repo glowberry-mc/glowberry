@@ -317,12 +317,25 @@ pub enum ItemUse {
     Farm(fn(&mut Mob, &ItemStack) -> Option<vanilla::farm::Action>),
 }
 
+type DeathDropHook = fn(&Mob) -> (ItemStack, i16);
 type GoalHook = fn(&mut crate::game::Game, super::Slot, Option<Target>) -> Option<Target>;
 type StepHook =
     fn(&mut crate::game::Game, super::Slot, Option<navigation::Step>) -> Option<navigation::Step>;
 type LitterHook<R> = fn(&mut Mob, u16, &mut Option<u8>, &mut R);
 
+pub struct BossBar {
+    pub colour: i32,
+    pub overlay: i32,
+    pub flags: u8,
+    pub progress: fn(&Mob) -> f32,
+    pub last_progress: fn(&mut Mob) -> &mut Option<f32>,
+}
+
 pub struct MobHooks {
+    pub boss_bar: Option<&'static BossBar>,
+    pub immune: Option<fn(&Mob, DamageKind) -> bool>,
+    /// An extra drop with its own starting age.
+    pub death_drop: Option<DeathDropHook>,
     pub mount: Option<vanilla::mounts::Kind>,
     pub item_use: Option<ItemUse>,
     pub avoids: Option<(f64, &'static [vanilla::companions::Companion])>,
@@ -489,6 +502,9 @@ impl MobHooks {
         avoids: None,
         prey: &[],
 
+        boss_bar: None,
+        immune: None,
+        death_drop: None,
         data: None,
         baby_dimensions: None,
         stroll_speed: None,

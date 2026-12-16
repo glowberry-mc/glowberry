@@ -45,6 +45,7 @@ use glowberry_protocol::{
     packets::{
         block::{BlockPos, Hand, Sound},
         play::{self, EntityData, GameMode, pack_angle},
+        scoreboard::{BossChange, BossEvent},
     },
 };
 use smallvec::SmallVec;
@@ -768,16 +769,13 @@ impl Game {
             .and_then(|(id, _)| self.players.iter().find(|p| p.entity_id == id));
         // Credit a player for their projectiles independently of which item hit.
         let player_attack = melee || ((arrow || thrown) && attacker.is_some());
-        let victim = self.entities.mob(slot).type_id.name();
-        if victim == vanilla::wither::NAME && !kind.has(tags::damage_type::BYPASSES_INVULNERABILITY)
+        let mob = self.entities.mob(slot);
+        let victim = mob.type_id.name();
+        if let Some(immune) = mob.ty.hooks.immune
+            && !kind.has(tags::damage_type::BYPASSES_INVULNERABILITY)
+            && immune(mob, kind)
         {
-            let mob = self.entities.mob(slot);
-            if vanilla::wither::remaining(mob) > 0
-                || (arrow && mob.health <= mob.max_health() / 2.)
-                || kind.has(tags::damage_type::WITHER_IMMUNE_TO)
-            {
-                return false;
-            }
+            return false;
         }
         if victim == vanilla::creaking::NAME
             && !kind.has(tags::damage_type::BYPASSES_INVULNERABILITY)
@@ -1149,13 +1147,9 @@ impl Game {
                 let pack =
                     (vanilla::mounts::columns(mob) > 0).then(|| vanilla::mounts::Menu::read(mob));
                 let equipped = loot::mob_equipment_drops(mob, drop_bonus, &mut self.rng);
-                if victim == vanilla::wither::NAME {
-                    // A freshly dropped star lasts twice as long as ordinary loot.
-                    self.mob_drop_aged(
-                        pos,
-                        loot::farm_stack("nether_star", 1),
-                        -crate::entity::item::LIFETIME,
-                    );
+                if let Some(drop) = mob.ty.hooks.death_drop {
+                    let (stack, age) = drop(mob);
+                    self.mob_drop_aged(pos, stack, age);
                 }
                 for stack in drops.into_iter().chain(carried).chain(equipped) {
                     self.mob_drop(pos, stack);
@@ -1481,8 +1475,12 @@ impl Game {
         let dirty = mob.sync.dirty;
         if dirty && has_viewers {
             updates.push(metadata(mob, false));
-            if mob.type_id.name() == vanilla::wither::NAME {
-                updates.push(wither::progress(mob));
+        }
+        if let Some(bar) = mob.ty.hooks.boss_bar {
+            let progress = (bar.progress)(mob);
+            let previous = (bar.last_progress)(mob).replace(progress);
+            if has_viewers && previous.is_some_and(|old| old != progress) {
+                updates.push(encode(&BossEvent(mob.uuid, BossChange::Progress(progress))));
             }
         }
         mob.sync.dirty = false;
@@ -1578,6 +1576,15 @@ impl Player {
             self.attack_item = item;
         }
     }
+
+    pub(super) fn remove_untracked_bars(&mut self) {
+        for index in (0..self.bossbars.len()).rev() {
+            if !self.tracking.contains(&self.bossbars[index].0) {
+                let (_, uuid) = self.bossbars.swap_remove(index);
+                self.send(&BossEvent(uuid, BossChange::Remove));
+            }
+        }
+    }
 }
 
 pub(super) fn pairing(mob: &Mob) -> SmallVec<[Bytes; 3]> {
@@ -1593,8 +1600,18 @@ pub(super) fn pairing(mob: &Mob) -> SmallVec<[Bytes; 3]> {
         velocity: mob.sync.velocity,
     });
     let mut packets: SmallVec<[Bytes; 3]> = smallvec::smallvec![add, metadata(mob, true)];
-    if mob.type_id.name() == vanilla::wither::NAME {
-        packets.push(wither::bar(mob));
+    if let Some(bar) = mob.ty.hooks.boss_bar {
+        let title = custom_name(mob).unwrap_or_else(|| Text::translate(mob.ty.translation, vec![]));
+        packets.push(encode(&BossEvent(
+            mob.uuid,
+            BossChange::Add {
+                title: &title.to_nbt(),
+                progress: (bar.progress)(mob),
+                colour: bar.colour,
+                overlay: bar.overlay,
+                flags: bar.flags,
+            },
+        )));
     }
     if let Some(kind) = mob.ty.hooks.mount {
         use glowberry_data::attribute as attr;
