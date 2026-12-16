@@ -478,6 +478,16 @@ pub struct Moved {
 }
 
 impl Moved {
+    /// Suppress tiny slides left by a collision, but keep tiny unobstructed moves.
+    pub(super) fn apply_to(&self, pos: &mut [f64; 3], requested: [f64; 3]) {
+        let travel = self.delta.iter().map(|d| d * d).sum::<f64>();
+        if travel > 1e-7 || (requested.iter().map(|d| d * d).sum::<f64>() - travel).abs() < 1e-7 {
+            for (coordinate, delta) in pos.iter_mut().zip(self.delta) {
+                *coordinate += delta;
+            }
+        }
+    }
+
     /// Came down onto something.
     pub fn landed(&self, wanted_y: f64) -> bool {
         self.collided[1] && wanted_y < 0.0

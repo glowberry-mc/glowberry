@@ -355,6 +355,7 @@ fn bell_holds<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, bell: BlockStat
     }
 }
 
+/// Queue the bell swing and play its sound for both redstone and wind charges.
 pub fn ring_bell<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     let facing = state.get(FACING).unwrap_or(Direction::North);
     level.queue_block_event(pos, 1, super::direction_id(facing));
