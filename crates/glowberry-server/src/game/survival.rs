@@ -321,7 +321,7 @@ impl Game {
             }
             return;
         }
-        if !mode.may_build() {
+        if !self.players[index].can_break(&self.world, pos) {
             self.resend_block(index, pos);
             return;
         }
@@ -601,7 +601,7 @@ impl Game {
             ..
         } = self;
         let player = &players[index];
-        if !player.game_mode.may_build() {
+        if !player.can_break(world, pos) {
             return None;
         }
         let tool = player.inventory.main_hand().clone();
@@ -1841,6 +1841,7 @@ impl Game {
         rotation: [f32; 2],
     ) {
         // A fast respawn can remove the old body before its twentieth tick.
+        let hardcore_death = self.world.hardcore() && self.players[index].vitals.is_dead();
         if self.players[index].vitals.is_dead() {
             self.release_effects(Living::Player(index));
             self.players[index].age = 0;
@@ -1858,6 +1859,10 @@ impl Game {
         player.send(&play::Respawn {
             spawn: spawn_info,
             data_to_keep: 0,
+        });
+        player.send(&play::ChangeDifficulty {
+            difficulty: self.world.difficulty() as u8,
+            locked: self.world.difficulty_locked(),
         });
         player.vitals = Vitals::default();
         player.combat = Default::default();
@@ -1905,6 +1910,13 @@ impl Game {
             player.send_bytes(data);
         }
         self.views_changed = true;
+        if hardcore_death {
+            self.set_game_mode(index, GameMode::Spectator);
+            self.world.set_game_rule(
+                glowberry_anvil::gamerules::find_rule("spectators_generate_chunks").unwrap(),
+                glowberry_anvil::RuleValue::Bool(false),
+            );
+        }
     }
 
     /// Players count down their damage cooldown before checking their eyes.

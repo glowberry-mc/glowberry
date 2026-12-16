@@ -7,3 +7,9 @@ The bot uses loopback port 25659, overridable with `GLOWBERRY_TEST_PORT`. It rec
 Run `GLOWBERRY_ADMIN_PROBE="$ref" cargo test -p glowberry-server -- game::tests::admin expiring_ban dedicated_console` in the same time zone. Record and compare once with `TZ=Europe/London` for GMT and British Summer Time, then with `TZ=UTC` for UTC. The tests compare the three disguised chat packets byte for byte, the expiry text, the ordered English responses to [commands.txt](commands.txt) in `console.log` and all four JSON lists. They ignore creation times on new bans. Without a bot, run just the `dedicated_console` comparison.
 
 Vanilla asks Mojang for names even in offline mode and uses the premium UUID when available. Glowberry derives the offline login UUID locally. The transcript compares the unknown UUID reply separately because vanilla can log it after shutdown starts. Online tests use a loopback fixture.
+
+## Game modes
+
+Run `python3 tools/admin-probe/modes.py "$ref"` in the repository root with a fresh directory outside the checkout. This accepts the Minecraft EULA for two temporary offline servers on loopback. Set `GLOWBERRY_SERVER_JAR` to select another bundled jar. Replay both recordings with `GLOWBERRY_MODE_TRACE="$ref" python3 tools/admin-probe/modes.py target/debug/glowberry`.
+
+The client records the hardcore and death screen flags, current and previous modes on login and respawn, difficulty and lock updates, death and mode changes. It tries a difficulty change while locked, changes the default with and without forcing, then reconnects. On the forced server it mines waxed signs and tries to place stone on them with empty hands, ordinary items and matching and mismatched block, tag, rotation and block entity tests. It checks a lever on both sides of a mode change. The hardcore server records death, a respawn request and the next login.

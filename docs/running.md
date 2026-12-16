@@ -54,6 +54,8 @@ On first start, Glowberry writes `server.properties` in its working directory wi
 | `level-name` | `world` | `GLOWBERRY_WORLD` |
 | `level-type`, `level-seed`, `generate-structures` | `minecraft:normal`, random seed, `true` | `GLOWBERRY_LEVEL_TYPE`, `GLOWBERRY_SEED`, `GLOWBERRY_GENERATE_STRUCTURES` |
 | `gamemode` | `survival` | `GLOWBERRY_GAMEMODE` |
+| `force-gamemode` | `false` | `GLOWBERRY_FORCE_GAMEMODE` |
+| `hardcore` | `false` | `GLOWBERRY_HARDCORE` |
 | `difficulty` | `easy` | |
 | `op-permission-level` | `4` (1 to 4) | `GLOWBERRY_OP_PERMISSION_LEVEL` |
 | `enforce-whitelist` | `false` | `GLOWBERRY_ENFORCE_WHITELIST` |
@@ -70,7 +72,9 @@ Glowberry corrects a single player move of more than 128 blocks along any axis, 
 
 Online mode checks players with Mojang's session server. Set `online-mode=false` for offline UUIDs and no account checks. With the whitelist enabled, add allowed players to `whitelist.json` or set `white-list=false` to allow players without an entry. Operators can join either way. Changes from `/difficulty` and `/whitelist on` or `off` are saved to the file. If a write fails, the server logs a warning and uses the settings for the current session. Environment overrides apply on each start and are kept out of the file.
 
-Choose `minecraft:normal` or `minecraft:flat` for new worlds. The seed can be a number or text, which is hashed. Existing worlds keep their generation settings. Players who have already joined keep their game mode; use `/gamemode` to change it.
+Choose `minecraft:normal` or `minecraft:flat` for new worlds. The seed can be a number or text, which is hashed. Existing worlds keep their generation settings. Players normally keep their saved game mode. Use `/gamemode` to change an individual player or `/defaultgamemode` to change the default until the next start. With `force-gamemode=true`, the default also applies to returning players and changing it updates everyone online.
+
+`hardcore=true` creates a hardcore world. Existing worlds keep the hardcore flag in `level.dat`. Hardcore worlds stay on Hard. After death, choosing to spectate switches the player to spectator mode and turns off `spectators_generate_chunks`.
 
 These settings use environment variables only:
 

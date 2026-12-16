@@ -1405,6 +1405,15 @@ pub(super) fn parse_item_stack(reader: &mut Cursor<'_>) -> Result<ItemStack, Com
                 {
                     data.insert("seconds", seconds);
                 }
+                if matches!(
+                    full_comp.as_str(),
+                    "minecraft:can_break" | "minecraft:can_place_on"
+                ) {
+                    let ty = ComponentType::from_name(&full_comp).unwrap();
+                    tag = ty.canonical_nbt(&tag).ok_or_else(|| {
+                        CommandError::at("arguments.item.component.malformed", val_start)
+                    })?;
+                }
                 components.insert(full_comp.clone(), tag);
                 added_keys.push((full_comp, val_start));
             }

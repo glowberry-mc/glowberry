@@ -66,14 +66,35 @@ fn distance(test: &Tag, a: Point, b: Point) -> bool {
     })
 }
 
-fn block(test: &Compound, state: BlockState) -> bool {
+pub(in crate::game) fn block(test: &Compound, state: BlockState) -> bool {
     test.get("blocks")
         .is_none_or(|v| member("minecraft:block", v, state.block().name()))
         && test.get("state").is_none_or(|v| {
             fields(v, |key, value| {
-                state
-                    .get_str(key)
-                    .is_some_and(|s| Some(s) == value.as_str())
+                let Some(actual) = state.get_str(key) else {
+                    return false;
+                };
+                if let Some(bounds) = value.as_compound() {
+                    bounds.iter().all(|(bound, value)| {
+                        let Some(limit) = value.as_str() else {
+                            return false;
+                        };
+                        if state.with_str(key, limit).is_none() {
+                            return false;
+                        }
+                        let order = match (actual.parse::<i32>(), limit.parse::<i32>()) {
+                            (Ok(a), Ok(b)) => a.cmp(&b),
+                            _ => actual.cmp(limit),
+                        };
+                        match bound {
+                            "min" => order.is_ge(),
+                            "max" => order.is_le(),
+                            _ => false,
+                        }
+                    })
+                } else {
+                    Some(actual) == value.as_str()
+                }
             })
         })
 }

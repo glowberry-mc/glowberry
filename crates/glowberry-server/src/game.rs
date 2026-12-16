@@ -54,6 +54,7 @@ use crate::{
 };
 
 mod advancements;
+pub(crate) mod adventure;
 mod beacons;
 mod boats;
 mod bows;
@@ -957,8 +958,9 @@ impl Game {
         let abilities = restored.as_ref().map(|r| r.abilities).unwrap_or_default();
         let game_mode = restored
             .as_ref()
+            .filter(|_| !self.shared.config.force_game_mode)
             .and_then(|r| r.game_mode)
-            .unwrap_or(self.shared.config.game_mode);
+            .unwrap_or_else(|| self.world.default_game_mode());
         let mut inventory = Inventory::new();
         inventory.set_creative_mode(game_mode == GameMode::Creative);
         if let Some(restored) = restored.as_ref() {
@@ -1090,7 +1092,7 @@ impl Game {
         let game_rules = self.world.game_rules();
         player.send(&play::Login {
             entity_id,
-            hardcore: false,
+            hardcore: self.world.hardcore(),
             dimensions: &Dimension::ALL.map(Dimension::id),
             max_players: config.max_players as i32,
             view_distance: i32::from(config.view_distance),
@@ -1635,6 +1637,19 @@ impl Game {
         }
     }
 
+    fn send_difficulty(&self) {
+        self.broadcast(&play::ChangeDifficulty {
+            difficulty: self.world.difficulty() as u8,
+            locked: self.world.difficulty_locked(),
+        });
+    }
+
+    fn change_difficulty(&mut self, target: glowberry_anvil::Difficulty) {
+        self.world.set_difficulty(target);
+        self.difficulty_changed();
+        self.send_difficulty();
+    }
+
     fn set_sneaking(&mut self, index: usize, sneaking: bool) {
         let player = &mut self.players[index];
         if player.sneaking != sneaking {
@@ -1965,6 +1980,32 @@ impl Game {
                 play::PlayerCommand::StopSprinting => self.set_sprinting(index, false),
                 _ => {}
             },
+            play::Serverbound::ChangeGameMode(mode) => {
+                if self.commands.permission(&self.shared, player.uuid) >= 2 {
+                    commands::execute(self, index, &format!("gamemode {}", mode.name()));
+                }
+            }
+            play::Serverbound::LockDifficulty(locked) => {
+                if self.commands.permission(&self.shared, player.uuid) >= 2 {
+                    self.world.set_difficulty_locked(locked);
+                    self.send_difficulty();
+                }
+            }
+            play::Serverbound::ChangeDifficulty(id) => {
+                use glowberry_anvil::Difficulty;
+                if self.commands.permission(&self.shared, player.uuid) >= 2
+                    && !self.world.difficulty_locked()
+                    && let Some(&difficulty) = [
+                        Difficulty::Peaceful,
+                        Difficulty::Easy,
+                        Difficulty::Normal,
+                        Difficulty::Hard,
+                    ]
+                    .get(usize::from(id))
+                {
+                    self.change_difficulty(difficulty);
+                }
+            }
             play::Serverbound::ClientCommand(play::ClientCommand::Respawn) => self.respawn(index),
             play::Serverbound::ClientCommand(play::ClientCommand::RequestStats) => {
                 let changes = player.statistics.take_changes();
