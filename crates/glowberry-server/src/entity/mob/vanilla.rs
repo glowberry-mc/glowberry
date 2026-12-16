@@ -70,6 +70,7 @@ macro_rules! sounds {
 }
 
 pub(crate) mod aquatic;
+mod attributes;
 pub(crate) mod bat;
 pub(crate) mod bee;
 pub(crate) mod blaze;
@@ -182,7 +183,7 @@ pub(crate) const COW: MobType = MobType {
     width: 0.9,
     height: 1.4,
     eye_height: 1.3,
-    speed: 0.2,
+    speed: 0.2_f32 as f64,
     navigation: &navigation::FARM_GROUND,
     follow_range: 16.0,
     panic_speed: 2.0,
@@ -238,7 +239,7 @@ static SHEEP: MobType = MobType {
     width: 0.9,
     height: 1.3,
     eye_height: 1.235,
-    speed: 0.23,
+    speed: 0.23_f32 as f64,
     navigation: &navigation::FARM_GROUND,
     follow_range: 16.0,
     panic_speed: 1.25,

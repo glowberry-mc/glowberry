@@ -155,6 +155,6 @@ impl Navigation for Air {
     }
 
     fn step_height(&self) -> f64 {
-        0.0
+        0.6
     }
 }

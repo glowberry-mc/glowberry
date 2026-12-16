@@ -155,6 +155,12 @@ impl Mob {
             .map_or(fallback, |(_, value)| value(self))
     }
 
+    /// Effective value for an attribute with a fixed starting base.
+    pub fn registered_attribute(&self, name: &str) -> Option<f64> {
+        Some(self.attribute(name, self.default_attribute(name)?))
+    }
+
+    /// Use a contextual base for cases such as a rolled attack or a spawn bonus.
     pub fn attribute(&self, name: &str, fallback: f64) -> f64 {
         let (mut base, modifiers) = self.saved_attribute(name, fallback);
         if name == "minecraft:max_health" {

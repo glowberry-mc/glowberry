@@ -120,7 +120,7 @@ pub(super) const SKELETON_HORSE: MobType = MobType {
     width: 1.3964844_f32 as f64,
     height: 1.6_f32 as f64,
     eye_height: 1.52_f32 as f64,
-    speed: 0.2,
+    speed: 0.2_f32 as f64,
     appearance: None,
     voice: None,
     natural_spawn: None,

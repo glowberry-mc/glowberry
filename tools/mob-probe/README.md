@@ -1326,3 +1326,22 @@ Foxes are not registered yet. Other plots check feeding, possible sets of
 drops from unassisted adult and baby deaths, saved coats and delays, and
 offspring frequencies for white and gold parents. The server test closes
 and reopens a world after the first bite.
+
+## Base attributes
+
+The `attributes` mode creates every summonable mob with the command spawn
+reason and loads an empty compound, equivalent to supplying `{}` to summon.
+This applies size defaults for slimes and magma cubes without rolling spawn
+bonuses. Each line gives the mob id and every present attribute's base value
+before modifiers.
+
+```sh
+work="$(mktemp -d)"
+tools/mob-probe/run.sh "$work" attributes
+GLOWBERRY_MOB_BASES="$work/mobs.txt" cargo test -p glowberry-server --lib mob_bases_match_vanilla
+```
+
+The replay requires a row for every mob registered by Glowberry. It checks
+exact values, distinguishes absent attributes from zeroes and verifies the
+knockback multiplier used for hits. The regional spawn probe covers bonuses
+applied after these defaults.

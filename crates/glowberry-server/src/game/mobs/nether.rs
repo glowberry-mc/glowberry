@@ -389,7 +389,9 @@ impl Game {
             base
         };
         let source = (mob.id, mob.pos);
-        let knockback = mob.attribute("minecraft:attack_knockback", 1.0);
+        let knockback = mob
+            .registered_attribute("minecraft:attack_knockback")
+            .unwrap_or_default();
         let sound = if mob.type_id.name() == HOGLIN {
             "minecraft:entity.hoglin.attack"
         } else {
