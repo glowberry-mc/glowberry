@@ -21,7 +21,7 @@ static SAW_EXPLOSION: AtomicBool = AtomicBool::new(false);
 
 pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
     match event {
-        Event::Spawn => match check(&bot).await {
+        Event::Init => match check(&bot).await {
             Ok(()) => std::process::exit(0),
             Err(error) => {
                 eprintln!("[{}] redstone test failed: {error:#}", bot.username());
@@ -47,6 +47,7 @@ pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
 }
 
 async fn check(bot: &Client) -> eyre::Result<()> {
+    super::buckets::wait_for_spawn(bot).await?;
     let world = bot.world()?;
     let state = |pos| world.read().get_block_state(pos).map(BlockKind::from);
     let property = |pos, name: &str| {
@@ -75,7 +76,7 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     };
 
     // A lever lights a lamp through three wires.
-    bot.write_command_packet("tp @s 96.5 -60 40.5");
+    super::buckets::visit_plot(bot, 96, 40).await?;
     let lever = BlockPos::new(98, -60, 40);
     let lamp = BlockPos::new(102, -60, 40);
     wait_for(bot, "Redstone plot did not load", || {
@@ -120,10 +121,10 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         Ok(state(east) == Some(BlockKind::Repeater))
     })
     .await?;
-    let pulse = BlockPos::new(97, -60, 43);
-    edit(pulse, "redstone_block");
-    bot.wait_ticks(6).await;
-    edit(pulse, "air");
+    // An observer gives a two-server-tick pulse. Timing the pulse with
+    // client ticks can leave both repeaters powered and latch the loop.
+    edit(BlockPos::new(97, -60, 43), "observer[facing=north]");
+    edit(BlockPos::new(97, -60, 42), "stone");
     let mut toggles = 0;
     let mut lit = property(west, "powered");
     for _ in 0..120 {

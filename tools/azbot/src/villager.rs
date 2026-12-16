@@ -247,8 +247,10 @@ async fn check(bot: &Client, wire: &Wire) -> eyre::Result<()> {
 /// An unemployed villager walks to a composter beside it and takes the
 /// farmer's profession.
 async fn job_site(bot: &Client) -> eyre::Result<()> {
-    bot.write_command_packet("setblock ~-7 ~ ~6 composter");
-    bot.write_command_packet("summon villager ~-4 ~ ~4");
+    // Social visits take priority over walking to a job site. Keep this
+    // plot outside the previous trade partners' eight-block social range.
+    bot.write_command_packet("setblock ~-15 ~ ~6 composter");
+    bot.write_command_packet("summon villager ~-12 ~ ~4");
     let x = bot.position()?.x;
     let unemployed = |villager: &VillagerVillagerData, position: &Position| {
         position.x < x - 2.0 && villager.0.profession == VillagerProfession::None
@@ -282,8 +284,8 @@ async fn job_site(bot: &Client) -> eyre::Result<()> {
 /// schedule moves on in the morning.
 async fn sleep(bot: &Client) -> eyre::Result<()> {
     // A command places one half of a bed at a time.
-    bot.write_command_packet("setblock ~-3 ~ ~8 red_bed[facing=south,part=foot]");
-    bot.write_command_packet("setblock ~-3 ~ ~9 red_bed[facing=south,part=head]");
+    bot.write_command_packet("setblock ~-11 ~ ~8 red_bed[facing=south,part=foot]");
+    bot.write_command_packet("setblock ~-11 ~ ~9 red_bed[facing=south,part=head]");
     bot.write_command_packet("time set 13000");
     let mut sleeper = None;
     for tick in 0..600 {

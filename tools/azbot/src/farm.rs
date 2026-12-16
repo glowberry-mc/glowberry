@@ -1,8 +1,12 @@
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
+
 use azalea::{
     BlockPos,
     core::direction::Direction,
+    entity::EntityDataValue,
     prelude::*,
     protocol::packets::game::{
+        ClientboundGamePacket,
         s_interact::InteractionHand,
         s_player_action::{Action, ServerboundPlayerAction},
         s_use_item_on::{BlockHit, ServerboundUseItemOn},
@@ -25,6 +29,9 @@ pub(super) enum Mode {
     Fire,
 }
 
+static WORKER: AtomicI32 = AtomicI32::new(0);
+static NECTAR: AtomicBool = AtomicBool::new(false);
+
 pub(super) async fn handle(bot: Client, event: Event, mode: Mode) -> eyre::Result<()> {
     match event {
         Event::Init => {
@@ -44,6 +51,20 @@ pub(super) async fn handle(bot: Client, event: Event, mode: Mode) -> eyre::Resul
                 std::process::exit(1);
             }
             std::process::exit(0)
+        }
+        Event::Packet(packet) if matches!(mode, Mode::Bees) => {
+            // The worker can re-enter the hive before the next position poll.
+            // Remember its HasNectar bit even after the client removes it.
+            if let ClientboundGamePacket::SetEntityData(data) = &*packet
+                && data.id.0 == WORKER.load(Relaxed)
+                && data.packed_items.0.iter().any(|item| {
+                    item.index == 18
+                        && matches!(item.value, EntityDataValue::Byte(bits) if bits & 8 != 0)
+                })
+            {
+                NECTAR.store(true, Relaxed);
+            }
+            Ok(())
         }
         Event::Death(_) | Event::Disconnect(_) | Event::ConnectionFailed(_) => {
             eprintln!("[{}] {mode:?} test failed: {event:?}", bot.username());
@@ -199,7 +220,7 @@ async fn transform(bot: &Client) -> eyre::Result<()> {
 async fn bees(bot: &Client) -> eyre::Result<()> {
     use azalea::{
         ecs::query::With,
-        entity::metadata::{Bee, BeeAngerEndTime, HasNectar, Item, ItemItem},
+        entity::metadata::{Bee, BeeAngerEndTime, Item, ItemItem},
     };
 
     wait_for_spawn(bot).await?;
@@ -223,6 +244,10 @@ async fn bees(bot: &Client) -> eyre::Result<()> {
         "difficulty normal",
         "time set noon",
         "weather clear",
+        // The worker wanders for 20 to 60 ticks before searching within
+        // five blocks. Keep the flower in range wherever it starts looking.
+        "fill 38 -61 38 46 -56 46 glass hollow",
+        "setblock 42 -61 43 dirt",
         "setblock 42 -60 43 poppy",
         "setblock 43 -60 40 comparator[facing=west]",
         "setblock 44 -60 40 redstone_wire",
@@ -232,21 +257,20 @@ async fn bees(bot: &Client) -> eyre::Result<()> {
     }
     wait_for(bot, "No bee left the hive", || Ok(bee()?.is_some())).await?;
     let worker = bee()?.ok_or_else(|| eyre::eyre!("Bee left tracking range"))?;
+    WORKER.store(worker.minecraft_id()?.0, Relaxed);
     // Allow for the initial search and flight as well as the 400 ticks of hovering.
     let mut visited = false;
     for _ in 0..420 {
-        let pos = worker.position()?;
-        visited |= (pos.x - 42.5).abs() < 0.5 && (pos.z - 43.5).abs() < 0.5;
-        if worker.component::<HasNectar>()?.0 {
+        if let Ok(pos) = worker.position() {
+            visited |= (pos.x - 42.5).abs() < 0.5 && (pos.z - 43.5).abs() < 0.5;
+        }
+        if NECTAR.load(Relaxed) {
             break;
         }
         bot.wait_ticks(2).await;
     }
     eyre::ensure!(visited, "Bee did not visit the poppy");
-    eyre::ensure!(
-        worker.component::<HasNectar>()?.0,
-        "Bee did not gather nectar"
-    );
+    eyre::ensure!(NECTAR.load(Relaxed), "Bee did not gather nectar");
     wait_for(bot, "Bee did not return", || Ok(bee()?.is_none())).await?;
 
     // Start the next delivery just before its exit, skipping the two minute stay.

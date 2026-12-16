@@ -116,7 +116,7 @@ async fn check(bot: &Client) -> eyre::Result<()> {
             .and_then(|s| s.to_trait().get_property("lit"))
     };
     bot.write_command_packet("gamerule spawn_mobs false");
-    bot.write_command_packet("tp @s 99.5 -60 38.5");
+    super::buckets::visit_plot(bot, 99, 38).await?;
     wait_for(bot, "loop did not load", || {
         Ok(bot.position()?.x > 99. && world.read().get_block_state(rail).is_some())
     })

@@ -136,7 +136,7 @@ fn in_pane(z: f64, gate: f64) -> bool {
 }
 
 async fn check_nether(bot: &Client, entities: bool) -> eyre::Result<()> {
-    bot.wait_ticks(20).await;
+    super::buckets::wait_for_spawn(bot).await?;
     eyre::ensure!(
         dimension(bot)? == "minecraft:overworld",
         "Not in the overworld"
@@ -146,6 +146,18 @@ async fn check_nether(bot: &Client, entities: bool) -> eyre::Result<()> {
     // A frame along x two blocks to the south, on a floor of its own with
     // the ground cleared around it.
     let gate = feet.z + 2;
+    // The frame straddles a chunk boundary at spawn. A fill fails in
+    // full if even one of its chunks is still loading.
+    let world = bot.world()?;
+    wait_for(bot, "portal plot did not load", || {
+        let world = world.read();
+        Ok([feet.x - 1, feet.x + 2].into_iter().all(|x| {
+            [feet.z, gate + 2]
+                .into_iter()
+                .all(|z| world.get_block_state(BlockPos::new(x, feet.y, z)).is_some())
+        }))
+    })
+    .await?;
     let command = |text: String| bot.write_command_packet(&text);
     // In the middle of the block, clear of the frame's sides.
     command(format!(

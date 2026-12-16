@@ -6,7 +6,7 @@ use azalea::{
 
 pub async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
     match event {
-        Event::Spawn => {
+        Event::Init => {
             if let Err(error) = check(&bot).await {
                 eprintln!("[{}] zombie test failed: {error:#}", bot.username());
                 std::process::exit(1);
@@ -24,6 +24,7 @@ pub async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
 }
 
 async fn check(bot: &Client) -> eyre::Result<()> {
+    super::buckets::wait_for_spawn(bot).await?;
     bot.write_command_packet("gamerule spawn_mobs false");
     bot.write_command_packet("difficulty normal");
     bot.write_command_packet("time set midnight");
@@ -32,6 +33,9 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     bot.wait_ticks(65).await;
     let health = bot.health()?;
     let xp = bot.experience()?.total;
+    // A slow client can already see the zombie in melee range on its
+    // first poll. Measure the chase from the commanded spawn position.
+    let origin = bot.position()? + azalea::Vec3::new(0.0, 0.0, 6.0);
     bot.write_command_packet("summon zombie ~ ~ ~6 {IsBaby:0b}");
     let mut zombie = None;
     for _ in 0..60 {
@@ -43,20 +47,18 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     }
     let zombie = zombie.ok_or_else(|| eyre::eyre!("summoned zombie was never tracked"))?;
     let id = zombie.minecraft_id()?;
-    let origin = zombie.position()?;
+    let mut approached = false;
     let mut raised_arms = false;
     for _ in 0..100 {
         raised_arms |= zombie.component::<Aggressive>()?.0;
-        if bot.health()? < health {
+        approached |= zombie.position()?.distance_to(origin) > 2.0;
+        if raised_arms && approached && bot.health()? < health {
             break;
         }
         bot.wait_ticks(1).await;
     }
     eyre::ensure!(raised_arms, "zombie never raised its arms");
-    eyre::ensure!(
-        zombie.position()?.distance_to(origin) > 2.0,
-        "zombie did not approach"
-    );
+    eyre::ensure!(approached, "zombie did not approach");
     eyre::ensure!(bot.health()? < health, "zombie never hit the player");
     println!(
         "[{}] zombie chased and hit, player health {health} -> {}",

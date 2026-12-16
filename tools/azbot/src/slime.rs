@@ -1,5 +1,5 @@
 use azalea::{
-    EntityRef,
+    core::entity_id::MinecraftEntityId,
     ecs::query::With,
     entity::metadata::{AbstractCubeMobSize, Item, ItemItem, Slime},
     prelude::*,
@@ -59,9 +59,9 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         health - bot.health()?
     );
     bot.write_command_packet("effect give @s resistance 120 4 true");
-    kill(bot, &large, floor).await?;
+    kill(bot, large.minecraft_id()?, floor).await?;
     let mut halves = pieces(bot, 2).await?;
-    kill(bot, &halves.pop().unwrap(), floor).await?;
+    kill(bot, halves.pop().unwrap(), floor).await?;
     let mut small = pieces(bot, 1).await?;
     // The last size can legitimately drop nothing. Try the other branches
     // before summoning more in the unlikely event that none drops a ball.
@@ -69,14 +69,16 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         if small.is_empty()
             && let Some(half) = halves.pop()
         {
-            kill(bot, &half, floor).await?;
+            kill(bot, half, floor).await?;
             small = pieces(bot, 1).await?;
         }
         let tiny = match small.pop() {
             Some(piece) => piece,
-            None => summoned::<Slime>(bot, "summon slime ~ ~ ~ {Size:0}").await?,
+            None => summoned::<Slime>(bot, "summon slime ~ ~ ~ {Size:0}")
+                .await?
+                .minecraft_id()?,
         };
-        kill(bot, &tiny, floor).await?;
+        kill(bot, tiny, floor).await?;
         if let Some(ball) = bot.nearest_entity_by::<&ItemItem, With<Item>>(|item: &ItemItem| {
             item.0.kind() == ItemKind::SlimeBall
         })? {
@@ -97,7 +99,7 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     eyre::bail!("no slimeball reached the inventory")
 }
 
-async fn pieces(bot: &Client, size: i32) -> eyre::Result<Vec<EntityRef>> {
+async fn pieces(bot: &Client, size: i32) -> eyre::Result<Vec<MinecraftEntityId>> {
     for _ in 0..80 {
         let pieces = bot.nearest_entities_by::<&AbstractCubeMobSize, With<Slime>>(
             |value: &AbstractCubeMobSize| value.0 == size,
@@ -109,15 +111,19 @@ async fn pieces(bot: &Client, size: i32) -> eyre::Result<Vec<EntityRef>> {
                 bot.username(),
                 pieces.len()
             );
-            return Ok(pieces.into_vec());
+            // A sweeping hit on one sibling can also kill the next.
+            // Save the ids now, while the split is still visible.
+            return pieces
+                .iter()
+                .map(|piece| Ok(piece.minecraft_id()?))
+                .collect();
         }
         bot.wait_ticks(1).await;
     }
     eyre::bail!("expected two to four size {size} slimes")
 }
 
-async fn kill(bot: &Client, slime: &EntityRef, floor: f64) -> eyre::Result<()> {
-    let id = slime.minecraft_id()?;
+async fn kill(bot: &Client, id: MinecraftEntityId, floor: f64) -> eyre::Result<()> {
     for _ in 0..12 {
         let Some(slime) = bot.entity_by_minecraft_id(id)? else {
             return Ok(());
@@ -129,6 +135,9 @@ async fn kill(bot: &Client, slime: &EntityRef, floor: f64) -> eyre::Result<()> {
         let at = slime.position()?;
         bot.write_command_packet(&format!("tp @s {} {floor} {}", at.x, at.z));
         bot.wait_ticks(2).await;
+        let Some(slime) = bot.entity_by_minecraft_id(id)? else {
+            return Ok(());
+        };
         slime.look_at()?;
         slime.attack();
         bot.wait_ticks(14).await;

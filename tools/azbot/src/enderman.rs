@@ -2,13 +2,14 @@ use azalea::{
     BlockPos,
     entity::metadata::{CarryState, Creepy, Enderman, StaredAt},
     prelude::*,
+    registry::builtin::BlockKind,
 };
 
 use crate::spider::summoned;
 
 pub async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
     match event {
-        Event::Spawn => {
+        Event::Init => {
             if let Err(error) = check(&bot).await {
                 eprintln!("[{}] enderman test failed: {error:#}", bot.username());
                 std::process::exit(1);
@@ -26,6 +27,7 @@ pub async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
 }
 
 async fn check(bot: &Client) -> eyre::Result<()> {
+    super::buckets::wait_for_spawn(bot).await?;
     bot.write_command_packet("gamerule spawn_mobs false");
     bot.write_command_packet("difficulty normal");
     bot.write_command_packet("weather clear");
@@ -44,19 +46,18 @@ async fn stare(bot: &Client) -> eyre::Result<()> {
     let enderman = summoned::<Enderman>(bot, "summon enderman 40.5 -60 -7.5").await?;
     bot.wait_ticks(5).await;
     let mut turned = false;
+    let mut stared = false;
     for _ in 0..60 {
         enderman.look_at()?;
         bot.wait_ticks(1).await;
-        if enderman.component::<Creepy>()?.0 {
-            turned = true;
+        turned |= enderman.component::<Creepy>()?.0;
+        stared |= enderman.component::<StaredAt>()?.0;
+        if turned && stared {
             break;
         }
     }
     eyre::ensure!(turned, "staring at an enderman never angered it");
-    eyre::ensure!(
-        enderman.component::<StaredAt>()?.0,
-        "an angry enderman never marked the stare"
-    );
+    eyre::ensure!(stared, "an angry enderman never marked the stare");
     println!("[{}] the stare made the enderman creepy", bot.username());
     bot.set_direction(0.0, 0.0)?;
     let health = bot.health()?;
@@ -88,13 +89,15 @@ async fn stare(bot: &Client) -> eyre::Result<()> {
 /// Endermen given sand in their summon data set it down on the ground
 /// sooner or later. With a few of them, one does within a minute.
 async fn leave_block(bot: &Client) -> eyre::Result<()> {
+    // Keep each carrier at its own plot. A release during the other
+    // summons can otherwise be several blocks behind it by the first poll.
     let mut endermen = Vec::new();
     for i in 0..24 {
         let (x, z) = (24.5 + f64::from(i % 6) * 6.0, 12.5 + f64::from(i / 6) * 6.0);
         endermen.push(
             summoned::<Enderman>(
                 bot,
-                &format!("summon enderman {x} -60 {z} {{carriedBlockState:\"minecraft:sand\"}}"),
+                &format!("summon enderman {x} -60 {z} {{carriedBlockState:\"minecraft:sand\",attributes:[{{id:\"minecraft:movement_speed\",base:0.0d}}]}}"),
             )
             .await?,
         );
@@ -126,20 +129,26 @@ async fn leave_block(bot: &Client) -> eyre::Result<()> {
                     at.y.floor() as i32,
                     at.z.floor() as i32,
                 );
-                let placed = (-2..=2).any(|dx| {
-                    (-1..=2).any(|dy| {
-                        (-2..=2).any(|dz| {
-                            world
-                                .read()
-                                .get_block_state(centre + BlockPos::new(dx, dy, dz))
-                                .is_some_and(|state| {
-                                    azalea::registry::builtin::BlockKind::from(state).to_string()
-                                        == "minecraft:sand"
+                // Metadata and the block update can reach separate client ticks.
+                // Keep looking around the release position even if the mob moves.
+                super::buckets::wait_for(
+                    bot,
+                    "an enderman let go of its sand but none appeared",
+                    || {
+                        let world = world.read();
+                        Ok((-2..=2).any(|dx| {
+                            (-1..=2).any(|dy| {
+                                (-2..=2).any(|dz| {
+                                    world
+                                        .get_block_state(centre + BlockPos::new(dx, dy, dz))
+                                        .map(BlockKind::from)
+                                        == Some(BlockKind::Sand)
                                 })
-                        })
-                    })
-                });
-                eyre::ensure!(placed, "an enderman let go of its sand but none appeared");
+                            })
+                        }))
+                    },
+                )
+                .await?;
                 println!("[{}] an enderman set its sand down", bot.username());
                 return Ok(());
             }

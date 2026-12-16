@@ -927,10 +927,23 @@ async fn smelt(bot: Client, event: Event) -> eyre::Result<()> {
                     }
                     eyre::ensure!(complete, "furnace did not produce {output}");
                     menu.click(ClickOperation::QuickMove(QuickMoveClick::Left { slot: 2 }));
-                    bot.wait_ticks(10).await;
+                    buckets::wait_for(&bot, "smelted item did not reach the inventory", || {
+                        let slots = menu
+                            .slots()
+                            .ok_or_else(|| eyre::eyre!("furnace menu closed"))?;
+                        Ok(!slots[2].is_present()
+                            && slots[3..].iter().any(|stack| {
+                                stack.kind().to_string() == output && stack.count() == 1
+                            }))
+                    })
+                    .await?;
                 }
                 drop(menu);
-                bot.wait_ticks(10).await;
+                buckets::wait_for(&bot, "no experience collected", || {
+                    let xp = bot.experience()?;
+                    Ok(xp.total > initial_xp && xp.progress > 0.0)
+                })
+                .await?;
                 let items: Vec<_> = bot
                     .menu()?
                     .slots()
@@ -949,10 +962,6 @@ async fn smelt(bot: Client, event: Event) -> eyre::Result<()> {
                 eyre::ensure!(
                     items.iter().any(|item| item == "minecraft:iron_ingot x1"),
                     "iron ingot did not reach the inventory"
-                );
-                eyre::ensure!(
-                    xp.total > initial_xp && xp.progress > 0.0,
-                    "no experience collected"
                 );
                 Ok::<(), eyre::Report>(())
             }

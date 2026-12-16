@@ -131,7 +131,10 @@ async fn check(bot: &Client, drank: &AtomicBool) -> eyre::Result<()> {
     };
     for i in 0..3 {
         insert(i, "minecraft:potion")?;
-        bot.wait_ticks(3).await;
+        wait_for(bot, "water bottle did not enter the stand", || {
+            Ok(contents(&slots()?[usize::from(i)]) == Some(Potion::Water))
+        })
+        .await?;
     }
     insert(4, "minecraft:blaze_powder")?;
     for (ingredient, bottle, potion, first) in [
@@ -174,7 +177,10 @@ async fn check(bot: &Client, drank: &AtomicBool) -> eyre::Result<()> {
             menu.click(ClickOperation::QuickMove(QuickMoveClick::Left {
                 slot: first as u16,
             }));
-            bot.wait_ticks(5).await;
+            wait_for(bot, "brewed bottle did not leave the stand", || {
+                Ok(!slots()?[first].is_present())
+            })
+            .await?;
         }
     }
     eyre::ensure!(
@@ -185,11 +191,10 @@ async fn check(bot: &Client, drank: &AtomicBool) -> eyre::Result<()> {
     bot.wait_ticks(5).await;
     select(bot, "minecraft:potion").await?;
     use_item(6, 0.0, 0.0);
-    bot.wait_ticks(40).await;
-    eyre::ensure!(
-        drank.load(Ordering::Relaxed),
-        "missing Speed packet after drinking"
-    );
+    wait_for(bot, "missing Speed packet after drinking", || {
+        Ok(drank.load(Ordering::Relaxed))
+    })
+    .await?;
     println!("Drank swiftness and received 3600 ticks of Speed");
     for (seq, bottle) in [
         (7, "minecraft:splash_potion"),
