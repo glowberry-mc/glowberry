@@ -97,6 +97,8 @@ mod villager;
 pub(crate) mod wither_skeleton;
 pub(crate) mod zombie;
 
+const TEMPT_RANGE: (Attribute, f64) = (Attribute::TemptRange, 10.);
+
 const UNDEAD_RIDER: Riding = Riding {
     rider_offset: |mob| if mob.age < 0 { 0.1875 } else { 0.7 },
     jockey: Some(Jockey::BabyZombie),
@@ -109,6 +111,7 @@ const SKELETON_RIDER: Riding = Riding {
 };
 
 static PIG: MobType = MobType {
+    attributes: &[TEMPT_RANGE],
     riding: &Riding {
         height: |_| 0.86875,
         saddle: Some(Saddle {
@@ -174,6 +177,7 @@ static PIG: MobType = MobType {
 };
 
 pub(crate) const COW: MobType = MobType {
+    attributes: &[TEMPT_RANGE],
     riding: &Riding {
         height: |_| 1.36875,
         ..Riding::ANIMAL
@@ -230,6 +234,7 @@ pub(crate) const COW: MobType = MobType {
 };
 
 static SHEEP: MobType = MobType {
+    attributes: &[TEMPT_RANGE],
     riding: &Riding {
         height: |_| 1.2375,
         ..Riding::ANIMAL
@@ -281,6 +286,7 @@ static SHEEP: MobType = MobType {
 };
 
 static CHICKEN: MobType = MobType {
+    attributes: &[TEMPT_RANGE],
     riding: &Riding {
         height: |_| 0.7,
         back: 0.1,

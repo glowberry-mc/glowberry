@@ -44,6 +44,7 @@ impl Mob {
 }
 
 pub(super) static GOLEM: MobType = MobType {
+    attributes: &[],
     riding: &Riding::ANIMAL,
     translation: "entity.minecraft.copper_golem",
     max_health: 12.0,

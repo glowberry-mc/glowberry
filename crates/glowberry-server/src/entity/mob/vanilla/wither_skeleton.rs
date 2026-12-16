@@ -6,6 +6,7 @@ use hostile::{Despawn, Hostile, Melee, PlayerTargeting};
 const WITHER: &str = "minecraft:wither";
 
 pub(super) static WITHER_SKELETON: MobType = MobType {
+    attributes: &[],
     riding: &SKELETON_RIDER,
     translation: "entity.minecraft.wither_skeleton",
     max_health: 20.0,

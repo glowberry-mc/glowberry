@@ -58,6 +58,7 @@ pub(super) static MUSHROOM_COW: MobType = MobType {
 };
 
 pub(super) static WITCH_TYPE: MobType = MobType {
+    attributes: &[(Attribute::AttackDamage, 2.)],
     riding: &Riding {
         height: |_| 2.2625,
         ..Riding::DEFAULT

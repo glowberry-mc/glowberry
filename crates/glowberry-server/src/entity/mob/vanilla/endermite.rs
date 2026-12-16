@@ -4,6 +4,7 @@ use super::*;
 use hostile::{Despawn, Hostile, Melee, PlayerTargeting};
 
 pub(super) const SILVERFISH: MobType = MobType {
+    attributes: &[],
     riding: &Riding::DEFAULT,
     translation: "entity.minecraft.silverfish",
     max_health: 8.0,

@@ -44,6 +44,7 @@ const HOOKS: MobHooks = MobHooks {
 };
 
 pub(super) const SPIDER: MobType = MobType {
+    attributes: &[],
     riding: &Riding {
         height: |mob| mob.dimensions()[1] * 0.85,
         jockey: Some(Jockey::Spider),

@@ -14,6 +14,11 @@ const HOME: u8 = 16;
 const FLOWER: u8 = 32;
 
 pub(super) static BEE: MobType = MobType {
+    attributes: &[
+        (Attribute::AttackDamage, 2.),
+        TEMPT_RANGE,
+        (Attribute::FlyingSpeed, 0.6_f32 as f64),
+    ],
     translation: "entity.minecraft.bee",
     max_health: 10.0,
     width: 0.55_f32 as f64,

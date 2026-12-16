@@ -48,6 +48,7 @@ const MAGMA_HOP: Hop = Hop {
 };
 
 pub(super) const SLIME: MobType = MobType {
+    attributes: &[(Attribute::AttackDamage, 1.)],
     riding: &Riding {
         height: |mob| mob.dimensions()[1] - 0.015625,
         ..Riding::DEFAULT

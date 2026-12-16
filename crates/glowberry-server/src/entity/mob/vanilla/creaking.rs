@@ -7,6 +7,7 @@ pub fn home(mob: &Mob) -> Option<BlockPos> {
 }
 
 pub(super) static CREAKING: MobType = MobType {
+    attributes: &[(Attribute::StepHeight, 1.0625)],
     translation: "entity.minecraft.creaking",
     width: 0.9_f32 as f64,
     height: 2.7_f32 as f64,

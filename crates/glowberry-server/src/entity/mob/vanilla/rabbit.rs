@@ -55,6 +55,7 @@ pub fn offspring(first: &Mob, second: &Mob, biome: u16, rng: &mut Rng) -> u8 {
 }
 
 pub(super) static RABBIT: MobType = MobType {
+    attributes: &[(Attribute::AttackDamage, 3.), TEMPT_RANGE],
     translation: "entity.minecraft.rabbit",
     max_health: 3.,
     width: 0.49_f32 as f64,

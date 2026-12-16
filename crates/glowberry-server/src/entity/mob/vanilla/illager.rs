@@ -131,6 +131,7 @@ const VINDICATOR: MobType = MobType {
 };
 
 const ARCHER: MobType = MobType {
+    attributes: &[(Attribute::AttackDamage, 5.)],
     translation: "entity.minecraft.pillager",
     follow_range: 32.,
     natural_spawn: Some(NaturalSpawn::Outpost),
@@ -158,6 +159,7 @@ const ARCHER: MobType = MobType {
 };
 
 const EVOKER: MobType = MobType {
+    attributes: &[(Attribute::AttackDamage, 2.)],
     translation: "entity.minecraft.evoker",
     speed: 0.5,
     hostile: Some(Hostile {
@@ -193,6 +195,10 @@ const ILLUSIONER: MobType = MobType {
 pub const RAVAGER_WALK: u16 = 54_000;
 pub const RAVAGER_CHASE: u16 = 63_000;
 const RAVAGER: MobType = MobType {
+    attributes: &[
+        (Attribute::AttackKnockback, 1.5),
+        (Attribute::StepHeight, 1.),
+    ],
     translation: "entity.minecraft.ravager",
     max_health: 100.,
     follow_range: 32.,
@@ -228,6 +234,7 @@ const RAVAGER: MobType = MobType {
 
 // A live target for raiders. Village summoning and defence are separate goals.
 const IRON_GOLEM: MobType = MobType {
+    attributes: &[(Attribute::AttackDamage, 15.), (Attribute::StepHeight, 1.)],
     translation: "entity.minecraft.iron_golem",
     initial_state: [0; 5],
     max_health: 100.,
@@ -264,6 +271,10 @@ const IRON_GOLEM: MobType = MobType {
 };
 
 const GIANT: MobType = MobType {
+    attributes: &[
+        (Attribute::AttackDamage, 50.),
+        (Attribute::CameraDistance, 16.),
+    ],
     translation: "entity.minecraft.giant",
     max_health: 100.,
     speed: 0.5,
@@ -409,6 +420,7 @@ pub fn banner(mob: &mut Mob) {
 }
 
 const SNOW_GOLEM: MobType = MobType {
+    attributes: &[],
     translation: "entity.minecraft.snow_golem",
     max_health: 4.,
     width: 0.7_f32 as f64,
