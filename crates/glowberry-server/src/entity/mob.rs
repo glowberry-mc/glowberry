@@ -652,6 +652,7 @@ pub struct Mob {
     pub player_damage_ticks: u8,
     path: Option<Box<navigation::Path>>,
     nav_replan_at: i64,
+    /// The queued replan's destination, or a rabbit's current visit.
     nav_target: i64,
     nav_pending_goal: Option<navigation::Intent>,
     nav_delay: u8,

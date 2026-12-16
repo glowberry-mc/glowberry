@@ -125,7 +125,8 @@ fn check_motion(
         angle(mob.yaw, yaw) == 180. && angle(last, yaw) == 90. && angle(last, mob.yaw) == 90.
     });
     // When sliding to rest close to a waypoint, a tiny position error
-    // subtends a larger angle. Keep the tighter bound during a hop.
+    // subtends a larger angle. Keep the tighter bound during a hop. The
+    // grounded bound also covers a yaw one f32 rounding step from vanilla's.
     let yaw_tolerance = match (detour, mob.on_ground) {
         (false, _) => 0.001,
         (true, false) => 0.01,
@@ -380,15 +381,15 @@ fn replay_gardens(path: impl AsRef<std::path::Path>, watcher: Option<GameMode>) 
     let mut seeds = BTreeSet::new();
     // A stroll can cross a chunk boundary. Give the whole sample area the
     // probe's two layers of soil, including under the starting chunk.
-    for x in -1..=1 {
-        for z in -1..=1 {
+    for x in -3..=3 {
+        for z in -3..=3 {
             if x != 0 || z != 0 {
                 load(&mut game, ChunkPos { x, z });
             }
         }
     }
-    for x in -16..32 {
-        for z in -16..32 {
+    for x in -48..64 {
+        for z in -48..64 {
             game.world.set_block(BlockPos::new(x, 78, z), block::DIRT);
             game.world
                 .set_block(BlockPos::new(x, 79, z), block::GRASS_BLOCK);
