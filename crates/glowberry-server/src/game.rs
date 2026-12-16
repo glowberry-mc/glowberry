@@ -175,8 +175,9 @@ pub fn run(
     after_break: Vec<Box<dyn glowberry_mod_api::BreakHandler>>,
     launch_plan: crate::guest_launcher::LaunchPlan,
     started: std::sync::mpsc::SyncSender<()>,
+    failure: tokio::sync::watch::Sender<bool>,
 ) {
-    use std::time::Instant;
+    use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
     let mut game = Game::new(shared, world);
     game.after_break = after_break;
     if let crate::guest_launcher::LaunchPlan::Tier1 {
@@ -209,6 +210,19 @@ pub fn run(
         .expect("starting console");
     let _ = started.send(());
     drop(started);
+    if let Err(cause) = catch_unwind(AssertUnwindSafe(|| run_loop(&mut game, &events, console))) {
+        let _ = failure.send(true);
+        // A tick can unwind halfway through moving a player or changing
+        // blocks. Only finish snapshots taken before the interruption.
+        game.finish_pending_saves();
+        resume_unwind(cause);
+    }
+    game.shutdown();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run_loop(game: &mut Game, events: &Receiver<Event>, console: Receiver<String>) {
+    use std::time::Instant;
     let mut next_tick = Instant::now();
     // Time spent on packets and other events since the last tick, which
     // counts towards the next one as it would in vanilla.
@@ -216,13 +230,21 @@ pub fn run(
     loop {
         let now = Instant::now();
         if now >= next_tick {
-            if !game.handle_queued(&events) {
-                game.shutdown();
+            if !game.handle_queued(events) {
                 return;
             }
-            commands::profiles::poll(&mut game);
+            commands::profiles::poll(game);
             for line in console.try_iter().take(32) {
-                commands::console(&mut game, &line);
+                #[cfg(test)]
+                match line.as_str() {
+                    "test-panic" => panic!("injected game panic"),
+                    "test-brewing" => {
+                        crate::content::damage_test_image();
+                        glowberry_data::brewing::is_reagent(glowberry_data::ItemId(0));
+                    }
+                    _ => {}
+                }
+                commands::console(game, &line);
             }
             let began_tick = Instant::now();
             game.tick();
@@ -243,7 +265,6 @@ pub fn run(
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             // The network side has stopped: save and stop too.
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                game.shutdown();
                 return;
             }
         }

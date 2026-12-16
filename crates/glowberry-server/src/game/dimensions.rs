@@ -291,6 +291,17 @@ impl Game {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn finish_pending_saves(self) {
+        for parked in self.parked {
+            parked.world.finish_pending_save();
+        }
+        for (_, thread) in self.closing {
+            let _ = thread.join();
+        }
+        self.world.finish_pending_save();
+    }
+
     /// Saves every dimension and waits for the writes, the overworld last:
     /// its IO thread also keeps `level.dat` and the player files.
     pub(super) fn shutdown(mut self) {

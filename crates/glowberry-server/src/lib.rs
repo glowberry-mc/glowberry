@@ -239,6 +239,8 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     // A guest owns thread-local state. Wait for that thread to finish
     // initialisation before accepting connections to a modded server.
     let (started, ready) = std::sync::mpsc::sync_channel(1);
+    let (failure, mut failed) = tokio::sync::watch::channel(false);
+    let game_failure = failure.clone();
     let game = std::thread::Builder::new()
         .name("game".into())
         .spawn(move || {
@@ -249,13 +251,15 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
                 registrations.0,
                 launch_plan,
                 started,
+                game_failure,
             )
         })
         .expect("spawning the game thread");
 
     if ready.recv().is_err() {
-        let _ = game.join();
-        error!("game thread failed to start");
+        if game.join().is_ok() {
+            error!("game thread failed to start");
+        }
         return ExitCode::FAILURE;
     }
 
@@ -268,7 +272,14 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     let shutdown_shared = shared.clone();
     let result = runtime.block_on(async {
         tokio::select! {
-            result = net::serve(shared, events, guest_payloads, improved_carts, custom_transformers) => result,
+            result = net::serve(shared, events, guest_payloads, improved_carts, custom_transformers, failure.subscribe()) => result,
+            _ = failed.changed() => {
+                drop(failed);
+                // The listener is gone. Give the remaining connections one
+                // shared deadline to send their disconnects before teardown.
+                let _ = tokio::time::timeout(net::DISCONNECT_TIMEOUT, failure.closed()).await;
+                Ok(())
+            }
             () = shutdown_signal() => {
                 info!("stopping the server");
                 Ok(())
@@ -283,7 +294,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     // event senders, which tells the game thread to save and stop.
     drop(runtime);
     if game.join().is_err() {
-        error!("the game thread panicked");
+        // The panic hook already reported the cause and location.
         return ExitCode::FAILURE;
     }
     match result {

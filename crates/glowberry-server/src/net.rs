@@ -62,7 +62,7 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
 const CONFIG_TIMEOUT: Duration = Duration::from_secs(30);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(15);
-const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(1);
+pub(crate) const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_PENDING_CONNECTIONS: usize = 64;
 const MAX_PENDING_PER_IP: usize = 4;
 const MAX_TRACKED_IPS: usize = 4096;
@@ -178,6 +178,7 @@ impl PendingAddresses {
 /// Session lookup slots, timeout and play packet settings shared by all connections.
 #[derive(Clone)]
 struct Logins {
+    failure: tokio::sync::watch::Receiver<bool>,
     improved_carts: bool,
     custom_transformers: bool,
     guest_payloads: bool,
@@ -185,9 +186,11 @@ struct Logins {
     timeout: Duration,
 }
 
+#[cfg(test)]
 impl Default for Logins {
     fn default() -> Self {
         Self {
+            failure: tokio::sync::watch::channel(false).1,
             improved_carts: false,
             custom_transformers: false,
             guest_payloads: false,
@@ -203,15 +206,18 @@ pub async fn serve(
     guest_payloads: bool,
     improved_carts: bool,
     custom_transformers: bool,
+    failure: tokio::sync::watch::Receiver<bool>,
 ) -> io::Result<()> {
     let listener = TcpListener::bind(shared.config.bind).await?;
-    info!("listening on {}", shared.config.bind);
+    info!("listening on {}", listener.local_addr()?);
     let next_conn = AtomicU64::new(0);
     let logins = Logins {
+        failure,
         improved_carts,
         custom_transformers,
         guest_payloads,
-        ..Logins::default()
+        lookups: Arc::new(Semaphore::new(MAX_SESSION_LOOKUPS)),
+        timeout: LOGIN_TIMEOUT,
     };
     let pending = Arc::new(Semaphore::new(MAX_PENDING_CONNECTIONS));
     let mut addresses = PendingAddresses::default();
@@ -353,18 +359,7 @@ async fn handle(
     stream.set_nodelay(true)?;
     let mut conn = Conn::new(stream);
     match before_play(&mut conn, peer_ip, &shared, &logins).await? {
-        Some(profile) => {
-            play(
-                conn,
-                peer_ip,
-                id,
-                profile,
-                events,
-                Some(pending),
-                logins.guest_payloads,
-            )
-            .await
-        }
+        Some(profile) => play(conn, peer_ip, id, profile, events, Some(pending), logins).await,
         None => Ok(()),
     }
 }
@@ -779,7 +774,7 @@ async fn play(
     profile: Profile,
     events: Sender<Event>,
     pending: Option<PendingConnection>,
-    guest_payloads: bool,
+    mut logins: Logins,
 ) -> Result<(), ConnError> {
     let Conn {
         mut stream,
@@ -808,18 +803,25 @@ async fn play(
     }
 
     let result = tokio::select! {
-        result = read_play(&mut reader, &mut read_buf, &mut decoder, id, &events, &queue, guest_payloads) => result,
+        Ok(()) = logins.failure.changed() => Ok(()),
+        result = read_play(&mut reader, &mut read_buf, &mut decoder, id, &events, &queue, logins.guest_payloads) => result,
         result = write_play(&mut writer, &mut write_buf, &mut encoder, &queue) => result,
     };
     drop(queue);
     let _ = events.send(Event::Leave { conn: id });
-    if let Err(error) = &result
-        && !matches!(error, ConnError::Closed | ConnError::Io(_))
-    {
+    let reason = if *logins.failure.borrow() {
+        Some("Internal server error".to_owned())
+    } else {
+        match &result {
+            Ok(()) | Err(ConnError::Closed | ConnError::Io(_)) => None,
+            Err(error) => Some(error.to_string()),
+        }
+    };
+    if let Some(reason) = reason {
         // A cancelled write may have put a prefix on the wire. Finish it
         // before sending the reason, or close if the socket stays blocked.
         encoder.encode(
-            &encode(&play::Disconnect(&Text::plain(error.to_string()))),
+            &encode(&play::Disconnect(&Text::plain(reason))),
             &mut write_buf,
         );
         let _ =
@@ -943,6 +945,7 @@ async fn read_play(
 
 #[cfg(test)]
 mod tests {
+    mod panic;
     use std::{
         io::{BufRead, BufReader, Write},
         sync::atomic::AtomicUsize,
@@ -992,11 +995,9 @@ mod tests {
 
     fn logins(lookups: usize, timeout: Duration) -> Logins {
         Logins {
-            improved_carts: false,
-            custom_transformers: false,
-            guest_payloads: false,
             lookups: Arc::new(Semaphore::new(lookups)),
             timeout,
+            ..Logins::default()
         }
     }
 
@@ -1514,7 +1515,7 @@ mod tests {
             },
             send,
             None,
-            false,
+            Logins::default(),
         ));
 
         let mut client = Client {

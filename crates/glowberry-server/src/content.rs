@@ -228,6 +228,25 @@ fn read_eula(path: &Path) -> Result<bool, String> {
     }
 }
 
+/// Damage only the subprocess test's private cache. Keep the length so the
+/// deferred brewing section fails its checksum when first read.
+#[cfg(test)]
+pub(crate) fn damage_test_image() {
+    let build = cache_dir().join(glowberry_bake::build_key(IMAGES));
+    let data = fs::read_dir(build)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .find(|entry| entry.file_name().to_string_lossy().starts_with("data-"))
+        .unwrap();
+    let len = data.metadata().unwrap().len();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(data.path(), fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    fs::File::create(data.path()).unwrap().set_len(len).unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
