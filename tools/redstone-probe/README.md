@@ -450,10 +450,10 @@ cake buckets, honey bottles and a missing map. The cart plots compare each
 slot of the chest and hopper minecarts. Two crafters powered in reverse
 placement order and a quasi-powered piston check the last animation tick.
 An item command re-enables a disabled slot before a reload.
-A solid block and full and nearly full
-hoppers exercise ejection. The probe records each item as it enters the
-world, before collision or merging. Both sides seed the world random
-stream at the start of the animation and record the actual spawn velocity. Ejections, block writes,
+Ejection plots use a solid block, a full hopper and a nearly full hopper.
+The probe records each item as it enters the world, before collision or
+merging. Both sides seed the world random stream at the start of the
+animation and record the actual spawn velocity. Ejections, block writes,
 events and sounds share one ordered comparison.
 
 See the [storage probe](../storage-probe/README.md#crafter) for the menu packets.

@@ -305,10 +305,10 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
                 .save_nbt(pos, world.game_time());
             let old = level.block(pos);
             crate::block::display::interrupt(&mut level, pos, old);
-            level
-                .world_mut()
-                .unwrap()
-                .set_block_entity(pos, BlockEntityData::from_nbt(Box::new(nbt)));
+            let world = level.world_mut().unwrap();
+            // The probe removes and re-adds the entity, moving its ticker to the end.
+            world.remove_inventory_ticker(pos);
+            world.set_block_entity(pos, BlockEntityData::from_nbt(Box::new(nbt)));
         }
         Kind::Items([x, y, z], slot, item, count) => {
             let pos = BlockPos::new(x, layout.y + y, z);

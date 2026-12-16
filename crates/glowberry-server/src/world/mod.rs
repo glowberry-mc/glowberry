@@ -2087,7 +2087,7 @@ impl World {
             .retain(|t| t.status != TickerStatus::Removed);
     }
 
-    fn remove_inventory_ticker(&mut self, pos: BlockPos) {
+    pub(crate) fn remove_inventory_ticker(&mut self, pos: BlockPos) {
         if self.ticking_inventories {
             // Keep the indices stable. Replacements join after this pass's last ticker.
             if let Some(ticker) = self

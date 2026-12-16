@@ -24,6 +24,7 @@ pub(in crate::block) fn craft(level: &mut BlockWorld<'_>, pos: BlockPos, state: 
     };
     let recipe = crafting::automatic(slots).and_then(|mut recipe| {
         let maps = world.maps();
+        // Request the header here too if the map arrived after the rising edge.
         if !crafting::maps::valid_preview(&recipe.result, |id| maps.can_extend(id)).unwrap_or(false)
         {
             return None;

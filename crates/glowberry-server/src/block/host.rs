@@ -96,9 +96,17 @@ impl Blocks<World> for World {
             }
             if old.get(TRIGGERED) != state.get(TRIGGERED)
                 && let Some(storage) = self.block_entity_mut(pos).and_then(|e| e.as_storage_mut())
-                && let StorageItems::Crafter { triggered, .. } = &mut *storage.items
+                && let StorageItems::Crafter {
+                    triggered, slots, ..
+                } = &mut *storage.items
             {
                 *triggered = state.get(TRIGGERED) == Some(true);
+                if *triggered
+                    && slots[4].item().name() == "minecraft:filled_map"
+                    && let Some(id) = crate::crafting::maps::id(&slots[4])
+                {
+                    self.maps().can_extend(id);
+                }
             }
         }
         if old.block() != state.block() && state.block() == block::BREWING_STAND.block() {
