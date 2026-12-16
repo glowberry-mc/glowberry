@@ -113,7 +113,7 @@ fn fields(test: &Tag, check: impl Fn(&str, &Tag) -> bool) -> bool {
         .is_some_and(|c| c.iter().all(|(key, value)| check(key, value)))
 }
 
-pub(in crate::game) fn predicate(id: &str, test: &Tag, stack: &ItemStack, actual: &Tag) -> bool {
+fn predicate(id: &str, test: &Tag, stack: &ItemStack, actual: &Tag) -> bool {
     let data = actual.as_compound();
     let get = |name: &str| data.and_then(|c| c.get(name));
     match id {

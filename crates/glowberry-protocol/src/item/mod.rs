@@ -119,6 +119,7 @@ impl ItemStack {
             added.push((kind, value));
         }
         let patch = ComponentPatch {
+            block_predicates: None,
             added: added.into(),
             removed: removed.into(),
             kept,
@@ -286,6 +287,8 @@ pub struct ComponentPatch {
     /// saved keys. They are written back as they were read; clients never
     /// see them.
     kept: Compound,
+    /// Shared by every stack with this patch. Only adventure items need storage.
+    block_predicates: Option<Box<Compound>>,
 }
 
 impl ComponentPatch {
@@ -316,6 +319,7 @@ impl ComponentPatch {
             }
         }
         Self {
+            block_predicates: None,
             added: added.into(),
             removed: removed.into(),
             kept,
@@ -399,6 +403,7 @@ impl ComponentPatch {
         }
 
         Self {
+            block_predicates: None,
             added: added.into(),
             removed: removed.into(),
             kept: Compound::new(),
@@ -450,7 +455,7 @@ impl ComponentPatch {
         Ok(())
     }
 
-    fn intern(self) -> Result<Option<Arc<Self>>, DecodeError> {
+    fn intern(mut self) -> Result<Option<Arc<Self>>, DecodeError> {
         if self.added.is_empty() && self.removed.is_empty() && self.kept.is_empty() {
             return Ok(None);
         }
@@ -462,6 +467,7 @@ impl ComponentPatch {
         static POOL: Mutex<Option<Pool>> = Mutex::new(None);
 
         let bytes = self.intern_key()?;
+        self.cache_block_predicates();
         let mut guard = POOL.lock().unwrap();
         let pool = guard.get_or_insert_with(|| Pool {
             hash: RandomState::new(),

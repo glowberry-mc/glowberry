@@ -105,11 +105,14 @@ pub enum Serverbound {
     /// `player_command`: sprinting, leaving a bed, opening a mount's
     /// inventory and so on.
     PlayerCommand(PlayerCommand),
+    /// `change_game_mode`: selection from the game mode switcher.
+    ChangeGameMode(GameMode),
+    /// `change_difficulty`: requested difficulty id.
+    ChangeDifficulty(u8),
+    /// `lock_difficulty`: lock or unlock the world's difficulty.
+    LockDifficulty(bool),
     /// `client_command`: the death screen's respawn button, or a request
     /// for statistics.
-    ChangeGameMode(GameMode),
-    ChangeDifficulty(u8),
-    LockDifficulty(bool),
     ClientCommand(ClientCommand),
     PlaceRecipe(PlaceRecipe),
     RecipeBookChangeSettings(RecipeBookChangeSettings),

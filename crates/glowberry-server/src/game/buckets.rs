@@ -70,7 +70,7 @@ impl Game {
         if bucket.is_none() && !surface_plant && !bottle && !egg && boat.is_none() {
             return;
         }
-        if !(player.game_mode.may_build() || (bottle && player.game_mode == GameMode::Adventure))
+        if player.game_mode == GameMode::Spectator
             || player.vitals.is_dead()
             || player.awaiting_teleport.is_some()
             || !packet.yaw.is_finite()
@@ -85,6 +85,7 @@ impl Game {
         let ray = ray::Ray::from_actor(&actor);
         if let Some(kind) = boat {
             if let Some((block, at)) = ray.boat_target(&self.world)
+                && player.can_place(&self.world, block, held)
                 && !self.spawn_protects(index, block)
             {
                 self.place_boat(index, hand, kind, at);
@@ -97,6 +98,10 @@ impl Game {
         ) else {
             return;
         };
+        // Eggs share their permission check with the direct block click.
+        if !bottle && !egg && !player.can_place(&self.world, hit, held) {
+            return;
+        }
         if self.spawn_protects(index, hit) {
             self.players[index].send(&play::SystemChat {
                 text: &spawn_protection_message(hit),

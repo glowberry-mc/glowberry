@@ -138,14 +138,26 @@ def adventure(client, sync):
         ("entity", 'nbt:{is_waxed:1b}'),
         ("wrong_entity", 'nbt:{is_waxed:0b}'),
     ]
+    sign = "oak_sign[rotation=3]{is_waxed:1b}"
+    named = 'chest{CustomName:"Crate"}'
+    component = 'components:{"minecraft:custom_name":"Box"}'
+    extra = [
+        ("named", component, named),
+        ("unnamed", component, "chest"),
+        ("sign", component, sign),
+        ("custom_data", 'predicates:{"minecraft:custom_data":{a:1b}}', named),
+    ]
     seq = 0
     for action, tool, check in [
             ("can_break", "diamond_axe", "41 -60 42 air"),
             ("can_place_on", "stone", "41 -59 42 stone")]:
-        for label, predicate in cases:
+        plots = [(label, predicate, sign) for label, predicate in cases]
+        if action == "can_break":
+            plots.extend(extra)
+        for label, predicate, block in plots:
             seq += 1
             commands = ["setblock 41 -59 42 air", "setblock 41 -60 42 air",
-                        "setblock 41 -60 42 oak_sign[rotation=3]{is_waxed:1b}"]
+                        f"setblock 41 -60 42 {block}"]
             if predicate is not None:
                 patch = f"[{action}={{{predicate}}}]" if predicate else ""
                 commands.append(f"give Alice {tool}{patch}")
@@ -169,6 +181,41 @@ def adventure(client, sync):
         client.matched = False
         sync("execute if block 41 -60 42 lever[powered=true] run say matched")
         client.trace.append(["lever", mode, client.matched])
+
+    # The bucket uses the view ray. Hanging entities need a free face.
+    sync("tp Alice 41.5 -60 40.5 0 50", "kill @e[type=item]")
+    for item, support, entity in [
+            ("item_frame", "stone", "item_frame"),
+            ("painting", "stone", "painting"),
+            ("minecart", "rail", "minecart"),
+            ("pig_spawn_egg", "stone", "pig"),
+            ("water_bucket", "grass_block", None)]:
+        for allowed in (None, "air", support):
+            patch = f'[can_place_on={{blocks:"minecraft:{allowed}"}}]' if allowed else ""
+            commands = ["setblock 41 -60 42 air", f"give Alice {item}{patch}"]
+            if entity:
+                commands.extend([f"kill @e[type={entity}]", f"setblock 41 -60 42 {support}"])
+                check = f"entity @e[type={entity}]"
+            else:
+                commands.append("setblock 41 -60 41 air")
+                check = "block 41 -60 41 water"
+            sync(*commands)
+            seq += 1
+            if entity:
+                face = 2 if support == "stone" else 1
+                client.send("use_item_on", b"\0" + pos + var(face)
+                            + struct.pack(">fff", .5, .5, .0) + bytes(2) + var(seq))
+            else:
+                client.send("use_item", b"\0" + var(seq) + struct.pack(">ff", 0, 50))
+            client.until("block_changed_ack", var(seq))
+            client.matched = False
+            sync(f"execute if {check} run say matched")
+            client.trace.append([item, allowed, client.matched])
+            client.send("player_action", b"\4" + bytes(9) + var(seq))
+            client.barrier()
+            sync("kill @e[type=item]")
+        if entity:
+            sync(f"kill @e[type={entity}]")
 
 
 def run(work, forced, server):

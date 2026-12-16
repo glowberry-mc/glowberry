@@ -70,7 +70,9 @@ pub struct Config {
     pub worldgen_threads: usize,
     /// The game mode new players start in, vanilla's `gamemode`.
     pub game_mode: GameMode,
+    /// Apply the default mode on every login, vanilla’s `force-gamemode`.
     pub force_game_mode: bool,
+    /// Enable `hardcore` when creating a world. Existing worlds keep their setting.
     pub hardcore: bool,
     /// Shows tick time, chunk generation and memory under the player list,
     /// for watching a test server. Vanilla has no such thing.
