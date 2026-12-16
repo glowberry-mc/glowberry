@@ -77,6 +77,7 @@ public final class RedstoneProbe {
         static BufferedWriter out;
         static Layout layout;
         static String prefix;
+        static boolean ticking;
 
         static boolean inside(BlockPos pos) {
             int y = pos.getY() - layout.y();
@@ -95,6 +96,15 @@ public final class RedstoneProbe {
                 out.newLine();
             } catch (Exception failure) {
                 throw new RuntimeException(failure);
+            }
+        }
+
+        public static void ticker(Object object) {
+            if (out == null || !layout.name().equals("transfer_reload")) return;
+            var pos = (BlockPos) object;
+            if (inside(pos)) {
+                ticking = true;
+                line("ticker " + at(pos));
             }
         }
 
@@ -152,7 +162,7 @@ public final class RedstoneProbe {
     public static void main(String[] args) {
         try {
             run(args);
-        } catch (Exception failure) {
+        } catch (Throwable failure) {
             failure.printStackTrace();
             System.exit(1);
         }
@@ -160,6 +170,7 @@ public final class RedstoneProbe {
     }
 
     static void run(String[] args) throws Exception {
+        boolean resume = args[0].equals("resume");
         boolean bench = args[0].equals("bench");
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
@@ -196,7 +207,7 @@ public final class RedstoneProbe {
         var tickCount = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
         tickCount.setAccessible(true);
         long deadline = System.nanoTime() + 60_000_000_000L;
-        while (!ready(world) || extra.stream().anyMatch(c -> !world.areEntitiesActuallyLoadedAndTicking(c))) {
+        while (!resume && (!ready(world) || extra.stream().anyMatch(c -> !world.areEntitiesActuallyLoadedAndTicking(c)))) {
             runTasks.invoke(server);
             tickCount.setInt(server, tickCount.getInt(server) + 1);
             for (int task = 0; task < 256 && (boolean) pollTask.invoke(server); task++) {}
@@ -216,7 +227,9 @@ public final class RedstoneProbe {
         // Match the replay builder. The initial yaw of a new player can vary.
         for (Player viewer : viewers) viewer.setYRot(0);
         String inspect = System.getenv("GLOWBERRY_PROBE_TICK_ORDER");
-        try (var trace = Files.newBufferedWriter(Path.of(args[2]))) {
+        try (var trace = Files.newBufferedWriter(Path.of(args[2]),
+                java.nio.file.StandardOpenOption.CREATE, resume ? java.nio.file.StandardOpenOption.APPEND
+                    : java.nio.file.StandardOpenOption.TRUNCATE_EXISTING)) {
             for (Layout layout : circuits) {
                 Recorder.layout = layout;
                 int[] bounds = layout.bounds();
@@ -225,15 +238,40 @@ public final class RedstoneProbe {
                 int[] previous = new int[width * depth * (layout.top() - layout.bottom() + 1)];
                 // Whatever counts game time, as a daylight detector does, starts
                 // each layout on the same beat.
-                while (!bench && world.getGameTime() % 20 != 0) world.tick(() -> true);
-                for (int tick = 0; tick <= layout.ticks(); tick++) {
+                while (!resume && !bench && world.getGameTime() % 20 != 0) world.tick(() -> true);
+                int first = resume ? layout.actions().stream().filter(a -> a.kind().equals("restart"))
+                    .findFirst().orElseThrow().tick() : 0;
+                for (int tick = first; tick <= layout.ticks(); tick++) {
                     Recorder.prefix = layout.name() + " " + tick + " ";
                     // Setup is not part of the comparison: a fill is thousands of changes.
                     Recorder.out = bench || tick == 0 ? null : trace;
                     // A timing covers the actions too: wire settles inside the change that powers it.
                     long start = System.nanoTime();
                     for (Action action : layout.actions()) {
-                        if (action.due(tick)) apply(server, world, viewers, layout, action);
+                        if (!action.due(tick)) continue;
+                        if (action.kind().equals("restart")) {
+                            if (!resume) {
+                                Recorder.out = null;
+                                server.close();
+                                return;
+                            }
+                        } else if (action.kind().equals("unload")) {
+                            var source = world.getChunkSource();
+                            int x = bounds[0] >> 4, z = bounds[1] >> 4;
+                            var old = world.getChunk(x, z);
+                            var witness = old.getBlockEntities().values().iterator().next();
+                            source.save(true);
+                            world.setChunkForced(x, z, false);
+                            long end = System.nanoTime() + 60_000_000_000L;
+                            while (!witness.isRemoved()) {
+                                tickCount.setInt(server, tickCount.getInt(server) + 1);
+                                source.tick(() -> true, false);
+                                while ((boolean) pollTask.invoke(server)) {}
+                                if (System.nanoTime() >= end) throw new AssertionError("chunk still resident");
+                                Thread.sleep(1);
+                            }
+                            world.setChunkForced(x, z, true);
+                        } else apply(server, world, viewers, layout, action);
                     }
                     if (tick == 0 && layout.name().startsWith("stroke_")) {
                         // Resting items move once every four ticks, phased by network id.
@@ -241,7 +279,21 @@ public final class RedstoneProbe {
                             if (entity instanceof ItemEntity) entity.tickCount = -entity.getId() & 3;
                     }
                     if (tick != 0) {
-                        world.tick(() -> true);
+                        if (layout.name().equals("transfer_reload")) {
+                            // Observe the very first machine tick, including one that
+                            // runs while the server is still loading the neighbours.
+                            Recorder.ticking = false;
+                            long end = System.nanoTime() + 90_000_000_000L;
+                            while (!Recorder.ticking) {
+                                runTasks.invoke(server);
+                                tickCount.setInt(server, tickCount.getInt(server) + 1);
+                                for (int i = 0; i < 256 && (boolean) pollTask.invoke(server); i++) {}
+                                for (int i = 0; i < 256 && world.getChunkSource().pollTask(); i++) {}
+                                world.tick(() -> true);
+                                if (System.nanoTime() >= end) throw new AssertionError("no machine tick");
+                                Thread.sleep(1);
+                            }
+                        } else world.tick(() -> true);
                         long took = System.nanoTime() - start;
                         if (bench) {
                             trace.write(layout.name() + " " + tick + " " + took);
@@ -353,6 +405,26 @@ public final class RedstoneProbe {
                             Recorder.line(row.toString());
                         }
                     }
+                    if (layout.name().startsWith("transfer_")) {
+                        if (tick == 0 && !layout.name().equals("transfer_reload"))
+                            extraction(world, new BlockPos(bounds[2] - 1, layout.y(), 7));
+                        for (int y = layout.bottom(); y <= layout.top(); y++)
+                            for (int z = bounds[1]; z <= bounds[3]; z++)
+                                for (int x = bounds[0]; x <= bounds[2]; x++) {
+                                    var pos = new BlockPos(x, layout.y() + y, z);
+                                    if (!(world.getBlockEntity(pos) instanceof net.minecraft.world.Container inv)) continue;
+                                    var row = new StringBuilder();
+                                    if (tick > 0 && world.getBlockState(pos).is(net.minecraft.world.level.block.Blocks.HOPPER))
+                                        row.append(" delay=").append(world.getBlockEntity(pos)
+                                            .saveWithoutMetadata(world.registryAccess()).getIntOr("TransferCooldown", -1));
+                                    for (int i = 0; i < inv.getContainerSize(); i++) {
+                                        var item = inv.getItem(i);
+                                        if (!item.isEmpty()) row.append(" ").append(i).append("=")
+                                            .append(item.getItem()).append("x").append(item.getCount());
+                                    }
+                                    if (!row.isEmpty()) Recorder.line("slots " + Recorder.at(pos) + row);
+                                }
+                    }
                     moving(world, layout);
                     entities(world, layout);
                     Recorder.out = null;
@@ -370,6 +442,33 @@ public final class RedstoneProbe {
             }
         }
         server.close();
+    }
+
+    // The last lane has a hopper under a full target. Inspect the other
+    // faces too, before the first real pull changes the available slots.
+    static void extraction(ServerLevel world, BlockPos pos) {
+        var state = world.getBlockState(pos);
+        net.minecraft.world.Container inv;
+        if (state.getBlock() instanceof net.minecraft.world.WorldlyContainerHolder holder)
+            inv = holder.getContainer(state, world, pos);
+        else if (world.getBlockEntity(pos) instanceof net.minecraft.world.Container block)
+            inv = block;
+        else inv = (net.minecraft.world.Container) world.getEntities((Entity) null,
+            new net.minecraft.world.phys.AABB(pos), e -> e instanceof net.minecraft.world.Container).getFirst();
+        var hopper = (net.minecraft.world.Container) world.getBlockEntity(pos.below());
+        for (var face : Direction.values()) {
+            var row = new StringBuilder("pull " + face);
+            int[] slots = inv instanceof net.minecraft.world.WorldlyContainer sided
+                ? sided.getSlotsForFace(face) : java.util.stream.IntStream.range(0, inv.getContainerSize()).toArray();
+            for (int i : slots) {
+                var stack = inv.getItem(i);
+                if (stack.isEmpty() || !inv.canTakeItem(hopper, i, stack)) continue;
+                if (inv instanceof net.minecraft.world.WorldlyContainer sided
+                    && !sided.canTakeItemThroughFace(i, stack, face)) continue;
+                row.append(" ").append(i);
+            }
+            Recorder.line(row.toString());
+        }
     }
 
     static boolean ready(ServerLevel world) {
@@ -670,7 +769,7 @@ public final class RedstoneProbe {
                     extra += " loot=" + loot.getStringOr("loot_table", "?") + "/" + loot.getLongOr("seed", 0);
                 }
             }
-            if (layout.name().startsWith("cart_") || layout.name().startsWith("craft_")) {
+            if (layout.name().startsWith("transfer_") || layout.name().startsWith("cart_") || layout.name().startsWith("craft_")) {
                 var saved = net.minecraft.world.level.storage.TagValueOutput.createWithContext(
                     net.minecraft.util.ProblemReporter.DISCARDING, world.registryAccess());
                 entity.saveWithoutId(saved);
@@ -723,7 +822,9 @@ public final class RedstoneProbe {
             var when = fields[0].split("%");
             int tick = Integer.parseInt(when[0]);
             int period = when.length == 2 ? Integer.parseInt(when[1]) : 0;
-            if (fields[1].equals("stand") || fields[1].equals("use") || fields[1].equals("reload")) {
+            if (fields[1].equals("restart") || fields[1].equals("unload")) {
+                layout.actions().add(new Action(tick, period, fields[1], null, null, null, null));
+            } else if (fields[1].equals("stand") || fields[1].equals("use") || fields[1].equals("reload")) {
                 var pos = position(fields, 2, layout.y());
                 layout.actions().add(new Action(tick, period, fields[1], pos, pos, null, null));
             } else if (List.of("book", "button", "open", "close", "touch").contains(fields[1])) {

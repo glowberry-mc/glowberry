@@ -1,0 +1,20 @@
+# The middle hopper is locked while its cooldown expires. Reload the chunk
+# before it unlocks and restart during a later transfer.
+case transfer_reload 96 35 -1 2 8608 0 8623 15
+0 8608 -1 0 8623 -1 15 stone
+0 8614 0 5 furnace
+0 items 8614 0 5 1 coal 2
+0 8613 1 5 hopper[facing=east]
+0 8614 1 5 hopper
+0 8612 1 5 hopper[facing=east]
+0 items 8612 1 5 0 raw_iron 5
+0 8613 0 6 stone
+0 8613 1 6 comparator[facing=north]
+0 8614 0 6 comparator[facing=north]
+2 8613 1 4 redstone_block
+5 unload
+10 8613 1 4 air
+# Grow past the first table resize for the restart, counting both comparators.
+12 8610 0 10 8621 0 10 hopper
+12 8610 1 12 8616 1 12 hopper
+14 restart

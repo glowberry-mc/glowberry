@@ -30,6 +30,17 @@ public final class ProbeAgent {
                 if (name == null) return null;
                 try {
                     return switch (name) {
+                        case "net/minecraft/world/level/block/entity/HopperBlockEntity",
+                             "net/minecraft/world/level/block/entity/AbstractFurnaceBlockEntity" -> {
+                            if (fire) yield null;
+                            boolean hopper = name.endsWith("/HopperBlockEntity");
+                            String level = hopper ? "world/level/Level" : "server/level/ServerLevel";
+                            yield hook(loader, bytes, hopper ? "pushItemsTick" : "serverTick",
+                                "(Lnet/minecraft/" + level + ";Lnet/minecraft/core/BlockPos;"
+                                    + "Lnet/minecraft/world/level/block/state/BlockState;L" + name + ";)V",
+                                code -> code.aload(1).invokestatic(recorder, "ticker",
+                                    MethodTypeDesc.ofDescriptor("(" + OBJECT + ")V")));
+                        }
                         case "net/minecraft/world/level/chunk/LevelChunk" -> hook(loader, bytes, "setBlockState",
                             "(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;I)"
                                 + "Lnet/minecraft/world/level/block/state/BlockState;",

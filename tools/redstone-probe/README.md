@@ -471,3 +471,45 @@ animation and record the actual spawn velocity. Ejections, block writes,
 events and sounds share one ordered comparison.
 
 See the [storage probe](../storage-probe/README.md#crafter) for the menu packets.
+
+## Hopper and dropper transfers
+
+Run the two recordings separately. The restart layout owns its world and
+the driver opens it in a second JVM at the marked tick.
+
+```sh
+work="$(mktemp -d)"
+python3 tools/redstone-probe/transfers.py > "$work/faces.txt"
+for plot in faces reload; do
+    layouts="$work/faces.txt"
+    if [ "$plot" = reload ]; then layouts=tools/redstone-probe/reload.txt; fi
+    tools/redstone-probe/run.sh "$work/$plot" "$layouts"
+    GLOWBERRY_REDSTONE_LAYOUTS="$(realpath "$layouts")" \
+    GLOWBERRY_REDSTONE_TRACE="$work/$plot/vanilla.txt" \
+        cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
+done
+```
+
+Each target has six droppers per row, one per face. The rows offer an
+ordinary input, the same input to a full destination and dirt to check
+item filters. The upper deck repeats the first two rows with all five
+hopper orientations and two successive offers. Only slot one is enabled
+on the crafters. Chest carts and disabled hopper carts run separately so
+the cart cannot collect an item before the dropper fires. The last lane
+records the occupied slots available for extraction through each face
+before the hopper underneath draws from the full target. The replay
+checks slot counts, cart contents and ordered block changes and events.
+
+The reload plot locks the middle hopper during its cooldown, saves,
+unloads the chunk and waits for the old block entity to be removed.
+It unlocks the chain, adds enough hoppers to grow the position map and
+restarts. Each recorded tick starts with the layout actions and includes
+the actual hopper and furnace calls, comparator changes, contents and
+remaining cooldowns. Chunk loading can take several world steps before
+the machines first tick. The probe records that first tick as it happens.
+
+Vanilla saves the positions in y, z, x order. On reload it visits the
+occupied slots of a fastutil position map backwards. The two comparators
+also occupy slots. With six entries the downstream hopper ticks first.
+With 25 entries the map has grown and the upstream hopper ticks before
+the furnace and the downstream hopper.

@@ -39,4 +39,8 @@ fi
 # A world left by an earlier run would still hold its layouts.
 rm -rf "$work/worlds"
 cd "$work"
+if grep -q " restart$" "$layouts"; then
+    nice -n 15 java -Xmx2g -javaagent:"$agent" -cp "$classes:$classpath" RedstoneProbe "$mode" "$layouts" "$output"
+    mode=resume
+fi
 exec nice -n 15 java -Xmx2g -javaagent:"$agent" -cp "$classes:$classpath" RedstoneProbe "$mode" "$layouts" "$output"
