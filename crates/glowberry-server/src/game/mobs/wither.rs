@@ -240,6 +240,25 @@ mod tests {
     use crate::block::{BlockWorld, flags};
     use glowberry_anvil::Difficulty;
     use glowberry_data::block;
+
+    #[test]
+    fn skulls_at_the_world_floor_can_complete_a_wither() {
+        let (_dir, mut game) = setup();
+        let floor = game.world.min_y();
+        for (z, dy, dz) in [(4, 0, 1), (10, 1, 0)] {
+            let at = |x, row| BlockPos::new(x, floor + row * dy, z + row * dz);
+            for x in 7..=9 {
+                game.world.set_block(at(x, 0), block::WITHER_SKELETON_SKULL);
+                game.world.set_block(at(x, 1), block::SOUL_SAND);
+                game.world
+                    .set_block(at(x, 2), if x == 8 { block::SOUL_SOIL } else { block::AIR });
+            }
+            let before = game.entities.len();
+            game.build_wither(at(9, 0));
+            assert_eq!(game.entities.len(), before + 1);
+        }
+    }
+
     #[test]
     fn wither_matches_vanilla() {
         let Ok(file) = std::env::var("GLOWBERRY_WITHER_TRACE") else {

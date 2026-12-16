@@ -370,7 +370,8 @@ pub fn generate(
             .and_then(|value| value["types"].as_str())
             .and_then(|tag| tag.strip_prefix('#'))
         {
-            damage_tags.push((id as u16, tag.to_owned()));
+            let key = super::tag_key("minecraft:damage_type", tag);
+            damage_tags.push(format!("({id}, {key})"));
         }
         for modifier in parts["minecraft:attribute_modifiers"]
             .as_array()
@@ -480,7 +481,8 @@ pub fn generate(
     .unwrap();
     writeln!(
         out,
-        "static ITEM_DAMAGE_TAGS: &[(u16, &str)] = &{damage_tags:?};"
+        "static ITEM_DAMAGE_TAGS: &[(u16, crate::TagKey)] = &[{}];",
+        damage_tags.join(",")
     )
     .unwrap();
     writeln!(out, "static ITEM_NAME_KEYS: &str = {name_keys:?};").unwrap();

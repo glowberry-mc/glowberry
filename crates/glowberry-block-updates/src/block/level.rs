@@ -976,7 +976,11 @@ impl<'a, W: Host> BlockWorld<'a, W> {
     /// delivers the queued sounds and level events after block updates.
     pub fn emit(&mut self, effect: Effect<W::Dispense>) {
         let index = self.effects.len();
-        if let Some(w) = self.live_mut() {
+        // A queued build writes its blocks when the game drains the queue.
+        // Record the following placement sound at delivery too.
+        if !matches!(self.effects.last(), Some(Effect::BuildWither { .. }))
+            && let Some(w) = self.live_mut()
+        {
             w.trace_effect(index);
         }
         self.effects.push(effect);
