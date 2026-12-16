@@ -231,6 +231,7 @@ case "$mode" in
         grep -Fq 'one farmer claimed the composter' bot.txt
         grep -Fq 'unloaded claim survived and map points to the village' bot.txt
         ;;
+    sculk) grep -Fq "Sculk sensor lit the lamp for footsteps and a goat horn" bot.txt ;;
     wither) grep -Fq "Wither charged, exploded and took damage" bot.txt ;;
     scoreboard) grep -Fq "Sidebar, team and bossbar survived restart" bot.txt ;;
     border) grep -Fq "Moving border survived restart" bot.txt ;;

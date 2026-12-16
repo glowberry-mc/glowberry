@@ -210,6 +210,13 @@ impl Game {
             };
             slot
         };
+        self.world.game_event(
+            &self.rules,
+            glowberry_data::game_event::ENTITY_PLACE,
+            self.entities.mob(slot).pos,
+            false,
+            None,
+        );
         if !named && let Some(text) = name(held) {
             rename(self.entities.mob_mut(slot), text, false);
         }

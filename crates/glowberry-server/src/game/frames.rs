@@ -107,6 +107,13 @@ impl Game {
         }
         self.next_entity_id += 1;
         let pos = frame.position();
+        self.world.game_event(
+            &self.rules,
+            glowberry_data::game_event::ENTITY_PLACE,
+            pos,
+            false,
+            None,
+        );
         self.entities.add_frame(frame);
         if !player.inventory.creative() {
             self.players[index].inventory.consume(hand == Hand::Off, 1)
@@ -146,6 +153,13 @@ impl Game {
         let (glow, pos) = (frame.glow, frame.position());
         let packet = metadata(frame);
         self.broadcast_entity(id, packet);
+        self.world.game_event(
+            &self.rules,
+            glowberry_data::game_event::BLOCK_CHANGE,
+            pos,
+            false,
+            None,
+        );
         self.frame_sound(glow, action, pos);
         true
     }

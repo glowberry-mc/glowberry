@@ -44,6 +44,8 @@ impl LandingRule {
 }
 
 pub struct Rules {
+    pub(crate) listeners: Vec<(BlockId, Vec<crate::world::vibrations::Listener>)>,
+    pub(crate) frequencies: Box<[u8]>,
     landings: Vec<(BlockId, LandingRule)>,
     table: Table<World>,
     pub(super) dispensers: Vec<(ItemId, super::dispenser::Handler)>,
@@ -64,6 +66,15 @@ impl std::ops::DerefMut for Rules {
 impl Rules {
     pub fn new() -> Self {
         Self {
+            listeners: Vec::new(),
+            frequencies: vec![
+                0;
+                glowberry_data::StaticRegistry::get("minecraft:game_event")
+                    .unwrap()
+                    .entries
+                    .len()
+            ]
+            .into_boxed_slice(),
             landings: Vec::new(),
             table: Table::vanilla(vanilla::extend),
             dispensers: Vec::new(),

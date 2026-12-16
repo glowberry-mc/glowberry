@@ -259,6 +259,13 @@ impl Game {
             let origin = player.position;
             player.vitals.fall_distance = 0.;
             let rotation = [player.yaw, player.pitch];
+            self.world.game_event(
+                &self.rules,
+                glowberry_data::game_event::TELEPORT,
+                origin,
+                false,
+                None,
+            );
             self.teleport_player(index, to, rotation, [false; 5]);
             if trail {
                 self.teleport_trail(block_at(origin), block_at(to));

@@ -254,6 +254,7 @@ pub enum InventoryTick {
     CraftEnded,
     Hopper(HopperTick),
     Hive,
+    Sensor,
     Beacon(BeaconTick),
     Conduit(ConduitTick),
     Idle,
@@ -358,6 +359,9 @@ impl InventoryTicker {
 
     fn for_entity(pos: BlockPos, data: &BlockEntityData) -> Self {
         let mut ticker = Self::new(pos);
+        if matches!(data, BlockEntityData::Sensor(sensor) if sensor.reading().remaining == 0) {
+            ticker.status = TickerStatus::Sleeping;
+        }
         if let BlockEntityData::Storage(storage) = data
             && matches!(
                 &*storage.items,
@@ -1219,6 +1223,7 @@ impl World {
 
     fn begin_tick(&mut self, time: i64) {
         self.time = time;
+        self.listeners.begin_tick();
         // Commands can enter a parked dimension before its own tick.
         if let Some(state) = self.state.as_mut() {
             state.border_time[self.dimension as usize] = time;
@@ -1277,16 +1282,12 @@ impl World {
                             running_clock.then(|| self.time.saturating_sub(1));
                         let [
                             has_hopper,
-                            has_sensor,
-                            has_calibrated,
                             has_daylight,
                             has_portal,
                             has_lodestone,
                             has_heart,
                         ] = chunk.has_any_blocks([
                             block::HOPPER.block(),
-                            block::SCULK_SENSOR.block(),
-                            block::CALIBRATED_SCULK_SENSOR.block(),
                             block::DAYLIGHT_DETECTOR.block(),
                             block::NETHER_PORTAL.block(),
                             block::LODESTONE.block(),
@@ -1327,21 +1328,7 @@ impl World {
                                 });
                             });
                         }
-                        for (present, kind) in [
-                            (has_sensor, block::SCULK_SENSOR),
-                            (has_calibrated, block::CALIBRATED_SCULK_SENSOR),
-                        ] {
-                            if present {
-                                chunk.block_positions(pos, kind.block(), |at| {
-                                    let local = LocalPos::from_block(at).unwrap();
-                                    let pending = matches!(
-                                        chunk.block_entity(local).map(|be| &be.data),
-                                        Some(BlockEntityData::Sensor(sensor)) if sensor.reading().remaining > 0
-                                    );
-                                    self.listeners.add(at, pending.then_some(self.time));
-                                });
-                            }
-                        }
+                        self.listeners.load(&self.block_rules, pos, &chunk);
                         if has_daylight {
                             chunk.block_positions(pos, block::DAYLIGHT_DETECTOR.block(), |at| {
                                 self.daylight_detectors.push(at);
@@ -1907,12 +1894,7 @@ impl World {
             }
         }
         if old.block() != state.block() {
-            if vibrations::is_sensor(old) {
-                self.listeners.remove(pos);
-            }
-            if vibrations::is_sensor(state) {
-                self.listeners.add(pos, None);
-            }
+            self.listeners.changed(&self.block_rules, pos, old, state);
             if state.block() == block::CREAKING_HEART.block() {
                 self.hearts.push(Heart {
                     pos,
@@ -1987,7 +1969,14 @@ impl World {
                 {
                     self.remove_inventory_ticker(pos);
                 }
-                if state == block::BEACON
+                if state
+                    .get(glowberry_data::property::SCULK_SENSOR_PHASE)
+                    .is_some()
+                {
+                    let mut ticker = InventoryTicker::new(pos);
+                    ticker.status = TickerStatus::Sleeping;
+                    self.inventory_tickers.push(ticker);
+                } else if state == block::BEACON
                     || state.block() == block::CONDUIT.block()
                     || (state.block() == block::JUKEBOX.block()
                         && state.get(HAS_RECORD) == Some(true))
@@ -2248,6 +2237,7 @@ impl World {
             trace.push(Traced::Ticker(pos));
         }
         let hopper = match &entry.data {
+            BlockEntityData::Sensor(_) => return Some(InventoryTick::Sensor),
             BlockEntityData::Display(d) if d.contents.playing() => {
                 use crate::block_entity::display::Contents;
                 let Contents::Disc {

@@ -234,6 +234,7 @@ pub(super) fn transform_block(
         harvest(level, pos, item, action.loot, relative(pos, hit.face));
     }
     level.set_block(pos, next, flags::DEFAULT);
+    level.emit_game_event(pos, glowberry_data::game_event::BLOCK_CHANGE, next);
     let except = actor.map(|a| a.entity_id);
     if !honeycomb {
         level.play_sound(except, pos, action.sound.name(), 1.0, 1.0);
