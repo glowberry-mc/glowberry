@@ -969,7 +969,7 @@ pub struct Geode {
     generate_crack_chance: f64,
     base_crack_size: f64,
     crack_point_offset: i32,
-    use_potential_placements_chance: f32,
+    use_potential_placements_chance: f64,
     use_alternate_layer0_chance: f64,
     placements_require_layer0_alternate: bool,
     outer_wall_distance: IntProvider,
@@ -1020,7 +1020,7 @@ impl Geode {
             use_potential_placements_chance: json
                 .get("use_potential_placements_chance")
                 .and_then(Value::as_f64)
-                .unwrap_or(0.35) as f32,
+                .unwrap_or(0.35),
             use_alternate_layer0_chance: json
                 .get("use_alternate_layer0_chance")
                 .and_then(Value::as_f64)
@@ -1229,7 +1229,7 @@ impl Geode {
                             self.write_replaceable(level, pos, state);
                         }
                         if (!self.placements_require_layer0_alternate || use_alt)
-                            && random.next_f32() < self.use_potential_placements_chance
+                            && f64::from(random.next_f32()) < self.use_potential_placements_chance
                         {
                             crystal_hosts.push(pos);
                         }
@@ -1251,12 +1251,16 @@ impl Geode {
                 for dir in Direction::ALL {
                     let target = add(host, dir.offset());
                     let existing = level.block(target[0], target[1], target[2]);
-                    if !is_air_or_source_water(existing) {
+                    // Falling water is full enough for a bud, but only a source waterlogs it.
+                    let full_water =
+                        existing.block() == WATER.block() && existing.data().fluid.amount() == 8;
+                    if !existing.data().is_air() && !full_water {
                         continue;
                     }
                     let mut crystal = template.with_str("facing", dir.name()).unwrap_or(template);
-                    let wet = if existing == WATER { "true" } else { "false" };
-                    crystal = crystal.with_str("waterlogged", wet).unwrap_or(crystal);
+                    crystal = crystal
+                        .with(WATERLOGGED, existing == WATER)
+                        .unwrap_or(crystal);
                     self.write_replaceable(level, target, crystal);
                     break;
                 }
