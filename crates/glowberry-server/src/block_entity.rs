@@ -587,6 +587,7 @@ impl BlockEntityData {
         matches!(
             self,
             Self::Furnace(_)
+                | Self::Sensor(_)
                 | Self::Beacon(..)
                 | Self::Conduit(..)
                 | Self::Campfire(_)

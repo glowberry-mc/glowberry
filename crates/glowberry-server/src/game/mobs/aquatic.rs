@@ -185,6 +185,13 @@ impl Game {
         }
         if *stage != previous {
             mob.sync.dirty = true;
+            self.world.game_event(
+                &self.rules,
+                glowberry_data::game_event::ENTITY_ACTION,
+                mob.pos,
+                false,
+                None,
+            );
             let sound = if *stage > previous {
                 "minecraft:entity.puffer_fish.blow_up"
             } else {

@@ -48,8 +48,6 @@ impl Game {
     pub(super) fn tick_block_entities(&mut self) {
         self.tick_moving_blocks();
         self.tick_shulker_lids();
-        let effects = self.world.tick_vibrations(&self.rules, &mut self.changes);
-        self.apply_effects(effects);
         let count = self.world.begin_inventory_ticks();
         for index in 0..count {
             if !self.world.inventory_active(index) {
@@ -106,6 +104,12 @@ impl Game {
                 Some(InventoryTick::Hopper(hopper)) => self.tick_hopper(pos, hopper),
                 Some(InventoryTick::Beacon(tick)) => self.tick_beacon(pos, tick),
                 Some(InventoryTick::Conduit(tick)) => self.tick_conduit(pos, tick),
+                Some(InventoryTick::Sensor) => {
+                    let effects =
+                        self.world
+                            .tick_sensor(index, pos, &self.rules, &mut self.changes);
+                    self.apply_effects(effects);
+                }
                 Some(InventoryTick::Hive) => self.tick_hive(pos),
                 Some(InventoryTick::Idle) => {}
                 Some(InventoryTick::CraftEnded) => {

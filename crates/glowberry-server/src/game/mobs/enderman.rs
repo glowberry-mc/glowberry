@@ -600,6 +600,13 @@ impl Game {
         mob.sync.mark_urgent();
         mob.reset_navigation();
         let (id, silent) = (mob.id, mob.flags.silent());
+        self.world.game_event(
+            &self.rules,
+            glowberry_data::game_event::TELEPORT,
+            from,
+            false,
+            None,
+        );
         self.entities.refile(slot, from);
         self.broadcast_entity(
             id,

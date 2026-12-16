@@ -795,6 +795,23 @@ impl Game {
         for (slot, stack) in player.equipment() {
             let previous = &player.sent_equipment[usize::from(slot)];
             if !same_stack(&stack, previous) {
+                if slot >= 2
+                    && previous.item() != stack.item()
+                    && player.game_mode != GameMode::Spectator
+                {
+                    let event = if stack.is_empty() {
+                        glowberry_data::game_event::UNEQUIP
+                    } else {
+                        glowberry_data::game_event::EQUIP
+                    };
+                    self.world.game_event(
+                        &self.rules,
+                        event,
+                        player.position,
+                        player.sneaking,
+                        None,
+                    );
+                }
                 if slot == 2 {
                     player.boots_changed = true;
                 }

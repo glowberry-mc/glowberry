@@ -1,5 +1,5 @@
-//! Only chunks with listeners have an index. The tick list contains only
-//! sensors choosing or receiving a vibration, never idle listeners.
+//! Only listener chunks store positions. Sleeping sensors keep their place
+//! in the shared block entity order without reading their chunk.
 use super::{World, chunk::ChunkPos};
 use crate::{
     block::{BlockWorld, Changes, Rules},
@@ -16,31 +16,86 @@ use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::packets::block::BlockPos;
 use std::collections::HashMap;
 
-fn frequency(event: u16) -> u8 {
-    match event {
-        STEP | SWIM | FLAP | RESONATE_1 => 1,
-        BOUNCE | HIT_GROUND | PROJECTILE_LAND | SPLASH | RESONATE_2 => 2,
-        INSTRUMENT_PLAY | ITEM_INTERACT_FINISH | PROJECTILE_SHOOT | RESONATE_3 => 3,
-        ELYTRA_GLIDE | ENTITY_ACTION | UNEQUIP | RESONATE_4 => 4,
-        ENTITY_DISMOUNT | EQUIP | RESONATE_5 => 5,
-        ENTITY_INTERACT | ENTITY_MOUNT | SHEAR | RESONATE_6 => 6,
-        ENTITY_DAMAGE | RESONATE_7 => 7,
-        DRINK | EAT | RESONATE_8 => 8,
-        BLOCK_CLOSE | BLOCK_DETACH | BLOCK_DEACTIVATE | CONTAINER_CLOSE | RESONATE_9 => 9,
-        BLOCK_ATTACH | BLOCK_OPEN | BLOCK_ACTIVATE | CONTAINER_OPEN | NOTE_BLOCK_PLAY
-        | PRIME_FUSE | RESONATE_10 => 10,
-        BLOCK_CHANGE | RESONATE_11 => 11,
-        BLOCK_DESTROY | FLUID_PICKUP | RESONATE_12 => 12,
-        BLOCK_PLACE | FLUID_PLACE | RESONATE_13 => 13,
-        ENTITY_PLACE | LIGHTNING_STRIKE | TELEPORT | RESONATE_14 => 14,
-        ENTITY_DIE | EXPLODE | RESONATE_15 => 15,
-        _ => 0,
+impl Rules {
+    pub(crate) fn register_listener(
+        &mut self,
+        block: glowberry_data::BlockId,
+        handler: impl Fn(&mut World, &Rules, BlockPos, BlockState, GameEvent) + Send + Sync + 'static,
+    ) {
+        if let Some((_, listeners)) = self.listeners.iter_mut().find(|(id, _)| *id == block) {
+            listeners.push(Box::new(handler));
+        } else {
+            self.listeners.push((block, vec![Box::new(handler)]));
+        }
     }
-}
 
-pub(super) fn is_sensor(state: BlockState) -> bool {
-    state.block() == block::SCULK_SENSOR.block()
-        || state.block() == block::CALIBRATED_SCULK_SENSOR.block()
+    fn handlers(&self, state: BlockState) -> &[Listener] {
+        self.listeners
+            .iter()
+            .find(|(id, _)| *id == state.block())
+            .map_or(&[], |(_, list)| list)
+    }
+
+    pub(crate) fn register_vibration(&mut self, event: u16, frequency: u8) {
+        assert!((1..=15).contains(&frequency));
+        self.frequencies[usize::from(event)] = frequency;
+    }
+
+    pub(crate) fn register_vanilla_vibrations(&mut self) {
+        for state in [block::SCULK_SENSOR, block::CALIBRATED_SCULK_SENSOR] {
+            self.register_listener(state.block(), World::hear_sensor);
+        }
+        let groups: &[&[u16]] = &[
+            &[STEP, SWIM, FLAP, RESONATE_1],
+            &[BOUNCE, HIT_GROUND, PROJECTILE_LAND, SPLASH, RESONATE_2],
+            &[
+                INSTRUMENT_PLAY,
+                ITEM_INTERACT_FINISH,
+                PROJECTILE_SHOOT,
+                RESONATE_3,
+            ],
+            &[ELYTRA_GLIDE, ENTITY_ACTION, UNEQUIP, RESONATE_4],
+            &[ENTITY_DISMOUNT, EQUIP, RESONATE_5],
+            &[ENTITY_INTERACT, ENTITY_MOUNT, SHEAR, RESONATE_6],
+            &[ENTITY_DAMAGE, RESONATE_7],
+            &[DRINK, EAT, RESONATE_8],
+            &[
+                BLOCK_CLOSE,
+                BLOCK_DETACH,
+                BLOCK_DEACTIVATE,
+                CONTAINER_CLOSE,
+                RESONATE_9,
+            ],
+            &[
+                BLOCK_ATTACH,
+                BLOCK_OPEN,
+                BLOCK_ACTIVATE,
+                CONTAINER_OPEN,
+                NOTE_BLOCK_PLAY,
+                PRIME_FUSE,
+                RESONATE_10,
+            ],
+            &[BLOCK_CHANGE, RESONATE_11],
+            &[BLOCK_DESTROY, FLUID_PICKUP, RESONATE_12],
+            &[BLOCK_PLACE, FLUID_PLACE, RESONATE_13],
+            &[ENTITY_PLACE, LIGHTNING_STRIKE, TELEPORT, RESONATE_14],
+            &[ENTITY_DIE, EXPLODE, RESONATE_15],
+        ];
+        for (index, group) in groups.iter().enumerate() {
+            for &event in *group {
+                if tags::game_event::VIBRATIONS.contains(event) {
+                    self.register_vibration(event, index as u8 + 1);
+                }
+            }
+        }
+    }
+
+    fn frequency(&self, event: u16) -> u8 {
+        self.frequencies
+            .get(usize::from(event))
+            .copied()
+            .unwrap_or_default()
+    }
 }
 
 pub(crate) fn centre(pos: BlockPos) -> [f64; 3] {
@@ -109,15 +164,16 @@ impl Reading {
                 .clamp(0, 15) as u8,
             ..Self::default()
         };
+        // We save the selected event directly. A vanilla selector candidate
+        // that has yet to start travelling is not imported.
         if let Some(listener) = data.compound("listener")
             && let Some(event) = listener.compound("event")
             && let Some(name) = event.str("game_event")
             && let Some(id) = StaticRegistry::get("minecraft:game_event")
                 .unwrap()
                 .id_of(name)
-            && frequency(id as u16) != 0
             && let Some([Tag::Double(x), Tag::Double(y), Tag::Double(z)]) = event.list("pos")
-            && let Some(distance) = event.float("distance").filter(|d| (0.0..=16.0).contains(d))
+            && let Some(distance) = event.float("distance").filter(|d| (0.0..=17.0).contains(d))
         {
             sensor.event = id as u16;
             sensor.distance = distance;
@@ -174,44 +230,135 @@ impl Reading {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy)]
+pub(crate) struct GameEvent {
+    pub id: u16,
+    pub source: [f64; 3],
+    pub origin: BlockPos,
+    pub sneaking: bool,
+    pub affected: Option<BlockState>,
+}
+
+impl GameEvent {
+    pub(crate) fn in_range(self, pos: BlockPos, radius: u8) -> bool {
+        let delta = [
+            self.origin.x.abs_diff(pos.x),
+            self.origin.y.abs_diff(pos.y),
+            self.origin.z.abs_diff(pos.z),
+        ];
+        let radius = u32::from(radius);
+        delta.iter().all(|&d| d <= radius)
+            && delta.iter().map(|d| d * d).sum::<u32>() <= radius * radius
+    }
+}
+
+pub(crate) type Listener =
+    Box<dyn Fn(&mut World, &Rules, BlockPos, BlockState, GameEvent) + Send + Sync>;
+
 pub(super) struct Listeners {
-    chunks: HashMap<ChunkPos, Vec<BlockPos>>,
-    pending: Vec<(BlockPos, i64)>,
+    chunks: HashMap<ChunkPos, Vec<BlockPos>, std::hash::BuildHasherDefault<super::ChunkHasher>>,
+    // Fold the chunk grid onto a 16 by 16 tile. A collision only causes
+    // an extra search. Counts change once per occupied chunk, not per event.
+    nearby: [u32; 256],
+    // A loaded flight also waits one turn, but cannot be replaced.
+    starts: HashMap<BlockPos, Start>,
+}
+
+#[derive(PartialEq)]
+enum Start {
+    Choosing,
+    Resuming,
+}
+
+impl Default for Listeners {
+    fn default() -> Self {
+        Self {
+            chunks: HashMap::default(),
+            nearby: [0; 256],
+            starts: HashMap::new(),
+        }
+    }
+}
+
+fn tile(pos: ChunkPos) -> usize {
+    ((pos.x & 15) | (pos.z & 15) << 4) as usize
 }
 
 impl Listeners {
-    pub(super) fn add(&mut self, pos: BlockPos, resume: Option<i64>) {
-        self.chunks
-            .entry(ChunkPos::of_block(pos))
-            .or_default()
-            .push(pos);
-        // The first block entity pass installs a loaded listener. Its
-        // remaining travel time starts counting down on the next pass.
-        if let Some(tick) = resume {
-            self.pending.push((pos, tick));
-        }
-    }
-    pub(super) fn remove(&mut self, pos: BlockPos) {
-        let key = ChunkPos::of_block(pos);
-        if let Some(list) = self.chunks.get_mut(&key) {
-            list.retain(|p| *p != pos);
-            if list.is_empty() {
-                self.chunks.remove(&key);
+    fn count(&mut self, pos: ChunkPos, add: bool) {
+        for x in pos.x - 1..=pos.x + 1 {
+            for z in pos.z - 1..=pos.z + 1 {
+                let count = &mut self.nearby[tile(ChunkPos { x, z })];
+                if add {
+                    *count += 1;
+                } else {
+                    *count -= 1;
+                }
             }
         }
-        self.pending.retain(|(p, _)| *p != pos);
     }
+
+    pub(super) fn begin_tick(&mut self) {
+        self.starts.clear();
+    }
+
+    pub(super) fn load(&mut self, rules: &Rules, pos: ChunkPos, chunk: &super::chunk::Chunk) {
+        for &(kind, _) in &rules.listeners {
+            chunk.block_positions(pos, kind, |at| {
+                self.add(at);
+                let local = super::LocalPos::from_block(at).unwrap();
+                if matches!(chunk.block_entity(local).map(|be| &be.data),
+                    Some(BlockEntityData::Sensor(sensor)) if sensor.reading().remaining != 0)
+                {
+                    self.starts.insert(at, Start::Resuming);
+                }
+            });
+        }
+    }
+
+    fn add(&mut self, pos: BlockPos) {
+        let key = ChunkPos::of_block(pos);
+        let list = self.chunks.entry(key).or_default();
+        list.push(pos);
+        if list.len() == 1 {
+            self.count(key, true);
+        }
+    }
+
+    pub(super) fn changed(
+        &mut self,
+        rules: &Rules,
+        pos: BlockPos,
+        old: BlockState,
+        state: BlockState,
+    ) {
+        if !rules.handlers(old).is_empty() {
+            self.starts.remove(&pos);
+            let key = ChunkPos::of_block(pos);
+            if let Some(list) = self.chunks.get_mut(&key) {
+                list.retain(|p| *p != pos);
+                if list.is_empty() {
+                    self.chunks.remove(&key);
+                    self.count(key, false);
+                }
+            }
+        }
+        if !rules.handlers(state).is_empty() {
+            self.add(pos);
+        }
+    }
+
     pub(super) fn unload(&mut self, chunk: ChunkPos) {
-        if self.chunks.remove(&chunk).is_some() {
-            self.pending
-                .retain(|(p, _)| ChunkPos::of_block(*p) != chunk);
+        if let Some(list) = self.chunks.remove(&chunk) {
+            self.count(chunk, false);
+            for pos in list {
+                self.starts.remove(&pos);
+            }
         }
     }
 }
 
 impl World {
-    #[inline]
     pub(crate) fn listening(&self) -> bool {
         !self.listeners.chunks.is_empty()
     }
@@ -220,157 +367,210 @@ impl World {
     pub(crate) fn game_event(
         &mut self,
         rules: &Rules,
-        event: u16,
+        id: u16,
         source: [f64; 3],
         sneaking: bool,
         affected: Option<BlockState>,
     ) {
-        if self.listening() {
-            self.dispatch(rules, event, source, sneaking, affected);
-        }
-    }
-
-    #[inline(never)]
-    fn dispatch(
-        &mut self,
-        rules: &Rules,
-        event: u16,
-        source: [f64; 3],
-        sneaking: bool,
-        affected: Option<BlockState>,
-    ) {
-        if !tags::game_event::VIBRATIONS.contains(event)
-            || sneaking && tags::game_event::IGNORE_VIBRATIONS_SNEAKING.contains(event)
-            || affected.is_some_and(|s| tags::block::DAMPENS_VIBRATIONS.contains(s.block().0))
-        {
-            return;
-        }
-        let freq = frequency(event);
-        if freq == 0 {
+        if !self.listening() {
             return;
         }
         let [x, y, z] = source.map(|v| v.floor() as i32);
         let origin = BlockPos::new(x, y, z);
         let chunk = ChunkPos::of_block(origin);
-        let mut check_floor = affected.is_none() && matches!(event, STEP | HIT_GROUND);
-        for cx in chunk.x - 1..=chunk.x + 1 {
-            for cz in chunk.z - 1..=chunk.z + 1 {
-                let key = ChunkPos { x: cx, z: cz };
-                let Some(list) = self.listeners.chunks.get(&key) else {
-                    continue;
-                };
-                for index in 0..list.len() {
-                    let pos = self.listeners.chunks[&key][index];
-                    if pos == origin && matches!(event, BLOCK_PLACE | BLOCK_DESTROY) {
-                        continue;
-                    }
-                    let target = centre(pos);
-                    let squared = (0..3).map(|i| (source[i] - target[i]).powi(2)).sum::<f64>();
-                    if squared > 256.0 {
-                        continue;
-                    }
-                    let state = self.block(pos);
-                    if state.get(SCULK_SENSOR_PHASE) != Some(SculkListeningPhase::Inactive)
-                        || squared > f64::from(range(state)).powi(2)
-                    {
-                        continue;
-                    }
-                    // Defer the terrain read until a listener is actually in range.
-                    if check_floor {
-                        check_floor = false;
-                        let floor = BlockPos::new(x, (source[1] - 0.2).floor() as i32, z);
-                        if tags::block::DAMPENS_VIBRATIONS.contains(self.block(floor).block().0) {
-                            return;
-                        }
-                    }
-                    let distance = squared.sqrt() as f32;
-                    let mut sensor = match self.block_entity(pos).map(|be| &be.data) {
-                        Some(BlockEntityData::Sensor(sensor)) => *sensor.reading(),
-                        None => Reading::new(state),
-                        _ => continue,
-                    };
-                    // Only candidates from the emission tick compete. A closer
-                    // source wins, with frequency breaking equal-distance ties.
-                    if sensor.remaining != 0
-                        && (distance > sensor.distance
-                            || distance == sensor.distance && freq <= frequency(sensor.event)
-                            || !self.listeners.pending.contains(&(pos, self.time)))
-                    {
-                        continue;
-                    }
-                    if range(state) == 16 {
-                        let filter = BlockWorld::new(self, rules, &mut Changes::default())
-                            .sensor_filter(pos, state);
-                        if filter != 0 && filter != freq {
-                            continue;
-                        }
-                    }
-                    if crate::game::ray::vibration_blocked(self, centre(origin), target) {
-                        continue;
-                    }
-                    if sensor.remaining == 0 {
-                        self.listeners.pending.push((pos, self.time));
-                    }
-                    sensor.event = event;
-                    sensor.distance = distance;
-                    sensor.remaining = (distance as u8).max(1);
-                    sensor.offset = [x - pos.x, y - pos.y, z - pos.z].map(|n| n as i8);
-                    if let Some(be) = self.block_entity_mut(pos) {
-                        if let BlockEntityData::Sensor(current) = &mut be.data {
-                            *current.reading_mut() = sensor;
-                        }
-                    } else {
-                        self.set_block_entity(pos, BlockEntityData::Sensor(Sensor::Plain(sensor)));
-                    }
+        if self.listeners.nearby[tile(chunk)] != 0 {
+            self.dispatch(
+                rules,
+                chunk,
+                GameEvent {
+                    id,
+                    source,
+                    origin,
+                    sneaking,
+                    affected,
+                },
+            );
+        }
+    }
+
+    #[inline(never)]
+    fn dispatch(&mut self, rules: &Rules, chunk: ChunkPos, event: GameEvent) {
+        // A callback can change blocks. Snapshot the recipients before delivery.
+        let mut targets = smallvec::SmallVec::<[BlockPos; 8]>::new();
+        for x in chunk.x - 1..=chunk.x + 1 {
+            for z in chunk.z - 1..=chunk.z + 1 {
+                if let Some(list) = self.listeners.chunks.get(&ChunkPos { x, z }) {
+                    targets.extend_from_slice(list);
                 }
+            }
+        }
+        for pos in targets {
+            let state = self.block(pos);
+            for receive in rules.handlers(state) {
+                receive(self, rules, pos, state, event);
             }
         }
     }
 
-    pub(crate) fn tick_vibrations(
+    pub(crate) fn foot_event(&mut self, rules: &Rules, id: u16, source: [f64; 3], sneaking: bool) {
+        if !self.listening() {
+            return;
+        }
+        let [x, y, z] = source;
+        let support = crate::entity::mob::block_at([x, y - 0.001, z]);
+        if self.listeners.nearby[tile(ChunkPos::of_block(support))] != 0 {
+            self.game_event(rules, id, source, sneaking, Some(self.block(support)));
+        }
+    }
+
+    fn hear_sensor(&mut self, rules: &Rules, pos: BlockPos, state: BlockState, event: GameEvent) {
+        let GameEvent {
+            id,
+            origin,
+            source,
+            sneaking,
+            affected,
+        } = event;
+        let freq = rules.frequency(id);
+        if freq == 0
+            || sneaking && tags::game_event::IGNORE_VIBRATIONS_SNEAKING.contains(id)
+            || affected.is_some_and(|s| tags::block::DAMPENS_VIBRATIONS.contains(s.block().0))
+            || pos == origin && matches!(id, BLOCK_PLACE | BLOCK_DESTROY)
+            || state.get(SCULK_SENSOR_PHASE) != Some(SculkListeningPhase::Inactive)
+        {
+            return;
+        }
+        if !event.in_range(pos, range(state)) {
+            return;
+        }
+        let target = centre(pos);
+        let distance = (0..3)
+            .map(|i| (source[i] - target[i]).powi(2))
+            .sum::<f64>()
+            .sqrt() as f32;
+        let mut sensor = match self.block_entity(pos).map(|be| &be.data) {
+            Some(BlockEntityData::Sensor(sensor)) => *sensor.reading(),
+            None => Reading::new(state),
+            _ => return,
+        };
+        if sensor.remaining != 0
+            && (self.listeners.starts.get(&pos) != Some(&Start::Choosing)
+                || distance > sensor.distance
+                || distance == sensor.distance && freq <= rules.frequency(sensor.event))
+        {
+            return;
+        }
+        if range(state) == 16 {
+            let filter =
+                BlockWorld::new(self, rules, &mut Changes::default()).sensor_filter(pos, state);
+            if filter != 0 && filter != freq {
+                return;
+            }
+        }
+        if crate::game::ray::vibration_blocked(self, centre(origin), target) {
+            return;
+        }
+        if sensor.remaining == 0 {
+            self.listeners.starts.insert(pos, Start::Choosing);
+            self.wake_inventory_at(pos);
+        }
+        sensor.event = id;
+        sensor.distance = distance;
+        sensor.remaining = (distance as u8).max(1);
+        sensor.offset = [origin.x - pos.x, origin.y - pos.y, origin.z - pos.z].map(|n| n as i8);
+        if let Some(be) = self.block_entity_mut(pos) {
+            if let BlockEntityData::Sensor(current) = &mut be.data {
+                *current.reading_mut() = sensor;
+            }
+        } else {
+            self.set_block_entity(pos, BlockEntityData::Sensor(Sensor::Plain(sensor)));
+        }
+    }
+
+    pub(crate) fn tick_sensor(
         &mut self,
+        index: usize,
+        pos: BlockPos,
         rules: &Rules,
         changes: &mut Changes,
     ) -> Vec<crate::block::Effect> {
-        if self.listeners.pending.is_empty() {
+        if self.listeners.starts.contains_key(&pos)
+            || !super::scheduled::TickStorage::ready(self, ChunkPos::of_block(pos))
+        {
             return Vec::new();
         }
-        // Resonance can enqueue another flight while we activate a sensor.
-        // It starts travelling on the following tick.
-        let mut pending = std::mem::take(&mut self.listeners.pending);
-        let mut effects = Vec::new();
-        pending.retain(|&(pos, tick)| {
-            if tick == self.time {
-                return true;
+        let Some(BlockEntityData::Sensor(sensor)) =
+            self.block_entity_mut(pos).map(|be| &mut be.data)
+        else {
+            return Vec::new();
+        };
+        let sensor = sensor.reading_mut();
+        sensor.remaining = sensor.remaining.saturating_sub(1);
+        if sensor.remaining != 0 {
+            return Vec::new();
+        }
+        let freq = rules.frequency(sensor.event);
+        sensor.last = freq;
+        // Power uses the two block centres. Flight time used the exact source.
+        let distance = sensor
+            .offset
+            .iter()
+            .map(|&v| f32::from(v).powi(2))
+            .sum::<f32>()
+            .sqrt();
+        self.sleep_inventory(index);
+        let state = self.block(pos);
+        if freq != 0 && state.get(SCULK_SENSOR_PHASE) == Some(SculkListeningPhase::Inactive) {
+            let mut level = BlockWorld::new(self, rules, changes);
+            level.activate_sensor(pos, state, distance, freq);
+            return level.effects;
+        }
+        Vec::new()
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn registered_blocks_receive_events_independently_of_sensor_filters() {
+        super::super::tests::scratch_world("event-listener", |world| {
+            let mut rules = Rules::vanilla();
+            for &id in tags::game_event::VIBRATIONS.ids() {
+                assert_ne!(rules.frequency(id), 0, "missing event {id}");
             }
-            if !super::scheduled::TickStorage::ready(self, ChunkPos::of_block(pos)) {
-                return true;
-            }
-            let Some(BlockEntityData::Sensor(sensor)) =
-                self.block_entity_mut(pos).map(|be| &mut be.data)
-            else {
-                return false;
+            use glowberry_mod_api::Registrar;
+            let mut mods = crate::compiled_mods::Registrations::default();
+            let (tx, rx) = std::sync::mpsc::channel();
+            mods.listen(
+                "minecraft:stone",
+                1,
+                Box::new(move |event| tx.send(event).unwrap()),
+            )
+            .unwrap();
+            mods.vibration("minecraft:item_interact_start", 6).unwrap();
+            mods.install_events(&mut rules);
+            let rules = Arc::new(rules);
+            world.block_rules = rules.clone();
+            let at = BlockPos::new(-1, 0, 0);
+            let sensor = BlockPos::new(2, 0, 0);
+            world.set_block(at, block::STONE);
+            world.set_block(sensor, block::SCULK_SENSOR);
+            world.game_event(&rules, ITEM_INTERACT_START, [0.5; 3], true, None);
+            let heard = rx.try_recv().unwrap();
+            assert_eq!(heard.event, "minecraft:item_interact_start");
+            assert!(heard.sneaking);
+            world.set_block(at, block::AIR);
+            world.game_event(&rules, ITEM_INTERACT_START, [0.5; 3], false, None);
+            let BlockEntityData::Sensor(data) = &world.block_entity(sensor).unwrap().data else {
+                panic!()
             };
-            let sensor = sensor.reading_mut();
-            if sensor.remaining == 0 {
-                return false;
-            }
-            sensor.remaining -= 1;
-            if sensor.remaining > 0 {
-                return true;
-            }
-            sensor.last = frequency(sensor.event);
-            let (distance, freq) = (sensor.distance, sensor.last);
-            let state = self.block(pos);
-            if state.get(SCULK_SENSOR_PHASE) == Some(SculkListeningPhase::Inactive) {
-                let mut level = BlockWorld::new(self, rules, changes);
-                level.activate_sensor(pos, state, distance, freq);
-                effects.append(&mut level.effects);
-            }
-            false
+            assert_eq!(data.reading().remaining, 2);
+            assert!(rx.try_recv().is_err());
+            world.set_block(sensor, block::AIR);
+            assert!(!world.listening());
         });
-        pending.append(&mut self.listeners.pending);
-        self.listeners.pending = pending;
-        effects
     }
 }

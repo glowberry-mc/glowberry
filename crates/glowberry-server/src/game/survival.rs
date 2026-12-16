@@ -1060,6 +1060,18 @@ impl Game {
             && (player.on_ground || in_water)
         {
             use glowberry_data::game_event::{HIT_GROUND, STEP, SWIM};
+            if in_water
+                && self.world.listening()
+                && !crate::entity::physics::in_water(&self.world, [from[0], from[1] + 0.1, from[2]])
+            {
+                self.world.game_event(
+                    &self.rules,
+                    glowberry_data::game_event::SPLASH,
+                    to,
+                    false,
+                    None,
+                );
+            }
             player.step_distance += horizontal as f32 * 0.6;
             let landing = !was_on_ground && player.on_ground && player.vitals.fall_distance > 0.;
             if landing || player.step_distance > 1. {
@@ -1073,8 +1085,13 @@ impl Game {
                 } else {
                     STEP
                 };
-                self.world
-                    .game_event(&self.rules, event, to, player.sneaking, None);
+                if in_water {
+                    self.world
+                        .game_event(&self.rules, event, to, player.sneaking, None);
+                } else {
+                    self.world
+                        .foot_event(&self.rules, event, to, player.sneaking);
+                }
             }
         }
         let centimetres = |d: f64| (d * 100.0).round() as i32;
@@ -1182,6 +1199,14 @@ impl Game {
             // In the packet trace sneaking suppresses the bounce, but
             // neither player landing on slime takes damage.
             if rule.bounce_scale() > 0. {
+                if !self.players[index].sneaking {
+                    self.world.foot_event(
+                        &self.rules,
+                        glowberry_data::game_event::BOUNCE,
+                        to,
+                        false,
+                    );
+                }
                 self.players[index].bounce(rule);
             }
             if rule != crate::block::LandingRule::Slime {

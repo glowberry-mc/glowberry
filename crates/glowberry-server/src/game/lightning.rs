@@ -204,6 +204,13 @@ impl Game {
                 {
                     bolt.fires += self.flash(pos, Some(&mut bolt.random));
                 }
+                self.world.game_event(
+                    &self.rules,
+                    glowberry_data::game_event::LIGHTNING_STRIKE,
+                    bolt.position,
+                    false,
+                    None,
+                );
                 let [x, y, z] = bolt.position;
                 let base = block_at([x, y - 1.0e-6, z]);
                 let state = self.world.block(base);

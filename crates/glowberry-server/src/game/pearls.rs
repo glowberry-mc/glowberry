@@ -124,6 +124,13 @@ impl Game {
         let player = &mut self.players[index];
         player.vitals.fall_distance = 0.0;
         player.on_ground = false;
+        self.world.game_event(
+            &self.rules,
+            glowberry_data::game_event::TELEPORT,
+            pos,
+            false,
+            None,
+        );
         self.entity_sound_from("minecraft:entity.player.teleport", pos, 1.0, 1.0, 7);
         self.hurt(index, DamageKind::EnderPearl, 5.0);
     }
