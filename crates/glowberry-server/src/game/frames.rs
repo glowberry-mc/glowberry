@@ -1,6 +1,6 @@
 use super::{Game, GameMode, ItemStack, bows::hand_slot, mobs::distance_to_box};
 use crate::{
-    block::{DirectionExt, relative},
+    block::relative,
     entity::{FRAMES, Slot, frame::Frame},
 };
 use bytes::Bytes;
@@ -60,7 +60,7 @@ impl Game {
         self.entity_sound_from(&format!("minecraft:entity.{kind}.{action}"), pos, 1., 1., 6);
     }
 
-    pub(super) fn place_frame(
+    pub(super) fn place_wall_entity(
         &mut self,
         index: usize,
         support: BlockPos,
@@ -70,8 +70,9 @@ impl Game {
         let player = &self.players[index];
         let glow = match player.inventory.slot(hand_slot(player, hand)).item().name() {
             crate::entity::painting::NAME => {
-                let seed = self.rng.next_u64() as i64;
-                self.place_painting(index, support, face, hand, seed);
+                self.place_painting(index, support, face, hand, || {
+                    crate::rng::new().next_u64() as i64
+                });
                 return true;
             }
             "minecraft:item_frame" => false,
@@ -80,7 +81,6 @@ impl Game {
         };
         let anchor = relative(support, face);
         if !player.game_mode.may_build()
-            || !self.world.block(support).data().is_solid()
             || !(self.world.min_y()..=self.world.max_y()).contains(&anchor.y)
             || !self.world.block(anchor).data().is_replaceable()
         {
@@ -101,7 +101,7 @@ impl Game {
             removed: false,
             saved: Default::default(),
         };
-        if self.hanging_overlap(&frame.bounds(), None) {
+        if self.wall_entity_fits(frame.bounds(), face, None) != Some(true) {
             return true;
         }
         self.next_entity_id += 1;
@@ -149,7 +149,7 @@ impl Game {
         true
     }
 
-    pub(super) fn hit_hanging(&mut self, slot: Slot, creative: bool, break_all: bool) {
+    pub(super) fn hit_wall_entity(&mut self, slot: Slot, creative: bool, break_all: bool) {
         if slot.pool() == crate::entity::PAINTINGS {
             if creative || !self.entities.painting(slot).saved.invulnerable() {
                 self.break_painting(slot, creative);
@@ -198,22 +198,14 @@ impl Game {
         if frame.removed {
             return;
         }
-        if !frame.fixed {
-            frame.support_ticks += 1;
-        }
-        if frame.support_ticks == 100 && !frame.fixed {
-            frame.support_ticks = 0;
-            let support = relative(frame.anchor, frame.face.opposite());
-            if self
-                .world
-                .loaded(crate::world::chunk::ChunkPos::of_block(support))
-                .is_some()
-                && !self.world.block(support).data().is_solid()
-            {
-                self.hit_hanging(slot, false, true);
+        if !frame.fixed && super::paintings::support_due(&mut frame.support_ticks) {
+            let (bounds, face) = (frame.bounds(), frame.face);
+            if self.wall_entity_fits(bounds, face, Some(slot)) == Some(false) {
+                self.hit_wall_entity(slot, false, true);
                 return;
             }
         }
+        let frame = self.entities.frame(slot);
         let viewers = self
             .players
             .iter()

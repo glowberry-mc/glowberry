@@ -3,13 +3,13 @@ use crate::{
     block::{DirectionExt, relative},
     entity::{
         FRAMES, PAINTINGS, Slot, intersects,
-        painting::{NAME, Painting},
+        painting::{NAME, Painting, Variant},
         physics,
     },
     world::chunk::ChunkPos,
 };
 use bytes::Bytes;
-use glowberry_data::{Aabb, EntityTypeId, ItemId, painting_sizes, property::Direction, tags};
+use glowberry_data::{Aabb, EntityTypeId, ItemId, property::Direction, tags};
 use glowberry_features::random::CarverRandom;
 use glowberry_protocol::{
     encode,
@@ -38,10 +38,10 @@ pub(super) fn pairing(p: &Painting) -> SmallVec<[Bytes; 3]> {
     if p.face != Direction::South {
         values.push((play::FRAME_DIRECTION, EntityData::Direction(p.face)));
     }
-    if p.variant != 0 {
+    if p.variant.id != 0 {
         values.push((
             play::PAINTING_VARIANT,
-            EntityData::PaintingVariant(p.variant),
+            EntityData::PaintingVariant(p.variant.id),
         ));
     }
     if !values.is_empty() {
@@ -53,8 +53,17 @@ pub(super) fn pairing(p: &Painting) -> SmallVec<[Bytes; 3]> {
     packets
 }
 
+pub(super) fn support_due(ticks: &mut u8) -> bool {
+    *ticks += 1;
+    if *ticks < 101 {
+        return false;
+    }
+    *ticks = 0;
+    true
+}
+
 impl Game {
-    pub(super) fn hanging_overlap(&self, bounds: &Aabb, except: Option<Slot>) -> bool {
+    fn wall_entity_overlap(&self, bounds: &Aabb, except: Option<Slot>) -> bool {
         let mut overlap = false;
         self.entities.visit_sections(bounds, |slot| {
             if Some(slot) != except
@@ -72,21 +81,25 @@ impl Game {
 
     // A canvas can straddle a chunk boundary. Defer the support check while
     // a neighbour is absent, but never place across an unknown cell.
-    fn painting_fits(&self, p: &Painting, except: Option<Slot>) -> Option<bool> {
-        let bounds = p.bounds();
+    pub(super) fn wall_entity_fits(
+        &self,
+        bounds: Aabb,
+        face: Direction,
+        except: Option<Slot>,
+    ) -> Option<bool> {
         let min = bounds.min.map(|n| n.floor() as i32);
         let max = bounds.max.map(|n| n.ceil() as i32);
         for x in min[0]..max[0] {
             for z in min[2]..max[2] {
                 let cell = BlockPos::new(x, min[1], z);
-                let mut back = relative(cell, p.face.opposite());
+                let mut back = relative(cell, face.opposite());
                 self.world.loaded(ChunkPos::of_block(cell))?;
                 self.world.loaded(ChunkPos::of_block(back))?;
-                for y in min[1]..max[1] {
-                    back.y = y;
-                    if !self.world.block(back).data().is_solid() {
+                for _ in min[1]..max[1] {
+                    if !crate::block::shape::supports_wall_entity(self.world.block(back)) {
                         return Some(false);
                     }
+                    back.y += 1;
                 }
             }
         }
@@ -94,17 +107,20 @@ impl Game {
             physics::block_collisions(&self.world, &bounds)
                 .next()
                 .is_none()
-                && !self.hanging_overlap(&bounds, except),
+                && !self.wall_entity_overlap(&bounds, except),
         )
     }
 
-    fn choose_painting(&self, p: &mut Painting, seed: i64) -> Option<u16> {
-        let mut choices = SmallVec::<[u16; 16]>::new();
+    fn choose_painting(&self, p: &mut Painting, seed: impl FnOnce() -> i64) -> Option<Variant> {
+        let mut choices = SmallVec::<[Variant; 16]>::new();
         let mut largest = 0;
         let mut checked = SmallVec::<[([u8; 2], bool); 16]>::new();
-        for &variant in tags::painting_variant::PLACEABLE.ids() {
+        for &id in tags::painting_variant::PLACEABLE.ids() {
+            let Some(variant) = Variant::get(id) else {
+                continue;
+            };
             p.variant = variant;
-            let size = p.size();
+            let size = variant.size;
             let area = u16::from(size[0]) * u16::from(size[1]);
             if area < largest {
                 continue;
@@ -112,7 +128,7 @@ impl Game {
             let fits = match checked.iter().find(|(dims, _)| *dims == size) {
                 Some((_, fits)) => *fits,
                 None => {
-                    let fits = self.painting_fits(p, None) == Some(true);
+                    let fits = self.wall_entity_fits(p.bounds(), p.face, None) == Some(true);
                     checked.push((size, fits));
                     fits
                 }
@@ -126,7 +142,7 @@ impl Game {
             }
         }
         (!choices.is_empty())
-            .then(|| choices[CarverRandom::new(seed).below(choices.len() as i32) as usize])
+            .then(|| choices[CarverRandom::new(seed()).below(choices.len() as i32) as usize])
     }
 
     pub(super) fn place_painting(
@@ -135,19 +151,22 @@ impl Game {
         support: BlockPos,
         face: Direction,
         hand: Hand,
-        seed: i64,
+        seed: impl FnOnce() -> i64,
     ) {
         let player = &self.players[index];
         let held = player.inventory.slot(hand_slot(player, hand));
         if !face.is_horizontal() || !player.game_mode.may_build() {
             return;
         }
+        let Some(variant) = Variant::get(0) else {
+            return;
+        };
         let mut p = Painting {
             id: self.next_entity_id,
             uuid: crate::host::uuid().as_u128(),
             anchor: relative(support, face),
             face,
-            variant: 0,
+            variant,
             support_ticks: 0,
             removed: false,
             saved: Default::default(),
@@ -168,10 +187,11 @@ impl Game {
             let Ok(variant) = u16::try_from(id - 1) else {
                 return;
             };
+            let Some(variant) = Variant::get(variant) else {
+                return;
+            };
             p.variant = variant;
-            if usize::from(variant) >= painting_sizes().len()
-                || self.painting_fits(&p, None) != Some(true)
-            {
+            if self.wall_entity_fits(p.bounds(), face, None) != Some(true) {
                 return;
             }
         } else {
@@ -189,15 +209,11 @@ impl Game {
 
     pub(super) fn tick_painting(&mut self, slot: Slot) {
         let p = self.entities.painting_mut(slot);
-        if p.removed {
+        if p.removed || !support_due(&mut p.support_ticks) {
             return;
         }
-        if p.support_ticks < 100 {
-            p.support_ticks += 1;
-            return;
-        }
-        p.support_ticks = 0;
-        if self.painting_fits(self.entities.painting(slot), Some(slot)) == Some(false) {
+        let (bounds, face) = (p.bounds(), p.face);
+        if self.wall_entity_fits(bounds, face, Some(slot)) == Some(false) {
             self.break_painting(slot, false);
         }
     }

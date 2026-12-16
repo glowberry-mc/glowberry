@@ -16,13 +16,28 @@ pub fn variants() -> &'static SyncedRegistry {
     SyncedRegistry::get("minecraft:painting_variant").unwrap()
 }
 
+#[derive(Clone, Copy)]
+pub struct Variant {
+    pub id: u16,
+    pub size: [u8; 2],
+}
+
+impl Variant {
+    pub fn get(id: u16) -> Option<Self> {
+        Some(Self {
+            id,
+            size: *painting_sizes().get(usize::from(id))?,
+        })
+    }
+}
+
 #[derive(Clone)]
 pub struct Painting {
     pub id: i32,
     pub uuid: u128,
     pub anchor: BlockPos,
     pub face: Direction,
-    pub variant: u16,
+    pub variant: Variant,
     pub support_ticks: u8,
     pub removed: bool,
     pub saved: SavedFields,
@@ -33,12 +48,8 @@ impl Painting {
         FACES.iter().position(|&f| f == self.face).unwrap() as u8
     }
 
-    pub fn size(&self) -> [u8; 2] {
-        painting_sizes()[usize::from(self.variant)]
-    }
-
     pub fn position(&self) -> [f64; 3] {
-        let [width, height] = self.size();
+        let [width, height] = self.variant.size;
         let p = self.anchor;
         let [x, _, z] = self.face.step().map(f64::from);
         // Even spans have an extra cell above and to the viewer's right.
@@ -52,7 +63,7 @@ impl Painting {
 
     pub fn bounds(&self) -> Aabb {
         let pos = self.position();
-        let [width, height] = self.size().map(f64::from);
+        let [width, height] = self.variant.size.map(f64::from);
         let mut half = self
             .face
             .step()

@@ -2108,9 +2108,6 @@ impl Game {
         if can_use && !handled && self.use_navigation(index, pos, packet.hand) {
             return;
         }
-        if can_use && !handled && self.place_frame(index, pos, hit.face, packet.hand) {
-            return;
-        }
         if can_use && !handled && self.place_cart(index, pos, packet.hand) {
             return;
         }
@@ -2221,6 +2218,9 @@ impl Game {
             self.open_sign(index, pos, true);
         }
         if pass {
+            if self.place_wall_entity(index, pos, hit.face, packet.hand) {
+                return;
+            }
             let slot = bows::hand_slot(&self.players[index], packet.hand);
             let held = self.players[index].inventory.slot(slot);
             if self.rules.item_action(held.item()) == Some(block::ItemAction::SpawnEgg) {

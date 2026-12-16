@@ -820,7 +820,7 @@ impl Game {
                 block::Effect::DropItem { pos, stack } => self.spawn_block_drop(pos, stack),
                 block::Effect::LiftEntities { area } => {
                     for frame in self.entities.lift_above(&area) {
-                        self.hit_hanging(frame, false, true);
+                        self.hit_wall_entity(frame, false, true);
                     }
                     for player in &mut self.players {
                         if player.game_mode != GameMode::Spectator

@@ -289,6 +289,54 @@ public final class MobProbe {
                 dump.println();
             }
         }
+        var north = net.minecraft.core.Direction.NORTH;
+        var click = new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(at), north, at, false);
+        Runnable use = () -> p.gameMode.useItemOn(p, world, p.getItemInHand(hand), hand, click);
+        server.getCommands().performPrefixedCommand(source, "fill 5 77 5 11 83 11 air");
+        world.setBlockAndUpdate(at.below(), Blocks.STONE.defaultBlockState());
+        for (var item : List.of(Items.PAINTING, Items.ITEM_FRAME)) {
+            for (var block : List.of(Blocks.CHEST, Blocks.BARREL, Blocks.CRAFTING_TABLE, Blocks.HOPPER,
+                    Blocks.BEACON, Blocks.ANVIL, Blocks.LECTERN, Blocks.OAK_DOOR, Blocks.OAK_TRAPDOOR,
+                    Blocks.NOTE_BLOCK, Blocks.OAK_SIGN, Blocks.REPEATER, Blocks.COMPARATOR, Blocks.STONE)) {
+                for (boolean sneak : List.of(false, true)) {
+                    world.setBlockAndUpdate(at, block.defaultBlockState());
+                    p.setShiftKeyDown(sneak);
+                    p.setItemInHand(hand, new ItemStack(item, 2));
+                    use.run();
+                    p.closeContainer();
+                    dump.printf("use %s %s %b %d", item, BuiltInRegistries.BLOCK.getKey(block),
+                        sneak, p.getItemInHand(hand).getCount());
+                    for (var e : world.getEntities(p, area, e -> e.getType() == EntityTypes.PAINTING || e.getType() == EntityTypes.ITEM_FRAME)) {
+                        if (block == Blocks.STONE) world.setBlockAndUpdate(at, Blocks.AIR.defaultBlockState());
+                        int ticks = 0;
+                        while (!e.isRemoved() && ticks < 110) { e.tick(); ticks++; }
+                        dump.print(" " + ticks);
+                        e.discard();
+                    }
+                    dump.println();
+                    world.setBlockAndUpdate(at, Blocks.AIR.defaultBlockState());
+                    for (var drop : world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, area)) drop.discard();
+                }
+            }
+        }
+        p.setShiftKeyDown(false);
+        world.setBlockAndUpdate(at, Blocks.STONE.defaultBlockState());
+        var earth = world.registryAccess().lookupOrThrow(Registries.PAINTING_VARIANT)
+            .getOrThrow(ResourceKey.create(Registries.PAINTING_VARIANT, Identifier.withDefaultNamespace("earth")));
+        var inline = new ItemStack(Items.PAINTING);
+        inline.set(DataComponents.PAINTING_VARIANT, net.minecraft.core.Holder.direct(earth.value()));
+        p.setItemInHand(hand, inline);
+        use.run();
+        dump.printf("inline %d%n", p.getItemInHand(hand).getCount());
+        p.setItemInHand(hand, new ItemStack(Items.ITEM_FRAME));
+        use.run();
+        p.setItemInHand(hand, new ItemStack(Items.PAINTING));
+        world.getRandom().setSeed(42);
+        long first = world.getRandom().nextLong();
+        world.getRandom().setSeed(42);
+        use.run();
+        dump.printf("overlap %d %b%n", p.getItemInHand(hand).getCount(), world.getRandom().nextLong() == first);
+        for (var e : world.getEntities(p, area, e -> e.getType() == EntityTypes.ITEM_FRAME)) e.discard();
         // Place east first and remove the west support first. Observe the
         // order in which a real level tick adds the two drops.
         var east = new BlockPos(11, 90, 8);

@@ -272,7 +272,7 @@ impl Game {
                     push(&mut orb.velocity, impact.impulse);
                 }
                 crate::entity::FRAMES | crate::entity::PAINTINGS if !wind => {
-                    self.hit_hanging(slot, false, true)
+                    self.hit_wall_entity(slot, false, true)
                 }
                 crate::entity::CRYSTALS if !wind => {
                     self.entities.crystal_mut(slot).destroy(false);
