@@ -22,7 +22,6 @@ pub fn read<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, state: BlockState
         "end_portal_frame" => 15 * u8::from(flag("eye")),
         "respawn_anchor" => number("charges") * 15 / 4,
         "beehive" | "bee_nest" => number("honey_level"),
-        _ if name.ends_with("copper_bulb") => 15 * u8::from(flag("lit")),
         _ => level.world().map_or(0, |w| w.inventory_signal(pos, state)),
     }
 }

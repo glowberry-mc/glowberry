@@ -373,8 +373,12 @@ impl super::Game {
             } else {
                 super::commands::saved_compound(nbt).unwrap()
             };
-            self.summon(&format!("minecraft:{kind}"), position, data)
-                .unwrap();
+            if kind == "lightning_bolt" {
+                self.strike(position, data.bool("visual").unwrap_or(false), None);
+            } else {
+                self.summon(&format!("minecraft:{kind}"), position, data)
+                    .unwrap();
+            }
             return;
         }
         if matches!(kind, "arrow" | "wind_charge") {

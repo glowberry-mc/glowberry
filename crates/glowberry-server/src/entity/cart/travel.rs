@@ -350,14 +350,19 @@ impl Cart {
             origin[2] + dz,
         ];
         let mut forward = dir;
+        let mut drop = 0.;
         if let Some(next) = Track::under(course.terrain, self.pos, 0.0625) {
             self.pos[1] = next.project(self.pos)[1];
+            drop = origin[1] - self.pos[1];
             if next.at != track.at {
                 forward = [
                     f64::from(next.at.x - track.at.x),
                     f64::from(next.at.z - track.at.z),
                 ];
             }
+        } else {
+            // Leaving the rail loses its height offset without a downhill boost.
+            self.pos[1] = self.pos[1].floor();
         }
         let [x, z] = [0, 2].map(|i| self.pos[i] - start[i]);
         if x * x + z * z > 0.001 {
@@ -366,8 +371,7 @@ impl Cart {
             self.rotation = [if self.flipped { yaw } else { yaw + 180. }, 0.];
         }
         let rolling = if path.impact { 0. } else { speed };
-        let mut out =
-            self.engine(rolling, dir, incoming[1]) * course.drag + (origin[1] - self.pos[1]) * 0.05;
+        let mut out = self.engine(rolling, dir, incoming[1]) * course.drag + drop * 0.05;
         if power == Some(true) {
             out = boost(&track, course.terrain, forward, out, 0.02);
         }

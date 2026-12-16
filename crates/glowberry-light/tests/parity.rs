@@ -243,6 +243,16 @@ fn open_air_sources() {
         world.run();
         check.step(&mut world);
     }
+    for finish in 0..8 {
+        for lit in [true, false] {
+            let bulb = state(&format!("copper_bulb[lit={lit}]"))
+                .with_copper_finish(finish)
+                .unwrap();
+            world.edit(16, 8, 8, bulb);
+            world.run();
+            check.step(&mut world);
+        }
+    }
     for charge in [0, 1, 2, 3, 4, 3, 2, 1, 0] {
         let anchor = state(&format!("respawn_anchor[charges={charge}]"));
         world.edit(16, 8, 8, anchor);

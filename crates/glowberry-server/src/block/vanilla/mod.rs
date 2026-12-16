@@ -33,7 +33,7 @@ mod usable;
 
 use glowberry_data::{
     BlockId, BlockState, ItemId, StaticRegistry,
-    property::{DOUBLE_BLOCK_HALF, Direction, FACING, OPEN},
+    property::{DOUBLE_BLOCK_HALF, OPEN},
     tags,
 };
 
@@ -209,15 +209,7 @@ pub(crate) fn wind_burst(level: &mut BlockWorld<'_>, pos: BlockPos) {
     } else if rules.behaviour(state).family == Family::Lever {
         usable::pull_lever(level, pos, state);
     } else if rules.behaviour(state).family == Family::Bell {
-        let facing = state.get(FACING).unwrap_or(Direction::North);
-        let direction = match facing {
-            Direction::South => 3,
-            Direction::West => 4,
-            Direction::East => 5,
-            _ => 2,
-        };
-        level.queue_block_event(pos, 1, direction);
-        level.play_sound(None, pos, "minecraft:block.bell.use", 2.0, 1.0);
+        glowberry_block_updates::block::vanilla::ring_bell(level, pos, state);
     } else if let Some(open) = state.get(OPEN) {
         if !opens_by_hand(state) || state.get(POWERED) == Some(true) {
             return;

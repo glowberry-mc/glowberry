@@ -1,5 +1,6 @@
 //! Shared placement, support and connection rules for vanilla blocks.
 mod attached;
+pub use attached::ring_bell;
 pub mod attachments;
 mod berries;
 pub mod compost;
@@ -20,6 +21,14 @@ pub use simple::snow_rests_on;
 mod sponge;
 mod tall;
 use super::flags;
+
+fn direction_id(direction: Direction) -> u8 {
+    crate::DIRECTION_IDS
+        .iter()
+        .position(|&d| d == direction)
+        .unwrap_or(0) as u8
+}
+
 pub fn has(tag: glowberry_data::TagKey, state: BlockState) -> bool {
     tag.contains(state.block().0)
 }

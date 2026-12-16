@@ -13,7 +13,7 @@ use glowberry_data::{
 };
 use glowberry_protocol::packets::block::BlockPos;
 
-use super::super::set;
+use super::super::{direction_id, set};
 use crate::{
     DIRECTION_IDS, MovingBlock,
     block::{
@@ -166,13 +166,6 @@ fn react<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockStat
         };
         level.queue_block_event(pos, kind, data);
     }
-}
-
-fn direction_id(direction: Direction) -> u8 {
-    DIRECTION_IDS
-        .iter()
-        .position(|&d| d == direction)
-        .unwrap_or(0) as u8
 }
 
 fn block_event<W: Host>(

@@ -195,7 +195,9 @@ pub fn family(name: &str, block: BlockId) -> Option<Family> {
         "repeater" => Family::Repeater,
         "comparator" => Family::Comparator,
         "redstone_block" => Family::RedstoneBlock,
-        _ if name.ends_with("copper_bulb") => Family::Bulb,
+        _ if state.with_copper_finish(0) == Some(glowberry_data::block::COPPER_BULB) => {
+            Family::Bulb
+        }
         "redstone_lamp" => Family::Lamp,
         "daylight_detector" => Family::Detector,
         "tnt" => Family::Tnt,
