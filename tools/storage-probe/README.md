@@ -182,3 +182,15 @@ pickaxe, Silk Touch or arrow. Compare the saved item and decorations, the
 client tag, particle packets and ordered drops. See the [pot circuits](../redstone-probe/README.md#decorated-pots)
 for machine transfers and the [gravity probe](../gravity-probe/README.md)
 for unsupported sand.
+
+## Brewing stands
+
+Compare a freshly placed stand with the stand loaded from an igloo basement.
+The trace records the input NBT, the next save and all four menu properties.
+The fresh stand saves explicit zero totals. The template omits both totals.
+
+```sh
+work="$(mktemp -d)"
+tools/run-java.sh tools/storage-probe/StorageProbe.java "$work" brew "$PWD/data/generated/data/minecraft/structure/igloo/bottom.nbt"
+GLOWBERRY_BREW_TRACE="$work/vanilla.tsv" cargo test -p glowberry-server --lib stand_totals_match_vanilla
+```

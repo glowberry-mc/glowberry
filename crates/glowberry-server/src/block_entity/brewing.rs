@@ -5,6 +5,7 @@ use glowberry_protocol::item::{Component, ComponentValue as V, ItemStack};
 
 use crate::{crafting::crafting_remainder, enchantments::component};
 
+const BREW_TICKS: i32 = 400;
 const REAGENT: usize = 3;
 const FUEL: usize = 4;
 
@@ -33,12 +34,17 @@ impl Default for Progress {
 
 impl Progress {
     pub(super) fn load(nbt: &mut Compound, slots: &[ItemStack; 5]) -> Self {
-        let mut count = |key| nbt.remove(key).and_then(|v| v.as_int()).unwrap_or(0).max(0);
+        let mut count = |key, default| {
+            nbt.remove(key)
+                .and_then(|v| v.as_int())
+                .unwrap_or(default)
+                .max(0)
+        };
         Self {
-            left: count("BrewTime"),
-            total: count("total_brew_time"),
-            fuel: count("Fuel"),
-            capacity: count("total_fuel"),
+            left: count("BrewTime", 0),
+            total: count("total_brew_time", BREW_TICKS),
+            fuel: count("Fuel", 0),
+            capacity: count("total_fuel", 20),
             speed: nbt
                 .remove("speed_multiplier")
                 .and_then(|v| v.as_float())
@@ -86,7 +92,7 @@ impl Progress {
             if self.fuel > 0 && can_brew(slots) {
                 self.ingredient = ingredient;
                 self.fuel -= 1;
-                self.total = (400.0 / self.speed).ceil().max(1.0) as i32;
+                self.total = (BREW_TICKS as f32 / self.speed).ceil().max(1.0) as i32;
                 self.left = self.total;
             }
         } else if interrupted || !can_brew(slots) {
