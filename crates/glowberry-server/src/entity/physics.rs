@@ -13,7 +13,7 @@ use smallvec::SmallVec;
 
 use crate::{block::DirectionExt, world::chunk::ChunkPos};
 
-/// Paddling, dismounting and hopping use a 16-bit heading.
+/// Paddling and dismounting use a 16-bit heading. Hops use `hop_heading`.
 pub fn heading(yaw: f32) -> [f32; 2] {
     let step = (f64::from(yaw) * 65536. / 360.).round();
     direction(step)
