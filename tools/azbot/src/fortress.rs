@@ -20,6 +20,7 @@ use azalea::{
 pub(super) struct HitSources {
     fireball: Option<MinecraftEntityId>,
     melee: Option<MinecraftEntityId>,
+    first_blow: Option<f32>,
 }
 
 pub(super) type Hits = Arc<Mutex<HitSources>>;
@@ -34,6 +35,16 @@ pub(super) async fn handle(bot: Client, event: Event, hits: Hits) -> eyre::Resul
             std::process::exit(0);
         }
         Event::Packet(packet) => {
+            // Several health packets can land between client ticks. Keep
+            // the first large drop from full health for the skeleton fight.
+            if let ClientboundGamePacket::SetHealth(hp) = &*packet
+                && hp.health < 18.0
+            {
+                hits.lock()
+                    .unwrap()
+                    .first_blow
+                    .get_or_insert(20.0 - hp.health);
+            }
             if let ClientboundGamePacket::DamageEvent(hit) = &*packet
                 && hit.entity_id == bot.minecraft_id()?
                 && let Some(direct) = hit.source_direct_id.0
@@ -75,7 +86,7 @@ async fn check(bot: &Client, hits: &Hits) -> eyre::Result<()> {
     let start = bot.position()?;
     blaze(bot, hits).await?;
     leave_blaze_arena(bot, start + Vec3::new(32.0, 0.0, 0.0)).await?;
-    wither_skeleton(bot).await?;
+    wither_skeleton(bot, hits).await?;
     magma_cube(bot, hits).await?;
     spawner(bot).await?;
     nether_spawning(bot).await
@@ -189,8 +200,13 @@ async fn leave_blaze_arena(bot: &Client, ground: Vec3) -> eyre::Result<()> {
 
 /// A wither skeleton hits for 8 on Normal (4 and its stone sword's 4), and
 /// every hit that lands adds the wither effect. Then it dies to the sword.
-async fn wither_skeleton(bot: &Client) -> eyre::Result<()> {
+async fn wither_skeleton(bot: &Client, hits: &Hits) -> eyre::Result<()> {
     bot.write_command_packet("effect give @s instant_health 1 3");
+    super::buckets::wait_for(bot, "did not recover from the blaze", || {
+        Ok(bot.health()? == 20.0)
+    })
+    .await?;
+    hits.lock().unwrap().first_blow = None;
     bot.write_command_packet("summon wither_skeleton ~ ~ ~5");
     let mut skeleton = None;
     for _ in 0..60 {
@@ -203,16 +219,20 @@ async fn wither_skeleton(bot: &Client) -> eyre::Result<()> {
     let skeleton =
         skeleton.ok_or_else(|| eyre::eyre!("summoned wither skeleton was never tracked"))?;
     let id = skeleton.minecraft_id()?;
-    let mut health = bot.health()?;
     let mut blow = None;
     let mut withered = false;
     for _ in 0..200 {
-        let now = bot.health()?;
-        // A tick of Wither can take a point of health on its own.
-        if blow.is_none() && now + 2.0 < health {
-            blow = Some(health - now);
+        if blow.is_none() {
+            let seen = hits.lock().unwrap();
+            if seen.melee == Some(id) {
+                blow = seen.first_blow;
+            }
+            drop(seen);
+            if blow.is_some() {
+                // The first hit must be unmodified. Protect against follow-up hits.
+                bot.write_command_packet("effect give @s resistance 10 4 true");
+            }
         }
-        health = now;
         withered = bot
             .component::<ActiveEffects>()?
             .get(MobEffect::Wither)
@@ -233,7 +253,7 @@ async fn wither_skeleton(bot: &Client) -> eyre::Result<()> {
         bot.username()
     );
 
-    bot.write_command_packet("effect clear @s");
+    bot.write_command_packet("effect clear @s wither");
     bot.write_command_packet("effect give @s instant_health 1 3");
     let xp = bot.experience()?.total;
     let mut resting = skeleton.position()?;

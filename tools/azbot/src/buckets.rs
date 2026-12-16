@@ -262,6 +262,23 @@ pub(super) async fn select(bot: &Client, item: &str) -> eyre::Result<usize> {
     Ok(slot)
 }
 
+/// Approach a distant flat-world plot in two hops so the survival client
+/// has solid ground at both landings, even at the edge of the spawn view.
+pub(super) async fn visit_plot(bot: &Client, x: i32, z: i32) -> eyre::Result<()> {
+    let world = bot.world()?;
+    for x in [x / 2, x] {
+        wait_for(bot, "Missing floor at destination", || {
+            Ok(world
+                .read()
+                .get_block_state(BlockPos::new(x, -61, z))
+                .is_some_and(|state| !state.is_air()))
+        })
+        .await?;
+        bot.write_command_packet(&format!("tp @s {x}.5 -60 {z}.5"));
+    }
+    Ok(())
+}
+
 /// Call from Init. Under load the spawn chunk can already be loaded by the
 /// time Azalea attaches the event receiver, so there may be no Spawn event.
 pub(super) async fn wait_for_spawn(bot: &Client) -> eyre::Result<()> {

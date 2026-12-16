@@ -1,16 +1,22 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use azalea::{
     BlockPos,
     ecs::query::With,
-    entity::metadata::{Fireball, Ghast, IsCharging},
+    entity::{
+        EntityDataValue,
+        metadata::{Fireball, Ghast},
+    },
     prelude::*,
-    protocol::packets::game::s_attack::ServerboundAttack,
+    protocol::packets::game::{ClientboundGamePacket, s_attack::ServerboundAttack},
+    registry::builtin::BlockKind,
     world::WorldName,
 };
 
 use super::buckets::wait_for;
 
+static GHAST: AtomicI32 = AtomicI32::new(0);
+static CHARGED: AtomicBool = AtomicBool::new(false);
 static STARTED: AtomicBool = AtomicBool::new(false);
 
 pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
@@ -22,6 +28,20 @@ pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
             }
             std::process::exit(0);
         }
+        Event::Packet(packet) => {
+            // The entire charging animation can pass between two client ticks.
+            if let ClientboundGamePacket::SetEntityData(data) = &*packet
+                && data.id.0 == GHAST.load(Ordering::Relaxed)
+                && data
+                    .packed_items
+                    .0
+                    .iter()
+                    .any(|item| item.index == 16 && item.value == EntityDataValue::Boolean(true))
+            {
+                CHARGED.store(true, Ordering::Relaxed);
+            }
+            Ok(())
+        }
         Event::Death(_) | Event::Disconnect(_) | Event::ConnectionFailed(_) => {
             eprintln!("[{}] ghast test failed: {event:?}", bot.username());
             std::process::exit(1);
@@ -32,6 +52,17 @@ pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
 
 pub(super) async fn nether_platform(bot: &Client) -> eyre::Result<()> {
     enter_nether(bot).await?;
+    // The platform crosses nine chunks. A fill is rejected if any is missing.
+    let world = bot.world()?;
+    wait_for(bot, "Nether platform chunks did not load", || {
+        let world = world.read();
+        Ok([-4, 0, 16].into_iter().all(|x| {
+            [-4, 0, 16]
+                .into_iter()
+                .all(|z| world.get_block_state(BlockPos::new(x, 127, z)).is_some())
+        }))
+    })
+    .await?;
     bot.write_command_packet("fill -4 128 -4 23 128 16 stone");
     bot.write_command_packet("gamerule spawn_mobs false");
     bot.write_command_packet("difficulty normal");
@@ -60,6 +91,15 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     nether_platform(bot).await?;
     bot.write_command_packet("gamerule mob_griefing false");
     bot.write_command_packet("fill 9 129 0 9 135 9 stone");
+    let world = bot.world()?;
+    wait_for(bot, "ghast wall did not load", || {
+        Ok(world
+            .read()
+            .get_block_state(BlockPos::new(9, 131, 4))
+            .map(BlockKind::from)
+            == Some(BlockKind::Stone))
+    })
+    .await?;
     bot.write_command_packet("tp @s 4.5 129 4.5");
     bot.write_command_packet("gamemode survival");
     bot.write_command_packet(
@@ -72,13 +112,12 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     })
     .await?;
     let ghast = bot.nearest_entity_by::<(), With<Ghast>>(|_| true)?.unwrap();
-    for _ in 0..60 {
-        eyre::ensure!(
-            !ghast.component::<IsCharging>()?.0,
-            "ghast charged through the wall"
-        );
-        bot.wait_ticks(1).await;
-    }
+    GHAST.store(ghast.minecraft_id()?.0, Ordering::Relaxed);
+    bot.wait_ticks(60).await;
+    eyre::ensure!(
+        !CHARGED.load(Ordering::Relaxed),
+        "ghast charged through the wall"
+    );
     bot.write_command_packet("effect give @s resistance 30 4 true");
     // The ghast is due east. A level reflection stays inside its four-block body.
     bot.set_direction(-90.0, 0.0)?;
@@ -86,10 +125,8 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     bot.write_command_packet("fill 9 129 0 9 135 9 air");
     let xp = bot.experience()?.total;
     let target = ghast.position()?;
-    let mut charged = false;
     let mut saw_shot = false;
     for _ in 0..360 {
-        charged |= ghast.component::<IsCharging>().is_ok_and(|face| face.0);
         if ghast.health().is_ok_and(|health| health <= 0.0) {
             break;
         }
@@ -102,7 +139,10 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         }
         bot.wait_ticks(1).await;
     }
-    eyre::ensure!(charged, "ghast's charging face did not arrive");
+    eyre::ensure!(
+        CHARGED.load(Ordering::Relaxed),
+        "ghast's charging face did not arrive"
+    );
     eyre::ensure!(saw_shot, "ghast did not fire");
     eyre::ensure!(
         ghast.health().is_ok_and(|health| health <= 0.0),
