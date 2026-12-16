@@ -289,6 +289,7 @@ The mixed detector layout adds two carts before killing all three.
 `cart_stopped` holds a loaded hopper cart on the detector through two
 retests, then removes it. `cart_junction` sends a cart at full speed
 towards a T junction with a lamp on each side of the detector.
+`cart_dip` follows a cart down a slope and onto a bare floor until it stops.
 The replay totals loose items by type because the stacks split and
 scatter randomly. The blast layout runs past the 80 tick fuse and checks
 that the rail and its support survive while an exposed stone breaks.

@@ -305,8 +305,8 @@ impl Cart {
                 self.fall += descent;
             }
         }
+        moved.apply_to(&mut self.pos, self.velocity);
         for i in 0..3 {
-            self.pos[i] += moved.delta[i];
             if moved.collided[i] {
                 self.velocity[i] = 0.;
             } else if !self.on_ground {
@@ -362,7 +362,7 @@ impl Cart {
             }
         } else {
             // Leaving the rail loses its height offset without a downhill boost.
-            self.pos[1] = self.pos[1].floor();
+            self.pos[1] = track.ends[exit][1].floor();
         }
         let [x, z] = [0, 2].map(|i| self.pos[i] - start[i]);
         if x * x + z * z > 0.001 {

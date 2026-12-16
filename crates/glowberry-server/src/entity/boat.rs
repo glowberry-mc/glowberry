@@ -293,14 +293,8 @@ impl Boat {
             let moved = physics::collide(world, &hull, self.velocity);
             let moved = physics::clip_move(obstacles, &hull, moved.delta);
             self.on_ground = self.velocity[1] < 0. && moved.delta[1] != self.velocity[1];
-            // A collision can clip the entire vertical step and leave only
-            // a tiny horizontal slide. Vanilla suppresses that residual move.
-            let travel = moved.delta.iter().map(|d| d * d).sum::<f64>();
-            let requested = self.velocity.iter().map(|d| d * d).sum::<f64>();
+            moved.apply_to(&mut self.pos, self.velocity);
             for (axis, d) in moved.delta.into_iter().enumerate() {
-                if travel > 1e-7 || (requested - travel).abs() < 1e-7 {
-                    self.pos[axis] += d;
-                }
                 if d != self.velocity[axis] {
                     self.velocity[axis] = 0.;
                 }
