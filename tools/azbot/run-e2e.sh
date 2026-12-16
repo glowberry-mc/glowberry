@@ -27,7 +27,7 @@ case "$mode" in
     walk-seed-42) level=normal; args=() ;;
     nether|portal-entities) level=normal; structures=false ;;
     piglin|ghast|strider|spawning) level=normal ;;
-    decor|utility|wildlife|special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|beacon|brew|smelt|bucket|aquatic|hopper|brush|crafter|shelves|loot|bundles|storage|copper|wither|cauldron|plants|bees|farm|transform|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|hostiles|skeleton|slime|spider|enderman|piston-entities|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
+    decor|utility|wildlife|special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|beacon|brew|smelt|bucket|aquatic|hopper|brush|crafter|shelves|loot|bundles|storage|copper|wither|cauldron|plants|bees|farm|transform|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|hostiles|skeleton|slime|spider|enderman|piston-entities|redstone|sculk|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
     *) echo "Unknown bot mode: $mode" >&2; exit 2 ;;
 esac
 
@@ -135,7 +135,7 @@ JSON
     }
     # Protect the bot during setup, including the fortress trip, until it can set the game rules.
     case "$mode" in
-        special-mobs|maps|village|villager|villager-breed|village-mobs|fortress|spider|brew|smelt|ghast|zombie|skeleton|redstone|enderman) echo 'difficulty=peaceful' > server.properties ;;
+        special-mobs|maps|village|villager|villager-breed|village-mobs|fortress|spider|brew|smelt|ghast|zombie|skeleton|redstone|sculk|enderman) echo 'difficulty=peaceful' > server.properties ;;
         admin)
             printf "enforce-whitelist=true\nop-permission-level=2\n" > server.properties
             printf '%s\n' '[{"uuid":"40f5db53-a47a-33ee-b1f6-db0e20deded4","name":"alice"}]' > whitelist.json

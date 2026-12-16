@@ -213,6 +213,13 @@ impl Game {
         blast: Option<Blast>,
     ) -> Slot {
         let mut fireball = Fireball::new(crate::host::uuid().as_u128(), position, direction);
+        self.world.game_event(
+            &self.rules,
+            glowberry_data::game_event::PROJECTILE_SHOOT,
+            position,
+            false,
+            None,
+        );
         fireball.blast = blast;
         fireball.id = self.next_entity_id;
         self.next_entity_id += 1;
@@ -633,6 +640,18 @@ impl Game {
         let ball = self.entities.fireball_mut(slot);
         ball.removed = true;
         let (id, pos, owner) = (ball.id, ball.pos, ball.owner);
+        let affected = if let Impact::Block(at, _) = impact {
+            Some(self.world.block(at))
+        } else {
+            None
+        };
+        self.world.game_event(
+            &self.rules,
+            glowberry_data::game_event::PROJECTILE_LAND,
+            pos,
+            false,
+            affected,
+        );
         match kind {
             Thrown::Rocket { .. } => unreachable!("rockets burst on their own timer"),
             Thrown::Splash | Thrown::Lingering => return self.shatter_potion(slot, kind, impact),

@@ -109,7 +109,7 @@ mod portals;
 mod potions;
 mod projectiles;
 mod random_ticks;
-mod ray;
+pub(crate) mod ray;
 mod recipes;
 mod redstone;
 pub(crate) use redstone::Present;
@@ -387,6 +387,7 @@ struct Player {
     data: Option<PlayerData>,
     /// Holding the sneak key.
     sneaking: bool,
+    step_distance: f32,
     controls: riding::Controls,
     stance: survival::Stance,
     motion: movement::Motion,
@@ -1036,6 +1037,7 @@ impl Game {
             inventory,
             data,
             sneaking: false,
+            step_distance: 0.,
             controls: Default::default(),
             stance: survival::Stance::Standing,
             motion: movement::Motion::default(),

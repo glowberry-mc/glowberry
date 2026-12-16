@@ -52,6 +52,15 @@ pub trait Host:
     type BlockRandom;
     /// Draw a fresh age in 0..25 for a new vine or kelp tip, including during shape reads.
     fn tip_age() -> u8;
+    /// Broadcast a block-centred game event to nearby listeners.
+    fn block_event_source(
+        &mut self,
+        _rules: &Self::Rules,
+        _pos: BlockPos,
+        _event: u16,
+        _state: BlockState,
+    ) {
+    }
     /// Draw an integer in 0..n from the borrowed dimension stream. The bound is positive.
     fn block_roll(rng: &mut Self::BlockRandom, n: i32) -> i32;
     /// Draw a fraction in [0, 1) from the dimension stream for a block sound.
