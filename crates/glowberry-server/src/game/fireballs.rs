@@ -24,7 +24,7 @@ use crate::{
     block::{BlockWorld, flags},
     entity::{
         LARGE_FIREBALLS, Slot,
-        fireball::{self, Fireball},
+        fireball::{self, Blast, Fireball},
         intersects,
         projectile::{self, RocketFlight, Thrown, length_squared},
     },
@@ -202,18 +202,18 @@ impl Game {
         direction: [f64; 3],
         power: i8,
     ) {
-        self.launch_fireball(owner, position, direction, Some(power));
+        self.launch_fireball(owner, position, direction, Some(Blast::Fireball(power)));
     }
 
-    fn launch_fireball(
+    pub(super) fn launch_fireball(
         &mut self,
         owner: (i32, u128),
         position: [f64; 3],
         direction: [f64; 3],
-        power: Option<i8>,
+        blast: Option<Blast>,
     ) -> Slot {
         let mut fireball = Fireball::new(crate::host::uuid().as_u128(), position, direction);
-        fireball.explosion_power = power;
+        fireball.blast = blast;
         fireball.id = self.next_entity_id;
         self.next_entity_id += 1;
         (fireball.owner_id, fireball.owner) = owner;
@@ -230,7 +230,8 @@ impl Game {
         };
         let player = &self.players[index];
         let fireball = self.entities.fireball_mut(slot);
-        if player.game_mode == GameMode::Spectator
+        if matches!(fireball.blast, Some(Blast::Skull { .. }))
+            || player.game_mode == GameMode::Spectator
             || player.vitals.is_dead()
             || fireball.removed
             || !player.tracking.contains(&id)
@@ -347,10 +348,10 @@ impl Game {
         };
         let (owner, left_owner) = (fireball.owner, fireball.left_owner);
         let projectile = (fireball.name(), owner);
-        let large = fireball.explosion_power.is_some();
+        let large = fireball.blast.is_some();
         let thrown = fireball.thrown;
         let is_thrown = thrown.is_some();
-        let margin = if is_thrown {
+        let margin = if is_thrown || matches!(fireball.blast, Some(Blast::Skull { .. })) {
             f64::from((f32::from(fireball.flight_ticks.saturating_sub(2)) / 20.0).min(0.3))
         } else if large {
             LARGE_HIT_MARGIN
@@ -759,7 +760,11 @@ impl Game {
         let fireball = self.entities.fireball_mut(slot);
         fireball.removed = true;
         let (id, velocity, owner) = (fireball.id, fireball.velocity, fireball.owner);
-        let large = fireball.explosion_power.is_some();
+        let large = fireball.blast.is_some();
+        if matches!(fireball.blast, Some(Blast::Skull { .. })) {
+            self.skull_hit(slot, victim);
+            return;
+        }
         let direct_damage = if large { 6.0 } else { fireball::DAMAGE };
         let shooter = self.fireball_shooter(owner);
         let source = HitSource {
@@ -821,17 +826,70 @@ impl Game {
             })
     }
 
+    fn skull_hit(&mut self, slot: Slot, victim: Living) {
+        use crate::effects::{Effect, EffectId};
+        use glowberry_anvil::Difficulty;
+        let shot = self.entities.fireball(slot);
+        let owner = shot.owner;
+        let cause = self.fireball_shooter(owner);
+        let source = HitSource {
+            cause,
+            direct: Some(shot.id),
+            direction: Some([shot.velocity[0], shot.velocity[2]]),
+            ..HitSource::default()
+        };
+        let (name, amount) = if cause.is_some() {
+            ("minecraft:wither_skull", 8.)
+        } else {
+            ("minecraft:magic", 5.)
+        };
+        let hurt = match victim {
+            Living::Mob(target) => self.damage_mob_from(target, amount, name, source, 0, false),
+            Living::Player(index) => {
+                self.hurt_with_source(index, DamageKind::named(name).unwrap(), amount, source)
+            }
+        };
+        if hurt {
+            let ticks = match self.world.difficulty() {
+                Difficulty::Hard => 800,
+                Difficulty::Normal => 200,
+                _ => 0,
+            };
+            if victim.health(self) <= 0. {
+                if let Some(slot) = self.entities.find_mob_by_uuid(owner) {
+                    let mob = self.entities.mob_mut(slot);
+                    mob.health = (mob.health + 5.).min(mob.max_health());
+                    mob.sync.dirty = true;
+                }
+            } else if ticks > 0 {
+                self.add_effect(
+                    victim,
+                    Effect::new(EffectId::named("minecraft:wither").unwrap(), ticks, 1, true),
+                );
+            }
+        }
+        self.explode_fireball(slot, cause.map(|(id, _)| id));
+    }
+
     fn explode_fireball(&mut self, slot: Slot, cause_id: Option<i32>) {
         let fireball = self.entities.fireball_mut(slot);
         fireball.removed = true;
         let blast = Explosion {
             centre: fireball.pos,
-            power: f32::from(fireball.explosion_power.unwrap()),
-            fire: self
-                .world
-                .game_rules()
-                .get_bool("minecraft:mob_griefing", true),
-            interaction: Interaction::Mob,
+            power: match fireball.blast.unwrap() {
+                Blast::Fireball(power) => f32::from(power),
+                Blast::Skull { .. } => 1.,
+            },
+            fire: matches!(fireball.blast, Some(Blast::Fireball(_)))
+                && self
+                    .world
+                    .game_rules()
+                    .get_bool("minecraft:mob_griefing", true),
+            interaction: if matches!(fireball.blast, Some(Blast::Skull { blue: true })) {
+                Interaction::BlueSkull
+            } else {
+                Interaction::Mob
+            },
             source: Some(Source {
                 entity_id: fireball.id,
                 cause_id,
@@ -912,7 +970,9 @@ pub(super) fn pairing(fireball: &Fireball) -> [Bytes; 2] {
         velocity: fireball.velocity,
     });
     let stack;
-    let value = if let Some(kind) = fireball.thrown {
+    let value = if let Some(Blast::Skull { blue }) = fireball.blast {
+        (8, EntityData::Bool(blue))
+    } else if let Some(kind) = fireball.thrown {
         if matches!(kind, Thrown::Wind | Thrown::Spit) {
             (play::ENTITY_SHARED_FLAGS, EntityData::Byte(0))
         } else {

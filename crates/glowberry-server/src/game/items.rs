@@ -63,6 +63,18 @@ impl Game {
         pickup_delay: i16,
         thrower: Option<u128>,
     ) {
+        self.spawn_aged_item(pos, vel, stack, pickup_delay, thrower, 0);
+    }
+
+    pub(super) fn spawn_aged_item(
+        &mut self,
+        pos: [f64; 3],
+        vel: [f64; 3],
+        stack: ItemStack,
+        pickup_delay: i16,
+        thrower: Option<u128>,
+        age: i16,
+    ) {
         if stack.is_empty() {
             return;
         }
@@ -73,6 +85,7 @@ impl Game {
             & !(0xF000 << 64 | 0xC000 << 48)
             | (0x4000 << 64 | 0x8000 << 48);
         let mut entity = DroppedItem::new(id, uuid, pos, vel, stack, &mut self.rng);
+        entity.age = age;
         entity.pickup_delay = pickup_delay;
         entity.thrower = thrower;
         self.entities.add_item(entity);
@@ -222,6 +235,7 @@ impl Game {
                 for id in &gone {
                     player.tracking.remove(id);
                 }
+                player.remove_untracked_bars();
                 player.send(&play::RemoveEntities(&gone));
             }
         }
@@ -239,6 +253,12 @@ impl Game {
                 } else if visible(entities, slot, player) && player.out.can_send_bulk() {
                     has_viewers = true;
                     player.tracking.insert(id);
+                    if slot.is_mob()
+                        && entities.mob(slot).type_id.name()
+                            == crate::entity::mob::vanilla::wither::NAME
+                    {
+                        player.bossbars.push((id, entities.mob(slot).uuid));
+                    }
                     let packets = pairing_packets.get_or_insert_with(|| match slot.pool() {
                         ITEMS => pairing(entities.item(slot), self.item_entity_type)
                             .into_iter()
@@ -380,6 +400,7 @@ impl Game {
                 .filter(|id| player.tracking.remove(id))
                 .collect();
             if !seen.is_empty() {
+                player.remove_untracked_bars();
                 player.send(&play::RemoveEntities(&seen));
             }
         }

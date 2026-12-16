@@ -1,4 +1,4 @@
-//! Flight state for blaze and ghast fireballs and thrown items.
+//! Flight state for fireballs, Wither skulls and thrown items.
 
 use std::sync::Arc;
 
@@ -10,6 +10,14 @@ use super::projectile::{Flight, Thrown, angles, length_squared};
 
 pub const SMALL_NAME: &str = "minecraft:small_fireball";
 pub const LARGE_NAME: &str = "minecraft:fireball";
+pub const SKULL_NAME: &str = "minecraft:wither_skull";
+
+#[derive(Clone, Copy)]
+pub enum Blast {
+    Fireball(i8),
+    Skull { blue: bool },
+}
+
 pub const ICE_NAME: &str = "minecraft:ice_ball";
 const THROW_FLIGHT: Flight = Flight {
     gravity: 0.03,
@@ -45,7 +53,7 @@ pub struct Fireball {
     pub player_pearl: bool,
     pub no_gravity: bool,
     pub flight_ticks: u8,
-    pub explosion_power: Option<i8>,
+    pub blast: Option<Blast>,
     pub extra: Option<Arc<Compound>>,
 }
 
@@ -69,7 +77,7 @@ impl Fireball {
             player_pearl: false,
             no_gravity: false,
             flight_ticks: 0,
-            explosion_power: None,
+            blast: None,
             extra: None,
         };
         fireball.aim(direction);
@@ -90,8 +98,11 @@ impl Fireball {
     pub fn name(&self) -> &'static str {
         if let Some(kind) = self.thrown {
             kind.projectile().name
-        } else if self.explosion_power.is_some() {
-            LARGE_NAME
+        } else if let Some(blast) = self.blast {
+            match blast {
+                Blast::Skull { .. } => SKULL_NAME,
+                Blast::Fireball(_) => LARGE_NAME,
+            }
         } else {
             SMALL_NAME
         }
@@ -148,7 +159,7 @@ impl Fireball {
 
     pub fn hitbox(&self) -> Aabb {
         let [x, y, z] = self.pos;
-        let size = if self.explosion_power.is_some() {
+        let size = if matches!(self.blast, Some(Blast::Fireball(_))) {
             1.0
         } else if self.thrown == Some(Thrown::Wind) {
             0.3125
@@ -166,8 +177,10 @@ impl Fireball {
 
     /// This tick's velocity, including acceleration and drag.
     pub fn accelerate(&mut self, wet: bool) {
-        if let Some(kind) = self.thrown {
+        if self.thrown.is_some() || matches!(self.blast, Some(Blast::Skull { .. })) {
             self.flight_ticks = self.flight_ticks.saturating_add(1);
+        }
+        if let Some(kind) = self.thrown {
             if kind == Thrown::Spit {
                 self.removed |= wet;
                 THROW_FLIGHT.apply_drag(&mut self.velocity, false);
@@ -201,7 +214,13 @@ impl Fireball {
             return;
         }
         let speed = self.velocity.iter().map(|v| v * v).sum::<f64>().sqrt();
-        let inertia = if wet { WATER_INERTIA } else { AIR_INERTIA };
+        let inertia = if wet {
+            WATER_INERTIA
+        } else if matches!(self.blast, Some(Blast::Skull { blue: true })) {
+            0.73_f32 as f64
+        } else {
+            AIR_INERTIA
+        };
         for axis in &mut self.velocity {
             let push = if speed > 0.0 {
                 *axis / speed * self.power

@@ -58,7 +58,7 @@ pub enum Dispense {
 /// or golem construction) before updating the slot and playing feedback.
 #[derive(Clone, Debug)]
 pub enum Completion {
-    Pumpkin,
+    Placed,
     Shears(ItemStack),
     Bottle(i32, ItemStack),
 }
@@ -286,7 +286,7 @@ impl Pulse {
 
     pub(crate) fn complete(self, level: &mut BlockWorld<'_>, pending: Completion) {
         match pending {
-            Completion::Pumpkin => self.consume(level, Feedback::Click),
+            Completion::Placed => self.consume(level, Feedback::Click),
             Completion::Shears(stack) => self.wear(level, &stack, 1, Feedback::Click),
             Completion::Bottle(count, result) => self.exchange(
                 level,
@@ -480,6 +480,20 @@ impl Pulse {
                     }
                 }
                 Action::Equip => return target(level, Target::Equip),
+                Action::Wither => {
+                    if !state.data().is_air()
+                        || level
+                            .world()
+                            .and_then(|world| {
+                                crate::block::vanilla::wither::find(world, front, false)
+                            })
+                            .is_none()
+                        || !level.set_block(front, block::WITHER_SKELETON_SKULL, flags::DEFAULT)
+                    {
+                        continue;
+                    }
+                    return self.release(level, Dispense::Finish(self.slot, Completion::Placed));
+                }
                 Action::Pumpkin => {
                     if !state.data().is_air()
                         || !tags::block::COPPER.contains(level.block(below).block().0)
@@ -489,7 +503,7 @@ impl Pulse {
                     if !level.set_block(front, block::CARVED_PUMPKIN, flags::DEFAULT) {
                         continue;
                     }
-                    return self.release(level, Dispense::Finish(self.slot, Completion::Pumpkin));
+                    return self.release(level, Dispense::Finish(self.slot, Completion::Placed));
                 }
                 Action::Place => {
                     let min = [front.x, front.y, front.z].map(f64::from);

@@ -307,35 +307,46 @@ impl Game {
             } else {
                 continue;
             };
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-            for &part in &parts {
-                let state = level.block(part);
-                level.set_block(part, block::AIR, flags::SEND);
-                level.level_event(
-                    None,
-                    glowberry_protocol::packets::block::LevelEvent::DESTROY_BLOCK,
-                    part,
-                    i32::from(state.id()),
-                );
-            }
-            let effects = level.effects;
-            self.apply_effects(effects);
-            let centre = [
-                f64::from(feet.x) + 0.5,
-                f64::from(feet.y) + 0.05,
-                f64::from(feet.z) + 0.5,
-            ];
-            if let Ok(golem) = self.summon(name, centre, nbt) {
-                self.summon_criteria(golem);
-            }
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-            for part in parts {
-                level.notify_neighbours(part, block::AIR.block());
-            }
-            let effects = level.effects;
-            self.apply_effects(effects);
+            self.build_mob(name, nbt, &parts, feet, 0.05);
             return;
         }
+    }
+
+    pub(super) fn build_mob(
+        &mut self,
+        name: &str,
+        nbt: Compound,
+        parts: &[BlockPos],
+        feet: BlockPos,
+        offset: f64,
+    ) {
+        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        for &part in parts {
+            let state = level.block(part);
+            level.set_block(part, block::AIR, flags::SEND);
+            level.level_event(
+                None,
+                glowberry_protocol::packets::block::LevelEvent::DESTROY_BLOCK,
+                part,
+                i32::from(state.id()),
+            );
+        }
+        let effects = level.effects;
+        self.apply_effects(effects);
+        let centre = [
+            f64::from(feet.x) + 0.5,
+            f64::from(feet.y) + offset,
+            f64::from(feet.z) + 0.5,
+        ];
+        if let Ok(entity) = self.summon(name, centre, nbt) {
+            self.summon_criteria(entity);
+        }
+        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        for &part in parts {
+            level.notify_neighbours(part, block::AIR.block());
+        }
+        let effects = level.effects;
+        self.apply_effects(effects);
     }
 
     fn snow_trail(&mut self, slot: Slot) {
@@ -753,12 +764,12 @@ impl Game {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::game::entity_chunks::tests::{TestWorld, join_probe, load, open_game};
     use glowberry_data::ItemId;
 
-    fn setup() -> (TestWorld, Game) {
+    pub(in crate::game::mobs) fn setup() -> (TestWorld, Game) {
         let dir = TestWorld(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
         let mut game = open_game(&dir.0);
         game.world.set_difficulty(Difficulty::Hard);
@@ -766,7 +777,7 @@ mod tests {
         load(&mut game, ChunkPos { x: 0, z: 0 });
         (dir, game)
     }
-    fn reload(game: &mut Game, s: Slot) {
+    pub(in crate::game::mobs) fn reload(game: &mut Game, s: Slot) {
         let nbt = StoredEntity::Mob(game.entities.mob(s).clone())
             .into_nbt()
             .unwrap();

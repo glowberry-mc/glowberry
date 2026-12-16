@@ -370,6 +370,7 @@ impl Game {
 
         // The client starts its world afresh: no chunks, no entities.
         player.tracking.clear();
+        player.remove_untracked_bars();
         player.chunks = ChunkSender::new();
         player.digging = survival::Digging::default();
         player.position = position;

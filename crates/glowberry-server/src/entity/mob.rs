@@ -435,6 +435,7 @@ pub struct Split {
 /// Flight goals supply their own steering before the shared movement tick.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum FlightGoal {
+    Wither,
     Roost,
     Charge,
     Drift,
@@ -1776,7 +1777,10 @@ impl Mob {
         if self.pos[1] < f64::from(MIN_Y - 64) {
             result.damage = Some((Hazard::Void, f32::MAX));
         }
-        let airborne = !matches!(self.ty.hooks.flight, None | Some(FlightGoal::Roost));
+        let airborne = !matches!(
+            self.ty.hooks.flight,
+            None | Some(FlightGoal::Roost | FlightGoal::Wither)
+        );
         let friction = if wet
             && !self.no_ai
             && let Some(kind) = swimmer

@@ -32,6 +32,7 @@ mod spider;
 mod variants;
 mod village;
 mod witch;
+mod wither;
 
 use bytes::Bytes;
 use glowberry_data::{
@@ -516,6 +517,7 @@ impl Game {
         let flight = self.entities.mob(slot).ty.hooks.flight;
         match flight {
             Some(FlightGoal::Roost) => self.fly_bat(slot),
+            Some(FlightGoal::Wither) => self.fly_wither(slot),
             Some(FlightGoal::Drift) => self.fly_ghast(slot),
             Some(FlightGoal::Swoop) => self.fly_phantom(slot),
             Some(FlightGoal::Perch) if self.fly_parrot(slot, target) => return,
@@ -767,6 +769,16 @@ impl Game {
         // Credit a player for their projectiles independently of which item hit.
         let player_attack = melee || ((arrow || thrown) && attacker.is_some());
         let victim = self.entities.mob(slot).type_id.name();
+        if victim == vanilla::wither::NAME && !kind.has(tags::damage_type::BYPASSES_INVULNERABILITY)
+        {
+            let mob = self.entities.mob(slot);
+            if vanilla::wither::remaining(mob) > 0
+                || (arrow && mob.health <= mob.max_health() / 2.)
+                || kind.has(tags::damage_type::WITHER_IMMUNE_TO)
+            {
+                return false;
+            }
+        }
         if victim == vanilla::creaking::NAME
             && !kind.has(tags::damage_type::BYPASSES_INVULNERABILITY)
             && let Some(pos) = vanilla::creaking::home(self.entities.mob(slot))
@@ -1137,6 +1149,14 @@ impl Game {
                 let pack =
                     (vanilla::mounts::columns(mob) > 0).then(|| vanilla::mounts::Menu::read(mob));
                 let equipped = loot::mob_equipment_drops(mob, drop_bonus, &mut self.rng);
+                if victim == vanilla::wither::NAME {
+                    // A freshly dropped star lasts twice as long as ordinary loot.
+                    self.mob_drop_aged(
+                        pos,
+                        loot::farm_stack("nether_star", 1),
+                        -crate::entity::item::LIFETIME,
+                    );
+                }
                 for stack in drops.into_iter().chain(carried).chain(equipped) {
                     self.mob_drop(pos, stack);
                 }
@@ -1337,12 +1357,16 @@ impl Game {
     }
 
     pub(super) fn mob_drop(&mut self, pos: [f64; 3], stack: ItemStack) {
+        self.mob_drop_aged(pos, stack, 0);
+    }
+
+    fn mob_drop_aged(&mut self, pos: [f64; 3], stack: ItemStack, age: i16) {
         let vel = [
             self.rng.between_f64(-0.1, 0.1),
             0.2,
             self.rng.between_f64(-0.1, 0.1),
         ];
-        self.spawn_item(pos, vel, stack, BLOCK_DROP_DELAY, None);
+        self.spawn_aged_item(pos, vel, stack, BLOCK_DROP_DELAY, None, age);
     }
 
     fn mob_sound(&mut self, slot: Slot, action: MobSound, volume: f32) {
@@ -1457,6 +1481,9 @@ impl Game {
         let dirty = mob.sync.dirty;
         if dirty && has_viewers {
             updates.push(metadata(mob, false));
+            if mob.type_id.name() == vanilla::wither::NAME {
+                updates.push(wither::progress(mob));
+            }
         }
         mob.sync.dirty = false;
         mob.sync.clear_arrows_changed();
@@ -1566,6 +1593,9 @@ pub(super) fn pairing(mob: &Mob) -> SmallVec<[Bytes; 3]> {
         velocity: mob.sync.velocity,
     });
     let mut packets: SmallVec<[Bytes; 3]> = smallvec::smallvec![add, metadata(mob, true)];
+    if mob.type_id.name() == vanilla::wither::NAME {
+        packets.push(wither::bar(mob));
+    }
     if let Some(kind) = mob.ty.hooks.mount {
         use glowberry_data::attribute as attr;
         packets.push(encode(&play::UpdateAttributes {

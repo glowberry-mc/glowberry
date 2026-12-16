@@ -272,6 +272,9 @@ pub enum Effect<D> {
         pos: BlockPos,
         hand: Hand,
     },
+    BuildWither {
+        pos: BlockPos,
+    },
     BuildDefender {
         pos: BlockPos,
     },

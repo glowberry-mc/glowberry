@@ -523,3 +523,15 @@ added between loads. Use a `transfer_reload` prefix for the ticker trace.
 Each restart case runs in its own world and resumes in a second JVM.
 Keep each reload plot inside one chunk away from the forced spawn area.
 The probe does not check tick order between chunks.
+
+## Wither
+
+Two dispensers fire together. Only one faces a complete base and two skulls.
+Compare placement, removal order, block events, dispenser feedback and
+the first ticks of the boss in a fresh directory.
+
+```sh
+export GLOWBERRY_REDSTONE_LAYOUTS="$PWD/tools/redstone-probe/wither.txt"
+tools/redstone-probe/run.sh "$ref" "$GLOWBERRY_REDSTONE_LAYOUTS"
+GLOWBERRY_REDSTONE_TRACE="$ref/vanilla.txt" cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
+```
