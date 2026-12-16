@@ -62,6 +62,8 @@ enum Kind<'a> {
     Use([i32; 3]),
     Emit([i32; 3], &'a str),
     Touch([i32; 3], &'a str),
+    Walk([i32; 3]),
+    Stride,
     Stand([i32; 3]),
     Reload([i32; 3]),
     Unload,
@@ -164,6 +166,8 @@ fn parse(layouts: &str) -> Vec<Layout<'_>> {
             "open" | "close" => {
                 Kind::Viewer([number(2), number(3), number(4)], fields[1] == "open")
             }
+            "stride" => Kind::Stride,
+            "walk" => Kind::Walk([number(2), number(3), number(4)]),
             "stand" => Kind::Stand([number(2), number(3), number(4)]),
             "unload" => Kind::Unload,
             "restart" => Kind::Restart,
@@ -263,12 +267,31 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
         }
         Kind::Emit([x, y, z], text) => {
             let name = text.split(':').next().unwrap();
+            let (name, offset) = match name.split_once('@') {
+                Some((n, o)) => {
+                    let mut coords = o.split(',');
+                    (
+                        n,
+                        Some(std::array::from_fn::<f64, 3, _>(|_| {
+                            coords.next().unwrap().parse().unwrap()
+                        })),
+                    )
+                }
+                None => (name, None),
+            };
             let id = glowberry_data::StaticRegistry::get("minecraft:game_event")
                 .unwrap()
                 .id_of(&format!("minecraft:{name}"))
                 .unwrap();
             let pos = BlockPos::new(x, layout.y + y, z);
-            let source = crate::world::vibrations::centre(pos);
+            let source = match offset {
+                Some(o) => [
+                    f64::from(pos.x) + o[0],
+                    f64::from(pos.y) + o[1],
+                    f64::from(pos.z) + o[2],
+                ],
+                None => crate::world::vibrations::centre(pos),
+            };
             let affected = text.ends_with(":affected").then(|| game.world.block(pos));
             game.world.game_event(
                 &game.rules,
@@ -303,6 +326,37 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
         }
         Kind::Button([x, y, z], button) => {
             crate::block::lectern::button(&mut level, BlockPos::new(x, layout.y + y, z), button);
+        }
+        Kind::Walk([x, y, z]) => {
+            let at = BlockPos::new(x, layout.y + y, z);
+            let height = if game.world.block(at) == glowberry_data::block::AIR {
+                0.
+            } else {
+                0.0625
+            };
+            let pos = [
+                f64::from(x) + 0.5,
+                f64::from(at.y) + height,
+                f64::from(z) + 0.5,
+            ];
+            if game.players.is_empty() {
+                join_probe(game, pos);
+            }
+            let p = &mut game.players[0];
+            p.position = pos;
+            p.on_ground = true;
+            p.game_mode = glowberry_protocol::packets::play::GameMode::Survival;
+            p.sneaking = false;
+            p.flying = false;
+            p.step_distance = 0.;
+            p.motion.reset_position();
+            return;
+        }
+        Kind::Stride => {
+            let from = game.players[0].position;
+            game.players[0].position[0] += 0.25;
+            game.moved(0, from, true);
+            return;
         }
         Kind::Stand([x, y, z]) => {
             let below = game.world.block(BlockPos::new(x, layout.y + y - 1, z));
@@ -1230,6 +1284,11 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
         if case == "bulb_rod" && kind == "n" && rest.starts_with("lightning_bolt ") {
             continue;
         }
+        // The walking client plays its own footsteps. Compare the sensor's
+        // signal and click, which depend on the exact tick of the step.
+        if matches!(case, "sculk_walk" | "sculk_carpet") && kind == "p" && rest.contains(".step ") {
+            continue;
+        }
         // Player footsteps need the distance walked before the stroke.
         if case == "stroke_drag" && kind == "p" && rest.starts_with("block.stone.step ") {
             continue;
@@ -1936,50 +1995,66 @@ fn jukebox_listeners_match_storage_probe() {
 }
 
 #[test]
-#[ignore = "time step dispatch with no listeners in an occupied world"]
+#[ignore = "time step dispatch with and without nearby listeners"]
 fn vibration_dispatch_benchmark() {
     use std::{hint::black_box, time::Instant};
     const MOBS: usize = 1000;
-    let dir =
-        TestWorld(std::env::temp_dir().join(format!("glowberry-vibrations-{}", Uuid::new_v4())));
-    let mut game = open_game(&dir.0);
-    for x in -2..10 {
-        for z in -2..7 {
-            load(&mut game, ChunkPos { x, z });
-        }
-    }
-    for i in 0..MOBS {
-        let pos = [(i % 40 * 3) as f64 + 0.5, -60., (i / 40 * 3) as f64 + 0.5];
-        game.summon("minecraft:pig", pos, glowberry_nbt::Compound::new())
-            .unwrap();
-    }
-    assert!(!game.world.listening());
-    let positions: Vec<_> = game
-        .entities
-        .mob_slots()
-        .map(|slot| game.entities.mob(slot).pos)
-        .collect();
-    assert_eq!(positions.len(), MOBS);
-    let mut samples = [0u128; 11];
-    for sample in &mut samples {
-        step(&mut game);
-        let start = Instant::now();
-        for _ in 0..1000 {
-            for &pos in &positions {
-                black_box(&mut game.world).game_event(
-                    &game.rules,
-                    glowberry_data::game_event::STEP,
-                    pos,
-                    false,
-                    None,
-                );
+    for (label, sensors) in [
+        ("none", vec![]),
+        ("one far", vec![BlockPos::new(150, -60, -25)]),
+        (
+            "16 among",
+            (0..16)
+                .map(|i| BlockPos::new(8 + (i % 4) * 30, -59, 8 + (i / 4) * 20))
+                .collect(),
+        ),
+    ] {
+        let dir = TestWorld(
+            std::env::temp_dir().join(format!("glowberry-vibrations-{}", Uuid::new_v4())),
+        );
+        let mut game = open_game(&dir.0);
+        for x in -2..10 {
+            for z in -2..7 {
+                load(&mut game, ChunkPos { x, z });
             }
         }
-        *sample = start.elapsed().as_nanos();
+        for i in 0..MOBS {
+            let pos = [(i % 40 * 3) as f64 + 0.5, -60., (i / 40 * 3) as f64 + 0.5];
+            game.summon("minecraft:pig", pos, glowberry_nbt::Compound::new())
+                .unwrap();
+        }
+        for &pos in &sensors {
+            game.world
+                .set_block(pos, glowberry_data::block::SCULK_SENSOR);
+        }
+        let positions: Vec<_> = game
+            .entities
+            .mob_slots()
+            .map(|slot| game.entities.mob(slot).pos)
+            .collect();
+        assert_eq!(positions.len(), MOBS);
+        assert_eq!(game.world.listening(), !sensors.is_empty());
+        let mut samples = [0u128; 11];
+        for sample in &mut samples {
+            step(&mut game);
+            let start = Instant::now();
+            for _ in 0..100 {
+                for &pos in &positions {
+                    black_box(&mut game.world).game_event(
+                        &game.rules,
+                        glowberry_data::game_event::STEP,
+                        pos,
+                        false,
+                        None,
+                    );
+                }
+            }
+            *sample = start.elapsed().as_nanos();
+        }
+        samples.sort_unstable();
+        eprintln!(
+            "{label}: median {:.3} ns per step",
+            samples[5] as f64 / 100_000.
+        );
     }
-    samples.sort_unstable();
-    eprintln!(
-        "median {:.3} ns per step (1000 pigs, 108 chunks)",
-        samples[5] as f64 / 1_000_000.
-    );
 }

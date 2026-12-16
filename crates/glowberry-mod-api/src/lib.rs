@@ -28,8 +28,25 @@ pub struct Mod {
     pub register: fn(&mut dyn Registrar) -> Result<(), String>,
 }
 
+/// An event delivered to a registered block on the game thread.
+#[derive(Clone, Copy, Debug)]
+pub struct GameEvent {
+    pub listener: BlockPos,
+    pub state: BlockState,
+    pub event: &'static str,
+    pub source: [f64; 3],
+    pub sneaking: bool,
+    pub affected: Option<BlockState>,
+}
+
+pub type GameEventHandler = Box<dyn Fn(GameEvent) + Send + Sync>;
+
 pub trait Registrar {
     fn tag(&self, registry: &str, name: &str) -> Option<TagKey>;
+    /// Listen within 1 to 16 blocks, measured between block centres.
+    fn listen(&mut self, block: &str, radius: u8, handler: GameEventHandler) -> Result<(), String>;
+    /// Give a registered game event a sensor frequency from 1 to 15.
+    fn vibration(&mut self, event: &str, frequency: u8) -> Result<(), String>;
     fn after_block_break(&mut self, handler: Box<dyn BreakHandler>);
 }
 

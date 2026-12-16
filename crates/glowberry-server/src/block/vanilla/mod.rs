@@ -59,6 +59,7 @@ impl Rules {
     pub fn vanilla() -> Self {
         let blocks = StaticRegistry::get("minecraft:block").expect("block registry");
         let mut rules = Rules::new();
+        rules.register_vanilla_vibrations();
         for (index, name) in blocks.entries.iter().enumerate() {
             let block = BlockId(index as u16);
             let name = name.strip_prefix("minecraft:").unwrap();

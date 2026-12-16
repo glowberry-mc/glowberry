@@ -8,7 +8,12 @@ use azalea::protocol::packets::game::{
 pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
     match event {
         Event::Init => match check(&bot).await {
-            Ok(()) => std::process::exit(0),
+            Ok(()) => {
+                println!(
+                    "Sculk sensor lit the lamp for footsteps and a goat horn, and stayed quiet while sneaking"
+                );
+                std::process::exit(0)
+            }
             Err(error) => {
                 eprintln!("sculk test failed: {error:#}");
                 std::process::exit(1)

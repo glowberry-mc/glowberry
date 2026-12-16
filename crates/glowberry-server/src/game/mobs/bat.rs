@@ -51,6 +51,15 @@ impl Game {
             return;
         }
 
+        if mob.ticks.is_multiple_of(3) {
+            self.world.game_event(
+                &self.rules,
+                glowberry_data::game_event::FLAP,
+                mob.pos,
+                false,
+                None,
+            );
+        }
         // The target is only a few blocks away. Recover its nearest coordinate
         // from each low byte, including across zero and chunk boundaries.
         let origin = [at.x, at.y, at.z];

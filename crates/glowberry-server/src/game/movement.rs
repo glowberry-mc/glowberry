@@ -567,6 +567,7 @@ impl Game {
         let terrain = Nearby::new(&self.world, p);
         let mut impact = 0.;
         let mut wear = false;
+        let mut glide = false;
         if p.gliding() {
             // A climbable block accepts the request, then takes over travel on
             // this tick, unless it is tagged as one a glider passes through.
@@ -580,6 +581,7 @@ impl Game {
             }
         }
         if p.gliding() {
+            glide = p.motion.wing.is_multiple_of(10);
             wear = p.motion.wing == 20 && !p.may_fly();
             p.motion.wing = 1 + p.motion.wing % 20;
             let speed = p.motion.velocity();
@@ -676,6 +678,15 @@ impl Game {
         }
         // The eye check uses the previous tick's pose before a low roof forces a crawl.
         p.fit_stance(&terrain);
+        if glide {
+            self.world.game_event(
+                &self.rules,
+                glowberry_data::game_event::ELYTRA_GLIDE,
+                p.position,
+                false,
+                None,
+            );
+        }
         if before != (p.pose(), p.shared_flags()) {
             self.sync_player_use(index);
         }

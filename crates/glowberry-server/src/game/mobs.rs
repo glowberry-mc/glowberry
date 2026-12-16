@@ -644,14 +644,13 @@ impl Game {
         if result.ambient {
             self.mob_sound(slot, MobSound::Ambient, 1.0);
         }
-        if result.step && self.world.listening() {
+        if result.step {
             let mob = self.entities.mob(slot);
-            self.world.game_event(
+            self.world.foot_event(
                 &self.rules,
                 glowberry_data::game_event::STEP,
                 mob.pos,
                 false,
-                None,
             );
         }
         if result.step && hooks.block_steps {
@@ -1359,6 +1358,13 @@ impl Game {
         let mob = self.entities.mob(slot);
         let mut pos = mob.pos;
         if let Some(shear) = result.shearing {
+            self.world.game_event(
+                &self.rules,
+                glowberry_data::game_event::SHEAR,
+                pos,
+                false,
+                None,
+            );
             pos[1] += shear.drop_height;
             if !mob.flags.silent() {
                 self.attached_sound(slot, result.sound, source, result.pitch, None);

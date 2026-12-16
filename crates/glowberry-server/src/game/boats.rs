@@ -63,6 +63,13 @@ impl Game {
         }
         boat.id = self.next_entity_id;
         self.next_entity_id += 1;
+        self.world.game_event(
+            &self.rules,
+            glowberry_data::game_event::ENTITY_PLACE,
+            boat.pos,
+            false,
+            None,
+        );
         self.entities.add_boat(boat);
     }
 
@@ -297,6 +304,13 @@ impl Game {
                 && !tags::entity_type::CANNOT_BE_PUSHED_ONTO_BOATS
                     .contains(self.entities.mob(other).type_id.0)
             {
+                self.world.game_event(
+                    &self.rules,
+                    glowberry_data::game_event::ENTITY_MOUNT,
+                    pos,
+                    false,
+                    None,
+                );
                 self.entities.mount(slot, other);
                 self.send_seats(id);
                 continue;

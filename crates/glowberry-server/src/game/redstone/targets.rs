@@ -115,6 +115,13 @@ impl Game {
             } else {
                 continue;
             };
+            self.world.game_event(
+                &self.rules,
+                glowberry_data::game_event::EQUIP,
+                pos,
+                false,
+                None,
+            );
             self.broadcast_entity(
                 id,
                 encode(&SetEquipment {
@@ -145,6 +152,13 @@ impl Game {
         let Ok(slot) = self.summon(kind.name(), pos, data) else {
             return false;
         };
+        self.world.game_event(
+            &self.rules,
+            glowberry_data::game_event::ENTITY_PLACE,
+            pos,
+            false,
+            None,
+        );
         if let Some((name, volume, pitch, source)) = self.mob_voice(slot, MobSound::Ambient, 1.) {
             self.dispenser_sound(pos, SoundEventId::from_name(name), volume, pitch, source);
         }

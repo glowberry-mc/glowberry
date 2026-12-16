@@ -91,6 +91,13 @@ impl Game {
     pub(super) fn spawn_cart(&mut self, mut cart: Cart) {
         cart.id = self.next_entity_id;
         self.next_entity_id += 1;
+        self.world.game_event(
+            &self.rules,
+            glowberry_data::game_event::ENTITY_PLACE,
+            cart.pos,
+            false,
+            None,
+        );
         self.entities.add_cart(cart);
     }
 
@@ -447,6 +454,13 @@ impl Game {
                 && vx * vx + vz * vz > 0.01
                 && self.entities.links.riders(id).next().is_none()
             {
+                self.world.game_event(
+                    &self.rules,
+                    glowberry_data::game_event::ENTITY_MOUNT,
+                    pos,
+                    false,
+                    None,
+                );
                 self.entities.mount(slot, other);
                 self.send_seats(id);
                 continue;

@@ -142,6 +142,13 @@ impl Game {
             self.entities
                 .mob_mut(slot)
                 .equip_loot("body", &held.with_count(1));
+            self.world.game_event(
+                &self.rules,
+                glowberry_data::game_event::EQUIP,
+                self.entities.mob(slot).pos,
+                false,
+                None,
+            );
             self.sync_mount_equipment(slot);
         } else {
             if tame && self.riding_interaction(index, slot, hand) {

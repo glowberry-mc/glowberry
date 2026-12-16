@@ -6,4 +6,5 @@ case sculk_restart 96 60 -1 1 0 0 15 7
 0 place 2 0 4 redstone_wire
 1 emit 14 0 2 eat
 6 restart
+6 emit 3 0 2 step
 34 emit 12 0 2 step
