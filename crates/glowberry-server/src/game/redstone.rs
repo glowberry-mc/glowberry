@@ -357,7 +357,7 @@ impl super::Game {
         moving.append(&mut self.world.moving_blocks);
         self.world.moving_blocks = moving;
         for frame in frames {
-            self.hit_frame(frame, false, true);
+            self.hit_hanging(frame, false, true);
         }
         self.apply_effects(effects);
     }

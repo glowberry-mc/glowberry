@@ -91,6 +91,7 @@ mod food;
 mod frames;
 mod furnaces;
 mod maps;
+mod paintings;
 // The ABI callbacks have no native loader on WASI.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod guest;
@@ -2896,6 +2897,7 @@ mod tests {
     mod archaeology;
     mod border;
     mod fluids;
+    mod paintings;
     mod scoreboard;
     #[cfg(not(target_arch = "wasm32"))]
     mod signed_chat;

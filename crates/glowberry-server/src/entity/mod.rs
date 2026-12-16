@@ -19,6 +19,7 @@ pub mod frame;
 pub mod item;
 pub mod mob;
 pub mod orb;
+pub mod painting;
 pub mod physics;
 pub mod projectile;
 pub mod riding;
@@ -109,7 +110,8 @@ pub const CRYSTALS: usize = CARTS + 1;
 pub const BOATS: usize = CRYSTALS + 1;
 pub const FRAMES: usize = BOATS + 1;
 pub const FANGS: usize = FRAMES + 1;
-const FIRST_MOB: usize = FANGS + 1;
+pub const PAINTINGS: usize = FANGS + 1;
+const FIRST_MOB: usize = PAINTINGS + 1;
 
 #[derive(Clone)]
 pub struct Fangs {
@@ -179,6 +181,7 @@ pub struct Entities {
     fangs: Pool<Fangs>,
     crystals: Pool<Crystal>,
     frames: Pool<frame::Frame>,
+    paintings: Pool<painting::Painting>,
     mobs: Vec<Pool<Mob>>,
     pub links: riding::Links,
     /// Victim id to attacker id and victim tick. Only mobs hit in this session need an entry.
@@ -323,12 +326,25 @@ impl Entities {
         self.insert(slot, id, pos)
     }
 
+    pub fn painting(&self, slot: Slot) -> &painting::Painting {
+        self.paintings.get(slot)
+    }
+    pub fn painting_mut(&mut self, slot: Slot) -> &mut painting::Painting {
+        self.paintings.get_mut(slot)
+    }
+    pub fn add_painting(&mut self, entity: painting::Painting) -> Slot {
+        let (id, pos) = (entity.id, entity.position());
+        let slot = self.paintings.add(PAINTINGS, entity);
+        self.insert(slot, id, pos)
+    }
+
     pub fn frame(&self, slot: Slot) -> &frame::Frame {
         self.frames.get(slot)
     }
     pub fn frame_mut(&mut self, slot: Slot) -> &mut frame::Frame {
         self.frames.get_mut(slot)
     }
+    #[cfg(test)]
     pub fn frames(&self) -> impl Iterator<Item = &frame::Frame> {
         self.frames
             .entries
@@ -613,6 +629,9 @@ impl Entities {
                 let crystal = self.crystal(slot);
                 (!crystal.removed).then(|| StoredEntity::Crystal(crystal.clone()))
             }
+            PAINTINGS => {
+                (!self.removed(slot)).then(|| StoredEntity::Painting(self.painting(slot).clone()))
+            }
             FRAMES => (!self.removed(slot)).then(|| StoredEntity::Frame(self.frame(slot).clone())),
             _ => self.snapshot_mob(slot),
         }
@@ -625,7 +644,7 @@ impl Entities {
             ARROWS => self.arrow(slot).on_ground,
             FALLING_BLOCKS => self.falling_block(slot).on_ground,
             TNT => self.tnt(slot).on_ground,
-            FRAMES | FANGS => false,
+            FRAMES | PAINTINGS | FANGS => false,
             CRYSTALS => self.crystal(slot).on_ground,
             CARTS => self.cart(slot).on_ground,
             BOATS => self.boat(slot).on_ground,
@@ -671,6 +690,7 @@ impl Entities {
                 let crystal = self.crystal(slot);
                 (!crystal.removed).then(|| cube(crystal.pos, 1.0))
             }
+            PAINTINGS => (!self.removed(slot)).then(|| self.painting(slot).bounds()),
             FRAMES => (!self.removed(slot)).then(|| self.frame(slot).bounds()),
             EYES | FANGS => None,
             CARTS => {
@@ -757,6 +777,10 @@ impl Entities {
                 let crystal = self.crystal(slot);
                 (crystal.id, crystal.uuid, crystal.pos)
             }
+            PAINTINGS => {
+                let p = self.painting(slot);
+                (p.id, p.uuid, p.position())
+            }
             FRAMES => {
                 let f = self.frame(slot);
                 (f.id, f.uuid, f.position())
@@ -807,6 +831,7 @@ impl Entities {
             FANGS => ("minecraft:evoker_fangs", &self.fangs(slot).saved.extra),
             CLOUDS => (cloud::NAME, &self.cloud(slot).saved.extra),
             BOBBERS => (bobber::NAME, &self.bobber(slot).extra),
+            PAINTINGS => (painting::NAME, &self.painting(slot).saved.extra),
             FRAMES => (self.frame(slot).name(), &self.frame(slot).saved.extra),
             CRYSTALS => (crystal::NAME, &self.crystal(slot).saved.extra),
             EYES => (eye::NAME, &self.eye(slot).saved.extra),
@@ -833,6 +858,7 @@ impl Entities {
             }
             CARTS => &mut self.cart_mut(slot).cargo.saved.extra,
             BOATS => &mut self.boat_mut(slot).cargo.saved.extra,
+            PAINTINGS => &mut self.painting_mut(slot).saved.extra,
             FRAMES => &mut self.frame_mut(slot).saved.extra,
             CRYSTALS => &mut self.crystal_mut(slot).saved.extra,
             EYES => &mut self.eye_mut(slot).saved.extra,
@@ -855,6 +881,7 @@ impl Entities {
             BOATS => self.boat(slot).removed,
             CLOUDS => self.cloud(slot).removed,
             BOBBERS => self.bobber(slot).removed,
+            PAINTINGS => self.painting(slot).removed,
             FRAMES => self.frame(slot).removed,
             CRYSTALS => self.crystal(slot).removed,
             EYES => self.eye(slot).expired(),
@@ -912,6 +939,7 @@ impl Entities {
                 BOATS => self.boats.remove(slot),
                 CLOUDS => self.clouds.remove(slot),
                 BOBBERS => self.bobbers.remove(slot),
+                PAINTINGS => self.paintings.remove(slot),
                 FRAMES => self.frames.remove(slot),
                 CRYSTALS => self.crystals.remove(slot),
                 EYES => self.eyes.remove(slot),
@@ -937,7 +965,7 @@ impl Entities {
 
     /// A rising block can move an entity across a section boundary. Finish
     /// the spatial query before changing any of the section lists. Return
-    /// displaced frames for the game to break once the borrow ends.
+    /// displaced hanging entities for the game to break once the borrow ends.
     pub fn lift_above(&mut self, area: &Aabb) -> smallvec::SmallVec<[Slot; 4]> {
         self.displace(area, |_, _, bounds| {
             Some([0.0, area.max[1] - bounds.min[1], 0.0])
@@ -972,7 +1000,7 @@ impl Entities {
             CARTS => &mut self.cart_mut(slot).velocity,
             BOATS => &mut self.boat_mut(slot).velocity,
             BOBBERS => &mut self.bobber_mut(slot).velocity,
-            EYES | CRYSTALS | FANGS | FRAMES | CLOUDS => return,
+            EYES | CRYSTALS | FANGS | FRAMES | PAINTINGS | CLOUDS => return,
             _ => &mut self.mob_mut(slot).vel,
         };
         velocity[axis] = speed;
@@ -1011,7 +1039,7 @@ impl Entities {
                 CLOUDS => &mut self.cloud_mut(slot).pos,
                 BOBBERS => &mut self.bobber_mut(slot).pos,
                 EYES | CRYSTALS | FANGS => return false,
-                FRAMES => return true,
+                FRAMES | PAINTINGS => return true,
                 _ => &mut self.mob_mut(slot).pos,
             };
             let before = *pos;

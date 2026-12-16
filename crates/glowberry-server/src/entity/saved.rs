@@ -26,6 +26,7 @@ use super::{
         },
     },
     orb::Orb,
+    painting::{self, Painting},
     projectile,
     tnt::{self, PrimedTnt},
 };
@@ -55,7 +56,7 @@ impl Default for SavedFields {
 }
 
 impl SavedFields {
-    pub(super) fn invulnerable(&self) -> bool {
+    pub(crate) fn invulnerable(&self) -> bool {
         self.extra
             .as_ref()
             .and_then(|extra| extra.bool("Invulnerable"))
@@ -134,6 +135,7 @@ pub enum StoredEntity {
     Fireball(Fireball),
     Cloud(Cloud),
     Crystal(Crystal),
+    Painting(Painting),
     Frame(super::frame::Frame),
     Eye(Eye),
     Fangs(super::Fangs),
@@ -155,6 +157,7 @@ impl StoredEntity {
             Self::Boat(boat) => boat.uuid,
             Self::Fireball(entity) => entity.uuid,
             Self::Cloud(entity) => entity.uuid,
+            Self::Painting(entity) => entity.uuid,
             Self::Frame(entity) => entity.uuid,
             Self::Crystal(entity) => entity.uuid,
             Self::Eye(entity) => entity.uuid,
@@ -205,6 +208,7 @@ impl StoredEntity {
             "minecraft:item_frame" | "minecraft:glow_item_frame" => {
                 read_frame(nbt, base).map(Self::Frame)
             }
+            painting::NAME => read_painting(nbt, base).map(Self::Painting),
             crystal::NAME => read_crystal(nbt, base).map(Self::Crystal),
             "minecraft:evoker_fangs" if base.velocity == [0.; 3] => {
                 Some(Self::Fangs(super::Fangs {
@@ -243,6 +247,7 @@ impl StoredEntity {
             Self::Boat(boat) => Ok(write_boat(boat)),
             Self::Fireball(entity) => Ok(write_fireball(entity)),
             Self::Cloud(entity) => Ok(write_cloud(entity)),
+            Self::Painting(entity) => Ok(write_painting(entity)),
             Self::Frame(entity) => Ok(write_frame(entity)),
             Self::Crystal(entity) => Ok(write_crystal(entity)),
             Self::Eye(entity) => Ok(write_eye(entity)),
@@ -297,6 +302,15 @@ pub fn summoned(
     nbt: &mut Compound,
     mobs: &MobRegistry,
 ) -> Option<StoredEntity> {
+    if kind == painting::NAME {
+        nbt.insert("block_pos", Tag::int_array(pos.map(|n| n.floor() as i32)));
+        if !nbt.contains("facing") {
+            nbt.insert("facing", 0i8);
+        }
+        if !nbt.contains("variant") {
+            nbt.insert("variant", painting::variants().entries[0]);
+        }
+    }
     if matches!(kind, "minecraft:item_frame" | "minecraft:glow_item_frame") {
         nbt.insert("block_pos", pos.map(|n| n.floor() as i32).to_vec());
         if !nbt.contains("Facing") {
@@ -905,6 +919,48 @@ fn write_tnt(entity: PrimedTnt) -> Compound {
     );
     nbt.remove("Health");
     nbt.insert("fuse", entity.fuse);
+    nbt
+}
+
+fn read_painting(nbt: &Compound, base: Base) -> Option<Painting> {
+    let &[x, y, z] = nbt.int_array("block_pos")? else {
+        return None;
+    };
+    Some(Painting {
+        id: 0,
+        uuid: base.uuid,
+        anchor: glowberry_protocol::packets::block::BlockPos::new(x, y, z),
+        face: *painting::FACES.get(nbt.byte("facing")? as usize)?,
+        variant: painting::variants()
+            .id_of(nbt.str("variant")?)?
+            .try_into()
+            .ok()?,
+        support_ticks: 0,
+        removed: false,
+        saved: SavedFields::read(nbt, &["block_pos", "facing", "variant"], None),
+    })
+}
+
+fn write_painting(p: Painting) -> Compound {
+    let facing = p.facing();
+    let mut nbt = Base {
+        uuid: p.uuid,
+        pos: p.position(),
+        velocity: [0.; 3],
+        rotation: [f32::from(facing) * 90., 0.],
+        on_ground: false,
+    }
+    .write(painting::NAME, p.saved);
+    nbt.remove("Health");
+    nbt.insert(
+        "block_pos",
+        Tag::int_array([p.anchor.x, p.anchor.y, p.anchor.z]),
+    );
+    nbt.insert("facing", facing as i8);
+    nbt.insert(
+        "variant",
+        painting::variants().entries[usize::from(p.variant)],
+    );
     nbt
 }
 
@@ -1962,7 +2018,7 @@ mod tests {
             return;
         }
         let registry = MobRegistry::vanilla();
-        let (mut items, mut orbs, mut mobs, mut raw) = (0, 0, 0, 0);
+        let (mut items, mut orbs, mut mobs, mut paintings, mut raw) = (0, 0, 0, 0, 0);
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             if path.extension().is_none_or(|e| e != "mca") {
@@ -2002,6 +2058,7 @@ mod tests {
                     match &entry {
                         StoredEntity::Item(_) => items += 1,
                         StoredEntity::Orb(_) => orbs += 1,
+                        StoredEntity::Painting(_) => paintings += 1,
                         StoredEntity::Mob(_) | StoredEntity::Tree(_) => mobs += 1,
                         StoredEntity::Arrow(_)
                         | StoredEntity::FallingBlock(_)
@@ -2021,7 +2078,7 @@ mod tests {
             }
         }
         eprintln!(
-            "{items} items, {orbs} orbs, {mobs} mobs and {raw} dormant roots matched vanilla NBT"
+            "{items} items, {orbs} orbs, {mobs} mobs, {paintings} paintings and {raw} dormant roots matched vanilla NBT"
         );
     }
 }

@@ -184,6 +184,141 @@ public final class MobProbe {
         dump.println("broken " + world.getBlockState(new BlockPos(8, 102, 8)));
     }
 
+    // The entity draws its own variant before placement returns. Two subsequent
+    // outputs identify the 48-bit java.util.Random state. Step back past both
+    // the first observed draw and the choice to get a seed for the replay.
+    static long paintingSeed(Entity e) {
+        long first = Integer.toUnsignedLong(e.getRandom().nextInt()) << 16;
+        long second = Integer.toUnsignedLong(e.getRandom().nextInt());
+        long mask = (1L << 48) - 1;
+        for (long state = first; state < first + 65536; state++) {
+            if (((state * 0x5deece66dL + 11) & mask) >>> 16 != second) continue;
+            long choice = (state - 11) * 0xdfe05bcb1365L;
+            return (((choice - 11) * 0xdfe05bcb1365L) & mask) ^ 0x5deece66dL;
+        }
+        throw new AssertionError("Unknown painting random source");
+    }
+
+    static void paintings(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        var p = anchor(world, 1, 4.5, 80, 4.5, false);
+        p.setGameMode(GameType.SURVIVAL);
+        var at = new BlockPos(8, 80, 8);
+        var area = new net.minecraft.world.phys.AABB(at).inflate(5);
+        var hand = InteractionHand.MAIN_HAND;
+        for (var face : net.minecraft.core.Direction.values())
+        for (int size = 1; size <= 5; size++)
+        for (int seed : List.of(0, 42, 1337, 7901)) {
+            var side = face.getAxis().isVertical() ? net.minecraft.core.Direction.EAST : face.getCounterClockWise();
+            for (int x = -1; x <= 2; x++) for (int y = -1; y <= 2; y++) {
+                var support = at.relative(side, x).above(y);
+                boolean solid = x >= -(size-1)/2 && x <= size/2 && y >= -(size-1)/2 && y <= size/2;
+                world.setBlockAndUpdate(support, (solid ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+                if (face.getAxis().isHorizontal())
+                    world.setBlockAndUpdate(support.relative(face), (size == 5 && x == 1 && y == 1 ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+            }
+            var hit = new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(at), face, at, false);
+            p.setItemInHand(hand, new ItemStack(Items.PAINTING, 2));
+            world.getRandom().setSeed(seed);
+            p.gameMode.useItemOn(p, world, p.getItemInHand(hand), hand, hit);
+            dump.printf("%s %d %d %d", face, size, seed, p.getItemInHand(hand).getCount());
+            for (var e : world.getEntities(p, area, entity -> entity.getType() == EntityTypes.PAINTING)) {
+                var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+                e.saveWithoutId(output);
+                var tag = output.buildResult();
+                tag.putString("id", "minecraft:painting");
+                var bytes = new java.io.ByteArrayOutputStream();
+                NbtIo.write(tag, new java.io.DataOutputStream(bytes));
+                dump.printf(" %d %s", paintingSeed(e), java.util.HexFormat.of().formatHex(bytes.toByteArray()));
+                var tracker = new ServerEntity(world, e, net.minecraft.world.entity.UpdateInterval.periodic(2), false, null);
+                var buf = new RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(), world.registryAccess());
+                net.minecraft.network.protocol.game.ClientboundAddEntityPacket.STREAM_CODEC.encode(buf,
+                    (net.minecraft.network.protocol.game.ClientboundAddEntityPacket)e.getAddEntityPacket(tracker));
+                buf.readVarInt();
+                buf.skipBytes(16);
+                dump.printf(" %s %s", tag.getStringOr("variant", "?"), io.netty.buffer.ByteBufUtil.hexDump(buf));
+                buf.clear();
+                var values = e.getEntityData().getNonDefaultValues();
+                if (values != null) ClientboundSetEntityDataPacket.STREAM_CODEC.encode(buf, new ClientboundSetEntityDataPacket(1, values));
+                dump.print(" " + (values == null ? "-" : io.netty.buffer.ByteBufUtil.hexDump(buf)));
+                buf.release();
+                p.gameMode.useItemOn(p, world, p.getItemInHand(hand), hand, hit);
+                world.setBlockAndUpdate(at, Blocks.AIR.defaultBlockState());
+                int ticks = 0;
+                while (!e.isRemoved() && ticks < 150) {
+                    e.tick();
+                    ticks++;
+                }
+                dump.printf(" %d %d", p.getItemInHand(hand).getCount(), ticks);
+                for (var drop : world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, area)) {
+                    dump.printf(" %s %s %s %s", drop.getItem().getItem(), drop.getX(), drop.getY(), drop.getZ());
+                    drop.discard();
+                }
+                e.discard();
+            }
+            dump.println();
+        }
+        var server = world.getServer();
+        var source = server.createCommandSourceStack().withLevel(world).withEntity(p).withSuppressedOutput();
+        var fixed = new BlockPos(8, 85, 8);
+        var hitArea = new net.minecraft.world.phys.AABB(fixed).inflate(4);
+        for (String variant : List.of("kebab", "earth", "pointer")) {
+            for (int width : List.of(1, 4)) {
+                for (int x = -2; x <= 1; x++) for (int y = -1; y <= 2; y++) {
+                    var block = width == 4 || (x == 0 && y == 0) ? Blocks.STONE : Blocks.AIR;
+                    world.setBlockAndUpdate(fixed.offset(x, y, 0), block.defaultBlockState());
+                }
+                server.getCommands().performPrefixedCommand(source,
+                    "item replace entity @s weapon.mainhand with painting[painting/variant=" + variant + "]");
+                var hit = new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(fixed),
+                    net.minecraft.core.Direction.NORTH, fixed, false);
+                p.gameMode.useItemOn(p, world, p.getItemInHand(hand), hand, hit);
+                dump.printf("fixed %s %d %d", variant, width, p.getItemInHand(hand).getCount());
+                for (var e : world.getEntities(p, hitArea, entity -> entity.getType() == EntityTypes.PAINTING)) {
+                    var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+                    e.saveWithoutId(output);
+                    dump.print(" " + output.buildResult().getStringOr("variant", "?"));
+                    world.setBlockAndUpdate(fixed, Blocks.AIR.defaultBlockState());
+                    for (int tick = 0; tick < 110 && !e.isRemoved(); tick++) e.tick();
+                    for (var drop : world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, hitArea)) {
+                        dump.print(" " + stackBytes(world, drop.getItem()));
+                        drop.discard();
+                    }
+                    e.discard();
+                }
+                dump.println();
+            }
+        }
+        // Place east first and remove the west support first. Observe the
+        // order in which a real level tick adds the two drops.
+        var east = new BlockPos(11, 90, 8);
+        var west = new BlockPos(5, 90, 8);
+        for (int visit = 0; visit < 2; visit++) {
+            for (var support : List.of(east, west)) {
+                world.setBlockAndUpdate(support, Blocks.STONE.defaultBlockState());
+                var hit = new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(support),
+                    net.minecraft.core.Direction.NORTH, support, false);
+                p.setItemInHand(hand, new ItemStack(Items.PAINTING));
+                p.gameMode.useItemOn(p, world, p.getItemInHand(hand), hand, hit);
+            }
+            if (visit == 1) break; // Keep the second pair for the entity region replay.
+            world.setBlockAndUpdate(west, Blocks.AIR.defaultBlockState());
+            world.setBlockAndUpdate(east, Blocks.AIR.defaultBlockState());
+            int drops = 0;
+            for (int tick = 1; tick <= 110 && drops < 2; tick++) {
+                world.tick(() -> true);
+                for (var e : com.google.common.collect.ImmutableList.copyOf(world.getAllEntities())) {
+                    if (e instanceof net.minecraft.world.entity.item.ItemEntity drop && drop.getItem().is(Items.PAINTING)) {
+                        dump.printf("drop %d %s%n", tick, drop.getX());
+                        drops++;
+                        e.discard();
+                    }
+                }
+            }
+            if (drops != 2) throw new AssertionError("Missing drops");
+        }
+    }
+
     static void utility(ServerLevel world, boolean spawners) throws Exception {
         forceArea(world, 0);
         var p = anchor(world, 1, 8.5, 82, 8.5, false);
@@ -636,7 +771,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
+            boolean live = List.of("paintings", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -657,6 +792,7 @@ public final class MobProbe {
             try (var file = new PrintWriter(Files.newBufferedWriter(Path.of(args[0].equals("aquatic-reload") ? "reload.txt" : "mobs.txt")))) {
                 dump = file;
                 switch (args[0]) {
+                    case "paintings" -> paintings(server.overworld());
                     case "portal-blocks" -> portalBlocks(server.overworld());
                     case "utility", "egg-spawners" -> utility(server.overworld(), args[0].equals("egg-spawners"));
                     case "portal-spawns" -> portalSpawns(server.overworld());

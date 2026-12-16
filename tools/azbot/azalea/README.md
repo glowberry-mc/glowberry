@@ -45,3 +45,5 @@ again.
   with the item id before the count.
 - `0330-read-tooltip-lines.patch` reads the line splitting flag before
   tooltip visibility and the list of hidden components on ominous banners.
+- `0640-painting-holder.patch` reads the painting's variant as a registry holder,
+  including the offset for references and the inline form.

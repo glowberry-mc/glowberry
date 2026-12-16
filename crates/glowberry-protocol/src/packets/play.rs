@@ -1476,6 +1476,7 @@ pub const ENTITY_TICKS_FROZEN: u8 = 7;
 pub const ITEM_ENTITY_ITEM: u8 = 8;
 pub const EYE_OF_ENDER_ITEM: u8 = 8;
 pub const FRAME_DIRECTION: u8 = 8;
+pub const PAINTING_VARIANT: u8 = 9;
 pub const FRAME_ITEM: u8 = 9;
 pub const FRAME_ROTATION: u8 = 10;
 pub const CRYSTAL_BEAM: u8 = 8;
@@ -1555,6 +1556,7 @@ pub enum EntityData<'a> {
     CopperGolemState(u8),
     CopperWeather(u8),
     Owner(Option<Uuid>),
+    PaintingVariant(u16),
     CatVariant(u8),
     CatSound(u8),
     WolfVariant(u8),
@@ -1680,6 +1682,10 @@ impl Clientbound for SetEntityData<'_> {
                     if let Some(uuid) = owner {
                         out.put_uuid(uuid);
                     }
+                }
+                EntityData::PaintingVariant(id) => {
+                    out.put_varint(34);
+                    out.put_varint(i32::from(id) + 1);
                 }
                 EntityData::CatVariant(id) => write_variant(out, 21, id),
                 EntityData::CatSound(id) => write_variant(out, 22, id),

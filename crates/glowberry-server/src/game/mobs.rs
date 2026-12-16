@@ -87,6 +87,7 @@ impl Game {
                 tnt::NAME,
                 crate::entity::cloud::NAME,
                 "minecraft:evoker_fangs",
+                crate::entity::painting::NAME,
                 "minecraft:item_frame",
                 "minecraft:glow_item_frame",
             ])
@@ -106,6 +107,7 @@ impl Game {
                 | tnt::NAME
                 | crate::entity::cloud::NAME
                 | "minecraft:evoker_fangs"
+                | crate::entity::painting::NAME
                 | "minecraft:item_frame"
                 | "minecraft:glow_item_frame"
         ) || crate::entity::cart::Kind::parse(name).is_some()
@@ -297,6 +299,7 @@ impl Game {
             FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => self.tick_fireball(slot),
             CLOUDS => self.tick_cloud(slot),
             BOBBERS => self.tick_bobber(slot),
+            crate::entity::PAINTINGS => self.tick_painting(slot),
             crate::entity::FRAMES => self.tick_frame(slot),
             crate::entity::CRYSTALS => self.tick_crystal(slot),
             EYES => self.tick_eye(slot),

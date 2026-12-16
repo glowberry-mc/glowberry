@@ -67,8 +67,13 @@ impl Game {
         face: Direction,
         hand: Hand,
     ) -> bool {
-        let player = &mut self.players[index];
+        let player = &self.players[index];
         let glow = match player.inventory.slot(hand_slot(player, hand)).item().name() {
+            crate::entity::painting::NAME => {
+                let seed = self.rng.next_u64() as i64;
+                self.place_painting(index, support, face, hand, seed);
+                return true;
+            }
             "minecraft:item_frame" => false,
             "minecraft:glow_item_frame" => true,
             _ => return false,
@@ -78,10 +83,6 @@ impl Game {
             || !self.world.block(support).data().is_solid()
             || !(self.world.min_y()..=self.world.max_y()).contains(&anchor.y)
             || !self.world.block(anchor).data().is_replaceable()
-            || self
-                .entities
-                .frames()
-                .any(|f| f.anchor == anchor && f.face == face)
         {
             return true;
         }
@@ -100,6 +101,9 @@ impl Game {
             removed: false,
             saved: Default::default(),
         };
+        if self.hanging_overlap(&frame.bounds(), None) {
+            return true;
+        }
         self.next_entity_id += 1;
         let pos = frame.position();
         self.entities.add_frame(frame);
@@ -145,7 +149,13 @@ impl Game {
         true
     }
 
-    pub(super) fn hit_frame(&mut self, slot: Slot, creative: bool, break_all: bool) {
+    pub(super) fn hit_hanging(&mut self, slot: Slot, creative: bool, break_all: bool) {
+        if slot.pool() == crate::entity::PAINTINGS {
+            if creative || !self.entities.painting(slot).saved.invulnerable() {
+                self.break_painting(slot, creative);
+            }
+            return;
+        }
         let frame = self.entities.frame_mut(slot);
         if frame.removed || (!creative && frame.protected()) {
             return;
@@ -200,7 +210,7 @@ impl Game {
                 .is_some()
                 && !self.world.block(support).data().is_solid()
             {
-                self.hit_frame(slot, false, true);
+                self.hit_hanging(slot, false, true);
                 return;
             }
         }
