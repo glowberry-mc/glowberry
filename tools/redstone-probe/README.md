@@ -27,6 +27,43 @@ trace recorded from it, to run a few cases, and `GLOWBERRY_REDSTONE_ACTUAL` to a
 scratch file to keep Glowberry's trace for a diff. Keep traces and test worlds outside the
 repository.
 
+## Sculk sensors
+
+The `sculk_` layouts use `emit x y z event` to send a registry event at
+the block centre. Use `step@0.9,0.5,0.5` for offsets from the lower corner.
+Add `:sneak` for a crouching source or `:affected` to
+include the block state at the source. The frequency plot sends each member
+of the vibration tag synthetically to both sensor types. Comparators drive a wire so the
+trace includes the frequency as well as the distance-dependent signal.
+The other plots cover a powered calibration input, wool, a carpet, competing
+events, cooldown, a wet sensor reached through amethyst, a chunk boundary
+and live clicks on a note block, lever and chest. Two furnaces ignite on
+the same tick as two sensors across a chunk border, in placement order.
+
+`walk x y z` puts a survival player on the floor or carpet at that cell.
+Each `stride` moves them a quarter block east. On stone, the seventh move
+makes a step on tick 13 and the sensor clicks on tick 15. Carpet suppresses
+the vibration. The replay compares the sensor trace and leaves out the
+footstep sounds. `interact_sculk_strip` checks a real axe stripping a log.
+
+The calibration plot reloads the block entity during travel. Run the full
+server restart separately in a fresh directory. The second visit checks
+that a closer step on the load tick leaves the saved flight intact, then
+sends a new vibration after cooldown.
+
+```sh
+work="$(mktemp -d)"
+layouts="$PWD/tools/redstone-probe/sculk-reload.txt"
+tools/redstone-probe/run.sh "$work" "$layouts"
+GLOWBERRY_REDSTONE_LAYOUTS="$layouts" GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
+  cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
+```
+
+Run `tools/azbot/run-e2e.sh sculk <server> <bot>` to walk past a sensor,
+watch its lamp, sneak back and blow a goat horn while crouching.
+The ignored `vibration_dispatch_benchmark` times step dispatch for 1,000 pigs
+in 108 chunks with no sensors, one distant sensor and 16 nearby sensors.
+
 ## Block interactions
 
 The `interact_` layouts use a survival player. Each `touch x y z item`

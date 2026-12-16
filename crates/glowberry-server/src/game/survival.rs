@@ -1055,6 +1055,45 @@ impl Game {
             player.add_exhaustion(cost);
         }
         let horizontal = (delta[0] * delta[0] + delta[2] * delta[2]).sqrt();
+        if player.game_mode != GameMode::Spectator
+            && !player.flying
+            && (player.on_ground || in_water)
+        {
+            use glowberry_data::game_event::{HIT_GROUND, STEP, SWIM};
+            if in_water
+                && self.world.listening()
+                && !crate::entity::physics::in_water(&self.world, [from[0], from[1] + 0.1, from[2]])
+            {
+                self.world.game_event(
+                    &self.rules,
+                    glowberry_data::game_event::SPLASH,
+                    to,
+                    false,
+                    None,
+                );
+            }
+            player.step_distance += horizontal as f32 * 0.6;
+            let landing = !was_on_ground && player.on_ground && player.vitals.fall_distance > 0.;
+            if landing || player.step_distance > 1. {
+                if player.step_distance > 1. {
+                    player.step_distance = player.step_distance.fract();
+                }
+                let event = if in_water {
+                    SWIM
+                } else if landing {
+                    HIT_GROUND
+                } else {
+                    STEP
+                };
+                if in_water {
+                    self.world
+                        .game_event(&self.rules, event, to, player.sneaking, None);
+                } else {
+                    self.world
+                        .foot_event(&self.rules, event, to, player.sneaking);
+                }
+            }
+        }
         let centimetres = |d: f64| (d * 100.0).round() as i32;
         if in_water {
             // Wading counts horizontal travel. A swimmer also pays for diving.
@@ -1160,6 +1199,14 @@ impl Game {
             // In the packet trace sneaking suppresses the bounce, but
             // neither player landing on slime takes damage.
             if rule.bounce_scale() > 0. {
+                if !self.players[index].sneaking {
+                    self.world.foot_event(
+                        &self.rules,
+                        glowberry_data::game_event::BOUNCE,
+                        to,
+                        false,
+                    );
+                }
                 self.players[index].bounce(rule);
             }
             if rule != crate::block::LandingRule::Slime {
@@ -1488,6 +1535,13 @@ impl Game {
             .statistics
             .damage(glowberry_data::custom_stat::DAMAGE_RESISTED, resisted);
         if player.vitals.health < previous_health {
+            self.world.game_event(
+                &self.rules,
+                glowberry_data::game_event::ENTITY_DAMAGE,
+                player.position,
+                false,
+                None,
+            );
             player
                 .statistics
                 .damage(glowberry_data::custom_stat::DAMAGE_TAKEN, health_damage);
@@ -1653,6 +1707,13 @@ impl Game {
 
     /// Send the death screen and the announcement before dropping the inventory.
     fn die(&mut self, index: usize, attacker: Option<i32>, weapon: Option<&ItemStack>) {
+        self.world.game_event(
+            &self.rules,
+            glowberry_data::game_event::ENTITY_DIE,
+            self.players[index].position,
+            false,
+            None,
+        );
         self.dismount(index);
         let stats = &mut self.players[index].statistics;
         stats.custom(glowberry_data::custom_stat::DEATHS);

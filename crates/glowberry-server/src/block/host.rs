@@ -163,6 +163,19 @@ impl BlockEntities for World {
     }
     fn inventory_signal(&self, pos: BlockPos, state: BlockState) -> u8 {
         let world = self;
+        if state
+            .get(glowberry_data::property::SCULK_SENSOR_PHASE)
+            .is_some()
+        {
+            return match self.block_entity(pos).map(|entity| &entity.data) {
+                Some(BlockEntityData::Sensor(sensor))
+                    if state.get(glowberry_data::property::POWER) != Some(0) =>
+                {
+                    sensor.reading().last
+                }
+                _ => 0,
+            };
+        }
         if state.block() == glowberry_data::block::CRAFTER.block() {
             let Some(storage) = world
                 .block_entity(pos)
@@ -205,6 +218,15 @@ impl BlockEntities for World {
     }
 }
 impl Host for World {
+    fn block_event_source(&mut self, rules: &Rules, pos: BlockPos, event: u16, state: BlockState) {
+        self.game_event(
+            rules,
+            event,
+            crate::world::vibrations::centre(pos),
+            false,
+            Some(state),
+        );
+    }
     type Entities<'a> = crate::game::Present<'a>;
     type Rules = Rules;
     type Random = crate::rng::Rng;

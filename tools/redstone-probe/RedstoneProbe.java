@@ -596,6 +596,14 @@ public final class RedstoneProbe {
                       Layout layout, Action action) {
         Player player = viewers[0];
         switch (action.kind()) {
+            case "walk" -> {
+                var at = action.min();
+                viewers[0] = visitor(world);
+                double height = world.getBlockState(at).isAir() ? 0 : 0.0625;
+                viewers[0].setPos(at.getX() + .5, at.getY() + height, at.getZ() + .5);
+                viewers[0].setOnGround(true);
+            }
+            case "stride" -> player.move(net.minecraft.world.entity.MoverType.SELF, new Vec3(.25, -.08, 0));
             case "stand" -> {
                 world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
                 var guest = visitor(world);
@@ -615,6 +623,23 @@ public final class RedstoneProbe {
                 for (BlockPos pos : BlockPos.betweenClosed(action.min(), action.max())) {
                     world.setBlock(pos, Block.updateFromNeighbourShapes(action.state(), world, pos), Block.UPDATE_ALL);
                 }
+            }
+            case "emit" -> {
+                var parts = action.text().split(":")[0].split("@");
+                var name = net.minecraft.resources.Identifier.withDefaultNamespace(parts[0]);
+                var event = BuiltInRegistries.GAME_EVENT.get(name).orElseThrow();
+                var at = Vec3.atCenterOf(action.min());
+                if (parts.length == 2) {
+                    var off = parts[1].split(",");
+                    at = Vec3.atLowerCornerOf(action.min()).add(Double.parseDouble(off[0]),
+                        Double.parseDouble(off[1]), Double.parseDouble(off[2]));
+                }
+                player.setShiftKeyDown(action.text().endsWith(":sneak"));
+                var context = action.text().endsWith(":affected")
+                    ? net.minecraft.world.level.gameevent.GameEvent.Context.of(player, world.getBlockState(action.min()))
+                    : net.minecraft.world.level.gameevent.GameEvent.Context.of(player);
+                world.gameEvent(event, at, context);
+                player.setShiftKeyDown(false);
             }
             case "touch" -> contact(world, (ServerPlayer) viewers[2], action.min(), action.text());
             case "use" -> {
@@ -824,12 +849,12 @@ public final class RedstoneProbe {
             var when = fields[0].split("%");
             int tick = Integer.parseInt(when[0]);
             int period = when.length == 2 ? Integer.parseInt(when[1]) : 0;
-            if (fields[1].equals("restart") || fields[1].equals("unload")) {
+            if (fields[1].equals("restart") || fields[1].equals("unload") || fields[1].equals("stride")) {
                 layout.actions().add(new Action(tick, period, fields[1], null, null, null, null));
-            } else if (fields[1].equals("stand") || fields[1].equals("use") || fields[1].equals("reload")) {
+            } else if (fields[1].equals("walk") || fields[1].equals("stand") || fields[1].equals("use") || fields[1].equals("reload")) {
                 var pos = position(fields, 2, layout.y());
                 layout.actions().add(new Action(tick, period, fields[1], pos, pos, null, null));
-            } else if (List.of("book", "button", "open", "close", "touch").contains(fields[1])) {
+            } else if (List.of("book", "button", "open", "close", "touch", "emit").contains(fields[1])) {
                 var pos = position(fields, 2, layout.y());
                 layout.actions().add(new Action(tick, period, fields[1], pos, pos, null, fields[5]));
             } else if (fields[1].equals("data")) {

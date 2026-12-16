@@ -32,6 +32,7 @@ pub(super) enum UseAction {
     Block,
     Spear,
     Spyglass,
+    Horn(u16),
     Brush,
     Shoot,
 }
@@ -70,6 +71,28 @@ const CHARGED: &str = "minecraft:charged_projectiles";
 const INTANGIBLE: &str = "minecraft:intangible_projectile";
 const CROSSBOW: &str = "minecraft:crossbow";
 const TRIDENT: &str = "minecraft:trident";
+
+fn horn(stack: &ItemStack) -> Option<(glowberry_data::SoundEventId, f32, u16)> {
+    use glowberry_nbt::{Limits, read_network};
+    let key = "minecraft:instrument";
+    let registry = glowberry_data::SyncedRegistry::get(key)?;
+    let id = match enchanting::component(stack, key) {
+        Some(Some(Component::Other(ComponentValue::VarInt(id)))) => {
+            usize::try_from(id.checked_sub(1)?).ok()?
+        }
+        None => registry.id_of(stack.item().default_component(key)?.as_str()?)? as usize,
+        _ => return None,
+    };
+    registry.entries.get(id)?;
+    let tag = read_network(registry.entry_nbt(id), Limits::network()).ok()?;
+    let fields = tag.as_compound()?;
+    let sound = glowberry_data::SoundEventId::from_name(fields.str("sound_event")?)?;
+    Some((
+        sound,
+        fields.float("range")? / 16.,
+        (fields.float("use_duration")? * 20.) as u16,
+    ))
+}
 
 fn charged(stack: &ItemStack) -> &[ComponentValue] {
     match enchanting::component(stack, CHARGED) {
@@ -318,6 +341,30 @@ impl Game {
             && packet.pitch.is_finite();
         let action = if bundle::contents(bow).is_some() {
             UseAction::Bundle
+        } else if item == "minecraft:goat_horn" {
+            let Some((sound, volume, duration)) = horn(bow).filter(|_| can_start) else {
+                self.acknowledge(index, packet.sequence);
+                return;
+            };
+            let player = &mut self.players[index];
+            let pos = player.position;
+            player.statistics.used(held);
+            player.start_cooldown(item, duration);
+            self.entity_sound_from(
+                sound.name(),
+                pos,
+                volume,
+                1.,
+                play::SoundSource::Records as i32,
+            );
+            self.world.game_event(
+                &self.rules,
+                glowberry_data::game_event::INSTRUMENT_PLAY,
+                pos,
+                false,
+                None,
+            );
+            UseAction::Horn(duration)
         } else if item == "minecraft:spyglass" {
             UseAction::Spyglass
         } else if matches!(item, "minecraft:bow" | CROSSBOW | TRIDENT) {
@@ -393,17 +440,44 @@ impl Game {
         self.sync_player_use(index);
     }
 
-    pub(super) fn cancel_bow(&mut self, index: usize) {
-        if self.players[index].draw.take().is_some() {
-            self.sync_player_use(index);
+    fn stop_using(&mut self, index: usize) -> Option<Draw> {
+        let player = &mut self.players[index];
+        let draw = player.draw.take()?;
+        if self.world.listening() && player.game_mode != GameMode::Spectator {
+            let key = "minecraft:use_effects";
+            let vibrates = match enchanting::component(&draw.stack, key) {
+                Some(Some(Component::Other(ComponentValue::Record(values)))) => {
+                    !matches!(values.get(1), Some(ComponentValue::Bool(false)))
+                }
+                None => draw
+                    .stack
+                    .item()
+                    .default_component(key)
+                    .is_none_or(|data| data["interact_vibrations"] != false),
+                _ => true,
+            };
+            if vibrates {
+                self.world.game_event(
+                    &self.rules,
+                    glowberry_data::game_event::ITEM_INTERACT_FINISH,
+                    player.position,
+                    player.sneaking,
+                    None,
+                );
+            }
         }
+        self.sync_player_use(index);
+        Some(draw)
+    }
+
+    pub(super) fn cancel_bow(&mut self, index: usize) {
+        self.stop_using(index);
     }
 
     pub(super) fn release_bow(&mut self, index: usize) {
-        let Some(draw) = self.players[index].draw.take() else {
+        let Some(draw) = self.stop_using(index) else {
             return;
         };
-        self.sync_player_use(index);
         let ticks = self.ticks.saturating_sub(draw.start);
         let player = &mut self.players[index];
         if draw.action != UseAction::Shoot
@@ -630,6 +704,7 @@ impl Game {
             let limit = match draw.action {
                 UseAction::Brush | UseAction::Bundle => 200,
                 UseAction::Spyglass => 1_200,
+                UseAction::Horn(duration) => u64::from(duration),
                 _ => 72_000,
             };
             !draw.still_held(player) || self.ticks.saturating_sub(draw.start) >= limit
@@ -720,6 +795,23 @@ impl Game {
         for (slot, stack) in player.equipment() {
             let previous = &player.sent_equipment[usize::from(slot)];
             if !same_stack(&stack, previous) {
+                if slot >= 2
+                    && previous.item() != stack.item()
+                    && player.game_mode != GameMode::Spectator
+                {
+                    let event = if stack.is_empty() {
+                        glowberry_data::game_event::UNEQUIP
+                    } else {
+                        glowberry_data::game_event::EQUIP
+                    };
+                    self.world.game_event(
+                        &self.rules,
+                        event,
+                        player.position,
+                        player.sneaking,
+                        None,
+                    );
+                }
                 if slot == 2 {
                     player.boots_changed = true;
                 }

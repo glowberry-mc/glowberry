@@ -23,6 +23,7 @@ pub mod bench;
 pub mod chunk;
 mod chunks;
 mod powers;
+pub(crate) mod vibrations;
 pub use powers::{BeaconTick, ConduitTick};
 mod claims;
 mod dimension;
@@ -250,6 +251,7 @@ pub enum InventoryTick {
     CraftEnded,
     Hopper(HopperTick),
     Hive,
+    Sensor,
     Beacon(BeaconTick),
     Conduit(ConduitTick),
     Idle,
@@ -354,6 +356,9 @@ impl InventoryTicker {
 
     fn for_entity(pos: BlockPos, data: &BlockEntityData) -> Self {
         let mut ticker = Self::new(pos);
+        if matches!(data, BlockEntityData::Sensor(sensor) if sensor.reading().remaining == 0) {
+            ticker.status = TickerStatus::Sleeping;
+        }
         if let BlockEntityData::Storage(storage) = data
             && matches!(
                 &*storage.items,
@@ -540,6 +545,7 @@ pub struct World {
     /// Block changes and block events in the order they happened.
     #[cfg(test)]
     pub(crate) trace: Option<Vec<Traced>>,
+    listeners: vibrations::Listeners,
     /// Loaded daylight detectors, which look at the sky once a second.
     daylight_detectors: Vec<BlockPos>,
     pub(crate) hearts: Vec<Heart>,
@@ -914,6 +920,7 @@ impl World {
             torch_toggles: Vec::new(),
             #[cfg(test)]
             trace: None,
+            listeners: vibrations::Listeners::default(),
             daylight_detectors: Vec::new(),
             hearts: Vec::new(),
             portals,
@@ -1194,6 +1201,7 @@ impl World {
 
     fn begin_tick(&mut self, time: i64) {
         self.time = time;
+        self.listeners.begin_tick();
         // Commands can enter a parked dimension before its own tick.
         if let Some(state) = self.state.as_mut() {
             state.border_time[self.dimension as usize] = time;
@@ -1298,6 +1306,7 @@ impl World {
                                 });
                             });
                         }
+                        self.listeners.load(&self.block_rules, pos, &chunk);
                         if has_daylight {
                             chunk.block_positions(pos, block::DAYLIGHT_DETECTOR.block(), |at| {
                                 self.daylight_detectors.push(at);
@@ -1863,6 +1872,7 @@ impl World {
             }
         }
         if old.block() != state.block() {
+            self.listeners.changed(&self.block_rules, pos, old, state);
             if state.block() == block::CREAKING_HEART.block() {
                 self.hearts.push(Heart {
                     pos,
@@ -1881,6 +1891,13 @@ impl World {
                 let removed = chunk.remove_block_entity(local);
                 if let Some(kind) = state.block().data().block_entity_type() {
                     match kind.name() {
+                        "minecraft:sculk_sensor" | "minecraft:calibrated_sculk_sensor" => chunk
+                            .set_block_entity(
+                                local,
+                                BlockEntityData::Sensor(vibrations::Sensor::Plain(
+                                    vibrations::Reading::new(state),
+                                )),
+                            ),
                         "minecraft:decorated_pot"
                         | "minecraft:shelf"
                         | "minecraft:chiseled_bookshelf"
@@ -1930,7 +1947,14 @@ impl World {
                 {
                     self.remove_inventory_ticker(pos);
                 }
-                if state == block::BEACON
+                if state
+                    .get(glowberry_data::property::SCULK_SENSOR_PHASE)
+                    .is_some()
+                {
+                    let mut ticker = InventoryTicker::new(pos);
+                    ticker.status = TickerStatus::Sleeping;
+                    self.inventory_tickers.push(ticker);
+                } else if state == block::BEACON
                     || state.block() == block::CONDUIT.block()
                     || (state.block() == block::JUKEBOX.block()
                         && state.get(HAS_RECORD) == Some(true))
@@ -2191,6 +2215,7 @@ impl World {
             trace.push(Traced::Ticker(pos));
         }
         let hopper = match &entry.data {
+            BlockEntityData::Sensor(_) => return Some(InventoryTick::Sensor),
             BlockEntityData::Display(d) if d.contents.playing() => {
                 use crate::block_entity::display::Contents;
                 let Contents::Disc {
@@ -2382,6 +2407,7 @@ impl World {
         let unload: Vec<_> = self.chunks.keys().filter(|&p| !keep(p)).collect();
         for pos in unload {
             self.ticking.remove(&pos);
+            self.listeners.unload(pos);
             self.chunks.unload(pos, self.time);
             self.block_revision = self.block_revision.wrapping_add(1);
             let change = crate::entity::physics::TerrainChange::Chunk(pos);

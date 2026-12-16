@@ -3,7 +3,7 @@
 Glowberry supports WASM plugins and compiled Rust mods for vanilla clients. Section 7 lists what the wider APIs still need.
 
 - **Plugins** react to events and act through a narrow API. They are untrusted, sandboxed, capped and hot reloadable. Vanilla clients connect unchanged.
-- **Mods** are trusted Rust crates in `mods/`. Glowberry builds a server with them linked in. The first mod API lets them react to player block breaks, and their data can add recipes and change supported tags, loot and world generation.
+- **Mods** are trusted Rust crates in `mods/`. Glowberry builds a server with them linked in. The mod API lets them react to player block breaks and nearby game events, and their data can add recipes and change supported tags, loot and world generation.
 
 ## 1. Recommendations
 
@@ -141,6 +141,14 @@ Glowberry checks the manifest before compiling. Optional `depends` entries map m
 ### Registration
 
 A mod exports `pub static MOD: glowberry_mod_api::Mod`. Its registration function can look up tags by registry and name and install a block break handler. Handlers run on the game thread after a successful player break, in registration order. The action exposes sneaking, the held item's tags and the world blocks. Extra breaks use normal protection, block updates, drops and wear. They stop before breaking the player's tool and run without re-entering the handlers. [Timber](../examples/mods/timber) shows the API and a recipe with an item tag.
+
+`Registrar::listen` takes a block id by name, a radius from 1 to 16 blocks
+and a callback. Each matching block hears events within that radius, measured
+between block centres. The callback gets the listener position and state,
+the event name, the exact source coordinates, whether the source was sneaking
+and any affected block state. It runs on the game thread before sensor
+filters such as wool occlusion. `Registrar::vibration` assigns an existing
+game event a sensor frequency from 1 to 15. The last registration wins.
 
 ### Planned registration and events
 

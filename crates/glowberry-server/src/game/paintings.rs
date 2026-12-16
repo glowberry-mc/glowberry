@@ -202,6 +202,13 @@ impl Game {
         }
         let pos = p.position();
         self.next_entity_id += 1;
+        self.world.game_event(
+            &self.rules,
+            glowberry_data::game_event::ENTITY_PLACE,
+            pos,
+            false,
+            None,
+        );
         self.entities.add_painting(p);
         self.players[index].inventory.consume(hand == Hand::Off, 1);
         self.entity_sound_from("minecraft:entity.painting.place", pos, 1., 1., 6);

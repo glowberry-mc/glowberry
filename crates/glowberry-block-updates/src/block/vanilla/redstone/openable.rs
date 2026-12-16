@@ -47,6 +47,14 @@ pub fn door_powered<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, state: Bl
     level.is_powered(pos) || level.is_powered(relative(pos, other))
 }
 
+pub(super) fn swing_event(open: bool) -> u16 {
+    if open {
+        glowberry_data::game_event::BLOCK_OPEN
+    } else {
+        glowberry_data::game_event::BLOCK_CLOSE
+    }
+}
+
 /// The other half follows through its shape update.
 pub fn door_changed<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     let powered = door_powered(level, pos, state);
@@ -55,6 +63,7 @@ pub fn door_changed<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state
         return;
     }
     if state.get(OPEN) != Some(powered) {
+        level.emit_game_event(pos, swing_event(powered), state);
         let sound = swing_sound(state, "door", powered);
         level.play_sound(None, pos, &sound, 1.0, 1.0);
     }
@@ -68,6 +77,7 @@ pub fn trapdoor_changed<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, s
         return;
     }
     if state.get(OPEN) != Some(powered) {
+        level.emit_game_event(pos, swing_event(powered), state);
         let sound = swing_sound(state, "trapdoor", powered);
         level.play_sound(None, pos, &sound, 1.0, 1.0);
     }
@@ -86,6 +96,7 @@ pub fn gate_changed<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state
     let swung = set(set(state, POWERED, powered), OPEN, powered);
     level.set_block(pos, swung, flags::SEND);
     if state.get(OPEN) != Some(powered) {
+        level.emit_game_event(pos, swing_event(powered), state);
         let sound = swing_sound(state, "fence_gate", powered);
         level.play_sound(None, pos, &sound, 1.0, 1.0);
     }

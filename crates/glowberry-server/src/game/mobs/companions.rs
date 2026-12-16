@@ -177,6 +177,13 @@ impl Game {
     fn set_wolf_armour(&mut self, slot: Slot, stack: ItemStack) {
         let mob = self.entities.mob_mut(slot);
         let id = mob.id;
+        let event = if stack.is_empty() {
+            glowberry_data::game_event::UNEQUIP
+        } else {
+            glowberry_data::game_event::EQUIP
+        };
+        self.world
+            .game_event(&self.rules, event, mob.pos, false, None);
         if stack.is_empty() {
             if let Some(extra) = mob.extra.as_mut() {
                 let nbt = Arc::make_mut(extra);

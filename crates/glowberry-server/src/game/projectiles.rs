@@ -67,6 +67,16 @@ enum Target {
 
 impl Game {
     pub(super) fn launch_projectile(&mut self, ty: &ProjectileType, shot: Shot) {
+        if self.world.listening() {
+            let shooter = self.players.iter().find(|p| p.entity_id == shot.owner.0);
+            self.world.game_event(
+                &self.rules,
+                glowberry_data::game_event::PROJECTILE_SHOOT,
+                shot.position,
+                shooter.is_some_and(|p| p.sneaking),
+                None,
+            );
+        }
         match ty.pool {
             ARROWS => {
                 let velocity =
@@ -490,12 +500,26 @@ impl Game {
 
         if let Some((target, time, _)) = hit {
             arrow.pos = path.point(time);
+            self.world.game_event(
+                &self.rules,
+                glowberry_data::game_event::PROJECTILE_LAND,
+                arrow.pos,
+                false,
+                None,
+            );
             return self.arrow_hit_entity(slot, target, owner);
         } else if border.is_some() {
             arrow.pos = stop;
             arrow.velocity = arrow.velocity.map(|v| -0.1 * v);
             arrow.changed = true;
         } else if let Some((pos, _)) = block {
+            self.world.game_event(
+                &self.rules,
+                glowberry_data::game_event::PROJECTILE_LAND,
+                stop,
+                false,
+                Some(self.world.block(pos)),
+            );
             let velocity_sign = |v: f64| if v == 0.0 { 0.0 } else { v.signum() };
             arrow.pos = std::array::from_fn(|axis| {
                 stop[axis] - velocity_sign(arrow.velocity[axis]) * f64::from(0.05_f32)

@@ -104,6 +104,12 @@ impl Game {
                 Some(InventoryTick::Hopper(hopper)) => self.tick_hopper(pos, hopper),
                 Some(InventoryTick::Beacon(tick)) => self.tick_beacon(pos, tick),
                 Some(InventoryTick::Conduit(tick)) => self.tick_conduit(pos, tick),
+                Some(InventoryTick::Sensor) => {
+                    let effects =
+                        self.world
+                            .tick_sensor(index, pos, &self.rules, &mut self.changes);
+                    self.apply_effects(effects);
+                }
                 Some(InventoryTick::Hive) => self.tick_hive(pos),
                 Some(InventoryTick::Idle) => {}
                 Some(InventoryTick::CraftEnded) => {

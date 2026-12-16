@@ -15,6 +15,15 @@ impl Game {
         if matches!(action, Action::Feed | Action::Dye) && player.game_mode != GameMode::Creative {
             player.inventory.consume(hand == Hand::Off, 1);
         }
+        if !matches!(action, Action::Full) {
+            self.world.game_event(
+                &self.rules,
+                glowberry_data::game_event::ENTITY_INTERACT,
+                pos,
+                false,
+                None,
+            );
+        }
         match action {
             Action::Milk => {
                 let pos = player.position;

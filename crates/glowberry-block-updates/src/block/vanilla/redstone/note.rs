@@ -99,6 +99,7 @@ fn with_instrument<W: Host>(
 fn play<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     let open = level.block(relative(pos, Direction::Up)).data().is_air();
     if open || instrument(state).works_above {
+        level.emit_game_event(pos, glowberry_data::game_event::NOTE_BLOCK_PLAY, state);
         level.queue_block_event(pos, 0, 0);
     }
 }

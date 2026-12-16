@@ -33,7 +33,15 @@ pub struct LinkedBuild {
 }
 
 #[derive(Default)]
-pub(crate) struct Registrations(pub Vec<Box<dyn BreakHandler>>);
+pub(crate) struct Registrations {
+    pub after_break: Vec<Box<dyn BreakHandler>>,
+    listeners: Vec<(
+        glowberry_data::BlockId,
+        u8,
+        glowberry_mod_api::GameEventHandler,
+    )>,
+    vibrations: Vec<(u16, u8)>,
+}
 
 impl Registrar for Registrations {
     fn tag(&self, registry: &str, name: &str) -> Option<TagKey> {
@@ -41,12 +49,63 @@ impl Registrar for Registrations {
         Some(TagKey(registry, index))
     }
 
+    fn listen(
+        &mut self,
+        block: &str,
+        radius: u8,
+        handler: glowberry_mod_api::GameEventHandler,
+    ) -> std::result::Result<(), String> {
+        let id = glowberry_data::BlockId::from_name(block)
+            .ok_or_else(|| format!("unknown block {block}"))?;
+        if !(1..=16).contains(&radius) {
+            return Err(format!("invalid listener radius {radius}"));
+        }
+        self.listeners.push((id, radius, handler));
+        Ok(())
+    }
+
+    fn vibration(&mut self, event: &str, frequency: u8) -> std::result::Result<(), String> {
+        let id = glowberry_data::StaticRegistry::get("minecraft:game_event")
+            .unwrap()
+            .id_of(event)
+            .ok_or_else(|| format!("unknown game event {event}"))?;
+        if !(1..=15).contains(&frequency) {
+            return Err(format!("invalid vibration frequency {frequency}"));
+        }
+        self.vibrations.push((id as u16, frequency));
+        Ok(())
+    }
+
     fn after_block_break(&mut self, handler: Box<dyn BreakHandler>) {
-        self.0.push(handler);
+        self.after_break.push(handler);
     }
 }
 
 impl Registrations {
+    pub fn install_events(&mut self, rules: &mut crate::block::Rules) {
+        use glowberry_mod_api::{BlockPos, BlockState, GameEvent};
+        for (event, frequency) in self.vibrations.drain(..) {
+            rules.register_vibration(event, frequency);
+        }
+        let events = glowberry_data::StaticRegistry::get("minecraft:game_event")
+            .unwrap()
+            .entries;
+        for (block, radius, handler) in self.listeners.drain(..) {
+            rules.register_listener(block, move |_, _, pos, state, event| {
+                if event.in_range(pos, radius) {
+                    handler(GameEvent {
+                        listener: BlockPos::new(pos.x, pos.y, pos.z),
+                        state: BlockState(state.0),
+                        event: events[usize::from(event.id)],
+                        source: event.source,
+                        sneaking: event.sneaking,
+                        affected: event.affected.map(|s| BlockState(s.0)),
+                    });
+                }
+            });
+        }
+    }
+
     pub fn load(mods: &[&Mod]) -> Result<Self> {
         let mut out = Self::default();
         let expected = glowberry_data::COMPILED_MOD_IDS;

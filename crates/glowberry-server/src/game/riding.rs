@@ -260,6 +260,13 @@ impl Game {
             if !creative {
                 self.players[index].inventory.consume(hand == Hand::Off, 1);
             }
+            self.world.game_event(
+                &self.rules,
+                glowberry_data::game_event::EQUIP,
+                pos,
+                false,
+                None,
+            );
             (saddle, rules.sound)
         } else {
             if occupied
@@ -317,6 +324,13 @@ impl Game {
         player.controls.vehicle = id;
         player.controls.reported = false;
         let vehicle = self.vehicle(index).expect("supported mount");
+        self.world.game_event(
+            &self.rules,
+            glowberry_data::game_event::ENTITY_MOUNT,
+            self.entities.identity(vehicle.slot()).2,
+            false,
+            None,
+        );
         self.position_player(index, vehicle);
         self.trigger(index, "minecraft:started_riding", Default::default());
     }
@@ -677,6 +691,15 @@ impl Game {
             self.entities.set_parent(slot, 0);
         } else if let Some(p) = self.players.iter_mut().find(|p| p.entity_id == id) {
             p.controls = Controls::default();
+        }
+        if let Some(slot) = self.entities.by_id(parent) {
+            self.world.game_event(
+                &self.rules,
+                glowberry_data::game_event::ENTITY_DISMOUNT,
+                self.entities.identity(slot).2,
+                false,
+                None,
+            );
         }
         self.send_seats(parent);
     }

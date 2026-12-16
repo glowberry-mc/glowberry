@@ -68,7 +68,7 @@ impl Game {
                 ..Default::default()
             },
         );
-        self.food_sound(index, stack, false);
+        let drink = self.food_sound(index, stack, false);
         let player = &mut self.players[index];
         player.statistics.used(stack.item());
         if let Some(food) = meal.food {
@@ -76,6 +76,17 @@ impl Game {
         }
         let position = player.position;
         let default = food::get(stack.item());
+        self.world.game_event(
+            &self.rules,
+            if drink {
+                glowberry_data::game_event::DRINK
+            } else {
+                glowberry_data::game_event::EAT
+            },
+            position,
+            false,
+            None,
+        );
         if player.game_mode != GameMode::Creative {
             let remainder = match component(stack, "minecraft:use_remainder") {
                 Some(Some(Component::Other(V::Stack(stack)))) => stack.clone(),
@@ -248,6 +259,13 @@ impl Game {
             let origin = player.position;
             player.vitals.fall_distance = 0.;
             let rotation = [player.yaw, player.pitch];
+            self.world.game_event(
+                &self.rules,
+                glowberry_data::game_event::TELEPORT,
+                origin,
+                false,
+                None,
+            );
             self.teleport_player(index, to, rotation, [false; 5]);
             if trail {
                 self.teleport_trail(block_at(origin), block_at(to));
@@ -314,7 +332,8 @@ impl Game {
         });
     }
 
-    pub(super) fn food_sound(&mut self, index: usize, stack: &ItemStack, finish: bool) {
+    /// Returns whether the consumable uses the drinking animation.
+    pub(super) fn food_sound(&mut self, index: usize, stack: &ItemStack, finish: bool) -> bool {
         let default = food::get(stack.item());
         let custom = match component(stack, "minecraft:consumable") {
             Some(Some(Component::Other(V::Record(values)))) => Some(values),
@@ -341,6 +360,7 @@ impl Game {
         } else if let Some(name) = default.and_then(|item| item.sound) {
             self.observer_sound(index, name, volume, pitch);
         }
+        drink
     }
 
     fn play_consume_sound(

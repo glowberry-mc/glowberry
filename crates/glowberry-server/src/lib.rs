@@ -171,7 +171,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
             }
         };
     }
-    let registrations = match compiled_mods::Registrations::load(mods) {
+    let mut registrations = match compiled_mods::Registrations::load(mods) {
         Ok(registrations) => registrations,
         Err(message) => {
             error!("{message}");
@@ -210,7 +210,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     // Linked mods can supply resources without a pack listing. Send the full
     // registry whenever one is linked so clients see any replacements.
     let mut custom_transformers = linked.is_some();
-    let world = match world::World::open_with_content(
+    let mut world = match world::World::open_with_content(
         &shared.config,
         entity::mob::MobRegistry::vanilla(),
         std::path::Path::new(packs::MODS_DIR),
@@ -228,6 +228,9 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
             return ExitCode::FAILURE;
         }
     };
+    registrations.install_events(
+        Arc::get_mut(&mut world.block_rules).expect("rules are shared when the game starts"),
+    );
     // Building the terrain generator and finding spawn leave megabytes of
     // freed heap that chunks, allocated on other threads, never reuse.
     memory::trim();
@@ -248,7 +251,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
                 game_shared,
                 receiver,
                 world,
-                registrations.0,
+                registrations.after_break,
                 launch_plan,
                 started,
                 game_failure,

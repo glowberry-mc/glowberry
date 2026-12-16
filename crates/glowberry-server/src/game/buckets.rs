@@ -141,6 +141,11 @@ impl Game {
         let mut release = None;
         let result = if bucket == Bucket::Empty {
             pick_up(&mut level, hit).map(|(item, sound)| {
+                level.emit_game_event(
+                    hit,
+                    glowberry_data::game_event::FLUID_PICKUP,
+                    level.block(hit),
+                );
                 pickup_sound(&mut level, player, sound);
                 item
             })
@@ -154,6 +159,11 @@ impl Game {
                 player.entity_id,
             )
             .map(|pos| {
+                level.emit_game_event(
+                    pos,
+                    glowberry_data::game_event::FLUID_PLACE,
+                    level.block(pos),
+                );
                 if let Bucket::Animal(_) = bucket {
                     let held = player.inventory.slot(super::bows::hand_slot(player, hand));
                     release = Some((pos, held.clone()));
