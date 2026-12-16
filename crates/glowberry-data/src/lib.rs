@@ -127,6 +127,12 @@ impl SyncedRegistry {
     }
 }
 
+/// Width and height in blocks, indexed by the synced painting variant id.
+pub fn painting_sizes() -> &'static [[u8; 2]] {
+    let data = bake::content();
+    data.slice(data.paintings)
+}
+
 /// Index in the same registry clients use for damage events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DamageKind(std::num::NonZeroU16);

@@ -92,6 +92,7 @@ mod copper;
 mod crafter;
 mod creeper;
 mod damage;
+mod decor;
 mod effects;
 mod enchant;
 mod enchant_effects;
@@ -175,6 +176,8 @@ async fn main() -> AppExit {
             "--survival" => state.survival = true,
             "--craft" => state.craft = true,
             "--special-crafting" => state.special_crafting = true,
+            "--decor" => state.decor = Some(false),
+            "--decor-restart" => state.decor = Some(true),
             "--maps" => state.maps = true,
             "--beacon" => state.beacon = true,
             "--brew" => state.brew = true,
@@ -310,6 +313,8 @@ pub struct State {
     survival: bool,
     craft: bool,
     special_crafting: bool,
+    decor: Option<bool>,
+    decor_wire: decor::Wire,
     maps: bool,
     map_wire: maps::Wire,
     beacon: bool,
@@ -650,6 +655,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.smelt {
         return smelt(bot, event).await;
+    }
+    if let Some(restart) = state.decor {
+        return decor::handle(bot, event, restart, state.decor_wire).await;
     }
     if state.maps {
         return maps::handle(bot, event, state.map_wire).await;

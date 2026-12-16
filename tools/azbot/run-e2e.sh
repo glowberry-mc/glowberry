@@ -27,7 +27,7 @@ case "$mode" in
     walk-seed-42) level=normal; args=() ;;
     nether|portal-entities) level=normal; structures=false ;;
     piglin|ghast|strider|spawning) level=normal ;;
-    utility|wildlife|special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|beacon|brew|smelt|bucket|aquatic|hopper|brush|crafter|shelves|loot|bundles|storage|copper|cauldron|plants|bees|farm|transform|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|hostiles|skeleton|slime|spider|enderman|piston-entities|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
+    decor|utility|wildlife|special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|beacon|brew|smelt|bucket|aquatic|hopper|brush|crafter|shelves|loot|bundles|storage|copper|cauldron|plants|bees|farm|transform|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|hostiles|skeleton|slime|spider|enderman|piston-entities|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
     *) echo "Unknown bot mode: $mode" >&2; exit 2 ;;
 esac
 
@@ -170,7 +170,7 @@ settings.write_bytes(gzip.compress(data.replace(old, string(b"minecraft:snowy_pl
 PYTHON
     fi
     run_visit "${args[@]}"
-    if [[ ( $mode == border || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == bundles || $mode == storage || $mode == village || $mode == boat || $mode == mounts ) && $status == 0 ]]; then
+    if [[ ( $mode == border || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == decor || $mode == bundles || $mode == storage || $mode == village || $mode == boat || $mode == mounts ) && $status == 0 ]]; then
         mv server.log first-server.log
         run_visit "--$mode-restart"
     fi
@@ -222,6 +222,10 @@ case "$mode" in
         ;;
     piston-entities) grep -Fq "Checked piston lift, honey drag, slime launch and packed shulker" bot.txt ;;
     transform) grep -Fq "Stripped, tilled, flattened, extinguished, scraped and waxed with expected wear" bot.txt ;;
+    decor)
+        [[ $(grep -c '^Painting ' bot.txt) == 2 ]]
+        [[ $(grep '^Painting ' bot.txt | sort -u | wc -l) == 1 ]]
+        ;;
     maps) grep -Fq "explored, zoomed, locked and framed a map and checked both compass targets" bot.txt ;;
     village)
         grep -Fq 'one farmer claimed the composter' bot.txt

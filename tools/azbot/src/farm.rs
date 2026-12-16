@@ -63,7 +63,7 @@ fn count_item(bot: &Client, item: &str) -> eyre::Result<i32> {
         .sum())
 }
 
-fn click(bot: &Client, pos: BlockPos, direction: Direction, seq: u32) {
+pub(super) fn click(bot: &Client, pos: BlockPos, direction: Direction, seq: u32) {
     bot.write_packet(ServerboundUseItemOn {
         hand: InteractionHand::MainHand,
         block_hit: BlockHit {

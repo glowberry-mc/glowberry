@@ -32,6 +32,7 @@ type RecipeFiles = [(String, Value)];
 pub struct DataRoot {
     transform: transform::Root,
     pub damage: Span<Damage>,
+    pub paintings: Span<[u8; 2]>,
     /// Every synced registry entry's contents as network NBT, for clients
     /// without vanilla's data pack: `SYNCED_REGISTRIES`' entries in order,
     /// one registry after another.
@@ -106,13 +107,16 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     let names = out.try_section(|out| bake_names(source, out))?;
     out.begin_index();
     let mut damage = Vec::new();
-    let registry_nbt = registry_nbt(source, out, &mut damage)?;
+    let mut paintings = Vec::new();
+    let registry_nbt = registry_nbt(source, out, &mut damage, &mut paintings)?;
+    let paintings = out.slice(&paintings);
     let damage = out.slice(&damage);
     let compost = recipes::compost(source, out)?;
     let transform = transform::bake(source, out)?;
     out.root(&DataRoot {
         transform,
         registry_nbt,
+        paintings,
         damage,
         compost,
         loot,
@@ -218,6 +222,7 @@ fn registry_nbt(
     source: &dyn Source,
     out: &mut Writer,
     damage: &mut Vec<Damage>,
+    paintings: &mut Vec<[u8; 2]>,
 ) -> Result<Span<Span<u8>>, Error> {
     let mut spans = Vec::new();
     let mut nbt = Vec::new();
@@ -225,6 +230,16 @@ fn registry_nbt(
         let kind = registry_dir(registry.name);
         for entry in registry.entries {
             let json = source.json(&resource_path(&kind, entry))?;
+            if kind == "painting_variant" {
+                let dimension = |key: &str| {
+                    json[key]
+                        .as_u64()
+                        .filter(|n| (1..=16).contains(n))
+                        .map(|n| n as u8)
+                        .ok_or_else(|| Error::new(format!("invalid {key} for painting {entry}")))
+                };
+                paintings.push([dimension("width")?, dimension("height")?]);
+            }
             if kind == "damage_type" {
                 let invalid = || Error::new(format!("invalid damage type {entry}"));
                 damage.push(Damage {

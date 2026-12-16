@@ -1,0 +1,48 @@
+diff --git a/azalea-entity/src/data.rs b/azalea-entity/src/data.rs
+index 6bc575f..97152da 100644
+--- a/azalea-entity/src/data.rs
++++ b/azalea-entity/src/data.rs
+@@ -99,7 +99,7 @@ pub enum EntityDataValue {
+     ChickenSoundVariant(azalea_registry::data::ChickenSoundVariant),
+     ZombieNautilusVariant(azalea_registry::data::ZombieNautilusVariant),
+     OptionalGlobalPos(Option<Box<GlobalPos>>),
+-    PaintingVariant(azalea_registry::data::PaintingVariant),
++    PaintingVariant(Box<components::PaintingVariant>),
+     SnifferState(SnifferStateKind),
+     ArmadilloState(ArmadilloStateKind),
+     CopperGolemState(CopperGolemStateKind),
+diff --git a/azalea-entity/src/metadata.rs b/azalea-entity/src/metadata.rs
+index 277ec8b..e5b480d 100644
+--- a/azalea-entity/src/metadata.rs
++++ b/azalea-entity/src/metadata.rs
+@@ -1962,7 +1962,7 @@ impl Default for OminousItemSpawnerMetadataBundle {
+ pub struct PaintingDirection(pub Direction);
+ /// A metadata field for [Painting].
+ #[derive(Component, Deref, DerefMut, Clone, PartialEq)]
+-pub struct PaintingVariant(pub azalea_registry::data::PaintingVariant);
++pub struct PaintingVariant(pub azalea_registry::item::components::PaintingVariant);
+ /// The marker component for entities of type `minecraft:painting`.
+ ///
+ /// # Metadata
+@@ -2002,7 +2002,7 @@ impl Painting {
+             }
+             9 => {
+                 entity.insert(PaintingVariant(
+-                    d.value
++                    *d.value
+                         .into_painting_variant()
+                         .map_err(|v| e(v, d.index, "PaintingVariant"))?,
+                 ));
+@@ -2028,8 +2028,10 @@ impl Default for PaintingMetadataBundle {
+         Self {
+             _marker: Painting,
+             parent: Default::default(),
+-            painting_direction: PaintingDirection(Default::default()),
+-            painting_variant: PaintingVariant(azalea_registry::data::PaintingVariant::default()),
++            painting_direction: PaintingDirection(Direction::South),
++            painting_variant: PaintingVariant(azalea_registry::item::components::PaintingVariant {
++                variant: azalea_registry::Holder::Reference(azalea_registry::data::PaintingVariant::Alban),
++            }),
+         }
+     }
+ }

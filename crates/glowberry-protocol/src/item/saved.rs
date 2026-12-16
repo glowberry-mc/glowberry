@@ -357,6 +357,9 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
                 V::Bool(data.byte("tracked").unwrap_or(1) != 0),
             ])))
         }
+        "painting/variant" => Component::Other(ComponentValue::VarInt(
+            registry_id("minecraft:painting_variant", tag.as_str()?)? + 1,
+        )),
         "instrument" => Component::Other(ComponentValue::VarInt(
             registry_id("minecraft:instrument", tag.as_str()?)? + 1,
         )),

@@ -1384,3 +1384,32 @@ despawn radius.
 The [spawner plot](../spawn-probe/README.md#spawn-eggs) records the block
 entity separately. Run `tools/azbot/run-e2e.sh utility <server> <bot>` for
 the survival inventory and name metadata check.
+
+## Paintings
+
+Use a fresh directory. The last pair stays on the wall so the same run
+also supplies a vanilla entity region for the save codec.
+
+```sh
+ref=$(mktemp -d)
+tools/mob-probe/run.sh "$ref" paintings
+GLOWBERRY_PAINTING_TRACE="$ref/mobs.txt" GLOWBERRY_VANILLA_WORLD="$ref/worlds/mobs" \
+    cargo test -p glowberry-server --lib -- paintings vanilla_entity_nbt_survives_the_server_codec
+```
+
+Each face gets four attempts on each of five walls. The first four walls
+are squares of side one to four. The fifth has a block in front of the
+canvas. Each row records the face, layout, level seed and remaining stack.
+A successful placement adds the painting's choice seed, saved NBT, variant,
+spawn bytes after the id and UUID, metadata for id 1 (or `-`), stack after
+a second click, ticks to support loss, drop type and position. The entity
+has its own random source. The probe recovers its choice seed from the
+next two draws so a fresh recording can replay the exact tie break.
+
+The six `fixed` rows try a named variant on a single block and on the full
+wall, including Earth, which the placeable tag excludes. They record the
+stack count, the placed variant and the dropped stack's wire bytes.
+
+The last two rows record the tick and x coordinate of each drop in level
+order. Both supports go before the next tick, in reverse placement order.
+The east painting still drops first on tick 101.

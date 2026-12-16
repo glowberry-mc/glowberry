@@ -276,6 +276,9 @@ impl Game {
                         BOBBERS => super::fishing::pairing(entities.bobber(slot))
                             .into_iter()
                             .collect(),
+                        crate::entity::PAINTINGS => {
+                            super::paintings::pairing(entities.painting(slot))
+                        }
                         crate::entity::FRAMES => super::frames::pairing(entities.frame(slot)),
                         CRYSTALS => super::crystals::pairing(entities.crystal(slot)),
                         crate::entity::FANGS => {
@@ -302,7 +305,11 @@ impl Game {
                         self.broadcast_entity(id, body);
                     }
                 }
-                ORBS | CRYSTALS | crate::entity::FANGS | crate::entity::FRAMES => {}
+                ORBS
+                | CRYSTALS
+                | crate::entity::FANGS
+                | crate::entity::FRAMES
+                | crate::entity::PAINTINGS => {}
                 ARROWS => self.sync_arrow(slot, has_viewers),
                 FALLING_BLOCKS => self.sync_falling_block(slot, has_viewers),
                 crate::entity::BOATS => self.sync_boat(slot, has_viewers),
@@ -401,7 +408,7 @@ fn visible(entities: &Entities, slot: Slot, player: &super::Player) -> bool {
                 && (x - player.position[0]).abs() <= range.min(256.0)
                 && (z - player.position[2]).abs() <= range.min(256.0)
         }
-        crate::entity::FRAMES | crate::entity::BOATS => {
+        crate::entity::FRAMES | crate::entity::PAINTINGS | crate::entity::BOATS => {
             !entities.removed(slot)
                 && (x - player.position[0]).abs() <= range.min(160.)
                 && (z - player.position[2]).abs() <= range.min(160.)
