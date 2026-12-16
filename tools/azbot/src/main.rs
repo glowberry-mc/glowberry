@@ -136,6 +136,7 @@ mod strider;
 mod suffocate;
 mod throw;
 mod timber;
+mod utility;
 mod villager;
 mod villager_breed;
 mod wildlife;
@@ -276,6 +277,7 @@ async fn main() -> AppExit {
             }
             "--spawning" => state.spawning = true,
             "--special-mobs" => state.special_mobs = true,
+            "--utility" => state.utility = true,
             "--wildlife" => state.wildlife = true,
             "--slime" => state.slime = true,
             "--spider" => state.spider = true,
@@ -385,6 +387,7 @@ pub struct State {
     book: recipe::Book,
     spawning: bool,
     special_mobs: bool,
+    utility: bool,
     wildlife: bool,
     slime: bool,
     spider: bool,
@@ -464,6 +467,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.skeleton || state.hostiles {
         return skeleton::handle(bot, event, state.hostiles).await;
+    }
+    if state.utility {
+        return utility::handle(bot, event).await;
     }
     if state.wildlife {
         return wildlife::handle(bot, event).await;

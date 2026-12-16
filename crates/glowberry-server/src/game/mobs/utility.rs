@@ -1,0 +1,201 @@
+//! Spawn eggs and name tags share the ordinary block, eye ray and mob checks.
+use super::*;
+use crate::{
+    block::{self, ItemPlacement},
+    game::bows::hand_slot,
+};
+use glowberry_data::{block as blocks, property::Direction};
+use glowberry_nbt::Tag;
+use std::sync::Arc;
+
+pub(in crate::game) fn egg_data(stack: &ItemStack) -> Option<(EntityTypeId, Compound)> {
+    match enchanting::component(stack, "minecraft:entity_data") {
+        Some(Some(Component::EntityData(entity))) => Some((
+            EntityTypeId(entity.kind.try_into().ok()?),
+            entity.data.as_compound().clone(),
+        )),
+        None => {
+            let data = stack.item().default_component("minecraft:entity_data")?;
+            Some((
+                EntityTypeId::from_name(data["id"].as_str()?)?,
+                Compound::new(),
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn name(stack: &ItemStack) -> Option<&Tag> {
+    match enchanting::component(stack, "minecraft:custom_name") {
+        Some(Some(Component::Text(name))) => Some(name),
+        _ => None,
+    }
+}
+
+fn rename(mob: &mut Mob, name: &Tag, persistent: bool) {
+    let data = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
+    data.insert("CustomName", name.clone());
+    if persistent {
+        data.insert("PersistenceRequired", true);
+    }
+}
+
+impl Game {
+    fn spend_utility(&mut self, index: usize, hand: Hand) {
+        let p = &mut self.players[index];
+        if p.game_mode != GameMode::Creative {
+            p.inventory.consume(hand == Hand::Off, 1);
+        }
+    }
+
+    pub(super) fn use_utility_on_mob(
+        &mut self,
+        index: usize,
+        slot: Slot,
+        hand: Hand,
+        held: &ItemStack,
+    ) -> bool {
+        let player = &self.players[index];
+        if player.cooldowns.blocks(held) || player.awaiting_teleport.is_some() {
+            return false;
+        }
+        match self.rules.item(held.item()) {
+            ItemPlacement::NameTag => {
+                let Some(text) = name(held) else { return false };
+                let mob = self.entities.mob_mut(slot);
+                rename(mob, text, true);
+                let id = mob.id;
+                let name = custom_name(mob);
+                self.broadcast_entity(
+                    id,
+                    encode(&play::SetEntityData {
+                        entity_id: id,
+                        values: &[(
+                            play::ENTITY_CUSTOM_NAME,
+                            EntityData::OptionalText(name.as_ref()),
+                        )],
+                    }),
+                );
+            }
+            ItemPlacement::SpawnEgg => {
+                let Some((kind, _)) = egg_data(held) else {
+                    return false;
+                };
+                let parent = self.entities.mob(slot);
+                if parent.type_id != kind {
+                    return false;
+                }
+                let ty = self.world.mob_registry().get(kind).unwrap();
+                let mut child = Mob::new(ty, crate::host::uuid().as_u128(), parent.pos);
+                if let Some(breeding) = &parent.ty.breeding {
+                    let biome = self.world.biome(parent.pos.map(|v| v.floor() as i32));
+                    (breeding.offspring)(&mut child, parent, parent, biome, &mut self.rng);
+                    vanilla::mounts::start_pose(&mut child, self.world.game_time());
+                } else if parent.villager().is_none()
+                    && parent.ty.hooks.baby_dimensions.is_none()
+                    && !parent.ty.hooks.read_field.is_some_and(|read| {
+                        read(&mut child, "IsBaby", &Tag::Byte(1)) && child.age < 0
+                    })
+                {
+                    return false;
+                }
+                if let Some(text) = name(held) {
+                    rename(&mut child, text, false);
+                }
+                self.add_bred_mob(child);
+            }
+            _ => return false,
+        }
+        self.spend_utility(index, hand);
+        true
+    }
+
+    /// An air click has no block face and only accepts a liquid source.
+    pub(in crate::game) fn use_egg(
+        &mut self,
+        index: usize,
+        hand: Hand,
+        hit: BlockPos,
+        face: Option<Direction>,
+    ) {
+        let p = &self.players[index];
+        let held = p.inventory.slot(hand_slot(p, hand));
+        if !p.game_mode.may_build() || p.vitals.is_dead() || p.cooldowns.blocks(held) {
+            return;
+        }
+        let Some((kind, mut data)) = egg_data(held) else {
+            return;
+        };
+        let Some(ty) = self.world.mob_registry().get(kind) else {
+            return;
+        };
+        let state = self.world.block(hit);
+        let held = held.clone();
+        if face.is_some() && state == blocks::SPAWNER {
+            if self.change_spawner(hit, kind) {
+                self.players[index].statistics.used(held.item());
+                self.block_criteria(index, hit, state, &held, block::UseResult::Consumed);
+                self.spend_utility(index, hand);
+            }
+            return;
+        }
+        let pos = match face {
+            None if ![blocks::WATER, blocks::LAVA].contains(&state) => return,
+            Some(side) if !state.data().collision.boxes().is_empty() => block::relative(hit, side),
+            _ => hit,
+        };
+        if !self.world.has_entity_chunk(ChunkPos::of_block(pos))
+            || !self.world.border().contains(pos)
+            || !(self.world.min_y()..=self.world.max_y()).contains(&pos.y)
+        {
+            return;
+        }
+        let mut at = [
+            f64::from(pos.x) + 0.5,
+            f64::from(pos.y),
+            f64::from(pos.z) + 0.5,
+        ];
+        if face.is_some() {
+            // Sweep down from a block above the target, reaching into the
+            // support as well on top clicks (slabs, fences and snow).
+            let (width, height) = ty.dimensions();
+            let half = f64::from(width) / 2.;
+            let [x, y, z] = at;
+            let bounds = Aabb {
+                min: [x - half, y + 1., z - half],
+                max: [x + half, y + 1. + f64::from(height), z + half],
+            };
+            let drop = if face == Some(Direction::Up) && hit != pos {
+                -2.
+            } else {
+                -1.
+            };
+            at[1] += 1. + physics::collide(&self.world, &bounds, [0., drop, 0.]).delta[1];
+        }
+
+        let yaw = self.rng.next_f32() * 360. - 180.;
+        let slot = if data.is_empty() {
+            self.spawn_from_id(ty, at, yaw)
+        } else {
+            data.remove("UUID");
+            data.remove("Passengers");
+            data.insert("Rotation", vec![Tag::Float(yaw), Tag::Float(0.)]);
+            let Ok(slot) = self.summon(kind.name(), at, data) else {
+                return;
+            };
+            slot
+        };
+        if let Some(text) = name(&held) {
+            rename(self.entities.mob_mut(slot), text, false);
+        }
+        self.mob_sound(slot, MobSound::Ambient, 1.);
+        self.players[index].statistics.used(held.item());
+        if face.is_some() {
+            self.block_criteria(index, hit, state, &held, block::UseResult::Consumed);
+        }
+        self.spend_utility(index, hand);
+    }
+}
+
+#[cfg(test)]
+mod tests;

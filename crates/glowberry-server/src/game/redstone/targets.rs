@@ -10,8 +10,7 @@ use crate::{
     game::{Game, GameMode},
     inventory::{armour_slot, equipment},
 };
-use glowberry_data::{Aabb, EntityTypeId, SoundEventId};
-use glowberry_nbt::Compound;
+use glowberry_data::{Aabb, SoundEventId};
 use glowberry_protocol::{
     encode,
     item::{Component, ItemStack},
@@ -132,23 +131,8 @@ impl Game {
     }
 
     fn dispense_egg(&mut self, pos: [f64; 3], stack: &ItemStack) -> bool {
-        let (kind, mut data) = match crate::enchantments::component(stack, "minecraft:entity_data")
-        {
-            Some(Some(Component::EntityData(entity))) => (
-                EntityTypeId(entity.kind as u16),
-                entity.data.as_compound().clone(),
-            ),
-            None => {
-                let Some(kind) = stack
-                    .item()
-                    .default_component("minecraft:entity_data")
-                    .and_then(|data| EntityTypeId::from_name(data["id"].as_str()?))
-                else {
-                    return false;
-                };
-                (kind, Compound::new())
-            }
-            _ => return false,
+        let Some((kind, mut data)) = super::super::mobs::utility::egg_data(stack) else {
+            return false;
         };
         if self.world.mob_registry().get(kind).is_none() {
             return false;

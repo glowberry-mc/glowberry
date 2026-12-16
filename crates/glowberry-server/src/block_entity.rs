@@ -547,6 +547,24 @@ impl BlockEntityData {
     /// Only the fields sent in chunk and block entity update packets.
     pub fn power_update(&self) -> Option<(&'static str, Tag)> {
         let (id, tag) = match self {
+            Self::Unmodelled(nbt) if is_spawner(nbt) => {
+                let mut update = Compound::new();
+                for key in [
+                    "Delay",
+                    "MaxNearbyEntities",
+                    "MaxSpawnDelay",
+                    "MinSpawnDelay",
+                    "RequiredPlayerRange",
+                    "SpawnCount",
+                    "SpawnData",
+                    "SpawnRange",
+                ] {
+                    if let Some(value) = nbt.get(key) {
+                        update.insert(key, value.clone());
+                    }
+                }
+                ("minecraft:mob_spawner", update)
+            }
             Self::Beacon(beacon) => (
                 "minecraft:beacon",
                 beacon.write(Compound::new(), beacon.level()),
@@ -955,26 +973,7 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
         out.put_u8(packed_xz);
         out.put_i16(pos.y() as i16);
         out.put_varint(type_id);
-        if let BlockEntityData::Unmodelled(nbt) = &be.data
-            && nbt.str("id") == Some("minecraft:mob_spawner")
-        {
-            let mut update = Compound::new();
-            for key in [
-                "Delay",
-                "MaxNearbyEntities",
-                "MaxSpawnDelay",
-                "MinSpawnDelay",
-                "RequiredPlayerRange",
-                "SpawnCount",
-                "SpawnData",
-                "SpawnRange",
-            ] {
-                if let Some(value) = nbt.get(key) {
-                    update.insert(key, value.clone());
-                }
-            }
-            Tag::compound(update).write_network(out);
-        } else if let Some((_, update)) = be.data.power_update() {
+        if let Some((_, update)) = be.data.power_update() {
             update.write_network(out);
         } else if let BlockEntityData::Sign(sign) = &be.data {
             sign.update().write_network(out);

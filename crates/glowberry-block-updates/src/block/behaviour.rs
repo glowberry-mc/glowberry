@@ -192,9 +192,13 @@ pub fn default_replaceable<W: Host>(context: &Placing<'_, '_, W>, state: BlockSt
         && (context.item.is_empty() || context.item.item() != state.block().as_item())
 }
 
-/// How an item puts a block in the world.
+/// Placement and targeted item actions registered by item id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemPlacement {
+    /// Handled by the game thread after the clicked block passes.
+    SpawnEgg,
+    /// Applies the stack’s custom name to a mob.
+    NameTag,
     /// Not a block item.
     None,
     /// Lily pads and frogspawn use the eye ray to find the water surface.

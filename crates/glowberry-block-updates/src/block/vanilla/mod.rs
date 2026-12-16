@@ -614,8 +614,18 @@ pub fn forced_solid(name: &str) -> Option<bool> {
     }
 }
 
-/// How a vanilla item places its block, from the blocks that map back to it.
+/// Register targeted actions and resolve block items through their block mappings.
 pub fn item_placement(item: ItemId, block_count: usize) -> ItemPlacement {
+    if item.name() == "minecraft:name_tag" {
+        return ItemPlacement::NameTag;
+    }
+    if item.default_component("minecraft:entity_data").is_some()
+        && item
+            .default_component("minecraft:dispense_behavior")
+            .is_some_and(|v| v == "minecraft:spawn_egg")
+    {
+        return ItemPlacement::SpawnEgg;
+    }
     let Some(block) = item.placed_block() else {
         return ItemPlacement::None;
     };
