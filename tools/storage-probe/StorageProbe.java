@@ -57,6 +57,7 @@ public final class StorageProbe {
                 else if (args.length > 0 && args[0].equals("archaeology")) probe.archaeology(Path.of(args[1]));
                 else if (args.length > 0 && args[0].equals("archextra")) probe.archextra();
                 else if (args.length > 0 && args[0].equals("potproj")) probe.potproj();
+                else if (args.length > 0 && args[0].equals("brew")) probe.brew(Path.of(args[1]));
                 else probe.run();
             }
             server.close();
@@ -76,6 +77,31 @@ public final class StorageProbe {
         this.out = out;
         this.world = world;
         buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), world.registryAccess());
+    }
+
+    private void brew(Path template) throws Exception {
+        var player = reader("listener");
+        var blocks = net.minecraft.nbt.NbtIo.readCompressed(template,
+            net.minecraft.nbt.NbtAccounter.uncompressedQuota()).getListOrEmpty("blocks");
+        for (int i = 0; i < blocks.size(); i++) {
+            var tag = blocks.getCompoundOrEmpty(i).getCompoundOrEmpty("nbt");
+            if (!tag.getStringOr("id", "").equals("minecraft:brewing_stand")) continue;
+            world.setBlockAndUpdate(pos, Blocks.BREWING_STAND.defaultBlockState());
+            var stand = (BrewingStandBlockEntity) world.getBlockEntity(pos);
+            for (var input : List.of(stand.saveWithoutMetadata(world.registryAccess()), tag)) {
+                out.println("input " + input);
+                stand.loadWithComponents(net.minecraft.world.level.storage.TagValueInput.create(
+                    net.minecraft.util.ProblemReporter.DISCARDING, world.registryAccess(), input));
+                out.println("saved " + stand.saveWithoutMetadata(world.registryAccess()));
+                recording = true;
+                player.openMenu(stand);
+                player.closeContainer();
+                recording = false;
+            }
+            world.getServer().getPlayerList().remove(player);
+            return;
+        }
+        throw new AssertionError("No brewing stand in " + template);
     }
 
     private ServerPlayer reader(String name) {

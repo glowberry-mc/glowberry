@@ -58,6 +58,44 @@ fn only_drop(game: &Game) -> &ItemStack {
 }
 
 #[test]
+fn stand_totals_match_vanilla() {
+    use crate::block_entity::{BlockEntityData, StorageItems};
+
+    let Some(path) = std::env::var_os("GLOWBERRY_BREW_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let mut lines = trace.lines();
+    for _ in 0..2 {
+        let mut input = commands::probe_tag(lines.next().unwrap().strip_prefix("input ").unwrap());
+        input.insert("id", "minecraft:brewing_stand");
+        let data = BlockEntityData::from_nbt(Box::new(input));
+        let saved = data.save_nbt(POS, 0);
+        let expected = commands::probe_tag(lines.next().unwrap().strip_prefix("saved ").unwrap());
+        for key in [
+            "BrewTime",
+            "Fuel",
+            "total_brew_time",
+            "total_fuel",
+            "speed_multiplier",
+        ] {
+            assert_eq!(saved.get(key), expected.get(key), "{key}");
+        }
+        assert!(lines.next().unwrap().starts_with("menu\t"));
+        let BlockEntityData::Storage(stand) = data else {
+            panic!()
+        };
+        let StorageItems::Stand { progress, .. } = &*stand.items else {
+            panic!()
+        };
+        for (index, value) in progress.properties().into_iter().enumerate() {
+            assert_eq!(lines.next().unwrap(), format!("property {index} {value}"));
+        }
+    }
+    assert_eq!(lines.next(), None);
+}
+
+#[test]
 fn ender_inventory_is_private_and_survives_both_kinds_of_break() {
     let (_dir, mut game, mut packets) = plot();
     let _other = second_player(&mut game);
