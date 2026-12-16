@@ -500,7 +500,7 @@ records the occupied slots available for extraction through each face
 before the hopper underneath draws from the full target. The replay
 checks slot counts, cart contents and ordered block changes and events.
 
-The reload plot locks the middle hopper during its cooldown, saves,
+The first reload plot locks the middle hopper during its cooldown, saves,
 unloads the chunk and waits for the old block entity to be removed.
 It unlocks the chain, adds enough hoppers to grow the position map and
 restarts. Each recorded tick starts with the layout actions and includes
@@ -508,8 +508,18 @@ the actual hopper and furnace calls, comparator changes, contents and
 remaining cooldowns. Chunk loading can take several world steps before
 the machines first tick. The probe records that first tick as it happens.
 
-Vanilla saves the positions in y, z, x order. On reload it visits the
-occupied slots of a fastutil position map backwards. The two comparators
-also occupy slots. With six entries the downstream hopper ticks first.
+Vanilla saves block entities in hash set bucket order. On reload it inserts
+them into a fastutil position map and visits occupied slots backwards.
+Every block with a block entity type counts, including empty containers
+and decorative blocks. With six entries the downstream hopper ticks first.
 With 25 entries the map has grown and the upstream hopper ticks before
-the furnace and the downstream hopper.
+the furnace and the downstream hopper. Glowberry breaks bucket ties by
+local position. Vanilla can use placement history since the last load,
+so an edited chunk can still give a different order.
+
+The other plots check the second resize at 49 entries, machines mixed
+with decorative blocks below y 0, and two chains with empty containers
+added between loads. Use a `transfer_reload` prefix for the ticker trace.
+Each restart case runs in its own world and resumes in a second JVM.
+Keep each reload plot inside one chunk away from the forced spawn area.
+The probe does not check tick order between chunks.

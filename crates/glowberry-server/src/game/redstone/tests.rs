@@ -425,7 +425,9 @@ fn drain_trace(out: &mut String, prefix: &str, layout: &Layout<'_>, game: &mut G
                 )
                 .unwrap();
             }
-            Traced::Ticker(pos) if layout.name == "transfer_reload" && layout.inside(pos) => {
+            Traced::Ticker(pos)
+                if layout.name.starts_with("transfer_reload") && layout.inside(pos) =>
+            {
                 writeln!(out, "{prefix}ticker {}", layout.at(pos)).unwrap();
             }
             Traced::Set(pos, state) if layout.inside(pos) => {
@@ -786,9 +788,7 @@ fn extraction_trace(out: &mut String, prefix: &str, game: &mut Game, pos: BlockP
     use crate::block_entity::transfer::Container;
     use glowberry_data::property::Direction::{Down, East, North, South, Up, West};
     let block = Container::at(&game.world, &game.rules, pos);
-    let vehicle = block
-        .is_none()
-        .then(|| game.container_vehicle(pos).unwrap());
+    let vehicle = block.is_none().then(|| game.container_vehicles(pos)[0]);
     for face in [Down, Up, North, South, West, East] {
         write!(out, "{prefix}pull {}", format!("{face:?}").to_lowercase()).unwrap();
         if let Some(source) = block {
@@ -994,7 +994,7 @@ fn run(layouts: &[Layout<'_>]) -> String {
             let snapshot = layout.snapshot(&mut previous, |pos| game.world.block(pos).id().into());
             writeln!(out, "{prefix}={snapshot}").unwrap();
             if layout.name.starts_with("transfer_") {
-                if tick == 0 && layout.name != "transfer_reload" {
+                if tick == 0 && !layout.name.starts_with("transfer_reload") {
                     extraction_trace(
                         &mut out,
                         &prefix,

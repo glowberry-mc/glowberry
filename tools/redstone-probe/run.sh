@@ -36,11 +36,25 @@ output="$work/vanilla.txt"
 if [ "$mode" = bench ]; then
     output="$work/vanilla-bench.txt"
 fi
-# A world left by an earlier run would still hold its layouts.
-rm -rf "$work/worlds"
 cd "$work"
+probe() {
+    nice -n 15 java -Xmx2g -javaagent:"$agent" -cp "$classes:$classpath" RedstoneProbe "$@"
+}
+
+# Each restart needs its own world and pair of JVMs. Keep the traces in
+# file order so the replay sees one continuous recording.
 if grep -q " restart$" "$layouts"; then
-    nice -n 15 java -Xmx2g -javaagent:"$agent" -cp "$classes:$classpath" RedstoneProbe "$mode" "$layouts" "$output"
-    mode=resume
+    count=$(awk '/^case / { n++ } n { print > ("case-" n ".txt") } END { print n }' "$layouts")
+    : > "$output"
+    for ((i=1; i<=count; i++)); do
+        rm -rf "$work/worlds"
+        probe "$mode" "case-$i.txt" case.trace
+        if grep -q " restart$" "case-$i.txt"; then
+            probe resume "case-$i.txt" case.trace
+        fi
+        cat case.trace >> "$output"
+    done
+else
+    rm -rf "$work/worlds"
+    probe "$mode" "$layouts" "$output"
 fi
-exec nice -n 15 java -Xmx2g -javaagent:"$agent" -cp "$classes:$classpath" RedstoneProbe "$mode" "$layouts" "$output"

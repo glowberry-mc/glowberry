@@ -290,13 +290,39 @@ impl InventoryTicker {
             return;
         }
 
+        // Empty containers and decorative blocks can have no stored data here.
+        // Check each palette first and unpack only sections with block entities.
+        let mut positions = smallvec::SmallVec::<[LocalPos; 32]>::new();
+        let base = (chunk.min_y() - chunk::MIN_Y) as u32 * 256;
+        for (section, held) in chunk.sections.iter().enumerate() {
+            let start = base + section as u32 * 4096;
+            held.blocks.for_each_nonzero(
+                |state| u8::from(state.block().data().block_entity_type().is_some()),
+                |index, _| positions.push(LocalPos::from_index(start + index as u32)),
+            );
+        }
+
+        let hash = |local: LocalPos| {
+            let at = local.world_pos(pos);
+            at.z.wrapping_mul(31)
+                .wrapping_add(at.y)
+                .wrapping_mul(31)
+                .wrapping_add(at.x) as u32
+        };
+        // Vanilla saves in hash set bucket order. Within a bucket, placement
+        // history since the last load can break ties differently from our
+        // local position order, so a newly edited chunk can still differ.
+        let mut buckets = 16;
+        while positions.len() > buckets * 3 / 4 {
+            buckets *= 2;
+        }
+        positions.sort_unstable_by_key(|&local| {
+            let h = hash(local);
+            ((h ^ (h >> 16)) as usize & (buckets - 1), local)
+        });
+
         let insert = |slots: &mut [u32], index: u32| {
-            let at = entries[index as usize].pos.world_pos(pos);
-            let hash =
-                at.z.wrapping_mul(31)
-                    .wrapping_add(at.y)
-                    .wrapping_mul(31)
-                    .wrapping_add(at.x) as u32;
+            let hash = hash(positions[index as usize]);
             let mixed = hash.wrapping_mul(0x9e37_79b9);
             let mask = slots.len() - 1;
             let mut slot = (mixed ^ (mixed >> 16)) as usize & mask;
@@ -305,10 +331,9 @@ impl InventoryTicker {
             }
             slots[slot] = index;
         };
-        // Chunk storage already follows the saved y, z, x order. A resize
-        // visits the old slots backwards, just like the final traversal.
+        // A resize visits the old slots backwards, just like the final traversal.
         let mut slots = smallvec::SmallVec::<[u32; 32]>::from_buf([u32::MAX; 32]);
-        for index in 0..entries.len() {
+        for index in 0..positions.len() {
             insert(&mut slots, index as u32);
             if index == slots.len() * 3 / 4 {
                 let mut larger = smallvec::smallvec![u32::MAX; slots.len() * 2];
@@ -319,8 +344,9 @@ impl InventoryTicker {
             }
         }
         for index in slots.into_iter().rev().filter(|&i| i != u32::MAX) {
-            let entry = &entries[index as usize];
-            if entry.data.ticks_in_order() {
+            if let Some(entry) = chunk.block_entity(positions[index as usize])
+                && entry.data.ticks_in_order()
+            {
                 tickers.push(Self::for_entity(entry.pos.world_pos(pos), &entry.data));
             }
         }

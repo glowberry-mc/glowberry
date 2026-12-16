@@ -1,6 +1,6 @@
 # The middle hopper is locked while its cooldown expires. Reload the chunk
 # before it unlocks and restart during a later transfer.
-case transfer_reload 96 35 -1 2 8608 0 8623 15
+case transfer_reload_chain 96 35 -1 2 8608 0 8623 15
 0 8608 -1 0 8623 -1 15 stone
 0 8614 0 5 furnace
 0 items 8614 0 5 1 coal 2
@@ -18,3 +18,61 @@ case transfer_reload 96 35 -1 2 8608 0 8623 15
 12 8610 0 10 8621 0 10 hopper
 12 8610 1 12 8616 1 12 hopper
 14 restart
+
+# 49 entries at negative x and z and high y, reloaded by a restart only.
+case transfer_reload_resize 300 6 -1 1 -8624 -16 -8609 -1
+0 -8624 -1 -16 -8609 -1 -1 stone
+0 -8624 0 -16 -8609 0 -14 hopper
+0 -8624 0 -12 furnace
+3 restart
+
+# Hoppers and furnaces among many non-ticking block entities, at negative y.
+case transfer_reload_mixed -50 6 -1 1 8704 0 8719 15
+0 8704 0 0 8719 1 15 air
+0 8704 -1 0 8719 -1 15 stone
+0 8704 0 0 8719 0 0 hopper
+0 8704 0 2 8707 0 2 furnace
+0 8704 0 4 chest
+0 8706 0 4 barrel
+0 8708 0 4 dispenser
+0 8710 0 4 dropper
+0 8712 0 4 red_bed[part=foot,facing=south]
+0 8712 0 5 red_bed[part=head,facing=south]
+0 8714 0 4 white_banner
+0 8704 0 7 oak_sign
+0 8706 0 7 skeleton_skull
+0 8708 0 7 bell
+0 8710 0 7 enchanting_table
+0 8712 0 7 ender_chest
+0 8704 0 10 lectern
+0 8706 0 10 shulker_box
+0 8708 0 10 comparator
+0 8710 0 10 jukebox
+0 8712 0 10 chiseled_bookshelf
+0 8714 0 10 decorated_pot
+0 8706 0 13 beehive
+3 restart
+
+# Two chains with furnaces between them, entries added after a reload, a second unload and a restart.
+case transfer_reload_pairs 96 30 -1 2 8736 0 8751 15
+0 8736 -1 0 8751 -1 15 stone
+0 8737 1 5 8741 1 5 hopper[facing=east]
+0 8742 1 5 hopper
+0 8742 0 5 furnace
+0 items 8742 0 5 1 coal 4
+0 items 8737 1 5 0 raw_iron 6
+0 8743 1 9 8746 1 9 hopper[facing=west]
+0 8742 1 9 hopper
+0 8742 0 9 blast_furnace
+0 items 8742 0 9 1 coal 4
+0 items 8746 1 9 0 raw_gold 6
+0 8739 0 5 furnace
+0 8744 0 9 smoker
+0 8736 0 12 8740 0 12 chest
+0 8740 1 7 comparator[facing=south]
+3 unload
+6 8745 0 2 8750 0 2 hopper
+6 8738 0 14 barrel
+9 unload
+12 8737 0 3 chest
+16 restart
