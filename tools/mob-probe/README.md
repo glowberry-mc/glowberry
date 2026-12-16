@@ -362,7 +362,9 @@ GLOWBERRY_BOUNCE_TRACE="$work/mobs.txt" cargo test -p glowberry-server --lib bou
 ```
 
 A pig, a pig carrying a player, a chicken and a slime fall from y 101,
-104 and 110 onto a slime block or a white bed at y 99. Removing movement
+104 and 110 onto a slime block or a white bed at y 99. Three more pig
+drops cover a slime block under white carpet or two snow layers and a
+ten-block fall onto bare slime with Slow Falling. Removing movement
 goals keeps voluntary jumps out of the recording. Each tick records height,
 vertical speed and ground contact, plus the rider's height and vertical
 speed, until five consecutive grounded ticks. The [player packet probe](../velocity-probe/README.md#player-movement-and-gliding)

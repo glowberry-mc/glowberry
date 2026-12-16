@@ -1474,6 +1474,11 @@ impl Mob {
         result
     }
 
+    fn landing_rule(&self, terrain: &dyn Terrain) -> crate::block::LandingRule {
+        let [x, y, z] = self.pos;
+        terrain.landing_rule(terrain.block(block_at([x, y - 0.2, z])))
+    }
+
     fn land(&mut self, terrain: &dyn Terrain, dy: f64, in_lava: bool, result: &mut MobTick) {
         // Entering a bush and landing can be the same move. Only that
         // move still counts towards damage and trampling.
@@ -1490,10 +1495,9 @@ impl Mob {
             landed(self, distance);
         }
         self.fall = 0.0;
-        let [x, y, z] = self.pos;
         let landing = crate::vitals::Landing {
             distance,
-            rule: terrain.landing_rule(terrain.block(block_at([x, y - 0.01, z]))),
+            rule: self.landing_rule(terrain),
         };
         result.landing = Some(landing);
         if self.ty.fall_damage && !in_lava {
@@ -1644,7 +1648,8 @@ impl Mob {
             }
         }
         let levitation = self.effects.level("minecraft:levitation");
-        let slow_falling = self.effects.level("minecraft:slow_falling") > 0 && self.vel[1] <= 0.0;
+        let has_slow_falling = self.effects.level("minecraft:slow_falling") > 0;
+        let slow_falling = has_slow_falling && self.vel[1] <= 0.0;
         let climbing = self.ty.hooks.climbs_walls && self.flags.climbing();
         if fluid.is_some() || slow_falling || levitation > 0 || climbing {
             self.fall = 0.0;
@@ -1748,12 +1753,13 @@ impl Mob {
         }
         if self.on_ground {
             self.land(terrain, moved.delta[1], in_lava, &mut result);
-            if moved.landed(down)
-                && !caught
-                && !web
-                && let Some(landing) = result.landing
-            {
-                self.vel[1] = self.vel[1].max(landing.rule.rebound(down, moved.delta[1]));
+            let gravity = if has_slow_falling { 0.01 } else { 0.08 };
+            if moved.landed(down) && !caught && !web && down <= -gravity {
+                // Slow Falling can rebound again without leaving the surface.
+                let rule = result
+                    .landing
+                    .map_or_else(|| self.landing_rule(terrain), |landing| landing.rule);
+                self.vel[1] = self.vel[1].max(rule.rebound(down, moved.delta[1], gravity));
             }
             let stride = if self.ty.hooks.block_steps {
                 1. / 0.6
@@ -1804,7 +1810,7 @@ impl Mob {
             } else if !self.flags.no_gravity() && !airborne {
                 self.vel[1] -= if wet {
                     0.02
-                } else if slow_falling {
+                } else if has_slow_falling && self.vel[1] <= 0. {
                     0.01
                 } else {
                     0.08

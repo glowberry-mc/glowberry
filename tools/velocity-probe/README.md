@@ -104,10 +104,11 @@ done
 The trace covers corrections with both movement rules, stepping, jumping,
 climbing, sneaking at a ledge, slow blocks, falls, sliding and a launch
 of 11 blocks per tick. Falls onto beds and slime blocks record position,
-damage and vertical speed with and without sneaking. The scaffolding trials cover walking in, standing
-inside, climbing and sneaking down. The probe samples support heights for
-scaffolding and powder snow with different footwear, fall distances and
-sneaking states.
+damage and vertical speed with and without sneaking. The scaffolding
+trials cover walking in, standing inside, climbing and sneaking down.
+The probe samples support heights for scaffolding and powder snow with
+different footwear, fall distances and sneaking states.
+
 It records eye and hitbox dimensions with each pose. A crawl has the
 swimming pose without the swimming flag. A low ceiling can force the
 crouching pose without setting the sneaking flag.

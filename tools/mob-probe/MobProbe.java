@@ -3566,7 +3566,20 @@ public final class MobProbe {
         for (var block : List.of(Blocks.SLIME_BLOCK, bed)) {
             world.setBlockAndUpdate(floor, block.defaultBlockState());
             for (int height : new int[]{1, 4, 10}) {
-                for (String kind : List.of("pig", "ridden", "chicken", "slime")) {
+                var kinds = new ArrayList<>(List.of("pig", "ridden", "chicken", "slime"));
+                if (block == Blocks.SLIME_BLOCK) {
+                    if (height == 4) kinds.addAll(List.of("carpet", "snow"));
+                    if (height == 10) kinds.add("slow_falling");
+                }
+                for (String kind : kinds) {
+                    var cover = switch (kind) {
+                        case "carpet" -> BuiltInRegistries.BLOCK
+                            .getValue(Identifier.parse("minecraft:white_carpet")).defaultBlockState();
+                        case "snow" -> Blocks.SNOW.defaultBlockState().setValue(
+                            net.minecraft.world.level.block.state.properties.BlockStateProperties.LAYERS, 2);
+                        default -> Blocks.AIR.defaultBlockState();
+                    };
+                    world.setBlock(floor.above(), cover, 18);
                     var type = switch (kind) {
                         case "chicken" -> EntityTypes.CHICKEN;
                         case "slime" -> EntityTypes.SLIME;
@@ -3577,6 +3590,9 @@ public final class MobProbe {
                         : placeMob(world, type.create(world, EntitySpawnReason.COMMAND), 8.5, 100 + height, 8.5);
                     mob.setNoGravity(false);
                     mob.getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(0);
+                    if (kind.equals("slow_falling")) {
+                        mob.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, 100000, 0));
+                    }
                     // A size one slime can die on the highest bed drop.
                     if (mob instanceof net.minecraft.world.entity.monster.cubemob.Slime slime) slime.setSize(4, true);
                     ((net.minecraft.world.entity.ai.goal.GoalSelector) goals.get(mob)).removeAllGoals(g -> true);

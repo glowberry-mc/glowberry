@@ -1158,7 +1158,9 @@ impl Game {
             let rule = self.world.block_rules.landing(floor);
             // In the packet trace sneaking suppresses the bounce, but
             // neither player landing on slime takes damage.
-            self.players[index].bounce(rule);
+            if rule.bounce_scale() > 0. {
+                self.players[index].bounce(rule);
+            }
             if rule != crate::block::LandingRule::Slime {
                 self.hurt_from_landing(index, vitals::Landing { distance, rule });
             }

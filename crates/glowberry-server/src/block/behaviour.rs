@@ -4,30 +4,42 @@ use glowberry_block_updates::block::Table;
 use glowberry_data::{BlockId, BlockState, ItemId};
 use std::collections::HashMap;
 
+/// How a landing block affects fall damage and vertical speed.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum LandingRule {
+    /// Ordinary fall damage with no rebound.
     #[default]
     Normal,
+    /// Reduce damage to a fifth after the safe fall allowance.
     Cushioned,
+    /// Cancel damage and rebound at full speed unless sneaking.
     Slime,
+    /// Halve the fall distance and rebound at three quarters speed unless sneaking.
     Bed,
+    /// Add 2.5 blocks to the fall and double the damage.
     Stalagmite,
 }
 
 impl LandingRule {
-    /// Speed before the usual end-of-tick gravity and drag. Contact can
-    /// happen part way through the requested downward move.
-    pub fn rebound(self, down: f64, dy: f64) -> f64 {
-        let scale = match self {
+    pub fn bounce_scale(self) -> f64 {
+        match self {
             Self::Slime => 1.,
             Self::Bed => 0.75,
-            _ => return 0.,
-        };
-        if down > -0.08 {
+            _ => 0.,
+        }
+    }
+
+    /// Speed before the usual end-of-tick gravity and drag. Contact can
+    /// happen part way through the requested downward move.
+    pub fn rebound(self, down: f64, dy: f64, gravity: f64) -> f64 {
+        // The resting fall speed (-0.0784) must not start another bounce.
+        if down > -gravity {
             return 0.;
         }
         let fraction = dy / down;
-        scale * (0.08 * fraction - down) * (1. - (1. - f64::from(0.98_f32)) * fraction)
+        self.bounce_scale()
+            * (gravity * fraction - down)
+            * (1. - (1. - f64::from(0.98_f32)) * fraction)
     }
 }
 
