@@ -119,10 +119,9 @@ fn place(
 ) -> UseResult {
     let Some((pos, state)) = choose_state(level, actor, item, hit, placement, obstacles) else {
         return match placement {
-            ItemPlacement::None
-            | ItemPlacement::SpawnEgg
-            | ItemPlacement::NameTag
-            | ItemPlacement::OnWater(_) => UseResult::Ignored,
+            ItemPlacement::None | ItemPlacement::Action(_) | ItemPlacement::OnWater(_) => {
+                UseResult::Ignored
+            }
             _ => UseResult::Refused,
         };
     };

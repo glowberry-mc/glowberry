@@ -41,6 +41,17 @@ impl Game {
         if !wandering && mob.villager().is_none() {
             return false;
         }
+        // A matching egg leaves trading closed even while the egg is on cooldown.
+        let held = if main_hand {
+            player.inventory.main_hand()
+        } else {
+            player.inventory.off_hand()
+        };
+        if self.rules.item_action(held.item()) == Some(crate::block::ItemAction::SpawnEgg)
+            && super::mobs::utility::egg_data(held).is_some_and(|(kind, _)| kind == mob.type_id)
+        {
+            return false;
+        }
         if mob.data::<Villager>().is_some_and(|v| v.customer.is_some()) {
             return false;
         }

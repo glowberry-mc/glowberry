@@ -27,6 +27,7 @@ fn replay(key: &str) {
     let pos = BlockPos::new(8, 80, 8);
     assert!(!trace.is_empty());
     for line in trace.lines() {
+        game.close_open_container(0, false);
         game.entities.remove_where(|_, _| true);
         let mut fields = line.split_whitespace();
         let mode = fields.next().unwrap();
@@ -39,22 +40,16 @@ fn replay(key: &str) {
         };
         let player = &mut game.players[0];
         player.position = start;
+        player.cooldowns = Default::default();
         player.game_mode = match mode {
             "SURVIVAL" => GameMode::Survival,
             "CREATIVE" => GameMode::Creative,
             "ADVENTURE" => GameMode::Adventure,
             _ => panic!("{line}"),
         };
-        let item = match case {
-            "blank" => "name_tag",
-            "tag" => "name_tag[custom_name='Pip']",
-            "missing" => "cow_spawn_egg[!entity_data]",
-            "zombie" => "zombie_spawn_egg",
-            "configured" | "custom-child" => {
-                "pig_spawn_egg[entity_data={id:'minecraft:cow',NoAI:1b,Health:4f},custom_name='Pip']"
-            }
-            _ => "cow_spawn_egg[custom_name='Pip']",
-        };
+        let item = fields.next().unwrap();
+        let target = fields.next().unwrap();
+        let spawner = matches!(case, "spawner" | "cooldown-spawner");
         let slot = hand_slot(player, hand);
         let held = probe_item(item).with_count(2);
         let used = |game: &Game| {
@@ -65,52 +60,87 @@ fn replay(key: &str) {
         player.inventory.set_slot(slot, held.clone());
         let before = used(&game);
         let state = match case {
-            "water" => blocks::WATER,
+            "water" | "cooldown-water" => blocks::WATER,
+            "lava" => blocks::LAVA,
+            "flowing" => "water[level=1]".parse().unwrap(),
+            "top-fence" => blocks::OAK_FENCE,
+            "top-snow3" => "snow[layers=3]".parse().unwrap(),
             "slab" => "stone_slab[type=bottom]".parse().unwrap(),
-            "spawner" => blocks::SPAWNER,
+            _ if spawner => blocks::SPAWNER,
             _ => blocks::STONE,
         };
+        game.world.set_block(BlockPos::new(8, 79, 8), blocks::STONE);
         game.world.set_block(pos, state);
+        let above = BlockPos::new(8, 81, 8);
         game.world.set_block(
-            BlockPos::new(8, 81, 8),
-            if case == "blocked" {
-                blocks::STONE
+            above,
+            match case {
+                "blocked" => blocks::STONE,
+                "top-grass" => blocks::SHORT_GRASS,
+                _ => blocks::AIR,
+            },
+        );
+        game.world.set_block(
+            BlockPos::new(9, 79, 8),
+            match case {
+                "side-air" => blocks::AIR,
+                "side-fence" => blocks::OAK_FENCE,
+                _ => blocks::STONE,
+            },
+        );
+        game.world.set_block(
+            BlockPos::new(9, 80, 8),
+            if case == "side-slab" {
+                blocks::STONE_SLAB
             } else {
                 blocks::AIR
             },
         );
-        if case == "spawner" {
+        if spawner {
             let tag = probe_tag(
                 "{id:'minecraft:mob_spawner',Delay:45s,SpawnPotentials:[{weight:2,data:{entity:{id:'minecraft:sheep'}}},{weight:1,data:{entity:{id:'minecraft:pig'}}}],SpawnData:{entity:{id:'minecraft:pig',NoAI:1b}}}",
             );
             game.world
                 .set_block_entity(pos, BlockEntityData::Unmodelled(Box::new(tag)));
         }
-        let target = match case {
-            "tag" | "blank" => Some("minecraft:creeper"),
-            "offspring" | "custom-child" | "baby" => Some("minecraft:cow"),
-            "zombie" => Some("minecraft:zombie"),
-            "mismatch" => Some("minecraft:pig"),
-            _ => None,
-        };
         let mut skip = None;
-        if let Some(kind) = target {
-            let parent = game.summon(kind, [8.5, 81., 8.5], Compound::new()).unwrap();
-            if case == "baby" {
-                game.entities.mob_mut(parent).set_age(-100);
-            }
+        if target != "-" {
+            let data = match case {
+                "rename" => probe_tag("{CustomName:'Old'}"),
+                "same-name" => probe_tag("{CustomName:'Pip'}"),
+                "saddled-pig" => probe_tag("{equipment:{saddle:{id:'minecraft:saddle'}}}"),
+                _ if target == "minecraft:villager" => probe_tag(
+                    "{VillagerData:{profession:'minecraft:farmer',level:1,type:'minecraft:plains'}}",
+                ),
+                _ => Compound::new(),
+            };
+            let parent = game.summon(target, [8.5, 81., 8.5], data).unwrap();
             let id = game.entities.mob(parent).id;
             game.players[0].tracking.insert(id);
-            game.interact_mob(0, id, hand);
-            if kind == "minecraft:creeper" {
-                game.players[0].position = [200., 82., 8.];
-                if (0..650).any(|_| game.check_despawn(parent, 0)) {
-                    skip = Some(parent);
+            match case {
+                "baby" => game.entities.mob_mut(parent).set_age(-100),
+                "wolf" => {
+                    vanilla::companions::tame(game.entities.mob_mut(parent), game.players[0].uuid)
                 }
-            } else {
+                "leashed" => {
+                    game.players[0].inventory.set_slot(slot, probe_item("lead"));
+                    assert!(game.lead_interaction(0, parent, hand));
+                    game.players[0].inventory.set_slot(slot, held.clone());
+                }
+                "villager-cooldown" => game.players[0].start_cooldown(held.item().name(), 100),
+                _ => {}
+            }
+            game.interact_mob(0, id, hand);
+            if matches!(case, "cooldown-tag" | "cooldown-offspring") {
+                game.interact_mob(0, id, hand);
+            }
+            if !item.starts_with("name_tag") {
                 skip = Some(parent);
             }
-        } else if matches!(case, "water" | "miss") {
+        } else if matches!(
+            case,
+            "water" | "cooldown-water" | "lava" | "flowing" | "miss"
+        ) {
             game.use_equipped_item(
                 0,
                 UseItem {
@@ -121,30 +151,64 @@ fn replay(key: &str) {
                 },
             );
         } else {
-            game.use_item_on(
-                0,
-                UseItemOn {
-                    hand,
-                    sequence: 1,
-                    hit: BlockHit {
-                        pos,
-                        face: Direction::Up,
-                        cursor: [0.5; 3],
-                        inside: false,
-                        world_border: false,
+            let click = UseItemOn {
+                hand,
+                sequence: 1,
+                hit: BlockHit {
+                    pos: if case == "top-grass" { above } else { pos },
+                    face: if case.starts_with("side-") {
+                        Direction::East
+                    } else {
+                        Direction::Up
                     },
+                    cursor: [0.5; 3],
+                    inside: false,
+                    world_border: false,
                 },
-            );
+            };
+            game.use_item_on(0, click);
+            if case == "cooldown" {
+                game.use_item_on(0, click);
+            } else if case == "cooldown-mixed" && !game.entities.is_empty() {
+                let id = game.entities.mob(game.entities.at(0)).id;
+                game.players[0].tracking.insert(id);
+                game.interact_mob(0, id, hand);
+            }
+        }
+        if matches!(case, "tag" | "blank" | "named-zombie" | "plain-zombie")
+            && !game.entities.is_empty()
+        {
+            let mob = game.entities.at(0);
+            game.players[0].position = [200., 82., 8.];
+            if (0..650).any(|_| game.check_despawn(mob, 0)) {
+                skip = Some(mob);
+            }
         }
         assert_eq!(game.world.block(pos), state);
         let after = game.players[0].inventory.slot(slot);
-        assert!(crate::inventory::same_kind(after, &held), "{line}");
+        assert!(
+            after.is_empty() || crate::inventory::same_kind(after, &held),
+            "{line}"
+        );
         let mut got = format!(
-            "{mode} {arm} {case} {} {}",
+            "{mode} {arm} {case} {item} {target} {} {}",
             after.count(),
             used(&game) - before
         );
-        if case == "spawner" {
+        let player = &game.players[0];
+        if case.starts_with("cooldown") {
+            write!(got, " cooldown={}", player.cooldowns.blocks(&held)).unwrap();
+        }
+        if target != "-" {
+            write!(
+                got,
+                " riding={} trading={}",
+                game.entities.links.vehicle(player.entity_id).is_some(),
+                player.open_container.is_some()
+            )
+            .unwrap();
+        }
+        if spawner {
             let nbt = game.world.spawner_nbt(pos).unwrap();
             let entity = nbt
                 .compound("SpawnData")
@@ -179,7 +243,7 @@ fn replay(key: &str) {
             let mob = game.entities.mob(slot);
             write!(
                 got,
-                " {} {:.1} {} {} {} {} {:.1}",
+                " {} {:.2} {} {} {} {} {:.1}",
                 mob.type_id.name(),
                 mob.pos[1],
                 tag.str("CustomName").unwrap_or("-"),
@@ -189,6 +253,17 @@ fn replay(key: &str) {
                 mob.health
             )
             .unwrap();
+            match case {
+                "data-rot" => write!(got, " yaw={:.0}", mob.yaw).unwrap(),
+                "leashed" => write!(
+                    got,
+                    " leashed={}",
+                    game.entities.links.lead(mob.id).is_some()
+                )
+                .unwrap(),
+                "wolf" => write!(got, " sitting={}", vanilla::companions::sitting(mob)).unwrap(),
+                _ => {}
+            }
         }
         assert_eq!(got, line);
     }
@@ -212,7 +287,10 @@ fn registered_egg_respects_reach_and_spectator_mode() {
     let (_dir, mut game) = fixture();
     let stack = probe_item("stick[entity_data={id:'minecraft:cow'}]");
     let mut rules = block::Rules::vanilla();
-    rules.register_item(stack.item(), ItemPlacement::SpawnEgg);
+    rules.register_item(
+        stack.item(),
+        block::ItemPlacement::Action(ItemAction::SpawnEgg),
+    );
     game.rules = Arc::new(rules);
     let slot = hand_slot(&game.players[0], Hand::Off);
     game.players[0].inventory.set_slot(slot, stack.clone());
@@ -244,6 +322,12 @@ fn registered_egg_respects_reach_and_spectator_mode() {
             &stack
         ));
     }
+    game.world.set_block(pos, blocks::TRIAL_SPAWNER);
+    click(&mut game, GameMode::Survival, 82.);
+    assert_eq!(game.world.block(pos), blocks::TRIAL_SPAWNER);
+    assert_eq!(game.entities.len(), 0);
+    assert_eq!(game.players[0].inventory.off_hand().count(), 1);
+    game.world.set_block(pos, blocks::STONE);
     click(&mut game, GameMode::Survival, 82.);
     assert!(game.players[0].inventory.off_hand().is_empty());
     assert_eq!(game.entities.len(), 1);

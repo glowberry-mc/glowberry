@@ -1369,13 +1369,17 @@ Run `tools/mob-probe/run.sh "$ref" utility` in a fresh reference directory.
 Set `GLOWBERRY_UTILITY_TRACE` to its `mobs.txt` and run
 `cargo test -p glowberry-server --lib utility_matches_vanilla`.
 
-Each hand starts with two items in survival, creative and adventure. The
-recording compares the remaining count and use statistic, then each mob's
-type, height, name, baby flag, persistence, AI and health. The plot includes
-a slab, a covered block, a water source, a missed ray, a removed component
-and a pig egg configured to spawn a cow. It also tries matching and
-mismatched parents and moves the player beyond the despawn radius for 650
-despawn checks after using a named or blank tag on a creeper.
+Each hand starts with two items in survival, creative and adventure. Rows
+give the item and target, remaining count, use statistic and resulting mobs.
+Top and side clicks measure height over slabs, snow, fences and grass. Air
+clicks compare water, lava, flowing water and a miss. Configured eggs test
+the entity type, health, AI, name and rotation. Repeat clicks check cooldowns
+on blocks, water and mobs.
+
+The mob plots check offspring, trading with matching and mismatched eggs,
+and naming a leashed cow, saddled pig, horse, tame wolf and villager. Named
+and unnamed zombies and tagged creepers face 650 despawn checks beyond the
+despawn radius.
 
 The [spawner plot](../spawn-probe/README.md#spawn-eggs) records the block
 entity separately. Run `tools/azbot/run-e2e.sh utility <server> <bot>` for

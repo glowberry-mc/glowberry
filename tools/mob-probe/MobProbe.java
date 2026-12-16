@@ -190,23 +190,43 @@ public final class MobProbe {
         p.setXRot(90);
         var pos = new BlockPos(8, 80, 8);
         var area = new net.minecraft.world.phys.AABB(pos).inflate(4);
-        var hit = new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(pos), net.minecraft.core.Direction.UP, pos, false);
         var server = world.getServer();
         var source = server.createCommandSourceStack().withLevel(world).withEntity(p).withSuppressedOutput();
         java.util.function.Consumer<String> run = cmd -> server.getCommands().performPrefixedCommand(source, cmd);
-        var cases = spawners ? List.of("spawner") : List.of("block", "slab", "blocked", "water", "miss", "configured",
-            "offspring", "custom-child", "mismatch", "baby", "zombie", "tag", "blank", "missing");
+        var cases = spawners ? List.of("spawner", "cooldown-spawner") : List.of("block", "slab", "blocked", "water", "miss", "configured",
+            "offspring", "custom-child", "mismatch", "baby", "zombie", "tag", "blank", "missing",
+            "side-air", "side-slab", "side-fence", "top-fence", "top-snow3", "top-grass", "lava", "flowing",
+            "data-name", "data-rot", "named-zombie", "plain-zombie", "rename", "same-name", "leashed",
+            "saddled-pig", "wolf", "horse", "villager-tag", "villager-egg", "cow-egg-villager",
+            "villager-other", "villager-cooldown", "squid-egg", "chicken-egg", "cooldown", "cooldown-water", "cooldown-tag",
+            "cooldown-offspring", "cooldown-mixed");
         for (var mode : List.of(GameType.SURVIVAL, GameType.CREATIVE, GameType.ADVENTURE))
         for (var hand : InteractionHand.values())
         for (String test : cases) {
             p.setGameMode(mode);
             p.setPos(8.5, 82, 8.5);
-            world.setBlockAndUpdate(pos.above(), (test.equals("blocked") ? Blocks.STONE : Blocks.AIR).defaultBlockState());
-            world.setBlockAndUpdate(pos, switch (test) {
-                case "water" -> Blocks.WATER.defaultBlockState();
-                case "slab" -> Blocks.STONE_SLAB.defaultBlockState();
-                default -> Blocks.STONE.defaultBlockState();
-            });
+            if (p.containerMenu != p.inventoryMenu) p.closeContainer();
+            for (String group : List.of("cow_spawn_egg", "villager_spawn_egg", "name_tag"))
+                p.getCooldowns().removeCooldown(net.minecraft.resources.Identifier.withDefaultNamespace(group));
+            run.accept("fill 8 80 8 9 81 8 air");
+            run.accept("fill 8 79 8 9 79 8 stone");
+            run.accept("setblock 8 80 8 stone");
+            switch (test) {
+                case "blocked" -> run.accept("setblock 8 81 8 stone");
+                case "water", "cooldown-water" -> run.accept("setblock 8 80 8 water");
+                case "slab" -> run.accept("setblock 8 80 8 stone_slab");
+                case "side-air" -> run.accept("setblock 9 79 8 air");
+                case "side-slab" -> run.accept("setblock 9 80 8 stone_slab");
+                case "side-fence" -> run.accept("setblock 9 79 8 oak_fence");
+                case "top-fence" -> run.accept("setblock 8 80 8 oak_fence");
+                case "top-snow3" -> run.accept("setblock 8 80 8 snow[layers=3]");
+                case "top-grass" -> run.accept("setblock 8 81 8 short_grass");
+                case "lava" -> run.accept("setblock 8 80 8 lava");
+                case "flowing" -> run.accept("setblock 8 80 8 water[level=1]");
+            }
+            var face = test.startsWith("side-") ? net.minecraft.core.Direction.EAST : net.minecraft.core.Direction.UP;
+            var at = test.equals("top-grass") ? pos.above() : pos;
+            var hit = new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(at), face, at, false);
             if (spawners) run.accept("setblock 8 80 8 spawner{Delay:45s,"
                 + "SpawnPotentials:[{weight:2,data:{entity:{id:'minecraft:sheep'}}},{weight:1,data:{entity:{id:'minecraft:pig'}}}],"
                 + "SpawnData:{entity:{id:'minecraft:pig',NoAI:1b}}}");
@@ -215,7 +235,18 @@ public final class MobProbe {
                 case "blank" -> "name_tag";
                 case "missing" -> "cow_spawn_egg[!entity_data]";
                 case "zombie" -> "zombie_spawn_egg";
-                case "tag" -> "name_tag[custom_name='Pip']";
+                case "cooldown", "cooldown-water", "cooldown-spawner", "cooldown-offspring", "cooldown-mixed" -> "cow_spawn_egg[use_cooldown={seconds:5}]";
+                case "data-name" -> "cow_spawn_egg[entity_data={id:'minecraft:cow',CustomName:'Data'},custom_name='Pip']";
+                case "data-rot" -> "cow_spawn_egg[entity_data={id:'minecraft:cow',Rotation:[90f,0f]}]";
+                case "named-zombie" -> "zombie_spawn_egg[custom_name='Pip']";
+                case "plain-zombie" -> "zombie_spawn_egg";
+                case "tag", "rename", "same-name", "leashed", "saddled-pig", "wolf", "horse", "villager-tag" -> "name_tag[custom_name='Pip']";
+                case "villager-egg", "villager-cooldown" -> "villager_spawn_egg";
+                case "cow-egg-villager" -> "cow_spawn_egg";
+                case "squid-egg" -> "squid_spawn_egg";
+                case "chicken-egg" -> "chicken_spawn_egg";
+                case "villager-other" -> "villager_spawn_egg[entity_data={id:'minecraft:cow'}]";
+                case "cooldown-tag" -> "name_tag[custom_name='Pip',use_cooldown={seconds:5}]";
                 case "configured", "custom-child" -> "pig_spawn_egg[entity_data={id:'minecraft:cow',NoAI:1b,Health:4f},custom_name='Pip']";
                 default -> "cow_spawn_egg[custom_name='Pip']";
             };
@@ -224,26 +255,54 @@ public final class MobProbe {
             if (held.getCount() != 2) throw new IllegalStateException(item);
             var stat = net.minecraft.stats.Stats.ITEM_USED.get(held.getItem());
             int before = p.getStats().getValue(stat);
-            Mob target = switch (test) {
-                case "tag", "blank" -> EntityTypes.CREEPER.create(world, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
-                case "zombie" -> EntityTypes.ZOMBIE.create(world, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
-                case "offspring", "custom-child", "baby" -> EntityTypes.COW.create(world, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
-                case "mismatch" -> EntityTypes.PIG.create(world, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+            var kind = switch (test) {
+                case "tag", "blank", "rename", "same-name", "cooldown-tag" -> EntityTypes.CREEPER;
+                case "zombie" -> EntityTypes.ZOMBIE;
+                case "offspring", "custom-child", "baby", "leashed", "cooldown-offspring" -> EntityTypes.COW;
+                case "mismatch", "saddled-pig" -> EntityTypes.PIG;
+                case "wolf" -> EntityTypes.WOLF;
+                case "horse" -> EntityTypes.HORSE;
+                case "villager-tag", "villager-egg", "cow-egg-villager", "villager-other", "villager-cooldown" -> EntityTypes.VILLAGER;
+                case "squid-egg" -> EntityTypes.SQUID;
+                case "chicken-egg" -> EntityTypes.CHICKEN;
                 default -> null;
             };
-            if (target != null) {
-                placeMob(world, target, 8.5, 81, 8.5);
-                if (test.equals("baby")) target.setBaby(true);
+            if (kind != null) {
+                Mob target = placeMob(world, kind.create(world, EntitySpawnReason.COMMAND), 8.5, 81, 8.5);
+                if (kind == EntityTypes.VILLAGER)
+                    run.accept("data merge entity @e[type=villager,limit=1] {VillagerData:{profession:'minecraft:farmer',level:1,type:'minecraft:plains'}}");
+                switch (test) {
+                    case "baby" -> target.setBaby(true);
+                    case "rename", "same-name" -> target.setCustomName(Component.literal(test.equals("rename") ? "Old" : "Pip"));
+                    case "saddled-pig" -> target.setItemSlot(EquipmentSlot.SADDLE, new ItemStack(Items.SADDLE));
+                    case "leashed" -> ((net.minecraft.world.entity.Leashable) target).setLeashedTo(p, true);
+                    case "wolf" -> ((net.minecraft.world.entity.TamableAnimal) target).tame(p);
+                    case "villager-cooldown" -> p.getCooldowns().addCooldown(held, 100);
+                }
                 p.interactOn(target, hand, Vec3.ZERO);
-                if (target.getType() == EntityTypes.CREEPER) {
+                if (test.equals("cooldown-tag") || test.equals("cooldown-offspring")) p.interactOn(target, hand, Vec3.ZERO);
+                if (test.equals("tag") || test.equals("blank")) {
                     p.setPos(200, 82, 8);
                     for (int tick = 0; tick < 650 && !target.isRemoved(); tick++) target.checkDespawn();
-                } else target.discard();
-            } else if (test.equals("water") || test.equals("miss")) {
+                } else if (!item.startsWith("name_tag")) target.discard();
+            } else if (List.of("water", "cooldown-water", "lava", "flowing", "miss").contains(test)) {
                 p.gameMode.useItem(p, world, held, hand);
-            } else p.gameMode.useItemOn(p, world, held, hand, hit);
-            dump.printf("%s %s %s %d %d", mode.name(), hand.name(), test, p.getItemInHand(hand).getCount(),
+            } else {
+                p.gameMode.useItemOn(p, world, held, hand, hit);
+                if (test.equals("cooldown")) p.gameMode.useItemOn(p, world, p.getItemInHand(hand), hand, hit);
+                for (var mob : world.getEntitiesOfClass(Mob.class, area)) {
+                    if (test.equals("cooldown-mixed")) p.interactOn(mob, hand, Vec3.ZERO);
+                    if (test.endsWith("-zombie")) {
+                        p.setPos(200, 82, 8);
+                        for (int tick = 0; tick < 650 && !mob.isRemoved(); tick++) mob.checkDespawn();
+                    }
+                }
+            }
+            dump.printf("%s %s %s %s %s %d %d", mode.name(), hand.name(), test, item,
+                kind == null ? "-" : BuiltInRegistries.ENTITY_TYPE.getKey(kind), p.getItemInHand(hand).getCount(),
                 p.getStats().getValue(stat) - before);
+            if (test.startsWith("cooldown")) dump.printf(" cooldown=%b", p.getCooldowns().isOnCooldown(held));
+            if (kind != null) dump.printf(" riding=%b trading=%b", p.getVehicle() != null, p.containerMenu != p.inventoryMenu);
             if (spawners) {
                 var tag = world.getBlockEntity(pos).saveWithFullMetadata(world.registryAccess());
                 var entity = tag.getCompoundOrEmpty("SpawnData").getCompoundOrEmpty("entity");
@@ -254,9 +313,12 @@ public final class MobProbe {
             }
             for (var mob : world.getEntitiesOfClass(Mob.class, area)) {
                 var tag = saveMob(world, mob);
-                dump.printf(" %s %.1f %s %b %b %b %.1f", BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()),
+                dump.printf(" %s %.2f %s %b %b %b %.1f", BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()),
                     mob.getY(), mob.hasCustomName() ? mob.getName().getString() : "-", mob.isBaby(),
                     tag.getBooleanOr("PersistenceRequired", false), mob.isNoAi(), mob.getHealth());
+                if (test.equals("data-rot")) dump.printf(" yaw=%.0f", mob.getYRot());
+                if (test.equals("leashed")) dump.printf(" leashed=%b", ((net.minecraft.world.entity.Leashable) mob).isLeashed());
+                if (test.equals("wolf")) dump.printf(" sitting=%b", ((net.minecraft.world.entity.TamableAnimal) mob).isOrderedToSit());
                 mob.discard();
             }
             dump.println();
