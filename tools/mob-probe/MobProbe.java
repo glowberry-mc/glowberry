@@ -495,7 +495,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("rabbit-gardens", "rabbits", "rabbit-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
+            boolean live = List.of("rabbit-gardens", "rabbits", "rabbit-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -584,6 +584,7 @@ public final class MobProbe {
                     case "variant-groups" -> variantGroups(server.overworld());
                     case "illagers" -> illagers(server.overworld());
                     case "patrols" -> patrols(server.overworld());
+                    case "stray-conversion" -> strayConversion(server.overworld());
                     case "frostbite" -> frostbite(server.overworld());
                     case "winter-data" -> winterData(server.overworld());
                     case "winter-review" -> winterReview(server.overworld());
@@ -8924,6 +8925,52 @@ public final class MobProbe {
             }
             dump.printf("groups %s %d%n", enabled, groups);
         }
+    }
+
+    static void strayConversion(ServerLevel world) throws Exception {
+        var at = new BlockPos(8, 80, 8);
+        world.getChunk(0, 0);
+        world.getServer().getCommands().performPrefixedCommand(world.getServer().createCommandSourceStack(), "time set midnight");
+        var witness = new Farmer();
+        var observer = witness.join(world, "Observer");
+        observer.setGameMode(GameType.CREATIVE);
+        observer.setPos(4.5, 80, 8.5);
+        for (String plot : List.of("snow", "boots", "helmet", "gap", "exit", "disabled", "reload", "early")) {
+            witness.events.clear();
+            var skeleton = placeMob(world, EntityTypes.SKELETON.create(world, EntitySpawnReason.COMMAND), 8.5, 80, 8.5);
+            skeleton.getRandom().setSeed(42);
+            skeleton.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD));
+            skeleton.setPersistenceRequired();
+            if (plot.equals("boots")) skeleton.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.LEATHER_BOOTS));
+            if (plot.equals("helmet")) skeleton.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
+            skeleton.setNoAi(plot.equals("disabled"));
+            for (int tick = 1; tick <= 620; tick++) {
+                boolean snow = !(plot.equals("gap") && tick == 100 || plot.equals("exit") && tick > 160);
+                var state = (snow ? Blocks.POWDER_SNOW : Blocks.AIR).defaultBlockState();
+                world.setBlockAndUpdate(at, state);
+                world.setBlockAndUpdate(at.above(), state);
+                skeleton.setPos(8.5, 80, 8.5);
+                skeleton.setDeltaMovement(Vec3.ZERO);
+                world.tickNonPassenger(skeleton);
+                if (skeleton.isRemoved()) break;
+                var data = saveMob(world, skeleton);
+                dump.printf("clock %s %d %b %d %d%n", plot, tick, snow, data.getIntOr("StrayConversionTime", -2), data.getIntOr("FreezingTime", -2));
+                if (tick == 200 && plot.equals("reload") || tick == 100 && plot.equals("early")) {
+                    skeleton.discard();
+                    skeleton = EntityTypes.SKELETON.create(world, EntitySpawnReason.LOAD);
+                    skeleton.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), data));
+                    if (!world.addFreshEntity(skeleton)) throw new IllegalStateException("Skeleton reload failed");
+                }
+            }
+            for (var entity : com.google.common.collect.ImmutableList.copyOf(world.getAllEntities())) {
+                if (!(entity instanceof Mob mob) || mob.isRemoved()) continue;
+                dump.printf("result %s %s %s %b %s%n", plot, BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()),
+                    mob.getMainHandItem().getItem(), mob.isPersistenceRequired(),
+                    witness.events.stream().filter(e -> e.startsWith("level:")).findFirst().orElse("-"));
+                mob.discard();
+            }
+        }
+        world.getServer().getPlayerList().remove(observer);
     }
 
     static void frostbite(ServerLevel world) throws Exception {

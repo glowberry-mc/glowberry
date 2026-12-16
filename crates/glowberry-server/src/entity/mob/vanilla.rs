@@ -24,7 +24,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(zombie::INFECTED, &zombie::ZOMBIE_VILLAGER);
     registry.register(frostbite::NAME, &frostbite::FROSTBITE);
     registry.register("minecraft:creeper", &creeper::CREEPER);
-    registry.register("minecraft:skeleton", &skeleton::SKELETON);
+    registry.register("minecraft:skeleton", &skeleton::ORDINARY);
     registry.register("minecraft:stray", &skeleton::STRAY);
     registry.register(nether::ZOMBIFIED, &nether::ZOMBIFIED_PIGLIN);
     registry.register(nether::HOGLIN, &nether::HOGLIN_TYPE);

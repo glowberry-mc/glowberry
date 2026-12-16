@@ -37,7 +37,7 @@ fn zombie_variants_keep_their_name_and_gear_through_both_water_conversions() {
     for expected in ["minecraft:zombie", "minecraft:drowned"] {
         for tick in 1..=901 {
             assert_eq!(
-                game.tick_zombie_conversion(slot, false),
+                game.tick_environment_conversion(slot, false),
                 tick == 901,
                 "{expected} {tick}"
             );

@@ -287,6 +287,7 @@ impl MobSounds {
 
 pub type Metadata<'a> = SmallVec<[(u8, EntityData<'a>); 16]>;
 type MetadataHook = fn(&Mob, &mut Metadata<'_>);
+type SnowConversion = fn(&mut Mob, bool) -> Option<(&'static str, i32)>;
 type InteractHook =
     fn(&mut Mob, ItemId, &mut dyn crate::loot::InteractionRandom) -> Option<MobInteraction>;
 type PendingDrop = &'static MobDrop;
@@ -376,6 +377,8 @@ pub struct MobHooks {
     pub seeks_shore: bool,
     /// Replacement type and level event after sustained immersion.
     pub water_conversion: Option<(&'static str, i32)>,
+    /// Advances powder snow exposure and returns the replacement and level event.
+    pub snow_conversion: Option<SnowConversion>,
     pub lava_walker: bool,
     /// Replaces the ordinary melee or ranged goal.
     pub attack: Option<AttackGoal>,
@@ -509,6 +512,7 @@ impl MobHooks {
         aquatic_hunter: false,
         seeks_shore: false,
         water_conversion: None,
+        snow_conversion: None,
         lava_walker: false,
         attack: None,
 
