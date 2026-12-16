@@ -108,6 +108,35 @@ fn complete(nbt: &mut Compound) {
 }
 
 impl Game {
+    /// An egg changes only the next entity id. A weighted list still takes
+    /// over on the next reset, and the current countdown keeps running.
+    pub(super) fn change_spawner(&mut self, pos: BlockPos, kind: EntityTypeId) -> bool {
+        if self.world.spawner_nbt(pos).is_none() {
+            self.world.set_block_entity(
+                pos,
+                crate::block_entity::BlockEntityData::Unmodelled(Box::new(
+                    Compound::new().with("id", "minecraft:mob_spawner"),
+                )),
+            );
+        }
+        let Some(nbt) = self.world.spawner_nbt_mut(pos) else {
+            return false;
+        };
+        if nbt.compound("SpawnData").is_none() {
+            nbt.insert("SpawnData", Compound::new());
+        }
+        let data = nbt.compound_mut("SpawnData").unwrap();
+        if data.compound("entity").is_none() {
+            data.insert("entity", Compound::new());
+        }
+        data.compound_mut("entity")
+            .unwrap()
+            .insert("id", kind.name());
+        complete(nbt);
+        self.send_block_entity(pos);
+        true
+    }
+
     pub(super) fn tick_spawners(&mut self) {
         if !self
             .world

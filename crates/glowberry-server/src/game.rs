@@ -2221,7 +2221,12 @@ impl Game {
         }
         if pass {
             let slot = bows::hand_slot(&self.players[index], packet.hand);
-            let item = self.players[index].inventory.slot(slot).item().name();
+            let held = self.players[index].inventory.slot(slot);
+            if self.rules.item(held.item()) == block::ItemPlacement::SpawnEgg {
+                self.use_egg(index, packet.hand, pos, Some(hit.face));
+                return;
+            }
+            let item = held.item().name();
             if item == crate::entity::projectile::ROCKET.name {
                 use crate::block::DirectionExt;
                 let normal = hit.face.step();

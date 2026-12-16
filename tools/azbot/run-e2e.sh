@@ -27,7 +27,7 @@ case "$mode" in
     walk-seed-42) level=normal; args=() ;;
     nether|portal-entities) level=normal; structures=false ;;
     piglin|ghast|strider|spawning) level=normal ;;
-    wildlife|special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|beacon|brew|smelt|bucket|aquatic|hopper|brush|crafter|shelves|loot|bundles|storage|copper|cauldron|plants|bees|farm|transform|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|hostiles|skeleton|slime|spider|enderman|piston-entities|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
+    utility|wildlife|special-mobs|stats|advancements|survival|craft|special-crafting|maps|effects|beacon|brew|smelt|bucket|aquatic|hopper|brush|crafter|shelves|loot|bundles|storage|copper|cauldron|plants|bees|farm|transform|interact|consume|growth|trees|spread|fire|natural|gravity|villager|village|villager-breed|breed|companions|farm-animals|mob|path|zombie|zombie-variants|illagers|creeper|hostiles|skeleton|slime|spider|enderman|piston-entities|redstone|fortress|recipe|workstations|signs|timber|end|end-eye) ;;
     *) echo "Unknown bot mode: $mode" >&2; exit 2 ;;
 esac
 
@@ -215,6 +215,7 @@ case "$mode" in
             exit 1
         fi
         ;;
+    utility) grep -Fq "Spawned and named a cow in survival" bot.txt ;;
     wildlife)
         grep -Fq "Bat roosted and took flight when the ceiling was removed" bot.txt
         grep -Fq "Fed two salt and pepper rabbits and tracked their baby" bot.txt

@@ -59,6 +59,7 @@ impl Game {
         } else {
             player.inventory.main_hand()
         };
+        let egg = self.rules.item(held.item()) == block::ItemPlacement::SpawnEgg;
         let bottle = held.item() == glowberry_data::GLASS_BOTTLE;
         let bucket = Bucket::from_item(held.item(), self.world.mob_registry());
         let surface_plant = matches!(
@@ -66,7 +67,7 @@ impl Game {
             block::ItemPlacement::OnWater(_)
         );
         let boat = crate::entity::boat::Kind::parse(held.item().name());
-        if bucket.is_none() && !surface_plant && !bottle && boat.is_none() {
+        if bucket.is_none() && !surface_plant && !bottle && !egg && boat.is_none() {
             return;
         }
         if !(player.game_mode.may_build() || (bottle && player.game_mode == GameMode::Adventure))
@@ -92,7 +93,7 @@ impl Game {
         }
         let Some((hit, face)) = ray.target(
             &self.world,
-            bottle || surface_plant || bucket == Some(Bucket::Empty),
+            egg || bottle || surface_plant || bucket == Some(Bucket::Empty),
         ) else {
             return;
         };
@@ -104,6 +105,10 @@ impl Game {
             return;
         }
 
+        if egg {
+            self.use_egg(index, hand, hit, None);
+            return;
+        }
         let player = &self.players[index];
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
         if bottle {

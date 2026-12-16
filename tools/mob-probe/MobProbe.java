@@ -184,6 +184,85 @@ public final class MobProbe {
         dump.println("broken " + world.getBlockState(new BlockPos(8, 102, 8)));
     }
 
+    static void utility(ServerLevel world, boolean spawners) throws Exception {
+        forceArea(world, 0);
+        var p = anchor(world, 1, 8.5, 82, 8.5, false);
+        p.setXRot(90);
+        var pos = new BlockPos(8, 80, 8);
+        var area = new net.minecraft.world.phys.AABB(pos).inflate(4);
+        var hit = new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(pos), net.minecraft.core.Direction.UP, pos, false);
+        var server = world.getServer();
+        var source = server.createCommandSourceStack().withLevel(world).withEntity(p).withSuppressedOutput();
+        java.util.function.Consumer<String> run = cmd -> server.getCommands().performPrefixedCommand(source, cmd);
+        var cases = spawners ? List.of("spawner") : List.of("block", "slab", "blocked", "water", "miss", "configured",
+            "offspring", "custom-child", "mismatch", "baby", "zombie", "tag", "blank", "missing");
+        for (var mode : List.of(GameType.SURVIVAL, GameType.CREATIVE, GameType.ADVENTURE))
+        for (var hand : InteractionHand.values())
+        for (String test : cases) {
+            p.setGameMode(mode);
+            p.setPos(8.5, 82, 8.5);
+            world.setBlockAndUpdate(pos.above(), (test.equals("blocked") ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+            world.setBlockAndUpdate(pos, switch (test) {
+                case "water" -> Blocks.WATER.defaultBlockState();
+                case "slab" -> Blocks.STONE_SLAB.defaultBlockState();
+                default -> Blocks.STONE.defaultBlockState();
+            });
+            if (spawners) run.accept("setblock 8 80 8 spawner{Delay:45s,"
+                + "SpawnPotentials:[{weight:2,data:{entity:{id:'minecraft:sheep'}}},{weight:1,data:{entity:{id:'minecraft:pig'}}}],"
+                + "SpawnData:{entity:{id:'minecraft:pig',NoAI:1b}}}");
+            String slot = hand == InteractionHand.MAIN_HAND ? "weapon.mainhand" : "weapon.offhand";
+            String item = switch (test) {
+                case "blank" -> "name_tag";
+                case "missing" -> "cow_spawn_egg[!entity_data]";
+                case "zombie" -> "zombie_spawn_egg";
+                case "tag" -> "name_tag[custom_name='Pip']";
+                case "configured", "custom-child" -> "pig_spawn_egg[entity_data={id:'minecraft:cow',NoAI:1b,Health:4f},custom_name='Pip']";
+                default -> "cow_spawn_egg[custom_name='Pip']";
+            };
+            run.accept("item replace entity @s " + slot + " with " + item + " 2");
+            var held = p.getItemInHand(hand);
+            if (held.getCount() != 2) throw new IllegalStateException(item);
+            var stat = net.minecraft.stats.Stats.ITEM_USED.get(held.getItem());
+            int before = p.getStats().getValue(stat);
+            Mob target = switch (test) {
+                case "tag", "blank" -> EntityTypes.CREEPER.create(world, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+                case "zombie" -> EntityTypes.ZOMBIE.create(world, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+                case "offspring", "custom-child", "baby" -> EntityTypes.COW.create(world, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+                case "mismatch" -> EntityTypes.PIG.create(world, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+                default -> null;
+            };
+            if (target != null) {
+                placeMob(world, target, 8.5, 81, 8.5);
+                if (test.equals("baby")) target.setBaby(true);
+                p.interactOn(target, hand, Vec3.ZERO);
+                if (target.getType() == EntityTypes.CREEPER) {
+                    p.setPos(200, 82, 8);
+                    for (int tick = 0; tick < 650 && !target.isRemoved(); tick++) target.checkDespawn();
+                } else target.discard();
+            } else if (test.equals("water") || test.equals("miss")) {
+                p.gameMode.useItem(p, world, held, hand);
+            } else p.gameMode.useItemOn(p, world, held, hand, hit);
+            dump.printf("%s %s %s %d %d", mode.name(), hand.name(), test, p.getItemInHand(hand).getCount(),
+                p.getStats().getValue(stat) - before);
+            if (spawners) {
+                var tag = world.getBlockEntity(pos).saveWithFullMetadata(world.registryAccess());
+                var entity = tag.getCompoundOrEmpty("SpawnData").getCompoundOrEmpty("entity");
+                dump.printf(" %s %b %d %d %s", entity.getStringOr("id","-"), entity.getBooleanOr("NoAI",false),
+                    tag.getIntOr("Delay", -1), tag.getListOrEmpty("SpawnPotentials").size(),
+                    tag.getListOrEmpty("SpawnPotentials").getCompoundOrEmpty(0).getCompoundOrEmpty("data")
+                        .getCompoundOrEmpty("entity").getStringOr("id", "-"));
+            }
+            for (var mob : world.getEntitiesOfClass(Mob.class, area)) {
+                var tag = saveMob(world, mob);
+                dump.printf(" %s %.1f %s %b %b %b %.1f", BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()),
+                    mob.getY(), mob.hasCustomName() ? mob.getName().getString() : "-", mob.isBaby(),
+                    tag.getBooleanOr("PersistenceRequired", false), mob.isNoAi(), mob.getHealth());
+                mob.discard();
+            }
+            dump.println();
+        }
+    }
+
     static void portalSpawns(ServerLevel world) throws Exception {
         var server = world.getServer();
         var nether = server.getLevel(Level.NETHER);
@@ -495,7 +574,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("rabbit-gardens", "rabbits", "rabbit-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
+            boolean live = List.of("utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -517,6 +596,7 @@ public final class MobProbe {
                 dump = file;
                 switch (args[0]) {
                     case "portal-blocks" -> portalBlocks(server.overworld());
+                    case "utility", "egg-spawners" -> utility(server.overworld(), args[0].equals("egg-spawners"));
                     case "portal-spawns" -> portalSpawns(server.overworld());
                     case "portals" -> portals(server.overworld());
                     case "portal-review" -> portalReview(server.overworld());

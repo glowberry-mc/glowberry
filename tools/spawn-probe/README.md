@@ -449,3 +449,16 @@ the others are babies with its coat. They still draw their own coat rolls.
 
 Sand, grass, snow blocks and stone are tested at light 0, 8, 9 and 15.
 The replay checks sky and block light separately.
+
+## Spawn eggs
+
+Run `tools/spawn-probe/run.sh egg-spawners "$ref"` in a fresh reference
+directory. Set `GLOWBERRY_EGG_SPAWNERS` to its `mobs.txt` and run
+`cargo test -p glowberry-server --lib egg_spawners_match_vanilla`.
+
+A cow egg targets a pig spawner with a running countdown, extra entity data
+and two weighted choices. The probe checks both hands in survival, creative
+and adventure. Each row records the stack count, use statistic, next mob,
+NoAI flag, delay, number of choices and first choice. See the
+[mob plots](../mob-probe/README.md#spawn-eggs-and-name-tags) for placement,
+offspring and naming.

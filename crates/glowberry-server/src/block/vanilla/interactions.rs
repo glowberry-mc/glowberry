@@ -199,8 +199,10 @@ pub(crate) static ORE: Behaviour = Behaviour {
     interact_item: |level, hit, state, actor, _, item| {
         light_ore(level, hit.pos, state);
         // A block item can still be placed against the ore.
-        level.rules.item(item.item()) == ItemPlacement::None
-            || !super::Placing::new(level, actor, item, hit).fits()
+        matches!(
+            level.rules.item(item.item()),
+            ItemPlacement::None | ItemPlacement::NameTag | ItemPlacement::SpawnEgg
+        ) || !super::Placing::new(level, actor, item, hit).fits()
     },
     random_tick: |level, pos, state, _| {
         level.set_block(pos, set(state, LIT, false), flags::DEFAULT);

@@ -5,6 +5,7 @@ mod bat;
 mod breeding;
 mod companions;
 pub(super) mod nether;
+pub(super) mod utility;
 use crate::enchantments::{self as enchanting, Context as EnchantContext};
 use glowberry_data::enchantments::ValueKind;
 pub(super) mod hostile;
@@ -1237,7 +1238,8 @@ impl Game {
                 },
             );
         };
-        if self.lead_interaction(index, slot, hand)
+        if self.use_utility_on_mob(index, slot, hand, &held)
+            || self.lead_interaction(index, slot, hand)
             || self.use_mount(index, slot, hand, &held)
             || self.riding_interaction(index, slot, hand)
             || self.use_mob_item(index, slot, hand)

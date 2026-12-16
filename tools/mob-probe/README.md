@@ -1362,3 +1362,21 @@ The replay requires a row for every mob registered by Glowberry. It checks
 exact values, distinguishes absent attributes from zeroes and verifies the
 knockback multiplier used for hits. The regional spawn probe covers bonuses
 applied after these defaults.
+
+## Spawn eggs and name tags
+
+Run `tools/mob-probe/run.sh "$ref" utility` in a fresh reference directory.
+Set `GLOWBERRY_UTILITY_TRACE` to its `mobs.txt` and run
+`cargo test -p glowberry-server --lib utility_matches_vanilla`.
+
+Each hand starts with two items in survival, creative and adventure. The
+recording compares the remaining count and use statistic, then each mob's
+type, height, name, baby flag, persistence, AI and health. The plot includes
+a slab, a covered block, a water source, a missed ray, a removed component
+and a pig egg configured to spawn a cow. It also tries matching and
+mismatched parents and moves the player beyond the despawn radius for 650
+despawn checks after using a named or blank tag on a creeper.
+
+The [spawner plot](../spawn-probe/README.md#spawn-eggs) records the block
+entity separately. Run `tools/azbot/run-e2e.sh utility <server> <bot>` for
+the survival inventory and name metadata check.

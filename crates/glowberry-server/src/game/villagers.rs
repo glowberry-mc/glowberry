@@ -36,19 +36,12 @@ impl Game {
     /// leaves the interaction to whatever the held item does.
     pub(super) fn use_villager(&mut self, index: usize, slot: Slot, main_hand: bool) -> bool {
         let player = &self.players[index];
-        let held = if main_hand {
-            player.inventory.main_hand()
-        } else {
-            player.inventory.off_hand()
-        };
         let mob = self.entities.mob(slot);
         let wandering = mob.type_id.name() == WANDERER;
         if !wandering && mob.villager().is_none() {
             return false;
         }
-        if held.item().name() == "minecraft:villager_spawn_egg"
-            || mob.data::<Villager>().is_some_and(|v| v.customer.is_some())
-        {
+        if mob.data::<Villager>().is_some_and(|v| v.customer.is_some()) {
             return false;
         }
         if mob.age < 0 {
