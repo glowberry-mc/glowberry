@@ -419,7 +419,8 @@ impl Player {
         // A landing packet may arrive before the sweep predicts contact.
         // Never reverse a rebound the sweep has already applied.
         if !self.sneaking && self.motion.velocity[1] < 0. {
-            self.motion.velocity[1] = rule.rebound(f64::from(self.motion.velocity[1]), 0.) as f32;
+            self.motion.velocity[1] =
+                rule.rebound(f64::from(self.motion.velocity[1]), 0., 0.08) as f32;
         }
     }
 
@@ -654,7 +655,8 @@ impl Game {
                             self.world
                                 .block_rules
                                 .landing(terrain.block(floor))
-                                .rebound(down, travel.delta[1]) as f32
+                                .rebound(down, travel.delta[1], 0.08)
+                                as f32
                         };
                     }
                 }

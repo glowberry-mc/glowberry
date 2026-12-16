@@ -160,6 +160,8 @@ impl ChangeLog {
 
 /// Read access to blocks, so physics runs against the world or a test grid.
 pub trait Terrain {
+    /// Collision-only views and test grids need no landing rules. Any view
+    /// used to move mobs must forward this lookup to the world's block rules.
     fn landing_rule(&self, _state: BlockState) -> crate::block::LandingRule {
         crate::block::LandingRule::Normal
     }

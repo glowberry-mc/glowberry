@@ -1685,7 +1685,16 @@ fn bounces_match_vanilla() {
         let kind = fields.next().unwrap();
         let ridden = kind == "ridden";
         let height = fields.next().unwrap().parse::<f64>().unwrap();
-        let name = if ridden { "pig" } else { kind };
+        let cover = match kind {
+            "carpet" => block::WHITE_CARPET,
+            "snow" => "minecraft:snow[layers=2]".parse().unwrap(),
+            _ => block::AIR,
+        };
+        game.world.set_block(BlockPos::new(8, 100, 8), cover);
+        let name = match kind {
+            "ridden" | "carpet" | "snow" | "slow_falling" => "pig",
+            _ => kind,
+        };
         let mut data = Compound::new().with("NoAI", true);
         if kind == "slime" {
             data.insert("Size", 3);
@@ -1698,6 +1707,19 @@ fn bounces_match_vanilla() {
                 data,
             )
             .unwrap();
+        if kind == "slow_falling" {
+            use crate::effects::{Effect, EffectId};
+            let mob = game.entities.mob_mut(slot);
+            mob.effects.add(
+                mob.id,
+                Effect::new(
+                    EffectId::named("minecraft:slow_falling").unwrap(),
+                    -1,
+                    0,
+                    true,
+                ),
+            );
+        }
         if ridden {
             game.board_player(0, game.entities.identity(slot).0);
         }
@@ -1735,6 +1757,6 @@ fn bounces_match_vanilla() {
         game.entities.remove_where(|_, _| true);
         drops += 1;
     }
-    assert_eq!(drops, 24);
+    assert_eq!(drops, 27);
     game.shutdown();
 }
