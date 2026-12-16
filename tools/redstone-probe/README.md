@@ -228,6 +228,10 @@ Each case starts on a game time that divides by 20, so a daylight detector
 looks at the sky on ticks 20, 40 and so on. Sky light in the probe's world
 doesn't follow what a layout builds (a detector under a roof reads as one in
 the open), so keep the daylight case on top and its detectors uncovered.
+The `daylight` layout records the normal and inverted detectors and a `sky`
+row with the sky darkening every tick. Only time commands move the probe's
+day clock. Rain and thunder fade together and separately so the replay
+checks the weather between detector updates too.
 
 `run.sh bench <work> <layouts>` times each tick of the given layouts instead,
 with the actions made just before it, and writes `vanilla-bench.txt`.

@@ -594,8 +594,7 @@ case tripwire 208 80 -1 2
 8 12 0 15 air
 30 kill
 
-# The top case: nothing above it may shade its detectors. They only meet
-# weather once it has settled, because vanilla's fade isn't matched yet.
+# Keep the detectors uncovered through the weather fades.
 case daylight 216 2200 -1 2
 0 0 -1 0 15 -1 15 stone
 0 2 0 2 daylight_detector
@@ -642,8 +641,7 @@ case daylight 216 2200 -1 2
 720 time 9000
 725 use 2 0 2
 732 use 2 0 2
-760 2 0 2 air
-760 2 0 5 air
+760 time 6000
 760 weather rain
 885 time 6000
 885 10 0 2 daylight_detector
@@ -662,6 +660,7 @@ case daylight 216 2200 -1 2
 1205 10 0 5 daylight_detector[inverted=true]
 1230 10 0 2 air
 1230 10 0 5 air
+1240 time 12200
 1240 weather rain
 1365 time 12500
 1365 10 0 2 daylight_detector
@@ -680,24 +679,31 @@ case daylight 216 2200 -1 2
 1685 10 0 5 daylight_detector[inverted=true]
 1710 10 0 2 air
 1710 10 0 5 air
-1720 weather rain
+# Start both fades together, then let thunder die away before the rain.
+# Sample each settled state at midnight.
+1720 time 6000
+1720 weather thunder
 1845 time 18000
 1845 10 0 2 daylight_detector
 1845 10 0 5 daylight_detector[inverted=true]
 1870 10 0 2 air
 1870 10 0 5 air
-1880 weather thunder
+1880 time 6000
+1880 weather rain
 2005 time 18000
 2005 10 0 2 daylight_detector
 2005 10 0 5 daylight_detector[inverted=true]
 2030 10 0 2 air
 2030 10 0 5 air
+2040 time 6000
 2040 weather clear
 2165 time 18000
 2165 10 0 2 daylight_detector
 2165 10 0 5 daylight_detector[inverted=true]
 2190 10 0 2 air
 2190 10 0 5 air
+2190 2 0 2 air
+2190 2 0 5 air
 
 case comparator_cauldron 248 27 -1 1
 0 0 -1 0 15 -1 15 stone

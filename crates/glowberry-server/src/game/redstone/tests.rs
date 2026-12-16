@@ -3,6 +3,7 @@
 
 use std::{collections::BTreeMap, fmt::Write, fs, path::Path};
 
+use glowberry_anvil::{RuleValue, gamerules::find_rule};
 use glowberry_data::{BlockId, BlockState, ItemId};
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 use uuid::Uuid;
@@ -761,6 +762,9 @@ fn run(layouts: &[Layout<'_>]) -> String {
     let dir =
         TestWorld(std::env::temp_dir().join(format!("glowberry-redstone-{}", Uuid::new_v4())));
     let mut game = open_game(&dir.0);
+    // The probe ticks the level alone. Only a time command moves its day clock.
+    game.world
+        .set_game_rule(find_rule("advance_time").unwrap(), RuleValue::Bool(false));
     for x in -RADIUS..=RADIUS {
         for z in -RADIUS..=RADIUS {
             load(&mut game, ChunkPos { x, z });
@@ -849,6 +853,9 @@ fn run(layouts: &[Layout<'_>]) -> String {
             game.world.trace = None;
             let snapshot = layout.snapshot(&mut previous, |pos| game.world.block(pos).id().into());
             writeln!(out, "{prefix}={snapshot}").unwrap();
+            if layout.name == "daylight" && tick > 0 {
+                writeln!(out, "{prefix}sky {}", game.world.sky_darken()).unwrap();
+            }
             if layout.name == "interact_shelves" {
                 for z in 2..=12 {
                     let pos = BlockPos::new(1812, layout.y, z);
@@ -1180,7 +1187,7 @@ fn differences(expected: &str, actual: &str) -> Vec<String> {
             .map(|(want, got)| {
                 let kind = [
                     "s", "e", "l", "p", "x", "=", "m", "b", "v", "n", "u", "c", "d", "display",
-                    "eject", "ordered",
+                    "eject", "sky", "ordered",
                 ]
                 .into_iter()
                 .find(|kind| want.1.get(kind) != got.1.get(kind))

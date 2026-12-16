@@ -253,6 +253,9 @@ public final class RedstoneProbe {
                     trace.write(states.toString());
                     trace.newLine();
                     Recorder.out = trace;
+                    if (layout.name().equals("daylight") && tick > 0) {
+                        Recorder.line("sky " + world.getSkyDarken());
+                    }
                     if (layout.name().equals("interact_shelves")) {
                         for (int z = 2; z <= 12; z++) {
                             var pos = new BlockPos(1812, layout.y(), z);
