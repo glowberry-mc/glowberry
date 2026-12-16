@@ -20,6 +20,7 @@ use super::buckets::{select, wait_for, wait_for_spawn};
 pub(super) enum Mode {
     Farm,
     Transform,
+    Adventure,
     Interact,
     Bees,
     Growth,
@@ -38,6 +39,7 @@ pub(super) async fn handle(bot: Client, event: Event, mode: Mode) -> eyre::Resul
             let result = match mode {
                 Mode::Bees => bees(&bot).await,
                 Mode::Transform => transform(&bot).await,
+                Mode::Adventure => adventure(&bot).await,
                 Mode::Farm => farm(&bot).await,
                 Mode::Interact => interact(&bot).await,
                 Mode::Growth => grow(&bot).await,
@@ -1142,5 +1144,62 @@ async fn interact(bot: &Client) -> eyre::Result<()> {
         "[{}] Ate two slices, checked comparator, candle, pot, pumpkin, sponge and ore, collected cooked beef and relit the fire",
         bot.username()
     );
+    Ok(())
+}
+
+async fn adventure(bot: &Client) -> eyre::Result<()> {
+    wait_for_spawn(bot).await?;
+    let world = bot.world()?;
+    let kind = |pos| world.read().get_block_state(pos).map(BlockKind::from);
+    let allowed = BlockPos::new(41, -60, 42);
+    let denied = BlockPos::new(42, -60, 42);
+    bot.write_command_packet("tp @s 41.5 -60 40.5");
+    wait_for(bot, "Adventure plot did not load", || {
+        Ok(bot.position()?.x == 41.5
+            && kind(BlockPos::new(41, -61, 42)) == Some(BlockKind::GrassBlock))
+    })
+    .await?;
+    bot.write_command_packet("gamemode adventure");
+    bot.write_command_packet("setblock 41 -60 42 torch");
+    bot.write_command_packet("setblock 42 -60 42 redstone_torch");
+    bot.write_command_packet(r#"give @s stick[can_break={blocks:"minecraft:torch"}]"#);
+    bot.write_command_packet(r#"give @s stone[can_place_on={blocks:"minecraft:grass_block"}] 2"#);
+    select(bot, "minecraft:stick").await?;
+    wait_for(bot, "Missing torches", || {
+        Ok(kind(allowed) == Some(BlockKind::Torch)
+            && kind(denied) == Some(BlockKind::RedstoneTorch))
+    })
+    .await?;
+    for (seq, pos) in [(1, denied), (2, allowed)] {
+        bot.write_packet(ServerboundPlayerAction {
+            action: Action::StartDestroyBlock,
+            pos,
+            direction: Direction::Up,
+            seq,
+        });
+    }
+    wait_for(bot, "Allowed torch survived", || {
+        Ok(kind(allowed) == Some(BlockKind::Air))
+    })
+    .await?;
+    eyre::ensure!(
+        kind(denied) == Some(BlockKind::RedstoneTorch),
+        "Broke the wrong torch"
+    );
+    bot.write_command_packet("setblock 42 -60 42 air");
+    bot.write_command_packet("setblock 42 -61 42 dirt");
+    select(bot, "minecraft:stone").await?;
+    let dirt = BlockPos::new(42, -61, 42);
+    wait_for(bot, "Missing dirt", || {
+        Ok(kind(dirt) == Some(BlockKind::Dirt) && kind(denied) == Some(BlockKind::Air))
+    })
+    .await?;
+    click(bot, dirt, Direction::Up, 3);
+    click(bot, BlockPos::new(41, -61, 42), Direction::Up, 4);
+    wait_for(bot, "No stone on grass", || {
+        Ok(kind(allowed) == Some(BlockKind::Stone))
+    })
+    .await?;
+    eyre::ensure!(kind(denied) == Some(BlockKind::Air), "Placed stone on dirt");
     Ok(())
 }

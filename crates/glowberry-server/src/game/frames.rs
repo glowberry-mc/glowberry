@@ -68,7 +68,8 @@ impl Game {
         hand: Hand,
     ) -> bool {
         let player = &self.players[index];
-        let glow = match player.inventory.slot(hand_slot(player, hand)).item().name() {
+        let held = player.inventory.slot(hand_slot(player, hand));
+        let glow = match held.item().name() {
             crate::entity::painting::NAME => {
                 self.place_painting(index, support, face, hand, || {
                     crate::rng::new().next_u64() as i64
@@ -80,7 +81,7 @@ impl Game {
             _ => return false,
         };
         let anchor = relative(support, face);
-        if !player.game_mode.may_build()
+        if !player.can_place(&self.world, support, held)
             || !(self.world.min_y()..=self.world.max_y()).contains(&anchor.y)
             || !self.world.block(anchor).data().is_replaceable()
         {

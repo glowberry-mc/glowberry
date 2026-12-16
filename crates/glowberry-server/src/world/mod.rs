@@ -103,7 +103,10 @@ use glowberry_data::{VERSION_NAME, WORLD_VERSION};
 use glowberry_light::{Channel, ChunkLight, Height, LightWorld, LitChunk, Relighter};
 use glowberry_protocol::{
     encode,
-    packets::{block::BlockPos, play::LightUpdate},
+    packets::{
+        block::BlockPos,
+        play::{GameMode, LightUpdate},
+    },
 };
 pub use io::PlayerRead;
 use io::{Io, LevelFile, Request};
@@ -614,6 +617,7 @@ impl World {
         open(recipes)?;
         let (mut level, terrain, seed) = match saved {
             Some(mut level) => {
+                level.set_game_type(config.game_mode as i32);
                 level.set_difficulty(config.difficulty);
                 let (terrain, seed) = existing_terrain(dir)?;
                 (level, terrain, seed)
@@ -1152,6 +1156,24 @@ impl World {
         self.state().level.difficulty()
     }
 
+    pub fn default_game_mode(&self) -> GameMode {
+        GameMode::from_id(self.state().level.game_type()).unwrap_or(GameMode::Survival)
+    }
+
+    pub fn set_default_game_mode(&mut self, mode: GameMode) {
+        self.state_mut().level.set_game_type(mode as i32);
+        self.save_level();
+    }
+
+    pub fn hardcore(&self) -> bool {
+        self.state().level.hardcore()
+    }
+
+    pub fn set_difficulty_locked(&mut self, locked: bool) {
+        self.state_mut().level.set_difficulty_locked(locked);
+        self.save_level();
+    }
+
     pub fn difficulty_locked(&self) -> bool {
         self.state().level.difficulty_locked()
     }
@@ -1160,7 +1182,7 @@ impl World {
     /// dimensions through [`Self::difficulty_changed`].
     pub fn set_difficulty(&mut self, difficulty: Difficulty) {
         self.state_mut().level.set_difficulty(difficulty);
-        self.difficulty_changed(difficulty);
+        self.difficulty_changed(self.difficulty());
         self.save_level();
     }
 
@@ -2607,6 +2629,8 @@ fn create(dir: &Path, config: &Config) -> Result<(LevelData, Terrain, i64), Stri
         .file_name()
         .map_or("world".into(), |n| n.to_string_lossy());
     let mut level = LevelData::new(&name, VERSION_NAME, WORLD_VERSION, spawn);
+    level.set_hardcore(config.hardcore);
+    level.set_game_type(config.game_mode as i32);
     level.set_difficulty(config.difficulty);
     level.mark_saved(0, BRAND);
     level

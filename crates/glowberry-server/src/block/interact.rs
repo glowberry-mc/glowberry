@@ -38,9 +38,11 @@ pub fn use_item_on(
     if item.is_empty() {
         return UseResult::Ignored;
     }
-    if !actor.may_build {
-        // Adventure players can only place on blocks an item names; no item
-        // names any yet.
+    if !actor.may_build
+        && !level
+            .world()
+            .is_some_and(|world| crate::game::adventure::can_place(world, hit.pos, item))
+    {
         return UseResult::Ignored;
     }
     let state = level.block(hit.pos);

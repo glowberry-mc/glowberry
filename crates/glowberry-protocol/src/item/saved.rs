@@ -31,6 +31,27 @@ impl ComponentType {
     }
 }
 
+impl ComponentPatch {
+    pub(super) fn cache_block_predicates(&mut self) {
+        for &(ty, ref value) in &self.added {
+            if matches!(ty.name(), "minecraft:can_break" | "minecraft:can_place_on")
+                && let Some(tag) = component_value(ty, value).and_then(|v| v.to_nbt())
+            {
+                self.block_predicates
+                    .get_or_insert_with(Default::default)
+                    .insert(ty.name(), tag);
+            }
+        }
+    }
+
+    /// Borrow the saved predicate without serialising it on every click.
+    pub fn block_predicates(&self, key: &str) -> Option<&Tag> {
+        self.kept
+            .get(key)
+            .or_else(|| self.block_predicates.as_ref()?.get(key))
+    }
+}
+
 impl ItemStack {
     /// The stack in saved NBT form, or `None` for an
     /// empty stack. A component that has no saved form is left out and
@@ -868,6 +889,13 @@ fn effect_details(saved: &Compound, depth: u8) -> Option<ComponentValue> {
 }
 
 fn registry_id(registry: &str, name: &str) -> Option<i32> {
+    let qualified;
+    let name = if !name.contains(':') {
+        qualified = format!("minecraft:{name}");
+        &qualified
+    } else {
+        name
+    };
     let id = SyncedRegistry::get(registry)
         .map(|r| r.id_of(name))
         .or_else(|| StaticRegistry::get(registry).map(|r| r.id_of(name)))??;

@@ -15,7 +15,7 @@ use glowberry_protocol::{
         play::SystemChat,
     },
 };
-pub(super) use predicates::Event;
+pub(super) use predicates::{Event, block};
 use smallvec::SmallVec;
 
 pub(super) struct Progress {

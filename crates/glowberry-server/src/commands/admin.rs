@@ -855,12 +855,7 @@ fn set_difficulty(game: &mut Game, source: Sender, target: Difficulty) -> Result
     {
         tracing::warn!("{error}");
     }
-    game.world.set_difficulty(target);
-    game.difficulty_changed();
-    game.broadcast(&play::ChangeDifficulty {
-        difficulty: target as u8,
-        locked: game.world.difficulty_locked(),
-    });
+    game.change_difficulty(target);
     feedback(
         game,
         source,

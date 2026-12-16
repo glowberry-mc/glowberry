@@ -1329,6 +1329,31 @@ pub(super) fn parse_particle(reader: &mut Cursor<'_>) -> Result<(i32, String), C
     Ok((id as i32, full.into_owned()))
 }
 
+/// Vanilla saves custom data predicates as SNBT strings, including those
+/// supplied as compounds in an item argument.
+fn encode_custom_data_predicates(tag: &mut Tag) -> Result<(), CommandError> {
+    let tests = match tag {
+        Tag::List(list) => list.as_mut(),
+        single => std::slice::from_mut(single),
+    };
+    for test in tests {
+        let Some(predicates) = test
+            .as_compound_mut()
+            .and_then(|test| test.compound_mut("predicates"))
+        else {
+            continue;
+        };
+        for (key, value) in predicates.iter_mut() {
+            if matches!(key, "custom_data" | "minecraft:custom_data")
+                && value.as_compound().is_some()
+            {
+                *value = super::data::snbt(value)?.into();
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Parses a vanilla `minecraft:item_stack` argument such as `diamond_sword` or
 /// `diamond_sword[minecraft:damage=5,!minecraft:attribute_modifiers]`.
 pub(super) fn parse_item_stack(reader: &mut Cursor<'_>) -> Result<ItemStack, CommandError> {
@@ -1404,6 +1429,16 @@ pub(super) fn parse_item_stack(reader: &mut Cursor<'_>) -> Result<ItemStack, Com
                     && let Some(seconds) = data.float("seconds")
                 {
                     data.insert("seconds", seconds);
+                }
+                if matches!(
+                    full_comp.as_str(),
+                    "minecraft:can_break" | "minecraft:can_place_on"
+                ) {
+                    encode_custom_data_predicates(&mut tag)?;
+                    let ty = ComponentType::from_name(&full_comp).unwrap();
+                    tag = ty.canonical_nbt(&tag).ok_or_else(|| {
+                        CommandError::at("arguments.item.component.malformed", val_start)
+                    })?;
                 }
                 components.insert(full_comp.clone(), tag);
                 added_keys.push((full_comp, val_start));
@@ -1870,6 +1905,28 @@ mod tests {
                 .unwrap()
                 .key,
             "particle.notFound"
+        );
+    }
+
+    #[test]
+    fn adventure_predicate_saves_custom_data_as_snbt() {
+        let mut cursor = Cursor::new(
+            r#"diamond_axe[can_break={blocks:"chest",predicates:{"minecraft:custom_data":{a:1b}}}]"#,
+            0,
+        );
+        let stack = parse_item_stack(&mut cursor).ok().unwrap();
+        let saved = stack.to_nbt(|_| panic!("skipped component")).unwrap();
+        let test = saved
+            .compound("components")
+            .unwrap()
+            .compound("minecraft:can_break")
+            .unwrap();
+        assert_eq!(test.str("blocks"), Some("minecraft:chest"));
+        assert_eq!(
+            test.compound("predicates")
+                .unwrap()
+                .str("minecraft:custom_data"),
+            Some("{a:1b}")
         );
     }
 

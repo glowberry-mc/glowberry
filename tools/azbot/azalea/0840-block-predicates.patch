@@ -1,0 +1,43 @@
+diff --git a/azalea-registry/src/item/components/mod.rs b/azalea-registry/src/item/components/mod.rs
+index 688667e..75a7eb4 100644
+--- a/azalea-registry/src/item/components/mod.rs
++++ b/azalea-registry/src/item/components/mod.rs
+@@ -371,7 +371,7 @@ pub struct BlockStatePropertyMatcher {
+     pub value_matcher: BlockStateValueMatcher,
+ }
+
+-#[derive(AzBuf, Clone, Debug, PartialEq, Codec)]
++#[derive(Clone, Debug, PartialEq, Codec)]
+ pub struct BlockPredicate {
+     #[codec(optional)]
+     pub blocks: Option<HolderSet<BlockKind>>,
+@@ -381,6 +381,29 @@ pub struct BlockPredicate {
+     pub nbt: Option<NbtCompound>,
+ }
+
++impl AzBuf for BlockPredicate {
++    fn azalea_read(ctx: azalea_buf::Ctx, buf: &mut Cursor<&[u8]>) -> Result<Self, BufReadError> {
++        let predicate = Self {
++            blocks: AzBuf::azalea_read(ctx, buf)?,
++            properties: AzBuf::azalea_read(ctx, buf)?,
++            nbt: AzBuf::azalea_read(ctx, buf)?,
++        };
++        // 26.4 appends exact and partial component lists. The bot only
++        // exercises block and state tests, so reject non-empty lists.
++        if u8::azalea_read(ctx, buf)? != 0 || u8::azalea_read(ctx, buf)? != 0 {
++            return Err(BufReadError::custom("unsupported block entity component test".to_owned()));
++        }
++        Ok(predicate)
++    }
++
++    fn azalea_write(&self, ctx: azalea_buf::Ctx, buf: &mut impl Write) -> io::Result<()> {
++        self.blocks.azalea_write(ctx, buf)?;
++        self.properties.azalea_write(ctx, buf)?;
++        self.nbt.azalea_write(ctx, buf)?;
++        buf.write_all(&[0, 0])
++    }
++}
++
+ #[derive(AzBuf, Clone, Debug, PartialEq, Codec)]
+ #[codec(transparent)]
+ pub struct AdventureModePredicate {

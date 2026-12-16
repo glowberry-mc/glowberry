@@ -174,3 +174,25 @@ fn console_feedback_obeys_both_broadcast_switches() {
     assert_eq!(broadcasts(&mut game), 0);
     game.shutdown();
 }
+
+#[test]
+fn forced_default_reaches_other_dimensions_but_players_cannot_override_it() {
+    let (_dir, mut game, _alice) = joined_game();
+    Arc::get_mut(&mut game.shared)
+        .unwrap()
+        .config
+        .force_game_mode = true;
+    let _bob = join_reader(&mut game, 2, "bob");
+    game.change_dimension(1, Dimension::Nether, [0., 70., 0.], None, false);
+    commands::console(&mut game, "defaultgamemode adventure");
+    assert_eq!(game.dimension(), Dimension::Overworld);
+    game.handle_packet(0, play::Serverbound::ChangeGameMode(GameMode::Creative));
+    game.handle_packet(0, play::Serverbound::LockDifficulty(true));
+    assert!(!game.world.difficulty_locked());
+    assert_eq!(game.online(), 2);
+    assert!(
+        game.all_players()
+            .all(|p| p.game_mode == GameMode::Adventure)
+    );
+    game.shutdown();
+}

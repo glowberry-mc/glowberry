@@ -111,6 +111,11 @@ pub(super) fn register(commands: &mut Dispatcher) {
     recipe::register(commands);
     experience::register(commands);
     commands.register(
+        literal("defaultgamemode")
+            .requires(2)
+            .then(argument("gamemode", CommandArgument::GameMode).executes(default_gamemode)),
+    );
+    commands.register(
         literal("gamemode").requires(2).then(
             argument("gamemode", CommandArgument::GameMode)
                 .executes(gamemode)
@@ -320,6 +325,36 @@ fn kill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
     Ok(())
 }
 
+fn default_gamemode(
+    game: &mut Game,
+    source: Sender,
+    context: &Context<'_>,
+) -> Result<(), CommandError> {
+    let Some(&Argument::GameMode(mode)) = context.get("gamemode") else {
+        unreachable!("the parser requires a game mode");
+    };
+    game.world.set_default_game_mode(mode);
+    if game.shared.config.force_game_mode {
+        let original = game.dimension();
+        let targets: Vec<_> = game.all_players().map(|p| p.conn).collect();
+        for conn in targets {
+            if let Some(index) = game.locate(conn) {
+                game.set_game_mode(index, mode);
+            }
+        }
+        game.enter(original);
+    }
+    feedback(
+        game,
+        source,
+        Text::translate(
+            "commands.defaultgamemode.success",
+            [Text::translate(format!("gameMode.{}", mode.name()), []).into()],
+        ),
+    );
+    Ok(())
+}
+
 fn gamemode(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
     let Some(&Argument::GameMode(mode)) = context.get("gamemode") else {
         unreachable!("the parser requires a game mode");
@@ -328,6 +363,16 @@ fn gamemode(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
         .into_iter()
         .map(|index| game.players[index].conn)
         .collect();
+    change_game_mode(game, source, mode, targets);
+    Ok(())
+}
+
+pub(in crate::game) fn change_game_mode(
+    game: &mut Game,
+    source: Sender,
+    mode: play::GameMode,
+    targets: impl IntoIterator<Item = ConnId>,
+) {
     let source_conn = source.conn(game);
     let key = match mode {
         play::GameMode::Survival => "gameMode.survival",
@@ -366,7 +411,6 @@ fn gamemode(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
             feedback(game, source, text);
         }
     }
-    Ok(())
 }
 
 fn help(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
