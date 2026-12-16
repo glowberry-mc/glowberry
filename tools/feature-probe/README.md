@@ -307,6 +307,12 @@ GLOWBERRY_CARVED_WORLD=/tmp/v42/world cargo test --release -p glowberry-server p
   air, water, lava and bedrock, which are replaced or kept as the feature's
   `cannot_replace` says. On seed 7 this removed a whole geode at chunk
   -21,30 that vanilla never placed.
+  `places/geode_buds.txt` puts falling water inside and around a small
+  shell. Buds replace air and full water blocks. Only a source waterlogs
+  the bud. Falling water (levels 8 to 15) leaves it dry, and shallower
+  flows, waterlogged slabs and seagrass stay in place. The single-block
+  plot checks a placement chance just above the seed 1 draw. Rounding
+  the chance to a float loses the bud and changes the next random draw.
 - **The End.** The [recording commands](../../AGENTS.md#working-here)
   use `order minecraft:end` and `places/end.txt`. The spike experiments
   cover all ten centres on world seed 42, including the two cages and the
