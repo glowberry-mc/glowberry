@@ -100,7 +100,7 @@ public final class RedstoneProbe {
         }
 
         public static void ticker(Object object) {
-            if (out == null || !layout.name().equals("transfer_reload")) return;
+            if (out == null || !layout.name().startsWith("transfer_reload")) return;
             var pos = (BlockPos) object;
             if (inside(pos)) {
                 ticking = true;
@@ -258,6 +258,8 @@ public final class RedstoneProbe {
                         } else if (action.kind().equals("unload")) {
                             var source = world.getChunkSource();
                             int x = bounds[0] >> 4, z = bounds[1] >> 4;
+                            if (x != bounds[2] >> 4 || z != bounds[3] >> 4)
+                                throw new IllegalArgumentException("unload requires a single chunk: " + layout.name());
                             var old = world.getChunk(x, z);
                             var witness = old.getBlockEntities().values().iterator().next();
                             source.save(true);
@@ -279,7 +281,7 @@ public final class RedstoneProbe {
                             if (entity instanceof ItemEntity) entity.tickCount = -entity.getId() & 3;
                     }
                     if (tick != 0) {
-                        if (layout.name().equals("transfer_reload")) {
+                        if (layout.name().startsWith("transfer_reload")) {
                             // Observe the very first machine tick, including one that
                             // runs while the server is still loading the neighbours.
                             Recorder.ticking = false;
@@ -406,7 +408,7 @@ public final class RedstoneProbe {
                         }
                     }
                     if (layout.name().startsWith("transfer_")) {
-                        if (tick == 0 && !layout.name().equals("transfer_reload"))
+                        if (tick == 0 && !layout.name().startsWith("transfer_reload"))
                             extraction(world, new BlockPos(bounds[2] - 1, layout.y(), 7));
                         for (int y = layout.bottom(); y <= layout.top(); y++)
                             for (int z = bounds[1]; z <= bounds[3]; z++)

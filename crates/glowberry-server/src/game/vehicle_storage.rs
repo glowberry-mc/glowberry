@@ -148,9 +148,9 @@ impl Game {
         self.anger_piglins_near_player(index, true);
     }
 
-    pub(super) fn container_vehicle(&mut self, at: BlockPos) -> Option<Slot> {
+    pub(super) fn container_vehicles(&self, at: BlockPos) -> SmallVec<[Slot; 2]> {
         if !self.entities.has_carts() && !self.entities.has_boats() {
-            return None;
+            return SmallVec::new();
         }
         let min = [at.x, at.y, at.z].map(f64::from);
         let area = Aabb {
@@ -169,6 +169,11 @@ impl Game {
                 vehicles.push(s);
             }
         });
+        vehicles
+    }
+
+    pub(super) fn container_vehicle(&mut self, at: BlockPos) -> Option<Slot> {
+        let vehicles = self.container_vehicles(at);
         if vehicles.is_empty() {
             return None;
         }
