@@ -2062,8 +2062,6 @@ public final class MobProbe {
         }
     }
 
-    // Separate direct reach from arrival at the last waypoint. Sample both
-    // sides of each boundary, including approaches on a block edge.
     static void wither(ServerLevel world) throws Exception {
         flatGround(world);
         var server = world.getServer();
@@ -2072,21 +2070,35 @@ public final class MobProbe {
         var area = new net.minecraft.world.phys.AABB(4, 78, 4, 14, 85, 14);
         var player = anchor(world, 54, 8.5, 80, 11.5, false);
         player.setGameMode(GameType.SURVIVAL);
-        for (var plot : List.of("peaceful", "blocked", "missing", "wall", "z", "x")) {
+        for (var plot : List.of("peaceful", "blocked", "missing", "wall", "flat", "flat_z", "inverted", "vertical", "vertical_x", "z", "x")) {
             run.accept("difficulty " + (plot.equals("peaceful") ? "peaceful" : "normal"));
             run.accept("fill 6 80 6 10 82 10 air");
-            run.accept("setblock 8 80 8 soul_soil");
+            var centre = new BlockPos(8, 81, 8);
+            var up = switch (plot) {
+                case "flat", "vertical" -> net.minecraft.core.Direction.SOUTH;
+                case "inverted" -> net.minecraft.core.Direction.DOWN;
+                case "vertical_x", "flat_z" -> net.minecraft.core.Direction.EAST;
+                default -> net.minecraft.core.Direction.UP;
+            };
+            var across = switch (plot) {
+                case "z", "flat_z" -> net.minecraft.core.Direction.SOUTH;
+                case "vertical", "vertical_x" -> net.minecraft.core.Direction.UP;
+                default -> net.minecraft.core.Direction.EAST;
+            };
+            world.setBlockAndUpdate(centre.relative(up.getOpposite()), Blocks.SOUL_SOIL.defaultBlockState());
             if (plot.equals("blocked")) run.accept("setblock 7 80 8 stone");
-            boolean z = plot.equals("z");
             for (int i = -1; i <= 1; i++) {
-                var p = new BlockPos(8 + (z ? 0 : i), 81, 8 + (z ? i : 0));
-                world.setBlockAndUpdate(p, Blocks.SOUL_SAND.defaultBlockState());
+                var arm = centre.relative(across, i);
+                world.setBlockAndUpdate(arm, Blocks.SOUL_SAND.defaultBlockState());
+                var head = arm.relative(up);
                 if (i == 1) {
+                    var support = head.below();
+                    if (world.isEmptyBlock(support)) world.setBlockAndUpdate(support, Blocks.STONE.defaultBlockState());
                     player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.WITHER_SKELETON_SKULL));
-                    var hit = new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(p), net.minecraft.core.Direction.UP, p, false);
+                    var hit = new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(support), net.minecraft.core.Direction.UP, support, false);
                     player.getMainHandItem().useOn(new net.minecraft.world.item.context.UseOnContext(player, InteractionHand.MAIN_HAND, hit));
                 } else if (i != 0 || !plot.equals("missing")) {
-                    world.setBlockAndUpdate(p.above(), (plot.equals("wall") ? Blocks.WITHER_SKELETON_WALL_SKULL : Blocks.WITHER_SKELETON_SKULL).defaultBlockState());
+                    world.setBlockAndUpdate(head, (plot.equals("wall") ? Blocks.WITHER_SKELETON_WALL_SKULL : Blocks.WITHER_SKELETON_SKULL).defaultBlockState());
                 }
             }
             var mobs = world.getEntitiesOfClass(Mob.class, area);
@@ -2120,6 +2132,23 @@ public final class MobProbe {
         }
         for (var difficulty : List.of("easy", "normal", "hard")) {
             run.accept("difficulty " + difficulty);
+            player.setGameMode(GameType.CREATIVE);
+            var idle = EntityTypes.WITHER.create(world, EntitySpawnReason.COMMAND);
+            idle.setPos(8.5, 200, 8.5);
+            world.addFreshEntity(idle);
+            int blue = 0, black = 0;
+            for (int t = 0; t < 4000; t++) {
+                world.tickNonPassenger(idle);
+                for (var entity : world.getEntities(idle, idle.getBoundingBox().inflate(5),
+                        e -> e.getType() == EntityTypes.WITHER_SKULL)) {
+                    if (((net.minecraft.world.entity.projectile.hurtingprojectile.WitherSkull) entity).isDangerous()) blue++;
+                    else black++;
+                    entity.discard();
+                }
+            }
+            dump.printf("idle %s %d %d%n", difficulty, black, blue);
+            idle.discard();
+            player.setGameMode(GameType.SURVIVAL);
             var pig = EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND);
             pig.setPos(8.5, 100, 8.5);
             world.addFreshEntity(pig);
@@ -2146,6 +2175,8 @@ public final class MobProbe {
         }
     }
 
+    // Separate direct reach from arrival at the last waypoint. Sample both
+    // sides of each boundary, including approaches on a block edge.
     static void copperReach(ServerLevel world) throws Exception {
         var server = world.getServer();
         var src = server.createCommandSourceStack().withSuppressedOutput();

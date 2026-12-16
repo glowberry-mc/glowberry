@@ -289,18 +289,21 @@ impl Game {
             }
             let mut parts: SmallVec<[BlockPos; 5]> = smallvec::smallvec![head, body, feet];
             let (name, nbt) = if material == block::IRON_BLOCK {
-                let Some(arm) = NEIGHBOUR_ORDER.into_iter().find(|&d| {
-                    d.axis() != down.axis()
-                        && [d, d.opposite()].into_iter().all(|side| {
-                            self.world.block(relative(body, side)) == material
-                                && [head, feet]
-                                    .into_iter()
-                                    .all(|p| self.world.block(relative(p, side)).data().is_air())
-                        })
+                let Some(pattern) = NEIGHBOUR_ORDER.into_iter().find_map(|arm| {
+                    if arm.axis() == down.axis() {
+                        return None;
+                    }
+                    let pattern = crate::block::t_pattern(&self.world, head, down, arm, |state| {
+                        state == material
+                    })?;
+                    [0, 6]
+                        .into_iter()
+                        .all(|i| self.world.block(pattern[i]).data().is_air())
+                        .then_some(pattern)
                 }) else {
                     continue;
                 };
-                parts.extend([relative(body, arm), relative(body, arm.opposite())]);
+                parts.extend([pattern[1], pattern[7]]);
                 (IRON, Compound::new().with("PlayerCreated", true))
             } else if material == block::SNOW_BLOCK {
                 (SNOW, Compound::new())

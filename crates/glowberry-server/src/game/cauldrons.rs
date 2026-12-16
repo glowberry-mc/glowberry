@@ -467,10 +467,10 @@ pub(super) fn item_resists(stack: &ItemStack, damage: &str) -> bool {
     static DAMAGE_RESISTANT: LazyLock<ComponentType> =
         LazyLock::new(|| ComponentType::from_name("minecraft:damage_resistant").unwrap());
     match stack.patch().and_then(|patch| patch.get(*DAMAGE_RESISTANT)) {
-        None => {
-            stack.item().fireproof()
-                && damage_tag(damage, glowberry_data::tags::damage_type::IS_FIRE)
-        }
+        None => stack
+            .item()
+            .damage_resistance()
+            .is_some_and(|tag| damage_tag(damage, tag)),
         Some(Some(Component::Other(ComponentValue::RegistryTag(tag)))) => {
             TagKey::lookup("minecraft:damage_type", tag).is_some_and(|tag| damage_tag(damage, tag))
         }

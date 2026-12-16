@@ -253,10 +253,7 @@ impl Game {
                 } else if visible(entities, slot, player) && player.out.can_send_bulk() {
                     has_viewers = true;
                     player.tracking.insert(id);
-                    if slot.is_mob()
-                        && entities.mob(slot).type_id.name()
-                            == crate::entity::mob::vanilla::wither::NAME
-                    {
+                    if slot.is_mob() && entities.mob(slot).ty.hooks.boss_bar.is_some() {
                         player.bossbars.push((id, entities.mob(slot).uuid));
                     }
                     let packets = pairing_packets.get_or_insert_with(|| match slot.pool() {

@@ -21,6 +21,7 @@ pub use engine::{
 };
 use glowberry_block_updates::block as engine;
 use glowberry_data::property::Direction;
+use glowberry_protocol::packets::block::BlockPos;
 #[cfg(test)]
 pub(crate) use vanilla::grow_test_tree;
 pub(crate) use vanilla::wither;
@@ -60,4 +61,29 @@ pub(crate) fn direction_index(direction: Direction) -> i32 {
         Direction::West => 4,
         Direction::East => 5,
     }
+}
+
+/// Three columns, starting at one arm. Both built golems and Withers
+/// need a solid T with air either side of its foot.
+pub(crate) fn t_pattern(
+    world: &World,
+    centre: BlockPos,
+    down: Direction,
+    arm: Direction,
+    material: impl Fn(glowberry_data::BlockState) -> bool,
+) -> Option<[BlockPos; 9]> {
+    let body = relative(centre, down);
+    let feet = relative(body, down);
+    if !material(world.block(body)) || !material(world.block(feet)) {
+        return None;
+    }
+    let side = |dir| {
+        let shoulder = relative(body, dir);
+        let corner = relative(feet, dir);
+        (material(world.block(shoulder)) && world.block(corner).data().is_air())
+            .then(|| [relative(centre, dir), shoulder, corner])
+    };
+    let [a, b, c] = side(arm)?;
+    let [d, e, f] = side(arm.opposite())?;
+    Some([a, b, c, centre, body, feet, d, e, f])
 }

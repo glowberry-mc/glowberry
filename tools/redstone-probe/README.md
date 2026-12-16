@@ -526,7 +526,9 @@ The probe does not check tick order between chunks.
 
 ## Wither
 
-Two dispensers fire together. Only one faces a complete base and two skulls.
+The first layout fires two dispensers together. Only one faces a complete base
+and two skulls. The others check both axes, the middle and end skulls, a flat
+and an upside-down T, and a command placing the last skull without summoning.
 Compare placement, removal order, block events, dispenser feedback and
 the first ticks of the boss in a fresh directory.
 

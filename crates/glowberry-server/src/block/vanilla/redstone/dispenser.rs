@@ -481,17 +481,21 @@ impl Pulse {
                 }
                 Action::Equip => return target(level, Target::Equip),
                 Action::Wither => {
+                    use crate::block::{HORIZONTAL, wither};
+                    let turns = HORIZONTAL.iter().position(|&d| d == facing).unwrap_or(0);
+                    let skull = block::WITHER_SKELETON_SKULL
+                        .with(glowberry_data::property::ROTATION, turns as u8 * 4)
+                        .unwrap();
                     if !state.data().is_air()
                         || level
                             .world()
-                            .and_then(|world| {
-                                crate::block::vanilla::wither::find(world, front, false)
-                            })
+                            .and_then(|world| wither::find(world, front, wither::Check::Base))
                             .is_none()
-                        || !level.set_block(front, block::WITHER_SKELETON_SKULL, flags::DEFAULT)
+                        || !level.set_block(front, skull, flags::DEFAULT)
                     {
                         continue;
                     }
+                    level.effects.push(Effect::BuildWither { pos: front });
                     return self.release(level, Dispense::Finish(self.slot, Completion::Placed));
                 }
                 Action::Pumpkin => {

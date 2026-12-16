@@ -8,3 +8,44 @@ case wither 96 8 -2 4 0 0 15 15
 0 3 2 7 dispenser[facing=south]
 0 items 3 2 7 4 wither_skeleton_skull 1
 2 3 2 6 redstone_block
+case setlast 96 8 -2 4 0 0 15 15
+0 8 0 8 soul_soil
+0 7 1 8 9 1 8 soul_sand
+0 7 2 8 8 2 8 wither_skeleton_skull
+2 9 2 8 wither_skeleton_skull
+case zaxis 96 8 -2 4 0 0 15 15
+0 8 0 8 soul_soil
+0 8 1 7 8 1 9 soul_sand
+0 8 2 7 8 2 8 wither_skeleton_skull
+0 9 2 9 dispenser[facing=west]
+0 items 9 2 9 4 wither_skeleton_skull 1
+2 10 2 9 redstone_block
+case down 96 8 -2 4 0 0 15 15
+0 8 0 8 soul_soil
+0 7 1 8 9 1 8 soul_sand
+0 7 2 8 wither_skeleton_skull
+0 9 2 8 wither_skeleton_skull
+0 8 3 8 dispenser[facing=down]
+0 items 8 3 8 4 wither_skeleton_skull 1
+2 8 4 8 redstone_block
+case east 96 8 -2 4 0 0 15 15
+0 8 0 8 soul_soil
+0 7 1 8 9 1 8 soul_sand
+0 8 2 8 9 2 8 wither_skeleton_skull
+0 6 2 8 dispenser[facing=east]
+0 items 6 2 8 4 wither_skeleton_skull 1
+2 5 2 8 redstone_block
+case lying 96 8 -2 4 0 0 15 15
+0 8 1 8 soul_soil
+0 7 1 9 9 1 9 soul_sand
+0 7 1 10 8 1 10 wither_skeleton_skull
+0 9 2 10 dispenser[facing=down]
+0 items 9 2 10 4 wither_skeleton_skull 1
+2 9 3 10 redstone_block
+case upside 96 8 -2 4 0 0 15 15
+0 8 3 8 soul_soil
+0 7 2 8 9 2 8 soul_sand
+0 7 1 8 8 1 8 wither_skeleton_skull
+0 9 0 8 dispenser[facing=up]
+0 items 9 0 8 4 wither_skeleton_skull 1
+2 10 0 8 redstone_block

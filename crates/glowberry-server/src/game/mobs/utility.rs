@@ -66,6 +66,10 @@ impl Game {
                 rename(mob, text, true);
                 let id = mob.id;
                 let name = custom_name(mob);
+                if mob.ty.hooks.boss_bar.is_some() {
+                    let title = encode(&BossEvent(mob.uuid, BossChange::Title(text)));
+                    self.broadcast_entity(id, title);
+                }
                 self.broadcast_entity(
                     id,
                     encode(&play::SetEntityData {

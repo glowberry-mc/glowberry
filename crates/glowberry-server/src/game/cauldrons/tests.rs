@@ -258,6 +258,27 @@ fn patched(id: &str, count: i32, components: Compound) -> ItemStack {
     .unwrap()
 }
 
+#[test]
+fn explosion_resistance_follows_the_stack() {
+    let star = "minecraft:nether_star";
+    let blast = "minecraft:explosion";
+    assert!(item_resists(&stack(star, 1), blast));
+    let patch = |tag: &str| {
+        Compound::new().with(
+            "minecraft:damage_resistant",
+            Compound::new().with("types", tag),
+        )
+    };
+    assert!(!item_resists(
+        &patched(star, 1, patch("#minecraft:is_fire")),
+        blast
+    ));
+    assert!(item_resists(
+        &patched("minecraft:stone", 1, patch("#minecraft:is_explosion")),
+        blast
+    ));
+}
+
 const CLICK: BlockPos = BlockPos::new(3, -60, 4);
 
 fn click(game: &mut Game, next: BlockState, result: Option<(&ItemStack, bool)>) {

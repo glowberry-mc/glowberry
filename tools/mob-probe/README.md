@@ -1425,11 +1425,14 @@ The east painting still drops first on tick 101.
 
 Run `tools/mob-probe/run.sh "$ref" wither` in a fresh directory. Replay with
 `GLOWBERRY_WITHER_TRACE="$ref/mobs.txt" cargo test -p glowberry-server --lib wither_matches_vanilla`.
-The player places the last skull on both axes, with mixed base blocks, wall
+The player places the last skull upright, flat, sideways and upside down.
+The plots include mixed base blocks, wall
 skulls, a missing skull, an obstructed corner and Peaceful difficulty.
 The recording follows the charge, shots, regeneration through half health,
 arrow hits, skull effects and star drop. The replay reloads the boss during
 the charge and again at half health. Side head shot times vary between runs.
+The idle plot counts black and blue skulls over 4,000 ticks on Easy, Normal
+and Hard. The replay allows the blue count to vary by a fifth.
 
 Use `tools/azbot/run-e2e.sh wither <server> <bot>` for survival placement,
-bossbar progress, the spawn explosion and damage after charging.
+bossbar progress, surviving damage from the spawn explosion and hurting the boss.
