@@ -74,6 +74,11 @@ public final class ExplosionProbe {
                 server.close();
                 System.exit(0);
             }
+            if (args.length > 0 && args[0].equals("wither")) {
+                wither(world);
+                server.close();
+                System.exit(0);
+            }
             crater(world, false, 3, 80);
             crater(world, false, 6, 112);
             crater(world, true, 3, 144);
@@ -329,6 +334,41 @@ public final class ExplosionProbe {
             for (int i = 0; i < 64 && world.getChunkSource().pollTask(); i++) {}
             world.tick(() -> true);
             if (System.nanoTime() >= deadline) throw new IllegalStateException("Chunk never started ticking");
+        }
+    }
+
+    static void wither(ServerLevel world) throws Exception {
+        loadEntities(world);
+        var server = world.getServer();
+        var src = server.createCommandSourceStack().withSuppressedOutput();
+        var profile = new GameProfile(UUID.randomUUID(), "Witness");
+        var player = new ServerPlayer(server, world, profile, ClientInformation.createDefault());
+        var blasts = new java.util.ArrayList<ClientboundExplodePacket>();
+        player.connection = new ServerGamePacketListenerImpl(server, new Connection(PacketFlow.SERVERBOUND),
+                player, CommonListenerCookie.createInitial(profile, false)) {
+            @Override public void send(Packet<?> packet) {
+                if (packet instanceof ClientboundExplodePacket blast) blasts.add(blast);
+            }
+        };
+        player.setPos(20.5, 100, 8.5);
+        world.addNewPlayer(player);
+        player.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
+        try (var out = new PrintWriter("wither.txt")) {
+            for (var kind : java.util.List.of("spawn", "black", "blue")) {
+                var wall = new BlockPos(12, 100, 8);
+                world.setBlockAndUpdate(wall, Blocks.OBSIDIAN.defaultBlockState());
+                String command = kind.equals("spawn") ? "summon wither 8.5 100 8.5 {Invul:1}"
+                    : "summon wither_skull 8.5 100 8.5 {Motion:[0.1d,0d,0d],dangerous:" + (kind.equals("blue") ? 1 : 0) + "b}";
+                server.getCommands().performPrefixedCommand(src, command);
+                var entity = world.getEntities(player, new net.minecraft.world.phys.AABB(8, 99, 8, 9, 101, 9)).getFirst();
+                for (int t = 0; t < 30 && blasts.isEmpty(); t++) {
+                    out.printf("flight %s %d %.9f%n", kind, t, entity.getX());
+                    world.tickNonPassenger(entity);
+                }
+                var blast = blasts.removeLast();
+                out.printf("blast %s %.6f %.6f %.1f %s%n", kind, blast.center().x, blast.center().y, blast.radius(), world.isEmptyBlock(wall));
+                entity.discard();
+            }
         }
     }
 

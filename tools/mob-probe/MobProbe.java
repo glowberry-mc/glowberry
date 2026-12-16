@@ -819,7 +819,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("paintings", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
+            boolean live = List.of("wither", "paintings", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "winter-data",
                 "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -864,6 +864,7 @@ public final class MobProbe {
                     case "attributes" -> attributes(server.overworld());
                     case "damage" -> damage(server.overworld());
                     case "bee-spawns" -> nestSpawns(server.overworld());
+                    case "wither" -> wither(server.overworld());
                     case "copper" -> copper(server.overworld());
                     case "copper-reach" -> copperReach(server.overworld());
                     case "farm-animals" -> farmAnimals(server.overworld());
@@ -2063,6 +2064,88 @@ public final class MobProbe {
 
     // Separate direct reach from arrival at the last waypoint. Sample both
     // sides of each boundary, including approaches on a block edge.
+    static void wither(ServerLevel world) throws Exception {
+        flatGround(world);
+        var server = world.getServer();
+        var src = server.createCommandSourceStack().withSuppressedOutput();
+        java.util.function.Consumer<String> run = command -> server.getCommands().performPrefixedCommand(src, command);
+        var area = new net.minecraft.world.phys.AABB(4, 78, 4, 14, 85, 14);
+        var player = anchor(world, 54, 8.5, 80, 11.5, false);
+        player.setGameMode(GameType.SURVIVAL);
+        for (var plot : List.of("peaceful", "blocked", "missing", "wall", "z", "x")) {
+            run.accept("difficulty " + (plot.equals("peaceful") ? "peaceful" : "normal"));
+            run.accept("fill 6 80 6 10 82 10 air");
+            run.accept("setblock 8 80 8 soul_soil");
+            if (plot.equals("blocked")) run.accept("setblock 7 80 8 stone");
+            boolean z = plot.equals("z");
+            for (int i = -1; i <= 1; i++) {
+                var p = new BlockPos(8 + (z ? 0 : i), 81, 8 + (z ? i : 0));
+                world.setBlockAndUpdate(p, Blocks.SOUL_SAND.defaultBlockState());
+                if (i == 1) {
+                    player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.WITHER_SKELETON_SKULL));
+                    var hit = new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(p), net.minecraft.core.Direction.UP, p, false);
+                    player.getMainHandItem().useOn(new net.minecraft.world.item.context.UseOnContext(player, InteractionHand.MAIN_HAND, hit));
+                } else if (i != 0 || !plot.equals("missing")) {
+                    world.setBlockAndUpdate(p.above(), (plot.equals("wall") ? Blocks.WITHER_SKELETON_WALL_SKULL : Blocks.WITHER_SKELETON_SKULL).defaultBlockState());
+                }
+            }
+            var mobs = world.getEntitiesOfClass(Mob.class, area);
+            dump.printf("build %s %d%n", plot, mobs.size());
+            for (var mob : mobs) {
+                dump.printf("spawn %.2f %.2f %.2f %.1f %.1f%n", mob.getX(), mob.getY(), mob.getZ(), mob.getYRot(), mob.getHealth());
+                if (plot.equals("x")) {
+                    player.setPos(8.5, 80, 24.5);
+                    for (int i = 0; i <= 320; i++) {
+                        if (i <= 220) dump.printf("charge %d %d %.1f %.3f%n", i, saveMob(world, mob).getIntOr("Invul", -1), mob.getHealth(), mob.getY());
+                        if (i == 240) mob.setHealth(149);
+                        if (i >= 240) dump.printf("phase %d %.1f%n", i, mob.getHealth());
+                        for (var shot : world.getEntities(mob, area.inflate(24), e -> e.getType() == EntityTypes.WITHER_SKULL)) {
+                            dump.printf("shot %d %.2f %.2f %.2f %.3f%n", i, shot.getX() - mob.getX(), shot.getY() - mob.getY(),
+                                shot.getZ() - mob.getZ(), shot.getDeltaMovement().length());
+                            shot.discard();
+                        }
+                        world.tickNonPassenger(mob);
+                    }
+                    mob.hurtServer(world, world.damageSources().genericKill(), 1000);
+                    for (var item : world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, area.inflate(24))) {
+                        if (item.getItem().is(Items.NETHER_STAR)) {
+                            var out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+                            item.save(out);
+                            dump.printf("star %d %d%n", item.getItem().getCount(), out.buildResult().getShortOr("Age", (short)0));
+                        }
+                    }
+                }
+                mob.discard();
+            }
+        }
+        for (var difficulty : List.of("easy", "normal", "hard")) {
+            run.accept("difficulty " + difficulty);
+            var pig = EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND);
+            pig.setPos(8.5, 100, 8.5);
+            world.addFreshEntity(pig);
+            var owner = EntityTypes.WITHER.create(world, EntitySpawnReason.COMMAND);
+            owner.setPos(4.5, 100, 8.5);
+            world.addFreshEntity(owner);
+            var shot = EntityTypes.WITHER_SKULL.create(world, EntitySpawnReason.COMMAND);
+            shot.setOwner(owner);
+            shot.setPos(7.5, 100.4, 8.5);
+            shot.setDeltaMovement(1, 0, 0);
+            world.addFreshEntity(shot);
+            world.tickNonPassenger(shot);
+            var effect = pig.getEffect(MobEffects.WITHER);
+            dump.printf("hit %s %.1f %d %d%n", difficulty, pig.getHealth(), effect == null ? 0 : effect.getDuration(),
+                effect == null ? 0 : effect.getAmplifier() + 1);
+            for (int hp : new int[]{150, 151}) {
+                owner.setHealth(hp);
+                var arrow = EntityTypes.ARROW.create(world, EntitySpawnReason.COMMAND);
+                dump.printf("arrow %d %s%n", hp, owner.hurtServer(world, world.damageSources().arrow(arrow, player), 8));
+            }
+            shot.discard();
+            pig.discard();
+            owner.discard();
+        }
+    }
+
     static void copperReach(ServerLevel world) throws Exception {
         var server = world.getServer();
         var src = server.createCommandSourceStack().withSuppressedOutput();

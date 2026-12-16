@@ -901,3 +901,70 @@ fn distant_pearls_keep_flying_until_the_owner_logs_out() {
     assert_eq!(game.world.loaded_chunks(), 0);
     game.shutdown();
 }
+
+#[test]
+fn wither_blasts_match_vanilla() {
+    let Ok(path) = std::env::var("GLOWBERRY_WITHER_BLASTS") else {
+        return;
+    };
+    let trace = fs::read_to_string(path).unwrap();
+    let start = [8.5, 100., 8.5];
+    let wall = BlockPos::new(12, 100, 8);
+    for kind in ["spawn", "black", "blue"] {
+        for grief in [true, false] {
+            let (_dir, mut game) = fixture();
+            game.world.set_game_rule(
+                find_rule("minecraft:mob_griefing").unwrap(),
+                RuleValue::Bool(grief),
+            );
+            game.world.set_block(wall, block::OBSIDIAN);
+            game.world.trace = Some(Vec::new());
+            let slot = if kind == "spawn" {
+                game.summon("minecraft:wither", start, Compound::new().with("Invul", 1))
+                    .unwrap()
+            } else {
+                game.launch_fireball(
+                    (0, 0),
+                    start,
+                    [1., 0., 0.],
+                    Some(Blast::Skull {
+                        blue: kind == "blue",
+                    }),
+                )
+            };
+            let mut checked = false;
+            for line in trace.lines() {
+                let fields = line.split_whitespace().collect::<Vec<_>>();
+                if fields[1] != kind {
+                    continue;
+                }
+                match fields[0] {
+                    "flight" if kind == "spawn" => game.tick_entities(),
+                    "flight" => {
+                        let shot = game.entities.fireball(slot);
+                        assert!(
+                            (shot.pos[0] - fields[3].parse::<f64>().unwrap()).abs() < 1e-8,
+                            "{line} {:?}",
+                            shot.pos
+                        );
+                        game.tick_fireball(slot);
+                    }
+                    "blast" => {
+                        let x = fields[2].parse::<f64>().unwrap();
+                        let y = fields[3].parse::<f64>().unwrap();
+                        let radius = fields[4].parse::<f32>().unwrap();
+                        assert!(game.world.trace.as_ref().unwrap().iter().any(|event| matches!(event,crate::world::Traced::Explosion(pos,power) if (pos[0]-x).abs()<1e-6 && (pos[1]-y).abs()<1e-6 && *power==radius)),"{line}");
+                        assert_eq!(
+                            game.world.block(wall).data().is_air(),
+                            grief && fields[5] == "true",
+                            "{line}"
+                        );
+                        checked = true;
+                    }
+                    _ => panic!("{line}"),
+                }
+            }
+            assert!(checked);
+        }
+    }
+}

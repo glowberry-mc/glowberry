@@ -427,6 +427,7 @@ struct Player {
     digging: survival::Digging,
     /// Entities this player's client knows of.
     tracking: FastSet<i32>,
+    bossbars: Vec<(i32, Uuid)>,
     /// The latest block change sequence to acknowledge next tick.
     ack: Option<i32>,
 }
@@ -1078,6 +1079,7 @@ impl Game {
             spawn_protection: 60,
             digging: survival::Digging::default(),
             tracking: FastSet::default(),
+            bossbars: Vec::new(),
             ack: None,
             open_container: None,
             next_container_id: 0,
@@ -2875,6 +2877,7 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
             | Effect::PutBook { .. }
             | Effect::UseSign { .. }
             | Effect::CopperGolem { .. }
+            | Effect::BuildWither { .. }
             | Effect::BuildDefender { .. }
             | Effect::UseRespawnBlock { .. }
             | Effect::AwardStat { .. }

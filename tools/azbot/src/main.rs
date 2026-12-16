@@ -141,6 +141,7 @@ mod utility;
 mod villager;
 mod villager_breed;
 mod wildlife;
+mod wither;
 mod workstations;
 mod zombie;
 mod zombie_variants;
@@ -197,6 +198,7 @@ async fn main() -> AppExit {
             "--aquatic" => state.aquatic = true,
             "--bucket" => state.bucket = true,
             "--copper" => state.copper = true,
+            "--wither" => state.wither = true,
             "--cauldron" => state.cauldron = true,
             "--plants" => state.plants = true,
             "--bees" => state.farm = Some(farm::Mode::Bees),
@@ -333,6 +335,7 @@ pub struct State {
     aquatic: bool,
     bucket: bool,
     copper: bool,
+    wither: bool,
     cauldron: bool,
     plants: bool,
     farm: Option<farm::Mode>,
@@ -619,6 +622,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.plants {
         return plants::handle(bot, event).await;
+    }
+    if state.wither {
+        return wither::handle(bot, event).await;
     }
     if state.copper {
         return copper::handle(bot, event).await;

@@ -542,7 +542,7 @@ impl Entities {
         let slot = if let Some(kind) = entity.thrown {
             let pool = kind.projectile().pool;
             self.thrown[pool - ICE_BALLS].add(pool, entity)
-        } else if entity.explosion_power.is_some() {
+        } else if entity.blast.is_some() {
             self.large_fireballs.add(LARGE_FIREBALLS, entity)
         } else {
             self.fireballs.add(FIREBALLS, entity)

@@ -1235,8 +1235,15 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
             lifetime: nbt.int("LifeTime").unwrap_or_default().clamp(0, 65534) as u16,
         });
     }
-    entity.explosion_power =
-        (name == fireball::LARGE_NAME).then(|| nbt.byte("ExplosionPower").unwrap_or(1));
+    entity.blast = match name {
+        fireball::LARGE_NAME => Some(fireball::Blast::Fireball(
+            nbt.byte("ExplosionPower").unwrap_or(1),
+        )),
+        fireball::SKULL_NAME => Some(fireball::Blast::Skull {
+            blue: nbt.bool("dangerous").unwrap_or(false),
+        }),
+        _ => None,
+    };
     let saved = SavedFields::read(
         nbt,
         &[
@@ -1283,8 +1290,14 @@ pub(crate) fn write_fireball(entity: Fireball) -> Compound {
     if matches!(entity.thrown, None | Some(projectile::Thrown::Wind)) {
         nbt.insert("acceleration_power", entity.power);
     }
-    if let Some(power) = entity.explosion_power {
-        nbt.insert("ExplosionPower", power);
+    match entity.blast {
+        Some(fireball::Blast::Fireball(power)) => {
+            nbt.insert("ExplosionPower", power);
+        }
+        Some(fireball::Blast::Skull { blue }) => {
+            nbt.insert("dangerous", blue);
+        }
+        None => {}
     }
     nbt.insert("HasBeenShot", entity.has_been_shot);
     if entity.owner != 0 {

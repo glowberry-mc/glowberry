@@ -23,6 +23,7 @@ use glowberry_block_updates::block as engine;
 use glowberry_data::property::Direction;
 #[cfg(test)]
 pub(crate) use vanilla::grow_test_tree;
+pub(crate) use vanilla::wither;
 pub type BlockWorld<'a> = engine::BlockWorld<'a, World>;
 pub type BlockView<'a> = dyn Blocks<World> + 'a;
 pub type Placing<'a, 'w> = engine::Placing<'a, 'w, World>;

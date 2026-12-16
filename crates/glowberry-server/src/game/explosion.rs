@@ -37,6 +37,7 @@ pub(super) enum Interaction {
     WindBurst(f32),
     RespawnBlock { water: bool },
     Mob,
+    BlueSkull,
     Tnt,
     PrimedCart,
     Crystal,
@@ -141,10 +142,10 @@ impl Game {
             Interaction::RespawnBlock { .. } | Interaction::Crystal => {
                 Some(rules.get_bool("minecraft:block_explosion_drop_decay", true))
             }
-            Interaction::Mob if griefing => {
+            Interaction::Mob | Interaction::BlueSkull if griefing => {
                 Some(rules.get_bool("minecraft:mob_explosion_drop_decay", true))
             }
-            Interaction::Mob => None,
+            Interaction::Mob | Interaction::BlueSkull => None,
             Interaction::Tnt | Interaction::PrimedCart => {
                 Some(rules.get_bool("minecraft:tnt_explosion_drop_decay", false))
             }
@@ -247,7 +248,7 @@ impl Game {
                     let impact =
                         blast.impact(&self.world, pos, ITEM_HEIGHT * 0.85, item.bbox(), 0.0);
                     let item = self.entities.item_mut(slot);
-                    if !wind {
+                    if !wind && item.stack.item().name() != "minecraft:nether_star" {
                         item.removed = item.saved.hurt(impact.damage) == Some(true);
                     }
                     push(&mut item.vel, impact.impulse);
@@ -658,7 +659,14 @@ fn trace(
                             }
                             0.0
                         } else {
-                            resistance_loss(state)
+                            let loss = resistance_loss(state);
+                            if matches!(interaction, Interaction::BlueSkull)
+                                && !tags::block::WITHER_IMMUNE.contains(state.block().0)
+                            {
+                                loss.min((0.8 + 0.3) * 0.3)
+                            } else {
+                                loss
+                            }
                         };
                         previous = Some(pos);
                     }

@@ -30,6 +30,7 @@ mod simple;
 
 mod tall;
 mod usable;
+pub(crate) mod wither;
 
 use glowberry_data::{
     BlockId, BlockState, ItemId, StaticRegistry,
@@ -65,6 +66,8 @@ impl Rules {
                 "suspicious_sand" | "suspicious_gravel" => {
                     rules.register(block, &brushable::SUSPICIOUS)
                 }
+                "wither_skeleton_skull" => rules.register(block, &wither::HEAD),
+                "wither_skeleton_wall_skull" => rules.register(block, &wither::WALL),
                 "decorated_pot" => rules.register(block, &display::POT),
                 "jukebox" => rules.register(block, &display::JUKEBOX),
                 "chiseled_bookshelf" => rules.register(block, &display::BOOKS),

@@ -26,6 +26,7 @@ pub(super) enum Action<'a> {
     Grow,
     Equip,
     Pumpkin,
+    Wither,
     Place,
     Ignite,
     Transform(u32),
@@ -60,11 +61,10 @@ impl<'a> Action<'a> {
                     .id_of(data.str("transformer")?)?,
             ),
             "charge_respawn_anchor" => Self::Charge,
-            "brush_armadillo"
-            | "place_armor_stand"
-            | "equip_chest"
-            | "equip_sulfur_cube"
-            | "spawn_wither_from_wither_skeleton_skull" => Self::Unavailable,
+            "brush_armadillo" | "place_armor_stand" | "equip_chest" | "equip_sulfur_cube" => {
+                Self::Unavailable
+            }
+            "spawn_wither_from_wither_skeleton_skull" => Self::Wither,
             _ => return None,
         })
     }
