@@ -581,7 +581,7 @@ impl Game {
         let mob = self.entities.mob(slot);
         let powder = super::effects::in_powder_snow(&self.world, mob.bbox());
         self.tick_mob_freezing(slot, powder);
-        if self.tick_zombie_conversion(slot, powder) {
+        if self.tick_environment_conversion(slot, powder) {
             return;
         }
         let mob = self.entities.mob(slot);

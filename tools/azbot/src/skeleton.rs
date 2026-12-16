@@ -1,7 +1,7 @@
 use azalea::{
     core::{direction::Direction, position::Vec3},
     ecs::query::With,
-    entity::metadata::{Aggressive, Arrow, Skeleton},
+    entity::metadata::{Aggressive, Arrow, Skeleton, Stray, StrayConversion},
     prelude::*,
     protocol::packets::game::{
         s_interact::InteractionHand,
@@ -10,10 +10,15 @@ use azalea::{
     },
 };
 
-pub async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
+pub async fn handle(bot: Client, event: Event, hostiles: bool) -> eyre::Result<()> {
     match event {
         Event::Init => {
-            if let Err(error) = check(&bot).await {
+            let result = if hostiles {
+                conversion(&bot).await
+            } else {
+                check(&bot).await
+            };
+            if let Err(error) = result {
                 eprintln!("[{}] skeleton test failed: {error:#}", bot.username());
                 std::process::exit(1);
             }
@@ -172,4 +177,33 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         bot.wait_ticks(1).await;
     }
     eyre::bail!("killed skeleton but collected neither bones nor XP")
+}
+
+async fn conversion(bot: &Client) -> eyre::Result<()> {
+    super::buckets::wait_for_spawn(bot).await?;
+    for command in [
+        "gamerule spawn_mobs false",
+        "difficulty normal",
+        "time set midnight",
+        "gamemode creative",
+        "fill ~3 ~ ~ ~3 ~1 ~ powder_snow",
+        r#"summon skeleton ~3 ~ ~ {PersistenceRequired:1b,attributes:[{id:"minecraft:movement_speed",base:0.0d}]}"#,
+    ] {
+        bot.write_command_packet(command);
+    }
+    let mut shaking = false;
+    for _ in 0..500 {
+        bot.wait_ticks(1).await;
+        if let Some(skeleton) = bot.nearest_entity_by::<(), With<Skeleton>>(|_| true)? {
+            shaking |= skeleton.component::<StrayConversion>()?.0;
+        } else if bot
+            .nearest_entity_by::<(), With<Stray>>(|_| true)?
+            .is_some()
+        {
+            eyre::ensure!(shaking, "skeleton never signalled its conversion");
+            println!("Skeleton shook in powder snow and became a stray");
+            return Ok(());
+        }
+    }
+    eyre::bail!("no stray after 500 ticks (shaking: {shaking})")
 }

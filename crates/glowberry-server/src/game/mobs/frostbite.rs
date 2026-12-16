@@ -103,30 +103,37 @@ impl Game {
         target
     }
 
-    pub(super) fn tick_zombie_conversion(&mut self, slot: Slot, powder: bool) -> bool {
+    pub(super) fn tick_environment_conversion(&mut self, slot: Slot, powder: bool) -> bool {
         let mob = self.entities.mob(slot);
         if mob.no_ai || mob.health <= 0.0 {
             return false;
         }
-        let Some((target, event)) = mob.ty.hooks.water_conversion else {
-            return false;
-        };
-        let wet = physics::in_water(
-            &self.world,
-            [mob.pos[0], mob.pos[1] + mob.dimensions()[2], mob.pos[2]],
-        );
-        let mob = self.entities.mob_mut(slot);
-        let (target, event) = if zombie::tick_conversion(mob, zombie::DROWNING_EXPOSURE, wet) {
-            (target, event)
-        } else if mob.type_id.name() == "minecraft:zombie"
-            && zombie::tick_conversion(
-                mob,
-                zombie::FREEZING_EXPOSURE,
-                powder && !mob.freeze_immune_wearables(),
-            )
-        {
-            (frostbite::NAME, 1056)
+        let conversion = if let Some(freeze) = mob.ty.hooks.snow_conversion {
+            let exposed = powder && !mob.freeze_immune_wearables();
+            freeze(self.entities.mob_mut(slot), exposed)
+        } else if let Some(target) = mob.ty.hooks.water_conversion {
+            let wet = physics::in_water(
+                &self.world,
+                [mob.pos[0], mob.pos[1] + mob.dimensions()[2], mob.pos[2]],
+            );
+            let mob = self.entities.mob_mut(slot);
+            if zombie::tick_conversion(mob, zombie::DROWNING_EXPOSURE, wet) {
+                Some(target)
+            } else if mob.type_id.name() == "minecraft:zombie"
+                && zombie::tick_conversion(
+                    mob,
+                    zombie::FREEZING_EXPOSURE,
+                    powder && !mob.freeze_immune_wearables(),
+                )
+            {
+                Some((frostbite::NAME, 1056))
+            } else {
+                None
+            }
         } else {
+            None
+        };
+        let Some((target, event)) = conversion else {
             return false;
         };
         let (position, silent, _) = self.convert_mob(slot, target, false);
@@ -655,6 +662,107 @@ mod tests {
     }
 
     #[test]
+    fn stray_conversion_matches_vanilla() {
+        let Ok(path) = std::env::var("GLOWBERRY_STRAY_TRACE") else {
+            return;
+        };
+        let trace = std::fs::read_to_string(path).unwrap();
+        let mut rows = trace.lines().peekable();
+        let mut plots = 0;
+        while let Some(first) = rows.peek() {
+            let plot = first.split_whitespace().nth(1).unwrap();
+            let (_dir, mut game) = setup();
+            join_probe(&mut game, [4.5, 80., 8.5]);
+            let (out, mut packets) = crate::net::play_channel();
+            game.players[0].out = out;
+            let mut gear = Compound::new().with(
+                "mainhand",
+                Compound::new()
+                    .with("id", "minecraft:iron_sword")
+                    .with("count", 1),
+            );
+            if let Some((slot, item)) = match plot {
+                "boots" => Some(("feet", "minecraft:leather_boots")),
+                "helmet" => Some(("head", "minecraft:leather_helmet")),
+                _ => None,
+            } {
+                gear.insert(slot, Compound::new().with("id", item).with("count", 1));
+            }
+            let slot = game
+                .summon(
+                    "minecraft:skeleton",
+                    [8.5, 80., 8.5],
+                    Compound::new()
+                        .with("equipment", gear)
+                        .with("PersistenceRequired", true)
+                        .with("NoAI", plot == "disabled"),
+                )
+                .unwrap();
+            for row in rows.by_ref() {
+                let fields = row.split_whitespace().collect::<Vec<_>>();
+                match fields.as_slice() {
+                    ["clock", name, tick, powder, countdown, exposure] => {
+                        assert_eq!(*name, plot);
+                        assert!(
+                            !game.tick_environment_conversion(slot, *powder == "true"),
+                            "{row}"
+                        );
+                        let saved = StoredEntity::Mob(game.entities.mob(slot).clone())
+                            .into_nbt()
+                            .unwrap();
+                        assert_eq!(saved.int("FreezingTime"), exposure.parse().ok(), "{row}");
+                        assert_eq!(
+                            saved.int("StrayConversionTime"),
+                            countdown.parse().ok(),
+                            "{row}"
+                        );
+                        if matches!((plot, *tick), ("early", "100") | ("reload", "200")) {
+                            let StoredEntity::Mob(mut restored) = StoredEntity::read_counting(
+                                saved,
+                                game.world.mob_registry(),
+                                &mut Default::default(),
+                            )
+                            .unwrap() else {
+                                panic!("{row}")
+                            };
+                            restored.id = game.entities.mob(slot).id;
+                            *game.entities.mob_mut(slot) = restored;
+                        }
+                    }
+                    ["result", name, kind, hand, persistent, event] => {
+                        assert_eq!(*name, plot);
+                        if *kind == "minecraft:stray" {
+                            assert!(game.tick_environment_conversion(slot, true), "{row}");
+                        }
+                        let mob = game.entities.mob(game.entities.mob_slots().last().unwrap());
+                        assert_eq!(mob.type_id.name(), *kind);
+                        assert_eq!(mob.equipment("mainhand").item().name(), *hand);
+                        assert_eq!(
+                            mob.extra.as_ref().unwrap().bool("PersistenceRequired"),
+                            persistent.parse().ok()
+                        );
+                        let expected = event.strip_prefix("level:").map(|fields| {
+                            let mut fields = fields.split(':');
+                            encode(&glowberry_protocol::packets::block::LevelEvent {
+                                event: fields.next().unwrap().parse().unwrap(),
+                                data: fields.next().unwrap().parse().unwrap(),
+                                pos: BlockPos::from_packed(fields.next().unwrap().parse().unwrap()),
+                                global: false,
+                            })
+                        });
+                        assert_eq!(packets.try_recv().ok(), expected, "{row}");
+                        plots += 1;
+                        break;
+                    }
+                    _ => panic!("{row}"),
+                }
+            }
+            game.world.shutdown();
+        }
+        assert_eq!(plots, 8);
+    }
+
+    #[test]
     fn zombie_and_frostbite_convert_on_the_vanilla_ticks() {
         let (_dir, mut game) = setup();
         let ice_ball = Compound::new().with(
@@ -692,7 +800,7 @@ mod tests {
             let powder = state == block::POWDER_SNOW;
             for tick in 1..=wait + 300 {
                 assert!(
-                    !game.tick_zombie_conversion(old, powder),
+                    !game.tick_environment_conversion(old, powder),
                     "early conversion at tick {tick}"
                 );
                 if [wait - 1, wait, wait + 300].contains(&tick) {
@@ -704,7 +812,7 @@ mod tests {
                     assert_eq!(nbt.int(keys.1), Some(countdown));
                 }
             }
-            assert!(game.tick_zombie_conversion(old, powder));
+            assert!(game.tick_environment_conversion(old, powder));
             let new = game.entities.mob(game.entities.mob_slots().last().unwrap());
             assert_eq!(new.type_id.name(), target);
             assert_eq!(

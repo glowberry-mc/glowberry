@@ -35,6 +35,7 @@
 //! With `--projectiles` it checks crossbows, spectral arrows, Loyalty and fireworks.
 //! With `--throw` it checks snowballs, eggs, experience bottles, pearls and wind charges.
 //! With `--creeper` it checks swelling, blast damage, the crater and defusing.
+//! With `--hostiles` it watches a skeleton freeze and become a stray.
 //! With `--skeleton` it takes an arrow hit and kills a skeleton with a bow.
 //! With `--signs` it writes both sides of a sign and reads a signed book on a lectern.
 //! With `--workstations` it cuts stone, upgrades a sword, trims armour and patterns a banner.
@@ -233,6 +234,7 @@ async fn main() -> AppExit {
             "--illagers" => state.illagers = true,
             "--storm" => state.storm = true,
             "--creeper" => state.creeper = true,
+            "--hostiles" => state.hostiles = true,
             "--skeleton" => state.skeleton = true,
             "--workstations" => state.workstations = Some(Default::default()),
             "--enchant" => state.enchant = true,
@@ -350,6 +352,7 @@ pub struct State {
     illagers: bool,
     storm: bool,
     creeper: bool,
+    hostiles: bool,
     skeleton: bool,
     workstations: Option<workstations::Stairs>,
     enchant: bool,
@@ -456,8 +459,8 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     if state.creeper {
         return creeper::handle(bot, event).await;
     }
-    if state.skeleton {
-        return skeleton::handle(bot, event).await;
+    if state.skeleton || state.hostiles {
+        return skeleton::handle(bot, event, state.hostiles).await;
     }
     if state.wildlife {
         return wildlife::handle(bot, event).await;

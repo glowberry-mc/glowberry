@@ -75,6 +75,77 @@ pub(super) const SKELETON: MobType = MobType {
     },
 };
 
+// The bow owns the first four state bytes. The last stores exposure plus
+// one, and ordinary skeletons have neither a coat nor a voice variant.
+const CONTACT: u16 = 1 << 15;
+const EXPOSURE: u8 = 141;
+const COUNTDOWN: u16 = 301;
+
+fn clock(mob: &Mob) -> u16 {
+    u16::from_le_bytes([mob.variant, mob.voice])
+}
+
+fn remaining(mob: &Mob) -> u16 {
+    clock(mob) & !CONTACT
+}
+
+fn freeze(mob: &mut Mob, powder: bool) -> Option<(&'static str, i32)> {
+    // Contact is sampled after movement and consumed on the following tick.
+    // It is absent on the first tick after loading, even in the same snow.
+    let previous = clock(mob) & CONTACT != 0;
+    let before = remaining(mob);
+    let next = if !previous {
+        mob.state[4] = 0;
+        0
+    } else if before == 1 {
+        return Some(("minecraft:stray", 1048));
+    } else if before > 0 {
+        before - 1
+    } else {
+        mob.state[4] += 1;
+        if mob.state[4] == EXPOSURE {
+            COUNTDOWN
+        } else {
+            0
+        }
+    };
+    let contact = if powder {
+        CONTACT
+    } else {
+        mob.state[4] = 0;
+        0
+    };
+    [mob.variant, mob.voice] = (contact | next).to_le_bytes();
+    mob.sync.dirty |= (before > 0) != (next > 0);
+    None
+}
+
+pub(super) static ORDINARY: MobType = MobType {
+    initial_state: [0, 0, 0, 0, 1],
+    hooks: MobHooks {
+        snow_conversion: Some(freeze),
+        metadata: Some(|mob, values| values.push((16, EntityData::Bool(remaining(mob) > 0)))),
+        read_field: Some(|mob, key, value| {
+            let ticks = value.as_int().unwrap_or(-1).saturating_add(1);
+            match key {
+                "FreezingTime" => mob.state[4] = ticks.clamp(0, i32::from(EXPOSURE)) as u8,
+                "StrayConversionTime" => {
+                    [mob.variant, mob.voice] =
+                        (ticks.clamp(0, i32::from(COUNTDOWN)) as u16).to_le_bytes();
+                }
+                _ => return false,
+            }
+            true
+        }),
+        write_fields: Some(|mob, data| {
+            data.insert("FreezingTime", i32::from(mob.state[4]) - 1);
+            data.insert("StrayConversionTime", i32::from(remaining(mob)) - 1);
+        }),
+        ..SKELETON.hooks
+    },
+    ..SKELETON
+};
+
 pub(super) static STRAY: MobType = MobType {
     translation: "entity.minecraft.stray",
     natural_spawn: Some(NaturalSpawn::Monster {

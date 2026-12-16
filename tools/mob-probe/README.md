@@ -300,6 +300,21 @@ Vanilla takes 1 HP on the first trapped tick and every 10 ticks thereafter.
 With just a head-height block and enough room at its feet, a player takes
 the first hit and then crawls under the block.
 
+## Skeleton conversion
+
+```sh
+ref=$(mktemp -d)
+tools/mob-probe/run.sh "$ref" stray-conversion
+GLOWBERRY_STRAY_TRACE="$ref/mobs.txt" cargo test -p glowberry-server --lib stray_conversion_matches_vanilla
+```
+
+A stationary skeleton in powder snow starts shaking on tick 142 and becomes
+a stray on tick 443. The replay checks both saved timers every tick, the
+replacement's sword and persistence, and the level event heard nearby.
+Separate plots interrupt exposure for one tick, leave during the countdown,
+reload in either phase, disable AI or equip leather boots or a leather helmet.
+A reload loses the previous tick's snow contact and restarts exposure.
+
 ## Nether mobs
 
 Run `tools/mob-probe/run.sh /tmp/nether-mob-probe nether-mobs`. The probe hits a
