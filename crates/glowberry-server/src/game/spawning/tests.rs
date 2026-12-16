@@ -171,10 +171,10 @@ fn flat_world_spawns_creatures_on_tick_400_and_zombies_at_night() {
     };
     game.world.set_day_time(18000);
     game.world.set_difficulty(Difficulty::Peaceful);
-    while game.world.game_time() % CREATURE_INTERVAL != CREATURE_INTERVAL - 1 {
-        game.world.tick();
-        game.spawn_natural_mobs();
-    }
+    // Loading the chunks takes a variable number of ticks. Each spawn pass
+    // advances the seeded random stream, so run just the one before tick 400.
+    game.world.tick_at(CREATURE_INTERVAL - 1);
+    game.spawn_natural_mobs();
     assert_eq!(game.entities.mob_slots().count(), 0);
     game.world.tick();
     game.spawn_natural_mobs();
