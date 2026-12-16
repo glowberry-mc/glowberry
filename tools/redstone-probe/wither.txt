@@ -49,3 +49,66 @@ case upside 96 8 -2 4 0 0 15 15
 0 9 0 8 dispenser[facing=up]
 0 items 9 0 8 4 wither_skeleton_skull 1
 2 10 0 8 redstone_block
+case northlast 96 8 -2 4 32 0 47 15
+0 40 0 8 soul_soil
+0 40 1 7 40 1 9 soul_sand
+0 40 2 8 40 2 9 wither_skeleton_skull
+0 41 2 7 dispenser[facing=west]
+0 items 41 2 7 4 wither_skeleton_skull 1
+2 42 2 7 redstone_block
+case zmiddle 96 8 -2 4 64 0 79 15
+0 72 0 8 soul_soil
+0 72 1 7 72 1 9 soul_sand
+0 72 2 7 wither_skeleton_skull
+0 72 2 9 wither_skeleton_skull
+0 72 3 8 dispenser[facing=down]
+0 items 72 3 8 4 wither_skeleton_skull 1
+2 72 4 8 redstone_block
+case beside 96 8 -2 4 96 0 111 15
+0 104 0 8 soul_soil
+0 103 1 8 105 1 8 soul_sand
+0 101 2 8 dispenser[facing=east]
+0 items 101 2 8 4 wither_skeleton_skull 1
+2 100 2 8 redstone_block
+case besidefull 96 8 -2 4 128 0 143 15
+0 136 0 8 soul_soil
+0 135 1 8 137 1 8 soul_sand
+0 135 2 8 137 2 8 wither_skeleton_skull
+0 133 2 8 dispenser[facing=east]
+0 items 133 2 8 4 wither_skeleton_skull 1
+2 132 2 8 redstone_block
+case besideeast 96 8 -2 4 160 0 175 15
+0 168 0 8 soul_soil
+0 167 1 8 169 1 8 soul_sand
+0 171 2 8 dispenser[facing=west]
+0 items 171 2 8 4 wither_skeleton_skull 1
+2 172 2 8 redstone_block
+case corner 96 8 -2 4 192 0 207 15
+0 200 0 8 soul_soil
+0 199 1 8 201 1 8 soul_sand
+0 198 0 8 dispenser[facing=east]
+0 items 198 0 8 4 wither_skeleton_skull 1
+2 197 0 8 redstone_block
+case above 96 8 -2 4 224 0 239 15
+0 232 0 8 soul_soil
+0 231 1 8 233 1 8 soul_sand
+0 231 4 8 dispenser[facing=down]
+0 items 231 4 8 4 wither_skeleton_skull 1
+2 231 5 8 redstone_block
+case interact_witherhand 96 8 -2 4 256 0 271 15
+0 264 0 8 soul_soil
+0 263 1 8 265 1 8 soul_sand
+0 263 2 8 264 2 8 wither_skeleton_skull
+2 touch 265 1 8 wither_skeleton_skull
+case interact_witherbeside 96 8 -2 4 288 0 303 15
+0 296 0 8 soul_soil
+0 295 1 8 297 1 8 soul_sand
+0 295 2 8 297 2 8 wither_skeleton_skull
+0 294 1 8 stone
+2 touch 294 1 8 wither_skeleton_skull
+case interact_witherlying 96 8 -2 4 320 0 335 15
+0 328 1 8 soul_soil
+0 327 1 9 329 1 9 soul_sand
+0 327 1 10 328 1 10 wither_skeleton_skull
+0 329 0 10 stone
+2 touch 329 0 10 wither_skeleton_skull

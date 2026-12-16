@@ -249,7 +249,7 @@ impl ItemId {
         let index = ITEM_DAMAGE_TAGS
             .binary_search_by_key(&self.0, |entry| entry.0)
             .ok()?;
-        crate::TagKey::lookup("minecraft:damage_type", ITEM_DAMAGE_TAGS[index].1)
+        Some(ITEM_DAMAGE_TAGS[index].1)
     }
 
     /// The block this item places. Other blocks may map back to the same item.
