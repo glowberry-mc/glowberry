@@ -63,3 +63,34 @@ case mix 230 80 -1 0 true false
 0 2 0 6 12 0 6 air
 0 2 0 6 lava
 0 8 0 6 water
+
+# Five short channels: beside, diagonal, soul sand, packed ice and above.
+case basalt 220 35 -1 1 true false
+0 3 -1 1 6 0 15 stone
+0 5 -1 1 5 -1 15 soul_soil
+0 5 -1 8 soul_sand
+0 5 0 1 blue_ice
+0 4 0 4 blue_ice
+0 5 0 7 blue_ice
+0 5 0 10 packed_ice
+0 5 1 14 blue_ice
+0 5 0 2 air
+0 5 0 5 air
+0 5 0 8 air
+0 5 0 11 air
+0 5 0 14 air
+0 4 0 2 lava
+0 4 0 5 lava
+0 4 0 8 lava
+0 4 0 11 lava
+0 4 0 14 lava
+
+# Water to the east loses to blue ice to the west, but water to the south wins.
+case basalt_contact 190 1 -1 0 true false
+0 5 -1 5 5 -1 9 soul_soil
+0 4 0 5 blue_ice
+0 6 0 5 water
+0 5 0 5 lava
+0 4 0 9 blue_ice
+0 5 0 10 water
+0 5 0 9 lava

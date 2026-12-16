@@ -123,8 +123,9 @@ pub fn changed<W: Host>(world: &mut W, pos: BlockPos, old: BlockState, new: Bloc
         world.schedule_fluid(neighbour, state);
     }
 }
-/// Lava solidifies on contact with water beside or above it. When the lava
-/// instead reaches water underneath, the spreading tick makes stone there.
+
+/// Lava can solidify on contact from above or from the side.
+/// The spreading tick handles water below.
 pub(super) fn quenched(
     read: impl Fn(BlockPos) -> BlockState,
     pos: BlockPos,
@@ -134,24 +135,22 @@ pub(super) fn quenched(
         return None;
     }
 
-    if [
-        Direction::Up,
-        Direction::North,
-        Direction::East,
-        Direction::South,
-        Direction::West,
-    ]
-    .into_iter()
-    .any(|side| Liquid::of(read(relative(pos, side))) == Some(Liquid::Water))
-    {
-        Some(if state.data().fluid.is_source() {
-            block::OBSIDIAN
-        } else {
-            block::COBBLESTONE
-        })
-    } else {
-        None
+    // The first contact wins when both water and blue ice touch the lava.
+    for side in std::iter::once(Direction::Up).chain(SIDES) {
+        let neighbour = read(relative(pos, side));
+        if neighbour.data().fluid.is_water() {
+            return Some(if state.data().fluid.is_source() {
+                block::OBSIDIAN
+            } else {
+                block::COBBLESTONE
+            });
+        }
+        if neighbour == block::BLUE_ICE && read(relative(pos, Direction::Down)) == block::SOUL_SOIL
+        {
+            return Some(block::BASALT);
+        }
     }
+    None
 }
 
 fn solidify<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, solid: BlockState) {

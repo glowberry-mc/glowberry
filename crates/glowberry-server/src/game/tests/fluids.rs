@@ -34,7 +34,7 @@ fn matches_vanilla_fluid_interactions() {
         }
         game.players[0].awaiting_teleport = None;
         game.world.add_test_chunk(ChunkPos::of_block(AT), 0);
-        for sequence in 1..=19 {
+        for sequence in 1..=20 {
             let row = rows.next().unwrap();
             let fields = row.split_whitespace().collect::<Vec<_>>();
             let [
@@ -57,6 +57,7 @@ fn matches_vanilla_fluid_interactions() {
             let floor = block::relative(AT, Direction::Down);
             let support = match action {
                 "floating" => blocks::WATER,
+                "basalt" => blocks::SOUL_SOIL,
                 "waterlogged" => blocks::LIGHT
                     .with(glowberry_data::property::WATERLOGGED, true)
                     .unwrap(),
@@ -77,6 +78,10 @@ fn matches_vanilla_fluid_interactions() {
                 },
             );
             game.world.set_block(floor, support);
+            if action == "basalt" {
+                game.world
+                    .set_block(block::relative(AT, Direction::East), blocks::BLUE_ICE);
+            }
             game.world.set_block(AT, initial);
             game.set_game_mode(
                 0,
@@ -96,7 +101,7 @@ fn matches_vanilla_fluid_interactions() {
             while actor.try_recv().is_ok() {}
             while observer.try_recv().is_ok() {}
             match action {
-                "pour" | "slab" | "lava" => game.use_raycast_item(
+                "pour" | "slab" | "lava" | "basalt" => game.use_raycast_item(
                     0,
                     UseItem {
                         hand: Hand::Main,
