@@ -27,8 +27,8 @@ pub mod gravity;
 pub mod rails;
 pub mod redstone;
 use super::{
-    Behaviour, BlockWorld, DirectionExt, HORIZONTAL, Host, ItemPlacement, NeighbourChange, Placing,
-    Support, SupportShape, relative,
+    Behaviour, BlockWorld, DirectionExt, HORIZONTAL, Host, ItemAction, ItemPlacement,
+    NeighbourChange, Placing, Support, SupportShape, relative,
 };
 use glowberry_data::{
     Aabb, BlockId, BlockState, ItemId, Property, PropertyValue, block,
@@ -616,15 +616,16 @@ pub fn forced_solid(name: &str) -> Option<bool> {
 
 /// Register targeted actions and resolve block items through their block mappings.
 pub fn item_placement(item: ItemId, block_count: usize) -> ItemPlacement {
+    // Name tags have no component that identifies their action.
     if item.name() == "minecraft:name_tag" {
-        return ItemPlacement::NameTag;
+        return ItemPlacement::Action(ItemAction::NameTag);
     }
     if item.default_component("minecraft:entity_data").is_some()
         && item
             .default_component("minecraft:dispense_behavior")
             .is_some_and(|v| v == "minecraft:spawn_egg")
     {
-        return ItemPlacement::SpawnEgg;
+        return ItemPlacement::Action(ItemAction::SpawnEgg);
     }
     let Some(block) = item.placed_block() else {
         return ItemPlacement::None;

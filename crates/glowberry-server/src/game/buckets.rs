@@ -59,7 +59,7 @@ impl Game {
         } else {
             player.inventory.main_hand()
         };
-        let egg = self.rules.item(held.item()) == block::ItemPlacement::SpawnEgg;
+        let egg = self.rules.item_action(held.item()) == Some(block::ItemAction::SpawnEgg);
         let bottle = held.item() == glowberry_data::GLASS_BOTTLE;
         let bucket = Bucket::from_item(held.item(), self.world.mob_registry());
         let surface_plant = matches!(

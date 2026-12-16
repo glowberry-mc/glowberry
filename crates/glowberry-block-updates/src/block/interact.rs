@@ -110,10 +110,9 @@ impl<W: Host> BlockWorld<'_, W> {
     ) -> Option<()> {
         let item = actor.main_hand;
         let placement = match self.rules.item(item.item()) {
-            ItemPlacement::None
-            | ItemPlacement::SpawnEgg
-            | ItemPlacement::NameTag
-            | ItemPlacement::OperatorOnly(_) => return None,
+            ItemPlacement::None | ItemPlacement::Action(_) | ItemPlacement::OperatorOnly(_) => {
+                return None;
+            }
             ItemPlacement::TwoTall(_) => ItemPlacement::TwoTall(block),
             _ => ItemPlacement::Block(block),
         };
@@ -182,10 +181,7 @@ pub fn choose_state<W: Host>(
     let pos = context.pos();
     let stays = |state: BlockState| (level.rules.behaviour(state).supported)(level, pos, state);
     let state = match placement {
-        ItemPlacement::None
-        | ItemPlacement::SpawnEgg
-        | ItemPlacement::NameTag
-        | ItemPlacement::OnWater(_) => None,
+        ItemPlacement::None | ItemPlacement::Action(_) | ItemPlacement::OnWater(_) => None,
         // Glowberry has no operators yet, so nobody may place these.
         ItemPlacement::OperatorOnly(_) => None,
         ItemPlacement::UprightOrWall {

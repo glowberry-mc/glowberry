@@ -1,5 +1,5 @@
 use super::{
-    Behaviour, Host, Interact, ItemPlacement, Support, SupportShape, shape,
+    Behaviour, Host, Interact, ItemAction, ItemPlacement, Support, SupportShape, shape,
     vanilla::{Family, family, forced_solid, item_placement, support},
 };
 use glowberry_data::{BlockId, BlockState, ItemId, StaticRegistry, property::Direction, tags};
@@ -153,6 +153,13 @@ impl<W: Host> Table<W> {
 
     pub fn item(&self, item: ItemId) -> ItemPlacement {
         self.items[usize::from(item.0)]
+    }
+
+    pub fn item_action(&self, item: ItemId) -> Option<ItemAction> {
+        match self.item(item) {
+            ItemPlacement::Action(action) => Some(action),
+            _ => None,
+        }
     }
 
     /// Whether `face` of `state` can hold something up.

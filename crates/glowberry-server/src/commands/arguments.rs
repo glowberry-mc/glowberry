@@ -1396,7 +1396,15 @@ pub(super) fn parse_item_stack(reader: &mut Cursor<'_>) -> Result<ItemStack, Com
                 }
                 reader.skip_whitespace();
                 let val_start = reader.pos;
-                let tag = parse_snbt(reader, 0)?;
+                let mut tag = parse_snbt(reader, 0)?;
+                // Commands accept whole seconds. The lossless saved stack codec
+                // expects the float that vanilla writes to disk.
+                if full_comp == "minecraft:use_cooldown"
+                    && let Some(data) = tag.as_compound_mut()
+                    && let Some(seconds) = data.float("seconds")
+                {
+                    data.insert("seconds", seconds);
+                }
                 components.insert(full_comp.clone(), tag);
                 added_keys.push((full_comp, val_start));
             }

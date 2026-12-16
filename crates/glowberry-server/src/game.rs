@@ -2222,7 +2222,7 @@ impl Game {
         if pass {
             let slot = bows::hand_slot(&self.players[index], packet.hand);
             let held = self.players[index].inventory.slot(slot);
-            if self.rules.item(held.item()) == block::ItemPlacement::SpawnEgg {
+            if self.rules.item_action(held.item()) == Some(block::ItemAction::SpawnEgg) {
                 self.use_egg(index, packet.hand, pos, Some(hit.face));
                 return;
             }

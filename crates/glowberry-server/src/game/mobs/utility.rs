@@ -1,7 +1,7 @@
 //! Spawn eggs and name tags share the ordinary block, eye ray and mob checks.
 use super::*;
 use crate::{
-    block::{self, ItemPlacement},
+    block::{self, ItemAction},
     game::bows::hand_slot,
 };
 use glowberry_data::{block as blocks, property::Direction};
@@ -59,8 +59,8 @@ impl Game {
         if player.cooldowns.blocks(held) || player.awaiting_teleport.is_some() {
             return false;
         }
-        match self.rules.item(held.item()) {
-            ItemPlacement::NameTag => {
+        match self.rules.item_action(held.item()) {
+            Some(ItemAction::NameTag) => {
                 let Some(text) = name(held) else { return false };
                 let mob = self.entities.mob_mut(slot);
                 rename(mob, text, true);
@@ -77,7 +77,7 @@ impl Game {
                     }),
                 );
             }
-            ItemPlacement::SpawnEgg => {
+            Some(ItemAction::SpawnEgg) => {
                 let Some((kind, _)) = egg_data(held) else {
                     return false;
                 };
@@ -104,7 +104,7 @@ impl Game {
                 }
                 self.add_bred_mob(child);
             }
-            _ => return false,
+            None => return false,
         }
         self.spend_utility(index, hand);
         true
@@ -123,24 +123,42 @@ impl Game {
         if !p.game_mode.may_build() || p.vitals.is_dead() || p.cooldowns.blocks(held) {
             return;
         }
-        let Some((kind, mut data)) = egg_data(held) else {
-            return;
-        };
-        let Some(ty) = self.world.mob_registry().get(kind) else {
-            return;
-        };
-        let state = self.world.block(hit);
         let held = held.clone();
-        if face.is_some() && state == blocks::SPAWNER {
-            if self.change_spawner(hit, kind) {
-                self.players[index].statistics.used(held.item());
-                self.block_criteria(index, hit, state, &held, block::UseResult::Consumed);
-                self.spend_utility(index, hand);
-            }
+        let state = self.world.block(hit);
+        if !self.apply_egg(&held, hit, face, state) {
             return;
         }
+        let (group, ticks) = crate::game::cooldowns::settings(&held);
+        self.players[index].start_cooldown(group, ticks);
+        self.players[index].statistics.used(held.item());
+        if face.is_some() {
+            self.block_criteria(index, hit, state, &held, block::UseResult::Consumed);
+        }
+        self.spend_utility(index, hand);
+    }
+
+    fn apply_egg(
+        &mut self,
+        held: &ItemStack,
+        hit: BlockPos,
+        face: Option<Direction>,
+        state: glowberry_data::BlockState,
+    ) -> bool {
+        let Some((kind, mut data)) = egg_data(held) else {
+            return false;
+        };
+        let Some(ty) = self.world.mob_registry().get(kind) else {
+            return false;
+        };
+        if state.block() == blocks::TRIAL_SPAWNER.block() {
+            // Both trial configurations need updating together. Neither is modelled yet.
+            return false;
+        }
+        if face.is_some() && state == blocks::SPAWNER {
+            return self.change_spawner(hit, kind);
+        }
         let pos = match face {
-            None if ![blocks::WATER, blocks::LAVA].contains(&state) => return,
+            None if ![blocks::WATER, blocks::LAVA].contains(&state) => return false,
             Some(side) if !state.data().collision.boxes().is_empty() => block::relative(hit, side),
             _ => hit,
         };
@@ -148,7 +166,7 @@ impl Game {
             || !self.world.border().contains(pos)
             || !(self.world.min_y()..=self.world.max_y()).contains(&pos.y)
         {
-            return;
+            return false;
         }
         let mut at = [
             f64::from(pos.x) + 0.5,
@@ -173,27 +191,26 @@ impl Game {
             at[1] += 1. + physics::collide(&self.world, &bounds, [0., drop, 0.]).delta[1];
         }
 
+        let named = data.contains("CustomName");
         let yaw = self.rng.next_f32() * 360. - 180.;
         let slot = if data.is_empty() {
             self.spawn_from_id(ty, at, yaw)
         } else {
             data.remove("UUID");
             data.remove("Passengers");
-            data.insert("Rotation", vec![Tag::Float(yaw), Tag::Float(0.)]);
+            if !data.contains("Rotation") {
+                data.insert("Rotation", vec![Tag::Float(yaw), Tag::Float(0.)]);
+            }
             let Ok(slot) = self.summon(kind.name(), at, data) else {
-                return;
+                return false;
             };
             slot
         };
-        if let Some(text) = name(&held) {
+        if !named && let Some(text) = name(held) {
             rename(self.entities.mob_mut(slot), text, false);
         }
         self.mob_sound(slot, MobSound::Ambient, 1.);
-        self.players[index].statistics.used(held.item());
-        if face.is_some() {
-            self.block_criteria(index, hit, state, &held, block::UseResult::Consumed);
-        }
-        self.spend_utility(index, hand);
+        true
     }
 }
 

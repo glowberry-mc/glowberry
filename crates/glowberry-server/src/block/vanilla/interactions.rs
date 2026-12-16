@@ -201,7 +201,7 @@ pub(crate) static ORE: Behaviour = Behaviour {
         // A block item can still be placed against the ore.
         matches!(
             level.rules.item(item.item()),
-            ItemPlacement::None | ItemPlacement::NameTag | ItemPlacement::SpawnEgg
+            ItemPlacement::None | ItemPlacement::Action(_)
         ) || !super::Placing::new(level, actor, item, hit).fits()
     },
     random_tick: |level, pos, state, _| {

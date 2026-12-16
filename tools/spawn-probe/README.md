@@ -458,7 +458,8 @@ directory. Set `GLOWBERRY_EGG_SPAWNERS` to its `mobs.txt` and run
 
 A cow egg targets a pig spawner with a running countdown, extra entity data
 and two weighted choices. The probe checks both hands in survival, creative
-and adventure. Each row records the stack count, use statistic, next mob,
-NoAI flag, delay, number of choices and first choice. See the
+and adventure, with and without a cooldown. Each row records the stack
+count, use statistic, next mob, NoAI flag, delay, number of choices and
+first choice. See the
 [mob plots](../mob-probe/README.md#spawn-eggs-and-name-tags) for placement,
 offspring and naming.
