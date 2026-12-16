@@ -258,8 +258,9 @@ public final class FluidProbe {
                 world.setBlockAndUpdate(at.below(2), Blocks.STONE.defaultBlockState());
                 for (String action : List.of("pour", "slab", "lava", "sponge", "fill", "drain",
                         "break", "unsupported", "floating", "waterlogged", "kelp", "seagrass",
-                        "bubble", "over_lava", "silk", "creative", "break_frost", "melt", "frost")) {
+                        "bubble", "over_lava", "silk", "creative", "break_frost", "melt", "frost", "basalt")) {
                     var support = switch (action) {
+                        case "basalt" -> Blocks.SOUL_SOIL.defaultBlockState();
                         case "unsupported" -> Blocks.AIR.defaultBlockState();
                         case "waterlogged" -> Blocks.LIGHT.defaultBlockState()
                             .setValue(BlockStateProperties.WATERLOGGED, true);
@@ -276,6 +277,7 @@ public final class FluidProbe {
                         ? Blocks.SOUL_SAND : Blocks.STONE).defaultBlockState());
                     player.setGameMode(action.equals("creative") ? GameType.CREATIVE : GameType.SURVIVAL);
                     world.setBlockAndUpdate(at.below(), support);
+                    if (action.equals("basalt")) world.setBlockAndUpdate(at.east(), Blocks.BLUE_ICE.defaultBlockState());
                     var initial = switch (action) {
                         case "slab" -> Blocks.OAK_SLAB;
                         case "fill" -> Blocks.CAULDRON;
@@ -291,7 +293,7 @@ public final class FluidProbe {
                     world.setBlockAndUpdate(at, state);
                     var item = switch (action) {
                         case "pour", "slab", "fill" -> Items.WATER_BUCKET;
-                        case "lava" -> Items.LAVA_BUCKET;
+                        case "lava", "basalt" -> Items.LAVA_BUCKET;
                         case "drain" -> Items.BUCKET;
                         case "sponge" -> Items.WET_SPONGE;
                         case "silk" -> Items.DIAMOND_PICKAXE;

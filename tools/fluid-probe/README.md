@@ -63,6 +63,10 @@ A drop four blocks away diverts only the Nether flow on the first tick.
 The channel cases also remove the lava source and let the flow recede,
 or send water towards the lava. Lava that turns to cobblestone on arrival
 leaves no pending tick there.
+The basalt channels check lava over soul soil with blue ice beside or above
+it. Diagonal blue ice, soul sand and packed ice leave the lava flowing.
+When water and blue ice compete, the first qualifying neighbour wins in
+the order above, north, south, west, east.
 The Rust test `saved_fluid_delays_resume_in_each_dimension` saves both
 fluids three ticks after placement and checks when each fires after
 loading the chunk on a different clock.
@@ -70,7 +74,8 @@ loading the chunk on a different clock.
 Keep `interactions.txt` next to `vanilla.txt`. The player and observer
 visit all three dimensions. The replay compares the final block, held
 item, count and wear, sounds, level events and particle packets. Cases cover
-water and lava buckets, a dry slab, filling and draining a cauldron,
+water and lava buckets, the fizz and bucket sound when pouring lava onto
+a basalt generator, a dry slab, filling and draining a cauldron,
 placing a wet sponge, mining ice over stone, water, air, a waterlogged
 light block, kelp, seagrass, a bubble column and lava, Silk Touch,
 creative mode, and melting ordinary and frosted ice beside glowstone.
