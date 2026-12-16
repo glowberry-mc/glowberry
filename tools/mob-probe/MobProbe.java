@@ -534,6 +534,7 @@ public final class MobProbe {
                     case "combat" -> combat(server.overworld());
                     case "effects" -> effects(server.overworld());
                     case "effects-reactions" -> effectReactions(server.overworld());
+                    case "attributes" -> attributes(server.overworld());
                     case "damage" -> damage(server.overworld());
                     case "bee-spawns" -> nestSpawns(server.overworld());
                     case "copper" -> copper(server.overworld());
@@ -1162,6 +1163,21 @@ public final class MobProbe {
                     if (world.getBlockState(pos).is(Blocks.COBWEB)) dump.printf(" %d,%d,%d", pos.getX(), pos.getY(), pos.getZ());
                 dump.println();
             }
+        }
+    }
+
+    // Record command creation before random spawn bonuses or equipment modifiers.
+    static void attributes(ServerLevel world) {
+        var attributes = BuiltInRegistries.ATTRIBUTE.listElements().toList();
+        for (var type : BuiltInRegistries.ENTITY_TYPE) {
+            if (!type.canSummon() || !(type.create(world, EntitySpawnReason.COMMAND) instanceof Mob mob)) continue;
+            mob.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), new net.minecraft.nbt.CompoundTag()));
+            dump.print(BuiltInRegistries.ENTITY_TYPE.getKey(type));
+            for (var attribute : attributes) {
+                if (mob.getAttribute(attribute) != null)
+                    dump.print(" " + attribute.getRegisteredName() + "=" + mob.getAttributeBaseValue(attribute));
+            }
+            dump.println();
         }
     }
 

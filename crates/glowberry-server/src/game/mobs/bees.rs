@@ -68,7 +68,10 @@ fn approach(mob: &mut Mob, to: [f64; 3], aim: Aim) {
         mob.head_yaw = mob.yaw;
     }
     mob.pitch = approach_angle(mob.pitch, (-dy).atan2(horizontal).to_degrees() as f32, 20.0);
-    let acceleration = 0.02 * mob.attribute("minecraft:flying_speed", 0.6);
+    let acceleration = 0.02
+        * mob
+            .registered_attribute("minecraft:flying_speed")
+            .unwrap_or_default();
     let speed = match aim {
         Aim::Waypoint(speed) => speed,
         // Workers slow to their pollination speed on the final approach.

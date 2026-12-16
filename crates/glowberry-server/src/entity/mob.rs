@@ -1337,10 +1337,8 @@ impl Mob {
 
     pub fn knockback_scale(&self) -> f64 {
         1. - self
-            .attribute(
-                "minecraft:knockback_resistance",
-                self.ty.hooks.knockback_resistance,
-            )
+            .registered_attribute("minecraft:knockback_resistance")
+            .unwrap_or_default()
             .clamp(0., 1.)
     }
 
@@ -1678,7 +1676,7 @@ impl Mob {
         // block beside it on the same tick.
         let landing = self.ty.hooks.prepare_step.is_some() && moved.landed(self.vel[1]);
         if blocked && (on_ground || leaving_water || landing) && self.health > 0.0 && !self.no_ai {
-            let height = self.ty.navigation.step_height();
+            let height = self.step_height();
             let stepped = if self.ty.hooks.lava_walker {
                 physics::step_up_with_support::<true, false>(terrain, &b, self.vel, height)
             } else if snow_walker {

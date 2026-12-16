@@ -873,13 +873,12 @@ impl Game {
         let uses_effects = !kind.has(tags::damage_type::BYPASSES_EFFECTS)
             && !kind.has(tags::damage_type::BYPASSES_ENCHANTMENTS);
         if uses_armour {
-            let natural = mob
-                .ty
-                .hostile
-                .as_ref()
-                .map_or(0.0, |hostile| hostile.armour);
-            defence[0] = mob.attribute("minecraft:armor", f64::from(natural)) as f32;
-            defence[1] = mob.attribute("minecraft:armor_toughness", 0.0) as f32;
+            defence[0] = mob
+                .registered_attribute("minecraft:armor")
+                .unwrap_or_default() as f32;
+            defence[1] = mob
+                .registered_attribute("minecraft:armor_toughness")
+                .unwrap_or_default() as f32;
         }
         for (slot, _, equipment) in mob.equipped() {
             let mask = 1 << slot;

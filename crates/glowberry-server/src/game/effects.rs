@@ -143,13 +143,16 @@ impl crate::entity::mob::Mob {
             self.id,
             changed,
             |name, modifiers| {
-                let base = match name {
-                    "minecraft:movement_speed" => self.ty.speed,
-                    "minecraft:max_health" => f64::from(self.ty.max_health),
-                    "minecraft:max_absorption" => 0.,
-                    "minecraft:safe_fall_distance" => 3.,
-                    _ => return None,
-                };
+                if !matches!(
+                    name,
+                    "minecraft:movement_speed"
+                        | "minecraft:max_health"
+                        | "minecraft:max_absorption"
+                        | "minecraft:safe_fall_distance"
+                ) {
+                    return None;
+                }
+                let base = self.default_attribute(name)?;
                 let (base, saved) = self.saved_attribute(name, base);
                 modifiers.extend(saved);
                 Some(base)

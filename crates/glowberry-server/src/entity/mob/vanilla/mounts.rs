@@ -33,7 +33,7 @@ impl Kind {
         if self.pack() {
             0.5
         } else if self.camel() {
-            0.42
+            0.42_f32 as f64
         } else {
             0.7
         }
@@ -383,6 +383,7 @@ pub const WANDERER: &str = "minecraft:wandering_trader";
 
 use crate::entity::mob::villager::Villager;
 static WANDERING_TRADER: MobType = MobType {
+    speed: 0.7,
     translation: "entity.minecraft.wandering_trader",
     sounds: &sounds!("wandering_trader"),
     hooks: MobHooks {

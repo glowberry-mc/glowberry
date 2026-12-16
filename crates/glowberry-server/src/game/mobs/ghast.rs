@@ -127,7 +127,10 @@ impl Game {
             }
         }
         if length > 0.0 {
-            let push = mob.attribute("minecraft:flying_speed", 0.06) * (5.0 / 3.0);
+            let push = mob
+                .registered_attribute("minecraft:flying_speed")
+                .unwrap_or_default()
+                * (5.0 / 3.0);
             for (speed, distance) in mob.vel.iter_mut().zip(delta) {
                 *speed += distance / length * push;
             }
