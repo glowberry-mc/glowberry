@@ -196,6 +196,21 @@ impl LevelData {
             .unwrap_or_default()
     }
 
+    pub fn hardcore(&self) -> bool {
+        self.data
+            .compound("difficulty_settings")
+            .and_then(|s| s.bool("hardcore"))
+            .unwrap_or(false)
+    }
+
+    pub fn set_hardcore(&mut self, hardcore: bool) {
+        self.update_difficulty("hardcore", hardcore.into());
+    }
+
+    pub fn set_difficulty_locked(&mut self, locked: bool) {
+        self.update_difficulty("locked", locked.into());
+    }
+
     pub fn difficulty_locked(&self) -> bool {
         self.data
             .compound("difficulty_settings")
@@ -206,6 +221,15 @@ impl LevelData {
     /// Updates `difficulty_settings.difficulty` while keeping `hardcore`,
     /// `locked` and any unknown keys intact.
     pub fn set_difficulty(&mut self, difficulty: Difficulty) {
+        let difficulty = if self.hardcore() {
+            Difficulty::Hard
+        } else {
+            difficulty
+        };
+        self.update_difficulty("difficulty", difficulty.as_str().into());
+    }
+
+    fn update_difficulty(&mut self, key: &str, value: Tag) {
         let mut settings = self
             .data
             .remove("difficulty_settings")
@@ -215,7 +239,7 @@ impl LevelData {
                     .with("hardcore", false)
                     .with("locked", false)
             });
-        settings.insert("difficulty", difficulty.as_str());
+        settings.insert(key, value);
         self.data.insert("difficulty_settings", settings);
     }
 
@@ -288,7 +312,10 @@ mod tests {
         let mut level = LevelData::new("world", "26.3", 5023, spawn);
         assert_eq!(level.difficulty(), Difficulty::Easy);
         assert!(!level.difficulty_locked());
-        level.set_difficulty(Difficulty::Hard);
+        assert!(!level.hardcore());
+        level.set_hardcore(true);
+        level.set_difficulty_locked(true);
+        level.set_difficulty(Difficulty::Peaceful);
         level.mark_saved(1234, "glowberry");
         level.write(&dir).unwrap();
         level.mark_saved(1235, "glowberry");
@@ -297,6 +324,8 @@ mod tests {
         let read = LevelData::read(&dir).unwrap().unwrap();
         assert_eq!(read.spawn(), Some(spawn));
         assert_eq!(read.time(), 1235);
+        assert!(read.hardcore());
+        assert!(read.difficulty_locked());
         assert_eq!(read.difficulty(), Difficulty::Hard);
         assert_eq!(
             read.data

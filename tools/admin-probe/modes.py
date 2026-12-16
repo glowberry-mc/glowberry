@@ -1,0 +1,267 @@
+"""Record and replay game mode changes on fresh, offline dedicated servers."""
+import io
+import json
+import os
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+root = Path(__file__).resolve().parents[2]
+data = root / "data/generated"
+version = json.loads((data / "version.json").read_text())
+packets = json.loads((data / "reports/packets.json").read_text())
+
+
+def var(n):
+    return bytes([n]) if n < 128 else bytes([128 | (n & 127)]) + var(n >> 7)
+
+
+def string(s):
+    return var(len(s)) + s.encode()
+
+
+def number(stream):
+    n = 0
+    for shift in range(0, 35, 7):
+        b = stream.read(1)
+        if not b:
+            raise EOFError("server closed connection")
+        n |= (b[0] & 127) << shift
+        if b[0] < 128:
+            return n
+    raise ValueError("invalid VarInt")
+
+
+class Client:
+    def __init__(self, port, trace):
+        self.trace = trace
+        self.socket = socket.create_connection(("127.0.0.1", port), timeout=30)
+        self.reader = self.socket.makefile("rb")
+        self.phase = "handshake"
+        self.send("intention", var(version["protocol_version"]) + string("localhost")
+                  + struct.pack(">HB", port, 2))
+        self.phase = "login"
+        self.send("hello", string("Alice") + bytes(16))
+        self.until("login_finished")
+        self.send("login_acknowledged")
+        self.phase = "configuration"
+        self.until("select_known_packs")
+        self.send("select_known_packs", b"\0")
+        self.until("finish_configuration")
+        self.send("finish_configuration")
+        self.phase = "play"
+        self.until("player_position")
+        self.send("player_loaded")
+
+    def barrier(self):
+        # Console commands use a separate queue. Wait for the game thread to
+        # handle earlier client packets before the console changes the plot.
+        self.send("chat_command", string("list"))
+        self.until("system_chat", b"commands.list.players")
+
+    def close(self):
+        self.reader.close()
+        self.socket.close()
+
+    def send(self, name, body=b""):
+        packet = packets[self.phase]["serverbound"]["minecraft:" + name]
+        frame = var(packet["protocol_id"]) + body
+        self.socket.sendall(var(len(frame)) + frame)
+
+    def until(self, target, marker=b""):
+        while True:
+            buf = io.BytesIO(self.reader.read(number(self.reader)))
+            pid = number(buf)
+            name = next(k.split(":")[1] for k, v in packets[self.phase]["clientbound"].items()
+                        if v["protocol_id"] == pid)
+            body = buf.getvalue()[buf.tell():]
+            if name == "keep_alive":
+                self.send(name, body)
+            elif name == "player_position":
+                teleport = var(number(buf))
+                position = buf.read(24)
+                buf.read(24)
+                self.send("accept_teleportation", teleport + position + buf.read(8))
+            elif name in ("disconnect", "login_disconnect"):
+                raise RuntimeError(body)
+            elif name in ("login", "respawn"):
+                if name == "login":
+                    buf.read(4)
+                    hardcore = number(buf)
+                    for _ in range(number(buf)):
+                        buf.read(number(buf))
+                    for _ in range(4):
+                        number(buf)
+                    self.trace.append(["join", hardcore, number(buf)])
+                    number(buf)
+                number(buf)
+                buf.read(number(buf))
+                self.trace.append([name, number(buf), number(buf) - 1])
+            elif name == "game_event" and body[0] == 3:
+                self.trace.append(["mode", int(struct.unpack(">f", body[1:])[0])])
+            elif name == "change_difficulty":
+                self.trace.append(["difficulty", *body])
+            elif name == "disguised_chat" and b"matched" in body:
+                self.matched = True
+            elif name == "player_combat_kill":
+                self.trace.append(["death"])
+            if name == target and marker in body:
+                return
+
+
+def adventure(client, sync):
+    sync("gamerule block_drops false", "tp Alice 41.5 -60 39.0 180 0",
+         "effect give Alice haste infinite 255 true")
+    for _ in range(100):
+        client.matched = False
+        sync("execute if block 41 -61 42 grass_block run say matched")
+        if client.matched:
+            break
+        time.sleep(.1)
+    else:
+        raise TimeoutError("adventure plot did not load")
+    client.send("player_input", bytes([32]))
+    pos = struct.pack(">Q", (41 << 38) | (42 << 12) | (-60 & 4095))
+    hit = b"\0" + pos + b"\1" + struct.pack(">fff", .5, 1, .5) + bytes(2)
+    cases = [
+        ("empty", None), ("ordinary", ""),
+        ("block", 'blocks:"minecraft:oak_sign"'),
+        ("other", 'blocks:"minecraft:birch_sign"'),
+        ("tag", 'blocks:"#minecraft:standing_signs"'),
+        ("wrong_tag", 'blocks:"#minecraft:logs"'),
+        ("property", 'state:{rotation:"3"}'),
+        ("wrong_property", 'state:{rotation:"4"}'),
+        ("entity", 'nbt:{is_waxed:1b}'),
+        ("wrong_entity", 'nbt:{is_waxed:0b}'),
+    ]
+    seq = 0
+    for action, tool, check in [
+            ("can_break", "diamond_axe", "41 -60 42 air"),
+            ("can_place_on", "stone", "41 -59 42 stone")]:
+        for label, predicate in cases:
+            seq += 1
+            commands = ["setblock 41 -59 42 air", "setblock 41 -60 42 air",
+                        "setblock 41 -60 42 oak_sign[rotation=3]{is_waxed:1b}"]
+            if predicate is not None:
+                patch = f"[{action}={{{predicate}}}]" if predicate else ""
+                commands.append(f"give Alice {tool}{patch}")
+            sync(*commands)
+            if action == "can_break":
+                client.send("player_action", b"\0" + pos + b"\1" + var(seq))
+            else:
+                client.send("use_item_on", hit + var(seq))
+            client.until("block_changed_ack", var(seq))
+            client.matched = False
+            sync(f"execute if block {check} run say matched")
+            client.trace.append([action, label, client.matched])
+            client.send("player_action", b"\4" + bytes(9) + var(seq))
+            client.barrier()
+    client.send("player_input", b"\0")
+    for mode in ("survival", "adventure"):
+        sync(f"gamemode {mode} Alice", "setblock 41 -60 42 lever[face=floor]")
+        seq += 1
+        client.send("use_item_on", hit + var(seq))
+        client.until("block_changed_ack", var(seq))
+        client.matched = False
+        sync("execute if block 41 -60 42 lever[powered=true] run say matched")
+        client.trace.append(["lever", mode, client.matched])
+
+
+def run(work, forced, server):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    work.mkdir()
+    (work / "eula.txt").write_text("eula=true\n")
+    (work / "hosts").write_text("127.0.0.1 localhost\n")
+    (work / "server.properties").write_text(f"""server-ip=127.0.0.1
+server-port={port}
+online-mode=false
+white-list=false
+network-compression-threshold=-1
+generate-structures=false
+level-type=minecraft:flat
+level-seed=42
+view-distance=3
+simulation-distance=3
+spawn-protection=0
+hardcore={str(not forced).lower()}
+force-gamemode={str(forced).lower()}
+""")
+    env = dict(os.environ, GLOWBERRY_DATA_DIR=str(data))
+    env.setdefault("GLOWBERRY_CACHE", str(work.parent / "cache"))
+    jar = os.getenv("GLOWBERRY_SERVER_JAR", root / f"data/server-{version['id']}.jar")
+    cmd = [server] if server else ["java", "-XX:ActiveProcessorCount=2", "-Xmx1G",
+           "-Djdk.net.hosts.file=hosts", "-Dhttps.proxyHost=127.0.0.1",
+           "-Dhttps.proxyPort=1", "-jar", jar, "nogui"]
+    trace = []
+    with (work / "console.log").open("w") as log, subprocess.Popen(
+            cmd, cwd=work, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
+            text=True, env=env) as process:
+        def command(line):
+            print(line, file=process.stdin, flush=True)
+
+        def sync(*commands):
+            for line in commands:
+                command(line)
+            command("say ready")
+            client.until("disguised_chat", b"ready")
+
+        try:
+            for _ in range(3000):
+                if process.poll() is not None:
+                    raise RuntimeError("startup failed")
+                try:
+                    client = Client(port, trace)
+                    break
+                except ConnectionRefusedError:
+                    time.sleep(.1)
+            else:
+                raise TimeoutError("startup")
+            sync("op Alice", "defaultgamemode adventure")
+            if forced:
+                adventure(client, sync)
+            client.send("lock_difficulty", b"\1")
+            client.until("change_difficulty")
+            client.send("change_difficulty", b"\0")
+            client.barrier()
+            sync("difficulty normal", "gamemode survival Alice")
+            client.send("change_game_mode", bytes([1]))
+            client.until("game_event", struct.pack(">Bf", 3, 1.0))
+            sync("gamemode survival Alice")
+            if not forced:
+                sync("kill Alice")
+                client.send("client_command", b"\0")
+                client.until("respawn")
+                sync()
+            client.close()
+            time.sleep(.6)
+            client = Client(port, trace)
+            sync()
+            client.close()
+        finally:
+            if process.poll() is None:
+                command("stop")
+                process.wait(timeout=60)
+    return trace
+
+
+if __name__ == "__main__":
+    replay = os.getenv("GLOWBERRY_MODE_TRACE")
+    with tempfile.TemporaryDirectory() as temp:
+        folder = Path(temp) if replay else Path(sys.argv[1]).resolve()
+        folder.mkdir(exist_ok=True)
+        for forced in (False, True):
+            name = "forced" if forced else "hardcore"
+            actual = run(folder / name, forced, str(Path(sys.argv[1]).resolve()) if replay else None)
+            print(name, actual, flush=True)
+            if replay:
+                expected = json.loads((Path(replay) / (name + ".json")).read_text())
+                if actual != expected:
+                    raise AssertionError((expected, actual))
+            else:
+                (folder / (name + ".json")).write_text(json.dumps(actual) + "\n")

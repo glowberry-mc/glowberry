@@ -107,6 +107,9 @@ pub enum Serverbound {
     PlayerCommand(PlayerCommand),
     /// `client_command`: the death screen's respawn button, or a request
     /// for statistics.
+    ChangeGameMode(GameMode),
+    ChangeDifficulty(u8),
+    LockDifficulty(bool),
     ClientCommand(ClientCommand),
     PlaceRecipe(PlaceRecipe),
     RecipeBookChangeSettings(RecipeBookChangeSettings),
@@ -298,6 +301,11 @@ impl Serverbound {
                 };
                 Self::PlayerCommand(action)
             }
+            serverbound::CHANGE_GAME_MODE => Self::ChangeGameMode(
+                GameMode::from_id(r.varint()?).ok_or(DecodeError::Invalid("unknown game mode"))?,
+            ),
+            serverbound::CHANGE_DIFFICULTY => Self::ChangeDifficulty(r.u8()?),
+            serverbound::LOCK_DIFFICULTY => Self::LockDifficulty(r.bool()?),
             serverbound::CLIENT_COMMAND => Self::ClientCommand(match r.varint()? {
                 0 => ClientCommand::Respawn,
                 1 => ClientCommand::RequestStats,

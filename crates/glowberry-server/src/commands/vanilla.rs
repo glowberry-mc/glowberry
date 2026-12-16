@@ -111,6 +111,11 @@ pub(super) fn register(commands: &mut Dispatcher) {
     recipe::register(commands);
     experience::register(commands);
     commands.register(
+        literal("defaultgamemode")
+            .requires(2)
+            .then(argument("gamemode", CommandArgument::GameMode).executes(default_gamemode)),
+    );
+    commands.register(
         literal("gamemode").requires(2).then(
             argument("gamemode", CommandArgument::GameMode)
                 .executes(gamemode)
@@ -317,6 +322,36 @@ fn kill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
         };
         feedback(game, source, response);
     }
+    Ok(())
+}
+
+fn default_gamemode(
+    game: &mut Game,
+    source: Sender,
+    context: &Context<'_>,
+) -> Result<(), CommandError> {
+    let Some(&Argument::GameMode(mode)) = context.get("gamemode") else {
+        unreachable!("the parser requires a game mode");
+    };
+    game.world.set_default_game_mode(mode);
+    if game.shared.config.force_game_mode {
+        let original = game.dimension();
+        let targets: Vec<_> = game.all_players().map(|p| p.conn).collect();
+        for conn in targets {
+            if let Some(index) = game.locate(conn) {
+                game.set_game_mode(index, mode);
+            }
+        }
+        game.enter(original);
+    }
+    feedback(
+        game,
+        source,
+        Text::translate(
+            "commands.defaultgamemode.success",
+            [Text::translate(format!("gameMode.{}", mode.name()), []).into()],
+        ),
+    );
     Ok(())
 }
 

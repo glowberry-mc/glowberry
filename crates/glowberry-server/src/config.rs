@@ -70,6 +70,8 @@ pub struct Config {
     pub worldgen_threads: usize,
     /// The game mode new players start in, vanilla's `gamemode`.
     pub game_mode: GameMode,
+    pub force_game_mode: bool,
+    pub hardcore: bool,
     /// Shows tick time, chunk generation and memory under the player list,
     /// for watching a test server. Vanilla has no such thing.
     pub tab_stats: bool,
@@ -256,6 +258,10 @@ impl Config {
         );
         let generate_structures = boolean(key, &structures)?;
         let (_, game_mode) = get("gamemode", "survival", "GLOWBERRY_GAMEMODE");
+        let (key, value) = get("force-gamemode", "false", "GLOWBERRY_FORCE_GAMEMODE");
+        let force_game_mode = boolean(key, &value)?;
+        let (key, value) = get("hardcore", "false", "GLOWBERRY_HARDCORE");
+        let hardcore = boolean(key, &value)?;
         let (_, whitelist) = get("white-list", "true", "GLOWBERRY_WHITELIST");
         let (key, value) = get("enforce-whitelist", "false", "GLOWBERRY_ENFORCE_WHITELIST");
         let enforce_whitelist = boolean(key, &value)?;
@@ -349,6 +355,8 @@ impl Config {
                 None => default_threads(),
             },
             game_mode: parse_game_mode(&game_mode),
+            force_game_mode,
+            hardcore,
             tab_stats: env_text("GLOWBERRY_TAB_STATS")
                 .map(|value| boolean("GLOWBERRY_TAB_STATS", &value))
                 .transpose()?
@@ -748,6 +756,7 @@ mod tests {
                 "GLOWBERRY_ONLINE_MODE" => Some("false"),
                 "GLOWBERRY_SEED" => Some(""),
                 "GLOWBERRY_WHITELIST" => Some("false"),
+                "GLOWBERRY_FORCE_GAMEMODE" | "GLOWBERRY_HARDCORE" => Some("true"),
                 "GLOWBERRY_CONNECTION_BURST" => Some("0"),
                 "GLOWBERRY_WORLDGEN_THREADS" => Some("1"),
                 _ => None,
@@ -764,12 +773,14 @@ mod tests {
         assert_eq!(config.level_type, LevelType::Flat);
         assert_eq!(config.simulation_distance, 7);
         assert_eq!(config.compression_threshold, None);
+        assert!(config.hardcore && config.force_game_mode);
         assert_eq!(config.connection_burst, 0);
         assert_eq!(config.worldgen_threads, 1);
 
         let saved = Config::load_at(&path, true, |_| None).unwrap();
         assert_eq!(saved.bind, "127.0.0.1:25570".parse().unwrap());
         assert_eq!(saved.seed, Some(42));
+        assert!(!saved.hardcore && !saved.force_game_mode);
         assert_eq!(saved.connection_burst, 40);
         assert!((2..=4).contains(&saved.worldgen_threads));
         assert!(saved.online_mode);

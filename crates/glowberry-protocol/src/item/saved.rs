@@ -31,6 +31,20 @@ impl ComponentType {
     }
 }
 
+impl ComponentPatch {
+    /// Read a single saved value without serialising unrelated components
+    /// such as container contents or written books.
+    pub fn saved_value(&self, key: &str) -> Option<std::borrow::Cow<'_, Tag>> {
+        if let Some(tag) = self.kept().get(key) {
+            return Some(std::borrow::Cow::Borrowed(tag));
+        }
+        let ty = ComponentType::from_name(key)?;
+        Some(std::borrow::Cow::Owned(
+            component_value(ty, self.get(ty)??)?.to_nbt()?,
+        ))
+    }
+}
+
 impl ItemStack {
     /// The stack in saved NBT form, or `None` for an
     /// empty stack. A component that has no saved form is left out and
@@ -868,6 +882,13 @@ fn effect_details(saved: &Compound, depth: u8) -> Option<ComponentValue> {
 }
 
 fn registry_id(registry: &str, name: &str) -> Option<i32> {
+    let qualified;
+    let name = if registry == "minecraft:block" && !name.contains(':') {
+        qualified = format!("minecraft:{name}");
+        &qualified
+    } else {
+        name
+    };
     let id = SyncedRegistry::get(registry)
         .map(|r| r.id_of(name))
         .or_else(|| StaticRegistry::get(registry).map(|r| r.id_of(name)))??;
