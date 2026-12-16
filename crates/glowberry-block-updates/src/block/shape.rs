@@ -143,6 +143,11 @@ pub fn covers(shape: &[Rect], test: &[Rect]) -> bool {
     })
 }
 
+/// Frames and paintings also attach to the thin bases of redstone diodes.
+pub fn supports_wall_entity(state: BlockState) -> bool {
+    state.data().is_solid() || super::redstone::is_diode(state)
+}
+
 /// Vanilla's older notion of solid, from the collision shape: big or tall enough.
 pub fn solid_by_shape(state: BlockState) -> bool {
     let boxes = state.data().collision.boxes();

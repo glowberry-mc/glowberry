@@ -661,7 +661,7 @@ fn opening_a_shulker_box_breaks_the_frame_on_its_lid() {
     game.players[0]
         .inventory
         .set_slot(HOTBAR.start, stack("item_frame", 1));
-    assert!(game.place_frame(0, POS, Direction::Up, Hand::Main));
+    assert!(game.place_wall_entity(0, POS, Direction::Up, Hand::Main));
     assert_eq!(game.entities.frames().count(), 1);
     game.open_menu(0, POS);
     game.tick_shulker_lids();
@@ -698,7 +698,7 @@ fn killing_frames_clears_both_vertical_map_markers() {
             .inventory
             .set_slot(HOTBAR.start, stack("item_frame", 1));
         let id = game.next_entity_id;
-        assert!(game.place_frame(0, POS, face, Hand::Main));
+        assert!(game.place_wall_entity(0, POS, face, Hand::Main));
         let slot = game.entities.by_id(id).unwrap();
         game.entities.frame_mut(slot).item = item.clone();
         game.tick_frame(slot);

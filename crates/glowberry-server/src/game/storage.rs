@@ -423,7 +423,7 @@ impl Game {
                 let direction = state.get(FACING).unwrap_or(Direction::Up);
                 let delta = direction.step().map(|d| f64::from(d) * 0.11);
                 for frame in self.entities.push_from_lid(&self.world, &area, delta) {
-                    self.hit_hanging(frame, false, true);
+                    self.hit_wall_entity(frame, false, true);
                 }
                 for player in &mut self.players {
                     if player.game_mode == GameMode::Spectator

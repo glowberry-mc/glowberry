@@ -26,7 +26,7 @@ pub(super) static LECTERN: Behaviour = Behaviour {
                 hand,
             });
         } else {
-            return false;
+            return !stack.is_empty();
         }
         true
     },

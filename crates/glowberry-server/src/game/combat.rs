@@ -288,7 +288,7 @@ impl Game {
             player.last_attack = Some(self.ticks);
             let attacker = player.entity_id;
             if slot.pool() != crate::entity::CRYSTALS {
-                self.hit_hanging(slot, creative, false);
+                self.hit_wall_entity(slot, creative, false);
             } else {
                 self.hit_crystal(slot, Some(attacker), creative);
             }

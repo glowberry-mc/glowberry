@@ -889,7 +889,7 @@ fn a_path_turning_to_dirt_breaks_a_frame_under_the_cover() {
         crate::inventory::HOTBAR.start,
         ItemStack::new(ItemId::from_name("glow_item_frame").unwrap(), 1, None),
     );
-    assert!(game.place_frame(0, TOP, Direction::Down, Hand::Main));
+    assert!(game.place_wall_entity(0, TOP, Direction::Down, Hand::Main));
     assert_eq!(game.entities.frames().count(), 1);
     game.world.set_block(P, block::DIRT_PATH);
     game.world

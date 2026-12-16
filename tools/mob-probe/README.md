@@ -1410,6 +1410,13 @@ The six `fixed` rows try a named variant on a single block and on the full
 wall, including Earth, which the placeable tag excludes. They record the
 stack count, the placed variant and the dropped stack's wire bytes.
 
+The `use` rows click interactive blocks and stone with a painting or a
+frame, standing and sneaking. Each records the remaining count and, on
+placement, how many ticks the entity lasted, up to 110. Only the stone
+support is removed. The `inline` row tries a two by two Earth supplied
+directly on a single block. The `overlap` row tries a painting over a
+frame and checks whether the next level random draw is unchanged.
+
 The last two rows record the tick and x coordinate of each drop in level
 order. Both supports go before the next tick, in reverse placement order.
 The east painting still drops first on tick 101.

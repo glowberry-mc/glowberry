@@ -5,7 +5,7 @@ use crate::{
     inventory::HOTBAR,
 };
 use glowberry_data::{ItemId, block as blocks};
-use glowberry_protocol::Reader;
+use glowberry_protocol::{Reader, packets::block::BlockHit};
 use storage::bytes;
 
 const WALL: BlockPos = BlockPos::new(8, 80, 8);
@@ -78,7 +78,7 @@ fn paintings_match_vanilla() {
         equip(&mut game, painting::NAME);
         let id = game.next_entity_id;
         let seed = fields.get(4).unwrap_or(&"0").parse().unwrap();
-        game.place_painting(0, WALL, face, Hand::Main, seed);
+        game.place_painting(0, WALL, face, Hand::Main, || seed);
         assert_eq!(
             game.players[0].inventory.main_hand().count().to_string(),
             fields[3],
@@ -91,7 +91,7 @@ fn paintings_match_vanilla() {
         let slot = game.entities.by_id(id).unwrap();
         let mut p = game.entities.painting(slot).clone();
         assert_eq!(
-            painting::variants().entries[usize::from(p.variant)],
+            painting::variants().entries[usize::from(p.variant.id)],
             fields[6],
             "{line}"
         );
@@ -122,7 +122,7 @@ fn paintings_match_vanilla() {
             data.varint().unwrap();
             assert_eq!(data.bytes(data.remaining()).unwrap(), bytes(fields[8]));
         }
-        game.place_painting(0, WALL, face, Hand::Main, seed);
+        game.place_painting(0, WALL, face, Hand::Main, || seed);
         assert_eq!(
             game.players[0].inventory.main_hand().count().to_string(),
             fields[9]
@@ -169,7 +169,7 @@ fn paintings_match_vanilla() {
         )
         .unwrap();
         game.players[0].inventory.set_slot(HOTBAR.start, stack);
-        game.place_frame(0, fixed, Direction::North, Hand::Main);
+        game.place_wall_entity(0, fixed, Direction::North, Hand::Main);
         assert_eq!(
             game.players[0].inventory.main_hand().count().to_string(),
             fields[3],
@@ -181,7 +181,7 @@ fn paintings_match_vanilla() {
         }
         let p = game.entities.painting(game.entities.at(0));
         assert_eq!(
-            painting::variants().entries[usize::from(p.variant)],
+            painting::variants().entries[usize::from(p.variant.id)],
             fields[4]
         );
         game.world.set_block(fixed, blocks::AIR);
@@ -198,12 +198,97 @@ fn paintings_match_vanilla() {
         game.entities.remove_where(|_, _| true);
     }
 
+    commands::console(&mut game, "fill 5 77 5 11 83 11 air");
+    game.world
+        .set_block(relative(WALL, Direction::Down), blocks::STONE);
+    game.players[0].chunks.sent.insert(ChunkPos::of_block(WALL));
+    let click = |game: &mut Game| {
+        game.use_item_on(
+            0,
+            UseItemOn {
+                hand: Hand::Main,
+                sequence: 1,
+                hit: BlockHit {
+                    pos: WALL,
+                    face: Direction::North,
+                    cursor: [0.5, 0.5, 0.0],
+                    inside: false,
+                    world_border: false,
+                },
+            },
+        );
+        game.players[0].inventory.main_hand().count()
+    };
+    for line in lines.by_ref().take(56) {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        assert_eq!(fields[0], "use");
+        commands::console(&mut game, &format!("setblock 8 80 8 {}", fields[2]));
+        game.set_sneaking(0, fields[3].parse().unwrap());
+        equip(&mut game, fields[1]);
+        assert_eq!(click(&mut game).to_string(), fields[4], "{line}");
+        if game.players[0].open_container.is_some() {
+            game.close_open_container(0, false);
+        }
+        if let Some(ticks) = fields.get(5) {
+            let slot = game.entities.at(0);
+            if fields[2] == "minecraft:stone" {
+                game.world.set_block(WALL, blocks::AIR);
+            }
+            let mut elapsed = 0;
+            while elapsed < 110 && !game.entities.removed(slot) {
+                game.tick_entities();
+                elapsed += 1;
+            }
+            assert_eq!(elapsed.to_string(), *ticks, "{line}");
+            game.entities.remove_where(|_, _| true);
+        } else {
+            assert!(game.entities.is_empty(), "{line}");
+        }
+        commands::console(&mut game, "setblock 8 80 8 air");
+    }
+    game.set_sneaking(0, false);
+    game.world.set_block(WALL, blocks::STONE);
+    let inline = glowberry_nbt::Compound::new()
+        .with("asset_id", "minecraft:earth")
+        .with("width", 2)
+        .with("height", 2)
+        .with("title", "Earth");
+    let stack = ItemStack::from_nbt(
+        &glowberry_nbt::Compound::new()
+            .with("id", painting::NAME)
+            .with(
+                "components",
+                glowberry_nbt::Compound::new().with("minecraft:painting/variant", inline),
+            ),
+    )
+    .unwrap();
+    game.players[0].inventory.set_slot(HOTBAR.start, stack);
+    assert_eq!(
+        format!("inline {}", click(&mut game)),
+        lines.next().unwrap()
+    );
+    assert!(game.entities.is_empty());
+    equip(&mut game, "minecraft:item_frame");
+    assert_eq!(click(&mut game), 1);
+    game.players[0].inventory.set_slot(
+        HOTBAR.start,
+        ItemStack::new(ItemId::from_name(painting::NAME).unwrap(), 1, None),
+    );
+    let next = game.rng.clone().next_u64();
+    let left = click(&mut game);
+    assert_eq!(
+        format!("overlap {left} {}", game.rng.next_u64() == next),
+        lines.next().unwrap()
+    );
+    assert_eq!(game.entities.len(), 1);
+    game.entities.remove_where(|_, _| true);
+
     let east = BlockPos::new(11, 90, 8);
     let west = BlockPos::new(5, 90, 8);
     equip(&mut game, painting::NAME);
     for support in [east, west] {
         game.world.set_block(support, blocks::STONE);
-        game.place_frame(0, support, Direction::North, Hand::Main);
+        game.place_wall_entity(0, support, Direction::North, Hand::Main);
     }
     for support in [west, east] {
         game.world.set_block(support, blocks::AIR);
@@ -230,9 +315,9 @@ fn late_spectator_sees_but_cannot_break_a_painting() {
     game.world.set_block(WALL, blocks::STONE);
     equip(&mut game, painting::NAME);
     let id = game.next_entity_id;
-    game.place_frame(0, WALL, Direction::North, Hand::Main);
+    game.place_wall_entity(0, WALL, Direction::North, Hand::Main);
     equip(&mut game, "minecraft:item_frame");
-    game.place_frame(0, WALL, Direction::North, Hand::Main);
+    game.place_wall_entity(0, WALL, Direction::North, Hand::Main);
     assert_eq!(game.entities.len(), 1);
     let _viewer = join_reader(&mut game, 2, "bob");
     game.players[1].position = game.players[0].position;

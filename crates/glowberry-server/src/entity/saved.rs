@@ -931,10 +931,12 @@ fn read_painting(nbt: &Compound, base: Base) -> Option<Painting> {
         uuid: base.uuid,
         anchor: glowberry_protocol::packets::block::BlockPos::new(x, y, z),
         face: *painting::FACES.get(nbt.byte("facing")? as usize)?,
-        variant: painting::variants()
-            .id_of(nbt.str("variant")?)?
-            .try_into()
-            .ok()?,
+        variant: painting::Variant::get(
+            painting::variants()
+                .id_of(nbt.str("variant")?)?
+                .try_into()
+                .ok()?,
+        )?,
         support_ticks: 0,
         removed: false,
         saved: SavedFields::read(nbt, &["block_pos", "facing", "variant"], None),
@@ -959,7 +961,7 @@ fn write_painting(p: Painting) -> Compound {
     nbt.insert("facing", facing as i8);
     nbt.insert(
         "variant",
-        painting::variants().entries[usize::from(p.variant)],
+        painting::variants().entries[usize::from(p.variant.id)],
     );
     nbt
 }
