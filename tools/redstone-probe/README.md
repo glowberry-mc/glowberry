@@ -286,6 +286,9 @@ in front of them and one block lower. The `n` rows record each cart
 after the tick, including contents, hopper activation or fuse. The replay
 also compares block changes, events and sounds in order within each tick.
 The mixed detector layout adds two carts before killing all three.
+`cart_stopped` holds a loaded hopper cart on the detector through two
+retests, then removes it. `cart_junction` sends a cart at full speed
+towards a T junction with a lamp on each side of the detector.
 The replay totals loose items by type because the stacks split and
 scatter randomly. The blast layout runs past the 80 tick fuse and checks
 that the rail and its support survive while an exposed stone breaks.
@@ -300,6 +303,12 @@ GLOWBERRY_REDSTONE_LAYOUTS="$work/layouts.txt" GLOWBERRY_REDSTONE_TRACE="$work/v
 ```
 
 ## Copper
+
+`bulb_edges` reads all eight finishes through comparators and dust over
+two pulses. `bulb_rod` strikes a waxed rod twice with cosmetic lightning.
+Its base powers a waxed bulb and a bell. The replay checks the order of
+the writes, sounds and bell events. The [light harness](../light-harness)
+checks each finish across a chunk boundary.
 
 The `copper` layout in the main recording pulses bare and waxed bulbs twice,
 reads them through comparators and runs items through a pair of copper

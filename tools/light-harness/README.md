@@ -15,7 +15,7 @@ tools/light-harness/run.sh /tmp/light-ref
 GLOWBERRY_LIGHT_REF=/tmp/light-ref cargo test -p glowberry-light
 ```
 
-`open_air_sources` checks light across a chunk border from both campfires, both lit redstone ores, a candle, a candle cake, torches, lanterns and glowstone, then charges a respawn anchor across the border from zero to four and back to zero before placing and removing a brown mushroom. To replay just this case after recording the harness, run `GLOWBERRY_LIGHT_REF="$work" cargo test -p glowberry-light open_air_sources` with `work` set to the recording directory.
+`open_air_sources` checks light across a chunk border from both campfires, both lit redstone ores, a candle, a candle cake, torches, lanterns and glowstone, then switches every bare and waxed copper bulb on and off, charges a respawn anchor across the border from zero to four and back to zero before placing and removing a brown mushroom. To replay just this case after recording the harness, run `GLOWBERRY_LIGHT_REF="$work" cargo test -p glowberry-light open_air_sources` with `work` set to the recording directory.
 
 Keep the dumps outside the repository. The third field on each `STEP` line is
 a reserved zero. The threaded engine does not expose the old update count.

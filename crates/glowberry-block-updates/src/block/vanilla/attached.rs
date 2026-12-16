@@ -4,7 +4,7 @@
 use crate::block::Host;
 use glowberry_data::{
     BlockState,
-    property::{ATTACHED, ATTACHMENT, Attachment, Direction, FACING, HANGING, ROTATION},
+    property::{ATTACHED, ATTACHMENT, Attachment, Direction, FACING, HANGING, POWERED, ROTATION},
     tags,
 };
 use glowberry_protocol::packets::block::BlockPos;
@@ -355,12 +355,27 @@ fn bell_holds<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, bell: BlockStat
     }
 }
 
+pub fn ring_bell<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
+    let facing = state.get(FACING).unwrap_or(Direction::North);
+    level.queue_block_event(pos, 1, super::direction_id(facing));
+    level.play_sound(None, pos, "minecraft:block.bell.use", 2.0, 1.0);
+}
+
 /// Bells stand on floors, hang from ceilings, or swing from one or two
 /// walls. Clicking a wall with no room for a wall bell falls back to the
 /// floor or ceiling.
 impl<W: Host> Behaviour<W> {
     pub const BELL: Self = Behaviour {
         block_event: |_, _, _, kind, _| kind == 1,
+        neighbour_changed: |level, pos, state| {
+            let powered = level.is_powered(pos);
+            if state.get(POWERED) != Some(powered) {
+                if powered {
+                    ring_bell(level, pos, state);
+                }
+                level.set_block(pos, set(state, POWERED, powered), super::flags::DEFAULT);
+            }
+        },
         placement: |context, block| {
             let level = context.level;
             let pos = context.pos();

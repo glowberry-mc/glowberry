@@ -24,7 +24,9 @@ import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestServer;
+import net.minecraft.resources.Identifier;
 import net.minecraft.network.protocol.game.ClientboundLightUpdatePacket;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.level.ChunkTaskDispatcher;
@@ -435,6 +437,17 @@ public final class LightHarness {
                 writeBox(w, world, "remove_" + source.name(), 8, 5, 0, 24, 11, 16);
             }
 
+            for (String wax : List.of("", "waxed_")) {
+                for (String stage : List.of("", "exposed_", "weathered_", "oxidized_")) {
+                    String name = wax + stage + "copper_bulb";
+                    var bulb = BuiltInRegistries.BLOCK.getValue(Identifier.withDefaultNamespace(name));
+                    for (boolean lit : new boolean[]{true, false}) {
+                        world.editBlock(16, 8, 8, bulb.defaultBlockState().setValue(BlockStateProperties.LIT, lit));
+                        world.runUpdates();
+                        writeBox(w, world, name + "_" + lit, 8, 5, 0, 24, 11, 16);
+                    }
+                }
+            }
             for (int charge : new int[]{0, 1, 2, 3, 4, 3, 2, 1, 0}) {
                 var anchor = Blocks.RESPAWN_ANCHOR.defaultBlockState()
                     .setValue(BlockStateProperties.RESPAWN_ANCHOR_CHARGES, charge);

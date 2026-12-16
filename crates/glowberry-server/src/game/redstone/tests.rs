@@ -217,6 +217,7 @@ fn step(game: &mut Game) {
     game.run_scheduled_ticks();
     game.run_block_events();
     game.tick_entities();
+    game.tick_lightning();
     game.step_on_plates();
     game.sweep_entities();
     game.tick_block_entities();
@@ -1066,6 +1067,10 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
         let tick: i32 = fields.next().unwrap().parse().unwrap();
         let kind = fields.next().unwrap();
         let mut rest = fields.next().unwrap_or("").to_owned();
+        // Extra flashes keep a cosmetic bolt alive for a random number of ticks.
+        if case == "bulb_rod" && kind == "n" && rest.starts_with("lightning_bolt ") {
+            continue;
+        }
         // Player footsteps need the distance walked before the stroke.
         if case == "stroke_drag" && kind == "p" && rest.starts_with("block.stone.step ") {
             continue;
@@ -1150,6 +1155,7 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
                 || case.starts_with("shulker_")
                 || case.starts_with("stroke_")
                 || case.starts_with("cart_")
+                || case.starts_with("bulb_")
                 || case.starts_with("brew_")
                 || case.starts_with("interact_")
                 || matches!(
@@ -1530,6 +1536,7 @@ fn standalone_matches_redstone_traces() {
             "anchor_charges",
             "interact_sponge",
             "interact_sponge_bud",
+            "bulb_edges",
         ]
     );
     let server = run(&layouts);

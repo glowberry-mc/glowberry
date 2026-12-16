@@ -100,9 +100,9 @@ Farm animals, zombies, frostbite, creepers, skeletons, strays, spiders, cave spi
 
 Redstone runs in vanilla's order, tick for tick. The [redstone probe](../tools/redstone-probe/README.md) records vanilla's block changes in order and Glowberry has to reproduce them exactly, so clocks and piston timings behave as they do in vanilla. `cargo xtask redstone-bench` times heavy circuits on both servers.
 
-- **Power and logic.** Wire, torches, repeaters, comparators, levers, buttons, pressure plates, tripwire, daylight detectors, lamps, redstone blocks, target blocks, note blocks and trapped chests carry and switch power.
+- **Power and logic.** Wire, torches, repeaters, comparators, levers, buttons, pressure plates, tripwire, daylight detectors, lamps, redstone blocks, target blocks, note blocks and trapped chests carry and switch power. Copper bulbs toggle and bells ring on a rising edge, including a pulse from a lightning rod.
 - **Pistons and observers.** Pistons and sticky pistons push up to 12 blocks with slime, honey and quasi-connectivity. Moving blocks push nearby entities. Slime launches them, including primed TNT and falling blocks. Honey carries grounded entities sideways. A shulker box broken by a piston keeps its contents. Observers watch for changes.
-- **Rails, doors and TNT.** Powered and activator rails light along their line, and rail junctions switch with power. Doors, trapdoors and fence gates open when powered. Powered TNT primes, falls and explodes.
+- **Rails, doors and TNT.** Powered and activator rails light along their line, and rail junctions switch with power. Detector rails recheck occupied tracks every 20 ticks. Comparators read container carts and command carts through the rail. Doors, trapdoors and fence gates open when powered. Powered TNT primes, falls and explodes.
 - **Containers and comparators.** Dispensers shoot arrows, prime TNT and throw other items out. Droppers pass items into the container they face. Hoppers move items between containers, collect dropped stacks and lock when powered. Comparators read chests, barrels, hoppers, furnaces, dispensers, droppers, shulker boxes, cakes, composters and cauldrons.
 
 Current redstone limits:
