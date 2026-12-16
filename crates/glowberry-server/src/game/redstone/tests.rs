@@ -63,6 +63,8 @@ enum Kind<'a> {
     Touch([i32; 3], &'a str),
     Stand([i32; 3]),
     Reload([i32; 3]),
+    Unload,
+    Restart,
     Viewer([i32; 3], bool),
     Book([i32; 3], usize),
     Button([i32; 3], i32),
@@ -162,6 +164,8 @@ fn parse(layouts: &str) -> Vec<Layout<'_>> {
                 Kind::Viewer([number(2), number(3), number(4)], fields[1] == "open")
             }
             "stand" => Kind::Stand([number(2), number(3), number(4)]),
+            "unload" => Kind::Unload,
+            "restart" => Kind::Restart,
             "reload" => Kind::Reload([number(2), number(3), number(4)]),
             "touch" => Kind::Touch([number(2), number(3), number(4)], fields[5]),
             "use" => Kind::Use([number(2), number(3), number(4)]),
@@ -213,6 +217,10 @@ fn parse(layouts: &str) -> Vec<Layout<'_>> {
 /// One game tick, in the game loop's order, without the player handling.
 fn step(game: &mut Game) {
     game.world.tick();
+    finish_step(game);
+}
+
+fn finish_step(game: &mut Game) {
     game.world.step_time_and_weather();
     game.run_scheduled_ticks();
     game.run_block_events();
@@ -297,6 +305,7 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
             player.motion.reset_position();
             return;
         }
+        Kind::Unload | Kind::Restart => unreachable!("handled before the tick"),
         Kind::Reload([x, y, z]) => {
             let pos = BlockPos::new(x, layout.y + y, z);
             let world = level.world_mut().unwrap();
@@ -415,6 +424,9 @@ fn drain_trace(out: &mut String, prefix: &str, layout: &Layout<'_>, game: &mut G
                     y - f64::from(layout.y)
                 )
                 .unwrap();
+            }
+            Traced::Ticker(pos) if layout.name == "transfer_reload" && layout.inside(pos) => {
+                writeln!(out, "{prefix}ticker {}", layout.at(pos)).unwrap();
             }
             Traced::Set(pos, state) if layout.inside(pos) => {
                 writeln!(out, "{prefix}s {}={}", layout.at(pos), state.id()).unwrap();
@@ -770,6 +782,83 @@ fn stroke_trace(out: &mut String, prefix: &str, game: &Game, layout: &Layout<'_>
     }
 }
 
+fn extraction_trace(out: &mut String, prefix: &str, game: &mut Game, pos: BlockPos) {
+    use crate::block_entity::transfer::Container;
+    use glowberry_data::property::Direction::{Down, East, North, South, Up, West};
+    let block = Container::at(&game.world, &game.rules, pos);
+    let vehicle = block
+        .is_none()
+        .then(|| game.container_vehicle(pos).unwrap());
+    for face in [Down, Up, North, South, West, East] {
+        write!(out, "{prefix}pull {}", format!("{face:?}").to_lowercase()).unwrap();
+        if let Some(source) = block {
+            if face == Down
+                && let Some(pull) = source.rules.pull_below
+            {
+                let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+                // Reject the offer so the real hopper can still take it.
+                pull(&mut level, pos, &mut |_, _| {
+                    out.push_str(" 0");
+                    false
+                });
+            }
+            for &slot in source.slots(face) {
+                let stack = source.get(&game.world, slot);
+                if !stack.is_empty() && source.can_pull(face, slot, stack) {
+                    write!(out, " {slot}").unwrap();
+                }
+            }
+        } else if let Some(slot) = vehicle {
+            let cargo = game.entities.cargo(slot);
+            for (index, stack) in cargo.items.as_ref().unwrap().iter().enumerate() {
+                if !stack.is_empty() {
+                    write!(out, " {index}").unwrap();
+                }
+            }
+        }
+        out.push('\n');
+    }
+}
+
+fn transfer_trace(out: &mut String, prefix: &str, layout: &Layout<'_>, game: &Game, tick: i32) {
+    let [min_x, min_z, max_x, max_z] = layout.bounds;
+    for y in layout.bottom..=layout.top {
+        for z in min_z..=max_z {
+            for x in min_x..=max_x {
+                let pos = BlockPos::new(x, layout.y + y, z);
+                let Some(entity) = game.world.block_entity(pos) else {
+                    continue;
+                };
+                let mut row = String::new();
+                let items = match &entity.data {
+                    BlockEntityData::Storage(storage) => {
+                        if tick > 0 && storage.kind == StorageKind::Hopper {
+                            write!(
+                                row,
+                                " delay={}",
+                                storage.cooldown_at(game.world.game_time())
+                            )
+                            .unwrap();
+                        }
+                        &storage.items[..storage.kind.slots()]
+                    }
+                    BlockEntityData::Furnace(furnace) => &furnace.items[..],
+                    BlockEntityData::Display(display) => display.contents.items(),
+                    _ => continue,
+                };
+                for (slot, item) in items.iter().enumerate() {
+                    if !item.is_empty() {
+                        write!(row, " {slot}={}x{}", item.item().name(), item.count()).unwrap();
+                    }
+                }
+                if !row.is_empty() {
+                    writeln!(out, "{prefix}slots {}{row}", layout.at(pos)).unwrap();
+                }
+            }
+        }
+    }
+}
+
 fn run(layouts: &[Layout<'_>]) -> String {
     let dir =
         TestWorld(std::env::temp_dir().join(format!("glowberry-redstone-{}", Uuid::new_v4())));
@@ -805,12 +894,49 @@ fn run(layouts: &[Layout<'_>]) -> String {
         }
         for tick in 0..=layout.ticks {
             let prefix = format!("{} {tick} ", layout.name);
+            let mut loaded = false;
+            for action in layout.actions.iter().filter(|a| a.due(tick)) {
+                let target = ChunkPos {
+                    x: min_x >> 4,
+                    z: min_z >> 4,
+                };
+                match action.kind {
+                    Kind::Unload => {
+                        game.save_and_flush();
+                        game.world.unload_unless(|pos| pos != target);
+                    }
+                    Kind::Restart => {
+                        game.save_and_flush();
+                        drop(game);
+                        game = open_game(&dir.0);
+                        previous.clear();
+                        for x in target.x - 1..=target.x + 1 {
+                            for z in target.z - 1..=target.z + 1 {
+                                if (ChunkPos { x, z }) != target {
+                                    load(&mut game, ChunkPos { x, z });
+                                }
+                            }
+                        }
+                    }
+                    _ => continue,
+                }
+                // Loading delivers the chunk during the first tick. Finish that
+                // tick before advancing the clock or we lose a cooldown tick.
+                let start = std::time::Instant::now();
+                while game.world.chunk(target).is_none() {
+                    assert!(start.elapsed().as_secs() < 10);
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    game.world.tick();
+                    game.install_entities();
+                }
+                loaded = true;
+            }
             // Setup is not part of the comparison, as in the probe.
             if tick != 0 {
                 game.world.trace = Some(Vec::new());
             }
             for action in &layout.actions {
-                if action.due(tick) {
+                if action.due(tick) && !matches!(action.kind, Kind::Unload | Kind::Restart) {
                     if let Kind::Touch([x, y, z], text) = action.kind {
                         touch(
                             &mut game,
@@ -846,7 +972,9 @@ fn run(layouts: &[Layout<'_>]) -> String {
                     }
                 }
             }
-            if tick != 0 {
+            if loaded {
+                finish_step(&mut game);
+            } else if tick != 0 {
                 step(&mut game);
             }
             drain_trace(&mut out, &prefix, layout, &mut game);
@@ -865,6 +993,17 @@ fn run(layouts: &[Layout<'_>]) -> String {
             game.world.trace = None;
             let snapshot = layout.snapshot(&mut previous, |pos| game.world.block(pos).id().into());
             writeln!(out, "{prefix}={snapshot}").unwrap();
+            if layout.name.starts_with("transfer_") {
+                if tick == 0 && layout.name != "transfer_reload" {
+                    extraction_trace(
+                        &mut out,
+                        &prefix,
+                        &mut game,
+                        BlockPos::new(max_x - 1, layout.y, 7),
+                    );
+                }
+                transfer_trace(&mut out, &prefix, layout, &game, tick);
+            }
             if layout.name == "daylight" && tick > 0 {
                 writeln!(out, "{prefix}sky {}", game.world.sky_darken()).unwrap();
             }
@@ -1147,8 +1286,9 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
             rest = format!("{height:.3} {}", fields[3]);
         }
         // Keep container effects in order relative to block writes and events.
-        let kind = if (case.starts_with("craft_")
-            && matches!(kind, "s" | "l" | "e" | "p" | "eject"))
+        let kind = if (case.starts_with("transfer_")
+            && matches!(kind, "s" | "l" | "e" | "p" | "ticker"))
+            || (case.starts_with("craft_") && matches!(kind, "s" | "l" | "e" | "p" | "eject"))
             || (case.starts_with("lectern_") && matches!(kind, "s" | "l" | "p"))
             || ((case.starts_with("dispense_")
                 || case == "dispensers"
@@ -1249,7 +1389,7 @@ fn differences(expected: &str, actual: &str) -> Vec<String> {
             .map(|(want, got)| {
                 let kind = [
                     "s", "e", "l", "p", "x", "=", "m", "b", "v", "n", "u", "c", "d", "display",
-                    "eject", "sky", "ordered",
+                    "eject", "sky", "ordered", "slots", "pull",
                 ]
                 .into_iter()
                 .find(|kind| want.1.get(kind) != got.1.get(kind))

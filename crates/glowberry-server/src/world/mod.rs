@@ -178,6 +178,7 @@ impl LightWorld for Loaded<'_> {
 #[cfg(test)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Traced {
+    Ticker(BlockPos),
     Set(BlockPos, BlockState),
     // The vanilla probe observes requests, even those that never run.
     Event(scheduled::BlockEvent),
@@ -277,6 +278,54 @@ enum TickerStatus {
 }
 
 impl InventoryTicker {
+    /// A loaded chunk registers tickers in the iteration order of its fastutil
+    /// position map. Rebuild only the slot indices, including non-ticking block
+    /// entities because they affect collisions and when the table doubles.
+    fn load_chunk(tickers: &mut Vec<Self>, pos: ChunkPos, chunk: &Chunk) {
+        let entries = &chunk.block_entities;
+        let mut ticking = entries.iter().filter(|entry| entry.data.ticks_in_order());
+        let Some(first) = ticking.next() else { return };
+        if ticking.next().is_none() {
+            tickers.push(Self::for_entity(first.pos.world_pos(pos), &first.data));
+            return;
+        }
+
+        let insert = |slots: &mut [u32], index: u32| {
+            let at = entries[index as usize].pos.world_pos(pos);
+            let hash =
+                at.z.wrapping_mul(31)
+                    .wrapping_add(at.y)
+                    .wrapping_mul(31)
+                    .wrapping_add(at.x) as u32;
+            let mixed = hash.wrapping_mul(0x9e37_79b9);
+            let mask = slots.len() - 1;
+            let mut slot = (mixed ^ (mixed >> 16)) as usize & mask;
+            while slots[slot] != u32::MAX {
+                slot = (slot + 1) & mask;
+            }
+            slots[slot] = index;
+        };
+        // Chunk storage already follows the saved y, z, x order. A resize
+        // visits the old slots backwards, just like the final traversal.
+        let mut slots = smallvec::SmallVec::<[u32; 32]>::from_buf([u32::MAX; 32]);
+        for index in 0..entries.len() {
+            insert(&mut slots, index as u32);
+            if index == slots.len() * 3 / 4 {
+                let mut larger = smallvec::smallvec![u32::MAX; slots.len() * 2];
+                for &old in slots.iter().rev().filter(|&&i| i != u32::MAX) {
+                    insert(&mut larger, old);
+                }
+                slots = larger;
+            }
+        }
+        for index in slots.into_iter().rev().filter(|&i| i != u32::MAX) {
+            let entry = &entries[index as usize];
+            if entry.data.ticks_in_order() {
+                tickers.push(Self::for_entity(entry.pos.world_pos(pos), &entry.data));
+            }
+        }
+    }
+
     fn for_entity(pos: BlockPos, data: &BlockEntityData) -> Self {
         let mut ticker = Self::new(pos);
         if let BlockEntityData::Storage(storage) = data
@@ -1157,12 +1206,6 @@ impl World {
                         }
                         let mut running_clock = false;
                         for entry in &mut chunk.block_entities {
-                            if entry.data.ticks_in_order() {
-                                self.inventory_tickers.push(InventoryTicker::for_entity(
-                                    entry.pos.world_pos(pos),
-                                    &entry.data,
-                                ));
-                            }
                             if let Some(storage) = entry.as_storage_mut()
                                 && storage.kind == StorageKind::Hopper
                             {
@@ -1211,10 +1254,9 @@ impl World {
                                     .set((self.time as u16).wrapping_sub(2));
                                 hopper.activate_cooldown(self.time.saturating_sub(1));
                                 chunk.set_block_entity(local, BlockEntityData::Storage(hopper));
-                                self.inventory_tickers
-                                    .push(InventoryTicker::new(local.world_pos(pos)));
                             }
                         }
+                        InventoryTicker::load_chunk(&mut self.inventory_tickers, pos, &chunk);
                         self.spawner_tickers.extend(
                             chunk
                                 .block_entities
@@ -2118,6 +2160,10 @@ impl World {
         let at = ChunkPos::of_block(pos);
         let chunk = self.chunks.get(&at)?;
         let entry = chunk.block_entity(local)?;
+        #[cfg(test)]
+        if let Some(trace) = &mut self.trace {
+            trace.push(Traced::Ticker(pos));
+        }
         let hopper = match &entry.data {
             BlockEntityData::Display(d) if d.contents.playing() => {
                 use crate::block_entity::display::Contents;

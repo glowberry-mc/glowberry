@@ -37,6 +37,8 @@ const SMOKE: i32 = 2000;
 pub enum Dispense {
     /// Thrown out as an item.
     Drop(ItemStack),
+    /// A dropper facing no block inventory checks for a vehicle before ejecting.
+    TryVehicle(usize, ItemStack),
     /// A crafter checks vehicles only in the absence of a block inventory.
     Craft {
         stack: ItemStack,
@@ -118,8 +120,9 @@ pub(crate) fn fire(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState)
     let facing = state.get(FACING).unwrap_or(Direction::North);
     let pulse = Pulse { pos, facing, slot };
     if state.block() == block::DROPPER.block() {
-        if !pulse.insert(level, &stack.with_count(1)) {
-            pulse.drop(level, &stack);
+        let one = stack.with_count(1);
+        if !pulse.insert(level, &one) {
+            pulse.release(level, Dispense::TryVehicle(slot, one));
         }
         return;
     }
@@ -150,8 +153,14 @@ impl Pulse {
             return false;
         };
         target.unpack(world);
-        if target.insert(world, self.facing.opposite(), one, None) == 1 {
-            take(world, self.pos, self.slot);
+        let face = self.facing.opposite();
+        let accepted = if let Some(push) = target.rules.push_one {
+            push(level, front, face, one)
+        } else {
+            target.insert(world, face, one, None) == 1
+        };
+        if accepted {
+            take(level.world_mut().unwrap(), self.pos, self.slot);
             let (first, second) = target.positions();
             crate::block::display::changed(level, first);
             if let Some(second) = second {
@@ -162,7 +171,12 @@ impl Pulse {
         true
     }
 
-    fn drop(self, level: &mut BlockWorld<'_>, stack: &ItemStack) {
+    pub(crate) fn transferred(self, level: &mut BlockWorld<'_>) {
+        take(level.world_mut().unwrap(), self.pos, self.slot);
+        redstone::notify_comparators(level, self.pos);
+    }
+
+    pub(crate) fn drop(self, level: &mut BlockWorld<'_>, stack: &ItemStack) {
         self.release(level, Dispense::Drop(stack.with_count(1)));
         self.consume(level, Feedback::Click);
     }

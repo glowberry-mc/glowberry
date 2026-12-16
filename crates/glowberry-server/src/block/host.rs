@@ -273,7 +273,10 @@ impl Policy for World {
     fn pause(item: &Dispense) -> bool {
         matches!(
             item,
-            Dispense::Target(..) | Dispense::Finish(..) | Dispense::Craft { .. }
+            Dispense::TryVehicle(..)
+                | Dispense::Target(..)
+                | Dispense::Finish(..)
+                | Dispense::Craft { .. }
         )
     }
     fn dispense(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {

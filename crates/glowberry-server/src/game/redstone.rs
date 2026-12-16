@@ -207,6 +207,20 @@ impl super::Game {
     pub(super) fn dispense(&mut self, pos: BlockPos, facing: Direction, item: Dispense) {
         let step = facing.step().map(f64::from);
         match item {
+            Dispense::TryVehicle(slot, one) => {
+                let pulse = crate::block::dispenser::Pulse { pos, facing, slot };
+                let vehicle = self.container_vehicle(crate::block::relative(pos, facing));
+                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                if let Some(vehicle) = vehicle {
+                    if self.entities.cargo_mut(vehicle).insert(&one) == 1 {
+                        pulse.transferred(&mut level);
+                    }
+                } else {
+                    pulse.drop(&mut level, &one);
+                }
+                let effects = level.effects;
+                self.apply_effects(effects);
+            }
             Dispense::Finish(slot, pending) => {
                 let pulse = crate::block::dispenser::Pulse { pos, facing, slot };
                 let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
