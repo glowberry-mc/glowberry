@@ -1493,7 +1493,7 @@ impl Mob {
         let [x, y, z] = self.pos;
         let landing = crate::vitals::Landing {
             distance,
-            floor: terrain.block(block_at([x, y - 0.01, z])),
+            rule: terrain.landing_rule(terrain.block(block_at([x, y - 0.01, z]))),
         };
         result.landing = Some(landing);
         if self.ty.fall_damage && !in_lava {
@@ -1715,7 +1715,8 @@ impl Mob {
                 moved = collide(terrain, &b, self.vel);
             }
         }
-        self.on_ground = moved.landed(self.vel[1]);
+        let down = self.vel[1];
+        self.on_ground = moved.landed(down);
         for axis in 0..3 {
             self.pos[axis] += moved.delta[axis];
             if caught || web || moved.collided[axis] {
@@ -1747,6 +1748,13 @@ impl Mob {
         }
         if self.on_ground {
             self.land(terrain, moved.delta[1], in_lava, &mut result);
+            if moved.landed(down)
+                && !caught
+                && !web
+                && let Some(landing) = result.landing
+            {
+                self.vel[1] = self.vel[1].max(landing.rule.rebound(down, moved.delta[1]));
+            }
             let stride = if self.ty.hooks.block_steps {
                 1. / 0.6
             } else {
@@ -1806,10 +1814,8 @@ impl Mob {
                 0.8
             } else if airborne {
                 friction
-            } else if self.ty.hooks.flight == Some(FlightGoal::Roost) {
-                f64::from(0.98_f32)
             } else {
-                0.98
+                f64::from(0.98_f32)
             };
             friction
         };

@@ -189,6 +189,7 @@ fn plot(game: &mut Game, name: &str) {
         "honey" => blocks::HONEY_BLOCK,
         "soul" => blocks::SOUL_SAND,
         "slime" | "sneak" => blocks::SLIME_BLOCK,
+        "bed" | "bed_sneak" => blocks::WHITE_BED,
         _ => blocks::STONE,
     };
     let cover = match name {
@@ -201,7 +202,7 @@ fn plot(game: &mut Game, name: &str) {
     };
     game.world.set_block(FLOOR, floor);
     game.world.set_block(FEET, cover);
-    game.set_sneaking(0, matches!(name, "sneak" | "edge"));
+    game.set_sneaking(0, matches!(name, "sneak" | "bed_sneak" | "edge"));
 }
 
 #[test]
@@ -575,10 +576,15 @@ fn player_packets_and_flight_match_vanilla() {
                 game.players[0].last_tick_position[1] = 110.;
                 let mut speed = 0.;
                 let mut y = 110_f64;
-                while y > 100. {
+                let top = if f[1].starts_with("bed") {
+                    99.5625
+                } else {
+                    100.
+                };
+                while y > top {
                     speed = (speed - 0.08) * 0.98;
-                    y = (y + speed).max(100.);
-                    report(&mut game, y, 8.5, y == 100.);
+                    y = (y + speed).max(top);
+                    report(&mut game, y, 8.5, y == top);
                     game.tick_movement(0);
                     game.tick_player_use(0);
                 }
@@ -586,6 +592,14 @@ fn player_packets_and_flight_match_vanilla() {
                 close(p.position[1], f[2]);
                 assert_eq!(20. - p.vitals.health, n(3) as f32, "{line}");
                 close(p.motion.velocity()[1], f[4]);
+                if n(4) > 0. {
+                    let next = n(2) + n(4);
+                    report(&mut game, next, 8.5, false);
+                    let p = &game.players[0];
+                    assert!(p.awaiting_teleport.is_none(), "{line}");
+                    assert_eq!(p.position[1], next);
+                    assert_eq!(p.vitals.fall_distance, 0.);
+                }
             }
             "slide" => {
                 game.world

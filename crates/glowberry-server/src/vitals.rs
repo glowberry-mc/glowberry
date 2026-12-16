@@ -2,6 +2,7 @@
 //! state and arithmetic: the game thread applies the outcomes (packets,
 //! death) and decides who is exempt by game mode.
 
+use crate::block::LandingRule;
 pub use glowberry_anvil::Difficulty;
 
 pub const MAX_HEALTH: f32 = 20.0;
@@ -224,13 +225,13 @@ pub fn armour_fraction(damage: f32, points: f32, toughness: f32) -> f32 {
 #[derive(Clone, Copy)]
 pub struct Landing {
     pub distance: f64,
-    pub floor: glowberry_data::BlockState,
+    pub rule: LandingRule,
 }
 
 impl Landing {
     pub fn damage(self, jump_boost: u16, crouching: bool) -> (DamageKind, f32) {
         let bonus = f64::from(jump_boost);
-        if crate::block::upwards_icicle_tip(self.floor) {
+        if self.rule == LandingRule::Stalagmite {
             return (
                 DamageKind::Stalagmite,
                 fall_damage(self.distance + 2.5 - bonus, 2.0),
@@ -238,12 +239,10 @@ impl Landing {
         }
         // A bed halves the distance before the safe allowance. Hay and
         // honey reduce the damage after that allowance.
-        let (distance, multiplier) = match self.floor.block().name() {
-            "minecraft:hay_block" | "minecraft:honey_block" => (self.distance, 0.2),
-            "minecraft:slime_block" if !crouching => (self.distance, 0.0),
-            _ if glowberry_data::tags::block::BEDS.contains(self.floor.block().0) => {
-                (self.distance * 0.5, 1.0)
-            }
+        let (distance, multiplier) = match self.rule {
+            LandingRule::Cushioned => (self.distance, 0.2),
+            LandingRule::Slime if !crouching => (self.distance, 0.0),
+            LandingRule::Bed => (self.distance * 0.5, 1.0),
             _ => (self.distance, 1.0),
         };
         (DamageKind::Fall, fall_damage(distance - bonus, multiplier))

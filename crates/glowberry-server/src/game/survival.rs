@@ -1155,12 +1155,12 @@ impl Game {
             let floor = self
                 .world
                 .block(crate::entity::mob::block_at([x, y - 0.2, z]));
+            let rule = self.world.block_rules.landing(floor);
             // In the packet trace sneaking suppresses the bounce, but
             // neither player landing on slime takes damage.
-            if floor == glowberry_data::block::SLIME_BLOCK {
-                self.players[index].bounce();
-            } else {
-                self.hurt_from_landing(index, vitals::Landing { distance, floor });
+            self.players[index].bounce(rule);
+            if rule != crate::block::LandingRule::Slime {
+                self.hurt_from_landing(index, vitals::Landing { distance, rule });
             }
         }
         if crate::entity::mob::block_at(from) != crate::entity::mob::block_at(to) {
@@ -2012,10 +2012,11 @@ mod tests {
 
     #[test]
     fn soft_blocks_cushion_falls() {
+        let rules = crate::block::Rules::vanilla();
         let damage = |floor, crouching| {
             vitals::Landing {
                 distance: 10.,
-                floor,
+                rule: rules.landing(floor),
             }
             .damage(0, crouching)
             .1

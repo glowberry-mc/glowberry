@@ -528,6 +528,7 @@ public final class MobProbe {
                     case "aquatic-reload" -> aquaticReload(server.overworld());
                     case "camel-idle" -> camelIdle(server.overworld());
                     case "mounts", "mount-spawns" -> mounts(server.overworld(), args[0].equals("mount-spawns"));
+                    case "bounce" -> bounce(server.overworld());
                     case "riding" -> riding(server.overworld());
                     case "jockeys" -> jockeys(server.overworld());
                     case "projectiles" -> projectiles(server.overworld());
@@ -3550,6 +3551,52 @@ public final class MobProbe {
             world.tick(() -> true);
             player.doTick();
             dump.printf("corpse %d %s %s %s%n", tick, pig.isRemoved(), player.isPassenger(), vector(player.position()));
+        }
+    }
+
+    static void bounce(ServerLevel world) throws Exception {
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, world.getServer());
+        forceArea(world, 0);
+        // Remove voluntary jumps without disabling gravity or travel.
+        var goals = Mob.class.getDeclaredField("goalSelector");
+        goals.setAccessible(true);
+        var player = anchor(world, 700, 1.5, 100, 8.5, false);
+        var floor = new BlockPos(8, 99, 8);
+        var bed = BuiltInRegistries.BLOCK.getValue(Identifier.parse("minecraft:white_bed"));
+        for (var block : List.of(Blocks.SLIME_BLOCK, bed)) {
+            world.setBlockAndUpdate(floor, block.defaultBlockState());
+            for (int height : new int[]{1, 4, 10}) {
+                for (String kind : List.of("pig", "ridden", "chicken", "slime")) {
+                    var type = switch (kind) {
+                        case "chicken" -> EntityTypes.CHICKEN;
+                        case "slime" -> EntityTypes.SLIME;
+                        default -> EntityTypes.PIG;
+                    };
+                    boolean ridden = kind.equals("ridden");
+                    var mob = ridden ? fallingPig(world, player, 100 + height)
+                        : placeMob(world, type.create(world, EntitySpawnReason.COMMAND), 8.5, 100 + height, 8.5);
+                    mob.setNoGravity(false);
+                    mob.getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(0);
+                    // A size one slime can die on the highest bed drop.
+                    if (mob instanceof net.minecraft.world.entity.monster.cubemob.Slime slime) slime.setSize(4, true);
+                    ((net.minecraft.world.entity.ai.goal.GoalSelector) goals.get(mob)).removeAllGoals(g -> true);
+                    dump.printf("drop %s %s %d%n", BuiltInRegistries.BLOCK.getKey(block).getPath(), kind, height);
+                    int grounded = 0;
+                    for (int tick = 0; tick < 600 && grounded < 5; tick++) {
+                        world.tick(() -> true);
+                        if (ridden) player.doTick();
+                        dump.printf("tick %d %s %s %s %s %s%n", tick, mob.getY(), mob.getDeltaMovement().y,
+                            mob.onGround(), ridden ? player.getY() : 0, ridden ? player.getDeltaMovement().y : 0);
+                        grounded = mob.onGround() ? grounded + 1 : 0;
+                    }
+                    if (grounded < 5) throw new IllegalStateException("Did not settle: " + kind);
+                    if (ridden) {
+                        player.stopRiding();
+                        player.setPos(1.5, 100, 8.5);
+                    }
+                    mob.discard();
+                }
+            }
         }
     }
 
