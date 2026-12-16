@@ -31,12 +31,17 @@ fn light_share(ticks: i64) -> f32 {
 }
 
 /// How many light levels the sky has lost to the hour and the weather.
-/// Rain takes five sixteenths of what the night would leave, and thunder,
-/// which is only as strong as the rain, the same again.
 pub fn darken(ticks: i64, rain: f32, thunder: f32) -> u8 {
-    let above_night = 15.0 * (light_share(ticks) - NIGHT);
-    let weather = (1.0 - rain * 0.3125) * (1.0 - thunder * rain * 0.3125);
-    let level = 15.0 * NIGHT + above_night * weather;
+    darken_light(light_share(ticks), rain, thunder * rain)
+}
+
+/// Apply weather to the day timeline's light share. Thunder here is already
+/// scaled by rain, so only the remaining rain gets the ordinary rain factor.
+pub fn darken_light(share: f32, rain: f32, storm: f32) -> u8 {
+    const RAIN_LOSS: f32 = 5.0 / 16.0;
+    const STORM_LOSS: f32 = 1.0 - (1.0 - RAIN_LOSS) * (1.0 - RAIN_LOSS);
+    let weather = (1.0 - (rain - storm) * RAIN_LOSS) * (1.0 - storm * STORM_LOSS);
+    let level = 15.0 * NIGHT + 15.0 * (share - NIGHT) * weather;
     (15.0 - level) as u8
 }
 
@@ -85,6 +90,10 @@ mod tests {
         ] {
             assert_eq!(darken(ticks, 0.0, 0.0), expected, "at {ticks}");
         }
+        // Noon in the daylight layout, 41 ticks into thunder over steady
+        // rain and 41 ticks into clearing both together.
+        assert_eq!(darken(6000, 1.0, 0.41), 3);
+        assert_eq!(darken(6000, 0.59, 0.59), 2);
         // Settled rain and thunder at noon, at dusk and at night.
         assert_eq!(darken(6000, 1.0, 0.0), 3);
         assert_eq!(darken(6000, 1.0, 1.0), 5);

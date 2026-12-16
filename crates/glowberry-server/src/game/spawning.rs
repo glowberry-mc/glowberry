@@ -991,9 +991,7 @@ pub(super) fn sky_darken(time: i64, rain: f32, thunder: f32) -> u8 {
         });
     let progress = (time - from) as f32 / (to - from) as f32;
     let sky = start + (end - start) * progress;
-    // Rain and thunder cut the daylight contribution above the night floor.
-    let weather = (1.0 - rain * 5.0 / 16.0) * (1.0 - thunder * 5.0 / 16.0);
-    (11.0 - (15.0 * sky - 4.0) * weather) as u8
+    crate::world::sky::darken_light(sky, rain, thunder)
 }
 
 fn walk_step(random: &mut CarverRandom) -> [i32; 2] {
