@@ -254,3 +254,40 @@ static HEART: Behaviour = Behaviour {
     },
     ..Behaviour::PILLAR
 };
+
+/// Whether a projectile may break a block, checking the shooter's permissions
+/// and `minecraft:projectiles_can_break_blocks`.
+pub(in crate::block::vanilla) fn projectile_may_break(
+    level: &BlockWorld<'_>,
+    hit: crate::block::ProjectileHit,
+) -> bool {
+    hit.may_break
+        && level.world().is_none_or(|w| {
+            w.game_rules()
+                .get_bool("minecraft:projectiles_can_break_blocks", true)
+        })
+}
+
+/// Breaks a block struck by a projectile when allowed, dropping its loot with
+/// an entity breaker so tables requiring `entity_properties` (e.g. chorus
+/// flowers) drop their item.
+pub(in crate::block::vanilla) fn break_by_projectile(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    state: BlockState,
+    hit: crate::block::ProjectileHit,
+) {
+    if !projectile_may_break(level, hit) {
+        return;
+    }
+    level.level_event(
+        None,
+        glowberry_protocol::packets::block::LevelEvent::DESTROY_BLOCK,
+        pos,
+        i32::from(state.id()),
+    );
+    level
+        .effects
+        .push(crate::block::Effect::EntityDrops { pos, state });
+    level.clear_block(pos);
+}

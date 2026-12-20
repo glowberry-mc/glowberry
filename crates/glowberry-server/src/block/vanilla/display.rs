@@ -284,7 +284,15 @@ fn click(
     true
 }
 
-fn shatter(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+fn shatter(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    state: BlockState,
+    hit: crate::block::ProjectileHit,
+) {
+    if !hit.is_impact() || !super::projectile_may_break(level, hit) {
+        return;
+    }
     use crate::loot::{self, Breaking};
     let cracked = set(state, glowberry_data::property::CRACKED, true);
     level.level_event(

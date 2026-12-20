@@ -143,7 +143,7 @@ pub(super) fn register(commands: &mut Dispatcher, improved_carts: bool) {
 
     let mut gamerule_root = literal("gamerule").requires(2);
     for rule in VANILLA_RULES {
-        if !rule.enabled(improved_carts) {
+        if !rule.enabled(|feature| improved_carts && feature == "minecraft:minecart_improvements") {
             continue;
         }
         let value_arg = match rule.kind {
@@ -735,6 +735,13 @@ fn gamerule_set(
         Some(&Argument::Int(v)) => RuleValue::Int(v),
         _ => unreachable!(),
     };
+    if game.world.game_rules().get(rule) == value {
+        return Err(CommandError::with_args(
+            "commands.gamerule.not_set",
+            [rule.name.to_owned().into(), value.to_string().into()],
+            None,
+        ));
+    }
     game.apply_game_rule(rule, value);
     context.result.set(Some(value.as_result()));
     feedback(

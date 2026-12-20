@@ -836,7 +836,8 @@ impl Game {
                         }
                     }
                 }
-                block::Effect::Drops { pos, state } => {
+                block::Effect::Drops { pos, state } | block::Effect::EntityDrops { pos, state } => {
+                    let breaker = matches!(effect, block::Effect::EntityDrops { .. });
                     if !self
                         .world
                         .game_rules()
@@ -852,7 +853,7 @@ impl Game {
                                     pos,
                                     tool: &ItemStack::EMPTY,
                                     metadata: None,
-                                    breaker: false,
+                                    breaker,
                                     luck: 0.0,
                                     explosion_radius: None,
                                     block_at: &|at| world.block(at),

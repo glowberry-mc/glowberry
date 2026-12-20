@@ -7,6 +7,7 @@ use crate::{
     rng::Rng,
     world::chunk::ChunkPos,
 };
+use glowberry_anvil::Difficulty;
 use glowberry_data::{ItemId, block as blocks, property::HONEY_LEVEL};
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{

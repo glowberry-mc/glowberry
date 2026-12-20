@@ -4,7 +4,8 @@ mod aquatic;
 mod bat;
 mod breeding;
 mod companions;
-pub(super) mod nether;
+pub(crate) mod nether;
+mod neutral;
 pub(super) mod utility;
 use crate::enchantments::{self as enchanting, Context as EnchantContext};
 use glowberry_data::enchantments::ValueKind;
@@ -449,9 +450,13 @@ impl Game {
             );
         }
         let mob = self.entities.mob(slot);
+        if !mob.no_ai && mob.health > 0.0 && mob.ty.hooks.neutral.is_some() {
+            self.tick_neutral_anger(slot);
+        }
+        let mob = self.entities.mob(slot);
         let target = if let Some(hostile) = &mob.ty.hostile {
             if !mob.no_ai && mob.health > 0.0 {
-                self.tick_neutral_anger(slot);
+                self.tick_zombified_alert(slot);
                 if let Some(admire) = self.piglin_items(slot) {
                     Some(admire)
                 } else if let Some(avoid) = self.hoglin_avoidance(slot) {
@@ -484,7 +489,8 @@ impl Game {
                 || mob.goals.in_love() > 0
                 || (mob.goal_target != 0
                     && mob.ty.hooks.swimmer.is_none()
-                    && mob.ty.hooks.mount.is_none()))
+                    && mob.ty.hooks.mount.is_none()
+                    && crate::entity::mob::vanilla::nether::anger(mob).is_none()))
             && (mob.ty.hostile.is_none() || (target.is_none() && !nether::hoglin_pacified(mob)))
         {
             self.animal_goal(slot, target).or(target)

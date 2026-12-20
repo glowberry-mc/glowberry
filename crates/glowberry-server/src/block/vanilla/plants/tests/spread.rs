@@ -117,7 +117,16 @@ fn tilt(rules: &Rules, f: &[&str]) {
         }
         if t == 0 {
             if f[2] == "true" {
-                behaviour.projectile_hit.unwrap()(&mut level, P, before);
+                behaviour.projectile_hit.unwrap()(
+                    &mut level,
+                    P,
+                    before,
+                    crate::block::ProjectileHit {
+                        entity_type: None,
+                        kind: crate::block::ProjectileKind::Arrow,
+                        may_break: true,
+                    },
+                );
             } else {
                 behaviour.stood_on.unwrap()(&mut level, P, before, 0.9375);
             }

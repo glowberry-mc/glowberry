@@ -63,6 +63,10 @@ pub(super) static ZOMBIFIED_PIGLIN: MobType = MobType {
     initial_state: [0; 5],
     sounds: &sounds!("zombified_piglin"),
     hooks: MobHooks {
+        neutral: Some(NeutralAnger {
+            universal_reset_on_hit: true,
+            ..NeutralAnger::DEFAULT
+        }),
         metadata: Some(|mob, values| values.push((16, EntityData::Bool(mob.age < 0)))),
         read_field: Some(|mob, key, value| match key {
             "IsBaby" => {
@@ -149,14 +153,37 @@ pub(crate) fn equip_mainhand(mob: &mut Mob, shared: &OnceLock<Arc<Compound>>, na
     }
 }
 
-pub fn anger(mob: &Mob) -> Option<(u128, i64)> {
-    let extra = mob.extra.as_ref()?;
-    Some((read_uuid(extra, "angry_at")?, extra.long("anger_end_time")?))
+/// Persistent anger state on a neutral mob (`anger_end_time` and optional `angry_at`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Anger {
+    /// Specific target UUID, or `None` when universally angry at any player.
+    pub target: Option<u128>,
+    /// Game tick when anger expires.
+    pub until: i64,
 }
 
-pub fn set_anger(mob: &mut Mob, target: u128, until: i64) {
+pub fn anger(mob: &Mob) -> Option<Anger> {
+    let extra = mob.extra.as_ref()?;
+    let until = extra.long("anger_end_time")?;
+    if until < 0 {
+        return None;
+    }
+    Some(Anger {
+        target: read_uuid(extra, "angry_at"),
+        until,
+    })
+}
+
+pub fn set_anger(mob: &mut Mob, target: Option<u128>, until: i64) {
     let data = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
-    data.insert("angry_at", uuid_words(target));
+    match target {
+        Some(uuid) => {
+            data.insert("angry_at", uuid_words(uuid));
+        }
+        None => {
+            data.remove("angry_at");
+        }
+    }
     data.insert("anger_end_time", until);
 }
 
@@ -165,6 +192,9 @@ pub fn clear_anger(mob: &mut Mob) {
         let data = Arc::make_mut(extra);
         data.remove("angry_at");
         data.remove("anger_end_time");
+        if data.is_empty() {
+            mob.extra = None;
+        }
     }
 }
 
@@ -427,6 +457,7 @@ pub(super) const PIGLIN_TYPE: MobType = MobType {
     initial_state: [0; 5],
     sounds: &sounds!("piglin"),
     hooks: MobHooks {
+        can_target_player: Some(crate::game::mobs::nether::piglin_may_target),
         metadata: Some(|mob, values| {
             values.extend([
                 (16, EntityData::Bool(immune_to_conversion(mob))),

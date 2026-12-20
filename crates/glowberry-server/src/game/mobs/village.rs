@@ -444,23 +444,11 @@ impl Game {
             min: std::array::from_fn(|i| bounds.min[i] - margin[i]),
             max: std::array::from_fn(|i| bounds.max[i] + margin[i]),
         };
-        if !snow
-            && mob.state[0] == 0
-            && let Some((uuid, until)) = crate::entity::mob::nether::anger(mob)
-            && until > self.world.game_time()
-        {
-            let universal = self
-                .world
-                .game_rules()
-                .get_bool("minecraft:universal_anger", false);
-            for (i, player) in self.players.iter().enumerate() {
-                if (universal || player.uuid.as_u128() == uuid) && hostile::attackable(player) {
-                    let d = distance_squared(mob.pos, player.position);
-                    if d < best {
-                        victim = Some(Living::Player(i));
-                        best = d;
-                    }
-                }
+        if !snow && let Some(i) = self.find_neutral_player(mob, range) {
+            let d = distance_squared(mob.pos, self.players[i].position);
+            if d < best {
+                victim = Some(Living::Player(i));
+                best = d;
             }
         }
         let area = Aabb {
@@ -511,6 +499,11 @@ impl Game {
     ) -> Option<Target> {
         let (mut target, eyes, _) = self.melee_target(victim);
         let id = victim.id(self);
+        if let Living::Player(i) = victim
+            && self.entities.mob(slot).goal_target != id
+        {
+            self.bind_neutral_target(slot, i);
+        }
         let mob = self.entities.mob_mut(slot);
         if snow && mob.goal_target != id {
             mob.state[1] = 20;

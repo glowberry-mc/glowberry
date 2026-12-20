@@ -241,6 +241,12 @@ pub enum Effect<D> {
         pos: BlockPos,
         state: BlockState,
     },
+    /// A block was broken by an entity (such as a projectile) with no tool,
+    /// satisfying loot conditions that require a breaker entity.
+    EntityDrops {
+        pos: BlockPos,
+        state: BlockState,
+    },
     /// An interaction produced a loose item without breaking the block.
     DropItem {
         pos: BlockPos,

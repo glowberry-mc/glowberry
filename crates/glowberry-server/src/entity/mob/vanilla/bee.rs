@@ -55,6 +55,13 @@ pub(super) static BEE: MobType = MobType {
         step: "",
     },
     hooks: MobHooks {
+        neutral: Some(NeutralAnger {
+            universal_reset_on_hit: true,
+            can_anger: Some(|mob| !has(mob, STUNG)),
+            on_clear: Some(|mob| set(mob, ROLLING, false)),
+            sync_metadata: true,
+            ..NeutralAnger::DEFAULT
+        }),
         flight: Some(FlightGoal::Pollinate),
         melee_kind: DamageKind::Sting,
         metadata: Some(|mob, values| {
@@ -64,7 +71,7 @@ pub(super) static BEE: MobType = MobType {
             ));
             values.push((
                 19,
-                EntityData::VarLong(nether::anger(mob).map_or(-1, |(_, end)| end)),
+                EntityData::VarLong(nether::anger(mob).map_or(-1, |a| a.until)),
             ));
         }),
         read_field: Some(read),

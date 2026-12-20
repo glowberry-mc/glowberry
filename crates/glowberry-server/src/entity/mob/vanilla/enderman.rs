@@ -66,6 +66,15 @@ pub(super) static ENDERMAN: MobType = MobType {
         step: "",
     },
     hooks: MobHooks {
+        neutral: Some(NeutralAnger {
+            universal_reset_on_hit: false,
+            on_clear: Some(|mob| {
+                if target(mob) != 0 {
+                    set_target(mob, 0);
+                }
+            }),
+            ..NeutralAnger::DEFAULT
+        }),
         metadata: Some(|mob, values| {
             values.extend([
                 (

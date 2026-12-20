@@ -157,51 +157,42 @@ impl super::Game {
         self.apply_effects(effects);
     }
 
-    /// Projectiles tilt dripleaves and pulse targets. Burning arrows can also ignite a dry block.
+    /// Projectiles tilt dripleaves, pulse targets and run each block's own
+    /// projectile-hit behaviour. Burning arrows can also ignite a dry block.
     pub(super) fn hit_target_block(
         &mut self,
         pos: BlockPos,
         point: [f64; 3],
         duration: u32,
         burning: bool,
-        projectile: (&str, u128),
+        projectile: (crate::block::ProjectileKind, &str, u128),
     ) -> Option<u8> {
         let mut score = None;
         let state = self.world.block(pos);
-        let block = state.block();
-        let breakable = block == glowberry_data::block::DECORATED_POT.block()
-            || block == glowberry_data::block::CHORUS_FLOWER.block()
-            || block == glowberry_data::block::POINTED_DRIPSTONE.block();
-        if breakable {
-            let (kind, owner) = projectile;
-            let rules = self.world.game_rules();
-            let allowed_kind = if block == glowberry_data::block::POINTED_DRIPSTONE.block() {
-                kind == "minecraft:trident"
-            } else {
-                glowberry_data::tags::entity_type::IMPACT_PROJECTILES
-                    .contains(glowberry_data::EntityTypeId::from_name(kind)?.0)
-            };
-            if !rules.get_bool("minecraft:projectiles_can_break_blocks", true)
-                || !allowed_kind
-                || (!rules.get_bool("minecraft:mob_griefing", true)
-                    && self.entities.find_mob_by_uuid(owner).is_some())
-                || self
-                    .players
-                    .iter()
-                    .position(|p| p.uuid.as_u128() == owner)
-                    .is_some_and(|i| {
-                        !self.players[i].game_mode.may_build() || self.spawn_protects(i, pos)
-                    })
-            {
-                return None;
-            }
-        }
+        let (kind, name, owner) = projectile;
+        let may_break = !((!self
+            .world
+            .game_rules()
+            .get_bool("minecraft:mob_griefing", true)
+            && self.entities.find_mob_by_uuid(owner).is_some())
+            || self
+                .players
+                .iter()
+                .position(|p| p.uuid.as_u128() == owner)
+                .is_some_and(|i| {
+                    !self.players[i].game_mode.may_build() || self.spawn_protects(i, pos)
+                }));
+        let hit = crate::block::ProjectileHit {
+            entity_type: glowberry_data::EntityTypeId::from_name(name),
+            kind,
+            may_break,
+        };
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
         if burning && crate::block::interactions::lightable(state) {
             let lit = state.with(glowberry_data::property::LIT, true).unwrap();
             level.set_block(pos, lit, crate::block::flags::DEFAULT);
-        } else if let Some(hit) = level.behaviour(state).projectile_hit {
-            hit(&mut level, pos, state);
+        } else if let Some(on_hit) = level.behaviour(state).projectile_hit {
+            on_hit(&mut level, pos, state, hit);
         } else if is_target(state) {
             score = Some(hit_target(&mut level, pos, state, point, duration));
         } else {

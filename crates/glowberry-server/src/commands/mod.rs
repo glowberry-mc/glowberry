@@ -1564,37 +1564,22 @@ impl From<Option<ConnId>> for FeedbackSource {
 pub(super) fn feedback(game: &Game, source: impl Into<Sender>, text: Text) {
     let source = source.into();
     let kind = match source {
-        Sender::Cart { track_output, .. } => {
-            if !track_output
-                || !game
-                    .world
-                    .game_rules()
-                    .get_bool("minecraft:command_block_output", true)
-            {
-                return;
-            }
-            FeedbackSource::CommandBlock
-        }
-        Sender::Branch(branch) => {
-            if branch.silent {
-                return;
-            }
-            if branch.cart {
-                if !game
-                    .world
-                    .game_rules()
-                    .get_bool("minecraft:command_block_output", true)
-                {
-                    return;
-                }
-                FeedbackSource::CommandBlock
-            } else {
-                branch.reply.into()
-            }
-        }
+        Sender::Cart { track_output, .. } if !track_output => return,
+        Sender::Branch(branch) if branch.silent => return,
+        Sender::Cart { .. } => FeedbackSource::CommandBlock,
+        Sender::Branch(branch) if branch.cart => FeedbackSource::CommandBlock,
+        Sender::Branch(branch) => branch.reply.into(),
         Sender::Player(i) => FeedbackSource::Player(game.players[i].conn),
         Sender::Console => FeedbackSource::Console,
     };
+    if matches!(kind, FeedbackSource::CommandBlock)
+        && !game
+            .world
+            .game_rules()
+            .get_bool("minecraft:command_block_output", true)
+    {
+        return;
+    }
     send_feedback(game, kind, &source.name(game), text);
 }
 
