@@ -11,7 +11,7 @@
 use glowberry_anvil::Difficulty;
 
 use super::{Game, Mob, Player, Slot, distance_squared, hostile};
-use crate::entity::mob::{self as stored, NeutralAnger};
+use crate::entity::mob::{self as stored, NeutralAnger, PendingAnger};
 
 /// Computes the expiry tick for a fresh or renewed persistent anger window
 /// (20 to 39 seconds, i.e. 400 to 780 ticks).
@@ -68,10 +68,13 @@ impl Game {
     /// Clears persistent anger, runs any type-specific cleanup and drops a
     /// player `goal_target`.
     pub(super) fn clear_neutral_anger(&mut self, slot: Slot) {
-        let Some(spec) = self.entities.mob(slot).ty.hooks.neutral else {
+        let mob = self.entities.mob(slot);
+        let Some(spec) = mob.ty.hooks.neutral else {
             return;
         };
-        let target_id = self.entities.mob(slot).goal_target;
+        let mob_id = mob.id;
+        let target_id = mob.goal_target;
+        self.entities.neutral_pending.remove(&mob_id);
         let targeting_player =
             target_id != 0 && self.players.iter().any(|p| p.entity_id == target_id);
         let mob = self.entities.mob_mut(slot);
@@ -87,7 +90,38 @@ impl Game {
         }
     }
 
-    /// Starts anger against `player` after a provocation (such as a hit).
+    /// Records a player provocation so persistent anger activates on the mob's
+    /// next goal update rather than at the hit itself.
+    pub(super) fn queue_neutral_anger(&mut self, slot: Slot, player: usize) -> bool {
+        let mob = self.entities.mob(slot);
+        let Some(spec) = mob.ty.hooks.neutral else {
+            return false;
+        };
+        let attacker = &self.players[player];
+        if mob.no_ai
+            || mob.health <= 0.0
+            || !hostile::attackable(attacker)
+            || spec.can_anger.is_some_and(|f| !f(mob))
+            || spec.may_anger_at.is_some_and(|f| !f(mob, attacker.uuid))
+        {
+            return false;
+        }
+        let mob_id = mob.id;
+        let attacker_uuid = attacker.uuid.as_u128();
+        self.entities
+            .neutral_pending
+            .insert(mob_id, PendingAnger::Hit(attacker_uuid));
+        true
+    }
+
+    /// Whether universal anger activated on this tick, delaying the first
+    /// rebind scan until the next goal update.
+    pub(super) fn neutral_scan_delayed(&self, mob_id: i32, now: i64) -> bool {
+        self.entities.neutral_pending.get(&mob_id) == Some(&PendingAnger::Activated(now))
+    }
+
+    /// Starts anger against `player` immediately (used on goal-update
+    /// activation and non-hit provocations such as hive disturbance).
     /// Returns whether anger was applied.
     pub(super) fn start_neutral_anger(&mut self, slot: Slot, player: usize) -> bool {
         let mob = self.entities.mob(slot);
@@ -103,6 +137,7 @@ impl Game {
         {
             return false;
         }
+        let mob_id = mob.id;
         let universal = self
             .world
             .game_rules()
@@ -117,9 +152,18 @@ impl Game {
             if let Some(clear) = spec.on_clear {
                 clear(mob);
             }
+            self.entities
+                .neutral_pending
+                .insert(mob_id, PendingAnger::Activated(now));
+        } else {
+            self.entities.neutral_pending.remove(&mob_id);
         }
+        let mob = self.entities.mob_mut(slot);
         if spec.sync_metadata {
             mob.sync.dirty = true;
+        }
+        if let Some(on_activate) = spec.on_activate {
+            on_activate(self, slot, player);
         }
         true
     }
@@ -152,8 +196,9 @@ impl Game {
         bind_target(self.entities.mob_mut(slot), uuid, now, &mut self.rng);
     }
 
-    /// Advances persistent anger for any neutral mob: expires old anger,
-    /// forgives creative/spectator targets and dead targets (under
+    /// Advances persistent anger for any neutral mob: activates queued hit
+    /// provocations on the mob's goal update, expires old anger, forgives
+    /// creative/spectator targets and dead targets (under
     /// `forgive_dead_players`), and renews expiry while actively targeting its
     /// bound anger target.
     pub(super) fn tick_neutral_anger(&mut self, slot: Slot) {
@@ -161,10 +206,28 @@ impl Game {
         let Some(spec) = mob.ty.hooks.neutral else {
             return;
         };
+        let mob_id = mob.id;
+        let now = self.world.game_time();
+        match self.entities.neutral_pending.get(&mob_id).copied() {
+            Some(PendingAnger::Hit(attacker_uuid)) if mob.goal_update() => {
+                self.entities.neutral_pending.remove(&mob_id);
+                if let Some(index) = self
+                    .players
+                    .iter()
+                    .position(|p| p.uuid.as_u128() == attacker_uuid)
+                {
+                    self.start_neutral_anger(slot, index);
+                }
+            }
+            Some(PendingAnger::Activated(at)) if at != now => {
+                self.entities.neutral_pending.remove(&mob_id);
+            }
+            _ => {}
+        }
+        let mob = self.entities.mob(slot);
         let Some(state) = stored::anger(mob) else {
             return;
         };
-        let now = self.world.game_time();
         let forgive_dead = self
             .world
             .game_rules()
@@ -265,9 +328,13 @@ impl Game {
             return Some(index);
         }
         let state = stored::anger(mob)?;
-        // Universal anger (`angry_at = None`) acquires a player on the usual
-        // 1-in-5 goal-update scan rather than binding on the very first tick.
-        if state.target.is_none() && (!mob.goal_update() || self.rng.below(5) != 0) {
+        // Universal anger (`angry_at = None`) starts scanning one goal update
+        // after activation, rolling 1-in-5 per 2-tick goal update.
+        if state.target.is_none()
+            && (!mob.goal_update()
+                || self.neutral_scan_delayed(mob.id, now)
+                || self.rng.below(5) != 0)
+        {
             let id = mob.goal_target;
             if id != 0 && self.players.iter().any(|p| p.entity_id == id) {
                 self.entities.mob_mut(slot).goal_target = 0;

@@ -387,7 +387,23 @@ pub fn renew_anger(mob: &mut Mob, until: i64) {
 
 pub(crate) type NeutralHitHook = fn(&mut crate::game::Game, super::Slot, usize);
 
+/// Short-lived provocation and scan-delay state for a neutral mob, keyed by
+/// entity id in [`super::Entities::neutral_pending`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PendingAnger {
+    /// Hurt by the player with this UUID; persistent anger activates on the
+    /// mob's next goal update rather than at the hit.
+    Hit(u128),
+    /// Universal anger activated on this game tick; target scans skip the
+    /// activation goal update and start one goal update later.
+    Activated(i64),
+}
+
 /// Neutral-mob anger and forgiveness rules, configured per type on [`MobHooks::neutral`].
+///
+/// This hook manages the anger state machine (deferred hit activation, expiry,
+/// forgiveness and `universal_anger`). Acting on anger to chase and attack a
+/// target still requires either [`MobType::hostile`] or a custom goal.
 #[derive(Clone, Copy, Debug)]
 pub struct NeutralAnger {
     /// Optional gate for whether this mob may hold anger at all (e.g. an
@@ -400,8 +416,11 @@ pub struct NeutralAnger {
     /// or an enderman's stared/creepy target state).
     pub on_clear: Option<fn(&mut Mob)>,
     /// Optional provocation handler when a player hurts this mob. When `None`,
-    /// the shared neutral hit path starts persistent anger directly.
+    /// the shared neutral hit path queues anger activation for the mob's next
+    /// goal update.
     pub(crate) on_hit: Option<NeutralHitHook>,
+    /// Optional callback run right after persistent anger is applied on a mob.
+    pub(crate) on_activate: Option<NeutralHitHook>,
     /// Whether changing anger marks entity metadata dirty.
     pub sync_metadata: bool,
     /// Whether Peaceful difficulty stops the mob from targeting players.
@@ -414,6 +433,7 @@ impl NeutralAnger {
         may_anger_at: None,
         on_clear: None,
         on_hit: None,
+        on_activate: None,
         sync_metadata: false,
         peaceful_passive: true,
     };

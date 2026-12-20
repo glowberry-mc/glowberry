@@ -784,6 +784,25 @@ impl Game {
     /// Runs a block's effects: events and sounds to players, scheduled
     /// ticks, and loot from blocks that broke on their own.
     pub(super) fn apply_effects(&mut self, effects: impl IntoIterator<Item = block::Effect>) {
+        self.apply_effects_with(effects, None);
+    }
+
+    /// Runs a block's effects while collecting item drops into `deferred`
+    /// instead of spawning them immediately, keeping freshly broken block
+    /// drops out of an ensuing wind charge burst.
+    pub(super) fn apply_effects_deferring_drops(
+        &mut self,
+        effects: impl IntoIterator<Item = block::Effect>,
+        deferred: &mut Vec<block::Effect>,
+    ) {
+        self.apply_effects_with(effects, Some(deferred));
+    }
+
+    fn apply_effects_with(
+        &mut self,
+        effects: impl IntoIterator<Item = block::Effect>,
+        mut deferred_drops: Option<&mut Vec<block::Effect>>,
+    ) {
         let mut rest = smallvec::SmallVec::<[block::Effect; 4]>::new();
         #[cfg(test)]
         let effects = effects.into_iter().enumerate();
@@ -808,6 +827,16 @@ impl Game {
                         trace.push(sent);
                     }
                 }
+            }
+            if matches!(
+                effect,
+                block::Effect::DropItem { .. }
+                    | block::Effect::Drops { .. }
+                    | block::Effect::EntityDrops { .. }
+            ) && let Some(out) = deferred_drops.as_deref_mut()
+            {
+                out.push(effect);
+                continue;
             }
             match effect {
                 block::Effect::ScheduleTick { pos, block, delay } => {

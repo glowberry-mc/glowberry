@@ -478,10 +478,11 @@ fn projectiles_can_break_blocks_controls_chorus_flower_and_dripstone() {
     game.shutdown();
 }
 
-/// Vanilla black-box recordings (`wind.py`, `wc-v.json`, `probe_bb_out.json`)
-/// show a wind charge breaking a chorus flower leaves the dropped flower within
-/// ~2.5 blocks (always within 4 blocks) because the wind burst runs before the
-/// block's projectile hit spawns the new item.
+/// Vanilla black-box recordings (`wind.py`, `wc-v.json`, `rs/t2/vanilla.txt`)
+/// show a wind charge breaking a chorus flower reacts to the struck block first
+/// and keeps the flower's drop out of the wind burst: horizontal hits leave the
+/// drop within 4 blocks and a downward hit lets the drop pop upward instead of
+/// slamming it onto the base block.
 #[test]
 fn wind_charge_chorus_flower_drop_stays_near_block() {
     let (_dir, mut game, _out) = joined_game();
@@ -531,6 +532,35 @@ fn wind_charge_chorus_flower_drop_stays_near_block() {
             d <= 4.0,
             "run {run}: chorus_flower flung to {:?} (distance {d:.2} > 4.0)",
             drops[0].1
+        );
+    }
+
+    // Downward wind charge (as in `wind_chorus`): the drop pops upward rather
+    // than being pushed onto the end stone at y = -59.0.
+    for run in 0..8 {
+        game.entities.remove_where(|_, _| true);
+        game.world.set_block(base, block::END_STONE);
+        game.world.set_block(flower, block::CHORUS_FLOWER);
+        let nbt = Compound::new().with(
+            "Motion",
+            vec![Tag::Double(0.0), Tag::Double(-1.5), Tag::Double(0.0)],
+        );
+        game.summon("minecraft:wind_charge", [10.5, -56.5, 0.5], nbt)
+            .unwrap();
+        // Tick 1 moves into the flower and breaks it; tick 2 lets the drop rise.
+        game.tick();
+        game.tick();
+        assert!(game.world.block(flower).data().is_air());
+        let y = game
+            .entities
+            .slots()
+            .filter(|s| s.pool() == crate::entity::ITEMS)
+            .map(|s| game.entities.item(s).pos[1])
+            .next()
+            .expect("expected chorus_flower drop");
+        assert!(
+            y > -58.8,
+            "run {run}: downward wind burst pushed drop down to y={y:.3}"
         );
     }
 
@@ -637,12 +667,18 @@ impl AngerArena {
             find_rule("forgive_dead_players").unwrap(),
             RuleValue::Bool(forgive),
         );
-        for (idx, pos, yaw) in [(0, [2.5, -60.0, 2.5], -90.0), (1, [6.5, -60.0, 2.5], 0.0)] {
+        let alice_x = if mob_name == "bee" { 2.0 } else { 2.5 };
+        for (idx, pos, yaw) in [
+            (0, [alice_x, -60.0, 2.5], -90.0),
+            (1, [6.5, -60.0, 2.5], 0.0),
+        ] {
             let p = &mut game.players[idx];
             p.game_mode = GameMode::Survival;
             p.vitals = Default::default();
             p.effects = Default::default();
             p.spawn_protection = 0;
+            p.keep_alive_pending = None;
+            p.keep_alive_sent = std::time::Instant::now();
             p.position = pos;
             p.yaw = yaw;
             p.pitch = 0.0;
@@ -736,6 +772,7 @@ impl AngerArena {
                 0,
                 play::Serverbound::ClientCommand(play::ClientCommand::Respawn),
             );
+            game.run_travels();
         }
         // Move bystander B far away and bring original attacker A back in survival.
         game.players[1].position = [6.5, -60.0, 40.5];
@@ -766,6 +803,89 @@ impl AngerArena {
         Some((bystander_hurt, angerer_hurt_later))
     }
 
+    fn bind_state(&mut self, mob_name: &str, ua: bool, k: usize) -> &'static str {
+        let game = &mut self.game;
+        game.entities.remove_where(|_, _| true);
+        game.world
+            .set_game_rule(find_rule("universal_anger").unwrap(), RuleValue::Bool(ua));
+        let alice_x = if mob_name == "bee" { 2.0 } else { 2.5 };
+        for (idx, pos, yaw) in [
+            (0, [alice_x, -60.0, 2.5], -90.0),
+            (1, [6.5, -60.0, 2.5], 0.0),
+        ] {
+            let p = &mut game.players[idx];
+            p.game_mode = GameMode::Survival;
+            p.vitals = Default::default();
+            p.effects = Default::default();
+            p.spawn_protection = 0;
+            p.keep_alive_pending = None;
+            p.keep_alive_sent = std::time::Instant::now();
+            p.position = pos;
+            p.yaw = yaw;
+            p.pitch = 0.0;
+            p.awaiting_teleport = None;
+            let id = p.entity_id;
+            p.effects.add(
+                id,
+                crate::effects::Effect::new(
+                    crate::effects::EffectId::named("minecraft:resistance").unwrap(),
+                    2400,
+                    2,
+                    false,
+                ),
+            );
+        }
+        let y = if mob_name == "bee" { -59.5 } else { -60.0 };
+        let slot = game
+            .summon(
+                &format!("minecraft:{mob_name}"),
+                [3.5, y, 2.5],
+                Compound::new().with("PersistenceRequired", true),
+            )
+            .unwrap();
+        let mob_id = game.entities.mob(slot).id;
+        for _ in 0..10 {
+            game.tick();
+        }
+        if let Some(s) = game.entities.by_id(mob_id) {
+            let before = game.entities.mob(s).pos;
+            let mob = game.entities.mob_mut(s);
+            mob.pos = [3.5, y, 2.5];
+            mob.vel = [0.0; 3];
+            game.entities.refile(s, before);
+        }
+        game.players[0].tracking.insert(mob_id);
+        let hp = game.entities.mob(slot).health;
+        game.handle_packet(0, play::Serverbound::Attack(mob_id));
+        assert!(
+            game.entities.mob(slot).health < hp,
+            "attack did not land on {mob_name}"
+        );
+        for _ in 0..k {
+            game.tick();
+            game.players[0].vitals.health = 20.0;
+            game.players[1].vitals.health = 20.0;
+        }
+        drain(&mut self.alice);
+        drain(&mut self.bob);
+        let a = game.players[0].uuid.as_u128();
+        let b = game.players[1].uuid.as_u128();
+        match game
+            .entities
+            .by_id(mob_id)
+            .map(|s| crate::entity::mob::anger(game.entities.mob(s)))
+        {
+            None => "gone",
+            Some(None) => "calm",
+            Some(Some(st)) => match st.target {
+                None => "unbound",
+                Some(t) if t == a => "A",
+                Some(t) if t == b => "B",
+                Some(_) => "other",
+            },
+        }
+    }
+
     fn shutdown(self) {
         self.game.shutdown();
     }
@@ -774,9 +894,9 @@ impl AngerArena {
 #[test]
 fn universal_anger_matches_vanilla_matrix() {
     let mut arena = AngerArena::open();
-    // Deterministic matrix with an immediate mode switch (0-tick delay),
-    // matching vanilla's 0.0s black-box probe where every neutral mob resets
-    // `angry_at` under `universal_anger = true` before any scan binds it back.
+    // Deterministic matrix switching right after the first goal update (2 ticks
+    // after the hit), when anger has activated (bound to A if `ua = false`,
+    // unbound if `ua = true`) and before any 1-in-5 scan can rebind it.
     for mob in ["bee", "zombified_piglin", "wolf", "enderman", "iron_golem"] {
         let cases = [
             ("creative", false, true, false, false),
@@ -790,7 +910,7 @@ fn universal_anger_matches_vanilla_matrix() {
             ("blink", false, true, false, false),
         ];
         for (how, ua, forgive, exp_b, exp_a) in cases {
-            let got = arena.run(mob, how, ua, forgive, 0).unwrap();
+            let got = arena.run(mob, how, ua, forgive, 2).unwrap();
             assert_eq!(
                 got,
                 (exp_b, exp_a),
@@ -801,74 +921,264 @@ fn universal_anger_matches_vanilla_matrix() {
     arena.shutdown();
 }
 
-/// Under `universal_anger = true`, a delay between the hit and the attacker
-/// leaving survival produces a probabilistic split in vanilla: iron golems roll
-/// a 1-in-5 scan per 2-tick goal update (so ~51% stay unbound at 6 ticks / 0.3s,
-/// matching vanilla's 11/22), while endermen bind after 5 goal updates (9-10
-/// ticks, matching vanilla's tick-stepped 9-10 tick binding, 10/10 at 0.15s,
-/// 9/22 live in `anger2.py` and 0/10 at 0.6s).
+/// Tick-stepped vanilla recordings (`b1-v..b6-v`, n=600 for iron golem):
+/// - Anger is not set at the hit (`k = 0` calm), activates on the mob's first
+///   goal update (`k = 1` half calm / half active, `k = 2` all active).
+/// - Under `universal_anger = true`, iron golems, wolves and zombified piglins
+///   rebind 1-in-5 per 2-tick goal update starting one goal update after
+///   activation (`delay = 1`: `k = 2` 0% bound, `k = 8` ~48.8% bound).
+/// - Endermen bind at 8 to 9 ticks (`k = 7` 0%, `k = 8` ~50%, `k = 9` 100%).
 #[test]
 fn universal_anger_rates_match_vanilla() {
     let mut arena = AngerArena::open();
 
-    // Iron golem across 40 seeds at 6 ticks (0.3s): turns on bystander ~half
-    // the time in creative, dead/forgive=true and dead/forgive=false.
+    // Anger is never set at k=0 and activates over k=1..=2 for both ua=false and ua=true.
+    for mob in ["iron_golem", "wolf", "zombified_piglin", "bee", "enderman"] {
+        for trial in 0..8u64 {
+            arena.game.rng = crate::rng::Rng::seeded(trial * 53 + 11);
+            assert_eq!(arena.bind_state(mob, true, 0), "calm", "{mob} ua=true k=0");
+            assert_eq!(
+                arena.bind_state(mob, false, 0),
+                "calm",
+                "{mob} ua=false k=0"
+            );
+        }
+    }
+    for mob in ["iron_golem", "wolf"] {
+        let mut k1_bound = 0usize;
+        for trial in 0..20u64 {
+            arena.game.rng = crate::rng::Rng::seeded(trial * 71 + 3);
+            match arena.bind_state(mob, false, 1) {
+                "A" => k1_bound += 1,
+                "calm" => {}
+                other => panic!("{mob} ua=false k=1 unexpected {other}"),
+            }
+        }
+        assert!(
+            (6..=14).contains(&k1_bound),
+            "{mob} ua=false k=1 bound {k1_bound}/20 expected ~10/20"
+        );
+        for trial in 0..20u64 {
+            arena.game.rng = crate::rng::Rng::seeded(trial * 71 + 5);
+            assert_eq!(arena.bind_state(mob, false, 2), "A", "{mob} ua=false k=2");
+        }
+    }
+
+    // Fit 1-in-denom with `delay` goal updates across k = [2, 4, 8, 12, 16]
+    // and verify (1-in-5, delay=1) beats its neighbours (1-in-4, 1-in-6, delay=0).
+    let model = |k: usize, denom: f64, delay: usize| -> f64 {
+        let p = 1.0 / denom;
+        let mut out = 0.0;
+        for ups in [k / 2, k.div_ceil(2)] {
+            let scans = ups.saturating_sub(delay) as i32;
+            out += 0.5 * (1.0 - (1.0 - p).powi(scans));
+        }
+        out.clamp(1e-9, 1.0 - 1e-9)
+    };
+    let log_likelihood = |counts: &[(usize, usize, usize)], denom: f64, delay: usize| -> f64 {
+        counts
+            .iter()
+            .map(|&(k, bound, n)| {
+                let q = model(k, denom, delay);
+                bound as f64 * q.ln() + (n - bound) as f64 * (1.0 - q).ln()
+            })
+            .sum()
+    };
+
+    for (mob, per_k) in [
+        ("iron_golem", 200usize),
+        ("wolf", 120usize),
+        ("zombified_piglin", 120usize),
+    ] {
+        let mut counts = Vec::new();
+        for k in [2usize, 4, 8, 12, 16] {
+            let mut bound = 0usize;
+            for trial in 0..per_k {
+                arena.game.rng =
+                    crate::rng::Rng::seeded((trial as u64 + 1) * 7_919 + k as u64 * 17);
+                let state = arena.bind_state(mob, true, k);
+                if k == 2 {
+                    assert_eq!(state, "unbound", "{mob} k=2 must stay unbound");
+                }
+                if matches!(state, "A" | "B" | "other") {
+                    bound += 1;
+                }
+            }
+            counts.push((k, bound, per_k));
+        }
+        let ll_best = log_likelihood(&counts, 5.0, 1);
+        for (denom, delay) in [(4.0, 1), (6.0, 1), (5.0, 0)] {
+            let ll_alt = log_likelihood(&counts, denom, delay);
+            assert!(
+                ll_best > ll_alt,
+                "{mob}: expected 1-in-5 delay=1 ({ll_best:.2}) to beat 1-in-{denom} delay={delay} ({ll_alt:.2}); counts={counts:?}"
+            );
+        }
+    }
+
+    // Enderman under universal_anger: unbound through k=7, ~half bound at k=8,
+    // 100% bound from k=9 onwards (vanilla: k7 0/20, k8 13/30, k9 30/30, k10 30/30).
+    for k in [2usize, 4, 6, 7] {
+        for trial in 0..20u64 {
+            arena.game.rng = crate::rng::Rng::seeded(trial * 37 + k as u64);
+            assert_eq!(
+                arena.bind_state("enderman", true, k),
+                "unbound",
+                "enderman k={k}"
+            );
+        }
+    }
+    let mut k8_bound = 0usize;
+    for trial in 0..60u64 {
+        arena.game.rng = crate::rng::Rng::seeded(trial * 1_009 + 7);
+        match arena.bind_state("enderman", true, 8) {
+            "A" | "B" => k8_bound += 1,
+            "unbound" => {}
+            other => panic!("enderman k=8 unexpected {other}"),
+        }
+    }
+    assert!(
+        (20..=40).contains(&k8_bound),
+        "enderman k=8 bound {k8_bound}/60 expected ~30/60"
+    );
+    for k in [9usize, 10] {
+        for trial in 0..30u64 {
+            arena.game.rng = crate::rng::Rng::seeded(trial * 131 + k as u64);
+            let state = arena.bind_state("enderman", true, k);
+            assert!(
+                matches!(state, "A" | "B"),
+                "enderman k={k} must be bound, got {state}"
+            );
+        }
+    }
+
+    // End-to-end bystander switch checks matching those binding windows.
     for (how, forgive) in [("creative", true), ("dead", true), ("dead", false)] {
         let mut bystander_hits = 0usize;
         for seed in 1..=40u64 {
             arena.game.rng = crate::rng::Rng::seeded(seed * 7919 + 17);
-            let (got_b, got_a) = arena.run("iron_golem", how, true, forgive, 6).unwrap();
+            let (got_b, got_a) = arena.run("iron_golem", how, true, forgive, 8).unwrap();
             if got_b {
                 bystander_hits += 1;
                 assert!(!got_a, "golem bound to B should not return to A");
             } else if how == "dead" && !forgive {
-                assert!(got_a, "unbound-to-B golem with forgive=false must keep A");
+                assert!(got_a, "bound-to-A golem with forgive=false must keep A");
             } else {
                 assert!(!got_a, "forgiven golem must not hurt A later");
             }
         }
         assert!(
             (10..=30).contains(&bystander_hits),
-            "iron_golem {how}/forgive={forgive} bystander rate {bystander_hits}/40 outside vanilla ~50% band"
+            "iron_golem {how}/forgive={forgive} bystander rate {bystander_hits}/40 outside ~51% band at k=8"
         );
     }
-
-    // Enderman: 100% turns on bystander before 9 ticks (matching vanilla's
-    // 10/10 at 0.15s), splits around half across the 9..=10 tick AGGRO_UPDATES
-    // boundary (matching vanilla's tick-stepped 9-10 tick binding and 9/22 live
-    // rate), and 0% at 12 ticks (0.6s).
-    for trial in 0..8u64 {
-        arena.game.rng = crate::rng::Rng::seeded(trial * 31 + 1);
-        let (got_b, got_a) = arena.run("enderman", "creative", true, true, 5).unwrap();
-        assert_eq!((got_b, got_a), (true, false), "enderman at 5 ticks");
-    }
-    let mut enderman_hits = 0usize;
-    for trial in 0..40usize {
-        arena.game.rng = crate::rng::Rng::seeded((trial as u64 + 1) * 1009);
-        // Alternate 9 and 10 ticks across consecutive entity ids to mirror
-        // live packet timing straddling vanilla's 9-10 tick binding boundary.
-        let delay = 9 + (trial % 2);
-        let (got_b, got_a) = arena
-            .run("enderman", "creative", true, true, delay)
-            .unwrap();
-        assert!(!got_a);
-        if got_b {
-            enderman_hits += 1;
-        }
-    }
-    assert!(
-        (8..=32).contains(&enderman_hits),
-        "enderman creative ua=true bystander rate {enderman_hits}/40 outside vanilla ~41-50% band"
-    );
-    let (got_b, got_a) = arena.run("enderman", "creative", true, true, 12).unwrap();
-    assert_eq!((got_b, got_a), (false, false), "enderman at 12 ticks");
-    let (got_b, got_a) = arena.run("enderman", "dead", true, false, 12).unwrap();
     assert_eq!(
-        (got_b, got_a),
+        arena.run("enderman", "creative", true, true, 5).unwrap(),
+        (true, false),
+        "enderman unbound at k=5 turns on B"
+    );
+    assert_eq!(
+        arena.run("enderman", "creative", true, true, 10).unwrap(),
+        (false, false),
+        "enderman bound to A at k=10 is forgiven"
+    );
+    assert_eq!(
+        arena.run("enderman", "dead", true, false, 10).unwrap(),
         (false, true),
-        "enderman dead/forgive=false at 12 ticks keeps A"
+        "enderman bound to A at k=10 keeps A when forgive_dead_players=false"
     );
 
+    arena.shutdown();
+}
+
+/// Settled iron golems keep main's 10-tick scan for villager reputation and
+/// hostile targets (never slowed by the 1-in-5 `universal_anger` roll).
+#[test]
+fn iron_golem_village_defence_stays_prompt() {
+    use glowberry_nbt::Tag;
+    let mut arena = AngerArena::open();
+    for case in ["player", "zombie"] {
+        let mut hits_at_20 = 0usize;
+        for trial in 0..20u64 {
+            let game = &mut arena.game;
+            game.rng = crate::rng::Rng::seeded(trial * 4_321 + 19);
+            game.entities.remove_where(|_, _| true);
+            for (idx, pos) in [(0, [2.5, -60.0, 60.5]), (1, [40.5, -60.0, 60.5])] {
+                let p = &mut game.players[idx];
+                p.game_mode = GameMode::Survival;
+                p.vitals = Default::default();
+                p.effects = Default::default();
+                p.spawn_protection = 0;
+                p.keep_alive_pending = None;
+                p.keep_alive_sent = std::time::Instant::now();
+                p.position = pos;
+                p.awaiting_teleport = None;
+            }
+            let golem = game
+                .summon("minecraft:iron_golem", [3.5, -60.0, 2.5], Compound::new())
+                .unwrap();
+            let gid = game.entities.mob(golem).id;
+            if case == "player" {
+                let target: Tag =
+                    crate::entity::saved::uuid_words(game.players[0].uuid.as_u128()).into();
+                let gossip = Compound::new()
+                    .with("Type", "major_negative")
+                    .with("Target", target)
+                    .with("Value", 100i32);
+                let villager = Compound::new()
+                    .with("NoAI", true)
+                    .with("PersistenceRequired", true)
+                    .with("Gossips", vec![Tag::from(gossip)]);
+                game.summon("minecraft:villager", [3.5, -60.0, 7.5], villager)
+                    .unwrap();
+            }
+            for _ in 0..16 {
+                game.tick();
+            }
+            if let Some(s) = game.entities.by_id(gid) {
+                let before = game.entities.mob(s).pos;
+                let mob = game.entities.mob_mut(s);
+                mob.pos = [3.5, -60.0, 2.5];
+                mob.vel = [0.0; 3];
+                game.entities.refile(s, before);
+            }
+            let zid = if case == "zombie" {
+                let z = game
+                    .summon(
+                        "minecraft:zombie",
+                        [6.5, -60.0, 2.5],
+                        Compound::new()
+                            .with("NoAI", true)
+                            .with("PersistenceRequired", true),
+                    )
+                    .unwrap();
+                Some(game.entities.mob(z).id)
+            } else {
+                game.players[0].position = [6.5, -60.0, 2.5];
+                None
+            };
+            let mut hit = false;
+            for _ in 0..20 {
+                game.tick();
+                hit |= match zid {
+                    Some(id) => game
+                        .entities
+                        .by_id(id)
+                        .is_none_or(|s| game.entities.mob(s).health < 19.9),
+                    None => game.players[0].vitals.health < 19.9,
+                };
+            }
+            if hit {
+                hits_at_20 += 1;
+            }
+            drain(&mut arena.alice);
+            drain(&mut arena.bob);
+        }
+        assert_eq!(
+            hits_at_20, 20,
+            "iron_golem defence against {case} should hit 20/20 by tick 20"
+        );
+    }
     arena.shutdown();
 }
 
@@ -912,15 +1222,16 @@ fn universal_anger_replays_vanilla_recording() {
         let how = parts[1];
         let ua = parts[2] == "ua=true";
         let forgive = parts[3] == "forgive=true";
-        let Some(immediate) = arena.run(mob, how, ua, forgive, 0) else {
+        let Some(immediate) = arena.run(mob, how, ua, forgive, 2) else {
             continue;
         };
         if !ua {
             assert_eq!(immediate, first, "replay mismatch on {case}");
         } else {
-            // Under universal_anger, 0-tick switch always turns on B, while a
-            // longer delay lets the mob bind to A first (matching vanilla rows
-            // where the mob bound during the live wait).
+            // Under universal_anger, switching at k=2 (after anger activates,
+            // before any 1-in-5 scan) always turns on B, while a longer delay
+            // lets the mob bind to A first (matching vanilla rows where the
+            // mob bound during the live wait).
             assert_eq!(
                 immediate,
                 (true, false),
@@ -961,6 +1272,7 @@ fn hook_only_neutral_mob_angers_from_hit() {
     };
 
     const TYPE: &str = "minecraft:goat";
+    const PASSIVE_TYPE: &str = "minecraft:sheep";
     static HOOK_ONLY: MobType = MobType {
         attributes: &[(crate::entity::mob::Attribute::AttackDamage, 4.0)],
         translation: "entity.minecraft.goat",
@@ -1017,10 +1329,46 @@ fn hook_only_neutral_mob_angers_from_hit() {
             ..MobHooks::DEFAULT
         },
     };
+    static HOOK_ONLY_NO_HOSTILE: MobType = MobType {
+        attributes: &[],
+        translation: "entity.minecraft.sheep",
+        max_health: 20.0,
+        width: 0.9,
+        height: 1.3,
+        eye_height: 1.1,
+        speed: 0.25,
+        navigation: &navigation::FARM_GROUND,
+        follow_range: 16.0,
+        breeding: None,
+        panic_speed: 0.0,
+        hostile: None,
+        natural_spawn: None,
+        food: None,
+        tempt_item: None,
+        tempt_speed: 1.0,
+        tracking_range: 64.0,
+        fall_damage: true,
+        descent_scale: None,
+        appearance: None,
+        voice: None,
+        initial_state: [0; 5],
+        sounds: &MobSounds {
+            ambient: "",
+            hurt: "",
+            death: "",
+            step: "",
+        },
+        riding: &crate::entity::riding::Riding::DEFAULT,
+        hooks: MobHooks {
+            neutral: Some(NeutralAnger::DEFAULT),
+            ..MobHooks::DEFAULT
+        },
+    };
 
     let dir = TestWorld(std::env::temp_dir().join(format!("glowberry-hook-{}", Uuid::new_v4())));
     let mut registry = crate::entity::mob::MobRegistry::empty();
     registry.register(TYPE, &HOOK_ONLY);
+    registry.register(PASSIVE_TYPE, &HOOK_ONLY_NO_HOSTILE);
     let mut game = entity_chunks::tests::open_game_with_mobs(&dir.0, registry, false);
     let (out, mut alice) = play_channel();
     game.join(
@@ -1086,7 +1434,13 @@ fn hook_only_neutral_mob_angers_from_hit() {
         game.entities.mob(slot).health < hp,
         "attack must land on goat"
     );
-    let state = anger(game.entities.mob(slot)).expect("hook-only mob must anger on hit");
+    assert!(
+        anger(game.entities.mob(slot)).is_none(),
+        "anger must not be set on the hit tick"
+    );
+    game.tick();
+    game.tick();
+    let state = anger(game.entities.mob(slot)).expect("hook-only mob must anger by k=2");
     assert_eq!(state.target, Some(game.players[0].uuid.as_u128()));
     let mut alice_hurt = false;
     for _ in 0..80 {
@@ -1103,8 +1457,8 @@ fn hook_only_neutral_mob_angers_from_hit() {
     game.tick();
     assert!(anger(game.entities.mob(slot)).is_none());
 
-    // Hit with universal_anger=true then immediate creative: resets angry_at and
-    // turns on bystander Bob.
+    // Hit with universal_anger=true, let anger activate at k=2, then go creative:
+    // resets angry_at and turns on bystander Bob.
     game.set_game_mode(0, GameMode::Survival);
     game.players[0].position = [2.5, -60.0, 2.5];
     game.players[0].vitals = Default::default();
@@ -1116,7 +1470,10 @@ fn hook_only_neutral_mob_angers_from_hit() {
     game.world
         .set_game_rule(find_rule("universal_anger").unwrap(), RuleValue::Bool(true));
     game.handle_packet(0, play::Serverbound::Attack(mob_id));
-    let state = anger(game.entities.mob(slot)).expect("universal anger must set expiry");
+    assert!(anger(game.entities.mob(slot)).is_none());
+    game.tick();
+    game.tick();
+    let state = anger(game.entities.mob(slot)).expect("universal anger must set expiry by k=2");
     assert_eq!(state.target, None);
     game.set_game_mode(0, GameMode::Creative);
     let mut bob_hurt = false;
@@ -1131,6 +1488,45 @@ fn hook_only_neutral_mob_angers_from_hit() {
         bob_hurt,
         "hook-only mob should switch to Bob under universal_anger"
     );
+
+    // A neutral mod mob with `hostile: None` still runs the full anger state
+    // machine (deferred activation, forgiveness and universal_anger expiry)
+    // without attacking on its own.
+    game.entities.remove_where(|_, _| true);
+    game.set_game_mode(0, GameMode::Survival);
+    game.players[0].position = [2.5, -60.0, 2.5];
+    game.players[0].vitals = Default::default();
+    let passive = game
+        .summon(
+            PASSIVE_TYPE,
+            [3.5, -60.0, 2.5],
+            Compound::new().with("PersistenceRequired", true),
+        )
+        .unwrap();
+    let passive_id = game.entities.mob(passive).id;
+    for _ in 0..4 {
+        game.tick();
+    }
+    let before = game.entities.mob(passive).pos;
+    game.entities.mob_mut(passive).pos = [3.5, -60.0, 2.5];
+    game.entities.mob_mut(passive).vel = [0.0; 3];
+    game.entities.refile(passive, before);
+    game.players[0].tracking.insert(passive_id);
+    game.world.set_game_rule(
+        find_rule("universal_anger").unwrap(),
+        RuleValue::Bool(false),
+    );
+    game.handle_packet(0, play::Serverbound::Attack(passive_id));
+    assert!(anger(game.entities.mob(passive)).is_none());
+    game.tick();
+    game.tick();
+    assert_eq!(
+        anger(game.entities.mob(passive)).map(|s| s.target),
+        Some(Some(game.players[0].uuid.as_u128()))
+    );
+    game.set_game_mode(0, GameMode::Creative);
+    game.tick();
+    assert!(anger(game.entities.mob(passive)).is_none());
 
     drain(&mut alice);
     drain(&mut bob);

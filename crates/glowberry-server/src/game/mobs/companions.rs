@@ -448,7 +448,7 @@ impl Game {
             },
         );
         for s in pack_members {
-            self.start_neutral_anger(s, index);
+            self.queue_neutral_anger(s, index);
         }
         for s in mob_targets {
             let mob = self.entities.mob_mut(s);

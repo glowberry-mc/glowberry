@@ -72,7 +72,7 @@ pub(super) static ENDERMAN: MobType = MobType {
                     set_target(mob, 0);
                 }
             }),
-            on_hit: Some(crate::game::Game::enderman_hurt_by),
+            on_activate: Some(crate::game::Game::enderman_anger_activated),
             ..NeutralAnger::DEFAULT
         }),
         metadata: Some(|mob, values| {
@@ -213,8 +213,8 @@ pub struct Mind {
     pub settle: u16,
     /// Goal updates it has gone without a stare while far from its target.
     pub far_updates: u8,
-    /// Goal updates left before a stare turns into a target, while one is
-    /// pending.
+    /// Ticks left before a stare or universal anger lookup turns into a target,
+    /// while one is pending.
     pub aggro: Option<u8>,
     /// Whether the take and leave block goals ran on the last update, which
     /// gives them a second roll to start again.

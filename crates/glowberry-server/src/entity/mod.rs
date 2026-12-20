@@ -186,6 +186,8 @@ pub struct Entities {
     pub links: riding::Links,
     /// Victim id to attacker id and victim tick. Only mobs hit in this session need an entry.
     pub(crate) attackers: HashMap<i32, (i32, u32)>,
+    /// Short-lived neutral anger activation / scan delay per mob entity id.
+    pub(crate) neutral_pending: HashMap<i32, mob::PendingAnger>,
     pub(crate) waypoints: Vec<(i32, u128, crate::game::scoreboard::Beacon)>,
     pub portal_exits: Vec<(ChunkPos, u64)>,
     order: Vec<Slot>,
@@ -925,6 +927,7 @@ impl Entities {
             self.by_id.remove(&id);
             if slot.is_mob() {
                 self.attackers.remove(&id);
+                self.neutral_pending.remove(&id);
             }
             match slot.pool() {
                 ITEMS => self.items.remove(slot),

@@ -443,11 +443,24 @@ impl Game {
         } else if let Some((pos, face, _)) = block {
             fireball.pos = stop;
             if let Some(kind) = thrown {
-                // Burst throwables (notably wind charges) before breaking the
-                // struck block so any newly dropped item is not flung away.
-                self.break_throwable(slot, kind, Impact::Block(pos, face), before);
-                if let Some(score) = self.hit_target_block(pos, stop, 8, false, projectile) {
+                // Struck block reacts first (targets, chorus flowers, pots),
+                // then the projectile bursts or splashes. Keep the struck
+                // block's drops out of the projectile's own burst so a wind
+                // charge does not fling or slam the item it just broke loose.
+                let mut deferred_drops = Vec::new();
+                if let Some(score) = self.hit_target_block_deferring_drops(
+                    pos,
+                    stop,
+                    8,
+                    false,
+                    projectile,
+                    &mut deferred_drops,
+                ) {
                     self.target_criteria(slot, stop, score);
+                }
+                self.break_throwable(slot, kind, Impact::Block(pos, face), before);
+                if !deferred_drops.is_empty() {
+                    self.apply_effects(deferred_drops);
                 }
             } else {
                 if let Some(score) = self.hit_target_block(pos, stop, 8, false, projectile) {

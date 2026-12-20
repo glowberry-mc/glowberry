@@ -31,9 +31,11 @@ use crate::{
     world::{Dimension, World, chunk::ChunkPos},
 };
 
-/// Goal updates between a stare or universal anger starting and the enderman
-/// taking it up and binding `angry_at` (5 updates = 9-10 ticks in vanilla).
-const AGGRO_UPDATES: u8 = 5;
+/// Ticks after the stare or universal anger lookup starts before the enderman
+/// takes up the target and binds `angry_at` (8 to 9 ticks after a hit under
+/// `universal_anger` in vanilla: 1 goal update to activate anger, 1 goal update
+/// to start the lookup, then 5 ticks).
+const AGGRO_TICKS: u8 = 5;
 /// Goal updates far from its target before it teleports closer.
 const FAR_UPDATES: u8 = 15;
 /// Goal updates a target it was hit by may stay out of sight.
@@ -99,8 +101,13 @@ impl Game {
     /// melee, the blocks it moves and the daylight that sends it away.
     pub(super) fn enderman_goal(&mut self, slot: Slot, hostile: &Hostile) -> Option<Target> {
         let update = self.entities.mob(slot).goal_update();
-        if update {
-            self.enderman_targets(slot);
+        let started_stare = if update {
+            self.enderman_targets(slot)
+        } else {
+            false
+        };
+        if !started_stare {
+            self.tick_enderman_aggro(slot);
         }
         let target = self.enderman_moves(slot, hostile, update);
         let mob = self.entities.mob(slot);
@@ -165,8 +172,9 @@ impl Game {
     }
 
     /// The target goals on a goal update: a stare or grudge outranks a blow,
-    /// and a stare takes a few updates to turn into a target.
-    fn enderman_targets(&mut self, slot: Slot) {
+    /// and a stare takes `AGGRO_TICKS` ticks to turn into a target.
+    /// Returns whether a fresh pending stare started on this update.
+    fn enderman_targets(&mut self, slot: Slot) -> bool {
         let mob = self.entities.mob(slot);
         let spec = mob.ty.hooks.neutral.expect("enderman neutral hook");
         let mind = Mind::of(mob);
@@ -217,8 +225,10 @@ impl Game {
 
         let mob = self.entities.mob(slot);
         let mut mind = Mind::of(mob);
+        let mut started_stare = false;
         if mind.aggro.is_none() && !mind.looking {
             let eye = mob_eye(mob);
+            let anger_ready = !self.neutral_scan_delayed(mob.id, now);
             let mut nearest = None;
             for (index, player) in self.players.iter().enumerate() {
                 let distance = distance_squared(mob.pos, player.position);
@@ -226,7 +236,7 @@ impl Game {
                 if attackable(player)
                     && distance <= reach * reach
                     && nearest.is_none_or(|(_, best)| distance < best)
-                    && (neutral::is_angry_at(mob, spec, player, now, universal)
+                    && ((anger_ready && neutral::is_angry_at(mob, spec, player, now, universal))
                         || stared_at_by(&self.world, mob, player))
                     && sees(&self.world, eye, player.actor().eye_position())
                 {
@@ -236,29 +246,17 @@ impl Game {
             if let Some((index, _)) = nearest {
                 let id = self.players[index].entity_id;
                 let mob = self.entities.mob_mut(slot);
-                enderman::start_stare(mob, id, AGGRO_UPDATES);
-                mind = Mind::of(mob);
+                enderman::start_stare(mob, id, AGGRO_TICKS);
+                started_stare = true;
             }
         }
 
-        // The stare goal's own tick.
+        // The active stare goal's periodic teleport check.
         let mob = self.entities.mob(slot);
         let Some(index) = find(&self.players, mob.goal_target) else {
-            return;
+            return started_stare;
         };
-        if let Some(aggro) = mind.aggro {
-            let mob = self.entities.mob_mut(slot);
-            if aggro <= 1 {
-                enderman::set_target(mob, self.players[index].entity_id);
-                let mut mind = Mind::of(mob);
-                mind.looking = true;
-                mind.store(mob);
-                self.anger_at_player(slot, index);
-            } else {
-                mind.aggro = Some(aggro - 1);
-                mind.store(mob);
-            }
-        } else if mind.looking {
+        if mind.aggro.is_none() && mind.looking {
             let player = &self.players[index];
             let distance = distance_squared(player.position, mob.pos);
             if stared_at_by(&self.world, mob, player) {
@@ -278,6 +276,44 @@ impl Game {
             let mut stored = Mind::of(mob);
             stored.far_updates = mind.far_updates;
             stored.store(mob);
+        }
+        started_stare
+    }
+
+    /// Advances the per-tick stare / universal-anger countdown once started.
+    fn tick_enderman_aggro(&mut self, slot: Slot) {
+        let mob = self.entities.mob(slot);
+        let mut mind = Mind::of(mob);
+        let Some(aggro) = mind.aggro else {
+            return;
+        };
+        let Some(index) = find(&self.players, mob.goal_target) else {
+            enderman::set_target(self.entities.mob_mut(slot), 0);
+            return;
+        };
+        let spec = mob.ty.hooks.neutral.expect("enderman neutral hook");
+        let now = self.world.game_time();
+        let universal = self
+            .world
+            .game_rules()
+            .get_bool("minecraft:universal_anger", false);
+        let player = &self.players[index];
+        if !(stared_at_by(&self.world, mob, player)
+            || neutral::is_angry_at(mob, spec, player, now, universal))
+        {
+            enderman::set_target(self.entities.mob_mut(slot), 0);
+            return;
+        }
+        let mob = self.entities.mob_mut(slot);
+        if aggro <= 1 {
+            enderman::set_target(mob, self.players[index].entity_id);
+            let mut mind = Mind::of(mob);
+            mind.looking = true;
+            mind.store(mob);
+            self.anger_at_player(slot, index);
+        } else {
+            mind.aggro = Some(aggro - 1);
+            mind.store(mob);
         }
     }
 
@@ -592,10 +628,9 @@ impl Game {
         self.apply_effects(effects);
     }
 
-    /// A player's blow turns it on them, unless a stare already holds its
-    /// attention (or `universal_anger` reset `angry_at` to `None`).
-    pub(crate) fn enderman_hurt_by(&mut self, slot: Slot, player: usize) {
-        self.start_neutral_anger(slot, player);
+    /// A player's blow turns it on them once anger activates, unless a stare
+    /// already holds its attention (or `universal_anger` left `angry_at` as `None`).
+    pub(crate) fn enderman_anger_activated(&mut self, slot: Slot, player: usize) {
         let id = self.players[player].entity_id;
         let mob = self.entities.mob_mut(slot);
         if crate::entity::mob::anger(mob).is_some_and(|state| state.target.is_some()) {
