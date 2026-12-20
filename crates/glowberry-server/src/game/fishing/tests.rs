@@ -171,6 +171,9 @@ fn fishing_loot_matches_vanilla() {
 
 fn pond(game: &mut Game, shape: &str) {
     game.world.set_weather(0, 1200, shape == "rain", false);
+    for _ in 0..100 {
+        game.world.step_time_and_weather();
+    }
     for x in 0..16 {
         for z in 0..16 {
             for y in 98..=101 {
@@ -186,6 +189,10 @@ fn pond(game: &mut Game, shape: &str) {
             }
         }
     }
+    assert_eq!(
+        game.world.rains_at(BlockPos::new(8, 100, 9)),
+        shape == "rain"
+    );
 }
 
 #[test]

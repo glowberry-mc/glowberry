@@ -277,7 +277,7 @@ impl Game {
         }
         // Hulls push only where their sides overlap. The measured inset
         // still allows contact at a rise of 0.5525 blocks.
-        let inset = 0.01;
+        let inset = f64::from(0.01_f32);
         area.min[1] += inset;
         area.max[1] -= inset;
         let mut contacts = SmallVec::<[Slot; 4]>::new();
