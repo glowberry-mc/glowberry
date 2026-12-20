@@ -151,11 +151,11 @@ impl WorldgenWorker {
         let stage = input.get_u8();
         let dimension = Dimension::ALL[input.get_u8() as usize];
         let height = dimension.height();
-        let centre = transfer::pos(&mut input);
+        let centre = transfer::pos(&mut input).expect("valid worldgen job");
         if stage == LIGHT {
             let mut chunk = Chunk::empty_in(height);
             for section in &mut chunk.sections {
-                *section = chunk::Section::read_job(&mut input, false);
+                *section = chunk::Section::read_job(&mut input, false).expect("valid worldgen job");
             }
             bytes.truncate(HEADER);
             generation::prelight(&mut chunk, &mut self.light);
@@ -186,7 +186,7 @@ impl WorldgenWorker {
                 for (at, slot) in around(centre, 1).zip(region.iter_mut()) {
                     if input.get_u8() != 0 {
                         let chunk = slot.insert(Box::new(Chunk::empty_in(height)));
-                        transfer::read(&mut input, at, chunk, false);
+                        transfer::read(&mut input, at, chunk, false).expect("valid worldgen job");
                     }
                 }
                 Job::Decorate(centre, region)
@@ -312,15 +312,15 @@ impl Loans {
         mut input: &[u8],
         height: Height,
     ) -> Option<Result<Request, Job>> {
-        if input.get_u64() != self.base {
+        if input.try_get_u64().ok()? != self.base {
             return None;
         }
-        let id = input.get_u64();
-        let stage = input.get_u8() ^ REPLY;
-        if input.get_u8() != self.dimension as u8 {
+        let id = input.try_get_u64().ok()?;
+        let stage = input.try_get_u8().ok()? ^ REPLY;
+        if input.try_get_u8().ok()? != self.dimension as u8 {
             return None;
         }
-        let at = transfer::pos(&mut input);
+        let at = transfer::pos(&mut input)?;
         let index = self.pending.iter().position(|(issued, _)| *issued == id)?;
         let job = &self.pending[index].1;
         let expected = stage_of(job);
@@ -333,7 +333,7 @@ impl Loans {
         // the loan until the decoder has consumed precisely its payload too.
         let result = match &mut self.pending[index].1 {
             Job::Prelight(_, chunk) => {
-                let light = ChunkLight::read_prelit(height, &mut input);
+                let light = ChunkLight::read_prelit(height, &mut input)?;
                 if !input.is_empty() {
                     return None;
                 }
@@ -345,7 +345,7 @@ impl Loans {
             }
             Job::Terrain(..) => {
                 let mut chunk = Box::new(Chunk::empty_in(height));
-                transfer::read(&mut input, at, &mut chunk, true);
+                transfer::read(&mut input, at, &mut chunk, true)?;
                 if !input.is_empty() {
                     return None;
                 }
@@ -353,21 +353,66 @@ impl Loans {
                 Ok(Request::Generated(Done::Terrain(at, chunk)))
             }
             Job::Decorate(_, region) => {
-                let decoration = (stage != NEEDS_STORAGE).then(|| Decoration {
-                    written: std::array::from_fn(|_| input.get_u8() != 0),
-                    room_starts: (0..input.get_u32())
-                        .map(|_| transfer::pos(&mut input))
-                        .collect(),
-                    cave_spawners: (0..input.get_u32())
-                        .map(|_| std::array::from_fn(|_| input.get_i32()))
-                        .collect(),
-                });
-                for (pos, slot) in around(at, 1).zip(region.iter_mut()) {
-                    if decoration.is_none() && (input.get_u8() != 0) != slot.is_some() {
+                let decoration = if stage != NEEDS_STORAGE {
+                    let mut written = [false; 9];
+                    for flag in &mut written {
+                        *flag = match input.try_get_u8().ok()? {
+                            0 => false,
+                            1 => true,
+                            _ => return None,
+                        };
+                    }
+                    let room_len = input.try_get_u32().ok()? as usize;
+                    if input.len() / 8 < room_len {
                         return None;
                     }
+                    let mut room_starts = Vec::with_capacity(room_len);
+                    for _ in 0..room_len {
+                        room_starts.push(transfer::pos(&mut input)?);
+                    }
+                    let spawner_len = input.try_get_u32().ok()? as usize;
+                    if input.len() / 12 < spawner_len {
+                        return None;
+                    }
+                    let mut cave_spawners = Vec::with_capacity(spawner_len);
+                    for _ in 0..spawner_len {
+                        cave_spawners.push([
+                            input.try_get_i32().ok()?,
+                            input.try_get_i32().ok()?,
+                            input.try_get_i32().ok()?,
+                        ]);
+                    }
+                    Some(Decoration {
+                        written,
+                        room_starts,
+                        cave_spawners,
+                    })
+                } else {
+                    None
+                };
+                // Decoration replies decode directly into the lent chunks in
+                // `region` before the trailing-bytes check at the end, avoiding
+                // a second copy of up to nine chunks on the hot path. A retry
+                // after a failed decode is still safe because `transfer::read`
+                // validates each chunk before committing it, preserves the
+                // scheduler-owned `noise_biomes` and retained metadata (saved
+                // status, unknown section data and heightmaps), and any later
+                // honest reply overwrites every field the worker owns
+                // (sections, heightmaps, post-processing, block entities, ticks
+                // and `retained.extra`).
+                for (pos, slot) in around(at, 1).zip(region.iter_mut()) {
+                    if decoration.is_none() {
+                        let present = match input.try_get_u8().ok()? {
+                            0 => false,
+                            1 => true,
+                            _ => return None,
+                        };
+                        if present != slot.is_some() {
+                            return None;
+                        }
+                    }
                     if let Some(chunk) = slot {
-                        transfer::read(&mut input, pos, chunk, false);
+                        transfer::read(&mut input, pos, chunk, false)?;
                     }
                 }
                 if !input.is_empty() {

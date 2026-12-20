@@ -433,3 +433,340 @@ fn serial_workers_match_inline_saved_chunks_including_storage_fallback() {
     inline.finish().unwrap();
     external.finish().unwrap();
 }
+
+fn forge_reply(mut payload: Vec<u8>) -> WorldgenReply {
+    let len = payload.len() as u32;
+    payload.extend_from_slice(&len.to_be_bytes());
+    let crc = crc32fast::hash(&payload);
+    payload.extend_from_slice(&crc.to_be_bytes());
+    WorldgenReply::from_bytes(payload).unwrap()
+}
+
+fn reply_payload(reply: &WorldgenReply) -> &[u8] {
+    let bytes = reply.as_ref();
+    &bytes[..bytes.len() - 8]
+}
+
+fn chunk_attack_payloads(prefix: &[u8], terrain: bool) -> Vec<Vec<u8>> {
+    use bytes::BufMut;
+    let mut cases = Vec::new();
+
+    // 1. Out-of-range non_air count (> 4096).
+    let mut bad = prefix.to_vec();
+    bad.put_u16(4097);
+    cases.push(bad);
+
+    // 2. Uniform section with out-of-range block state id.
+    let mut bad = prefix.to_vec();
+    bad.put_u16(0);
+    bad.put_u8(0);
+    bad.put_u16(u16::MAX);
+    cases.push(bad);
+
+    // 3. Packed section with bits > 64 (would divide by zero in 64 / bits).
+    let mut bad = prefix.to_vec();
+    bad.put_u16(0);
+    bad.put_u8(65);
+    bad.put_u8(0);
+    bad.put_u16(1);
+    bad.put_u16(0);
+    cases.push(bad);
+
+    // 4. Packed section with bits = 17 (would index past SLOTS).
+    let mut bad = prefix.to_vec();
+    bad.put_u16(0);
+    bad.put_u8(17);
+    bad.put_u8(0);
+    bad.put_u16(0);
+    cases.push(bad);
+
+    // 5. Local palette with an out-of-range packed index (5 >= palette_len 2).
+    let mut bad = prefix.to_vec();
+    bad.put_u16(1);
+    bad.put_u8(4);
+    bad.put_u8(0);
+    bad.put_u16(2);
+    bad.put_u16(0);
+    bad.put_u16(1);
+    for _ in 0..256 {
+        bad.put_u64(0x5555_5555_5555_5555);
+    }
+    cases.push(bad);
+
+    // Build a valid 24-section + 6-heightmap chunk prefix for tail attacks.
+    let mut chunk_head = prefix.to_vec();
+    for _ in 0..24 {
+        chunk_head.put_u16(0); // non_air
+        chunk_head.put_u8(0); // blocks uniform
+        chunk_head.put_u16(0); // air
+        chunk_head.put_u16(0); // fluids
+        chunk_head.put_u16(0); // random_blocks
+        chunk_head.put_u8(0); // biomes uniform
+        chunk_head.put_u16(0); // biome 0
+    }
+    for _ in 0..(6 * crate::world::chunk::HEIGHTMAP_WORDS) {
+        chunk_head.put_u64(0);
+    }
+
+    // 6. Huge post_processing count (OOM guard).
+    let mut bad = chunk_head.clone();
+    bad.put_u32(u32::MAX);
+    cases.push(bad);
+
+    // 7. Out-of-range LocalPos index in post_processing.
+    let mut bad = chunk_head.clone();
+    bad.put_u32(1);
+    bad.put_u32((crate::world::chunk::HEIGHT as u32) << 8);
+    cases.push(bad);
+
+    // 8. Malformed NBT in chunk extra.
+    let mut bad = chunk_head;
+    bad.put_u32(0); // post_processing
+    if terrain {
+        bad.put_u8(0); // no noise_biomes
+    }
+    bad.put_u8(1); // has extra
+    bad.extend_from_slice(&[0x0A, 0x00, 0x00, 0xFF]);
+    cases.push(bad);
+
+    cases
+}
+
+#[test]
+fn forged_reply_contents_fail_without_panicking_and_allow_honest_retry() {
+    use bytes::BufMut;
+    const HEADER: usize = 26;
+
+    let mut settings = flat();
+    settings.generate_structures = true;
+    let mut server = scheduled(settings);
+    let mut worker = WorldgenWorker::new(Content(()));
+    request_square(&mut server, 0);
+
+    let mut tested = [false; 4]; // terrain, decorate, light, needs_storage
+    while let Some(job) = server.take_worldgen_job() {
+        let stage = job.stage();
+        let kind = if stage == 1 && !tested[3] {
+            worker.force_storage = true;
+            3
+        } else {
+            worker.force_storage = false;
+            usize::from(stage)
+        };
+        let honest = worker.run(job);
+        if !tested[kind] {
+            tested[kind] = true;
+            let payload = reply_payload(&honest);
+            let header = &payload[..HEADER];
+            let mut attacks: Vec<Vec<u8>> = vec![
+                header.to_vec(),
+                payload[..HEADER + 1].to_vec(),
+                payload[..HEADER + (payload.len() - HEADER) / 2].to_vec(),
+                payload[..payload.len() - 1].to_vec(),
+                {
+                    let mut trailing = payload.to_vec();
+                    trailing.push(0);
+                    trailing
+                },
+                {
+                    let mut flood = header.to_vec();
+                    flood.extend_from_slice(&[0xFF; 64]);
+                    flood
+                },
+            ];
+            match kind {
+                0 => attacks.extend(chunk_attack_payloads(header, true)),
+                1 => {
+                    // Invalid written flag byte.
+                    let mut bad = header.to_vec();
+                    bad.put_u8(2);
+                    attacks.push(bad);
+                    // Huge room_starts count.
+                    let mut bad = header.to_vec();
+                    bad.extend_from_slice(&[0; 9]);
+                    bad.put_u32(u32::MAX);
+                    attacks.push(bad);
+                    // Huge cave_spawners count.
+                    let mut bad = header.to_vec();
+                    bad.extend_from_slice(&[0; 9]);
+                    bad.put_u32(0);
+                    bad.put_u32(u32::MAX);
+                    attacks.push(bad);
+                    // Chunk attacks after a valid empty Decoration header.
+                    let mut prefix = header.to_vec();
+                    prefix.extend_from_slice(&[0; 9]);
+                    prefix.put_u32(0);
+                    prefix.put_u32(0);
+                    attacks.extend(chunk_attack_payloads(&prefix, false));
+                }
+                2 => {
+                    // Out-of-range mask bit in `stored`.
+                    let mut bad = payload.to_vec();
+                    let stored_offset = HEADER + 37 * 8 + 8;
+                    bad[stored_offset] |= 0x80;
+                    attacks.push(bad);
+                    // Invalid light layer tag 18 (> 17).
+                    let mut bad = header.to_vec();
+                    bad.extend_from_slice(&[0u8; (37 + 6) * 8]);
+                    bad.push(18);
+                    attacks.push(bad);
+                    // Implied (16) on a stored sky section.
+                    let mut bad = header.to_vec();
+                    bad.extend_from_slice(&[0u8; 37 * 8]); // tops
+                    bad.put_u64(0); // non_empty
+                    bad.put_u64(1); // stored bit 0
+                    bad.extend_from_slice(&[0u8; 4 * 8]); // written, changed
+                    bad.push(16); // sky section 0 implied while stored
+                    attacks.push(bad);
+                    // Implied (16) on a block light section.
+                    let mut bad = header.to_vec();
+                    bad.extend_from_slice(&[0u8; (37 + 6) * 8]);
+                    bad.extend_from_slice(&[0u8; 26]); // 26 sky layers
+                    bad.push(16); // block section 0 implied
+                    attacks.push(bad);
+                    // Truncated nibbles (tag 17 with fewer than 2048 bytes).
+                    let mut bad = header.to_vec();
+                    bad.extend_from_slice(&[0u8; (37 + 6) * 8]);
+                    bad.push(17);
+                    bad.extend_from_slice(&[0u8; 100]);
+                    attacks.push(bad);
+                }
+                3 => {
+                    // Invalid presence flag byte.
+                    let mut bad = header.to_vec();
+                    bad.push(2);
+                    attacks.push(bad);
+                    // Chunk attacks after a valid presence flag for slot 0.
+                    let mut prefix = header.to_vec();
+                    prefix.push(payload[HEADER]);
+                    attacks.extend(chunk_attack_payloads(&prefix, false));
+                }
+                _ => unreachable!(),
+            }
+            for forged_payload in attacks {
+                let forged = forge_reply(forged_payload);
+                assert!(
+                    server.complete_worldgen_job(&forged).is_err(),
+                    "forged reply of kind {kind} was accepted"
+                );
+                assert!(
+                    server.worldgen_in_flight(),
+                    "forged reply of kind {kind} released the loan"
+                );
+            }
+        }
+        server.complete_worldgen_job(&honest).unwrap();
+    }
+    assert_eq!(tested, [true; 4]);
+    server.host.run(|| server.game.world.tick());
+    assert!(server.game.world.loaded(ChunkPos { x: 0, z: 0 }).is_some());
+    server.finish().unwrap();
+}
+
+#[test]
+fn random_byte_flips_behind_valid_checksum_never_panic() {
+    const HEADER: usize = 26;
+    let mut settings = flat();
+    settings.generate_structures = true;
+    let mut server = scheduled(settings);
+    let mut worker = WorldgenWorker::new(Content(()));
+    request_square(&mut server, 0);
+
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next_u64 = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+
+    let mut fuzzed = [false; 4];
+    while let Some(job) = server.take_worldgen_job() {
+        let stage = job.stage();
+        let kind = if stage == 1 && !fuzzed[3] {
+            worker.force_storage = true;
+            3
+        } else {
+            worker.force_storage = false;
+            usize::from(stage)
+        };
+        let honest = worker.run(job);
+        if !fuzzed[kind] {
+            fuzzed[kind] = true;
+            let base = reply_payload(&honest);
+            let body_len = base.len() - HEADER;
+            // Mutate only via truncations, extensions, or multi-byte corruptions
+            // guaranteed to be invalid, plus random single-byte flips where we
+            // only check that decoding never panics.
+            for i in 0..64 {
+                let mut mutated = base.to_vec();
+                match i % 4 {
+                    0 => {
+                        // Random truncation inside the body.
+                        let cut = HEADER + (next_u64() as usize % body_len.max(1));
+                        mutated.truncate(cut);
+                    }
+                    1 => {
+                        // Random trailing garbage.
+                        let extra = 1 + (next_u64() as usize % 16);
+                        for _ in 0..extra {
+                            mutated.push(next_u64() as u8);
+                        }
+                    }
+                    2 => {
+                        // Flip a random byte in the body and also append a trailing
+                        // byte so an accidental valid edit cannot consume the loan.
+                        let idx = HEADER + (next_u64() as usize % body_len.max(1));
+                        mutated[idx] ^= (1 + (next_u64() % 255)) as u8;
+                        mutated.push(0xAA);
+                    }
+                    _ => {
+                        // Overwrite a random slice of the body with 0xFF and truncate.
+                        let start = HEADER + (next_u64() as usize % body_len.max(1));
+                        let end = (start + 1 + (next_u64() as usize % 32)).min(mutated.len());
+                        mutated[start..end].fill(0xFF);
+                        mutated.truncate(end);
+                    }
+                }
+                let forged = forge_reply(mutated);
+                assert!(server.complete_worldgen_job(&forged).is_err());
+                assert!(server.worldgen_in_flight());
+            }
+        }
+        server.complete_worldgen_job(&honest).unwrap();
+    }
+    assert_eq!(fuzzed, [true; 4]);
+    server.finish().unwrap();
+}
+
+#[test]
+fn servers_with_the_same_entropy_seed_reject_each_others_replies() {
+    let mut settings_a = flat();
+    settings_a.generate_structures = true;
+    let mut settings_b = flat();
+    settings_b.generate_structures = true;
+    let mut server_a = scheduled(settings_a);
+    let mut server_b = scheduled(settings_b);
+    let mut worker = WorldgenWorker::new(Content(()));
+
+    request_square(&mut server_a, 0);
+    request_square(&mut server_b, 0);
+    let job_a = server_a.take_worldgen_job().unwrap();
+    let job_b = server_b.take_worldgen_job().unwrap();
+    let reply_a = worker.run(job_a);
+
+    // Even if an attacker rewrites the job id to match server B's loan,
+    // the per-instance base still separates the two servers.
+    let mut spoofed = reply_payload(&reply_a).to_vec();
+    spoofed[8..16].copy_from_slice(&job_b.as_ref()[8..16]);
+    let spoofed = forge_reply(spoofed);
+    assert!(server_b.complete_worldgen_job(&reply_a).is_err());
+    assert!(server_b.complete_worldgen_job(&spoofed).is_err());
+    assert!(server_b.worldgen_in_flight());
+
+    server_a.complete_worldgen_job(&reply_a).unwrap();
+    let reply_b = worker.run(job_b);
+    server_b.complete_worldgen_job(&reply_b).unwrap();
+    server_a.finish().unwrap();
+    server_b.finish().unwrap();
+}

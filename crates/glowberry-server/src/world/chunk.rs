@@ -98,12 +98,20 @@ impl Section {
     }
 
     #[cfg(feature = "embedded")]
-    pub(super) fn read_job(input: &mut &[u8], biomes: bool) -> Self {
+    pub(super) fn read_job(input: &mut &[u8], biomes: bool) -> Option<Self> {
         use bytes::Buf;
-        let non_air = input.get_u16();
-        let blocks = Blocks::read_job(input);
+        let non_air = input.try_get_u16().ok()?;
+        if non_air > 4096 {
+            return None;
+        }
+        let blocks = Blocks::read_job(input)?;
         let (fluids, random_blocks, biomes) = if biomes {
-            (input.get_u16(), input.get_u16(), Biomes::read_job(input))
+            let fluids = input.try_get_u16().ok()?;
+            let random_blocks = input.try_get_u16().ok()?;
+            if fluids > 4096 || random_blocks > 4096 {
+                return None;
+            }
+            (fluids, random_blocks, Biomes::read_job(input)?)
         } else {
             (0, 0, Biomes::Uniform(0))
         };
@@ -116,14 +124,14 @@ impl Section {
                 }
             });
         }
-        Self {
+        Some(Self {
             non_air,
             blocks,
             fluids,
             random_blocks,
             biomes,
             portals,
-        }
+        })
     }
 
     fn has_random_blocks(&self) -> bool {

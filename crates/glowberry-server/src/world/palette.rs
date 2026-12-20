@@ -34,6 +34,9 @@ pub trait Entry: Copy + Eq {
     const NAME: &'static str;
     /// The width of a global id, used past [`MAX_LOCAL_BITS`].
     fn global_bits() -> u8;
+    /// One past the highest valid global id.
+    #[cfg(feature = "embedded")]
+    fn id_count() -> usize;
     fn id(self) -> u16;
     fn from_id(id: u16) -> Self;
 }
@@ -44,6 +47,11 @@ impl Entry for BlockState {
 
     fn global_bits() -> u8 {
         GLOBAL_BITS
+    }
+
+    #[cfg(feature = "embedded")]
+    fn id_count() -> usize {
+        BLOCK_STATE_COUNT as usize
     }
 
     fn id(self) -> u16 {
@@ -63,6 +71,14 @@ impl Entry for u16 {
     fn global_bits() -> u8 {
         let biomes = SyncedRegistry::get("minecraft:worldgen/biome").expect("vanilla has biomes");
         ceil_log2(biomes.entries.len())
+    }
+
+    #[cfg(feature = "embedded")]
+    fn id_count() -> usize {
+        SyncedRegistry::get("minecraft:worldgen/biome")
+            .expect("vanilla has biomes")
+            .entries
+            .len()
     }
 
     fn id(self) -> u16 {
@@ -349,24 +365,73 @@ impl<T: Entry> Container<T> {
         }
     }
 
-    pub(super) fn read_job(input: &mut &[u8]) -> Self {
+    pub(super) fn read_job(input: &mut &[u8]) -> Option<Self> {
         use bytes::Buf;
-        let bits = input.get_u8();
+        let bits = input.try_get_u8().ok()?;
+        let id_count = T::id_count();
         if bits == 0 {
-            return Self::Uniform(T::from_id(input.get_u16()));
+            let id = input.try_get_u16().ok()?;
+            return (usize::from(id) < id_count).then(|| Self::Uniform(T::from_id(id)));
         }
-        let compacted = input.get_u8() != 0;
-        let palette = (0..input.get_u16())
-            .map(|_| T::from_id(input.get_u16()))
-            .collect();
-        let len = ENTRIES.div_ceil(64 / usize::from(bits));
-        let words = (0..len).map(|_| input.get_u64()).collect();
-        Self::Packed(Box::new(Packed {
+        let compacted = match input.try_get_u8().ok()? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        let palette_len = usize::from(input.try_get_u16().ok()?);
+        let (palette, limit) = if palette_len == 0 {
+            if bits != T::global_bits() || compacted {
+                return None;
+            }
+            (Vec::new(), id_count)
+        } else {
+            if !(T::MIN_BITS..=MAX_LOCAL_BITS).contains(&bits) || palette_len > (1 << bits) {
+                return None;
+            }
+            if input.len() < palette_len * 2 {
+                return None;
+            }
+            let mut palette = Vec::with_capacity(palette_len);
+            for _ in 0..palette_len {
+                let id = input.try_get_u16().ok()?;
+                if usize::from(id) >= id_count {
+                    return None;
+                }
+                palette.push(T::from_id(id));
+            }
+            (palette, palette_len)
+        };
+        let per_word = 64 / usize::from(bits);
+        let len = ENTRIES.div_ceil(per_word);
+        if input.len() < len * 8 {
+            return None;
+        }
+        let mut words = Vec::with_capacity(len);
+        for _ in 0..len {
+            words.push(input.try_get_u64().ok()?);
+        }
+        let words = words.into_boxed_slice();
+        if limit < (1usize << bits) {
+            let mask = (1u64 << bits) - 1;
+            let mut remaining = ENTRIES;
+            for &word in &words {
+                let mut w = word;
+                let count = per_word.min(remaining);
+                for _ in 0..count {
+                    if (w & mask) as usize >= limit {
+                        return None;
+                    }
+                    w >>= bits;
+                }
+                remaining -= count;
+            }
+        }
+        Some(Self::Packed(Box::new(Packed {
             bits,
             compacted,
             palette,
             words,
-        }))
+        })))
     }
 }
 

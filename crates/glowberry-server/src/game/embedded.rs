@@ -190,11 +190,11 @@ impl Embedded {
     /// world supplies its own seed, generator, difficulty and game rules.
     pub fn restore(_: Content, settings: Settings, files: WorldFiles) -> Result<Self, String> {
         let (config, rules) = settings.config()?;
+        let base = settings
+            .external_worldgen
+            .then(|| reply_base(settings.entropy_seed, (settings.clock)()));
         let host = Host::new(settings.clock, settings.entropy_seed);
-        let files = Files::new(
-            files,
-            settings.external_worldgen.then_some(settings.entropy_seed),
-        );
+        let files = Files::new(files, base);
         let game = host.run(|| {
             let world = World::embedded(&config, files.clone(), rules)?;
             Ok::<_, String>(Game::new(Shared::local(config), world))
@@ -410,6 +410,18 @@ impl Embedded {
         });
         self.files.finish().map_err(FinishError::Save)
     }
+}
+
+/// Per-server reply identity derived from the entropy seed, an instance counter,
+/// the host clock and process randomness (where the target provides it).
+fn reply_base(entropy_seed: u64, now: Duration) -> u64 {
+    use std::collections::hash_map::RandomState;
+    use std::hash::BuildHasher;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static INSTANCE: AtomicU64 = AtomicU64::new(1);
+    let instance = INSTANCE.fetch_add(1, Ordering::Relaxed);
+    RandomState::new().hash_one((entropy_seed, instance, now.as_nanos()))
 }
 
 #[cfg(test)]
