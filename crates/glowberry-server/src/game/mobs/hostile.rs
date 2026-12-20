@@ -231,7 +231,9 @@ impl Game {
             });
             let interval = hostile.targeting.search_interval;
             let shy = mob.ty.hooks.shy_in_light && super::spider::too_bright(&self.world, mob);
-            if target.is_none() && !shy && self.rng.below(interval) == 0 {
+            let delayed_neutral =
+                mob.ty.hooks.neutral.is_some() && self.neutral_scan_delayed(mob.id, now);
+            if target.is_none() && !shy && !delayed_neutral && self.rng.below(interval) == 0 {
                 target = self
                     .players
                     .iter()

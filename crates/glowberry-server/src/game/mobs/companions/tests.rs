@@ -180,6 +180,7 @@ fn companion_encounters_match_vanilla() {
                 let b = game.summon(WOLF, [4.5, 80., 8.5], Compound::new()).unwrap();
                 game.alert_wolves(a, 0);
                 for (s, expected) in [(a, first), (b, second)] {
+                    game.tick_neutral_anger(s);
                     assert_eq!(game.wolf_target(s).is_some(), expected == "true");
                 }
             }
@@ -494,6 +495,7 @@ fn companion_behaviour_matches_vanilla() {
                 let attacker = Some((game.players[1].entity_id, other));
                 assert!(game.damage_mob(victim, 1., "minecraft:player_attack", attacker, 0, false));
                 for (wolf, expected) in [(sibling, tame_target), (wild, wild_target)] {
+                    game.tick_neutral_anger(wolf);
                     assert_eq!(
                         game.wolf_target(wolf).map(|t| t.feet),
                         (expected == "Stranger").then_some(other),
@@ -536,6 +538,7 @@ fn companion_behaviour_matches_vanilla() {
                     ));
                 } else {
                     assert!(game.damage_mob(s, 1., "minecraft:player_attack", attacker, 0, false));
+                    game.tick_neutral_anger(s);
                     assert_eq!(
                         crate::entity::mob::anger(game.entities.mob(s))
                             .unwrap()

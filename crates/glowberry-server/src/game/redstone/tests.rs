@@ -1376,6 +1376,10 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
             && matches!(kind, "s" | "l" | "e" | "p" | "ticker"))
             || (case.starts_with("craft_") && matches!(kind, "s" | "l" | "e" | "p" | "eject"))
             || (case.starts_with("lectern_") && matches!(kind, "s" | "l" | "p"))
+            || (matches!(
+                case,
+                "wind_target_button" | "wind_target_lever" | "wind_chorus_candle" | "wind_chorus"
+            ) && matches!(kind, "s" | "l" | "e" | "p" | "x"))
             || ((case.starts_with("dispense_")
                 || case == "dispensers"
                 || case.starts_with("shulker_")

@@ -167,6 +167,39 @@ impl super::Game {
         burning: bool,
         projectile: (crate::block::ProjectileKind, &str, u128),
     ) -> Option<u8> {
+        self.hit_target_block_with(pos, point, duration, burning, projectile, None)
+    }
+
+    /// Runs the struck block's projectile reaction immediately while deferring
+    /// any resulting item drops into `deferred_drops`.
+    pub(super) fn hit_target_block_deferring_drops(
+        &mut self,
+        pos: BlockPos,
+        point: [f64; 3],
+        duration: u32,
+        burning: bool,
+        projectile: (crate::block::ProjectileKind, &str, u128),
+        deferred_drops: &mut Vec<crate::block::Effect>,
+    ) -> Option<u8> {
+        self.hit_target_block_with(
+            pos,
+            point,
+            duration,
+            burning,
+            projectile,
+            Some(deferred_drops),
+        )
+    }
+
+    fn hit_target_block_with(
+        &mut self,
+        pos: BlockPos,
+        point: [f64; 3],
+        duration: u32,
+        burning: bool,
+        projectile: (crate::block::ProjectileKind, &str, u128),
+        deferred_drops: Option<&mut Vec<crate::block::Effect>>,
+    ) -> Option<u8> {
         let mut score = None;
         let state = self.world.block(pos);
         let (kind, name, owner) = projectile;
@@ -199,7 +232,10 @@ impl super::Game {
             return None;
         }
         let effects = level.effects;
-        self.apply_effects(effects);
+        match deferred_drops {
+            Some(out) => self.apply_effects_deferring_drops(effects, out),
+            None => self.apply_effects(effects),
+        }
         score
     }
 

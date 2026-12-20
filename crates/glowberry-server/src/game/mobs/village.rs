@@ -415,22 +415,29 @@ impl Game {
             .flatten();
         let mob = self.entities.mob(slot);
         let current = current.filter(|v| distance_squared(mob.pos, v.position(self)) <= 256.);
-        let search = current.is_none()
-            && if snow {
-                mob.ticks.is_multiple_of(10)
-            } else {
-                mob.ticks == 0 || (mob.goal_update() && self.rng.below(5) == 0)
-            };
-        let mob = self.entities.mob(slot);
         let victim = current.or_else(|| {
-            search
+            // Keep main's 10-tick scan for ordinary village defence (players
+            // disliked by villagers and hostile mobs). Neutral anger runs its
+            // own lookup so the delayed 1-in-5 roll only gates `universal_anger`
+            // rebinding.
+            let mob = self.entities.mob(slot);
+            let ordinary = mob
+                .ticks
+                .is_multiple_of(10)
                 .then(|| self.find_defender_target(mob, snow))
-                .flatten()
+                .flatten();
+            if snow || matches!(ordinary, Some(Living::Player(_))) {
+                return ordinary;
+            }
+            self.neutral_player_target(slot, 16.)
+                .map(Living::Player)
+                .or(ordinary)
         });
         let Some(victim) = victim else {
             self.entities.mob_mut(slot).goal_target = 0;
             return None;
         };
+        let mob = self.entities.mob(slot);
         let best = distance_squared(mob.pos, victim.position(self));
         if snow && !hostile::sees(mob, self.melee_target(victim).1, &self.world) {
             self.entities.mob_mut(slot).goal_target = 0;
@@ -449,13 +456,6 @@ impl Game {
             min: std::array::from_fn(|i| bounds.min[i] - margin[i]),
             max: std::array::from_fn(|i| bounds.max[i] + margin[i]),
         };
-        if !snow && let Some(i) = self.find_neutral_player(mob, range) {
-            let d = distance_squared(mob.pos, self.players[i].position);
-            if d < best {
-                victim = Some(Living::Player(i));
-                best = d;
-            }
-        }
         let area = Aabb {
             min: mob.pos.map(|x| x - range),
             max: mob.pos.map(|x| x + range),

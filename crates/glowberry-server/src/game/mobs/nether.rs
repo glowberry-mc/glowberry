@@ -56,7 +56,7 @@ impl Game {
             match spec.on_hit {
                 Some(on_hit) => on_hit(self, slot, player),
                 None => {
-                    self.start_neutral_anger(slot, player);
+                    self.queue_neutral_anger(slot, player);
                 }
             }
             return;
@@ -78,8 +78,26 @@ impl Game {
     }
 
     pub(crate) fn zombified_hurt_by(&mut self, slot: Slot, player: usize) {
-        self.start_zombified_anger(slot, player);
-        self.alert_zombified_neighbours(slot, player);
+        if !self.queue_neutral_anger(slot, player) {
+            return;
+        }
+        self.alert_zombified_neighbours(slot, player, true);
+    }
+
+    pub(crate) fn zombified_anger_activated(&mut self, slot: Slot, index: usize) {
+        let player_id = self.players[index].entity_id;
+        let mob = self.entities.mob_mut(slot);
+        if anger(mob).is_some_and(|state| state.target.is_some()) && mob.goal_target != player_id {
+            mob.goal_target = player_id;
+            mob.reset_navigation();
+            mob.goals
+                .set_hostile(crate::entity::mob::hostile::HostileState {
+                    idle_ticks: mob.goals.hostile().idle_ticks,
+                    ..Default::default()
+                });
+            mob.state[0] = alert_delay(&mut self.rng);
+            mob.state[1] = self.rng.below(21) as u8;
+        }
     }
 
     pub(super) fn tick_zombified_alert(&mut self, slot: Slot) {
@@ -118,31 +136,12 @@ impl Game {
             if !Ray::between(origin, self.players[index].actor().eye_position())
                 .hits_collision(&self.world)
             {
-                self.alert_zombified_neighbours(slot, index);
+                self.alert_zombified_neighbours(slot, index, false);
             }
         }
     }
 
-    fn start_zombified_anger(&mut self, slot: Slot, index: usize) {
-        if !self.start_neutral_anger(slot, index) {
-            return;
-        }
-        let player_id = self.players[index].entity_id;
-        let mob = self.entities.mob_mut(slot);
-        if anger(mob).is_some_and(|state| state.target.is_some()) && mob.goal_target != player_id {
-            mob.goal_target = player_id;
-            mob.reset_navigation();
-            mob.goals
-                .set_hostile(crate::entity::mob::hostile::HostileState {
-                    idle_ticks: mob.goals.hostile().idle_ticks,
-                    ..Default::default()
-                });
-            mob.state[0] = alert_delay(&mut self.rng);
-            mob.state[1] = self.rng.below(21) as u8;
-        }
-    }
-
-    fn alert_zombified_neighbours(&mut self, source: Slot, player: usize) {
+    fn alert_zombified_neighbours(&mut self, source: Slot, player: usize, deferred: bool) {
         let mob = self.entities.mob(source);
         let [x, y, z] = mob.pos;
         let radius = mob.follow_range();
@@ -165,7 +164,11 @@ impl Game {
             }
         });
         for slot in neighbours {
-            self.start_zombified_anger(slot, player);
+            if deferred {
+                self.queue_neutral_anger(slot, player);
+            } else {
+                self.start_neutral_anger(slot, player);
+            }
         }
     }
 }
