@@ -464,6 +464,8 @@ mod tests {
             creative: false,
             hungry: false,
             may_build: true,
+            can_edit: true,
+            text_filtering: false,
         };
         let ray = ray::Ray::from_actor(&actor);
         assert_eq!(ray.target(&world, true), Some((source, Direction::North)));
@@ -588,6 +590,8 @@ mod tests {
             creative: false,
             hungry: false,
             may_build: true,
+            can_edit: true,
+            text_filtering: false,
         };
         let powdered = glowberry_protocol::packets::block::BlockHit {
             pos: hit,

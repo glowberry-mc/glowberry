@@ -25,6 +25,10 @@ pub struct Actor<'a> {
     /// Survival and creative players may place blocks and retune repeaters;
     /// adventure and spectator players may not.
     pub may_build: bool,
+    /// Alive, allowed to build and not waiting on a teleport.
+    pub can_edit: bool,
+    /// Whether the client reads filtered sign text.
+    pub text_filtering: bool,
 }
 
 impl Actor<'_> {
@@ -275,6 +279,8 @@ pub fn builder(pos: BlockPos, hand: &ItemStack) -> Actor<'_> {
         creative: true,
         hungry: false,
         may_build: true,
+        can_edit: true,
+        text_filtering: false,
     }
 }
 

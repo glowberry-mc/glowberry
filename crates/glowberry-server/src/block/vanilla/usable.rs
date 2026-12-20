@@ -77,7 +77,7 @@ pub(super) fn sign_item(
 ) -> bool {
     if !level
         .world()
-        .is_some_and(|world| crate::game::writing::can_treat_sign(world, pos, state, actor, item))
+        .is_some_and(|world| crate::game::can_treat_sign(world, pos, state, actor, item))
     {
         return false;
     }
@@ -89,7 +89,7 @@ pub(super) fn sign_item(
     true
 }
 
-fn sign_default(
+pub(super) fn sign_default(
     level: &mut BlockWorld<'_>,
     pos: BlockPos,
     _: BlockState,
@@ -117,7 +117,6 @@ pub fn register(rules: &mut Rules, block: BlockId, name: &str) {
         _ if ends("copper_chest") || ends("_shulker_box") => open_menu,
         "bell" => take_click,
         _ if ends("_bed") => use_respawn_block,
-        _ if ends("_sign") => sign_default,
         _ => return,
     };
     rules.set_interact(block, interact);

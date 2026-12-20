@@ -382,6 +382,7 @@ impl Game {
         }
         player.moved = false;
         player.on_ground = false;
+        player.ground_unchecked = false;
         let mut flags = if keep_velocity {
             play::PlayerPosition::KEEP_VELOCITY
         } else {
@@ -418,6 +419,7 @@ impl Game {
 
         self.pair_with_others(&player);
         let index = self.add_player(player);
+        self.refresh_on_ground(index);
         self.dimension_criteria(index, from, origin);
         index
     }

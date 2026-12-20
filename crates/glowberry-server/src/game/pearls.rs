@@ -123,7 +123,7 @@ impl Game {
         };
         let player = &mut self.players[index];
         player.vitals.fall_distance = 0.0;
-        player.on_ground = false;
+        self.refresh_on_ground(index);
         self.world.game_event(
             &self.rules,
             glowberry_data::game_event::TELEPORT,

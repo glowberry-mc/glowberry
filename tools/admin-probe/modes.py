@@ -113,17 +113,25 @@ class Client:
                 return
 
 
-def adventure(client, sync):
+def adventure(client, sync, reconnect):
+    def clear_hands():
+        for action in (b"\4", b"\x08", b"\4"):
+            client.send("player_action", action + bytes(9) + var(0))
+        client.barrier()
+        sync("kill @e[type=item]")
+
+    def wait_plot():
+        for _ in range(100):
+            client.matched = False
+            sync("execute if block 41 -61 42 grass_block run say matched")
+            if client.matched:
+                return
+            time.sleep(.1)
+        raise TimeoutError("adventure plot did not load")
+
     sync("gamerule block_drops false", "tp Alice 41.5 -60 39.0 180 0",
          "effect give Alice haste infinite 255 true")
-    for _ in range(100):
-        client.matched = False
-        sync("execute if block 41 -61 42 grass_block run say matched")
-        if client.matched:
-            break
-        time.sleep(.1)
-    else:
-        raise TimeoutError("adventure plot did not load")
+    wait_plot()
     client.send("player_input", bytes([32]))
     pos = struct.pack(">Q", (41 << 38) | (42 << 12) | (-60 & 4095))
     hit = b"\0" + pos + b"\1" + struct.pack(">fff", .5, 1, .5) + bytes(2)
@@ -183,9 +191,10 @@ def adventure(client, sync):
         sync("execute if block 41 -60 42 lever[powered=true] run say matched")
         client.trace.append(["lever", mode, client.matched])
 
-        sync("clear Alice", "setblock 41 -59 42 air", "setblock 41 -60 42 air",
+        clear_hands()
+        sync("setblock 41 -59 42 air", "setblock 41 -60 42 air",
              f"setblock 41 -60 42 {sign}", "give Alice stone")
-        client.send("player_action", b"\x08" + bytes(9) + var(seq))
+        client.send("player_action", b"\x08" + bytes(9) + var(0))
         client.barrier()
         for click in (hit, off_hit):
             seq += 1
@@ -194,9 +203,10 @@ def adventure(client, sync):
         client.matched = False
         sync("execute if block 41 -59 42 stone run say matched")
         client.trace.append(["waxed_sign_offhand", mode, client.matched])
+        clear_hands()
 
         if mode == "survival":
-            sync("clear Alice", "setblock 41 -59 42 air", "setblock 41 -60 42 air",
+            sync("setblock 41 -59 42 air", "setblock 41 -60 42 air",
                  f"setblock 41 -60 42 {sign}", "give Alice stone")
             seq += 1
             client.send("use_item_on", hit + var(seq))
@@ -204,15 +214,12 @@ def adventure(client, sync):
             client.matched = False
             sync("execute if block 41 -59 42 stone run say matched")
             client.trace.append(["waxed_sign_mainhand", mode, client.matched])
+            clear_hands()
 
-            for label, y, ground in (("air", -59.5, False), ("ground", -60, True)):
-                sync("clear Alice", "setblock 41 -59 42 air", "setblock 41 -60 42 air",
-                     f"setblock 41 -60 42 {sign}",
-                     f"tp Alice 41.5 {y} 39.0 180 0",
-                     "give Alice stick")
-                if ground:
-                    client.send("move_player_status_only", b"\1")
-                client.barrier()
+            def dig_sign(label):
+                nonlocal seq
+                sync("setblock 41 -59 42 air", "setblock 41 -60 42 air",
+                     f"setblock 41 -60 42 {sign}")
                 seq += 1
                 client.send("player_action", b"\0" + pos + b"\1" + var(seq))
                 client.until("block_changed_ack", var(seq))
@@ -221,7 +228,36 @@ def adventure(client, sync):
                 client.trace.append(["stick_haste_sign", label, client.matched])
                 client.send("player_action", b"\x02" + pos + b"\1" + var(seq))
                 client.barrier()
-            sync("clear Alice")
+
+            sync("tp Alice 41.5 -60 39.5 0 0", "give Alice stick")
+            client.barrier()
+            dig_sign("tp_floor")
+
+            client = reconnect()
+            sync("gamemode survival Alice")
+            wait_plot()
+            dig_sign("rejoin_floor")
+
+            sync("tp Alice 41.5 -58 39.5 0 0")
+            client.barrier()
+            dig_sign("tp_air")
+
+            client = reconnect()
+            sync("gamemode survival Alice")
+            wait_plot()
+            dig_sign("rejoin_air")
+
+            sync("setworldspawn 41 -60 39", "gamerule respawn_radius 0", "kill Alice")
+            client.send("client_command", b"\0")
+            client.until("respawn")
+            client.until("player_position")
+            client.send("player_loaded")
+            sync("kill @e[type=item]", "effect give Alice haste infinite 255 true",
+                 "give Alice stick")
+            dig_sign("respawn_floor")
+
+            clear_hands()
+            sync("tp Alice 41.5 -60 39.0 180 0")
 
     # The bucket uses the view ray. Hanging entities need a free face.
     sync("tp Alice 41.5 -60 40.5 0 50", "kill @e[type=item]")
@@ -300,6 +336,13 @@ force-gamemode={str(forced).lower()}
             command("say ready")
             client.until("disguised_chat", b"ready")
 
+        def reconnect():
+            nonlocal client
+            client.close()
+            time.sleep(.6)
+            client = Client(port, trace)
+            return client
+
         try:
             for _ in range(3000):
                 if process.poll() is not None:
@@ -313,7 +356,7 @@ force-gamemode={str(forced).lower()}
                 raise TimeoutError("startup")
             sync("op Alice", "defaultgamemode adventure")
             if forced:
-                adventure(client, sync)
+                adventure(client, sync, reconnect)
             client.send("lock_difficulty", b"\1")
             client.until("change_difficulty")
             client.send("change_difficulty", b"\0")

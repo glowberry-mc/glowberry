@@ -126,7 +126,9 @@ mod survival;
 mod tnt;
 mod vehicle_storage;
 mod villagers;
-pub(crate) mod writing;
+mod writing;
+
+pub(crate) use writing::can_treat_sign;
 
 const WORLD_BORDER: f64 = crate::world::border::LIMIT as f64;
 
@@ -353,6 +355,8 @@ struct Player {
     yaw: f32,
     pitch: f32,
     on_ground: bool,
+    /// Waiting for the player's chunk to load before sweeping for ground.
+    ground_unchecked: bool,
     /// Moved since the last tick, so others need an update.
     moved: bool,
     view: View,
@@ -478,6 +482,10 @@ impl Player {
             creative: self.game_mode == GameMode::Creative,
             hungry: self.vitals.food < crate::vitals::MAX_FOOD,
             may_build: self.game_mode.may_build(),
+            can_edit: self.game_mode.may_build()
+                && !self.vitals.is_dead()
+                && self.awaiting_teleport.is_none(),
+            text_filtering: self.client.text_filtering,
         }
     }
 
@@ -1018,6 +1026,7 @@ impl Game {
             yaw,
             pitch,
             on_ground: false,
+            ground_unchecked: false,
             moved: false,
             view: self.view_for(center, joining.client.view_distance),
             chunks: ChunkSender::new(),
@@ -1201,6 +1210,7 @@ impl Game {
         player.out.release_login();
         self.restore_pearls(&mut player);
         let index = self.add_player(player);
+        self.refresh_on_ground(index);
         self.watch_player(index);
         self.restore_vehicle(index);
         self.tick_advancements(index, true);
@@ -2059,7 +2069,6 @@ impl Game {
         player.yaw = angles[0] + if relative[3] { previous[0] } else { 0.0 };
         player.pitch = (angles[1] + if relative[4] { previous[1] } else { 0.0 }).clamp(-90.0, 90.0);
         player.moved = true;
-        player.on_ground = false;
 
         let center = ChunkPos::containing(position[0], position[2]);
         if center != player.view.center {
@@ -2073,6 +2082,7 @@ impl Game {
             });
             self.set_view(index, view);
         }
+        self.refresh_on_ground(index);
     }
 
     /// Notes a block change sequence for next tick's ack. Sequences never
@@ -2180,6 +2190,12 @@ impl Game {
         }
         if can_use && !handled && self.tie_fence(index, pos) {
             return;
+        }
+        if can_use
+            && !handled
+            && glowberry_data::tags::block::ALL_SIGNS.contains(self.world.block(pos).block().0)
+        {
+            self.release_sign_editors();
         }
         let Game {
             players,
@@ -2523,6 +2539,11 @@ impl Game {
     /// have been installed.
     fn tick_dimension(&mut self) {
         self.install_entities();
+        for i in 0..self.players.len() {
+            if self.players[i].ground_unchecked {
+                self.refresh_on_ground(i);
+            }
+        }
         self.finish_map_trades();
         for (pos, storage) in self.world.finish_map_chests() {
             for stack in storage.into_items() {
