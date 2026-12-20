@@ -142,14 +142,49 @@ impl Game {
             return false;
         };
         let now = self.world.game_time();
-        let index = self.players.iter().position(|p| p.uuid.as_u128() == who);
-        if until <= now || index.is_some_and(|i| !hostile::attackable(&self.players[i])) {
+        let rules = self.world.game_rules();
+        let universal = rules.get_bool("minecraft:universal_anger", false);
+        let forgive_dead = rules.get_bool("minecraft:forgive_dead_players", true);
+        let direct = self.players.iter().position(|p| p.uuid.as_u128() == who);
+        if until <= now
+            || direct.is_some_and(|i| {
+                let p = &self.players[i];
+                if p.vitals.is_dead() {
+                    forgive_dead
+                } else {
+                    !hostile::attackable(p) && !universal
+                }
+            })
+        {
             let mob = self.entities.mob_mut(slot);
             neutral::clear_anger(mob);
             bee::set(mob, bee::ROLLING, false);
             mob.sync.dirty = true;
             return false;
         }
+        let range = mob.follow_range();
+        let index = direct
+            .filter(|&i| {
+                hostile::attackable(&self.players[i])
+                    && (!universal
+                        || distance_squared(mob.pos, self.players[i].position) <= range * range)
+            })
+            .or_else(|| {
+                universal.then(|| {
+                    self.players
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, p)| {
+                            hostile::attackable(p)
+                                && distance_squared(mob.pos, p.position) <= range * range
+                        })
+                        .min_by(|(_, a), (_, b)| {
+                            distance_squared(mob.pos, a.position)
+                                .total_cmp(&distance_squared(mob.pos, b.position))
+                        })
+                        .map(|(i, _)| i)
+                })?
+            });
         let Some(index) = index else { return false };
         if self.world.difficulty() == Difficulty::Peaceful {
             return false;

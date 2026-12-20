@@ -111,8 +111,10 @@ pub enum Serverbound {
     ChangeDifficulty(u8),
     /// `lock_difficulty`: lock or unlock the world's difficulty.
     LockDifficulty(bool),
+    /// `set_game_rule`: authorised client updates to one or more game rules.
+    SetGameRule(Vec<(String, String)>),
     /// `client_command`: the death screen's respawn button, or a request
-    /// for statistics.
+    /// for statistics or game rules.
     ClientCommand(ClientCommand),
     PlaceRecipe(PlaceRecipe),
     RecipeBookChangeSettings(RecipeBookChangeSettings),
@@ -309,6 +311,16 @@ impl Serverbound {
             ),
             serverbound::CHANGE_DIFFICULTY => Self::ChangeDifficulty(r.u8()?),
             serverbound::LOCK_DIFFICULTY => Self::LockDifficulty(r.bool()?),
+            serverbound::SET_GAME_RULE => {
+                let count = crate::item::read_len(&mut r, 256)?;
+                let mut entries = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let key = r.string(256)?.to_owned();
+                    let value = r.string(256)?.to_owned();
+                    entries.push((key, value));
+                }
+                Self::SetGameRule(entries)
+            }
             serverbound::CLIENT_COMMAND => Self::ClientCommand(match r.varint()? {
                 0 => ClientCommand::Respawn,
                 1 => ClientCommand::RequestStats,
@@ -1748,6 +1760,20 @@ impl Clientbound for Disconnect<'_> {
     }
 }
 
+/// `game_rule_values`: current rule id/value pairs sent to authorised clients.
+pub struct GameRuleValues<'a, V: AsRef<str> = &'a str>(pub &'a [(&'a str, V)]);
+
+impl<V: AsRef<str>> Clientbound for GameRuleValues<'_, V> {
+    const ID: i32 = clientbound::GAME_RULE_VALUES;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.0.len() as i32);
+        for (key, value) in self.0 {
+            out.put_string(key);
+            out.put_string(value.as_ref());
+        }
+    }
+}
+
 /// All durations on the wire are game ticks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InitializeBorder {
@@ -2283,5 +2309,33 @@ mod tests {
             ContainerClose::decode_serverbound(&close_sb).unwrap(),
             ContainerClose(3)
         );
+    }
+
+    #[test]
+    fn game_rule_packets_match_vanilla() {
+        let entries = [
+            ("minecraft:advance_time", "true"),
+            ("minecraft:random_tick_speed", "3"),
+        ];
+        let encoded = body(&GameRuleValues(&entries));
+        let mut expected = BytesMut::new();
+        expected.put_varint(2);
+        expected.put_string("minecraft:advance_time");
+        expected.put_string("true");
+        expected.put_string("minecraft:random_tick_speed");
+        expected.put_string("3");
+        assert_eq!(encoded, expected.as_ref());
+
+        let mut incoming = BytesMut::new();
+        incoming.put_varint(serverbound::SET_GAME_RULE);
+        incoming.extend_from_slice(&encoded);
+        assert!(matches!(
+            Serverbound::decode(&incoming).unwrap(),
+            Serverbound::SetGameRule(list)
+                if list == vec![
+                    ("minecraft:advance_time".to_owned(), "true".to_owned()),
+                    ("minecraft:random_tick_speed".to_owned(), "3".to_owned()),
+                ]
+        ));
     }
 }

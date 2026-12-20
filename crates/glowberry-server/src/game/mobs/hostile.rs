@@ -169,9 +169,13 @@ impl Game {
             .hits_collision(&self.world)
         };
         let now = self.world.game_time();
+        let universal = self
+            .world
+            .game_rules()
+            .get_bool("minecraft:universal_anger", false);
         let valid = |player: &Player| {
             attackable(player)
-                && super::nether::may_target(mob, player, now)
+                && super::nether::may_target(mob, player, now, universal)
                 && (!mob.ty.hooks.aquatic_hunter
                     || !physics::Terrain::bright_outside(&self.world)
                     || physics::in_water(&self.world, player.position))

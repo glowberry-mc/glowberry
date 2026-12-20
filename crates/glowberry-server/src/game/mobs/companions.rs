@@ -465,15 +465,45 @@ impl Game {
                 mob.sync.dirty = true;
                 return None;
             }
-            if let Some(i) = self
+            let universal = self
+                .world
+                .game_rules()
+                .get_bool("minecraft:universal_anger", false);
+            let range = mob.follow_range();
+            let direct = self
                 .players
                 .iter()
-                .position(|p| p.uuid.as_u128() == uuid && hostile::attackable(p))
-            {
+                .position(|p| p.uuid.as_u128() == uuid && hostile::attackable(p));
+            if let Some(i) = direct.filter(|&i| {
+                !universal || distance_squared(mob.pos, self.players[i].position) <= range * range
+            }) {
                 if self.world.difficulty() == glowberry_anvil::Difficulty::Peaceful {
                     return None;
                 }
                 Living::Player(i)
+            } else if universal {
+                if self.world.difficulty() == glowberry_anvil::Difficulty::Peaceful {
+                    return None;
+                }
+                let owner_uuid = owner(mob);
+                let best = self
+                    .players
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| {
+                        hostile::attackable(p)
+                            && owner_uuid.is_none_or(|o| o != p.uuid)
+                            && distance_squared(mob.pos, p.position) <= range * range
+                    })
+                    .min_by(|(_, a), (_, b)| {
+                        distance_squared(mob.pos, a.position)
+                            .total_cmp(&distance_squared(mob.pos, b.position))
+                    })
+                    .map(|(i, _)| Living::Player(i));
+                match best {
+                    Some(target) => target,
+                    None => Living::Mob(self.entities.find_mob_by_uuid(uuid)?),
+                }
             } else {
                 Living::Mob(self.entities.find_mob_by_uuid(uuid)?)
             }

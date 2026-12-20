@@ -156,6 +156,11 @@ jobs:
           python3 tools/admin-probe/modes.py "$RUNNER_TEMP/modes"
           GLOWBERRY_MODE_TRACE="$RUNNER_TEMP/modes" python3 tools/admin-probe/modes.py target/debug/glowberry
 
+      - name: Compare game rules with vanilla
+        run: |
+          python3 tools/admin-probe/gamerules.py "$RUNNER_TEMP/gamerules"
+          GLOWBERRY_GAMERULE_TRACE="$RUNNER_TEMP/gamerules" python3 tools/admin-probe/gamerules.py target/debug/glowberry
+
       - name: Check the server for embedded generator output
         run: python3 .github/scripts/check-release-data.py target/debug/glowberry
 

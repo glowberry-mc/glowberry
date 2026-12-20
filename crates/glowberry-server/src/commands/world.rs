@@ -18,7 +18,7 @@ const PLAYERS: CommandArgument = CommandArgument::Entity {
     players_only: true,
 };
 
-pub(super) fn register(commands: &mut Dispatcher) {
+pub(super) fn register(commands: &mut Dispatcher, improved_carts: bool) {
     let literal = Builder::literal;
     let argument = Builder::argument;
 
@@ -143,6 +143,9 @@ pub(super) fn register(commands: &mut Dispatcher) {
 
     let mut gamerule_root = literal("gamerule").requires(2);
     for rule in VANILLA_RULES {
+        if !rule.enabled(improved_carts) {
+            continue;
+        }
         let value_arg = match rule.kind {
             RuleKind::Bool(_) => CommandArgument::Bool,
             RuleKind::Int { min, max, .. } => CommandArgument::Integer {
@@ -150,11 +153,13 @@ pub(super) fn register(commands: &mut Dispatcher) {
                 max,
             },
         };
-        gamerule_root = gamerule_root.then(
-            literal(rule.name)
-                .executes(gamerule_query)
-                .then(argument("value", value_arg).executes_world(gamerule_set)),
-        );
+        for name in [rule.name, rule.id] {
+            gamerule_root = gamerule_root.then(
+                literal(name)
+                    .executes(gamerule_query)
+                    .then(argument("value", value_arg).executes_world(gamerule_set)),
+            );
+        }
     }
     commands.register(gamerule_root);
 }
@@ -708,11 +713,12 @@ fn gamerule_query(
 ) -> Result<(), CommandError> {
     let rule = matched_rule(context);
     let value = game.world.game_rules().get(rule);
+    context.result.set(Some(value.as_result()));
     source.reply(
         game,
         Text::translate(
             "commands.gamerule.query",
-            [rule.id.to_owned().into(), value.to_string().into()],
+            [rule.name.to_owned().into(), value.to_string().into()],
         ),
     );
     Ok(())
@@ -729,41 +735,14 @@ fn gamerule_set(
         Some(&Argument::Int(v)) => RuleValue::Int(v),
         _ => unreachable!(),
     };
-    game.world.set_game_rule(rule, value);
-    match (rule.name, value) {
-        ("advance_time", _) => game.broadcast_time(),
-        ("reduced_debug_info", RuleValue::Bool(reduced)) => {
-            let event = if reduced { 22 } else { 23 };
-            for player in &game.players {
-                player.send(&play::EntityEvent {
-                    entity_id: player.entity_id,
-                    event,
-                });
-            }
-        }
-        ("immediate_respawn", RuleValue::Bool(immediate)) => {
-            game.broadcast(&play::GameEvent {
-                kind: play::GameEventKind::ImmediateRespawn,
-                param: if immediate { 1.0 } else { 0.0 },
-            });
-        }
-        ("limited_crafting", RuleValue::Bool(limited)) => {
-            for player in &mut game.players {
-                player.inventory.recipe_book_mut().limited = limited;
-            }
-            game.broadcast(&play::GameEvent {
-                kind: play::GameEventKind::LimitedCrafting,
-                param: if limited { 1.0 } else { 0.0 },
-            });
-        }
-        _ => {}
-    }
+    game.apply_game_rule(rule, value);
+    context.result.set(Some(value.as_result()));
     feedback(
         game,
         source,
         Text::translate(
             "commands.gamerule.set",
-            [rule.id.to_owned().into(), value.to_string().into()],
+            [rule.name.to_owned().into(), value.to_string().into()],
         ),
     );
     Ok(())

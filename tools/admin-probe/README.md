@@ -15,3 +15,11 @@ Run `python3 tools/admin-probe/modes.py "$ref"` in the repository root with a fr
 The client records the hardcore and death screen flags, current and previous modes on login and respawn, difficulty and lock updates, death and mode changes. It tries a difficulty change while locked, changes the default with and without forcing, then reconnects, and checks that `/difficulty` leaves `server.properties` unchanged. On the forced server it mines waxed signs and tries to place stone on them with empty hands, ordinary items and matching and mismatched block, tag, rotation and block entity tests. It also checks component filters on chests and signs, off-hand and main-hand stone placement on an unsneaked waxed sign, mining a sign with a stick and Haste 255 with no movement packets after teleporting onto the floor or into the air, rejoining on the floor or in the air, and respawning, then tests frames, paintings, minecarts, spawn eggs and water buckets with missing, mismatched and matching permissions. It checks a lever on both sides of a mode change. The hardcore server records death, a respawn request and the next login.
 
 CI records both worlds and replays them against the integration test binary.
+
+## Game rules
+
+Run `python3 tools/admin-probe/gamerules.py "$ref"` in the repository root with a fresh directory outside the checkout. This accepts the Minecraft EULA for two temporary offline servers on loopback: a stock world (58 active rules) and a world with `minecraft:minecart_improvements` enabled (all 59 rules). Set `GLOWBERRY_SERVER_JAR` to select another bundled jar. Replay both recordings with `GLOWBERRY_GAMERULE_TRACE="$ref" python3 tools/admin-probe/gamerules.py target/debug/glowberry`.
+
+The probe records defaults, bounds, permission checks across levels 0 to 4, `/gamerule` query and set feedback (bare and namespaced forms) and `execute store result` values, reactive client packets on rule changes, authorised and unauthorised `set_game_rule` client packets and persistence across a restart.
+
+CI records both worlds and replays them against the integration test binary.

@@ -257,6 +257,8 @@ fn command_carts_match_vanilla() {
                 assert!(crate::game::commands::cart_command(
                     &mut game,
                     [4.5, 100., 8.5],
+                    None,
+                    true,
                     &command
                 ));
             } else {

@@ -186,20 +186,28 @@ impl Game {
         let Some((who, until)) = anger(mob) else {
             return;
         };
+        let rules = self.world.game_rules();
+        let universal = rules.get_bool("minecraft:universal_anger", false);
+        let forgive_dead = rules.get_bool("minecraft:forgive_dead_players", true);
         let held = target.is_some_and(|index| {
             !matches!(
                 self.players[index].game_mode,
                 GameMode::Creative | GameMode::Spectator
             )
         });
-        let forgiven = self
-            .players
-            .iter()
-            .find(|player| player.uuid.as_u128() == who)
-            .is_some_and(|player| {
-                matches!(player.game_mode, GameMode::Creative | GameMode::Spectator)
-                    || self.world.difficulty() == Difficulty::Peaceful
-            });
+        let forgiven = self.world.difficulty() == Difficulty::Peaceful
+            || self
+                .players
+                .iter()
+                .find(|player| player.uuid.as_u128() == who)
+                .is_some_and(|player| {
+                    if player.vitals.is_dead() {
+                        forgive_dead
+                    } else {
+                        !universal
+                            && matches!(player.game_mode, GameMode::Creative | GameMode::Spectator)
+                    }
+                });
         if (until <= now && !held) || forgiven {
             let mob = self.entities.mob_mut(slot);
             clear_anger(mob);
@@ -209,8 +217,9 @@ impl Game {
         }
     }
 
-    fn angry_at(mob: &Mob, player: &Player) -> bool {
-        attackable(player) && anger(mob).is_some_and(|(who, _)| who == player.uuid.as_u128())
+    fn angry_at(mob: &Mob, player: &Player, universal: bool) -> bool {
+        attackable(player)
+            && anger(mob).is_some_and(|(who, _)| universal || who == player.uuid.as_u128())
     }
 
     /// The target goals on a goal update: a stare or grudge outranks a blow,
@@ -219,12 +228,16 @@ impl Game {
         let mob = self.entities.mob(slot);
         let mind = Mind::of(mob);
         let range = mob.follow_range();
+        let universal = self
+            .world
+            .game_rules()
+            .get_bool("minecraft:universal_anger", false);
         let current = find(&self.players, mob.goal_target);
         // Running target goals that can't go on stop and let the target go.
         let keep = if mind.aggro.is_some() {
             current.is_some_and(|index| {
                 let player = &self.players[index];
-                stared_at_by(&self.world, mob, player) || Self::angry_at(mob, player)
+                stared_at_by(&self.world, mob, player) || Self::angry_at(mob, player, universal)
             })
         } else if mind.looking {
             current.is_some_and(|index| attackable(&self.players[index]))
@@ -268,7 +281,8 @@ impl Game {
                 if attackable(player)
                     && distance <= reach * reach
                     && nearest.is_none_or(|(_, best)| distance < best)
-                    && (Self::angry_at(mob, player) || stared_at_by(&self.world, mob, player))
+                    && (Self::angry_at(mob, player, universal)
+                        || stared_at_by(&self.world, mob, player))
                     && sees(&self.world, eye, player.actor().eye_position())
                 {
                     nearest = Some((index, distance));

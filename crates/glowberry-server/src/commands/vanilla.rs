@@ -17,7 +17,7 @@ const PLAYERS: CommandArgument = CommandArgument::Entity {
     players_only: true,
 };
 
-pub(super) fn register(commands: &mut Dispatcher) {
+pub(super) fn register(commands: &mut Dispatcher, improved_carts: bool) {
     let literal = Builder::literal;
     let argument = Builder::argument;
     let entity = |name, kind| argument(name, kind).suggests(suggest_entities);
@@ -101,7 +101,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     tags::register(commands);
     scoreboard::register(commands);
     admin::register(commands);
-    world::register(commands);
+    world::register(commands, improved_carts);
     border::register(commands);
     data::register(commands);
     summon::register(commands);

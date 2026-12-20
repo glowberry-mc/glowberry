@@ -19,6 +19,7 @@ type ResultOf<T> = Result<T, CommandError>;
 pub(in crate::game) struct Source {
     pub(super) actor: Option<i32>,
     pub(super) silent: bool,
+    pub(super) cart: bool,
     pub(super) reply: Option<ConnId>,
     pub(super) player: Option<usize>,
     pub(super) pos: [f64; 3],
@@ -29,7 +30,7 @@ pub(in crate::game) struct Source {
 
 impl Source {
     pub(super) fn reply(self, game: &Game, text: Text) {
-        if self.silent {
+        if self.silent || self.cart {
             return;
         }
         if let Some(conn) = self.reply {
@@ -170,15 +171,28 @@ pub(super) fn run(
     let home = game.dimension();
     let (pos, yaw, pitch) = sender.location(game, context);
     let reply = sender.conn(game);
+    let (silent, cart, actor) = match sender {
+        Sender::Cart {
+            entity_id,
+            track_output,
+            ..
+        } => (!track_output, true, entity_id),
+        _ => (
+            false,
+            false,
+            sender.player().ok().map(|i| game.players[i].entity_id),
+        ),
+    };
     let source = Source {
         pos: context.origin.unwrap_or(pos),
         rot: [yaw, pitch],
         dim: home,
         eyes: false,
         reply,
-        silent: matches!(sender, Sender::Cart(_)),
+        silent,
+        cart,
         player: None,
-        actor: sender.player().ok().map(|i| game.players[i].entity_id),
+        actor,
     };
     let mut branches = vec![Branch {
         source,

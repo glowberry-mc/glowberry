@@ -36,11 +36,10 @@ use crate::{
     vitals::DamageKind,
 };
 
-pub(super) fn may_target(mob: &Mob, player: &Player, now: i64) -> bool {
+pub(super) fn may_target(mob: &Mob, player: &Player, now: i64, universal: bool) -> bool {
     match mob.type_id.name() {
-        ZOMBIFIED => {
-            anger(mob).is_some_and(|(who, until)| who == player.uuid.as_u128() && until > now)
-        }
+        ZOMBIFIED => anger(mob)
+            .is_some_and(|(who, until)| until > now && (universal || who == player.uuid.as_u128())),
         PIGLIN => {
             let mut armour = crate::inventory::ARMOUR;
             mob.age >= 0
@@ -102,6 +101,9 @@ impl Game {
             return;
         };
         let now = self.world.game_time();
+        let rules = self.world.game_rules();
+        let universal = rules.get_bool("minecraft:universal_anger", false);
+        let forgive_dead = rules.get_bool("minecraft:forgive_dead_players", true);
         let player = self
             .players
             .iter()
@@ -109,19 +111,23 @@ impl Game {
         if until <= now
             || player.is_some_and(|index| {
                 let player = &self.players[index];
-                !attackable(player)
-                    && (!player.vitals.is_dead()
-                        || self
-                            .world
-                            .game_rules()
-                            .get_bool("minecraft:forgive_dead_players", true))
+                if player.vitals.is_dead() {
+                    forgive_dead
+                } else {
+                    !attackable(player) && !universal
+                }
             })
         {
             clear_anger(self.entities.mob_mut(slot));
             return;
         }
-        let Some(index) = player.filter(|&index| self.players[index].entity_id == mob.goal_target)
-        else {
+        let Some(index) = (if universal {
+            self.players
+                .iter()
+                .position(|player| player.entity_id == mob.goal_target && attackable(player))
+        } else {
+            player.filter(|&index| self.players[index].entity_id == mob.goal_target)
+        }) else {
             return;
         };
         let [x, y, z] = mob.pos;

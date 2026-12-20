@@ -402,8 +402,10 @@ impl Game {
             .and_then(|n| n.str("Command"))
             .unwrap_or_default()
             .to_owned();
+        let track_output = data.and_then(|n| n.bool("TrackOutput")).unwrap_or(true);
         let (id, origin) = (cart.id, cart.pos);
-        let success = !command.is_empty() && super::commands::cart_command(self, origin, &command);
+        let success = !command.is_empty()
+            && super::commands::cart_command(self, origin, Some(id), track_output, &command);
         if let Some(slot) = self.entities.by_id(id) {
             let cart = self.entities.cart_mut(slot);
             cart.command_delay = 4;

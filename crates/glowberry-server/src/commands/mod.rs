@@ -71,7 +71,11 @@ pub(super) fn probe_tag(snbt: &str) -> glowberry_nbt::Compound {
 #[derive(Clone, Copy)]
 pub(super) enum Sender {
     Player(usize),
-    Cart([f64; 3]),
+    Cart {
+        pos: [f64; 3],
+        entity_id: Option<i32>,
+        track_output: bool,
+    },
     Branch(chain::Source),
     Console,
 }
@@ -95,7 +99,7 @@ impl Sender {
         match self {
             Self::Branch(branch) => Origin::Branch(branch.pos, branch.actor),
             Self::Player(i) => Origin::Player(&game.players[i]),
-            Self::Cart(pos) => Origin::Position(pos),
+            Self::Cart { pos, .. } => Origin::Position(pos),
             Self::Console => Origin::Position(game.world.spawn().pos.map(f64::from)),
         }
     }
@@ -118,9 +122,12 @@ impl Sender {
     }
 
     fn name(self, game: &Game) -> Text {
-        if let Self::Branch(branch) = self
-            && let Some(actor) = branch.actor
-        {
+        let entity_actor = match self {
+            Self::Branch(branch) => branch.actor,
+            Self::Cart { entity_id, .. } => entity_id,
+            _ => None,
+        };
+        if let Some(actor) = entity_actor {
             for (_, players, pool) in game.entity_sets() {
                 if let Some(player) = players.iter().find(|p| p.entity_id == actor) {
                     return display_name(game.world.board(), player);
@@ -129,6 +136,9 @@ impl Sender {
                     return entity_display_name(game.world.board(), pool, slot);
                 }
             }
+        }
+        if matches!(self, Self::Cart { .. }) {
+            return Text::translate("entity.minecraft.command_block_minecart", []);
         }
         self.player().map_or_else(
             |_| Text::plain("Server"),
@@ -141,7 +151,7 @@ impl Sender {
             Self::Branch(branch) => branch.reply(game, text),
             Self::Player(i) => system(&game.players[i], text),
             Self::Console => log_message(&text),
-            Self::Cart(_) => {}
+            Self::Cart { .. } => {}
         }
     }
 
@@ -157,7 +167,7 @@ impl Sender {
                 )
             }
             Self::Console => (self.origin(game).position(), 0., 0.),
-            Self::Cart(pos) => (pos, 0., 0.),
+            Self::Cart { pos, .. } => (pos, 0., 0.),
         }
     }
 }
@@ -256,9 +266,9 @@ pub(super) struct Commands {
 }
 
 impl Commands {
-    pub(super) fn load() -> Self {
+    pub(super) fn load(improved_carts: bool) -> Self {
         let mut dispatcher = Dispatcher::new();
-        vanilla::register(&mut dispatcher);
+        vanilla::register(&mut dispatcher, improved_carts);
         loot::register(&mut dispatcher);
         #[cfg(feature = "plugins")]
         if !crate::host::embedded() {
@@ -483,13 +493,23 @@ pub(super) fn sign_command(
     );
 }
 
-pub(super) fn cart_command(game: &mut Game, pos: [f64; 3], input: &str) -> bool {
+pub(super) fn cart_command(
+    game: &mut Game,
+    pos: [f64; 3],
+    entity_id: Option<i32>,
+    track_output: bool,
+    input: &str,
+) -> bool {
     let input = input.strip_prefix('/').unwrap_or(input);
     let parsed = game.commands.dispatcher.parse(input, 0, 2);
     if parsed.cursor != input.len() {
         return false;
     }
-    let sender = Sender::Cart(pos);
+    let sender = Sender::Cart {
+        pos,
+        entity_id,
+        track_output,
+    };
     match parsed.execute {
         Some(Execute::World(run)) if parsed.context.next.is_none() => {
             run(game, sender, &parsed.context).is_ok()
@@ -1528,13 +1548,54 @@ pub(super) fn system(player: &Player, text: Text) {
     });
 }
 
+#[derive(Clone, Copy)]
+enum FeedbackSource {
+    Console,
+    Player(ConnId),
+    CommandBlock,
+}
+
+impl From<Option<ConnId>> for FeedbackSource {
+    fn from(conn: Option<ConnId>) -> Self {
+        conn.map_or(Self::Console, Self::Player)
+    }
+}
+
 pub(super) fn feedback(game: &Game, source: impl Into<Sender>, text: Text) {
     let source = source.into();
-    if !matches!(source, Sender::Cart(_))
-        && !matches!(source, Sender::Branch(branch) if branch.silent)
-    {
-        send_feedback(game, source.conn(game), &source.name(game), text);
-    }
+    let kind = match source {
+        Sender::Cart { track_output, .. } => {
+            if !track_output
+                || !game
+                    .world
+                    .game_rules()
+                    .get_bool("minecraft:command_block_output", true)
+            {
+                return;
+            }
+            FeedbackSource::CommandBlock
+        }
+        Sender::Branch(branch) => {
+            if branch.silent {
+                return;
+            }
+            if branch.cart {
+                if !game
+                    .world
+                    .game_rules()
+                    .get_bool("minecraft:command_block_output", true)
+                {
+                    return;
+                }
+                FeedbackSource::CommandBlock
+            } else {
+                branch.reply.into()
+            }
+        }
+        Sender::Player(i) => FeedbackSource::Player(game.players[i].conn),
+        Sender::Console => FeedbackSource::Console,
+    };
+    send_feedback(game, kind, &source.name(game), text);
 }
 
 fn log_message(text: &Text) {
@@ -1545,9 +1606,10 @@ fn log_chat(prefix: &str, text: &Text) {
     tracing::info!("{prefix} {}", names::plain(text));
 }
 
-fn send_feedback(game: &Game, source: Option<ConnId>, sender: &Text, text: Text) {
+fn send_feedback(game: &Game, source: impl Into<FeedbackSource>, sender: &Text, text: Text) {
+    let source = source.into();
     let rules = game.world.game_rules();
-    if source.is_none() {
+    if matches!(source, FeedbackSource::Console) {
         log_message(&text);
         if !game.shared.config.broadcast_console_to_ops {
             return;
@@ -1559,18 +1621,24 @@ fn send_feedback(game: &Game, source: Option<ConnId>, sender: &Text, text: Text)
     )
     .color("gray")
     .italic();
-    if source.is_some() && rules.get_bool("minecraft:log_admin_commands", true) {
+    if !matches!(source, FeedbackSource::Console)
+        && rules.get_bool("minecraft:log_admin_commands", true)
+    {
         log_message(&admin);
     }
     if !rules.send_command_feedback() {
         return;
     }
+    let direct = match source {
+        FeedbackSource::Player(conn) => Some(conn),
+        FeedbackSource::Console | FeedbackSource::CommandBlock => None,
+    };
     let packet = encode(&play::SystemChat {
         text: &admin,
         overlay: false,
     });
     for player in game.all_players() {
-        if Some(player.conn) == source {
+        if Some(player.conn) == direct {
             system(player, text.clone());
         } else if game
             .shared
@@ -1603,7 +1671,7 @@ mod tests {
 
     #[test]
     fn level_two_command_tree_matches_vanilla_vec3_payloads() {
-        let commands = Commands::load();
+        let commands = Commands::load(false);
         let nodes = commands.dispatcher.visible_nodes(2);
         let packet = encode(&DeclareCommands {
             nodes: &nodes,
@@ -1627,7 +1695,7 @@ mod tests {
 
     #[test]
     fn guest_commands_obey_permissions_and_reject_cycles() {
-        let mut commands = Commands::load();
+        let mut commands = Commands::load(false);
         commands
             .register_guest_tree(
                 r#"{"nodes":[
@@ -1648,7 +1716,7 @@ mod tests {
 
     #[test]
     fn guest_command_tree_exports_literals_arguments_and_ask_server_suggestions() {
-        let mut commands = Commands::load();
+        let mut commands = Commands::load(false);
         let tree_json = r#"{
             "nodes": [
                 {
