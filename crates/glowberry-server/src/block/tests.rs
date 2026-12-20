@@ -350,6 +350,8 @@ fn placement_matches_vanilla() {
             creative: true,
             hungry: false,
             may_build: true,
+            can_edit: true,
+            text_filtering: false,
         };
         let result = use_item_on(
             &mut level,
@@ -436,6 +438,8 @@ impl Player {
             creative: true,
             hungry: false,
             may_build: true,
+            can_edit: true,
+            text_filtering: false,
         }
     }
 

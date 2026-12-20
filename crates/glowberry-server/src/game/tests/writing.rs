@@ -493,3 +493,51 @@ fn offhand_stone_places_on_waxed_sign_while_mainhand_does_not() {
     game.use_item_on(0, hit(Hand::Main, 3));
     assert_eq!(game.world.block(above), block::AIR);
 }
+
+#[test]
+fn sign_treatment_check_agrees_with_use_sign_for_filtered_text_and_dead_players() {
+    let (_dir, mut game, _) = readers();
+    let tag = commands::probe_tag(
+        r#"{id:"minecraft:sign",front_text:{messages:["hi","","",""],filtered_messages:["","","",""]}}"#,
+    );
+    game.world
+        .set_block_entity(POS, BlockEntityData::from_nbt(Box::new(tag)));
+    let hit = |hand, sequence| glowberry_protocol::packets::block::UseItemOn {
+        hand,
+        hit: glowberry_protocol::packets::block::BlockHit {
+            pos: POS,
+            face: Direction::Up,
+            cursor: [0.5, 1.0, 0.5],
+            inside: false,
+            world_border: false,
+        },
+        sequence,
+    };
+
+    // With text filtering on, the visible lines are blank, so off-hand dye must
+    // neither dye the sign nor open the editor from the off hand.
+    game.players[0].client.text_filtering = true;
+    game.players[0]
+        .inventory
+        .set_slot(OFF_HAND, stack("red_dye"));
+    game.use_item_on(0, hit(Hand::Off, 1));
+    assert_eq!(
+        sign(&game).faces[1].str("color"),
+        Some("black"),
+        "blank filtered sign must not be dyed"
+    );
+    assert!(
+        game.world.sign_editors.is_empty(),
+        "off-hand click must not open the sign editor"
+    );
+
+    // A dead player cannot treat a sign from the off hand either.
+    game.players[0].client.text_filtering = false;
+    game.players[0].vitals.health = 0.0;
+    game.players[0]
+        .inventory
+        .set_slot(OFF_HAND, stack("honeycomb"));
+    game.use_item_on(0, hit(Hand::Off, 2));
+    assert!(!sign(&game).waxed);
+    assert!(game.world.sign_editors.is_empty());
+}

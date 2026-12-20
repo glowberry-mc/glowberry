@@ -202,7 +202,7 @@ fn difficulty_command_updates_level_without_rewriting_server_properties() {
     let (dir, mut game, _alice) = joined_game();
     let properties = dir.0.join("server.properties");
     std::fs::write(&properties, "difficulty=easy\n").unwrap();
-    let config = crate::config::Config::load_at(&properties, true, |_| None).unwrap();
+    let config = crate::config::Config::load_for_test(&properties, true).unwrap();
     Arc::get_mut(&mut game.shared).unwrap().config = config;
 
     commands::console(&mut game, "difficulty hard");
@@ -214,26 +214,82 @@ fn difficulty_command_updates_level_without_rewriting_server_properties() {
 }
 
 #[test]
-fn airborne_player_does_not_instantly_break_sign_with_stick_and_haste_255() {
+fn starting_on_ground_follows_collision_across_join_teleport_and_rejoin() {
     let (_dir, mut game, _alice) = joined_game();
     let sign = glowberry_data::BlockId::from_name("minecraft:oak_sign")
         .unwrap()
         .default_state();
     let stick = glowberry_data::ItemId::from_name("minecraft:stick").unwrap();
-    assert!(!game.players[0].on_ground);
     game.players[0].inventory.set_slot(
         crate::inventory::HOTBAR.start,
         ItemStack::new(stick, 1, None),
     );
     commands::console(&mut game, "effect give alice haste infinite 255 true");
-    assert!(game.dig_progress(0, sign) < 1.0);
 
-    game.players[0].on_ground = true;
+    // Fresh join onto the flat floor settles to grounded once its chunk loads
+    // and breaks the sign instantly.
+    let floor = game.players[0].position;
+    entity_chunks::tests::load(&mut game, ChunkPos::containing(floor[0], floor[2]));
+    game.tick_dimension();
+    assert!(game.players[0].on_ground);
     assert!(game.dig_progress(0, sign) >= 1.0);
 
-    let pos = game.players[0].position;
-    game.teleport_player(0, [pos[0], pos[1] + 0.5, pos[2]], [0.0; 2], [false; 5]);
+    // Teleporting into the air clears on_ground without waiting for a movement packet.
+    let air = [floor[0], floor[1] + 1.0, floor[2]];
+    game.teleport_player(0, air, [0.0; 2], [false; 5]);
     assert!(!game.players[0].on_ground);
     assert!(game.dig_progress(0, sign) < 1.0);
+
+    // Teleporting back onto the floor restores on_ground immediately.
+    game.teleport_player(0, floor, [0.0; 2], [false; 5]);
+    assert!(game.players[0].on_ground);
+    assert!(game.dig_progress(0, sign) >= 1.0);
+
+    // Rejoining saved in the air starts airborne; saved on the floor starts grounded.
+    let mut saved_air = glowberry_anvil::PlayerData::new(2, WORLD_VERSION);
+    saved_air.set_pos(air);
+    let (out, _rx) = play_channel();
+    game.join(
+        Joining {
+            conn: 2,
+            ip: std::net::Ipv4Addr::LOCALHOST.into(),
+            uuid: Uuid::from_u128(2),
+            name: "bob".into(),
+            properties: Vec::new(),
+            client: ClientInformation::default(),
+            out,
+        },
+        Ok(Some(saved_air)),
+    );
+    assert!(!game.players[1].on_ground);
+
+    let mut saved_floor = glowberry_anvil::PlayerData::new(3, WORLD_VERSION);
+    saved_floor.set_pos(floor);
+    let (out, _rx) = play_channel();
+    game.join(
+        Joining {
+            conn: 3,
+            ip: std::net::Ipv4Addr::LOCALHOST.into(),
+            uuid: Uuid::from_u128(3),
+            name: "carol".into(),
+            properties: Vec::new(),
+            client: ClientInformation::default(),
+            out,
+        },
+        Ok(Some(saved_floor)),
+    );
+    assert!(game.players[2].on_ground);
+
+    // Teleporting onto an unloaded chunk's floor settles once that chunk loads.
+    let distant = [floor[0] + 512.0, floor[1], floor[2] + 512.0];
+    let distant_chunk = ChunkPos::containing(distant[0], distant[2]);
+    assert!(game.world.loaded(distant_chunk).is_none());
+    game.teleport_player(0, distant, [0.0; 2], [false; 5]);
+    assert!(!game.players[0].on_ground);
+    assert!(game.players[0].ground_unchecked);
+    entity_chunks::tests::load(&mut game, distant_chunk);
+    game.tick_dimension();
+    assert!(game.players[0].on_ground);
+    assert!(!game.players[0].ground_unchecked);
     game.shutdown();
 }

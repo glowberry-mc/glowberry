@@ -525,6 +525,7 @@ impl Game {
             player.pitch = pitch.clamp(-90., 90.);
         }
         player.on_ground = movement.on_ground;
+        player.ground_unchecked = false;
         player.moved = true;
         if !player.vitals.is_dead() && player.game_mode != GameMode::Spectator {
             let dy = position[1] - from[1];
@@ -534,6 +535,28 @@ impl Game {
             self.moved(index, from, was_on_ground);
         }
         self.update_view_centre(index);
+    }
+
+    /// Works out a player's starting `on_ground` from a tiny downward sweep
+    /// against loaded collision, deferring until their chunk arrives if needed.
+    pub(super) fn refresh_on_ground(&mut self, index: usize) {
+        let player = &mut self.players[index];
+        let bounds = player.hitbox();
+        let loaded = ((bounds.min[0].floor() as i32 >> 4)..=(bounds.max[0].floor() as i32 >> 4))
+            .all(|cx| {
+                ((bounds.min[2].floor() as i32 >> 4)..=(bounds.max[2].floor() as i32 >> 4))
+                    .all(|cz| self.world.loaded(ChunkPos { x: cx, z: cz }).is_some())
+            });
+        if !loaded {
+            player.on_ground = false;
+            player.ground_unchecked = true;
+            return;
+        }
+        const STEP: f64 = 1e-4;
+        let terrain = Nearby::new(&self.world, player);
+        let moved = physics::sweep(&terrain, &bounds, [0.0, -STEP, 0.0]);
+        player.on_ground = moved.landed(-STEP);
+        player.ground_unchecked = false;
     }
 
     pub(super) fn start_gliding(&mut self, index: usize) {

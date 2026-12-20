@@ -15,11 +15,12 @@ use glowberry_protocol::item::dye_id;
 
 use super::*;
 
+fn can_edit_actor(actor: &crate::block::Actor<'_>, pos: BlockPos) -> bool {
+    actor.can_edit && actor.within_block_range(pos, 4.0)
+}
+
 fn can_edit(player: &Player, pos: BlockPos) -> bool {
-    player.game_mode.may_build()
-        && !player.vitals.is_dead()
-        && player.awaiting_teleport.is_none()
-        && player.actor().within_block_range(pos, 4.0)
+    can_edit_actor(&player.actor(), pos)
 }
 
 /// Wall signs sit against their support. Other boards pivot around the centre.
@@ -145,6 +146,32 @@ impl Treatment {
     }
 }
 
+fn sign_treatment(
+    world: &World,
+    pos: BlockPos,
+    state: BlockState,
+    actor: &crate::block::Actor<'_>,
+    item: &ItemStack,
+) -> Option<Treatment> {
+    let treatment = Treatment::for_item(item.item().name())?;
+    if !can_edit_actor(actor, pos) {
+        return None;
+    }
+    let sign = world.block_entity(pos).and_then(|be| be.sign())?;
+    if sign.waxed
+        || world
+            .sign_editors
+            .get(&pos)
+            .is_some_and(|&(id, _)| id != actor.entity_id)
+    {
+        return None;
+    }
+    let face = &sign.faces[usize::from(front(state, pos, actor.position))];
+    treatment
+        .changes(face, messages(face, actor.text_filtering))
+        .then_some(treatment)
+}
+
 /// Whether `item` can wax, dye or change the glow of the clicked sign face.
 /// Anything else passes so off-hand block placement works on signs.
 pub(crate) fn can_treat_sign(
@@ -154,25 +181,7 @@ pub(crate) fn can_treat_sign(
     actor: &crate::block::Actor<'_>,
     item: &ItemStack,
 ) -> bool {
-    let Some(treatment) = Treatment::for_item(item.item().name()) else {
-        return false;
-    };
-    if !actor.may_build || !actor.within_block_range(pos, 4.0) {
-        return false;
-    }
-    let Some(sign) = world.block_entity(pos).and_then(|be| be.sign()) else {
-        return false;
-    };
-    if sign.waxed
-        || world
-            .sign_editors
-            .get(&pos)
-            .is_some_and(|&(id, _)| id != actor.entity_id)
-    {
-        return false;
-    }
-    let face = &sign.faces[usize::from(front(state, pos, actor.position))];
-    treatment.changes(face, messages(face, false))
+    sign_treatment(world, pos, state, actor, item).is_some()
 }
 
 impl Game {
@@ -309,15 +318,17 @@ impl Game {
         let Some(sign) = self.world.block_entity(pos).and_then(|be| be.sign()) else {
             return;
         };
-        let front = front(self.world.block(pos), pos, player.position);
+        let state = self.world.block(pos);
+        let actor = player.actor();
+        let front = front(state, pos, actor.position);
         let side = usize::from(front);
         let face = &sign.faces[side];
-        let lines = messages(face, player.client.text_filtering);
+        let lines = messages(face, actor.text_filtering);
         let busy = self
             .world
             .sign_editors
             .get(&pos)
-            .is_some_and(|&(id, _)| id != player.entity_id);
+            .is_some_and(|&(id, _)| id != actor.entity_id);
         let actions: Vec<_> = lines
             .iter()
             .filter_map(command)
@@ -325,12 +336,7 @@ impl Game {
             .collect();
         let allowed = sign.allows_commands();
         let held = player.inventory.slot(bows::hand_slot(player, hand));
-        if !busy
-            && !sign.waxed
-            && can_edit(player, pos)
-            && let Some(treatment) = Treatment::for_item(held.item().name())
-            && treatment.changes(face, lines)
-        {
+        if let Some(treatment) = sign_treatment(&self.world, pos, state, &actor, held) {
             let Some(entity) = self.world.block_entity_mut(pos) else {
                 return;
             };
@@ -351,6 +357,9 @@ impl Game {
             self.apply_effects(effects);
             self.send_block_entity(pos);
             self.run_sign_commands(index, pos, actions, allowed);
+            return;
+        }
+        if hand != Hand::Main {
             return;
         }
         if !actions.is_empty() {

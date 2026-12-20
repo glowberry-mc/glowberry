@@ -181,7 +181,7 @@ impl Config {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn load_at(
+    fn load_at(
         path: &Path,
         write_defaults: bool,
         env: impl Fn(&str) -> Option<OsString>,
@@ -201,6 +201,11 @@ impl Config {
             config.properties_path = Some(path.to_owned());
         }
         Ok(config)
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn load_for_test(path: &Path, write_defaults: bool) -> Result<Self, String> {
+        Self::load_at(path, write_defaults, |_| None)
     }
 
     fn read(
