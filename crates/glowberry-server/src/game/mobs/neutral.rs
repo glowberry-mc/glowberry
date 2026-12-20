@@ -114,6 +114,39 @@ impl Game {
         true
     }
 
+    /// Alerts a pack mate against `player`: sets its `goal_target` at the alert
+    /// (unless passive on Peaceful) and schedules persistent anger activation on
+    /// the mate's own next tick, regardless of goal-update parity.
+    pub(super) fn alert_neutral_mate(&mut self, slot: Slot, player: usize) -> bool {
+        let mob = self.entities.mob(slot);
+        let Some(spec) = mob.ty.hooks.neutral else {
+            return false;
+        };
+        let attacker = &self.players[player];
+        if mob.no_ai
+            || mob.health <= 0.0
+            || !hostile::attackable(attacker)
+            || spec.can_anger.is_some_and(|f| !f(mob))
+            || spec.may_anger_at.is_some_and(|f| !f(mob, attacker.uuid))
+        {
+            return false;
+        }
+        let mob_id = mob.id;
+        let attacker_uuid = attacker.uuid.as_u128();
+        let attacker_id = attacker.entity_id;
+        if !(spec.peaceful_passive && self.world.difficulty() == Difficulty::Peaceful) {
+            let mob = self.entities.mob_mut(slot);
+            if mob.goal_target != attacker_id {
+                mob.goal_target = attacker_id;
+                mob.reset_navigation();
+            }
+        }
+        self.entities
+            .neutral_pending
+            .insert(mob_id, PendingAnger::Alert(attacker_uuid));
+        true
+    }
+
     /// Whether universal anger activated on this tick, delaying the first
     /// rebind scan until the next goal update.
     pub(super) fn neutral_scan_delayed(&self, mob_id: i32, now: i64) -> bool {
@@ -240,10 +273,36 @@ impl Game {
                     .players
                     .iter()
                     .position(|p| p.uuid.as_u128() == attacker_uuid)
-                    && self.start_neutral_anger(slot, index)
-                    && let Some(alert_pack) = spec.alert_pack
                 {
-                    alert_pack(self, slot, index);
+                    let attacker = &self.players[index];
+                    let mob = self.entities.mob(slot);
+                    let may_alert = hostile::attackable(attacker)
+                        && spec.may_anger_at.is_none_or(|f| f(mob, attacker.uuid));
+                    self.start_neutral_anger(slot, index);
+                    if may_alert && let Some(alert_pack) = spec.alert_pack {
+                        alert_pack(self, slot, index);
+                    }
+                }
+            }
+            Some(PendingAnger::Alert(attacker_uuid)) => {
+                self.entities.neutral_pending.remove(&mob_id);
+                if let Some(index) = self
+                    .players
+                    .iter()
+                    .position(|p| p.uuid.as_u128() == attacker_uuid)
+                {
+                    let id = self.players[index].entity_id;
+                    if !self.start_neutral_anger(slot, index) {
+                        let mob = self.entities.mob_mut(slot);
+                        if mob.goal_target == id {
+                            mob.goal_target = 0;
+                        }
+                    }
+                } else {
+                    let mob = self.entities.mob_mut(slot);
+                    if mob.goal_target != 0 && stored::anger(mob).is_none() {
+                        mob.goal_target = 0;
+                    }
                 }
             }
             Some(PendingAnger::Activated(at)) if at != now => {

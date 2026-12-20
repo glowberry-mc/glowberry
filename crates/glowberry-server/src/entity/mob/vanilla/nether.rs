@@ -63,6 +63,10 @@ pub(super) static ZOMBIFIED_PIGLIN: MobType = MobType {
     sounds: &sounds!("zombified_piglin"),
     hooks: MobHooks {
         neutral: Some(NeutralAnger {
+            on_clear: Some(|mob| {
+                mob.state[0] = 0;
+                mob.state[1] = 0;
+            }),
             on_activate: Some(crate::game::Game::zombified_anger_activated),
             alert_pack: Some(crate::game::Game::alert_zombified_neighbours),
             ..NeutralAnger::DEFAULT

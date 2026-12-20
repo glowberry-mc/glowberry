@@ -394,6 +394,10 @@ pub(crate) enum PendingAnger {
     /// Hurt by the player with this UUID; persistent anger activates on the
     /// mob's next goal update rather than at the hit.
     Hit(u128),
+    /// Alerted by a pack mate against the player with this UUID; its target is
+    /// set at the alert and persistent anger activates on its own next tick,
+    /// regardless of goal-update parity.
+    Alert(u128),
     /// Universal anger activated on this game tick; target scans skip the
     /// activation goal update and start one goal update later.
     Activated(i64),
@@ -406,8 +410,8 @@ pub(crate) enum PendingAnger {
 /// target still requires either [`MobType::hostile`] or a custom goal.
 #[derive(Clone, Copy, Debug)]
 pub struct NeutralAnger {
-    /// Optional gate for whether this mob may hold anger at all (e.g. an
-    /// unstung bee or a non-player-created iron golem).
+    /// Optional gate for whether this mob may hold anger at all (e.g. a
+    /// non-player-created iron golem).
     pub can_anger: Option<fn(&Mob) -> bool>,
     /// Optional filter on which players may be targeted under anger (e.g. a
     /// tamed wolf never turns on its owner).
@@ -422,8 +426,9 @@ pub struct NeutralAnger {
     /// Optional callback run right after persistent anger is applied on a mob.
     pub(crate) on_activate: Option<NeutralHitHook>,
     /// Optional pack-alert handler run when a queued hit provocation activates
-    /// on the victim's goal update. Mates alerted through it start anger
-    /// immediately without re-running `alert_pack`.
+    /// on the victim's goal update. Mates alerted through it take the target at
+    /// once and activate anger on their own next tick without re-running
+    /// `alert_pack`.
     pub(crate) alert_pack: Option<NeutralHitHook>,
     /// Whether changing anger marks entity metadata dirty.
     pub sync_metadata: bool,

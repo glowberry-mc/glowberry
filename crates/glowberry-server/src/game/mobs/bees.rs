@@ -103,28 +103,44 @@ impl Game {
 
     pub(crate) fn alert_bees(&mut self, slot: Slot, index: usize) {
         let pos = self.entities.mob(slot).pos;
-        self.anger_bees(pos, index, 16.0);
+        self.anger_bees_inner(Some(slot), pos, index, 16.0, true);
     }
 
-    pub(super) fn anger_bees(&mut self, [x, y, z]: [f64; 3], index: usize, radius: f64) {
+    pub(super) fn anger_bees(&mut self, pos: [f64; 3], index: usize, radius: f64) {
+        self.anger_bees_inner(None, pos, index, radius, false);
+    }
+
+    fn anger_bees_inner(
+        &mut self,
+        source: Option<Slot>,
+        [x, y, z]: [f64; 3],
+        index: usize,
+        radius: f64,
+        as_mate: bool,
+    ) {
         let bounds = Aabb {
             min: [x - radius, y - 6.0, z - radius],
             max: [x + radius, y + 6.0, z + radius],
         };
         let mut nearby = SmallVec::<[Slot; 8]>::new();
         self.entities.visit_sections(&bounds, |slot| {
-            if slot.is_mob() {
+            if Some(slot) != source && slot.is_mob() {
                 let mob = self.entities.mob(slot);
                 if mob.type_id.name() == bee::NAME
                     && intersects(&bounds, &mob.bbox())
                     && anger(mob).is_none()
+                    && (!as_mate || mob.goal_target == 0)
                 {
                     nearby.push(slot);
                 }
             }
         });
         for slot in nearby {
-            self.start_neutral_anger(slot, index);
+            if as_mate {
+                self.alert_neutral_mate(slot, index);
+            } else {
+                self.start_neutral_anger(slot, index);
+            }
         }
     }
 

@@ -4,7 +4,8 @@ Produces two JSON recordings in the output directory:
 - `universal-anger.json`: `universal_anger` and `forgive_dead_players` matrix
   (replayed with `GLOWBERRY_ANGER_TRACE`).
 - `pack-alerts.json`: tick-stepped pack alert timing for wolves, zombified
-  piglins and bees (replayed with `GLOWBERRY_PACK_ALERT_TRACE`).
+  piglins and bees in both summon orders (replayed with
+  `GLOWBERRY_PACK_ALERT_TRACE`).
 
 Usage: python3 tools/admin-probe/anger.py <out-dir>
 """
@@ -321,99 +322,111 @@ def record_pack_alerts(harness, out_path):
     harness.sync(wait=2.0)
 
     steps_count = int(os.getenv("K", "6"))
-    reps = int(os.getenv("PACK_REPS", "16"))
+    reps = int(os.getenv("PACK_REPS", "8"))
     mobs = os.getenv("PACK_MOBS", "wolf,zombified_piglin,bee").split(",")
+    orders = os.getenv("PACK_ORDERS", "victim_first,mate_first").split(",")
     rows = []
     try:
         for mob in mobs:
             y = "-59.5" if mob == "bee" else "-60"
-            for rep in range(reps):
-                harness.sync(
-                    "tick unfreeze",
-                    "kill @e[type=!player]",
-                    "gamemode survival Op2",
-                    "gamemode survival Op3",
-                    "effect clear Op2",
-                    "effect clear Op3",
-                    "tp Op2 2.5 -60 2.5 -90 0",
-                    "tp Op3 6.5 -60 2.5",
-                    "effect give Op2 instant_health 1 10",
-                    "effect give Op3 instant_health 1 10",
-                    "effect give Op2 resistance 60 4 true",
-                    "effect give Op3 resistance 60 4 true",
-                )
-                before = set(c2.entities)
-                harness.sync(
-                    f'summon {mob} 3.5 {y} 2.5 {{PersistenceRequired:1b,Tags:["m1"]}}',
-                    f'summon {mob} 3.5 {y} 5.5 {{PersistenceRequired:1b,Tags:["m2"]}}',
-                )
-                new = []
-                for _ in range(30):
-                    harness.sync(wait=0.1)
-                    new = sorted(
-                        e
-                        for e, t in c2.entities.items()
-                        if t == f"minecraft:{mob}" and e not in before
+            for order in orders:
+                mate_first = order == "mate_first"
+                for rep in range(reps):
+                    harness.sync(
+                        "tick unfreeze",
+                        "kill @e[type=!player]",
+                        "gamemode survival Op2",
+                        "gamemode survival Op3",
+                        "effect clear Op2",
+                        "effect clear Op3",
+                        "tp Op2 2.5 -60 2.5 -90 0",
+                        "tp Op3 6.5 -60 2.5",
+                        "effect give Op2 instant_health 1 10",
+                        "effect give Op3 instant_health 1 10",
+                        "effect give Op2 resistance 60 4 true",
+                        "effect give Op3 resistance 60 4 true",
                     )
-                    if len(new) >= 2:
-                        break
-                if len(new) < 2:
-                    rows.append({"mob": mob, "rep": rep, "error": "no entity"})
-                    continue
-                mob_id = new[0]
-                harness.sync(wait=0.4)
-                harness.sync("tick freeze")
-                harness.sync(wait=0.2)
-                h0 = ask(["data get entity @e[tag=m1,limit=1] Health"])[0]
-                c2.send("attack", g.var(mob_id))
-                harness.sync(wait=0.2)
-                h1 = ask(["data get entity @e[tag=m1,limit=1] Health"])[0]
-                steps = []
-                for tick in range(steps_count + 1):
-                    if tick:
-                        harness.sync("tick step 1")
-                        time.sleep(0.12)
-                        harness.sync()
-                    queries = []
-                    for tag in ("m1", "m2"):
-                        queries += [
-                            f"data get entity @e[tag={tag},limit=1] angry_at",
-                            f"execute as @e[tag={tag},limit=1] on target run data get entity @s UUID",
-                        ]
-                        if mob == "bee":
-                            queries.append(
-                                f"data get entity @e[tag={tag},limit=1] HasStung"
-                            )
-                    replies = ask(queries)
-                    step = {}
-                    idx = 0
-                    for tag in ("m1", "m2"):
-                        anger_val = holder(replies[idx]) or (
-                            "calm"
-                            if "found" in replies[idx] or replies[idx] == ""
-                            else "unbound"
+                    before = set(c2.entities)
+                    c1 = f'summon {mob} 3.5 {y} 2.5 {{PersistenceRequired:1b,Tags:["m1"]}}'
+                    cm = f'summon {mob} 3.5 {y} 5.5 {{PersistenceRequired:1b,Tags:["m2"]}}'
+                    harness.sync(*([cm, c1] if mate_first else [c1, cm]))
+                    new = []
+                    for _ in range(30):
+                        harness.sync(wait=0.1)
+                        new = sorted(
+                            e
+                            for e, t in c2.entities.items()
+                            if t == f"minecraft:{mob}" and e not in before
                         )
-                        entry = {
-                            "anger": anger_val,
-                            "target": holder(replies[idx + 1]),
+                        if len(new) >= 2:
+                            break
+                    if len(new) < 2:
+                        rows.append(
+                            {
+                                "mob": mob,
+                                "order": order,
+                                "mate_first": mate_first,
+                                "rep": rep,
+                                "error": "no entity",
+                            }
+                        )
+                        continue
+                    mob_id = new[1] if mate_first else new[0]
+                    harness.sync(wait=0.4)
+                    harness.sync("tick freeze")
+                    harness.sync(wait=0.2)
+                    h0 = ask(["data get entity @e[tag=m1,limit=1] Health"])[0]
+                    c2.send("attack", g.var(mob_id))
+                    harness.sync(wait=0.2)
+                    h1 = ask(["data get entity @e[tag=m1,limit=1] Health"])[0]
+                    steps = []
+                    for tick in range(steps_count + 1):
+                        if tick:
+                            harness.sync("tick step 1")
+                            time.sleep(0.12)
+                            harness.sync()
+                        queries = []
+                        for tag in ("m1", "m2"):
+                            queries += [
+                                f"data get entity @e[tag={tag},limit=1] angry_at",
+                                f"execute as @e[tag={tag},limit=1] on target run data get entity @s UUID",
+                            ]
+                            if mob == "bee":
+                                queries.append(
+                                    f"data get entity @e[tag={tag},limit=1] HasStung"
+                                )
+                        replies = ask(queries)
+                        step = {}
+                        idx = 0
+                        for tag in ("m1", "m2"):
+                            anger_val = holder(replies[idx]) or (
+                                "calm"
+                                if "found" in replies[idx] or replies[idx] == ""
+                                else "unbound"
+                            )
+                            entry = {
+                                "anger": anger_val,
+                                "target": holder(replies[idx + 1]),
+                            }
+                            idx += 2
+                            if mob == "bee":
+                                entry["stung"] = "1b" in replies[idx]
+                                idx += 1
+                            step[tag] = entry
+                        steps.append(step)
+                    rows.append(
+                        {
+                            "mob": mob,
+                            "order": order,
+                            "mate_first": mate_first,
+                            "rep": rep,
+                            "ua": "false",
+                            "pack": True,
+                            "landed": h0 != h1,
+                            "steps": steps,
                         }
-                        idx += 2
-                        if mob == "bee":
-                            entry["stung"] = "1b" in replies[idx]
-                            idx += 1
-                        step[tag] = entry
-                    steps.append(step)
-                rows.append(
-                    {
-                        "mob": mob,
-                        "rep": rep,
-                        "ua": "false",
-                        "pack": True,
-                        "landed": h0 != h1,
-                        "steps": steps,
-                    }
-                )
-                out_path.write_text(json.dumps(rows))
+                    )
+                    out_path.write_text(json.dumps(rows))
     finally:
         try:
             harness.sync("tick unfreeze")

@@ -413,9 +413,13 @@ pub(super) fn flee([x, y, z]: [f64; 3], from: [f64; 3], speed: f32) -> Target {
 
 impl Game {
     pub(crate) fn wolf_hurt_by(&mut self, slot: Slot, player: usize) {
-        if self.entities.mob(slot).state[0] & SIT == 0 {
-            self.queue_neutral_anger(slot, player);
+        let mob = self.entities.mob_mut(slot);
+        if mob.state[0] & SIT != 0 {
+            mob.state[0] &= !SIT;
+            mob.reset_navigation();
+            mob.sync.dirty = true;
         }
+        self.queue_neutral_anger(slot, player);
     }
 
     pub(crate) fn alert_wolf_pack(&mut self, slot: Slot, index: usize) {
@@ -436,6 +440,8 @@ impl Game {
                 if mob.ty.hooks.companion() == Some(Wolf)
                     && mob.state[0] & SIT == 0
                     && !mob.no_ai
+                    && mob.goal_target == 0
+                    && crate::entity::mob::anger(mob).is_none()
                     && owner(mob) == victim_owner
                 {
                     pack_members.push(s);
@@ -443,7 +449,7 @@ impl Game {
             },
         );
         for s in pack_members {
-            self.start_neutral_anger(s, index);
+            self.alert_neutral_mate(s, index);
         }
     }
 

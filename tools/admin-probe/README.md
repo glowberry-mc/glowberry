@@ -26,6 +26,6 @@ CI records both worlds and replays them against the integration test binary.
 
 ## Neutral anger
 
-Run `python3 tools/admin-probe/anger.py "$ref"` in the repository root with a fresh directory outside the checkout. This accepts the Minecraft EULA for a temporary offline server on loopback and writes `universal-anger.json` (the `universal_anger` and `forgive_dead_players` matrix) and `pack-alerts.json` (tick-stepped pack alert timing for wolves, zombified piglins and bees). Set `GLOWBERRY_SERVER_JAR` to select another bundled jar, or `MODE=matrix` / `MODE=pack` to record one file.
+Run `python3 tools/admin-probe/anger.py "$ref"` in the repository root with a fresh directory outside the checkout. This accepts the Minecraft EULA for a temporary offline server on loopback and writes `universal-anger.json` (the `universal_anger` and `forgive_dead_players` matrix) and `pack-alerts.json` (tick-stepped pack alert timing for wolves, zombified piglins and bees in both summon orders). Set `GLOWBERRY_SERVER_JAR` to select another bundled jar, or `MODE=matrix` / `MODE=pack` to record one file.
 
 Replay both recordings against Glowberry with `GLOWBERRY_ANGER_TRACE="$ref/universal-anger.json" GLOWBERRY_PACK_ALERT_TRACE="$ref/pack-alerts.json" cargo test -p glowberry-server --lib game::tests::gamerules::`. `GLOWBERRY_PACK_ALERT_TRACE` also accepts a colon-separated list of recordings.
