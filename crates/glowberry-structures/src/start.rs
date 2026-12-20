@@ -87,7 +87,7 @@ impl Bounds {
         }
     }
 
-    fn nbt(&self) -> Tag {
+    pub fn nbt(&self) -> Tag {
         Tag::int_array(vec![
             self.min[0],
             self.min[1],

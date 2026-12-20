@@ -23,7 +23,7 @@ use crate::{
 pub(crate) use definitions::DefinitionRecord;
 pub(crate) use definitions::PortalRecord;
 pub(crate) use pools::{
-    Aliases, EMPTY, FEATURE, LEGACY, LIST, MATCH_TERRAIN, MISSING_STAIR, RIGID,
+    Aliases, EMPTY, FEATURE, LEGACY, LIST, MATCH_TERRAIN, MISSING_STAIR, RIGID, SINGLE,
 };
 
 pub const IMAGE: Spec = Spec {

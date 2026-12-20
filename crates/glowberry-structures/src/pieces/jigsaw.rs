@@ -28,7 +28,7 @@ use glowberry_terrain::{
 use super::Begun;
 use crate::{
     World,
-    bake::{self, EMPTY, FEATURE, LEGACY, LIST, MATCH_TERRAIN, MISSING_STAIR, RIGID},
+    bake::{self, EMPTY, FEATURE, LEGACY, LIST, MATCH_TERRAIN, MISSING_STAIR, RIGID, SINGLE},
     placement::Terrain,
     start::{Bounds, Piece, PieceKind},
     template::{self, Laying, Template, TemplateId},
@@ -751,6 +751,41 @@ impl JigsawPiece {
             keep_water: tag.str("liquid_settings") != Some("ignore_waterlogging"),
             junctions,
         })
+    }
+}
+
+/// Recomputes a saved `minecraft:jigsaw` piece's bounding box from its origin,
+/// rotation and `pool_element`, matching vanilla 26.4 when it loads and resaves
+/// a piece (dropping extra height reserved during generation). Returns `None`
+/// for non-jigsaw pieces or unknown templates so their saved `BB` stays intact.
+pub fn piece_bounds(piece: &Compound) -> Option<Bounds> {
+    if piece.str("id") != Some("minecraft:jigsaw") {
+        return None;
+    }
+    let origin = [piece.int("PosX")?, piece.int("PosY")?, piece.int("PosZ")?];
+    let rotation = Rotation::from_name(piece.str("rotation")?)?;
+    element_bounds(piece.compound("pool_element")?, origin, rotation)
+}
+
+fn element_bounds(element: &Compound, origin: [i32; 3], rotation: Rotation) -> Option<Bounds> {
+    match element.str("element_type")? {
+        SINGLE | LEGACY => {
+            let location = element.str("location")?;
+            Some(
+                template::find(location)?
+                    .get()
+                    .bounds(origin, rotation, [0; 2]),
+            )
+        }
+        FEATURE | EMPTY => Some(Bounds::spanning(origin, origin)),
+        LIST => element
+            .compound_list("elements")?
+            .map(|child| element_bounds(child, origin, rotation))
+            .try_fold(None, |acc: Option<Bounds>, bounds| {
+                let bounds = bounds?;
+                Some(Some(acc.map_or(bounds, |a| a.joined(bounds))))
+            })?,
+        _ => None,
     }
 }
 
