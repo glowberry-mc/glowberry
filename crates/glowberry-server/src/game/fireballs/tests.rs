@@ -17,7 +17,7 @@ use crate::{
     entity::{ITEMS, PEARLS},
     game::{
         Joining,
-        entity_chunks::tests::{TestWorld, join_probe, load, open_game},
+        entity_chunks::tests::{TestWorld, join_probe, open_game},
     },
     inventory::{HOTBAR, OFF_HAND},
     rng::Rng,
@@ -32,7 +32,7 @@ fn fixture() -> (TestWorld, Game) {
     let dir = TestWorld(std::env::temp_dir().join(format!("glowberry-throw-{}", Uuid::new_v4())));
     let mut game = open_game(&dir.0);
     game.world.set_difficulty(Difficulty::Normal);
-    load(&mut game, ORIGIN);
+    load_chunk(&mut game, ORIGIN);
     join_probe(&mut game, START);
     let p = &mut game.players[0];
     p.awaiting_teleport = None;
@@ -548,7 +548,7 @@ fn in_flight_save_and_cleanup() {
     game.shutdown();
 
     let mut game = open_game(&dir.0);
-    load(&mut game, ORIGIN);
+    load_chunk(&mut game, ORIGIN);
     assert_eq!(game.entities.len(), 4);
     let data = PlayerData::read(&dir.0, uuid.as_u128()).unwrap().unwrap();
     let entries = data.data.list("ender_pearls").unwrap();
@@ -574,7 +574,7 @@ fn in_flight_save_and_cleanup() {
     game.shutdown();
 
     let mut game = open_game(&dir.0);
-    load(&mut game, ORIGIN);
+    load_chunk(&mut game, ORIGIN);
     let data = PlayerData::read(&dir.0, uuid.as_u128()).unwrap().unwrap();
     rejoin(&mut game, uuid, data);
     assert!((0..game.entities.len()).all(|i| {
@@ -584,16 +584,21 @@ fn in_flight_save_and_cleanup() {
     game.shutdown();
 }
 
+fn load_chunk(game: &mut Game, pos: ChunkPos) {
+    while game.world.chunk(pos).is_none() {
+        game.world.wait_for_chunks();
+        game.install_entities();
+    }
+    game.world.finish_inventory_ticks();
+}
+
 fn tick_pearls_until(game: &mut Game, done: impl Fn(&Game) -> bool) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while !done(game) {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "waiting for pearl flight"
-        );
-        if game.world.waiting_chunks() != 0 {
-            std::thread::sleep(std::time::Duration::from_millis(1));
+    for _ in 0..10_000 {
+        if done(game) {
+            return;
         }
+        game.world.wait_for_chunks();
+        game.install_entities();
         game.ticks += 1;
         game.world.tick();
         game.install_entities();
@@ -601,9 +606,58 @@ fn tick_pearls_until(game: &mut Game, done: impl Fn(&Game) -> bool) {
         game.sweep_entities();
         game.finish_dimension_tick();
     }
+    panic!("waiting for pearl flight after 10000 ticks");
 }
 
-fn land(game: &mut Game, slot: Slot, row: &str) {
+fn line_matches(expected: &str, actual: &str) -> bool {
+    let mut exp = expected.split_whitespace();
+    let mut act = actual.split_whitespace();
+    loop {
+        match (exp.next(), act.next()) {
+            (None, None) => return true,
+            (Some(e), Some(a)) => {
+                if e == a {
+                    continue;
+                }
+                match (e.parse::<f64>(), a.parse::<f64>()) {
+                    (Ok(ev), Ok(av)) if (ev - av).abs() < 1e-6 => continue,
+                    _ => return false,
+                }
+            }
+            _ => return false,
+        }
+    }
+}
+
+fn assert_pearl_lines(expected: &[&str], actual: &[String]) {
+    let first_diff = expected
+        .iter()
+        .zip(actual.iter())
+        .enumerate()
+        .find(|(_, (e, a))| !line_matches(e, a));
+    if let Some((index, (e, a))) = first_diff {
+        panic!(
+            "pearl trace mismatch (expected {} lines, actual {} lines); first differing line {}:\n  expected: {e}\n  actual:   {a}",
+            expected.len(),
+            actual.len(),
+            index + 1,
+        );
+    }
+    if expected.len() != actual.len() {
+        let index = expected.len().min(actual.len());
+        let e = expected.get(index).copied().unwrap_or("<end of trace>");
+        let a = actual.get(index).map_or("<end of trace>", String::as_str);
+        panic!(
+            "pearl trace length mismatch (expected {} lines, actual {} lines); first differing line {}:\n  expected: {e}\n  actual:   {a}",
+            expected.len(),
+            actual.len(),
+            index + 1,
+        );
+    }
+}
+
+fn land_line(game: &mut Game, slot: Slot, label: &str) -> String {
+    load_chunk(game, ORIGIN);
     game.world.set_block(BlockPos::new(8, 159, 8), block::STONE);
     let ball = game.entities.fireball_mut(slot);
     let before = ball.pos;
@@ -611,19 +665,31 @@ fn land(game: &mut Game, slot: Slot, row: &str) {
     ball.velocity = [0., -1., 0.];
     game.entities.refile(slot, before);
     game.tick_fireball(slot);
-    let f: Vec<_> = row.split_whitespace().collect();
-    assert_eq!(game.dimension().id(), f[6]);
-    let p = &game.players[0];
-    for (value, expected) in p.position.into_iter().zip(&f[1..]) {
-        close(value, expected);
-    }
-    close(f64::from(p.vitals.health), f[4]);
-    for (value, expected) in p.known_movement.into_iter().zip(&f[7..]) {
-        close(value, expected);
-    }
-    assert_eq!(p.vitals.fall_distance, 0.);
-    assert_eq!(game.entities.fireball(slot).removed, f[5] == "true");
-    assert!(!game.entities.held_by_pearl(ORIGIN));
+    let removed = game.entities.fireball(slot).removed;
+    let Some(p) = game.players.first() else {
+        return format!(
+            "{label} <missing player in {}; pearl removed={removed}, chunk loaded={}>",
+            game.dimension().id(),
+            game.world.has_entity_chunk(ORIGIN),
+        );
+    };
+    assert_eq!(p.vitals.fall_distance, 0., "{label}: fall distance");
+    assert!(
+        !game.entities.held_by_pearl(ORIGIN),
+        "{label}: pearl ticket"
+    );
+    format!(
+        "{label} {} {} {} {} {} {} {} {} {}",
+        p.position[0],
+        p.position[1],
+        p.position[2],
+        p.vitals.health,
+        removed,
+        game.dimension().id(),
+        p.known_movement[0],
+        p.known_movement[1],
+        p.known_movement[2],
+    )
 }
 
 #[test]
@@ -632,7 +698,15 @@ fn pearl_lifecycle_matches_vanilla() {
     let Some(rows) = trace("pearls.txt") else {
         return;
     };
-    let row = |key: &str| rows.lines().find(|s| s.starts_with(key)).unwrap();
+    let expected: Vec<&str> = rows
+        .lines()
+        .filter(|line| {
+            !["save ", "fast ", "mite ", "concurrent "]
+                .iter()
+                .any(|prefix| line.starts_with(prefix))
+        })
+        .collect();
+    let mut actual = Vec::new();
     let (dir, mut game) = fixture();
     let uuid = game.players[0].uuid;
     let (out, mut packets) = crate::net::play_channel();
@@ -645,25 +719,13 @@ fn pearl_lifecycle_matches_vanilla() {
     while packets.try_recv().expect("missing cooldown") != encode(&packet) {}
     let mut bytes = bytes::BytesMut::new();
     packet.write(&mut bytes);
-    assert_eq!(format!("cooldown {bytes:x}"), row("cooldown "));
+    actual.push(format!("cooldown {bytes:x}"));
     game.players[0].known_movement = [0.5, 0.2, -0.3];
     game.players[0].vitals.fall_distance = 12.;
-    land(&mut game, slot, row("impact "));
+    actual.push(land_line(&mut game, slot, "impact"));
     game.sweep_entities();
     game.players[0].awaiting_teleport = None;
     game.players[0].vitals = Default::default();
-    game.world.set_game_rule(
-        find_rule("minecraft:fall_damage").unwrap(),
-        RuleValue::Bool(false),
-    );
-    advance(&mut game, 20);
-    let slot = launch(&mut game, "ender_pearl", Hand::Off);
-    land(&mut game, slot, row("no_fall "));
-    game.sweep_entities();
-    game.world.set_game_rule(
-        find_rule("minecraft:fall_damage").unwrap(),
-        RuleValue::Bool(true),
-    );
 
     for vanish in [true, false] {
         game.players[0].awaiting_teleport = None;
@@ -675,34 +737,44 @@ fn pearl_lifecycle_matches_vanilla() {
         let slot = launch(&mut game, "ender_pearl", Hand::Main);
         game.kill(0);
         game.tick_fireball(slot);
-        assert_eq!(
-            format!("death {vanish} {}", game.entities.fireball(slot).removed),
-            row(&format!("death {vanish} "))
-        );
+        actual.push(format!(
+            "death {vanish} {}",
+            game.entities.fireball(slot).removed
+        ));
         game.finish_respawn(0, Dimension::Overworld, START, [0.; 2]);
         if !vanish {
-            land(&mut game, slot, row("respawn "));
+            actual.push(land_line(&mut game, slot, "respawn"));
         }
         game.sweep_entities();
     }
+
+    game.players[0].awaiting_teleport = None;
+    game.players[0].vitals = Default::default();
+    game.world.set_game_rule(
+        find_rule("minecraft:fall_damage").unwrap(),
+        RuleValue::Bool(false),
+    );
+    advance(&mut game, 20);
+    let slot = launch(&mut game, "ender_pearl", Hand::Off);
+    actual.push(land_line(&mut game, slot, "no_fall"));
+    game.sweep_entities();
+    game.world.set_game_rule(
+        find_rule("minecraft:fall_damage").unwrap(),
+        RuleValue::Bool(true),
+    );
+
     advance(&mut game, 20);
     game.players[0].awaiting_teleport = None;
     game.players[0].vitals = Default::default();
     let slot = launch(&mut game, "ender_pearl", Hand::Main);
     let id = game.entities.fireball(slot).uuid;
     game.leave(1, None);
-    assert_eq!(
-        format!("logout {}", game.entities.fireball(slot).removed),
-        row("logout ")
-    );
+    actual.push(format!("logout {}", game.entities.fireball(slot).removed));
     game.sweep_entities();
     game.save_and_flush();
     let data = PlayerData::read(&dir.0, uuid.as_u128()).unwrap().unwrap();
     rejoin(&mut game, uuid, data);
-    assert_eq!(
-        format!("login {}", game.entities.player_pearls().count()),
-        row("login ")
-    );
+    actual.push(format!("login {}", game.entities.player_pearls().count()));
     let slot = (0..game.entities.len())
         .map(|i| game.entities.at(i))
         .find(|s| s.pool() == PEARLS)
@@ -715,20 +787,17 @@ fn pearl_lifecycle_matches_vanilla() {
     let (out, mut packets) = crate::net::play_channel();
     game.players[0].out = out;
     game.players[0].known_movement = [0.5, 0.2, -0.3];
-    assert_eq!(format!("away {}", game.dimension().id()), row("away "));
+    actual.push(format!("away {}", game.dimension().id()));
     game.enter(Dimension::Overworld);
     for _ in 0..100 {
         game.ticks += 1;
         game.tick_entities();
         game.finish_dimension_tick();
     }
-    assert_eq!(
-        format!(
-            "ticking {}",
-            game.entities.fireball(slot).flight_ticks == 100
-        ),
-        row("ticking ")
-    );
+    actual.push(format!(
+        "ticking {}",
+        game.entities.fireball(slot).flight_ticks == 100
+    ));
     assert!(game.entities.held_by_pearl(ORIGIN));
     // Move the ticket to a fresh chunk with no player view and wait for IO.
     let ball = game.entities.fireball_mut(slot);
@@ -740,17 +809,28 @@ fn pearl_lifecycle_matches_vanilla() {
     assert_eq!(game.entities.fireball(slot).flight_ticks, 100);
     tick_pearls_until(&mut game, |g| g.entities.fireball(slot).flight_ticks > 100);
     assert!(game.entities.fireball(slot).pos[0] > before[0] + 64.);
-    land(&mut game, slot, row("return "));
-    let p = &game.players[0];
-    assert_eq!([p.yaw, p.pitch], [31., -22.]);
-    let expected = encode(&play::PlayerPosition {
-        teleport_id: p.last_teleport_id,
-        position: p.position,
-        yaw: 0.,
-        pitch: 0.,
-        relative_flags: row("flags ").split_once(' ').unwrap().1.parse().unwrap(),
-    });
-    while packets.try_recv().expect("missing pearl teleport") != expected {}
+    actual.push(land_line(&mut game, slot, "return"));
+    if let Some(p) = game.players.first() {
+        assert_eq!([p.yaw, p.pitch], [31., -22.]);
+        let probe = encode(&play::PlayerPosition {
+            teleport_id: p.last_teleport_id,
+            position: p.position,
+            yaw: 0.,
+            pitch: 0.,
+            relative_flags: 0,
+        });
+        let prefix = &probe[..probe.len() - 4];
+        let mut flags = None;
+        while let Ok(body) = packets.try_recv() {
+            if body.len() == probe.len() && &body[..prefix.len()] == prefix {
+                flags = Some(i32::from_be_bytes(body[prefix.len()..].try_into().unwrap()));
+            }
+        }
+        if let Some(flags) = flags {
+            actual.push(format!("flags {flags}"));
+        }
+    }
+    assert_pearl_lines(&expected, &actual);
     game.sweep_entities();
     game.shutdown();
 }
@@ -760,7 +840,10 @@ fn cross_dimension_endermite_matches_vanilla() {
     let Some(rows) = trace("pearls.txt") else {
         return;
     };
-    let row = rows.lines().find(|r| r.starts_with("mite ")).unwrap();
+    let row = rows
+        .lines()
+        .find(|r| r.starts_with("mite "))
+        .expect("missing mite line in pearls.txt");
     let f: Vec<_> = row.split_whitespace().collect();
     let (_dir, mut game) = fixture();
     let slot = launch(&mut game, "ender_pearl", Hand::Main);
@@ -771,11 +854,12 @@ fn cross_dimension_endermite_matches_vanilla() {
         .map(Rng::seeded)
         .find(|r| r.clone().next_f32() < 0.05)
         .unwrap();
-    land(
-        &mut game,
-        slot,
-        rows.lines().find(|r| r.starts_with("return ")).unwrap(),
-    );
+    let expected_return = rows
+        .lines()
+        .find(|r| r.starts_with("return "))
+        .expect("missing return line in pearls.txt");
+    let actual_return = land_line(&mut game, slot, "return");
+    assert_pearl_lines(&[expected_return], &[actual_return]);
     game.enter(Dimension::from_id(f[1]).unwrap());
     let mob = game
         .entities
@@ -794,9 +878,9 @@ fn cross_dimension_endermite_matches_vanilla() {
 fn fast_pearl_crosses_unloaded_chunks() {
     let (_dir, mut game) = fixture();
     let off_path = ChunkPos { x: 0, z: 2 };
-    load(&mut game, off_path);
+    load_chunk(&mut game, off_path);
     let wall = BlockPos::new(128, 101, 4);
-    load(&mut game, ChunkPos::of_block(wall));
+    load_chunk(&mut game, ChunkPos::of_block(wall));
     game.world.set_block(wall, block::STONE);
     let slot = launch(&mut game, "ender_pearl", Hand::Main);
     let ball = game.entities.fireball_mut(slot);
