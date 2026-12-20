@@ -86,8 +86,22 @@ pub(super) fn grow(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState,
 
 use glowberry_block_updates::block::vanilla::plants::chorus::stem;
 
+fn break_by_projectile(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+    level.level_event(
+        None,
+        glowberry_protocol::packets::block::LevelEvent::DESTROY_BLOCK,
+        pos,
+        i32::from(state.id()),
+    );
+    level
+        .effects
+        .push(crate::block::Effect::Drops { pos, state });
+    level.clear_block(pos);
+}
+
 pub(in crate::block::vanilla) static FLOWER: Behaviour = Behaviour {
     family: glowberry_block_updates::block::vanilla::Family::ChorusFlower,
     random_tick: |level, pos, state, rng| grow(level, pos, state, rng.next_u64() as i64),
+    projectile_hit: Some(break_by_projectile),
     ..Behaviour::CHORUS_FLOWER
 };

@@ -29,6 +29,16 @@ pub enum RuleValue {
     Int(i32),
 }
 
+impl RuleValue {
+    /// Numeric result returned by `/gamerule` for `execute store result`.
+    pub fn as_result(self) -> i32 {
+        match self {
+            Self::Bool(v) => i32::from(v),
+            Self::Int(v) => v,
+        }
+    }
+}
+
 impl std::fmt::Display for RuleValue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match *self {
@@ -45,6 +55,31 @@ pub struct RuleDef {
     /// Namespaced key stored in `game_rules.dat`, e.g. `"minecraft:advance_time"`.
     pub id: &'static str,
     pub kind: RuleKind,
+}
+
+impl RuleDef {
+    /// Whether this rule is active in a world with the given feature flags.
+    pub fn enabled(&self, improved_carts: bool) -> bool {
+        self.name != "max_minecart_speed" || improved_carts
+    }
+
+    /// Parses a wire or text representation, enforcing the rule's bounds.
+    pub fn parse(&self, raw: &str) -> Option<RuleValue> {
+        match self.kind {
+            RuleKind::Bool(_) => match raw {
+                "true" => Some(RuleValue::Bool(true)),
+                "false" => Some(RuleValue::Bool(false)),
+                _ => None,
+            },
+            RuleKind::Int { min, max, .. } => {
+                let value = raw.parse::<i32>().ok()?;
+                if value < min || max.is_some_and(|limit| value > limit) {
+                    return None;
+                }
+                Some(RuleValue::Int(value))
+            }
+        }
+    }
 }
 
 macro_rules! bool_rule {

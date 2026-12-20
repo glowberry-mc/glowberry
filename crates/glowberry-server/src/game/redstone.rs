@@ -168,12 +168,21 @@ impl super::Game {
     ) -> Option<u8> {
         let mut score = None;
         let state = self.world.block(pos);
-        if state.block() == glowberry_data::block::DECORATED_POT.block() {
+        let block = state.block();
+        let breakable = block == glowberry_data::block::DECORATED_POT.block()
+            || block == glowberry_data::block::CHORUS_FLOWER.block()
+            || block == glowberry_data::block::POINTED_DRIPSTONE.block();
+        if breakable {
             let (kind, owner) = projectile;
             let rules = self.world.game_rules();
-            if !rules.get_bool("minecraft:projectiles_can_break_blocks", true)
-                || !glowberry_data::tags::entity_type::IMPACT_PROJECTILES
+            let allowed_kind = if block == glowberry_data::block::POINTED_DRIPSTONE.block() {
+                kind == "minecraft:trident"
+            } else {
+                glowberry_data::tags::entity_type::IMPACT_PROJECTILES
                     .contains(glowberry_data::EntityTypeId::from_name(kind)?.0)
+            };
+            if !rules.get_bool("minecraft:projectiles_can_break_blocks", true)
+                || !allowed_kind
                 || (!rules.get_bool("minecraft:mob_griefing", true)
                     && self.entities.find_mob_by_uuid(owner).is_some())
                 || self

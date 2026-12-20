@@ -698,7 +698,8 @@ impl ChunkSender {
 
 impl Game {
     fn new(shared: Arc<Shared>, world: World) -> Self {
-        Self::with_commands(shared, world, commands::Commands::load())
+        let improved_carts = world.cart_speed_limit().is_some();
+        Self::with_commands(shared, world, commands::Commands::load(improved_carts))
     }
 
     fn with_commands(shared: Arc<Shared>, world: World, commands: commands::Commands) -> Self {
@@ -1619,6 +1620,91 @@ impl Game {
         });
     }
 
+    /// Updates a game rule on the level and notifies clients of any rule with
+    /// immediate client-side effects across every open dimension.
+    pub(super) fn apply_game_rule(
+        &mut self,
+        rule: &glowberry_anvil::RuleDef,
+        value: glowberry_anvil::RuleValue,
+    ) {
+        self.world.set_game_rule(rule, value);
+        match (rule.name, value) {
+            ("advance_time", _) => self.broadcast_time(),
+            ("reduced_debug_info", glowberry_anvil::RuleValue::Bool(reduced)) => {
+                let event = if reduced { 22 } else { 23 };
+                for player in self.all_players() {
+                    player.send(&play::EntityEvent {
+                        entity_id: player.entity_id,
+                        event,
+                    });
+                }
+            }
+            ("immediate_respawn", glowberry_anvil::RuleValue::Bool(immediate)) => {
+                self.broadcast(&play::GameEvent {
+                    kind: play::GameEventKind::ImmediateRespawn,
+                    param: if immediate { 1.0 } else { 0.0 },
+                });
+            }
+            ("limited_crafting", glowberry_anvil::RuleValue::Bool(limited)) => {
+                for player in self.all_players_mut() {
+                    player.inventory.recipe_book_mut().limited = limited;
+                }
+                self.broadcast(&play::GameEvent {
+                    kind: play::GameEventKind::LimitedCrafting,
+                    param: if limited { 1.0 } else { 0.0 },
+                });
+            }
+            ("locator_bar", _) => self.track_waypoints(),
+            ("players_sleeping_percentage", _) => self.sleep_progress(false),
+            _ => {}
+        }
+    }
+
+    fn send_game_rule_values(&self, index: usize) {
+        let improved_carts = self.world.cart_speed_limit().is_some();
+        let rules = self.world.game_rules();
+        let values: Vec<(&str, String)> = glowberry_anvil::VANILLA_RULES
+            .iter()
+            .filter(|rule| rule.enabled(improved_carts))
+            .map(|rule| (rule.id, rules.get(rule).to_string()))
+            .collect();
+        self.players[index].send(&play::GameRuleValues(&values));
+    }
+
+    fn handle_set_game_rule(&mut self, index: usize, entries: Vec<(String, String)>) {
+        let player = &self.players[index];
+        if self.commands.permission(&self.shared, player.uuid) < 2 {
+            warn!(
+                player = %player.name,
+                "player tried to set game rule values without required permissions"
+            );
+            return;
+        }
+        for (key, raw_value) in entries {
+            let Some(rule) = glowberry_anvil::gamerules::find_rule(&key) else {
+                continue;
+            };
+            let Some(value) = rule.parse(&raw_value) else {
+                continue;
+            };
+            self.apply_game_rule(rule, value);
+            let text = Text::translate(
+                "commands.gamerule.set",
+                [rule.name.to_owned().into(), value.to_string().into()],
+            );
+            let body = encode(&play::SystemChat {
+                text: &text,
+                overlay: false,
+            });
+            let admin = self.shared.admin.read().expect("admin lock poisoned");
+            for viewer in self.all_players() {
+                if admin.is_operator(viewer.uuid) {
+                    viewer.send_bytes(body.clone());
+                }
+            }
+        }
+    }
+
     fn broadcast_time(&self) {
         let clocks = self.time_packet();
         self.broadcast(&play::SetTime {
@@ -2019,12 +2105,22 @@ impl Game {
                     self.change_difficulty(difficulty);
                 }
             }
+            play::Serverbound::SetGameRule(entries) => self.handle_set_game_rule(index, entries),
             play::Serverbound::ClientCommand(play::ClientCommand::Respawn) => self.respawn(index),
             play::Serverbound::ClientCommand(play::ClientCommand::RequestStats) => {
                 let changes = player.statistics.take_changes();
                 player.send(&play::AwardStats(&changes));
             }
-            play::Serverbound::ClientCommand(_) => {}
+            play::Serverbound::ClientCommand(play::ClientCommand::RequestGameRules) => {
+                if self.commands.permission(&self.shared, player.uuid) >= 2 {
+                    self.send_game_rule_values(index);
+                } else {
+                    warn!(
+                        player = %player.name,
+                        "player tried to request game rule values without required permissions"
+                    );
+                }
+            }
             play::Serverbound::CustomPayload { channel, data } => {
                 let conn = player.conn;
                 self.guest_payload(conn, &channel, &data);
@@ -2986,6 +3082,7 @@ mod tests {
     mod archaeology;
     mod border;
     mod fluids;
+    mod gamerules;
     mod paintings;
     mod scoreboard;
     #[cfg(not(target_arch = "wasm32"))]

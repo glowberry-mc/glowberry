@@ -448,16 +448,19 @@ impl Game {
             && mob.state[0] == 0
             && let Some((uuid, until)) = crate::entity::mob::nether::anger(mob)
             && until > self.world.game_time()
-            && let Some((i, player)) = self
-                .players
-                .iter()
-                .enumerate()
-                .find(|(_, p)| p.uuid.as_u128() == uuid && hostile::attackable(p))
         {
-            let d = distance_squared(mob.pos, player.position);
-            if d < best {
-                victim = Some(Living::Player(i));
-                best = d;
+            let universal = self
+                .world
+                .game_rules()
+                .get_bool("minecraft:universal_anger", false);
+            for (i, player) in self.players.iter().enumerate() {
+                if (universal || player.uuid.as_u128() == uuid) && hostile::attackable(player) {
+                    let d = distance_squared(mob.pos, player.position);
+                    if d < best {
+                        victim = Some(Living::Player(i));
+                        best = d;
+                    }
+                }
             }
         }
         let area = Aabb {

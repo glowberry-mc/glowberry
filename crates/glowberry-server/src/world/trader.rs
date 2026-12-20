@@ -3,7 +3,7 @@ use glowberry_nbt::Compound;
 
 pub(super) const FILE: &str = "data/minecraft/wandering_trader.dat";
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TraderClock {
     delay: i32,
     pub chance: i32,
