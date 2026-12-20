@@ -214,7 +214,7 @@ fn difficulty_command_updates_level_without_rewriting_server_properties() {
 }
 
 #[test]
-fn starting_on_ground_follows_collision_across_join_teleport_and_rejoin() {
+fn on_ground_follows_server_gravity_sweep_across_height_band_and_rejoin() {
     let (_dir, mut game, _alice) = joined_game();
     let sign = glowberry_data::BlockId::from_name("minecraft:oak_sign")
         .unwrap()
@@ -226,44 +226,92 @@ fn starting_on_ground_follows_collision_across_join_teleport_and_rejoin() {
     );
     commands::console(&mut game, "effect give alice haste infinite 255 true");
 
-    // Fresh join onto the flat floor settles to grounded once its chunk loads
-    // and breaks the sign instantly.
+    // Fresh join onto the flat floor starts airborne on tick 0 while gravity
+    // builds to -0.0784, then settles to grounded on tick 1 once loaded.
     let floor = game.players[0].position;
     entity_chunks::tests::load(&mut game, ChunkPos::containing(floor[0], floor[2]));
+    game.tick_dimension();
+    assert!(!game.players[0].on_ground);
     game.tick_dimension();
     assert!(game.players[0].on_ground);
     assert!(game.dig_progress(0, sign) >= 1.0);
 
-    // Teleporting into the air clears on_ground without waiting for a movement packet.
-    let air = [floor[0], floor[1] + 1.0, floor[2]];
-    game.teleport_player(0, air, [0.0; 2], [false; 5]);
-    assert!(!game.players[0].on_ground);
-    assert!(game.dig_progress(0, sign) < 1.0);
+    // Sample the tick-by-tick ground sequence after a teleport at each height.
+    // Break speed and saved OnGround always agree with the same ground state.
+    let mut sequence = |height: f64, ticks: usize| -> Vec<bool> {
+        game.teleport_player(
+            0,
+            [floor[0], floor[1] + height, floor[2]],
+            [0.0; 2],
+            [false; 5],
+        );
+        (0..ticks)
+            .map(|_| {
+                game.tick_dimension();
+                let grounded = game.players[0].on_ground;
+                assert_eq!(game.dig_progress(0, sign) >= 1.0, grounded);
+                let mut player = game.players.remove(0);
+                game.save_player(&mut player);
+                let saved = player.data.as_ref().and_then(|d| d.data.bool("OnGround"));
+                game.players.insert(0, player);
+                assert_eq!(saved, Some(grounded));
+                grounded
+            })
+            .collect()
+    };
 
-    // Small gaps below vanilla's one-tick gravity step stay grounded; 0.08+ is airborne.
-    game.teleport_player(
-        0,
-        [floor[0], floor[1] + 0.05, floor[2]],
-        [0.0; 2],
-        [false; 5],
+    // Up to one tick of gravity from rest (0.0784): grounded from tick 1 on.
+    for h in [0.0, 0.05, 0.075, 0.0784] {
+        assert_eq!(
+            sequence(h, 6),
+            [false, true, true, true, true, true],
+            "h={h}"
+        );
+    }
+    // Between 0.0784 and 0.155232 (two ticks of gravity): alternates every tick.
+    for h in [0.0785, 0.09, 0.12, 0.15] {
+        assert_eq!(
+            sequence(h, 6),
+            [false, false, true, false, true, false],
+            "h={h}"
+        );
+    }
+    // Between 0.155232 and 0.230527 (three ticks of gravity): period 3.
+    for h in [0.16, 0.20] {
+        assert_eq!(
+            sequence(h, 7),
+            [false, false, false, true, false, false, true],
+            "h={h}"
+        );
+    }
+    // Between 0.230527 and 0.304317 (four ticks of gravity): period 4.
+    assert_eq!(
+        sequence(0.30, 9),
+        [false, false, false, false, true, false, false, false, true]
     );
-    assert!(game.players[0].on_ground);
-    assert!(game.dig_progress(0, sign) >= 1.0);
-    game.teleport_player(
-        0,
-        [floor[0], floor[1] + 0.08, floor[2]],
-        [0.0; 2],
-        [false; 5],
-    );
-    assert!(!game.players[0].on_ground);
-    assert!(game.dig_progress(0, sign) < 1.0);
+    // Above terminal velocity (3.92 blocks/tick): airborne indefinitely.
+    assert!(sequence(4.0, 40).into_iter().all(|g| !g));
 
-    // Teleporting back onto the floor restores on_ground immediately.
+    // Removing the floor under a stationary player clears on_ground on the next tick.
     game.teleport_player(0, floor, [0.0; 2], [false; 5]);
+    game.tick_dimension();
+    game.tick_dimension();
     assert!(game.players[0].on_ground);
-    assert!(game.dig_progress(0, sign) >= 1.0);
+    let under = BlockPos::new(
+        floor[0].floor() as i32,
+        floor[1].floor() as i32 - 1,
+        floor[2].floor() as i32,
+    );
+    let saved_block = game.world.block(under);
+    game.world.set_block(under, glowberry_data::block::AIR);
+    game.tick_dimension();
+    assert!(!game.players[0].on_ground);
+    game.world.set_block(under, saved_block);
+    game.tick_dimension();
+    assert!(game.players[0].on_ground);
 
-    // Rejoining saved in the air starts airborne; saved on the floor starts grounded.
+    // Rejoining saved in the air stays airborne; saved on the floor settles to grounded.
+    let air = [floor[0], floor[1] + 4.0, floor[2]];
     let mut saved_air = glowberry_anvil::PlayerData::new(2, WORLD_VERSION);
     saved_air.set_pos(air);
     let (out, _rx) = play_channel();
@@ -279,8 +327,6 @@ fn starting_on_ground_follows_collision_across_join_teleport_and_rejoin() {
         },
         Ok(Some(saved_air)),
     );
-    assert!(!game.players[1].on_ground);
-
     let mut saved_floor = glowberry_anvil::PlayerData::new(3, WORLD_VERSION);
     saved_floor.set_pos(floor);
     let (out, _rx) = play_channel();
@@ -296,18 +342,109 @@ fn starting_on_ground_follows_collision_across_join_teleport_and_rejoin() {
         },
         Ok(Some(saved_floor)),
     );
+    game.tick_dimension();
+    game.tick_dimension();
+    assert!(!game.players[1].on_ground);
     assert!(game.players[2].on_ground);
 
-    // Teleporting onto an unloaded chunk's floor settles once that chunk loads.
+    // Teleporting onto an unloaded chunk stays airborne until that chunk loads.
     let distant = [floor[0] + 512.0, floor[1], floor[2] + 512.0];
     let distant_chunk = ChunkPos::containing(distant[0], distant[2]);
     assert!(game.world.loaded(distant_chunk).is_none());
     game.teleport_player(0, distant, [0.0; 2], [false; 5]);
+    game.tick_dimension();
+    game.tick_dimension();
     assert!(!game.players[0].on_ground);
-    assert!(game.players[0].ground_unchecked);
     entity_chunks::tests::load(&mut game, distant_chunk);
     game.tick_dimension();
+    game.tick_dimension();
     assert!(game.players[0].on_ground);
-    assert!(!game.players[0].ground_unchecked);
+    game.shutdown();
+}
+
+#[test]
+fn status_only_and_rotation_only_packets_cannot_change_on_ground() {
+    let (_dir, mut game, _alice) = joined_game();
+    let sign = glowberry_data::BlockId::from_name("minecraft:oak_sign")
+        .unwrap()
+        .default_state();
+    let stick = glowberry_data::ItemId::from_name("minecraft:stick").unwrap();
+    game.players[0].inventory.set_slot(
+        crate::inventory::HOTBAR.start,
+        ItemStack::new(stick, 1, None),
+    );
+    commands::console(&mut game, "effect give alice haste infinite 255 true");
+
+    let floor = game.players[0].position;
+    entity_chunks::tests::load(&mut game, ChunkPos::containing(floor[0], floor[2]));
+    game.players[0].awaiting_teleport = None;
+    game.tick_dimension();
+    game.tick_dimension();
+    assert!(game.players[0].on_ground);
+
+    // Grounded player sending status-only or rotation-only air stays grounded
+    // both immediately and after the next tick.
+    for rotation in [None, Some([15.0, 5.0])] {
+        game.handle_packet(
+            0,
+            play::Serverbound::MovePlayer(play::MovePlayer {
+                position: None,
+                rotation,
+                on_ground: false,
+            }),
+        );
+        assert!(game.players[0].on_ground);
+        assert!(game.dig_progress(0, sign) >= 1.0);
+        game.tick_dimension();
+        assert!(game.players[0].on_ground);
+        assert!(game.dig_progress(0, sign) >= 1.0);
+    }
+
+    // Standing on magma still hurts even if the client sends status-only air.
+    let under = BlockPos::new(
+        floor[0].floor() as i32,
+        floor[1].floor() as i32 - 1,
+        floor[2].floor() as i32,
+    );
+    game.world
+        .set_block(under, glowberry_data::block::MAGMA_BLOCK);
+    game.players[0].spawn_protection = 0;
+    let health_before = game.players[0].vitals.health;
+    game.handle_packet(
+        0,
+        play::Serverbound::MovePlayer(play::MovePlayer {
+            position: None,
+            rotation: None,
+            on_ground: false,
+        }),
+    );
+    game.tick_dimension();
+    assert!(game.players[0].vitals.health < health_before);
+
+    // Airborne player sending status-only or rotation-only ground stays airborne
+    // and keeps their accumulated fall distance.
+    let air = [floor[0], floor[1] + 5.0, floor[2]];
+    game.teleport_player(0, air, [0.0; 2], [false; 5]);
+    game.players[0].awaiting_teleport = None;
+    game.tick_dimension();
+    game.tick_dimension();
+    game.players[0].vitals.fall_distance = 6.0;
+    for rotation in [None, Some([30.0, -10.0])] {
+        game.handle_packet(
+            0,
+            play::Serverbound::MovePlayer(play::MovePlayer {
+                position: None,
+                rotation,
+                on_ground: true,
+            }),
+        );
+        assert!(!game.players[0].on_ground);
+        assert!(game.dig_progress(0, sign) < 1.0);
+        assert_eq!(game.players[0].vitals.fall_distance, 6.0);
+        game.tick_dimension();
+        assert!(!game.players[0].on_ground);
+        assert!(game.dig_progress(0, sign) < 1.0);
+        assert_eq!(game.players[0].vitals.fall_distance, 6.0);
+    }
     game.shutdown();
 }

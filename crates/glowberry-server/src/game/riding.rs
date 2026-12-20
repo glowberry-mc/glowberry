@@ -669,7 +669,6 @@ impl Game {
         player.moved |= player.position != pos;
         player.position = pos;
         player.on_ground = false;
-        player.ground_unchecked = false;
         self.update_view_centre(index);
     }
 

@@ -233,26 +233,76 @@ def adventure(client, sync, reconnect):
                 client.send("player_action", b"\x02" + pos + b"\1" + var(seq))
                 client.barrier()
 
+            band_coords = [
+                (39, -60, 41), (40, -60, 41), (41, -60, 41), (42, -60, 41), (43, -60, 41),
+                (39, -60, 42), (40, -60, 42), (41, -60, 42), (42, -60, 42), (43, -60, 42),
+            ]
+
+            def dig_band(label, height):
+                nonlocal seq
+                # Vanilla sweeps gravity downward every tick from the player's
+                # position. Below 0.0784 every tick lands; between 0.0784 and
+                # terminal velocity the sweep hits the floor every few ticks,
+                # so sample across 10 digs to classify ground, mixed or air
+                # without phase jitter.
+                sync(*(f"setblock {x} {y} {z} {sign}" for x, y, z in band_coords))
+                sync(f"tp Alice 41.5 {-60.0 + height:.6f} 39.5 0 0")
+                client.barrier()
+                time.sleep(0.15)
+                for idx, (x, y, z) in enumerate(band_coords):
+                    packed = struct.pack(">Q", (x << 38) | (z << 12) | (y & 4095))
+                    seq += 1
+                    client.send("player_action", b"\0" + packed + b"\1" + var(seq))
+                    client.until("block_changed_ack", var(seq))
+                    client.send("player_action", b"\x02" + packed + b"\1" + var(seq))
+                    # Mixing 35 ms and 85 ms (1 tick apart) visits every phase
+                    # mod 2, 3 and 4 whether block_changed_ack lands early or
+                    # late in a 50 ms tick.
+                    time.sleep(0.085 if idx in (3, 7) else 0.035)
+                broken = 0
+                for x, y, z in band_coords:
+                    client.matched = False
+                    sync(f"execute if block {x} {y} {z} air run say matched")
+                    broken += int(client.matched)
+                kind = "ground" if broken == len(band_coords) else "air" if broken == 0 else "mixed"
+                client.trace.append(["stick_haste_band", label, kind])
+                sync(*(f"setblock {x} {y} {z} air" for x, y, z in band_coords))
+
             sync("tp Alice 41.5 -60 39.5 0 0", "give Alice stick")
             client.barrier()
             dig_sign("tp_floor")
+
+            client.send("move_player_status_only", b"\0")
+            client.barrier()
+            dig_sign("status_floor_air")
 
             client = reconnect()
             sync("gamemode survival Alice")
             wait_plot()
             dig_sign("rejoin_floor")
 
-            sync("tp Alice 41.5 -59.95 39.5 0 0")
-            client.barrier()
-            dig_sign("tp_gap_ground")
-
-            sync("tp Alice 41.5 -59.7 39.5 0 0")
-            client.barrier()
-            dig_sign("tp_gap_air")
+            for label, height in [
+                ("gap_0.05", 0.05),
+                ("gap_0.075", 0.075),
+                ("gap_0.09", 0.09),
+                ("gap_0.12", 0.12),
+                ("gap_0.15", 0.15),
+                ("gap_0.20", 0.20),
+                ("gap_0.30", 0.30),
+                ("gap_2.0", 2.0),
+            ]:
+                dig_band(label, height)
 
             sync("tp Alice 41.5 -58 39.5 0 0")
             client.barrier()
             dig_sign("tp_air")
+
+            sync("tp Alice 41.5 -58 39.5 0 0")
+            client.barrier()
+            time.sleep(0.15)
+            client.send("move_player_status_only", b"\1")
+            client.barrier()
+            dig_sign("status_air_ground")
 
             client = reconnect()
             sync("gamemode survival Alice")
