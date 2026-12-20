@@ -238,6 +238,14 @@ def adventure(client, sync, reconnect):
             wait_plot()
             dig_sign("rejoin_floor")
 
+            sync("tp Alice 41.5 -59.95 39.5 0 0")
+            client.barrier()
+            dig_sign("tp_gap_ground")
+
+            sync("tp Alice 41.5 -59.92 39.5 0 0")
+            client.barrier()
+            dig_sign("tp_gap_air")
+
             sync("tp Alice 41.5 -58 39.5 0 0")
             client.barrier()
             dig_sign("tp_air")
@@ -255,6 +263,15 @@ def adventure(client, sync, reconnect):
             sync("kill @e[type=item]", "effect give Alice haste infinite 255 true",
                  "give Alice stick")
             dig_sign("respawn_floor")
+
+            clear_hands()
+            sync("tp Alice 41.5 -60 39.5 0 82", "give Alice ender_pearl")
+            client.barrier()
+            seq += 1
+            client.send("use_item", b"\0" + var(seq) + struct.pack(">ff", 0, 82))
+            client.until("player_position")
+            sync("kill @e[type=endermite]", "give Alice stick")
+            dig_sign("pearl_floor")
 
             clear_hands()
             sync("tp Alice 41.5 -60 39.0 180 0")
