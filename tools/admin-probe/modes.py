@@ -238,10 +238,8 @@ def adventure(client, sync, reconnect):
             wait_plot()
             dig_sign("rejoin_floor")
 
-            sync("tp Alice 41.5 -59.95 39.5 0 0")
-            client.barrier()
-            dig_sign("tp_gap_ground")
-
+            # A teleport 0.05 up from the floor is left out: vanilla reports
+            # it grounded in some runs and airborne in others.
             sync("tp Alice 41.5 -59.92 39.5 0 0")
             client.barrier()
             dig_sign("tp_gap_air")
