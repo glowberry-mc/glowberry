@@ -218,6 +218,10 @@ def adventure(client, sync, reconnect):
 
             def dig_sign(label):
                 nonlocal seq
+                # Straight after a teleport vanilla can still report the old
+                # ground state for a tick or so, which made these rows flip
+                # between runs. Record the settled state instead.
+                time.sleep(0.25)
                 sync("setblock 41 -59 42 air", "setblock 41 -60 42 air",
                      f"setblock 41 -60 42 {sign}")
                 seq += 1
@@ -238,9 +242,11 @@ def adventure(client, sync, reconnect):
             wait_plot()
             dig_sign("rejoin_floor")
 
-            # A teleport 0.05 up from the floor is left out: vanilla reports
-            # it grounded in some runs and airborne in others.
-            sync("tp Alice 41.5 -59.92 39.5 0 0")
+            sync("tp Alice 41.5 -59.95 39.5 0 0")
+            client.barrier()
+            dig_sign("tp_gap_ground")
+
+            sync("tp Alice 41.5 -59.7 39.5 0 0")
             client.barrier()
             dig_sign("tp_gap_air")
 
